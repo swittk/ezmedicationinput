@@ -2,8 +2,7 @@ import { observeSelectedRegimen } from "./helpers/selected-regimen";
 import { describe, expect, it } from "vitest";
 import { formatParseBatch, formatSig, formatSigBatch, fromFhir, lintSig,
   parseSig as parsePublicSig, toFhirR5Dosages, importCanonicalCourse, nextDueDoses, calculateTotalUnits } from "../src/index";
-import { parseClauseState, parseClauseSign } from "../src/parser";
-import { createBoundaryPlan } from "../src/regimen/planner";
+import { parseClauseSign } from "../src/parser";
 import { parseSig, parseSigAsync } from "./helpers/r5-parser";
 import { THAI_COURSE } from "../src/locales/course/th";
 import { ENGLISH_COURSE } from "../src/locales/course/en";
@@ -22,7 +21,6 @@ import { parseInstructionActions, realizeInstructionAction, realizeInstructionGr
 import { resolveMedicationInstructionActionByMethod } from "../src/instruction-action-terminology";
 import { buildInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { tokenize } from "../src/parser";
-import { buildRegimenGraph } from "../src/regimen/regimen";
 import { buildCanonicalParallelRegimen } from "../src/regimen/parallel-course";
 import { ParserState } from "../src/parser-state";
 import { instructionLexicalRule } from "../src/hpsg/rules/instruction-rules";
@@ -2539,14 +2537,16 @@ describe("round 28: dirty PRN previews preserve authored reason qualifiers", () 
 describe("round 29: typed onsets and complete numeric daughters", () => {
   it.each([3, 9])("keeps terminal parallel member onset %s independent of its sibling", later => {
     const source = "1 drop OD daily for 3 days then 2 drops OD at 06:00 daily and 3 drops OD at 07:00 daily; 1 drop OS at 08:00 daily";
-    const plan = createBoundaryPlan(source);
-    const states = plan.segments.map(segment => parseClauseState(segment.text));
-    const graph = buildRegimenGraph(plan, plan.segments);
+    const { plan, states, graph } = observeSelectedRegimen(source);
+    expect(states).toHaveLength(4);
+    expect(plan.segments.map(segment => segment.text)).toEqual(states.map(state => state.primaryClause.rawText));
     expect(graph.phases.map(phase => phase.members)).toEqual([[0], [1, 2], [3]]);
-    // These are input facts to the regimen compiler, before a course exists.
-    states[1].primaryClause.schedule!.treatmentStartOffsetDays = 3;
-    states[2].primaryClause.schedule!.treatmentStartOffsetDays = later;
-    const regimen = buildCanonicalParallelRegimen(states.map(state => state.primaryClause), plan.segments, plan, graph);
+    // Give the compiler the selected clauses with independent onset facts.
+    // Leave the original public parse and its projected states intact.
+    const clauses = states.map(({ primaryClause }, index) => index === 1 || index === 2
+      ? { ...primaryClause, schedule: { ...primaryClause.schedule!, treatmentStartOffsetDays: index === 1 ? 3 : later } }
+      : primaryClause);
+    const regimen = buildCanonicalParallelRegimen(clauses, plan.segments, plan, graph);
     expect(regimen.kind).toBe(later === 3 ? "resolved" : "unresolved");
     if (regimen.kind === "not-parallel") throw new Error("Expected independent tracks");
     const native = regimen.kind === "resolved"
