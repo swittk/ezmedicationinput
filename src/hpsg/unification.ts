@@ -5640,6 +5640,13 @@ export function refinedDefaultCadenceSynsem(
   };
 }
 
+function qualifiesDaypartEvent(broad: EventTiming, specific: EventTiming): boolean {
+  return broad !== specific && (broad === EventTiming.Night && (specific === EventTiming["Before Sleep"] ||
+          specific === EventTiming.Dinner || specific === EventTiming["Before Dinner"] ||
+          specific === EventTiming["After Dinner"]) ||
+        (DOSE_TARGET_EVENT_MEMBERS.get(broad)?.indexOf(specific) ?? -1) >= 0);
+}
+
 /** A more specific registered event qualifies one broad daypart occurrence.
  * Coordinated anchors and separately quantified heads retain their occurrences. */
 function daypartEventAdjunctSynsem(
@@ -5651,11 +5658,7 @@ function daypartEventAdjunctSynsem(
       daypart.offsetMin !== undefined || daypart.offsetMax !== undefined ||
       (daypartSign.synsem.head.dose && eventSign.synsem.head.dose)) return undefined;
   const broad = daypart.when[0], specific = event.when[0];
-  if (broad === specific ||
-      !(broad === EventTiming.Night && (specific === EventTiming["Before Sleep"] ||
-          specific === EventTiming.Dinner || specific === EventTiming["Before Dinner"] ||
-          specific === EventTiming["After Dinner"]) ||
-        (DOSE_TARGET_EVENT_MEMBERS.get(broad)?.indexOf(specific) ?? -1) >= 0)) return undefined;
+  if (!qualifiesDaypartEvent(broad, specific)) return undefined;
   const eventRange = (sign: HpsgSign) => {
     const indices = new Set<number>();
     for (const evidence of sign.evidence)
@@ -7394,13 +7397,14 @@ interface PreparedCombineDaughters {
 
 /** Two schedule operands can be unified directly when none of the
  * preparation constructors has a head to select a daughter. A clock needs
- * an opposing Event to refine, an Event pair can qualify a daypart, and
+ * an opposing Event to refine. Only a compatible pair can qualify a daypart, and
  * inferred cadence can yield to an explicit one. Preserve those cases. */
 function independentScheduleDaughters(left: HpsgSynsem, right: HpsgSynsem): boolean {
   const a = left.head.schedule, b = right.head.schedule;
   if (!a || !b || left.head.dose || right.head.dose || left.head.method || right.head.method ||
       a.timeOfDay?.length && b.when?.length || b.timeOfDay?.length && a.when?.length ||
-      a.when?.length === 1 && b.when?.length === 1) return false;
+      a.when?.length === 1 && b.when?.length === 1 &&
+        (qualifiesDaypartEvent(a.when[0], b.when[0]) || qualifiesDaypartEvent(b.when[0], a.when[0]))) return false;
   const x = left.valence.temporal, y = right.valence.temporal;
   if (!a.timeOfDay?.length && !b.timeOfDay?.length && !x?.constraints?.length && !y?.constraints?.length)
     return false;
