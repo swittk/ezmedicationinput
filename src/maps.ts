@@ -143,13 +143,16 @@ export function routeCodingForDisplay(
 export function selectedRouteQualification(
   coding: FhirCoding | FhirR6Coding, route: RouteCode | undefined, text?: string
 ): string | undefined {
-  if (text === undefined) return routeQualification(coding, route);
-  if (!route) return undefined;
+  if (text !== undefined && (!route || !stockRouteLabel(route, text))) return undefined;
+  // Repetition of the stock name does not cover an independent Coding companion.
+  return routeQualification(coding, route);
+}
+
+function stockRouteLabel(route: RouteCode, text: string): boolean {
   const key = normalizeLoosePhraseKey(text);
   const stock = DEFAULT_ROUTE_SYNONYMS[key];
-  if (!(stock?.code === route && stock.text === ROUTE_TEXT[route]) &&
-      key !== ROUTE_TEXT[route]?.toLowerCase() && key !== ROUTE_SNOMED[route].display.toLowerCase()) return undefined;
-  return routeQualification(coding, route, false);
+  return stock?.code === route && stock.text === ROUTE_TEXT[route] ||
+    key === ROUTE_TEXT[route]?.toLowerCase() || key === ROUTE_SNOMED[route].display.toLowerCase();
 }
 
 /** Resolve whole-concept wording separately from the selected coded-route label. */
@@ -166,7 +169,13 @@ export function routeDisplayForFormat(
     const detail = coding && selectedRouteQualification(coding, code, route.text);
     if (route.text !== undefined && !detail) return route.text;
     const codingDisplay = routeCodingTranslation(coding, locale);
-    if (codingDisplay !== undefined) return { codingDisplay };
+    if (codingDisplay !== undefined) {
+      // The selected translation may itself repeat the same stock route.
+      // Its ordinary rendering already supplies that wording.
+      if (route.text !== undefined && (stockRouteLabel(code, codingDisplay) || isStockRouteWording(code, codingDisplay)))
+        return route.text;
+      return { codingDisplay };
+    }
     return detail ? { codingDisplay: detail } : undefined;
   }
   const text = route.text !== undefined && route.text !== coding?.display ? route.text
