@@ -39,6 +39,10 @@ function cloneDefinition(definition: SymptomDefinition): SymptomDefinition {
   };
 }
 
+// A condition proposition can identify a symptom during parsing, but it
+// cannot be inserted as the noun phrase after a PRN preposition.
+export const DEFAULT_NOMINAL_SYMPTOMS: Record<string, SymptomDefinition> = {};
+
 export const DEFAULT_SYMPTOM_ENTRIES: SymptomDictionaryEntry[] =
   DEFAULT_SYMPTOM_SOURCE.map((symptom) => {
     const canonicalTerm =
@@ -60,6 +64,7 @@ export const DEFAULT_SYMPTOM_ENTRIES: SymptomDictionaryEntry[] =
         pushTerm(symptom.definition.i18n?.[locale]);
       }
     }
+    for (const key of seen) DEFAULT_NOMINAL_SYMPTOMS[key] = symptom.definition;
     for (const locale in symptom.definition.conditionI18n ?? {}) {
       if (Object.prototype.hasOwnProperty.call(symptom.definition.conditionI18n, locale)) {
         pushTerm(symptom.definition.conditionI18n?.[locale]);

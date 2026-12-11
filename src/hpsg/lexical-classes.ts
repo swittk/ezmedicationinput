@@ -1516,8 +1516,10 @@ export function eventRelativeTimeAt(
   if (!event) return undefined;
   const eventEnd = start + event.length;
   if (eventEnd >= limit) return undefined;
-  for (let index = start; index < limit; index++)
-    if (!quantityTokenAvailable(context, index)) return undefined;
+  if (context.state) {
+    for (let index = start; index < limit; index++)
+      if (!quantityTokenAvailable(context, index)) return undefined;
+  }
   const qualifierStart = tokens[eventEnd].lower === "," && eventEnd + 1 < limit ? eventEnd + 1 : eventEnd;
   const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[qualifierStart]));
   const qualified = relationHasSemanticClass(qualifier, "locative") ||

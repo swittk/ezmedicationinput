@@ -345,8 +345,8 @@ describe("a selected meal hold within a shared event list", () => {
       expect(formatSig(breakfastRow, "long", { locale, realizationMode: "normalized" })).toContain("100");
       const breakfastPreview = formatSig(breakfastRow, "long", { locale, realizationMode: "normalized" });
       expect.soft(breakfastPreview).toMatch(locale === "en"
-        ? /\bunless\s+(?:SBP|systolic BP)\s*(?:>\s*|(?:is\s+)?(?:over|greater than)\s+)100\b/iu
-        : /เว้นแต่\s*SBP\s*>\s*100\b/u);
+        ? /\bunless\s+(?:SBP|systolic BP)\s*(?:>\s*|(?:is\s+)?(?:over|greater than)\s+)100(?:\.0+)?\b(?![.,]\d)/iu
+        : /เว้นแต่\s*SBP\s*>\s*100(?:\.0+)?\b(?![.,]\d)/u);
     }
     expect(JSON.stringify(input)).toBe(saved);
   });
@@ -891,7 +891,9 @@ describe("FULL622901 complete timing and successor owners", () => {
             ? index === 0 ? /(?<![\d.])30 minutes before breakfast\b/iu : /(?<![\d.])(?:60 minutes|1 hour) after breakfast\b/iu
             : index === 0 ? /ก่อนอาหารเช้า\s*30\s*นาที/u : /หลังอาหารเช้า\s*(?:60\s*นาที|1\s*ชั่วโมง)/u;
           // Check each instillation, not an eye mentioned only in a withholding clause.
-          const directions = option.match(locale === "en" ? /\bInstill\b[^.;,\n]*/giu : /หยอด[^.;,\n]*/gu) ?? [];
+          const directions = option.split(/[.;,\n]/u)
+            .map(clause => clause.trim().replace(/^\(\s*/u, ""))
+            .filter(clause => locale === "en" ? /\bInstill\b/iu.test(clause) : clause.includes("หยอด"));
           if (directions.length === 1) {
             expect(directions[0]).toMatch(locale === "en"
               ? /\bleft eye and (?:the )?right eye\b/iu : /ตาซ้าย\s*ครั้งละ\s*1\s*หยด[^.;,\n]*และ\s*ตาขวา/u);
@@ -901,6 +903,7 @@ describe("FULL622901 complete timing and successor owners", () => {
               ? /^Instill\s+1\s+drop\b[^.;,\n]*\bright eye\b/iu : /^หยอดตาขวา\s*ครั้งละ\s*1\s*หยด/u);
           }
           for (const direction of directions) {
+            expect(direction).toMatch(locale === "en" ? /^Instill\b/iu : /^หยอด/u);
             expect(direction.match(locale === "en" ? /\bdrops?\b/giu : /หยด/gu)).toHaveLength(1);
             expect(direction).toMatch(timing);
           }
@@ -1311,6 +1314,49 @@ describe("FULL6293349824 local occurrence and endpoint ownership", () => {
             anchor: "coded-event", description: event, contextCode: { text: "postoperative physiotherapy" }
           });
           else expect(member.phaseEnd).toBeUndefined();
+        }
+        expect(input).toStrictEqual(before);
+      }
+    }
+    expect(options).toStrictEqual(saved);
+  });
+});
+
+describe("FULL6294756902 ADD phase ownership", () => {
+  it("I14 takes the continued onset from the new phase without changing its donor", () => {
+    const activity = (code: string, display: string) => ({ code, display, role: AdviceArgumentRole.Activity as const,
+      coding: { system: "urn:clinic:activity", code } });
+    const first = "postoperative physiotherapy", second = "supervised exercise";
+    const options = { instructionConceptMap: {
+      [first]: activity("postoperative-physiotherapy", first), [second]: activity("supervised-exercise", second)
+    } };
+    const saved = structuredClone(options);
+    for (const explicit of [true, false]) {
+      const source = "Take 1 tablet every 6 hours starting at " + first + ", then add 1 tablet at bedtime" +
+        (explicit ? " starting at " + second : "");
+      const parsed = parseSig(source, options);
+      for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)),
+        fresh(parsed.fhirNext)]) {
+        const before = structuredClone(input), course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(2);
+        const initial = course.stages[0].administrations[0], continued = course.stages[1].administrations;
+        // Compilation lifts an agreed onset to the stage; differing member boundaries stay local.
+        expect(initial.phaseStart ?? course.stages[0].start).toMatchObject({ anchor: "coded-event", description: "starting at " + first,
+          contextCode: { text: first, coding: [{ system: "urn:clinic:activity", code: "postoperative-physiotherapy" }] } });
+        expect(initial.schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
+        expect(continued.map(m => m.amounts[0].quantity?.value)).toEqual([1, 1]);
+        expect(continued[0].schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
+        expect(continued[1].schedule?.recurrence?.anchors).toEqual(["HS"]);
+        const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(preview.match(/\bbedtime\b/giu)).toHaveLength(1);
+        expect(preview).not.toMatch(/\bbedtime starting\b/iu);
+        if (explicit) expect(preview).toContain(second);
+        for (const member of continued) {
+          const onset = member.phaseStart ?? course.stages[1].start;
+          if (explicit) expect(onset).toMatchObject({ anchor: "coded-event",
+            description: "starting at " + second,
+            contextCode: { text: second, coding: [{ system: "urn:clinic:activity", code: "supervised-exercise" }] } });
+          else expect(onset).toBeUndefined();
         }
         expect(input).toStrictEqual(before);
       }

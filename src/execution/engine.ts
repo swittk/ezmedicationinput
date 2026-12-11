@@ -1162,6 +1162,10 @@ function inferWhenFallbackEntries(code: string, repeat: CanonicalRecurrence, cap
 /** Deferred callers retain their own quota and actual supply window. */
 type ExplicitEventStatus = {
   possible: boolean; from?: Date; end?: Date;
+  /** Only a resolved event position can independently open a dated visit. */
+  requireClock?: boolean;
+  /** Complete source instants that belong outside this admission window. */
+  outsideWindow?: number;
   /** The enclosing calendar filter also owns possible dates of a partial event. */
   eligibleDate?: (date: Date) => boolean;
   /** Range coordinates may precede the actual local-date domain after a delay. */
@@ -1199,6 +1203,7 @@ function exactTimingEventOccurrences(
   if (!qualified) for (const clock of repeat?.clocks ?? []) {
     expanded.push(clockEntry(clock, capture));
   }
+  if (eventStatus?.requireClock && !expanded.length) return [];
   // Explicit dates already select their occurrences; never infer an ordinal
   // from the query anchor. Apply only the supplied month-day membership here.
   const dayOfMonth = getTimingMonthDays(repeat);
@@ -1207,6 +1212,8 @@ function exactTimingEventOccurrences(
   const origins = capture ? new Map<Date, DueDoseOrigin[]>() : undefined;
   const record = (candidate: Date, value: string, entry?: ExpandedTime) => {
     candidates.push(candidate);
+    if (!expanded.length && eventStatus?.outsideWindow !== undefined && (candidate < begin || queryEnd && candidate >= queryEnd))
+      eventStatus.outsideWindow++;
     if (origins) origins.set(candidate, [{ kind: "date", value }, ...entry?.origins ?? []]);
   };
   const queryFrom = eventStatus?.from ?? from;
@@ -3203,6 +3210,7 @@ interface TreatmentStepWindow {
   capClock?: TreatmentWallClock;
   administrations: ResolvedAdministrationWindow[];
   completionPending?: boolean;
+  independentVisit?: boolean;
   dependencies?: PhaseDependencies;
   datedAdmissions?: ReadonlyArray<DatedPhaseAdmission>;
 }
@@ -3535,7 +3543,7 @@ function firstExplicitOpening(
 }
 
 function independentAppointmentOpening(
-  member: CanonicalAdministration, zone: string, clippedAt?: Date
+  member: CanonicalAdministration, zone: string, clippedAt?: Date, options?: NextDueDoseOptions
 ): ReturnType<typeof firstExplicitOpening> {
   const events = member.schedule?.explicitEvents;
   if (!events?.length || member.calendarPredicate || member.phaseStart || isPreviousPhaseAnchor(member.phaseEnd?.anchor) ||
@@ -3548,6 +3556,18 @@ function independentAppointmentOpening(
   const visitFloor = clippedAt && !member.anchoredLength && !repeat?.courseLength && !repeat?.courseLengthRange &&
     !repeat?.countUnresolved && !repeat?.sharedCount && repeat?.count === undefined && repeat?.countMax === undefined &&
     !getTimingOccurrenceCap(repeat) && !hasPeriodLimits(member) && !hasLifetimeLimit(member) ? clippedAt : undefined;
+  // A complete date and a configured event can place an isolated visit.
+  // Resolve it in the ordinary date reader. An empty expansion cannot use
+  // the calendar day's lower bound as an administration.
+  if (visitFloor && !displacement && repeat?.anchors?.length && !repeat.calendarWindow &&
+      !member.asNeeded && !member.predicate && !member.choice && !member.choiceIssue &&
+      !repeat.activityTiming?.length && resolvedEventOffsetMinutes(repeat) !== null &&
+      events.every(event => event.length === 10)) {
+    const first = exactTimingEventOccurrences(member, member.schedule!, repeat,
+      resolveExecutionConfig(options ?? {}, zone), visitFloor, null, null, zone, 1, 0, false, false,
+      { possible: false, requireClock: true })?.[0];
+    return first ? { instant: new Date(occurrenceTime(first)), clinicalOpeningKnown: true } : null;
+  }
   const first = firstExplicitOpening(events, zone, Math.min(0, displacement), false,
     !displacement && !repeat?.anchors?.length && !repeat?.activityTiming?.length, visitFloor);
   return first && clippedAt && first.instant < clippedAt ? null : first;
@@ -3691,7 +3711,7 @@ function treatmentStepWindow(
   predecessorPoint?: Date,
   deferFiniteCompletion = false,
   capContext?: MedicationContext,
-  repetitionWindow?: { start: Date; end: Date; capClock?: TreatmentWallClock },
+  repetitionWindow?: TreatmentStepRepetition["window"],
   cycleEnd?: Date,
   nextStageIndex = index + 1,
   boundFiniteCompletion = false,
@@ -3711,7 +3731,7 @@ function treatmentStepWindow(
     ? (edge: DatedPhaseAdmission["edge"], sourceIndex: number, admission: DatedSuccessorAdmission) => {
         captured.push({ edge, sourceIndex, admission });
       } : undefined;
-  let clinicalOpeningKnown = Boolean(repetitionWindow ||
+  let clinicalOpeningKnown = repetitionWindow ? repetitionWindow.clinicalOpeningKnown : Boolean(
     options?.orderedAt !== undefined && (options as PhaseCountOptions).clinicalOpeningKnown !== false ||
     (!stage.start || isPreviousPhaseAnchor(stage.start.anchor)) &&
       (index > 0 || (options as PhaseCountOptions | undefined)?.initialStageCompletion) && previousEnd);
@@ -4024,7 +4044,7 @@ interface TreatmentStepRepetition {
   readonly clock?: TreatmentWallClock;
   readonly advance?: ((at: Date) => Date | null) | null;
   readonly civil: boolean;
-  readonly window?: { start: Date; end: Date; capClock?: TreatmentWallClock };
+  readonly window?: { start: Date; end: Date; capClock?: TreatmentWallClock; clinicalOpeningKnown: boolean };
 }
 interface PlannedTreatmentStep {
   index: number;
@@ -4087,7 +4107,10 @@ function nextTreatmentStepRepetition(
     // Repetition continues from the resolved exclusive end. Reapplying
     // the original offsets to a shifted treatment anchor can overlap
     // clamped months; member treatment anchors remain owned by the course.
+    // Stepping an elapsed or civil window cannot turn a search origin into
+    // a clinical order. Absolute member origins retain their own proof.
     repetitionWindow = { start: window.end, end: nextEnd,
+      clinicalOpeningKnown: window.administrations.every(member => member.clinicalOpeningKnown !== false),
       capClock: civilRepetition ? window.capClock : getTimeParts(window.end, timeZone) };
   }
   return { course: localCourse, anchor: localAnchor, clock: localClock,
@@ -4123,7 +4146,7 @@ function* independentAppointments(
   if (!closed) return;
   for (let sourceIndex = 0; sourceIndex < next.administrations.length; sourceIndex++) {
     const member = next.administrations[sourceIndex];
-    const eligible = independentAppointmentOpening(member, timeZone, closed);
+    const eligible = independentAppointmentOpening(member, timeZone, closed, options);
     if (!eligible) continue;
     // An eligibility floor can admit an isolated visit. Neither a visit nor
     // its floor proves when the previous phase completed.
@@ -4133,7 +4156,7 @@ function* independentAppointments(
       capContext, undefined, cycleEnd, undefined, detail, undefined, false, clinicalOpeningKnown);
     dated.sourceIndex = sourceIndex;
     yield { index: nextStageIndex, stage: next, repetition: 0, nextStageIndex: nextStageIndex + 1,
-      window: { start: opening, administrations: [dated] } };
+      window: { start: opening, administrations: [dated], independentVisit: true } };
   }
 }
 
@@ -4198,7 +4221,21 @@ function* treatmentStepWindows(
         if (!deferFiniteCompletion && nextStageIndex < stopBeforeStage)
           yield* independentAppointments(course, step, anchor, timeZone, sourceClock, options,
             deferFiniteCompletion, capContext, cycleEnd, detail);
-        return;
+        // The intervening stage never opened as a whole. Its independent
+        // visits have already been offered, including by the chronological
+        // collector. Resume only at a new, independently anchored boundary.
+        const restart = nextStageIndex + 1 < stopBeforeStage ? course.stages[nextStageIndex + 1] : undefined;
+        if (!restart?.start || options?.orderedAt === undefined ||
+            (options as PhaseCountOptions).clinicalOpeningKnown === false ||
+            restart.start.anchor !== "treatment-start" && restart.start.anchor !== "treatment-day-start" ||
+            isPreviousPhaseAnchor(restart.end?.anchor) || restart.administrations.some(member =>
+              isPreviousPhaseAnchor(member.phaseStart?.anchor) || isPreviousPhaseAnchor(member.phaseEnd?.anchor)) ||
+            !independentVisitFloor(window, course.stages[nextStageIndex])) return;
+        nextStageIndex++;
+        previousEnd = predecessorPoint = undefined;
+        predecessorClock = undefined;
+        offered = undefined;
+        break;
       }
       previousEnd = window.end;
       predecessorPoint = window.completionPoint;
@@ -10834,7 +10871,7 @@ function requireResolvedSuccessorSupplyWindow(
       const member = successor.administrations[memberIndex];
       // The ordinary visit traversal accounts for this appointment. Its
       // own clock cannot witness ambiguity in a different member's opening.
-      if (visitFloor && independentAppointmentOpening(member.administration, zone, visitFloor)) continue;
+      if (visitFloor && independentAppointmentOpening(member.administration, zone, visitFloor, options)) continue;
       const end = minDate(queryEnd, cycleOwnedAdministrationEnd(successor, member, eventCycleEnd));
       const query: PhaseCountOptions = {
         ...options, from: member.eligibleFrom, orderedAt: member.recurrenceOrigin,
@@ -11252,9 +11289,9 @@ function calculateCourseTotalUnits(
       waitingMemberInQuery ||= window.administrations.some(member =>
         member.administration.sourceMember !== undefined &&
         dependencies.waiting.has(member.administration.sourceMember) && waitingBeyondClip(member, queryEnd, zone));
-    // After a clipped transition the step iterator can only yield individual
-    // appointments. None can establish a boundary for a later dependent step.
-    const needsTransition = !unresolvedClippedTransition && !window.end && index + 1 < course.stages.length;
+    // A visit cannot open dependent siblings. A later authored treatment
+    // start owns a normal window and may have transitions of its own.
+    const needsTransition = !window.independentVisit && !window.end && index + 1 < course.stages.length;
     const clippedWithoutCompletion = needsTransition &&
       window.administrations.some(member => member.endExclusive && !member.completionEnd);
     if (needsTransition) {
@@ -11416,7 +11453,7 @@ function calculateCourseTotalUnits(
       // Even a zero subtotal has an entry when the query overlaps the earlier
       // window. It proves nothing about a dependent stage beyond the clip.
       const next = course.stages[index + 1];
-      dependentInQuery = !capacityOnly && !proveSuccessor && queryStart < queryEnd &&
+      dependentInQuery ||= !capacityOnly && !proveSuccessor && queryStart < queryEnd &&
         needsClippedCompletion(window, next, queryEnd, zone);
       unresolvedClippedTransition = true;
     }
@@ -11591,7 +11628,8 @@ function selectDailyMealClockEntries(repeat: CanonicalRecurrence, entries: Expan
   return entries;
 }
 /** An explicit clock and an independent event can coexist on a daily order.
- * Require the same typed Time qualifier used to join them in the preview. */
+ * The coded position can qualify the single daily clock. Display text
+ * stays on the instruction and cannot create an extra administration. */
 function singleQualifiedClock(
   dosage: CanonicalAdministration, repeat: CanonicalRecurrence, capture: boolean
 ): ExpandedTime | undefined {
@@ -11878,6 +11916,7 @@ function explicitAdministrationCompletion(
   };
   const ownedEnd = earlierDate(absoluteEventCycleBoundary(dosage, cycleEnd) ?? null, admissionEnd ?? null) ?? undefined;
   const eventStatus: ExplicitEventStatus = { possible: false, end: ownedEnd };
+  if (!localAdmission) eventStatus.outsideWindow = 0;
   const count = repeat ? repeatOccurrenceCap(repeat) : undefined;
   // A recorded start owns occupancy independently of any finite allowance.
   // The chronological collector still owns all of its own history.
@@ -11908,11 +11947,12 @@ function explicitAdministrationCompletion(
   if (!last) return undefined;
   const completion = completionAfterAcceptedAdministration(dosage, last, zone, purpose);
   // With no clock expansion each source event contributes at most one start.
-  // Equal cardinality proves the sorted, deduplicated prefix covers every
-  // source event in this window. A search limit alone cannot prove that.
+  // Account for every source row: one distinct admitted-window opportunity
+  // or an instant proved outside by the same date reader. Duplicates, partial
+  // dates and a truncated in-window prefix cannot establish exhaustion.
   return completion && !localAdmission && !eventStatus.possible && !dosage.schedule?.code &&
     !repeat?.clocks?.length && !repeat?.anchors?.length && !repeat?.activityTiming?.length &&
-    ownedCount === dosage.schedule?.explicitEvents?.length
+    ownedCount + (eventStatus.outsideWindow ?? 0) === dosage.schedule?.explicitEvents?.length
     ? { ...completion, explicitThrough: last } : completion;
 }
 interface FiniteAdministrationResult {

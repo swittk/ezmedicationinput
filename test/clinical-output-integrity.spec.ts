@@ -315,7 +315,7 @@ describe("independent wording coverage", () => {
         wording: { i18n: fixture.labels } });
       for (const style of ["short", "long"] as const) {
         const text = formatSig(input, style, { locale: "th-TH", realizationMode: "normalized" });
-        expect(text).toContain(fixture.expected);
+        expect(text).toContain("เฉพาะเมื่อ " + fixture.expected);
         if (fixture.name === "base and regional") expect(text).not.toContain("มีผื่นทั่วไป");
       }
       const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
@@ -485,7 +485,9 @@ describe("FULL621260 complete public PRN wording and translation scope", () => {
           expect(reason.coding![0]._display).toBeUndefined();
         }
         expect(formatSig(input, "short", { locale: "en", realizationMode: "normalized" })).toContain("left eyebrow");
-        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("คัน");
+        const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(thai).toContain("คัน");
+        expect(thai).toMatch(/\bleft eyebrow\b|คิ้ว(?:ข้าง)?ซ้าย/iu);
         expect(course.instruction).toBe(source);
         expect(input).toEqual(before);
       }

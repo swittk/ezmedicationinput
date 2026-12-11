@@ -153,6 +153,9 @@ reviews:
     # qualification; reserve this provider path for the newly changed surface owner.
     - "!test/symptom-terminology.spec.ts"
     - "!test/review-wording-time-621388.spec.ts"
+    # Keep the changed suggestion logic in review. The unchanged cadence
+    # suite retains all 74 assertions in complete local qualification.
+    - "!test/counted-cadence.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |

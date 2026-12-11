@@ -19,7 +19,7 @@ import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd, hasGovernedRouteAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { cadenceNominalEnd, courseEndNominalAt, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, eventOffsetMinutes, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { cadenceNominalEnd, courseStartNominalAt, courseEndNominalAt, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, eventOffsetMinutes, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
@@ -79,6 +79,7 @@ import {
   compactDurationParts,
   EVENT_ARTICLE_TOKENS,
   EVENT_PREPOSITIONS,
+  NEXT_DAY_START_LEADS,
   EVENT_OFFSET_ARTICLES,
   EVENT_OFFSET_FRACTIONS,
   INSTRUCTION_DURATION_APPROXIMATION_LEADS,
@@ -2839,10 +2840,17 @@ function trailingTimeArgument(
 }
 
 const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
-  let time = trailingTimeArgument(c.parts, c.argumentStart, c.segmentEnd, c.input, c.options, c.relIndex, c.relation, c.offset);
-  let selectedDuration: AdviceArgument | undefined;
-  let ownsTemporalTail = false;
-  if (time && !time.argument.quantity && c.duration?.span) {
+  // A terminal, governed duration closes the preceding temporal complement.
+  // A measured lead before the event remains part of the time itself.
+  const followingDuration = c.relIndex >= c.argumentStart && c.relationTargetEnd < c.segmentEnd &&
+    relationHasGrammarFeature(c.relation, "timeComplement") && c.duration?.relation === AdviceRelation.For &&
+    c.duration.span?.start === c.offset + c.parts[c.relationTargetEnd].sourceStart &&
+    c.duration.span.end === c.offset + c.parts[c.segmentEnd - 1].sourceEnd ? c.duration : undefined;
+  const timeEnd = followingDuration ? c.relationTargetEnd : c.segmentEnd;
+  let time = trailingTimeArgument(c.parts, c.argumentStart, timeEnd, c.input, c.options, c.relIndex, c.relation, c.offset);
+  let selectedDuration = time ? followingDuration : undefined;
+  let ownsTemporalTail = selectedDuration !== undefined;
+  if (!selectedDuration && time && !time.argument.quantity && c.duration?.span) {
     const measuredRelationIndex = partIndexAfterAbsoluteSourceEnd(c.parts, c.duration.span.end, c.offset);
     const relationToken = measuredRelationIndex === undefined ? undefined : c.parts[measuredRelationIndex];
     const measuredRelation = relationToken ? actionArgumentRelation(key(relationToken)) : undefined;
@@ -4584,6 +4592,12 @@ function actionTailIsRegimenModifier(
 ): boolean {
   const token = key(parts[index]);
   if (!token) return false;
+  // A registered course opening belongs to the regimen, outside any
+  // preceding event complement of the administration or adjustment.
+  if (index > argumentStart && NEXT_DAY_START_LEADS.has(token) && !negatedAction && !governedComplement &&
+      definitionCanRepresentPrimaryAdministration(definition) &&
+      courseStartNominalAt({ tokens: parts, options }, index) &&
+      explicitDoseLexicalEnd(parts, argumentStart, options, index) !== undefined) return true;
   // A withholding verb can select an elliptical temporal DOSE nominal. That
   // argument is not an additional global administration timing modifier.
   // A complete registered nominal may place its dose head after coordinated

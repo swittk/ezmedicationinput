@@ -564,7 +564,9 @@ export function appendLongAdministrationTiming(
   const frequency = richTiming?.coversSingleEvent ? richTiming.frequencyWithoutEvent : timing.frequency;
   if (frequency) parts.push(frequency);
   if (timing.event && !richTiming?.coversSingleEvent) parts.push(timing.event);
-  else if (richTiming) {
+  // A joined frequency already includes the event, qualifier and clock.
+  // Restore the latter two only when the action displaced that event.
+  else if (richTiming?.coversSingleEvent) {
     if (richTiming.independentTiming) parts.push(richTiming.independentTiming);
     if (richTiming.clock) parts.push(richTiming.clock);
   }

@@ -5507,7 +5507,7 @@ describe("FULL623865 Review complete semantic and preview siblings", () => {
         expect(th).toMatch(/^กลั้วคอ\s*10\s*มิลลิลิตร[^.;]*(?<![\d.,])30\s*วินาที/u);
         expect(th).toMatch(/^กลั้วคอ[^.;\n]*วันละ\s*2\s*ครั้ง/u);
         if (fixture.lead === "unless") {
-          expect(text("en")).toMatch(/\bGargle\b[^.;]*(?<![\d.,])30\s+seconds\b[^.;]*\bunless\b[^.;]*\bpain\b/iu);
+          expect(text("en")).toMatch(/^Gargle 10 mL for 30 seconds twice daily unless pain\b/iu);
           expect(text("th")).toMatch(/(?:กลั้ว|บ้วน)[^.;]*(?<![\d.,])30\s*วินาที[^.;]*เว้นแต่[^.;]*pain/iu);
         } else {
           expect(text("th")).toMatch(/(?:กลั้ว|บ้วน)[^.;]*(?:ถ้า|หาก|เมื่อ)(?:มีอาการ|มี|รู้สึก)?\s*(?:ปวด|เจ็บ|pain)/iu);
@@ -16111,6 +16111,24 @@ describe("FULL6293349824 direct and measured call guards", () => {
     }
     expect(source).toStrictEqual(before);
   }
+
+  it("FULL6294756902 I13 preserves a shared display when the row names only generic symptoms", () => {
+    const source = "If symptoms occur, call the clinic";
+    const display = "Dizziness on standing";
+    for (const selected of [source, "If dizziness on standing, call the clinic"]) {
+      const graph = callGraph(source);
+      const codings = ["a", "b"].map(id => ({ id, system: "http://snomed.info/sct", code: "404640003", display }));
+      graph.relations = [{ kind: AdviceRelation.If, toActionIndex: 0, span: { start: 0, end: source.indexOf(",") },
+        condition: { role: AdviceArgumentRole.Condition, text: "", codings } }];
+      const row = doseRow(graph);
+      row.additionalInstruction = [{ text: source, _text: translation("en", selected) }];
+      checkCall(row, "en", preview => {
+        expect(preview.toLowerCase()).toContain(selected.toLowerCase());
+        expect(preview.match(/\bcall the clinic\b/giu)).toHaveLength(1);
+        expect(preview.match(/\bif dizziness on standing\b/giu)).toHaveLength(1);
+      });
+    }
+  });
 
   it("I10 keeps a code-only dizziness guard beside a broader row and avoids repeating a named guard", () => {
     const source = "If symptoms occur, call the clinic";

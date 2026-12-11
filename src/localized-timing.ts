@@ -205,23 +205,31 @@ function isBedtimeOnlyWhen(
  * position. Independent event phrases remain in the caller's existing list. */
 export function appendLocalizedClockAndQualifiers(
   events: string[], qualifiers: ReadonlyMap<CanonicalAdditionalInstructionExpr, string> | undefined,
-  timingText: string | undefined, clock: string | undefined, schedule: CanonicalScheduleExpr
+  timingText: string | undefined, clock: string | undefined, schedule: CanonicalScheduleExpr,
+  independent?: ReadonlyMap<CanonicalAdditionalInstructionExpr, string>
 ): void {
   // One supplied clock can be only one part of a multi-dose day. Join
   // only an unshifted qualifier for the sole daily position.
   const bareBedtime = schedule.timingTextIsLiteral && schedule.timingCode === EventTiming["Before Sleep"] &&
     timingText === schedule.timingCode;
-  if (clock && schedule.timeOfDay?.length === 1 && (!timingText || bareBedtime) && !events.length && qualifiers?.size === 1 &&
+  // A separately worded instruction can still carry the typed anchor of
+  // one daily clock. Join only the two schedule labels, leaving its full
+  // instruction in the independent advice shared by both language packs.
+  const separate = !qualifiers?.size && independent?.size === 1 && events.length === 1 &&
+    schedule.when?.length === 1 && !timingText;
+  const candidate = separate ? independent : !events.length ? qualifiers : undefined;
+  if (clock && schedule.timeOfDay?.length === 1 && (!timingText || bareBedtime) && candidate?.size === 1 &&
       schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
       schedule.frequencyMax === undefined && inferExplicitDailyFrequency(schedule) === 1) {
-    const [instruction, phrase] = qualifiers.entries().next().value!;
+    const [instruction, phrase] = candidate.entries().next().value!;
     const position = temporalInstructionPosition(instruction);
     const when = schedule.when?.length ? schedule.when : schedule.timingCode && !bareBedtime
       ? timingPreviewDescriptor(schedule.timingCode)?.when : undefined;
     const anchor = when?.length === 1 ? when[0] : bareBedtime && !when?.length ? EventTiming["Before Sleep"] : undefined;
-    if (position && (!bareBedtime || position === EventTiming["Before Sleep"]) &&
+    if (position && (!separate || position === anchor) && (!bareBedtime || position === EventTiming["Before Sleep"]) &&
         positionQualifiesClock(position, schedule.timeOfDay[0], anchor)) {
-      events.push(phrase + " " + clock);
+      if (separate) events[0] += " " + clock;
+      else events.push(phrase + " " + clock);
       return;
     }
   }

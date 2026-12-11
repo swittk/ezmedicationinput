@@ -312,7 +312,10 @@ export function proceduralInstructionProgram(
       !frameActionDefinition(next, context.options)?.adviceClauseHead;
     if (/[.!?;]/u.test(gap) || hasConditionalAdviceBoundary(context, previous.span.end, next.span.start) ||
         !sharesProhibition && !localSibling && !instructionActionsAreSequenced(context, previous.span.end, next.span.start) &&
-        coordinationConnectorKind(gap) !== "disjunction") break;
+        !context.tokens.some(token => token.sourceStart >= previous.span.end && token.sourceEnd <= next.span.start &&
+          coordinationConnectorKind(normalizeTokenLower(token)) === "disjunction" &&
+          !context.state.input.slice(previous.span.end, token.sourceStart).trim() &&
+          !context.state.input.slice(token.sourceEnd, next.span.start).trim())) break;
     result.push(next);
     previous = next;
   }

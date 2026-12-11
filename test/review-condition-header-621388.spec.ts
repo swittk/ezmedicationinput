@@ -44,7 +44,7 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
         expect(members[0].predicate).toMatchObject({
           kind: "not", condition: { kind: "state", name: "pain", expected: true, text: "pain" }
         });
-        expect(preview(input, "en")).toMatch(/unless[^.]*pain/iu);
+        expect(preview(input, "en")).toMatch(/^Gargle 10 mL for 30 seconds twice daily unless pain\b/iu);
         const th = preview(input, "th");
         expect(th).toMatch(twiceDailyGargle);
         expect(th).toMatch(/เว้นแต่[^.]*pain/iu);

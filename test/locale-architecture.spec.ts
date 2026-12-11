@@ -12304,7 +12304,7 @@ describe("FULL6290763737 independent actions and condition fields", () => {
         translation("dizziness " + label)), group("conditionTiming", ...clock("08:00", "08:00", source)))],
       (preview, graph) => {
         expect(graph.relations![0].conditionTiming).toMatchObject({ text: source, i18n: { en: "08:00" } });
-        expect(preview).toContain(expected);
+        expect(preview).toContain("Call the clinic if dizziness " + expected + ".");
         expect(preview.match(/15 minutes before 08:00/gu)).toHaveLength(1);
         expect(preview.split("on dialysis days")).toHaveLength(source === full ? 2 : 1);
       });
@@ -12350,13 +12350,13 @@ describe("FULL6290763737 independent actions and condition fields", () => {
   });
 
   const thaiLabel = (label: string) => group("translation", code("locale", "th"), str("text", label));
-  function thaiCallViews(time?: Field, condition?: Field) {
+  function thaiCallViews(time?: Field, condition?: Field, relation?: Field) {
     const action = group("action", code("force", "instruction"), str("predicateLemma", "call"),
       str("predicateDisplay", "Call"), str("semanticClass", "communication"),
       { url: "spanStart", valueInteger: 0 }, { url: "spanEnd", valueInteger: 15 },
       str("sourceText", "Call the clinic"),
       group("argument", code("role", "object"), str("text", "the clinic"), thaiLabel("คลินิก")),
-      ...(time ? [time] : []));
+      ...(relation ? [relation] : []), ...(time ? [time] : []));
     const row = { ...dose(), extension: [group("urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
       code("sourceLocale", "en"), action, ...(condition ? [guard(condition)] : []))] };
     return [fresh<FhirDosage[]>([row]), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })];
@@ -12404,6 +12404,34 @@ describe("FULL6290763737 independent actions and condition fields", () => {
       expect(order).toStrictEqual(before);
     }
   });
+
+  for (const [id, normalized, anchor, supplied] of [
+    ["I11", "08:00", "08:00", thaiLabel("08:00")],
+    ["I12", "CM", "breakfast", translation("breakfast")]
+  ] as const) {
+    it("FULL6294756902 " + id + " retains the dialysis restriction on a measured call before " + anchor, () => {
+      const source = "15 minutes before " + anchor + " on dialysis days";
+      const before = code("relation", "before");
+      for (const inherited of [true, false]) {
+        const time = group("argument", code("role", "time"), ...(inherited ? [] : [before]),
+          str("text", source), str("normalized", normalized), group("quantity",
+            { url: "value", valueDecimal: 15 }, str("unit", "min")), supplied);
+        for (const input of thaiCallViews(time, undefined, inherited ? before : undefined)) {
+          const original = structuredClone(input);
+          const action = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions[0];
+          expect(action.predicate.lemma).toBe("call");
+          const arg = action.args[1];
+          expect(arg).toMatchObject({ role: "time", text: source, normalized, quantity: { value: 15, unit: "min" } });
+          expect(arg.relation ?? action.relation).toBe(AdviceRelation.Before);
+          const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+          expect(th.split(source)).toHaveLength(2);
+          expect(th.match(/15/gu)).toHaveLength(1);
+          expect(hasUntranslatedText(input, "th")).toBe(true);
+          expect(input).toStrictEqual(original);
+        }
+      }
+    });
+  }
 
   it("INC6291747763 I02 audits the dialysis-day restriction retained beside a bare Thai clock", () => {
     const source = "15 minutes before 08:00 on dialysis days";
@@ -12529,8 +12557,24 @@ describe("FULL6290763737 independent actions and condition fields", () => {
         { url: "expected", valueBoolean: true }, group("wording", code("role", "condition"), str("text", "eye pain"),
           finding(id), ...(second ? [finding(second)] : []))]);
     };
+    const left = eye("left"), right = eye("right"), saved = structuredClone([left, right]);
+    for (const [a, b, side] of [[left, right, "left"], [right, left, "right"]] as const) {
+      const member = importCanonicalCourse(a).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({
+        kind: "state", name: "eye pain", expected: true,
+        wording: { codings: [{ system: "urn:clinic:eye-pain", code: side }] }
+      });
+      // These are wording Codings without an independently asserted finding.
+      const clinical = release626347.compareDosages(a, b);
+      expect(clinical.differences.some(difference => difference.reason === "input")).toBe(false);
+      expect(clinical.status).not.toBe("equivalent");
+      expect(release626347.areDosagesEquivalent(a, b)).toBe(false);
+      expect(release626347.compareDosages(a, b, { policy: { unknownContent: "exact" } }).status)
+        .toBe("different");
+    }
+    expect([left, right]).toStrictEqual(saved);
     for (const [a, b, equal] of [
-      [eye("left"), eye("right"), false], [eye("left"), eye("left", "coding"), true],
+      [eye("left"), eye("left", "coding"), true],
       [eye("left"), eye("left", "argumentCoding", "right"), false]
     ] as const) {
       const before = structuredClone([a, b]);
@@ -12538,6 +12582,81 @@ describe("FULL6290763737 independent actions and condition fields", () => {
       expect(release626347.areDosagesEquivalent(b, a)).toBe(equal);
       expect([a, b]).toStrictEqual(before);
     }
+  });
+
+  function guardWithCodes(name: string, entries: release626347.FhirCoding[], finding?: release626347.FhirCoding) {
+    return independent([code("kind", "state"), str("name", name), str("text", name),
+      { url: "expected", valueBoolean: true }, ...(finding ? [{ url: "finding", valueCoding: finding }] : []),
+      group("wording", code("role", "condition"), str("text", name),
+        ...entries.map(valueCoding => ({ url: "argumentCoding", valueCoding })))]);
+  }
+
+  it("FULL6294756902 I01 rejects opposite explicit findings even when each is repeated in its own wording", () => {
+    const eye = (side: string) => {
+      const finding = { system: "urn:clinic:eye-pain", code: side };
+      const input = guardWithCodes("eye pain", [finding], finding);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].predicate).toMatchObject({
+        name: "eye pain", finding, wording: { codings: [finding] }
+      });
+      return input;
+    };
+    const left = eye("left"), right = eye("right");
+    compare(left, right, "different");
+    compare(left, eye("left"), "equivalent");
+    for (const [en, th] of [[left, right], [right, left], [left, eye("left")]]) {
+      const before = structuredClone({ en, th });
+      expect(release626347.combineMultilingualDosages({ en, th }).ok).toBe(th !== right && en !== right);
+      expect({ en, th }).toStrictEqual(before);
+    }
+  });
+
+  it("FULL6294756902 B07 matches a redundant explicit dizziness finding anywhere in its repeated codings", () => {
+    const clinic = { system: "urn:clinic:observations", code: "dizziness" };
+    const snomed = { system: "http://snomed.info/sct", code: "404640003" };
+    for (const representations of [[clinic, snomed], [snomed, clinic]]) {
+      const a = guardWithCodes("dizziness", representations, snomed);
+      const b = guardWithCodes("dizziness", representations);
+      expect(importCanonicalCourse(a).stages[0].administrations[0].predicate).toMatchObject({
+        finding: snomed, wording: { codings: representations }
+      });
+      compare(a, b, "equivalent");
+    }
+  });
+
+  it("FULL6294756902 B05 separates the procedure's bedtime anchor and three-week duration", () => {
+    const source = "Reinsert the ring before bedtime for 3 weeks";
+    procedure(source, action => {
+      const times = action.args.filter(arg => arg.role === AdviceArgumentRole.Time);
+      const durations = action.args.filter(arg => arg.role === AdviceArgumentRole.Duration);
+      expect(times).toMatchObject([{ relation: AdviceRelation.Before, text: "bedtime" }]);
+      expect(durations).toMatchObject([{ relation: AdviceRelation.For, quantity: { value: 3, unit: "wk" } }]);
+      expect(source.slice(durations[0].span!.start, durations[0].span!.end)).toBe("for 3 weeks");
+      expect(times[0].quantity).toBeUndefined();
+    });
+  });
+
+  it("FULL6294756902 B08 suggests nominal reasons after for and keeps a separate conditional clause", () => {
+    const options = { locale: "en", limit: 15 };
+    const candidates = suggestSig("Use as needed for y", options);
+    expect(candidates.some(text => /for you have\b/iu.test(text))).toBe(false);
+    expect(suggestSig("Use as needed for vag", options)).toContain("Use as needed for vaginal discharge");
+    const prn = parseSig("Use 1 tablet if you have vaginal discharge");
+    for (const view of [prn.meta.canonical.course!, fresh<FhirDosage[]>(release626347.toFhirR5Dosages(prn.fhir, prn.course)),
+      fresh<FhirR6DosageInstruction>(prn.fhirNext)]) {
+      const before = structuredClone(view);
+      const member = importCanonicalCourse(view).stages[0].administrations[0];
+      expect(member.asNeeded).toBe(true);
+      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/\b1 tablet\b.*\bas needed for vaginal discharge\b/iu);
+      expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toContain("ตกขาว");
+      expect(view).toStrictEqual(before);
+    }
+    const parsed = parseSig("Use 1 tablet only if you have vaginal discharge");
+    expect(parsed.meta.canonical.course!.stages[0].administrations[0].predicate)
+      .toMatchObject({ kind: "state", expected: true, text: "you have vaginal discharge" });
+    expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" }))
+      .toMatch(/\bif you have vaginal discharge\b/iu);
   });
 
   it("B05 compares singleton measurement fields by name without certifying a changed cutoff or annotation", () => {
@@ -12572,5 +12691,74 @@ describe("FULL6290763737 independent actions and condition fields", () => {
     expect(isModeledConditionExtension(group("condition", left, right, all, all))).toBe(false);
     expect(isModeledConditionExtension(group("condition", left, right, { ...all, id: "annotated" }))).toBe(false);
     expect(reordered).toStrictEqual(original);
+  });
+});
+
+describe("FULL6294756902 procedure and course ownership", () => {
+  function views(source: string) {
+    const result = parseSig(source, { locale: "en" });
+    const json = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+    return [result.meta.canonical.course!, json(release626347.toFhirR5Dosages(result.fhir, result.course)), json(result.fhirNext!)];
+  }
+
+  it("B02 scopes a fronted trigger across each licensed alternative and stops at a sentence", () => {
+    const previous = release626347.getMedicationLexerLocalePack("en")!;
+    release626347.registerMedicationLexerLocalePack({
+      ...previous, apply(tokens, input) {
+        return previous.apply(tokens, input).map(token =>
+          token.lower === "alternatively" ? { ...token, canonical: "or" } : token);
+      }
+    });
+    try {
+      for (const tail of [" or contact the clinic", " alternatively contact the clinic", ". Contact the clinic"]) {
+        for (const input of views("If bleeding continues, call your doctor" + tail)) {
+          const before = structuredClone(input);
+          const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+          expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(["call", "contact"]);
+          const guards = graph.relations!.filter(edge => edge.kind === AdviceRelation.If);
+          expect(guards.map(edge => edge.toActionIndex)).toEqual(tail.startsWith(".") ? [0] : [0, 1]);
+          for (const edge of guards) expect(edge.condition).toMatchObject({ text: "bleeding continues" });
+          expect(input).toStrictEqual(before);
+        }
+      }
+    } finally { release626347.registerMedicationLexerLocalePack(previous); }
+  });
+
+  it("B03 keeps a seven-day course independent of a water or milk choice", () => {
+    for (const lead of ["", "for "]) {
+      for (const input of views("Take 1 tablet daily " + lead + "7 days with water or with milk")) {
+        const before = structuredClone(input);
+        const members = importCanonicalCourse(input).stages[0].administrations;
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        const schedule = members[0].schedule?.recurrence;
+        expect(schedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", courseLength: { value: 7 } });
+        expect(schedule?.courseLength?.code ?? schedule?.courseLength?.unit).toBe("d");
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en).toMatch(/\b1 tablet\b.*\bonce daily for 7 days\b.*\bwith water or (?:with )?milk\b/iu);
+        expect(input).toStrictEqual(before);
+      }
+    }
+    for (const input of views("Take 1 tablet daily 15 minutes before breakfast or before dinner")) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members[0].schedule?.recurrence).toMatchObject({ anchors: ["ACM"], offset: 15 });
+      for (const member of members) expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+    }
+  });
+
+  it("B04 renders the manner of closing the eyes once alongside the duration", () => {
+    for (const gentle of [true, false]) {
+      for (const input of views("You should " + (gentle ? "gently " : "") + "close eyes for 1 minute")) {
+        const before = structuredClone(input);
+        const action = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions[0];
+        expect(action.args.filter(arg => arg.role === AdviceArgumentRole.Manner).map(arg => arg.text))
+          .toEqual(gentle ? ["gently"] : []);
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe(gentle ? "Should close the eye gently for 1 minute." : "Should close the eye for 1 minute.");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toBe(gentle ? "ควรหลับตาเบาๆ 1 นาที." : "ควรหลับตา 1 นาที.");
+        expect(input).toStrictEqual(before);
+      }
+    }
   });
 });

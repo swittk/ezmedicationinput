@@ -1,4 +1,4 @@
-import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { ParserState } from "./parser-state";
 import { mergeI18nRecords } from "./fhir-translations";
 import {
@@ -326,9 +326,15 @@ function applySiteDefinition(
           : text;
         if (registered && modifiers?.length && adapter.bodySiteNominalModifiers) {
           const selected = resolveBodySitePhrase(wholeText, undefined, { allowTerminalModifierInheritance: true });
+          // With no selected scalar, a coding for the same broader head
+          // carries the source side into this whole-label comparison.
+          const head = internal.siteLookupRequest?.canonical;
+          const inherited = !selectedText && head && splitBodySiteLaterality(head);
+          const sided = inherited && head && coding?.code && (coding.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM &&
+            DEFAULT_BODY_SITE_SNOMED[inherited.baseText]?.coding?.code === coding.code
+            ? DEFAULT_BODY_SITE_SNOMED[head]?.coding : undefined;
           const sourceCoding = selectedText && resolveBodySitePhrase(selectedText)?.coding ||
-            coding || (internal.siteLookupRequest?.canonical
-              ? DEFAULT_BODY_SITE_SNOMED[internal.siteLookupRequest.canonical]?.coding : undefined);
+            sided || coding || (head ? DEFAULT_BODY_SITE_SNOMED[head]?.coding : undefined);
           // Only a recognized label for the same anatomy omits these source-owned
           // modifiers. Complete or opaque provider wording retains its authority.
           if (selected?.coding?.code && sourceCoding?.code === selected.coding.code &&

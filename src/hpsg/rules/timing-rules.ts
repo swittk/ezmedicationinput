@@ -3728,8 +3728,9 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
       const next = context.tokens[duration.span.end];
       const sharedQuantity = bare && next && coordinationConnectorKind(normalizeTokenLower(next)) === "disjunction"
         ? eventOffsetQuantityAt(context, start) : undefined;
+      const governor = bare && next && mealRelationFromToken(normalizeTokenLower(next));
       const activityOwned = bare && (semanticActivityWindowAt(context, duration.span.end, true) ||
-        qualifiedEventAdviceAt(context, duration.span.end) ||
+        (governor === "before" || governor === "after") && qualifiedEventAdviceAt(context, duration.span.end) ||
         opaqueEventOffsetTokens(context, start, duration.span.end) ||
         sharedQuantity && measuredEventOffsetSign(context, start, sharedQuantity));
       // A bounded temporal nominal is not a course merely because its event
@@ -4213,14 +4214,21 @@ function clockQualifiedBoundaryActivity(
   } : undefined;
 }
 
-function codedCourseStartCondition(context: HpsgClauseContext, start: number): HpsgSign | undefined {
+export function courseStartNominalAt(context: QuantityLexicalContext, start: number) {
   const lead = context.tokens[start];
-  if (!lead || !NEXT_DAY_START_LEADS.has(normalizeTokenLower(lead)) ||
-      context.dateSpans.some(span => span.start <= lead.sourceStart && span.end > lead.sourceStart)) return undefined;
+  if (!lead || !NEXT_DAY_START_LEADS.has(normalizeTokenLower(lead))) return undefined;
   let next = start + 1;
   if (context.tokens[next] && EVENT_PREPOSITIONS.has(normalizeTokenLower(context.tokens[next]))) next++;
   const nominal = activityEventNominalAt(context, next);
-  if (!nominal || !nominal.activity && !nominal.hasEventPhase) return undefined;
+  return nominal?.activity || nominal?.hasEventPhase ? { nominal, next } : undefined;
+}
+
+function codedCourseStartCondition(context: HpsgClauseContext, start: number): HpsgSign | undefined {
+  const opening = courseStartNominalAt(context, start);
+  if (!opening) return undefined;
+  const { nominal, next } = opening;
+  const lead = context.tokens[start];
+  if (context.dateSpans.some(span => span.start <= lead.sourceStart && span.end > lead.sourceStart)) return undefined;
   const trailing = eventBoundaryClockAt(context, nominal.end, lead);
   const endIndex = trailing?.endIndex ?? nominal.end;
   const end = context.tokens[endIndex - 1].sourceEnd;

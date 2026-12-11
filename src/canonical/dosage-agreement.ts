@@ -427,8 +427,11 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         if (a.name !== b.name && (!a.finding || !b.finding)) return false;
         // Selected condition wording already carries the underlying typed finding.
         // Keep explicit finding authority without requiring duplicate storage.
-        const first = a.finding ?? (a.wording?.coding?.code ? a.wording.coding : a.wording?.codings?.find(entry => entry.code));
-        const second = b.finding ?? (b.wording?.coding?.code ? b.wording.coding : b.wording?.codings?.find(entry => entry.code));
+        // Explicit clinical findings are authoritative even when each is also
+        // repeated in alternate wording. A conflict must stop a bilingual join.
+        if (a.finding?.code && b.finding?.code && codedIdentity(a.finding) !== codedIdentity(b.finding)) return false;
+        let first = a.finding ?? (a.wording?.coding?.code ? a.wording.coding : a.wording?.codings?.find(entry => entry.code));
+        let second = b.finding ?? (b.wording?.coding?.code ? b.wording.coding : b.wording?.codings?.find(entry => entry.code));
         if (a.wording?.codings?.length || b.wording?.codings?.length) {
           const findings = (value: typeof a) => {
             const codes: string[] = [];
@@ -442,6 +445,15 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
             ? false : uncertain(state, path, a, b, "uncompared-modifier");
           if (!a.finding && !b.finding && before.length)
             return sameSelectedStateWording(a, b, state, path);
+          // Within equal sets an explicit representation can correspond to
+          // any of the other side's codings, independent of array order.
+          if (a.finding?.code && !b.finding && (!second || codedIdentity(second) !== codedIdentity(a.finding))) {
+            const id = codedIdentity(a.finding);
+            second = b.wording?.codings?.find(entry => entry.code && codedIdentity(entry) === id);
+          } else if (b.finding?.code && !a.finding && (!first || codedIdentity(first) !== codedIdentity(b.finding))) {
+            const id = codedIdentity(b.finding);
+            first = a.wording?.codings?.find(entry => entry.code && codedIdentity(entry) === id);
+          }
         }
         if (!a.finding && !b.finding && (!first || !second)) return sameSelectedStateWording(a, b, state, path);
         const findingsAgree = first || second

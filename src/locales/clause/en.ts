@@ -776,7 +776,18 @@ function realizeGeneratedPrnReasonEnglish(
   const coding = reason.coding;
   const system = codingSystemWithSnomedDefault(coding);
   const findingSite = system === SNOMED_SYSTEM ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
-  if (!reason.spatialRelation && !findingSite && localizedText) return localizedText;
+  if (!reason.spatialRelation && !findingSite && localizedText) {
+    // PRN takes a noun phrase. Only a complete registered proposition can
+    // be replaced by its matching noun. Keep qualified wording verbatim.
+    if (coding?.code && system && localizedText === reason.text) {
+      const selected = findPrnReasonDefinitionByCoding(system, coding.code);
+      const clause = localizedValue(selected?.conditionI18n, locale);
+      const noun = localizedValue(selected?.i18n, locale) ?? selected?.text;
+      if (noun && clause && clause.toLowerCase() === localizedText.toLowerCase())
+        return noun.charAt(0).toLowerCase() + noun.slice(1);
+    }
+    return localizedText;
+  }
   const definition = (coding?.code && system !== undefined ? findPrnReasonDefinitionByCoding(system, findingSite?.focusCode ?? coding.code) : undefined) ??
     (reason.text ? resolveSymptomDefinition(reason.text) : undefined);
   const display = definition?.text ?? definition?.coding?.display;
@@ -1416,7 +1427,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
         clockPart = `at ${timeStrings.join(", ")}`;
       }
     }
-    appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule);
+    appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule, independentTemporalInstructions);
     const timing = combineFrequencyAndEvents(schedule, frequencyPart, eventParts, options);
     const dayPart = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : describeDayOfWeek(schedule);
     const monthDayPart = describeDayOfMonth(schedule);

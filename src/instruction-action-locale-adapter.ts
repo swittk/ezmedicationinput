@@ -759,9 +759,14 @@ export function retainedTimeArgumentWording(
       (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) ||
       !getQuantityDurationUnit(selected.quantity) ||
       !localizedTimeArgument(selected.normalized, locale) && !CLOCK_ARGUMENT.test(selected.normalized)) return undefined;
-  if (requested !== undefined) return qualifiedMeasuredSource(selected, requested, locale);
+  if (requested !== undefined) return qualifiedMeasuredSource(selected, requested, locale, relation);
   const sourceLocale = inferMedicationLocale(selected.text) ?? locale;
-  const source = localizedValue(selected.i18n, sourceLocale) ?? selected.text;
+  const label = localizedValue(selected.i18n, sourceLocale);
+  if (label) {
+    const qualified = qualifiedMeasuredSource(selected, label, sourceLocale, relation);
+    if (qualified) return qualified;
+  }
+  const source = label ?? selected.text;
   const stock = localizedTimeArgument(selected.normalized, sourceLocale);
   // A complete source label owns its qualifiers when the target wording is
   // absent. A stock event or the duration alone still uses the code.
@@ -840,12 +845,14 @@ function selectedTimeAnchorEnd(
 
 /** A translated point alone does not replace restrictions attached to a
  * measured source Time. Require the same measure, relation and exact point. */
-function qualifiedMeasuredSource(selected: AdviceArgument, supplied: string, locale: string): string | undefined {
+function qualifiedMeasuredSource(
+  selected: AdviceArgument, supplied: string, locale: string, relation = selected.relation
+): string | undefined {
   if (!selected.quantity || !selected.normalized || !supplied || !selected.text || selected.text === supplied ||
-      (selected.relation !== AdviceRelation.Before && selected.relation !== AdviceRelation.After)) return undefined;
+      (relation !== AdviceRelation.Before && relation !== AdviceRelation.After)) return undefined;
   let partialAnchor: boolean;
   if (CLOCK_ARGUMENT.test(selected.normalized)) {
-    partialAnchor = suppliedTimeAnchor(supplied, selected.normalized, locale, undefined, selected.relation) !== undefined;
+    partialAnchor = suppliedTimeAnchor(supplied, selected.normalized, locale, undefined, relation) !== undefined;
   } else {
     const point = suppliedTimeContext(supplied, locale);
     partialAnchor = point.limit > 0 && selectedTimeAnchorEnd(point, supplied, 0, selected, locale, false) === point.limit;
@@ -856,7 +863,7 @@ function qualifiedMeasuredSource(selected: AdviceArgument, supplied: string, loc
   const context = suppliedTimeContext(source, sourceLocale);
   const duration = clinicalDurationAt(context, 0, true);
   if (!duration || duration.end + 1 >= context.limit || !suppliedTimeDurationMatches(duration, selected.quantity) ||
-      resolveActionRelationSurface(normalizeTokenLower(context.tokens[duration.end])) !== selected.relation)
+      resolveActionRelationSurface(normalizeTokenLower(context.tokens[duration.end])) !== relation)
     return undefined;
   const end = selectedTimeAnchorEnd(context, source, duration.end + 1, selected, sourceLocale, false);
   return end !== undefined && end < context.limit ? source : undefined;
@@ -1461,7 +1468,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     case "duration": {
       const object = c.theme ?? (suppressSite(c) ? undefined : c.site);
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ? ` ${object}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
+      return `${c.label}${object ? ` ${object}` : ""}${c.manner ? ` ${c.manner}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
     }
     case "duration-activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;
@@ -1654,7 +1661,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const qualifier = !c.theme && object &&
         medicationInstructionActionLocaleRealizerConfig(c.realizerConfig, c.locale)?.suppressSiteConcepts?.length;
       const time = realizeTimeArgument(c);
-      return `${c.label}${qualifier ? ` (${object})` : thaiAsciiSeparated(object)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time ?? ""}`;
+      return `${c.label}${qualifier ? ` (${object})` : thaiAsciiSeparated(object)}${thaiAsciiSeparated(c.manner)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time ?? ""}`;
     }
     case "duration-activity": {
       if (hasRelativeActivityRealization(realizer, c)) return undefined;

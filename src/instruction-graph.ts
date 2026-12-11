@@ -4901,7 +4901,8 @@ function realizeInstructionGraphInternal(
       const measured = relation.condition && instructionConditionHasMeasurement(relation.condition);
       const condition = relation.condition;
       const coded = !relation.text?.trim() && condition && !("operator" in condition) &&
-        !condition.text.trim() && !measured && codedInstructionConditionDefinition(condition);
+        !condition.text.trim() && !measured &&
+        (codedInstructionConditionDefinition(condition) || sharedConditionDisplay(condition));
       // A source span alone cannot prove a comparison, named finding or
       // separate Time. Multi-action rows retain the targeted relation path.
       const needsGuard = measured || relation.conditionTiming || coded;

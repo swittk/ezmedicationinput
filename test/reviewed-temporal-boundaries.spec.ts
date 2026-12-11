@@ -3376,3 +3376,160 @@ describe("FULL6282200340 selected clinical wording and eligible phase coverage",
     }
   });
 });
+
+describe("FULL6294756902 clinical openings and admitted doses", () => {
+  type Member = CanonicalCourse["stages"][number]["administrations"][number];
+  const day = FhirPeriodUnit.Day;
+  const start = "2027-01-02T00:00:00Z", jan4 = "2027-01-04T00:00:00Z";
+  const utc = { orderedAt: start, timeZone: "UTC", limit: 10 };
+  const daily = { frequency: 1, period: 1, periodUnit: day };
+  const amounts = (value: number, unit = "tab") => [{ quantity: { value, unit } }];
+  const induction = (): Member => ({ kind: "administration", amounts: amounts(1),
+    schedule: { recurrence: { ...daily, clocks: ["08:00:00"], courseLength: { value: 1, unit: "d", comparator: "~" } } }
+  });
+  function projected(native: CanonicalCourse) {
+    const result = projectCanonicalCourse(native);
+    return [native, fresh(result.fhir), fresh(result.fhirNext)];
+  }
+  type Input = ReturnType<typeof projected>[number];
+  function due(input: Input, options: Parameters<typeof nextDueDoses>[1], expected: [string, number][]) {
+    const before = structuredClone({ input, options });
+    expect(nextDueDoses(input, options)).toEqual(expected.map(([time]) => time));
+    expect(nextDueDosesDetailed(input, options).map(dose => [
+      dose.time, dose.administration.amounts[0].quantity?.value
+    ])).toEqual(expected);
+    expect({ input, options }).toStrictEqual(before);
+  }
+
+  it("I06 retains a fully dated breakfast visit after a qualified induction cutoff", () => {
+    const visit: Member = { kind: "administration", amounts: amounts(2), schedule: {
+      explicitEvents: ["2027-01-04"], recurrence: { anchors: [Q628Event.Breakfast] }
+    } };
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [induction()] }, { administrations: [visit] }
+    ] };
+    const options = { ...utc, from: jan4, eventClock: { CM: "08:00" } };
+    for (const input of projected(course)) {
+      const before = structuredClone(input);
+      due(input, options, [["2027-01-04T08:00:00+00:00", 2]]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(calculateTotalUnits({ dosage: input, ...options, from: start, durationValue: 2, durationUnit: day }))
+        .toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(input).toStrictEqual(before);
+    }
+  });
+
+  it("I07 keeps query-derived step repetition boundaries separate from delayed count origins", () => {
+    const course: CanonicalCourse = { kind: "course", stages: [{
+      count: 2, end: { anchor: "treatment-start", displacement: { value: 1, unit: day } },
+      administrations: [{ kind: "administration", amounts: amounts(1), delayMinutes: 30,
+        schedule: { recurrence: { count: 3 } } }]
+    }] };
+    const orderedAt = "2027-01-02T08:00:00Z";
+    for (const input of projected(course)) {
+      for (const from of [orderedAt, "2027-01-02T09:00:00Z"]) {
+        const options = { from, timeZone: "UTC", limit: 8 };
+        due(input, options, []);
+        const expected: [string, number][] = [["2027-01-02T08:30:00+00:00", 1], ["2027-01-03T08:30:00+00:00", 1]];
+        due(input, { ...options, orderedAt }, from === orderedAt ? expected : expected.slice(1));
+      }
+      expect(importCanonicalCourse(input).stages[0].administrations[0]).toMatchObject({
+        delayMinutes: 30, schedule: { recurrence: { count: 3 } }
+      });
+    }
+  });
+
+  it("I08 reaches an independent treatment start beyond a mixed unresolved stage", () => {
+    const visit: Member = { kind: "administration", amounts: amounts(2),
+      schedule: { explicitEvents: ["2027-01-04T09:00:00Z"] } };
+    const dependent: Member = { kind: "administration", amounts: amounts(4),
+      schedule: { recurrence: { ...daily, count: 1, clocks: ["20:00:00"] } } };
+    const next: Member = { kind: "administration", amounts: amounts(3),
+      schedule: { recurrence: { ...daily, count: 1, clocks: ["10:00:00"] } } };
+    for (const independent of [true, false]) {
+      const course: CanonicalCourse = { kind: "course", stages: [
+        { administrations: [induction()] }, { administrations: [visit, dependent] },
+        { start: independent ? { anchor: "treatment-start", displacement: { value: 4, unit: day } }
+          : { anchor: "previous-phase-next-day" }, administrations: [next] }
+      ] };
+      for (const input of projected(course)) {
+        const before = structuredClone(input), options = { ...utc, from: jan4 };
+        const expected: [string, number][] = [["2027-01-04T09:00:00+00:00", 2]];
+        if (independent) expected.push(["2027-01-06T10:00:00+00:00", 3]);
+        due(input, options, expected);
+        const total = calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: day });
+        expect(total).toMatchObject({ totalUnits: independent ? 5 : 2, unit: "tab" });
+        expect(total.explanation).toContain("were not counted");
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("I09 keeps a qualified bedtime instruction separate from a bare clock qualifier", () => {
+    for (const bare of [false, true]) for (const frequency of [1, 2]) {
+      const row = {
+        method: { text: "Take" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { ...daily, frequency, timeOfDay: ["22:00:00"], when: [Q628Event["Before Sleep"]] } },
+        additionalInstruction: [{ coding: [{ system: "http://snomed.info/sct", code: "21029003",
+          display: bare ? "At bedtime" : "30 minutes before bedtime" }] }]
+      };
+      const options = { ...utc, from: start, limit: 2, eventClock: { HS: "21:00" } };
+      for (const input of [importCanonicalCourse(fresh([row])), fresh([row]), fresh({ step: [{ component: [row] }] })]) {
+        const before = structuredClone(input);
+        due(input, options, frequency === 1
+          ? [["2027-01-02T22:00:00+00:00", 1], ["2027-01-03T22:00:00+00:00", 1]]
+          : [["2027-01-02T21:00:00+00:00", 1], ["2027-01-02T22:00:00+00:00", 1]]);
+        const origins = nextDueDosesDetailed(input, options).map(dose => dose.origins);
+        const anchor = { kind: "anchor", code: "HS" }, clock = { kind: "clock", clock: "22:00:00" };
+        expect(origins).toEqual(frequency === 1 ? [[anchor, clock], [anchor, clock]] : [[anchor], [clock]]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: day }))
+          .toMatchObject({ totalUnits: frequency, unit: "tab" });
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        const label = bare ? "" : " 30 minutes before bedtime.";
+        expect(en).toBe((frequency === 1 ? "Take 1 tablet once daily at bedtime at 10:00 pm."
+          : "Take 1 tablet twice daily at bedtime and at 10:00 pm.") + label);
+        expect(th).toBe((frequency === 1 ? "รับประทานครั้งละ 1 เม็ด วันละครั้ง ก่อนนอน เวลา 22:00."
+          : "รับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง ก่อนนอน และ เวลา 22:00.") + label);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("I10 completes admitted explicit infusions inside each weekly cycle", () => {
+    const events = ["2027-01-02T08:00:00Z", "2027-01-02T20:00:00Z", "2027-01-09T08:00:00Z"];
+    for (const capped of [true, false]) {
+      const infusion: Member = { kind: "administration", sourceMember: 0, amounts: amounts(250, "mL"),
+        schedule: { explicitEvents: events, recurrence: {
+          courseLength: { value: 1, unit: "d", comparator: "~" }, occurrenceDuration: 12,
+          occurrenceDurationUnit: FhirPeriodUnit.Hour
+        } } };
+      if (capped) infusion.limits = [{ scope: "period", amount: { value: 250, unit: "mL" },
+        period: { value: 24, unit: "h" } }];
+      const course: CanonicalCourse = { kind: "course", cycleInterval: { value: 7, unit: "d" }, cycleCount: 2,
+        stages: [{ administrations: [infusion] },
+          { start: { anchor: "previous-phase-next-day" }, administrations: [{
+            kind: "administration", sourceMember: 1, amounts: amounts(500, "mL"),
+            schedule: { recurrence: { ...daily, count: 1, clocks: ["09:00:00"] } }
+          }] }
+        ] };
+      for (const input of projected(course)) {
+        const before = structuredClone(input);
+        const expected: [string, number][] = [["2027-01-02T08:00:00+00:00", 250]];
+        if (!capped) expected.push(["2027-01-02T20:00:00+00:00", 250]);
+        expected.push([capped ? "2027-01-03T09:00:00+00:00" : "2027-01-04T09:00:00+00:00", 500],
+          ["2027-01-09T08:00:00+00:00", 250], ["2027-01-10T09:00:00+00:00", 500]);
+        due(input, { ...utc, from: start }, expected);
+        const total = (from: string, durationValue: number) => calculateTotalUnits({
+          dosage: input, ...utc, from, durationValue, durationUnit: day
+        });
+        expect(total("2027-01-03T00:00:00Z", 1).totalUnits).toBe(capped ? 500 : 0);
+        expect(total(start, 2)).toMatchObject({ totalUnits: capped ? 750 : 500, unit: "mL" });
+        expect(total("2027-01-09T00:00:00Z", 2)).toMatchObject({ totalUnits: 750, unit: "mL" });
+        expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.explicitEvents).toEqual(events);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+});

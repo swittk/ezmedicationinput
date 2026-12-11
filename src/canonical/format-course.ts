@@ -29,7 +29,7 @@ import { localizedInstructionConceptText } from "../instruction-concept-terminol
 import { getDoseQuantityUnit } from "../maps";
 import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { localizedValue } from "../localization";
-import { getQuantityDurationUnit } from "../unit-lexicon";
+import { getQuantityDurationUnit, isDiscreteUnit } from "../unit-lexicon";
 import { measureUnitTranslation, doseUnitUsesTargetScope, formatCanonicalClause, formatNativeCanonicalClause, formatSharedAdministration, composeNativePrimaryDirections, appendClinicalCalendarText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, independentTimingText } from "../format";
 import { resolveBodySitePhrase } from "../body-site-grammar";
 import {
@@ -372,7 +372,7 @@ function boundaryDescriptionText(boundary: CanonicalBoundary | undefined, locale
 
 /** Keep independent wording after the complete calendar window. External
  * events already combine their label and displacement in boundaryEventText. */
-function memberBoundaryNote(
+function calendarBoundaryNote(
   boundary: CanonicalBoundary | undefined, point: string | undefined, timing: string, locale?: string
 ): string | undefined {
   if (!boundary || !point || boundary.anchor !== "treatment-start" && boundary.anchor !== "treatment-day-start" &&
@@ -474,12 +474,29 @@ function formatCalendarStepWindow(
   );
 }
 
+/** A discrete dosage form can have its own native endpoint wording.
+ * Use only the exact registered unit, never a normalized physical alias.
+ * Independent dose callbacks keep their original complete argument. */
+export function nativeDoseEndpointLabel(
+  measure: CanonicalMeasure | undefined, localization: SigLocalization | undefined
+) {
+  const unit = measure?.unit?.trim();
+  if (!unit) return undefined;
+  const native = resolveNativeClauseRendering(localization);
+  const label = native.doseUnitLabels?.[unit.toLowerCase()];
+  return label?.short.trim() && label.long.trim() && isDiscreteUnit(unit) &&
+    resolveSigDoseFormatter(localization) === native.dose ? label : undefined;
+}
+
 /** Source-less native dose/rate ranges retain both independently authored
  * endpoints and their unit/operators, never a guessed shared unit or value. */
-export function rateRangePreview(range: CanonicalRange, locale?: string): string | undefined {
+export function rateRangePreview(
+  range: CanonicalRange, locale?: string, doseStyle?: "short" | "long", localization?: SigLocalization
+): string | undefined {
   const low = range.low,
     high = range.high;
-  const unit = (q: CanonicalMeasure | undefined) => measureUnitTranslation(q, locale) ?? q?.unit ?? getDoseQuantityUnit(q);
+  const unit = (q: CanonicalMeasure | undefined) => measureUnitTranslation(q, locale) ??
+    (doseStyle && nativeDoseEndpointLabel(q, localization)?.[doseStyle]) ?? q?.unit ?? getDoseQuantityUnit(q);
   const lowComparator = getQuantityComparator(low);
   const highComparator = getQuantityComparator(high);
   const lower = low?.value === undefined ? undefined : (lowComparator ?? "") + low.value;
@@ -1194,6 +1211,13 @@ export function bareBedtimeTiming(code: { coding?: readonly { code?: string }[] 
     Object.keys(code).length === 1 && Object.keys(code.coding[0]).length === 1;
 }
 
+/** An identical pair of labels is not by itself a stock cadence. */
+export function stockTimingConcept(coding: FhirCoding, text?: string): boolean {
+  const code = coding.code?.toUpperCase();
+  const label = text?.trim();
+  return !label || Boolean(code && (label.toUpperCase() === code || stockFrequencyLabel(code, label) === true));
+}
+
 /** Wording beside a daily code is independent of the executable cadence.
  * Retain an otherwise untranslated qualification even on a stock scalar. */
 export function independentTimingDisplay(
@@ -1202,10 +1226,9 @@ export function independentTimingDisplay(
   if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept._text) ||
       !isPreviewTimingCoding(coding)) return undefined;
   const code = coding.code.toUpperCase();
-  // Authored concept wording takes precedence. Repeating just the code
-  // cannot cover a separate clinical qualification on its Coding.
-  const text = concept.text?.trim();
-  if (text && text.toUpperCase() !== code) return undefined;
+  // A spelled-out stock cadence, like an abbreviation, cannot cover
+  // an independent restriction. An authored concept still takes priority.
+  if (!stockTimingConcept(coding, concept.text)) return undefined;
   // The interval and event formatters own their own lexical expansions.
   const independent = (label: string) => stockFrequencyLabel(code, label) === false;
   if (concept._text?.extension?.length) {
@@ -1218,7 +1241,7 @@ export function independentTimingDisplay(
     }
   }
   const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
-  if (selected) return independent(selected) ? { text: selected } : undefined;
+  if (selected && independent(selected)) return { text: selected };
   const label = coding.display?.trim();
   if (label && independent(label)) return { text: label, scalarDisplay: true };
   const source = firstTranslationContent(coding._display, independent);
@@ -1389,7 +1412,7 @@ function formatCanonicalBaseNative(
           resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? fallback));
     }
     if (amount.range && (labelled || doseRangeNeedsEndpointPreview(amount.range, env.locale))) {
-      const text = rateRangePreview(amount.range, env.locale);
+      const text = rateRangePreview(amount.range, env.locale, style, env.localization);
       if (text) {
         let dose: CanonicalDoseExpr | string = text;
         if (!doseRangeNeedsEndpointPreview(amount.range, env.locale)) {
@@ -1522,6 +1545,7 @@ function formatStageScope(
   if (!rendered.trim() && !step.start && !step.end && step.count === undefined && !step.countUnresolved) return "";
   let timing = "";
   let timingRequiresReview = false;
+  let openingPoint: string | undefined, closingPoint: string | undefined;
   const previous = !step.start && !choiceDependentStart && !datedStart && index > 0
     ? oneOrCourse.stages[index - 1] : undefined;
   const inheritedStart = previous && !previous.countUnresolved && (previous.count === undefined || previous.count === 1)
@@ -1550,7 +1574,9 @@ function formatStageScope(
         (!displayEnd || endQuantity) &&
         !reversedWindow
       ) {
-        timing = formatCalendarStepWindow(startQuantity, endQuantity, words, startAnchor, endAnchor, cycleStart);
+        openingPoint = courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart);
+        closingPoint = courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart);
+        timing = words.calendarWindow(openingPoint, closingPoint);
         if (index > 0 && !step.start && !startQuantity)
           timing = words.afterPreviousPhase + "; " + timing;
       } else {
@@ -1609,19 +1635,15 @@ function formatStageScope(
         ? nextDayWindow ? words.dayRange(startDays + 1, finiteEnd, "next-day") : words.dayRange(startDays + 1, finiteEnd)
         : startDays !== undefined ? words.fromDay(startDays + 1)
         : finiteEnd !== undefined ? words.throughDay(finiteEnd) : "";
-      const locale = environment.locale ?? environment.localization?.locale;
-      const opening = boundaryDescriptionText(step.start, locale)?.trim().replace(/[.。]$/u, "");
-      const closing = boundaryDescriptionText(displayEnd, locale)?.trim().replace(/[.。]$/u, "");
-      if (opening && opening !== timing) timing += "; " + opening;
-      if (closing) timing += "; " + closing;
+      openingPoint = closingPoint = timing;
       if (index > 0 && !step.start && startDays === undefined)
         timing = timing ? words.afterPreviousPhase + "; " + timing : words.afterPreviousPhase;
     } else if (startDays !== undefined || endDays !== undefined) {
-      timing = formatCalendarStepWindow(
-        startDays === undefined ? undefined : { value: startDays, code: "d" },
-        endDays === undefined ? undefined : { value: endDays, code: "d" },
-        words, startAnchor, endAnchor, cycleStart
-      );
+      openingPoint = courseBoundaryPoint(startDays === undefined ? undefined : { value: startDays, code: "d" },
+        startAnchor, words, cycleStart);
+      closingPoint = courseBoundaryPoint(endDays === undefined ? undefined : { value: endDays, code: "d" },
+        endAnchor, words, cycleStart);
+      timing = words.calendarWindow(openingPoint, closingPoint);
       if (index > 0 && !step.start && startDays === undefined)
         timing = words.afterPreviousPhase + "; " + timing;
     } else if (index > 0) {
@@ -1642,7 +1664,19 @@ function formatStageScope(
     const point = treatmentBoundaryRangeText(step.start, words, cycleStart) ??
       courseBoundaryPoint(quantity, startAnchor ?? previous?.end?.anchor, words, cycleStart) ??
       boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale);
-    if (point) timing = timingRequiresReview ? words.reviewTiming(point) : point;
+    if (point) {
+      timing = timingRequiresReview ? words.reviewTiming(point) : point;
+      if (openingPoint) openingPoint = point;
+    }
+  }
+  // A successor may replace a window with its opening point. Attach the
+  // separate stage instructions only after choosing that final position.
+  if (openingPoint || closingPoint) {
+    const locale = environment.locale ?? environment.localization?.locale;
+    const opening = calendarBoundaryNote(step.start, openingPoint, timing, locale);
+    const closing = calendarBoundaryNote(displayEnd, closingPoint, timing, locale);
+    if (opening) timing += "; " + opening;
+    if (closing && closing !== opening) timing += "; " + closing;
   }
   if (datedEnd && step.end) {
     const point = treatmentBoundaryRangeText(step.end, words, cycleStart) ??
@@ -1801,7 +1835,7 @@ export function formatCanonicalCourse(
     if (group.otherParents) for (const parent of group.otherParents) labelGroup(parent);
   };
   for (const [groupId, group] of groups)
-    if (group.stages.size >= 2 && group.branches.size >= 2) labelGroup(groupId);
+    if (group.branches.size >= 2 && (group.stages.size >= 2 || group.otherParents?.size)) labelGroup(groupId);
   if (labels.size) {
     // The same authored membership path that places a component in a branch
     // also qualifies any nested course-wide prompt. Index only displayed labels;
@@ -2186,8 +2220,8 @@ export function formatCanonicalCourse(
               : memberTiming ? memberTiming + "; " + endTiming : endTiming;
           }
           if (memberTiming) {
-            const opening = memberBoundaryNote(component.phaseStart, memberStartPoint, memberTiming, boundaryLocale);
-            const closing = memberBoundaryNote(component.phaseEnd, memberEndPoint, memberTiming, boundaryLocale);
+            const opening = calendarBoundaryNote(component.phaseStart, memberStartPoint, memberTiming, boundaryLocale);
+            const closing = calendarBoundaryNote(component.phaseEnd, memberEndPoint, memberTiming, boundaryLocale);
             if (opening) memberTiming += " (" + opening + ")";
             if (closing && closing !== opening) memberTiming += " (" + closing + ")";
           }

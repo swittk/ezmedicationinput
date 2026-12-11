@@ -2,7 +2,8 @@ import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { standardAmountRoleCode } from "./canonical/course";
-import { boundaryContextCoding, sourceOnlyAdministrationText, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay } from "./canonical/format-course";
+import { boundaryContextCoding, sourceOnlyAdministrationText, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
+import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { registeredMethodManner, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
 import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -87,8 +88,10 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const codedRoute = routeCodeFromCodings(value.coding);
     const route = codedRoute ?? registered?.code;
     // Check the complete selected route wording before the native-code exit.
-    if (!text && !localizedValue(coding?.i18n, locale) && !getPrimitiveTranslation(coding?._display, locale) &&
-        retainedRouteQualification(value.coding, route, locale)) return true;
+    if (!text && !localizedValue(coding?.i18n, locale) && !getPrimitiveTranslation(coding?._display, locale)) {
+      const retained = retainedRouteQualification(value.coding, route, locale);
+      if (retained) return !compatibleLocale(getPrimitiveLanguage(retained.scalar), locale);
+    }
     complete = Boolean(route && (!label ||
       registered && registered.text === ROUTE_TEXT[registered.code] ||
       key === ROUTE_TEXT[route]?.toLowerCase() || key === ROUTE_SNOMED[route].display.toLowerCase()));
@@ -124,7 +127,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   if (displaySelected && (!text || text === coding?.display) &&
       suppliedTranslation(locale, coding?._display, coding?.i18n)) return false;
   return Boolean(text || coding?.display?.trim() || kind === "route" && complete ||
-    missingCompanionWording(value._text, locale));
+    missingCompanionWording(value._text, locale) || missingCompanionWording(selectedCoding?._display, locale));
 }
 
 function registeredDoseUnitLabel(text: string,
@@ -170,6 +173,11 @@ function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, loca
   if (!text) return Boolean(missingCompanionWording(companion, locale));
   if (suppliedTranslation(locale, companion)) return false;
   return untranslatedDurationEndpoint(measure, locale);
+}
+
+function untranslatedDoseEndpoint(measure: CanonicalMeasure | undefined, locale: string): boolean {
+  return untranslatedVerbatimMeasure(measure, locale) &&
+    !nativeDoseEndpointLabel(measure, resolveSigLocalization(locale));
 }
 
 function untranslatedVerbatimUnitLabel(text: string, locale: string): boolean {
@@ -454,7 +462,9 @@ function untranslatedSpatialTarget(
   spatial: BodySiteSpatialRelation, locale: string, sourceLocale?: string
 ): boolean {
   const target = resolveBodySiteSpatialTargetText(spatial);
-  if (target === undefined) return false;
+  if (target === undefined) return resolveBodySiteSpatialTargetText(spatial, locale) === undefined &&
+    Boolean(missingCompanionWording(spatial.targetTextSource?._valueString, locale) ||
+      missingCompanionWording(spatial.targetConcept?._text, locale));
   // Use the same selected target and primitive precedence as the preview.
   // A symptom translation does not cover a separately appended location.
   if (resolveBodySiteSpatialTargetText(spatial, locale) !== target ||
@@ -559,10 +569,11 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       timing.coding?.find(item => item.display?.trim())) as FhirCoding | undefined;
     const selected = independentTimingDisplay(coding, locale, timing);
     if (selected?.retained) return true;
-    if (selected?.scalarDisplay && coding &&
-        untranslatedWording({ coding: [coding] }, locale, "concept", undefined, sourceLocale)) return true;
-    const stock = coding && isPreviewTimingCoding(coding) &&
-      (!timing.text?.trim() || timing.text.trim().toUpperCase() === coding.code?.toUpperCase() || timing.text === coding.display);
+    // A stock translation is not a translation of the qualified scalar
+    // that the formatter retained instead.
+    if (selected?.scalarDisplay && !compatibleLocale(getPrimitiveLanguage(coding?._display) ?? sourceLocale, locale))
+      return true;
+    const stock = coding && isPreviewTimingCoding(coding) && stockTimingConcept(coding, timing.text);
     if (!selected && !stock && untranslatedWording({ ...timing, coding: coding ? [coding] : undefined },
         locale, "concept", undefined, sourceLocale)) return true;
   }
@@ -592,7 +603,9 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     if (untranslatedAmountRole(amount.role, locale) || untranslatedExpression(amount.expression, locale) ||
         untranslatedExpression(amount.rateExpression, locale) ||
         untranslatedMeasure(amount.quantity, locale) ||
-        untranslatedMeasure(amount.range?.low, locale) || untranslatedMeasure(amount.range?.high, locale) ||
+        (amount.range && doseRangeNeedsEndpointPreview(amount.range, locale)
+          ? untranslatedDoseEndpoint(amount.range.low, locale) || untranslatedDoseEndpoint(amount.range.high, locale)
+          : untranslatedMeasure(amount.range?.low, locale) || untranslatedMeasure(amount.range?.high, locale)) ||
         untranslatedVerbatimMeasure(amount.rate, locale) ||
         untranslatedVerbatimMeasure(amount.rateRange?.low, locale) || untranslatedVerbatimMeasure(amount.rateRange?.high, locale) ||
         untranslatedVerbatimMeasure(amount.rateRatio?.numerator, locale) ||

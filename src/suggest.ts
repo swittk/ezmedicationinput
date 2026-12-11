@@ -27,7 +27,7 @@ import {
   ROUTE_TEXT,
   TIMING_ABBREVIATIONS,
 } from "./maps";
-import { DEFAULT_SYMPTOM_DEFINITIONS } from "./symptom-terminology";
+import { DEFAULT_NOMINAL_SYMPTOMS } from "./symptom-terminology";
 import { ParseOptions, RouteCode } from "./types";
 
 export interface SuggestSigOptions extends ParseOptions {
@@ -429,14 +429,13 @@ function defaultPrnReasonsForLocale(locale: string): string[] {
     const normalized = normalizeSpacing(reason.toLowerCase());
     if (normalized && adapter.acceptsSurface(normalized)) reasons.add(normalized);
   };
-  for (const surface in DEFAULT_SYMPTOM_DEFINITIONS) {
-    if (!Object.prototype.hasOwnProperty.call(DEFAULT_SYMPTOM_DEFINITIONS, surface)) continue;
-    const definition = DEFAULT_SYMPTOM_DEFINITIONS[surface];
-    add(localizedValue(definition.i18n, locale) ?? definition.text ??
-      localizedValue(definition.conditionI18n, locale) ?? surface);
+  for (const surface in DEFAULT_NOMINAL_SYMPTOMS) {
+    if (!Object.prototype.hasOwnProperty.call(DEFAULT_NOMINAL_SYMPTOMS, surface)) continue;
+    const definition = DEFAULT_NOMINAL_SYMPTOMS[surface];
+    add(localizedValue(definition.i18n, locale) ?? definition.text ?? surface);
   }
-  for (const surface in DEFAULT_SYMPTOM_DEFINITIONS) {
-    if (Object.prototype.hasOwnProperty.call(DEFAULT_SYMPTOM_DEFINITIONS, surface)) add(surface);
+  for (const surface in DEFAULT_NOMINAL_SYMPTOMS) {
+    if (Object.prototype.hasOwnProperty.call(DEFAULT_NOMINAL_SYMPTOMS, surface)) add(surface);
   }
   const result = [...reasons];
   byLocale.set(localeKey, result);
@@ -462,8 +461,7 @@ function buildPrnReasons(options?: SuggestSigOptions): string[] {
     for (const surface in custom) {
       if (!Object.prototype.hasOwnProperty.call(custom, surface)) continue;
       const definition = custom[surface];
-      add(localizedValue(definition.i18n, locale) ?? definition.text ??
-        localizedValue(definition.conditionI18n, locale) ?? surface);
+      add(localizedValue(definition.i18n, locale) ?? definition.text ?? surface);
       add(surface);
       for (const alias of definition.aliases ?? []) add(alias);
     }

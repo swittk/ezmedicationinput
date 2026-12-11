@@ -1575,7 +1575,7 @@ describe("FULL6293349824 administration and observation boundaries", () => {
       expect(graph.actions[1].args.filter(arg => arg.role === AdviceArgumentRole.Time).map(arg => arg.text))
         .toEqual(["every Monday", "8 am"]);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(en).toMatch(/1 tablet.*Monday.*(?:08:00|8 am).*swish 5 mL.*30 seconds.*daily.*spit out/iu);
+      expect(en).toMatch(/^(?:Take|Taking) 1 tablet every Monday at (?:08:00|8 am);\s*then swish 5 mL for 30 seconds[^.;]*\bdaily;\s*then spit out\b/iu);
       expect(input).toStrictEqual(before);
     }
   });

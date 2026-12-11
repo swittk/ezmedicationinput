@@ -987,7 +987,7 @@ describe("FULL6271593562 complete minor clinical owners", () => {
       const text = review627159BApi.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(text).toContain(fixture.expected.selectedUnit);
       if (fixture.expected.numericRate === null) expect(text).toContain("ไม่ระบุค่า");
-      else expect(text).toContain("100");
+      else expect(text).toMatch(/อัตราการให้ยา:\s*100\s*mL\/h\b/u);
     });
   });
 
@@ -2293,7 +2293,8 @@ describe("FULL6282200340 measured wording and selected clinical arguments", () =
       ...previous, clockSuffixSequences: [...(previous.clockSuffixSequences ?? []), ["hours-local"]],
       apply(tokens, source) {
         const base = previous.apply(tokens, source);
-        return base.map((token, index) => token.lower === "hours-local" && base[index - 1]?.kind === "NUMBER"
+        return base.map((token, index) => token.lower === "hours-local" &&
+          (base[index - 1]?.kind === "NUMBER" || base[index - 1]?.kind === "TIME_LIKE")
           ? { ...token, clockSuffixLength: 1 } : token);
       }
     });
@@ -2301,6 +2302,8 @@ describe("FULL6282200340 measured wording and selected clinical arguments", () =
       for (const [source, amount, clocks] of [
         ["Take 1 tablet at 8 hours-local/20 hours-local", 1, ["08:00:00", "20:00:00"]],
         ["Take 1 tablet at 8 hours-local / 20 hours-local", 1, ["08:00:00", "20:00:00"]],
+        ["Take 1 tablet at 08:15 hours-local/20 hours-local", 1, ["08:15:00", "20:00:00"]],
+        ["Take 1 tablet at 08:15 hours-local / 20 hours-local", 1, ["08:15:00", "20:00:00"]],
         ["Take 1/2 tablet at 20 hours-local", 0.5, ["20:00:00"]]
       ] as const) {
         for (const input of views(parseSig(source, { locale: "en" }))) {

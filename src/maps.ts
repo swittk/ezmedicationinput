@@ -98,17 +98,25 @@ export function routeCodingForDisplay(
 /** Preserve a supplied nonstock technique when no selected translation covers it. */
 export function retainedRouteQualification(
   codings: readonly (FhirCoding | FhirR6Coding)[] | undefined, route: RouteCode | undefined, locale: string
-): string | undefined {
+): { text: string; scalar?: FhirR6PrimitiveElement } | undefined {
   if (!codings?.length) return undefined;
+  const independent = (content: string) => {
+    if (!route) return true;
+    const candidate = normalizeLoosePhraseKey(content), alias = DEFAULT_ROUTE_SYNONYMS[candidate];
+    return !(alias && (alias.code !== route || alias.text === ROUTE_TEXT[route]) ||
+      candidate === ROUTE_TEXT[route]?.toLowerCase() || candidate === ROUTE_SNOMED[route].display.toLowerCase());
+  };
   for (const coding of codings) {
-    if (!coding._display?.extension?.length || routeCodingTranslation(coding, locale) !== undefined) continue;
-    const phrase = firstTranslationContent(coding._display, content => {
-      if (!route) return true;
-      const candidate = normalizeLoosePhraseKey(content), alias = DEFAULT_ROUTE_SYNONYMS[candidate];
-      return !(alias?.code === route && alias.text === ROUTE_TEXT[route] ||
-        candidate === ROUTE_TEXT[route]?.toLowerCase() || candidate === ROUTE_SNOMED[route].display.toLowerCase());
-    });
-    if (phrase) return phrase;
+    if ((!coding.display && !coding._display?.extension?.length) || routeCodingTranslation(coding, locale) !== undefined) continue;
+    const coded = coding.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
+      ? ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes] : undefined;
+    if (coded && route && coded !== route) continue;
+    const display = coding.display?.trim();
+    // The language belongs to this scalar, never to an unmatched
+    // translation or to the preceding route's generic label.
+    if (display && independent(display)) return { text: display, scalar: coding._display };
+    const phrase = firstTranslationContent(coding._display, independent);
+    if (phrase) return { text: phrase };
   }
   return undefined;
 }
@@ -137,7 +145,7 @@ export function routeDisplayForFormat(
     if (display && !(registered && registered.text === ROUTE_TEXT[registered.code]) &&
         display.toLowerCase() !== ROUTE_SNOMED[code].display.toLowerCase()) return { codingDisplay: display };
     const retained = retainedRouteQualification(route.coding, code, locale);
-    return retained ? { codingDisplay: retained } : undefined;
+    return retained ? { codingDisplay: retained.text } : undefined;
   }
   const text = route.text !== undefined && route.text !== coding?.display ? route.text
     : routeCodingTranslation(coding, locale) ?? route.text ?? coding?.display;

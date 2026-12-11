@@ -309,24 +309,29 @@ function isAdministrationRate(quantity: CanonicalSigClause["clinicalQuantity"]):
 }
 
 // Continuations retain the original administration's local lint coverage.
-// Only the new phase can supply an executable end or an unresolved one.
-function isCourseEndEvidence(item: CanonicalEvidence): boolean {
-  return item.rule === "hpsg.lex.instruction.eventCourseEnd" ||
+// Only the new phase can supply its onset or end. An absent onset leaves
+// ordinary sequencing in charge of the transition.
+function isCourseBoundaryEvidence(item: CanonicalEvidence): boolean {
+  return item.rule === "hpsg.lex.instruction.eventCourseStart" ||
+    item.rule === "hpsg.lex.instruction.eventCourseEnd" ||
     item.rule === "hpsg.lex.instruction.relativeCourseEnd";
 }
 
-function setContinuationEnd(
+function setContinuationBoundaries(
   clause: CanonicalSigClause, target: CanonicalSigClause, targetStart: number, clauseStart: number
 ): void {
   const prior = clause.clinicalAdjuncts;
+  if (prior?.courseStart) delete prior.courseStart;
   if (prior?.courseEnd) delete prior.courseEnd;
-  if (prior?.evidence?.some(isCourseEndEvidence))
-    prior.evidence = prior.evidence.filter(item => !isCourseEndEvidence(item));
+  if (prior?.evidence?.some(isCourseBoundaryEvidence))
+    prior.evidence = prior.evidence.filter(item => !isCourseBoundaryEvidence(item));
 
   const current = target.clinicalAdjuncts;
+  if (current?.courseStart)
+    (clause.clinicalAdjuncts ??= {}).courseStart = cloneStructuredValue(current.courseStart);
   if (current?.courseEnd)
     (clause.clinicalAdjuncts ??= {}).courseEnd = cloneStructuredValue(current.courseEnd);
-  for (const item of current?.evidence ?? []) if (isCourseEndEvidence(item)) {
+  for (const item of current?.evidence ?? []) if (isCourseBoundaryEvidence(item)) {
     const adjuncts: NonNullable<CanonicalSigClause["clinicalAdjuncts"]> = clause.clinicalAdjuncts ??= {};
     appendEvidence(adjuncts.evidence ??= [], shiftEvidence(item, targetStart, clauseStart));
   }
@@ -1408,7 +1413,7 @@ export function expandRegimenAdjustmentPhases(
             clone.relativePhaseStart = states[adjustments[0]]?.relativePhaseStart;
             clone.warnings = [...donor.warnings];
             delete clone.primaryClause.regimenAdjustment;
-            setContinuationEnd(clone.primaryClause, target, segments[adjustments[0]]?.start ?? 0,
+            setContinuationBoundaries(clone.primaryClause, target, segments[adjustments[0]]?.start ?? 0,
               outputSegments[donorIndex]?.start ?? 0);
             const schedule = clone.primaryClause.schedule;
             if (schedule && replacedClock && target.regimenAdjustment === "replace-target") {

@@ -356,9 +356,10 @@ describe("withholding actions retain their selected administration owners", () =
         action.args.some(arg => arg.role === "duration" && arg.quantity?.value === 2 && arg.quantity.unit === "d")))
         .toBe(true);
       expect(graph?.relations?.some(relation => relation.kind === "if" && relation.condition?.text === "dizzy")).toBe(true);
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/for 2 days/);
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/2\s*วัน/);
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ยานี้");
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(english).toContain("If dizzy, do not take it in the evening for 2 days");
+      expect(thai).toMatch(/ถ้าเวียนศีรษะ\s*ห้ามรับประทานยานี้เป็นเวลา 2\s*วัน\s*ตอนเย็น/u);
       let evaluated = false;
       const due = nextDueDosesDetailed(input, {
         orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",

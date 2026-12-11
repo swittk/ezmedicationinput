@@ -45,6 +45,9 @@ describe("selected clinical wording and translation obligations", () => {
     const reason = parsed.fhir[0].asNeededFor![0];
     expect(getPrimitiveTranslation(reason._text, "th")).toBe(translation);
     expect(getPrimitiveTranslation(reason.coding![0]._display, "th")).toBe(translation);
+    const r6Coding = fresh(parsed.fhirNext).step[0].component[0].asNeededFor![0].coding![0];
+    expect(r6Coding).toMatchObject({ system: SNOMED, code: "22253000:363698007=82169009" });
+    expect(getPrimitiveTranslation(r6Coding._display, "th")).toBe(translation);
     expect(reason.coding![0]).toMatchObject({
       system: SNOMED, code: "22253000:363698007=82169009"
     });
@@ -418,6 +421,9 @@ describe("FULL621116 supplied whole PRN translation ownership", () => {
     const reason = parsed.fhir[0].asNeededFor![0];
     expect(getPrimitiveTranslation(reason._text, "th")).toBe(translation);
     expect(getPrimitiveTranslation(reason.coding![0]._display, "th")).toBe(translation);
+    const r6Coding = fresh(parsed.fhirNext).step[0].component[0].asNeededFor![0].coding![0];
+    expect(r6Coding).toMatchObject({ system: SNOMED, code: "22253000:363698007=82169009" });
+    expect(getPrimitiveTranslation(r6Coding._display, "th")).toBe(translation);
     expect(reason.coding![0]).toMatchObject({
       system: SNOMED, code: "22253000:363698007=82169009"
     });
@@ -721,7 +727,7 @@ describe("FULL626717 selected primitive wording and boundary labels", () => {
           });
           // The companion direction identifies the bottle independently of
           // the exact dose and clock. Neither authored owner replaces the other.
-          expect(actual.short).toContain("1 เม็ด วันละครั้ง 08:00");
+          expect(actual.short).toMatch(/^(?:ปัจจุบัน:\s*)?1 เม็ด วันละครั้ง 08:00(?=[\s;.]|$)/u);
           expect(actual.long).toContain("รับประทานครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00");
           expect(actual.short).toContain("ใช้ขวดสีฟ้า");
           expect(actual.long).toContain("ใช้ขวดสีฟ้า");

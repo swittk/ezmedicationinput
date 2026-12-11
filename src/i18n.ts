@@ -622,6 +622,25 @@ const TH_TIMES_PER_DAY: Record<number, string> = {
   4: "วันละ 4 ครั้ง"
 };
 
+// Use the actual stock phrase so a coded cadence and an explicit repeat
+// share the same spelling check. A different count or a range stays visible.
+const TH_WRITTEN_DAILY_COUNT: Readonly<Record<string, string>> = {
+  [TH_TIMES_PER_DAY[1]]: "วันละหนึ่งครั้ง",
+  [TH_TIMES_PER_DAY[2]]: "วันละสองครั้ง",
+  [TH_TIMES_PER_DAY[3]]: "วันละสามครั้ง",
+  [TH_TIMES_PER_DAY[4]]: "วันละสี่ครั้ง"
+};
+
+function frequencyBesideThaiLabel(
+  schedule: CanonicalScheduleExpr, frequency: string | undefined, label: string | undefined
+): string | undefined {
+  if (frequency && schedule.timingTextIsLiteral && label) {
+    const written = TH_WRITTEN_DAILY_COUNT[frequency];
+    if (written && label.startsWith(written)) return undefined;
+  }
+  return frequencyBesideTimingLabel(schedule, frequency, label, true);
+}
+
 const SLOWLY_QUALIFIER_CODE = "419443000";
 
 export const THAI_SITE_TRANSLATIONS: Record<string, string> = {
@@ -2286,7 +2305,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   const timingText = schedule.timingTextIsLiteral ? schedule.timingText
     : schedule.timingText === undefined ? codeText : independentTimingText(schedule.timingText, schedule);
   if (timing) {
-    if (frequencyBesideTimingLabel(schedule, timing, timingText, true)) parts.push(timing);
+    if (frequencyBesideThaiLabel(schedule, timing, timingText)) parts.push(timing);
   } else if (previewCode && !codeText && timingCodeMatchesRecurrence(schedule)) {
     parts.push(previewCode);
   } else if (schedule.period && schedule.periodUnit &&
@@ -2501,7 +2520,7 @@ function formatLongThai(
     timingEventPreviewSchedule(schedule), TH_TIMING_GRAMMAR, options, temporalQualifiers);
   const timingText = schedule.timingTextIsLiteral ? schedule.timingText
     : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
-  const frequencyPart = frequencyBesideTimingLabel(schedule, cadence, timingText, true);
+  const frequencyPart = frequencyBesideThaiLabel(schedule, cadence, timingText);
   const eventWindowPart = describeEventWindowThai(schedule, words);
   let clockPart: string | undefined;
   if (schedule.timeOfDay?.length) {
@@ -2514,7 +2533,7 @@ function formatLongThai(
       clockPart = `เวลา ${timeStrings.join(", ")}`;
     }
   }
-  appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule);
+  appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule, independentTemporalInstructions);
   const timing = combineFrequencyAndEventsThai(schedule, frequencyPart, eventParts, options);
   const dayPart = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : describeDayOfWeekThai(schedule);
   const monthDayPart = describeDayOfMonthThai(schedule);

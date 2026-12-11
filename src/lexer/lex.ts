@@ -1048,7 +1048,7 @@ function tryNumericSlashToken(
             ? precedingSuffix : parseClockToken(prior, clockToken)
           : undefined;
         let headIndex = preceding.length - 1;
-        if (!precedingClock && operand === 0 && prior) {
+        if (operand === 0 && prior && (!precedingClock || precedingClock.tokens.length === 1)) {
           // The last suffix word touches the divider. Bound the search for
           // its clock head by the same inventory as the forward probe.
           const limit = clockSuffixLimit(locale);

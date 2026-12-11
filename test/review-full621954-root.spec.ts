@@ -1668,6 +1668,8 @@ describe("FULL623589 root source-date, onset and retained wording", () => {
     expect(english).toContain("cream (1 g per 100 g)");
     expect(english).not.toContain("( per 100 g)");
     expect(english.match(/1 g/g)).toHaveLength(2);
+    const applied = english.replace("cream (1 g per 100 g)", "cream");
+    expect(applied).toMatch(/^Apply (?:1 g cream|cream,\s*1 g)\.?$/iu);
     const imported = importCanonicalCourse(input).stages[0].administrations[0];
     expect(imported.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
     const importedGraph = imported.syntax?.instructionGraph;
