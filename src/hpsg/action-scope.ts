@@ -617,6 +617,30 @@ export function bindSelectedRelativeClockDaughters(
       ...owner, args, span, sourceText: sourceText?.(span.start, span.end) ?? owner.sourceText
     });
   }
+  // Only two actual governed limits, selected by the same Action and
+  // separated by the actual OR, may close a disjunctive Time. Keep the
+  // complete wording. Neither governor can be assigned to both limits.
+  const marker = left?.coordinationMarker ?? right?.coordinationMarker;
+  if (sourceText && clocks.length === 2 && marker?.coordination === "disjunction" &&
+      !marker.implicit && marker.sourceRange && !(left?.coordinationMarker && right?.coordinationMarker)) {
+    const [a, b] = clocks;
+    if ((a.relation === "before" || a.relation === "after") &&
+        (b.relation === "before" || b.relation === "after") &&
+        a.arguments?.length === 1 && b.arguments?.length === 1 &&
+        a.sourceRange.end <= marker.sourceRange.start && marker.sourceRange.end <= b.sourceRange.start) {
+      for (let index = 0; index < selected.length; index++) {
+        const action = selected[index], from = action.args.indexOf(a.arguments[0]);
+        if (from < 0 || action.args[from + 1] !== b.arguments[0]) continue;
+        const span = { start: a.sourceRange.start, end: b.sourceRange.end };
+        const args = action.args.slice();
+        args.splice(from, 2, { role: AdviceArgumentRole.Time, span, authoredPhrase: true,
+          text: sourceText(span.start, span.end) });
+        if (selected === actions) selected = actions.slice();
+        selected[index] = preserveSelectedActionOrigin(action, { ...action, args });
+        break;
+      }
+    }
+  }
   return selected;
 }
 
@@ -655,7 +679,12 @@ export function selectClockDaughters(
     // A directional clock on an unheaded Amount is still a constraint,
     // even when there is no overt Action to bind its Time argument.
     const relative = (clock.relation === "before" || clock.relation === "after") &&
-      (selected.argument?.role === AdviceArgumentRole.Time && selected.argument.relation === clock.relation ||
+      (selected.argument?.role === AdviceArgumentRole.Time &&
+        (selected.argument.relation === clock.relation ||
+          selected.argument.authoredPhrase && clocks.length === 2 &&
+          selected.argument.span?.start === clocks[0].sourceRange.start &&
+          selected.argument.span.end === clocks[1].sourceRange.end &&
+          clocks.every(item => item.relation === "before" || item.relation === "after")) ||
        !owner && dose && clock.arguments?.some(value =>
          value.role === AdviceArgumentRole.Time && value.relation === clock.relation));
     const selectedScope = targetOwner || relative ? "procedure" : selected.attachmentClass;

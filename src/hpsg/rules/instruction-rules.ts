@@ -2427,6 +2427,18 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       // A complete registered guard keeps its whole marker beside the
       // coordinator; free advice cannot consume only the marker's prefix.
       if (startsMedicationGuard(context, cursor + 1)) return [];
+      // A complete directed Clock can fill the complement of the
+      // coordinator. A free prose fragment cannot occupy both positions.
+      if (consumed.length && start > 0 && cursor + 2 < context.limit) {
+        const governor = resolveActionRelationSurface(normalizeTokenLower(context.tokens[cursor + 1]));
+        if ((governor === AdviceRelation.Before || governor === AdviceRelation.After) &&
+            CLOCK_COMPLEMENT_RULE.match(context, cursor + 2).some(clock =>
+              clock.span.start === cursor + 1 && clock.span.end === context.limit &&
+              clock.synsem.valence.temporal?.clocks?.[0]?.relation === governor) &&
+            CLOCK_COMPLEMENT_RULE.match(context, start - 1).some(clock =>
+              clock.span.end === start && clock.synsem.valence.temporal?.clocks?.some(value =>
+                value.relation === "before" || value.relation === "after"))) return [];
+      }
     }
     if (
       consumed.length > 0 &&
