@@ -474,9 +474,27 @@ describe("review89 typed language realization ownership", () => {
             .toContain(source.includes("unused") ? "unused patch" : "new patch");
         }
       }
-      expect(parseSig("Apply an unused bowl daily").meta.canonical.clauses[0].instructionGraph?.actions).toEqual([]);
+      // A complete directive still owns the author's object and frequency.
+      // Neither an unrelated noun nor a disabled qualifier licenses a
+      // medication route, dose or independently executable daily schedule.
+      const expectIndependent = (noun: string) => {
+        const parsed = parseSig("Apply " + noun + " daily");
+        for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+          const m = importCanonicalCourse(input).stages[0].administrations[0];
+          expect(m.route).toBeUndefined();
+          expect(m.amounts ?? []).toEqual([]);
+          expect(m.schedule?.recurrence).toBeUndefined();
+          expect(m.syntax?.instructionGraph?.actions).toHaveLength(1);
+          expect(m.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+            { role: AdviceArgumentRole.Object, text: noun }, { role: AdviceArgumentRole.Time, text: "daily" }
+          ]);
+          expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+            .toBe("Apply " + noun + " once daily.");
+        }
+      };
+      expectIndependent("an unused bowl");
       registerInstructionActionLocaleAdapter({ ...original, hasContrastiveNominal: () => false });
-      expect(parseSig("Apply a new patch daily").meta.canonical.clauses[0].instructionGraph?.actions ?? []).toEqual([]);
+      expectIndependent("a new patch");
     } finally { registerInstructionActionLocaleAdapter(original); }
   });
 });
