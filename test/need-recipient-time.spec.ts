@@ -45,6 +45,55 @@ describe("a preposed need predicate on a communication directive", () => {
     }
   });
 
+  it.each([
+    ["Take 1 tablet now then call clinic after 2 hours", "call", "after", "01", undefined],
+    ["Take 1 tablet at 08:00 then contact doctor in 2 hours", "contact", "in", "08", undefined],
+    ["Take 1 tablet now then page clinic after 2 hours", "page-practitioner", "after", "01", page],
+    ["Take 1 tablet PRN call clinic after 2 hours", "call", "after", undefined, undefined],
+    ["กิน 1 เม็ดเมื่อจำเป็นแล้วโทรหาคลินิกหลัง 2 ชั่วโมง", "call", "after", undefined, undefined],
+    ["Take 1 tablet now then notify Zorbix after 2 hours", "notify", "after", "01", undefined]
+  ] as const)("keeps a later recipient's interval off the medication in %s", (source, lemma, relation, hour, options) => {
+    for (const input of views(source, options)) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      const stage = course.stages[0];
+      expect(stage.start).toBeUndefined();
+      expect(stage.administrations).toHaveLength(1);
+      const member = stage.administrations[0];
+      expect(member.delayMinutes).toBeUndefined();
+      expect(member.syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma },
+        args: [{ role: "object" }, { role: "duration", relation, quantity: { value: 2, unit: "h" } }] }]);
+      if (hour) {
+        expect(nextDueDoses(input, { ...query, limit: 1 })).toEqual(["2026-10-21T" + hour + ":00:00+00:00"]);
+        expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(1);
+      } else {
+        expect(member.asNeeded).toBe(true);
+        expect(nextDueDoses(input, query)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...query })).toThrowError(
+          expect.objectContaining({ code: "timing-required" }));
+      }
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).split("2 hours")).toHaveLength(2);
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      // An uncoded recipient preserves the whole source instruction.
+      if (lemma === "notify") {
+        expect(member.syntax?.instructionGraph?.actions[0].args[0]).toMatchObject({ text: "Zorbix" });
+        expect(thai.split("Notify Zorbix after 2 hours")).toHaveLength(2);
+      } else expect(thai.split("2 ชั่วโมง")).toHaveLength(2);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("retains a separately selected interval for the administration itself", () => {
+    for (const input of views("Take 1 tablet after 6 hours then call clinic after 2 hours")) {
+      expect(nextDueDoses(input, query)).toEqual(["2026-10-21T07:00:00+00:00"]);
+      const stage = importCanonicalCourse(input).stages[0];
+      expect(stage.start?.displacement).toMatchObject({ value: 6, unit: "h" });
+      expect(stage.administrations[0].syntax?.instructionGraph?.actions[0].args[1])
+        .toMatchObject({ role: "duration", relation: "after", quantity: { value: 2, unit: "h" } });
+    }
+  });
+
   it("keeps an authored event on the recipient directive", () => {
     for (const input of views("Take 1 tablet now, PRN call clinic after breakfast")) {
       const member = importCanonicalCourse(input).stages[0].administrations[0];
