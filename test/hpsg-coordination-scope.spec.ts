@@ -1294,6 +1294,30 @@ describe('HPSG coordination cadence scope', () => {
     expect(prn.items.map(item => item.fhir.asNeeded)).toEqual([true, true]);
     expect(prn.items.map(item => item.fhir.asNeededFor?.[0]?.text))
       .toEqual(['eye irritation', 'eye irritation']);
+
+    // A second fronted condition starts its own dose even without a full stop.
+    for (const separator of [" ", ". "]) {
+      const guarded = parsePublicSig("ถ้าเจ็บคอ กิน 1 เม็ด" + separator + "ถ้ามีไข้ กิน 2 เม็ด", { locale: "th" });
+      for (const input of [guarded.meta.canonical.course!, structuredClone(toFhirR5Dosages(guarded.fhir, guarded.course)),
+        structuredClone(guarded.fhirNext)]) {
+        const before = JSON.stringify(input), course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(1);
+        const doses = course.stages[0].administrations;
+        expect(doses).toHaveLength(2);
+        for (const [i, value, code] of [[0, 1, "267102003"], [1, 2, "386661006"]] as const) {
+          const dose = doses[i], prn = dose.syntax?.prn;
+          expect(dose.amounts).toMatchObject([{ quantity: { value, unit: "tab" } }]);
+          expect(dose.asNeeded).toBe(true);
+          expect(dose.choice).toBeUndefined();
+          expect((prn?.reasons ?? [prn?.reason]).map(reason => reason?.coding?.code)).toEqual([code]);
+        }
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toMatch(/^Take 1 tablet orally as needed for sore throat[.;]\s*Take 2 tablets orally as needed for fever\.?$/iu);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toMatch(/^รับประทานครั้งละ 1 เม็ด ใช้เมื่อเจ็บคอ[.;]\s*รับประทานครั้งละ 2 เม็ด ใช้เมื่อมีไข้\.?$/u);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    }
   });
 
   it('uses the public planner path when a local left bound inherits right cadence', () => {

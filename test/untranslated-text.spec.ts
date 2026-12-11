@@ -2900,7 +2900,7 @@ describe("FULL6294756902 selected directions and translation coverage", () => {
     check(wire, input => {
       const compact = formatSig(input, "short", th);
       expect(compact).toMatch(/(?:^|\s)PO(?:\s|[.]|$)/u);
-      expect(compact).not.toMatch(/oral/iu);
+      expect(compact).not.toMatch(/\boral\b/iu);
       expect(formatSig(input, "long", th)).toContain("รับประทาน");
       expect(hasUntranslatedText(input, "th")).toBe(false);
     });

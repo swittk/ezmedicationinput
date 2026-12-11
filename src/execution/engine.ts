@@ -1070,7 +1070,7 @@ function expandWhenCodes(
   whenCodes: readonly TimingEvent[],
   config: NextDueDoseConfig,
   repeat: CanonicalRecurrence,
-  allowFallback = false, capture = false
+  allowFallback: boolean | "named-meals" = false, capture = false
 ): ExpandedTime[] {
   const entries: ExpandedTime[] = [];
   const seen = new Set<string>();
@@ -1080,9 +1080,10 @@ function expandWhenCodes(
       continue;
     }
     let expansions = expandTiming(code, config, repeat, capture);
-    // A separate clock does not remove a named meal's own default.
-    // Unconfigured dayparts still follow their ordinary cadence policy.
-    if (!expansions.length && (allowFallback || repeat.clocks?.length && isSpecificMealTimingEvent(code)))
+    // A separate clock leaves an independent meal's default intact.
+    // An unresolved range cannot use a default as a known event time.
+    if (!expansions.length && (allowFallback === true ||
+        allowFallback === "named-meals" && isSpecificMealTimingEvent(code)))
       expansions = inferWhenFallbackEntries(code, repeat, capture);
     for (const expansion of expansions) {
       const key = expansion.eventTime === undefined ? `${expansion.dayShift}|${expansion.time}`
@@ -1203,7 +1204,7 @@ function exactTimingEventOccurrences(
     resolvedEventOffsetMinutes(repeat) === null;
   const qualified = repeat && singleQualifiedClock(dosage, repeat, capture);
   const expanded = qualified ? [qualified] : repeat ? selectDailyMealClockEntries(repeat,
-    expandWhenCodes(whenCodes, config, repeat, !repeat.clocks?.length, capture)) : [];
+    expandWhenCodes(whenCodes, config, repeat, repeat.clocks?.length ? "named-meals" : true, capture)) : [];
   if (!qualified) for (const clock of repeat?.clocks ?? []) {
     expanded.push(clockEntry(clock, capture));
   }
@@ -11683,7 +11684,7 @@ function resolveExplicitClockEntries(
       (requireComplete || !clocks.length)) unresolvedEventOffset();
   // A named meal or measured event offset retains its existing event clock.
   // Coarse dayparts without an offset keep the ordinary frequency-round policy.
-  const allowFallback = !clocks.length && (dayFiltered || !repeat.frequency || !repeat.period || !repeat.periodUnit ||
+  const allowFallback = clocks.length ? "named-meals" : (dayFiltered || !repeat.frequency || !repeat.period || !repeat.periodUnit ||
     resolvedEventOffsetMinutes(repeat) !== undefined || when.some(isSpecificMealTimingEvent));
   const entries = expandWhenCodes(when, config, repeat, allowFallback, capture);
   for (const clock of clocks) entries.push(clockEntry(clock, capture, derived));

@@ -46,7 +46,7 @@ import { getMedicationInstructionAction, resolveMedicationInstructionAction, isM
 import { isFirstAdministrationReference } from '../instruction-concept-terminology';
 import { relationHasGrammarFeature, resolveActionRelationSurface } from '../relation-terminology';
 import { parseAdditionalInstructions } from '../advice';
-import { grammaticalProposals, arbitrate, hasAdministrationAdjunct, canReceivePostposedOnset, hasContinuingRelativePhase } from './grammar';
+import { grammaticalProposals, hasFrontedPrnDose, arbitrate, hasAdministrationAdjunct, canReceivePostposedOnset, hasContinuingRelativePhase } from './grammar';
 import type { RejectedConstruction } from './grammar';
 
 /** Use the existing locale normalizer; grammar never maintains Thai connector spellings. */
@@ -1231,12 +1231,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     ({ action: 'keep', rule, priority, evidence: [{ feature, value }] });
 
   /** A juxtaposed independent administration is first visible at its numeric
-   * dose candidate, but a leading site or weekday-complement adjunct belongs to
-   * that right daughter. Find
-   * the nearest bounded typed seam for which both daughters are already
-   * complete dosed schedules with distinct targets or an explicit weekday
-   * complement. Ordinary
-   * one-dose inputs never enter this path. */
+   * dose candidate. Keep a leading indication, site or weekday complement
+   * with the dose it qualifies. Only two complete administrations can split. */
   const adjacentAdministrationHead = (
     candidate: BoundarySite,
     hasPriorDose: boolean
@@ -1251,16 +1247,19 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       const seam = head.sourceStart;
       if (owners.owner(seam)) continue;
       const left = evidence.probe(start, seam);
-      if (!left.complete || !left.hasDose || !left.hasSchedule ||
-          (!left.hasTargets && !left.clause.schedule?.dayOfWeek?.length)) continue;
+      if (!left.complete || !left.hasDose) continue;
+      const indicated = hasFrontedPrnDose(left);
+      const scheduled = left.hasSchedule && (left.hasTargets || left.clause.schedule?.dayOfWeek?.length);
+      if (!scheduled && !indicated) continue;
       const right = evidence.probe(seam, end);
-      if (!right.complete || !right.hasDose || !right.hasSchedule) continue;
+      if (!right.complete || !right.hasDose) continue;
       const targetsDiffer = left.hasTargets && right.hasTargets &&
         (left.targets.length !== right.targets.length ||
           left.targets.some(target => right.targets.indexOf(target) < 0));
       const weekdayComplement = left.clause.schedule?.dayOfWeek?.length &&
         right.clause.schedule?.timingReference === 'previous-weekday-complement';
-      if (!targetsDiffer && !weekdayComplement) continue;
+      if (!(indicated && hasFrontedPrnDose(right)) &&
+          !(scheduled && right.hasSchedule && (targetsDiffer || weekdayComplement))) continue;
       return {
         site: {
           ...candidate,

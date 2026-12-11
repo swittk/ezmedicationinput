@@ -15,6 +15,14 @@ import type {
   TrailingInstructionScopeFacts
 } from '../hpsg/signature';
 
+/** Each independent dose must carry its own selected leading indication.
+ * Probe spans are local to the proposed clause, before carry-forward. */
+export function hasFrontedPrnDose(probe: ProbeSummary): boolean {
+  return probe.complete && probe.prn && probe.hasDose && probe.method &&
+    !!probe.clause.prn?.reason && probe.clause.evidence.some(e =>
+      e.lexicalCategory === "prn" && e.spans.some(span => span.start === 0));
+}
+
 /** A recognized modifier of an administration remains meaningful even when
  * it cannot be assigned a clock time (for example an accompanying snack).
  * @param clause Source-typed clause whose explicit dose is being segmented.
@@ -758,6 +766,14 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     constraint('left.complete', f => f.left.complete), constraint('left.hasDose', f => f.left.hasDose),
     constraint('left.hasSchedule', f => f.left.hasSchedule), constraint('right.complete', f => f.right.complete),
     constraint('right.hasDose', f => f.right.hasDose), constraint('right.hasSchedule', f => f.right.hasSchedule),
+    constraint('right.not-procedural', f => !f.rightHasProcedure)
+  ] },
+  { id: 'regimen.adjacent-prn-doses', priority: 785, relation: 'independent',
+    acceptsAdjacentDose: true, constraints: [
+    constraint('connector.adjacent-dose', f => f.site.kind === 'adjacent-dose'),
+    constraint('left.fronted-prn-dose', f => hasFrontedPrnDose(f.left)),
+    constraint('right.fronted-prn-dose', f => hasFrontedPrnDose(f.right)),
+    constraint('right.explicitUnit', f => f.explicitRightUnit),
     constraint('right.not-procedural', f => !f.rightHasProcedure)
   ] },
   { id: 'regimen.adjacent-independent-administrations', priority: 780, relation: 'independent',

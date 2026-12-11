@@ -273,11 +273,17 @@ export function isSpecificMealTimingEvent(code: EventTiming): boolean {
   return MEAL_TIMING_DETAILS[code] !== undefined;
 }
 
-/** For one unshifted daily position, a named meal or bedtime can qualify
- * its sole clock directly. A bare daypart needs other evidence. */
+/** Without an explicit qualifier, the clock must fit the event's daypart.
+ * A relative meal position has its own timing, as does bedtime beside a
+ * morning dose. Use the same daypart ranges as named dose selection. */
 export function isSingleDailyClockAnchor(anchor: EventTiming, clock: string): boolean {
-  return (anchor === EventTiming["Before Sleep"] || isSpecificMealTimingEvent(anchor)) &&
-    positionQualifiesClock(anchor, clock, anchor);
+  switch (anchor) {
+    case EventTiming["Before Sleep"]: return positionQualifiesClock(EventTiming.Night, clock);
+    case EventTiming.Breakfast: return positionQualifiesClock(EventTiming.Morning, clock);
+    case EventTiming.Lunch: return positionQualifiesClock(EventTiming.Afternoon, clock);
+    case EventTiming.Dinner: return positionQualifiesClock(EventTiming.Evening, clock);
+    default: return false;
+  }
 }
 
 const MEAL_ORDER: Record<MealName, number> = {
