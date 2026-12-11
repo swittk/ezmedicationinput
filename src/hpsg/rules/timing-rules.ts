@@ -2879,6 +2879,11 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!parsed) {
         break;
       }
+      // A bare decimal followed by its own dose unit begins another
+      // Amount, even beside a clock list. A local clock lead, suffix
+      // or meridiem already supplies the explicit Time reading.
+      if (token.kind === LexKind.Number && parsed.tokens.length === 1 &&
+          (timeOfDay.length || !consumed.length) && medicationAmountAt(context, cursor)?.unit) break;
       // The lexical relation and clock retain their source as one daughter.
       // Its actual selected action mother determines local or dose timing.
       const governor = context.tokens[cursor - 1];

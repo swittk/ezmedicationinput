@@ -427,6 +427,28 @@ function tryNumericRangeToken(
   const end = surfaces[index + 2];
 
   if (isSurfaceText(start)) {
+    // A colon clock cannot be the lower endpoint of a quantity range.
+    // Keep its exact span (or an already complete meridiem clock) and
+    // expose the dash only with a separate, measured right operand.
+    const seam = start.original.search(/[-–—]/u);
+    if (seam >= 0 && seam + 1 < start.original.length &&
+        (seam === 0 || start.original.indexOf(":") >= 0)) {
+      const left = seam ? buildToken(start.original.slice(0, seam), [start], input,
+        start.start, start.start + seam, true) : undefined;
+      const prior = preceding.length;
+      if (left ? parseClockToken(left) :
+          prior > 1 && parseClockToken(preceding[prior - 2], preceding[prior - 1])?.tokens.length === 2) {
+        const right = compactRangeUpperSurface(start, start.original.slice(seam + 1));
+        const amount: LexToken[] = [];
+        pushSplitParts(amount, right, splitNumericRangeEndpoint(right.original), input);
+        if (amount[0]?.kind === LexKind.Number &&
+            (directDoseUnitAfter({ tokens: amount, options }, 1) ||
+              amount.length === 1 && hasAdjacentDoseUnit(surfaces, index + 1, input, locale, options))) {
+          const dash = buildToken(start.original[seam], [start], input, right.start - 1, right.start, true);
+          return { tokens: left ? [left, dash, ...amount] : [dash, ...amount], nextIndex: index + 1 };
+        }
+      }
+    }
     const compact = COMPACT_NUMERIC_RANGE.exec(start.original);
     if (compact) {
       const [, left, dash, upper] = compact;

@@ -1,4 +1,4 @@
-import { connectorLexicalRule, productLexicalRule } from "./core-rules";
+import { connectorLexicalRule, measuredClockSeparator, productLexicalRule } from "./core-rules";
 import { combineSigns } from "../unification";
 import { preserveSelectedActionOrigin } from "../action-binding";
 import { selectedActionValenceAt } from "../procedural-context";
@@ -19,7 +19,8 @@ import { AdviceArgument, AdviceArgumentRole, AdviceForce, AdviceFrame, AdvicePol
 
 export function isInstructionSeparator(context: HpsgClauseContext, index: number): boolean {
   const token = context.tokens[index];
-  return Boolean(token && INSTRUCTION_LEADING_SEPARATORS.has(token.original.trim().toLowerCase()));
+  return Boolean(token && (INSTRUCTION_LEADING_SEPARATORS.has(token.original.trim().toLowerCase()) ||
+    measuredClockSeparator(context, index)));
 }
 
 /** The lexical daughter and the administration's nominal boundary use

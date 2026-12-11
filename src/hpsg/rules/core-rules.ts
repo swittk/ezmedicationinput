@@ -2237,6 +2237,16 @@ for (const surface of ACTION_COORDINATION_CONNECTORS) {
   else COORDINATION_PHRASES_BY_FIRST.set(parts[0], [entry]);
 }
 
+/** An en or em dash separates the next measured administration after
+ * a completed Clock. An unmeasured number or Duration cannot license
+ * this connector or supply evidence of the omitted medication unit. */
+export function measuredClockSeparator(context: HpsgClauseContext, index: number): boolean {
+  if (index <= 0 || !/^[–—]$/u.test(context.tokens[index].original) ||
+      !medicationAmountAt(context, index + 1)?.unit) return false;
+  return parseClockAt(context.tokens, index - 1, index)?.tokens.length === 1 ||
+    index > 1 && parseClockAt(context.tokens, index - 2, index)?.tokens.length === 2;
+}
+
 export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   const eventPhraseRule = eventTimingPhraseRule();
   const siteRule = siteLexicalRule();
@@ -2311,7 +2321,7 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       ? lexicalRelation : undefined;
     const compactList = COMPACT_LIST_SEPARATORS.has(lower);
     const boundaryPunctuation = INSTRUCTION_LEADING_SEPARATORS.has(token.original) ||
-      HARD_SEGMENT_BOUNDARY_TOKENS.has(lower);
+      HARD_SEGMENT_BOUNDARY_TOKENS.has(lower) || measuredClockSeparator(context, start);
     // The actual canonical tokens, including provider-produced aliases, must
     // cover the entire declared connector. Keep the existing shorter reading.
     const phraseStart = token.original === "," ? start + 1 : start;
