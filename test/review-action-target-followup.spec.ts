@@ -429,6 +429,15 @@ describe("FULL6207856110 quantified reference clock coordination", () => {
       if (connector === "or") {
         expect(times).toHaveLength(1);
         expect(times[0].text).toBe("8 am or 8 pm");
+        expect(times[0]).toMatchObject({
+          relation: AdviceRelation.On,
+          components: [
+            { role: "head", text: "08:00:00" },
+            { role: "qualifier", text: "or" },
+            { role: "head", text: "20:00:00" }
+          ],
+          i18n: { th: "08:00:00 หรือ 20:00:00" }
+        });
       } else {
         expect(times.map(arg => arg.normalized)).toEqual(["08:00:00", "20:00:00"]);
       }
@@ -446,8 +455,13 @@ describe("FULL6207856110 quantified reference clock coordination", () => {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(text).toContain("5");
         expect(text).toContain("30");
-        if (connector === "or") expect(text).toContain("8 am or 8 pm");
-        else expect(text).toContain(locale === "en" ? "8 am and 8 pm" : "08:00:00 และ เวลา 20:00:00");
+        if (connector === "or") {
+          if (locale === "en") expect(text).toContain("8 am or 8 pm");
+          else {
+            expect(text).toContain("รับประทาน 1 เม็ด เวลา 08:00:00 หรือ 20:00:00 จากนั้นกลั้วปาก 5 มิลลิลิตร");
+            expect(text).not.toContain("8 am or 8 pm");
+          }
+        } else expect(text).toContain(locale === "en" ? "8 am and 8 pm" : "08:00:00 และ เวลา 20:00:00");
       }
       expect(graph.sourceText).toBe(source);
       expect(JSON.stringify(input)).toBe(before);
