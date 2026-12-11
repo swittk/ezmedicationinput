@@ -621,17 +621,17 @@ function selectedTimeAnchorEnd(
 /** End of this selected Time's measure, governor and anchor in one wording. */
 function selectedTimeEnd(
   context: ReturnType<typeof suppliedTimeContext>, wording: string, start: number,
-  selected: AdviceArgument, locale: string
+  selected: AdviceArgument, locale: string, relation = selected.relation
 ): number | undefined {
   if (selected.quantity) {
     const duration = clinicalDurationAt(context, start, true);
     if (!duration || !suppliedTimeDurationMatches(duration, selected.quantity)) return undefined;
     start = duration.end;
-    if (!selected.normalized && !selected.relation && start === context.limit) return start;
+    if (!selected.normalized && !relation && start === context.limit) return start;
   }
-  if (selected.relation) {
+  if (relation) {
     if (start >= context.limit ||
-        resolveActionRelationSurface(normalizeTokenLower(context.tokens[start])) !== selected.relation) return undefined;
+        resolveActionRelationSurface(normalizeTokenLower(context.tokens[start])) !== relation) return undefined;
     start++;
   }
   return selectedTimeAnchorEnd(context, wording, start, selected, locale);
@@ -648,24 +648,25 @@ function suppliedTimeIsMeasure(
 /** A translation of just the measure or anchor cannot attest to independent
  * wording following the measured anchor. Keep that wording with its Time. */
 function selectedTimeQualifier(
-  selected: AdviceArgument, locale: string, label = localizedValue(selected.i18n, locale)
+  selected: AdviceArgument, locale: string, label = localizedValue(selected.i18n, locale),
+  relation = selected.relation
 ): string | undefined {
   if (!selected.quantity || !selected.normalized || !selected.text ||
-      selected.relation !== AdviceRelation.Before && selected.relation !== AdviceRelation.After) return undefined;
+      relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
   if (!label || label === selected.text) return undefined;
   if (label !== selected.normalized && label !== localizedTimeArgument(selected.normalized, locale)) {
     const point = suppliedTimeContext(label, locale);
     if (!point.limit) return undefined;
     if (!suppliedTimeIsMeasure(point, selected.quantity)) {
       if (CLOCK_ARGUMENT.test(selected.normalized)) {
-        if (suppliedTimeAnchor(label, selected.normalized, locale, undefined, selected.relation, point) === undefined)
+        if (suppliedTimeAnchor(label, selected.normalized, locale, undefined, relation, point) === undefined)
           return undefined;
       } else if (selectedTimeAnchorEnd(point, label, 0, selected, locale, false) !== point.limit) return undefined;
     }
   }
   const language = inferMedicationLocale(selected.text) ?? locale;
   const source = suppliedTimeContext(selected.text, language);
-  const end = source.limit ? selectedTimeEnd(source, selected.text, 0, selected, language) : undefined;
+  const end = source.limit ? selectedTimeEnd(source, selected.text, 0, selected, language, relation) : undefined;
   if (end === undefined || end >= source.limit) return undefined;
   return selected.text.slice(source.tokens[end].sourceStart, source.tokens[source.limit - 1].sourceEnd);
 }
@@ -843,10 +844,12 @@ export function retainedTimeArgumentWording(
       (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) ||
       !getQuantityDurationUnit(selected.quantity) ||
       !localizedTimeArgument(selected.normalized, locale) && !CLOCK_ARGUMENT.test(selected.normalized)) return undefined;
-  if (requested !== undefined) return selectedTimeQualifier(selected, locale, requested) ? selected.text : undefined;
+  if (requested !== undefined) return selectedTimeQualifier(selected, locale, requested, relation) ? selected.text : undefined;
   const sourceLocale = inferMedicationLocale(selected.text) ?? locale;
   const label = localizedValue(selected.i18n, sourceLocale);
-  const source = label && !selectedTimeQualifier(selected, sourceLocale, label) ? label : selected.text;
+  // The frame can govern this Time even when the argument has no marker.
+  if (label && selectedTimeQualifier(selected, sourceLocale, label, relation)) return selected.text;
+  const source = label || selected.text;
   const stock = localizedTimeArgument(selected.normalized, sourceLocale);
   // A complete source label owns its qualifiers when the target wording is
   // absent. A stock event or the duration alone still uses the code.

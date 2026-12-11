@@ -3273,7 +3273,8 @@ function directFindingSupplement(
     const body = conditionRelationBody(actual, relation.kind);
     const alias = body && body !== actual && readDefaultSymptomDefinition(body);
     const coding = condition.coding ?? condition.codings?.[0];
-    if (alias && coding && codingEquivalent(alias.coding, coding)) return undefined;
+    // A registered alias cannot attest to a supplied, possibly narrower display.
+    if (alias && coding && !coding.display?.trim() && codingEquivalent(alias.coding, coding)) return undefined;
   }
   return "(" + selected + ")";
 }
@@ -4716,7 +4717,9 @@ function realizeInstructionGraphInternal(
       const condition = relation.condition;
       const measured = condition && instructionConditionHasMeasurement(condition);
       const finding = !measured && !relation.text?.trim() && condition && !("operator" in condition) &&
-        !condition.text.trim() && !condition.normalized?.trim() && codedInstructionConditionDefinition(condition);
+        !condition.text.trim() && !condition.normalized?.trim() &&
+        (codedInstructionConditionDefinition(condition) ||
+          !condition.coding && condition.codings?.length && argumentTextFallback(condition));
       const needsGuard = measured || relation.conditionTiming || finding;
       // Shared rows must leave the supplement on the actual target below.
       const node = needsGuard && direct.actionIndices.length === 1
