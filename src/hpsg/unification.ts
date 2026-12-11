@@ -2502,6 +2502,28 @@ function scopeSynsem(
               selectedActionOrigin(selectedFrame) === selectedActionOrigin(frame))))
         )) return undefined;
       }
+      // A withholding action in a guarded disjunction can be an
+      // option. Preserve its scope and target, but do not make it compulsory.
+      // Negation over a list still prohibits each selected operand.
+      let alternatives: Set<AdviceFrame> | undefined;
+      for (const edge of target.valence.instructionCoordinations ?? []) {
+        if (edge.coordination !== "disjunction" || edge.implicit) continue;
+        const occurrences = selectedActionOccurrences(condition.frames);
+        const left = occurrences.current(edge.left), right = occurrences.current(edge.right);
+        if (!left || !right || left.polarity === AdvicePolarity.Negate &&
+            right.polarity === AdvicePolarity.Negate) continue;
+        alternatives ??= new Set();
+        alternatives.add(selectedActionOrigin(left));
+        alternatives.add(selectedActionOrigin(right));
+      }
+      if (alternatives) for (let index = 0; index < selected.length; index++) {
+        const member = selected[index];
+        if (!alternatives.has(selectedActionOrigin(member.frame))) continue;
+        const unresolved = { ...member.target, allocationUnresolved: true as const };
+        if (unresolved.members) unresolved.members = unresolved.members.map(part =>
+          ({ ...part, allocationUnresolved: true }));
+        selected[index] = { ...member, target: unresolved };
+      }
       boundWithholdingActions = selected.map(member => member.frame);
       condition = { ...condition, frames: condition.frames.map(frame => selected.find(member =>
         selectedActionOrigin(member.frame) === selectedActionOrigin(frame))?.frame ?? frame) };
