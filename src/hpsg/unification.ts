@@ -4018,6 +4018,61 @@ function hasScheduleSelection(source: HpsgSynsem): boolean {
   ));
 }
 
+function distinctScheduleValues<T>(left: readonly T[] | undefined, right: readonly T[] | undefined): boolean {
+  const first = left?.length ? left[0] : right?.[0];
+  if (left) for (const value of left) if (value !== first) return true;
+  if (right) for (const value of right) if (value !== first) return true;
+  return false;
+}
+
+/** Lift the weekday-position constraint onto two already selected operands.
+ * With no Action, or one affirmative Method selecting its own Amount, every
+ * ordinary clock and weekday below keeps administration scope. The schedule
+ * union must then contain all distinct values. Temporal deduplication preserves
+ * their extreme source starts. Keep the actual phase and Object exceptions. */
+function fixedWeekdayClockConflict(left: HpsgSynsem, right: HpsgSynsem): boolean {
+  const a = left.head.schedule, b = right.head.schedule;
+  if (!a || !b || !distinctScheduleValues(a.dayOfWeek, b.dayOfWeek) ||
+      !distinctScheduleValues(a.timeOfDay, b.timeOfDay)) return false;
+  const x = left.valence.temporal, y = right.valence.temporal;
+  if (!x || !y || hasConditionDaughters(left, right) || right.valence.instructionActions?.length ||
+      right.head.dose || right.head.method) return false;
+  const actions = left.valence.instructionActions, action = actions?.[0];
+  const dose = left.head.dose, binding = dose?.actionBinding, method = left.head.method;
+  if (action) {
+    if (actions!.length !== 1 || action.predicate.semanticClass !== "administration" ||
+        action.polarity === AdvicePolarity.Negate || action.force === AdviceForce.Warning ||
+        action.force === AdviceForce.Caution || !method?.sourceRange || method.headClass !== "administration" ||
+        method.procedureHead || method.doseReference || !selectedActionOwnsMethod(action, method) ||
+        method.sourceRange.start < action.span.start || method.sourceRange.end > action.span.end ||
+        !binding || binding.frame !== action || binding.argument.role !== AdviceArgumentRole.Amount ||
+        binding.preparation || binding.administration || dose?.attachmentClass === "procedure") return false;
+  } else if (method || binding?.preparation || binding?.administration) return false;
+  // Only an independent Route can discharge another argument. A head's own
+  // entailed Route cannot, and neither can a Route without a selecting head.
+  const route = left.head.route?.sourceRange, head = method?.sourceRange;
+  if (right.head.route || route && head && !(route.start <= head.start && head.end <= route.end)) return false;
+  for (const side of [left, right]) {
+    const schedule = side.head.schedule!, temporal = side.valence.temporal!;
+    if (schedule.attachmentClass === "procedure" || schedule.when?.length || schedule.eventAlternatives?.length ||
+        side.cont.eventSelections?.length || side.cont.regimenAdjustment ||
+        side.valence.site || side.valence.relativeInterval || temporal.durations?.length ||
+        temporal.eventAnchors?.length || temporal.singleDayDefault || temporal.weekHeader) return false;
+    for (const day of temporal.constraints ?? []) {
+      if (!day.value.dayOfWeek?.length || day.selectedScope === "procedure" ||
+          day.owner && day.owner !== action || day.value.count !== undefined ||
+          day.value.countMax !== undefined || day.value.occurrenceCap !== undefined) return false;
+    }
+    for (const clock of temporal.clocks ?? []) {
+      if (clock.selectedScope === "procedure" || clock.relation === "before" || clock.relation === "after" ||
+          clock.owner && clock.owner !== action) return false;
+    }
+  }
+  const constraints = x.constraints && y.constraints ? x.constraints.concat(y.constraints) : x.constraints ?? y.constraints;
+  const clocks = x.clocks && y.clocks ? x.clocks.concat(y.clocks) : x.clocks ?? y.clocks;
+  return alternatingWeekdayPositions({ constraints, clocks }, left, right, actions);
+}
+
 /** A sequence of locally qualified positions cannot be flattened into
  * a single product of all weekdays and all times. Shared lists may
  * precede or follow each other, but their actual daughters do not alternate. */
@@ -8343,6 +8398,8 @@ export function combineSigns(
       canPlanNativeUnification(context)) return undefined;
   if (requiredHead === "preparation-use" && ordinary && !prepared.hasPreparation &&
       lacksPreparedAdministration(prepared.selectedLeft, prepared.selectedRight)) return undefined;
+  if (ordinary && fixedWeekdayClockConflict(prepared.selectedLeft, prepared.selectedRight) &&
+      canPlanNativeUnification(context)) return undefined;
   const rawSynsem = ordinary
     ? unifySynsem(prepared.selectedLeft, prepared.selectedRight, context)
     : combineSpecialOperation(selectedConstruction, left, right, target, nonHead, leftHeads,
