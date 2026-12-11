@@ -59,7 +59,7 @@ import {
   type InstructionActionLocaleAdapter
 } from "./instruction-action-locale-adapter";
 import { nativeGrammarCallbacks } from "./hpsg/native-unification-context";
-import { joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, medicationDoseSlotNominalLabels, renderLocaleTemplate } from "./locale-realization";
+import { joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, registeredTimeArgument, medicationDoseSlotNominalLabels, renderLocaleTemplate } from "./locale-realization";
 import {
   getUniqueAdviceRelationByGrammarFeature,
   getAdviceRelationDefinition,
@@ -3418,6 +3418,61 @@ function coveredConditionSupplement(
   return comparison && time ? joinLocalizedTokens(locale, [comparison, time]) : comparison ?? time;
 }
 
+/** A localized argument can supply the wording of the selected guard. */
+function selectedInlineConditionBody(
+  relation: SelectedInstructionCondition, target: AdviceFrame, targetLocale: string
+): string | undefined {
+  if (target.polarity === AdvicePolarity.Negate && relation.fromActionIndex === undefined) {
+    for (const argument of target.args) {
+      if (!argument.i18n || argument.role !== AdviceArgumentRole.Free && argument.role !== AdviceArgumentRole.Condition ||
+          !inlineConditionRelationCoversArgument(relation, argument, argument.relation ?? target.relation)) continue;
+      const selected = localizedValue(argument.i18n, targetLocale);
+      if (selected) {
+        const condition = relation.condition;
+        // Only a matched trigger can share its inline and edge wording.
+        // Preserve any qualifier already attached to the inline label,
+        // otherwise use the wording supplied on the selected condition.
+        const leaf = condition && !("operator" in condition) ? condition : undefined;
+        const edge = leaf && !leaf.measurement && !leaf.aspect && localizedValue(leaf.i18n, targetLocale)?.trim();
+        return leaf?.measurement ? realizeCodedCondition(leaf, targetLocale)
+          : edge && !selected.includes(edge) ? edge : selected;
+      }
+    }
+  }
+  return undefined;
+}
+
+/** Audit only the same complete translated predicate used by the graph
+ * realizer. A distinct qualification or measured anchor needs its own audit. */
+export function inlineTranslationCoversCondition(
+  graph: CanonicalInstructionGraph, relation: CanonicalInstructionRelation, locale: string
+): boolean {
+  const target = graph.actions[relation.toActionIndex], leaf = relation.condition;
+  if (relation.administrationSource || relation.administrationTarget || !target ||
+      target.polarity !== AdvicePolarity.Negate || !leaf || "operator" in leaf ||
+      leaf.aspect || leaf.measurement || leaf.quantity || leaf.role !== AdviceArgumentRole.Condition ||
+      leaf.relation && leaf.relation !== relation.kind || relation.restrictive || relation.alternativeCue ||
+      !relation.text || !leaf.text?.trim() || conditionRelationBody(relation.text, relation.kind) !== leaf.text.trim() ||
+      !localizedValue(getAdviceRelationDefinition(relation.kind)?.realization, locale) ||
+      !selectedInlineConditionBody(relation, target, locale)) return false;
+
+  const time = relation.conditionTiming;
+  if (!time) return true;
+  // A separately selected anchor must account for the entire source time,
+  // including its own governor. A normalized code alone cannot do that.
+  const span = relation.span, range = time.span, source = graph.sourceLocale;
+  if (!span || !range || range.start < span.end || !source || !time.normalized ||
+      time.role !== AdviceArgumentRole.Time || time.quantity || time.authoredPhrase ||
+      time.i18n || time.relationAlternatives?.length ||
+      time.relation !== AdviceRelation.Before && time.relation !== AdviceRelation.After ||
+      graph.sourceText.slice(span.start, span.end) !== relation.text ||
+      graph.sourceText.slice(range.start, range.end) !== time.text) return false;
+  const lead = getAdviceRelationDefinition(time.relation)?.realization;
+  return graph.sourceText.slice(span.end, range.start).trim() === localizedValue(lead, source) &&
+    Boolean(localizedValue(lead, locale)) && time.text === registeredTimeArgument(time.normalized, source) &&
+    Boolean(registeredTimeArgument(time.normalized, locale));
+}
+
 /** Resolve the same typed external relation for complete graph or scoped
  * instruction realization. Unknown condition wording stays source-preserved. */
 function instructionGraphCondition(
@@ -3450,25 +3505,7 @@ function instructionGraphCondition(
       } : undefined;
     }
   }
-  let selectedInlineBody: string | undefined;
-  if (target.polarity === AdvicePolarity.Negate && relation.fromActionIndex === undefined) {
-    for (const argument of target.args) {
-      if (!argument.i18n || argument.role !== AdviceArgumentRole.Free && argument.role !== AdviceArgumentRole.Condition ||
-          !inlineConditionRelationCoversArgument(relation, argument, argument.relation ?? target.relation)) continue;
-      const selected = localizedValue(argument.i18n, targetLocale);
-      if (selected) {
-        const condition = relation.condition;
-        // Only a matched trigger can share its inline and edge wording.
-        // Preserve any qualifier already attached to the inline label,
-        // otherwise use the wording supplied on the selected condition.
-        const leaf = condition && !("operator" in condition) ? condition : undefined;
-        const edge = leaf && !leaf.measurement && !leaf.aspect && localizedValue(leaf.i18n, targetLocale)?.trim();
-        selectedInlineBody = leaf?.measurement ? realizeCodedCondition(leaf, targetLocale)
-          : edge && !selected.includes(edge) ? edge : selected;
-        break;
-      }
-    }
-  }
+  const selectedInlineBody = selectedInlineConditionBody(relation, target, targetLocale);
   if (!sourceReplayed && selectedInlineBody === undefined && relation.text && relation.condition &&
       conditionHasRequestedWording(relation.condition, targetLocale)) {
     const targetLanguage = baseLanguageTag(targetLocale);

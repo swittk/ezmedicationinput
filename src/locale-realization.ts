@@ -78,8 +78,13 @@ export function localizedCadenceArgument(
   return localizedValue(labels, locale) ?? localizedValue(labels, "en");
 }
 
+/** A display fallback does not attest a translation in the requested locale. */
+export function registeredTimeArgument(value: string, locale: string | undefined): string | undefined {
+  return localizedValue(TIME_ARGUMENTS[value], locale);
+}
+
 export function localizedTimeArgument(value: string, locale: string | undefined): string | undefined {
-  return localizedValue(TIME_ARGUMENTS[value], locale) ?? localizedValue(TIME_ARGUMENTS[value], "en");
+  return registeredTimeArgument(value, locale) ?? localizedValue(TIME_ARGUMENTS[value], "en");
 }
 
 export function localizedRecordValue(
