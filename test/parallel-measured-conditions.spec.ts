@@ -66,3 +66,67 @@ it("preserves provider-specific indications without borrowing the other dose's t
     expect(nextDueDoses(input, q)).toEqual([]);
   }
 });
+
+it.each([
+  "take 1 tablet If sore throat if fever take 2 tablets",
+  "If sore throat take 1 tablet take 2 tablets if fever",
+  "กิน 1 เม็ด ถ้าเจ็บคอ ถ้ามีไข้ กิน 2 เม็ด",
+  "ถ้าเจ็บคอ กิน 1 เม็ด กิน 2 เม็ด ถ้ามีไข้"
+])("keeps separate doses when conditions occur on opposite sides of their targets in %s", source => {
+  for (const input of views(source)) {
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    const members = course.stages[0].administrations;
+    expect(members.map(m => [m.amounts?.[0]?.quantity?.value, m.asNeeded, m.syntax?.prn?.reason?.coding?.code]))
+      .toEqual([[1, true, "267102003"], [2, true, "386661006"]]);
+    for (const member of members) expect(member.choice).toBeUndefined();
+    const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en).toMatch(/^Take 1 tablet orally as needed for sore throat[.;] Take 2 tablets orally as needed for fever\.$/);
+    expect(th).toMatch(/^รับประทานครั้งละ 1 เม็ด ใช้เมื่อเจ็บคอ[.;] รับประทานครั้งละ 2 เม็ด ใช้เมื่อมีไข้\.$/);
+    expect(nextDueDoses(input, q)).toEqual([]);
+    expect(() => calculateTotalUnits({ ...horizon, dosage: input })).toThrow(/frequency or dosing time/i);
+  }
+});
+
+it.each([
+  "take 1 tablet If sore throat then if fever take 2 tablets",
+  "กิน 1 เม็ด ถ้าเจ็บคอ แล้ว ถ้ามีไข้ กิน 2 เม็ด"
+])("keeps the sequence marker between the two guarded doses in %s", source => {
+  for (const input of views(source)) {
+    const course = importCanonicalCourse(input);
+    expect(course.stages.map(stage => stage.administrations.map(m =>
+      [m.amounts?.[0]?.quantity?.value, m.asNeeded, m.syntax?.prn?.reason?.coding?.code])))
+      .toEqual([[[1, true, "267102003"]], [[2, true, "386661006"]]]);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+      .toBe("Take 1 tablet orally as needed for sore throat. Then take 2 tablets orally as needed for fever.");
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+      .toBe("รับประทานครั้งละ 1 เม็ด ใช้เมื่อเจ็บคอ. จากนั้นรับประทานครั้งละ 2 เม็ด ใช้เมื่อมีไข้.");
+    expect(nextDueDoses(input, q)).toEqual([]);
+    expect(() => calculateTotalUnits({ ...horizon, dosage: input })).toThrow(/frequency or dosing time/i);
+  }
+});
+
+it("uses the daily cadence only for the fever dose and declines a combined maximum", () => {
+  for (const input of views("take 1 tablet If pain if fever take 2 tablets once daily")) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members.map(m => [m.amounts?.[0]?.quantity?.value, m.syntax?.prn?.reason?.coding?.code,
+      m.schedule?.recurrence?.frequency])).toEqual([[1, "22253000", undefined], [2, "386661006", 1]]);
+    expect(nextDueDoses(input, q)).toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
+    expect(() => calculateTotalUnits({ ...horizon, dosage: input })).toThrow(/frequency or dosing time/i);
+  }
+});
+
+it("binds each adjoining clinic indication to its own measured dose", () => {
+  const options = { prnReasonMap: {
+    "local rash": { text: "local rash", coding: { system: "urn:clinic", code: "rash" } },
+    "abdominal discomfort": { text: "abdominal discomfort", coding: { system: "urn:clinic", code: "abd" } }
+  } };
+  for (const input of views("take 1 tablet If local rash if abdominal discomfort take 2 tablets", options)) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members.map(m => [m.amounts?.[0]?.quantity?.value, m.syntax?.prn?.reason?.coding?.code]))
+      .toEqual([[1, "rash"], [2, "abd"]]);
+    expect(hasUntranslatedText(input, "th")).toBe(true);
+    expect(nextDueDoses(input, q)).toEqual([]);
+  }
+});
