@@ -51,6 +51,7 @@ import {
   instructionActionDefinitionForRealization,
   hasRelativeActivityRealization,
   conditionTimeRemainder,
+  qualifiedConditionTime,
   realizeTimeArgument,
   realizeArgumentRelationAlternatives,
   realizeDurationArgument,
@@ -3021,7 +3022,7 @@ export function measuredConditionActivityAnchor(timing: AdviceArgument, locale: 
   return { text: source, retained: Boolean(source) };
 }
 
-function realizeConditionTiming(timing: AdviceArgument, locale: string): string | undefined {
+function realizeConditionTiming(timing: AdviceArgument, sourceLocale: string, locale: string): string | undefined {
   const anchor = measuredConditionActivityAnchor(timing, locale);
   if (anchor && timing.quantity && timing.relation) {
     return joinLocalizedTokens(locale, [
@@ -3031,7 +3032,8 @@ function realizeConditionTiming(timing: AdviceArgument, locale: string): string 
     ]);
   }
   return realizeTimeArgument({ locale, selectedTime: timing,
-    timeRelation: timing.relation, time: translatedArgument(timing, locale) });
+    timeRelation: timing.relation, time: qualifiedConditionTime(timing, sourceLocale, locale)?.anchor ??
+      translatedArgument(timing, locale) });
 }
 
 /** Compare only the displayed guard against the selected measurement.
@@ -3059,13 +3061,13 @@ function missingGuardMeasurement(
 }
 
 function guardTimeRemainder(
-  relation: SelectedInstructionCondition, wording: string | undefined, locale: string
+  relation: SelectedInstructionCondition, wording: string | undefined, sourceLocale: string, locale: string
 ): string | undefined {
   const timing = relation.conditionTiming;
   if (!timing || !wording) return undefined;
   if (timing.span && relation.span && wording === relation.text &&
       timing.span.start >= relation.span.start && timing.span.end <= relation.span.end) return "";
-  return conditionTimeRemainder(wording, timing, locale);
+  return conditionTimeRemainder(wording, timing, locale, false, sourceLocale);
 }
 
 // A relation can carry a different language from the graph default.
@@ -3110,12 +3112,12 @@ function localizeConditionRelationText(
   // daughter adds to that wording rather than replacing it with a partial leaf.
   const timing = relation.conditionTiming;
   const wordingLocale = selectedInlineBody === undefined ? sourceLocale : targetLocale;
-  const remainder = timing && guardTimeRemainder(relation, text, wordingLocale);
+  const remainder = timing && guardTimeRemainder(relation, text, sourceLocale, wordingLocale);
   // A retained qualifier still needs every independent guard daughter.
   if (text && (sourceLanguage === targetLanguage || sourceLanguage === targetAdapter.locale &&
       (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale)) ||
       instructionConditionRetainsAuthoredQualifier(relation, sourceLocale, targetLocale))) {
-    const separateTiming = timing && (remainder ?? realizeConditionTiming(timing, targetLocale));
+    const separateTiming = timing && (remainder ?? realizeConditionTiming(timing, sourceLocale, targetLocale));
     const retained = separateTiming ? joinLocalizedTokens(targetLocale, [text, separateTiming]) : text;
     if (selectedInlineBody !== undefined || !relation.condition) return retained;
     const measured = missingGuardMeasurement(relation,
@@ -3130,8 +3132,8 @@ function localizeConditionRelationText(
   const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale, undefined,
     sourceLanguage === targetLanguage);
   if (predicate) {
-    const missingTime = timing && (conditionTimeRemainder(predicate, timing, targetLocale) ??
-      realizeConditionTiming(timing, targetLocale));
+    const missingTime = timing && (conditionTimeRemainder(predicate, timing, targetLocale, false, sourceLocale) ??
+      realizeConditionTiming(timing, sourceLocale, targetLocale));
     const body = missingTime ? joinLocalizedTokens(targetLocale, [predicate, missingTime]) : predicate;
     const lead = relation.restrictive && relation.kind === AdviceRelation.If
       ? resolveCourseLanguage(targetLocale).onlyIf : localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind;
@@ -3158,7 +3160,7 @@ function localizeConditionRelationText(
         concept?.display ?? action?.display;
     }
   }
-  const separateTiming = timing && (remainder ?? realizeConditionTiming(timing, targetLocale));
+  const separateTiming = timing && (remainder ?? realizeConditionTiming(timing, sourceLocale, targetLocale));
   if (body) {
     const lead = localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind;
     return targetAdapter.joinConditionLead(lead,
@@ -3386,9 +3388,9 @@ function coveredConditionSupplement(
   wording: string | undefined, terminal: boolean, direct?: ReturnType<typeof directTimedGuard>
 ): string | undefined {
   const timing = relation.conditionTiming;
-  const remainder = timing && guardTimeRemainder(relation, wording, wordingLocale);
+  const remainder = timing && guardTimeRemainder(relation, wording, sourceLocale, wordingLocale);
   let time = timing && (remainder === undefined || direct && !direct.terminal
-    ? realizeConditionTiming(timing, locale) : remainder || undefined);
+    ? realizeConditionTiming(timing, sourceLocale, locale) : remainder || undefined);
   // The translated clause can cover the exact selected Time even when the
   // action preceding it changed. A later instruction cannot cover it.
   if (time && direct?.suffix && direct.suffix.toLowerCase() === time.trim().toLowerCase()) time = undefined;
@@ -3406,7 +3408,7 @@ function coveredConditionSupplement(
       const actual = normalizedInstructionSurface(guardWording ?? "");
       if (actual !== expected) {
         if (timing && actual.startsWith(expected)) {
-          const suffix = time ?? realizeConditionTiming(timing, locale);
+          const suffix = time ?? realizeConditionTiming(timing, sourceLocale, locale);
           if (suffix && actual === normalizedInstructionSurface(joinLocalizedTokens(locale, [guard, suffix])))
             return undefined;
         }

@@ -29,7 +29,7 @@ import { baseLanguageTag, localizedConfig, localizedValue, quantityComparatorTex
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import { inferMedicationLocale } from "./locale-detection";
 import { hasStandardTimingSystem, isStandardTimingCoding } from "./timing-coding";
-import { joinLocalizedTokens, localizedTimeArgument, localizedCadenceArgument, localeRealizationProfile } from "./locale-realization";
+import { joinLocalizedTokens, localizedTimeArgument, registeredTimeArgument, localizedCadenceArgument, localeRealizationProfile } from "./locale-realization";
 import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept, argumentFromConceptDefinition } from "./instruction-concept-terminology";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES } from "./locales/course/en";
 import { THAI_COURSE, THAI_DAY_NAMES } from "./locales/course/th";
@@ -819,20 +819,40 @@ function coveredClockPrefix(
   return undefined;
 }
 
+/** An unmeasured event label covers the selected head only. Preserve
+ * its attached wording verbatim unless its own translation supplies it. */
+export function qualifiedConditionTime(
+  selected: AdviceArgument, sourceLocale: string, locale: string
+): QualifiedTimePoint | undefined {
+  if (selected.role !== AdviceArgumentRole.Time || selected.quantity || selected.authoredPhrase ||
+      !selected.normalized || !selected.text || selected.relationAlternatives?.length ||
+      selected.relation !== AdviceRelation.Before && selected.relation !== AdviceRelation.After) return undefined;
+  const head = registeredTimeArgument(selected.normalized, sourceLocale);
+  const target = registeredTimeArgument(selected.normalized, locale);
+  if (!head || !target || !selected.text.startsWith(head + " ")) return undefined;
+  const label = localizedValue(selected.i18n, locale);
+  const qualifier = label && label !== target &&
+    label.startsWith(target + localeRealizationProfile(locale).tokenSeparator)
+    ? label.slice(target.length) : selected.text.slice(head.length);
+  return { anchor: target + qualifier,
+    qualifier: localeRealizationProfile(locale).tokenSeparator ? qualifier.trim() : qualifier };
+}
+
 /** An undefined remainder requires the whole Time. An empty remainder means
  * the guard already covers it. Otherwise only the independent qualifier is missing. */
 export function conditionTimeRemainder(
-  wording: string, selected: AdviceArgument, locale: string, whole = false
+  wording: string, selected: AdviceArgument, locale: string, whole = false, sourceLocale = locale
 ): string | undefined {
   const context = suppliedTimeContext(wording, locale);
   const { tokens, limit } = context;
   for (let i = 0; i < limit && (!whole || i === 0); i++) {
     const end = selectedTimeEnd(context, wording, i, selected, locale);
     if (end === undefined) continue;
-    const retained = selectedTimeQualifier(selected, locale) ?? coveredClockPrefix(selected, locale);
+    const point = qualifiedConditionTime(selected, sourceLocale, locale);
+    const retained = point ?? selectedTimeQualifier(selected, locale) ?? coveredClockPrefix(selected, locale);
     const qualifier = typeof retained === "string" ? retained : retained?.qualifier;
     if (end === limit) return qualifier ?? "";
-    if (qualifier && wording.slice(tokens[end].sourceStart, tokens[limit - 1].sourceEnd) === qualifier) return "";
+    if (qualifier && wording.slice(tokens[end].sourceStart, tokens[limit - 1].sourceEnd) === (point ? qualifier.trim() : qualifier)) return "";
   }
   return undefined;
 }
