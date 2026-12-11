@@ -8173,7 +8173,8 @@ describe("current graph realization families", () => {
       sourceLocale: "en", actions: [frame("remove", "Remove", "the old patch", 0, "แผ่นยาเก่า"),
         frame("clean", "Clean", "the skin", 30, "ผิวหนัง")],
       relations: [{ kind: AdviceRelation.Before, fromActionIndex: 0, toActionIndex: 1 }] };
-    expect(realizeInstructionGraph(alreadyOrdered, "en")).toBe("Remove the old patch; clean the skin");
+    expect(realizeInstructionGraph(alreadyOrdered, "en")).toBe("Remove the old patch before you clean the skin");
+    expect(realizeInstructionGraph(alreadyOrdered, "th")).toBe("เอาแผ่นยาเก่าออกก่อนทำความสะอาดผิวหนัง");
     expect(JSON.stringify(graph)).toBe(before);
   });
 
@@ -11160,7 +11161,8 @@ describe("review e082 instruction argument ownership", () => {
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
       expect(text.indexOf("wash hands")).toBeLessThan(text.indexOf("rinse mouth")); expect(text).toContain("1 tablet");
     }
-    expect(realizeInstructionGraph(graph, "en", { position: "pre", preferSourceText: false })).toBe("wash hands; rinse mouth");
+    expect(realizeInstructionGraph(graph, "en", { position: "pre", preferSourceText: false })).toBe("wash hands before you rinse mouth");
+    expect(realizeInstructionGraph(graph, "th", { position: "pre", preferSourceText: false })).toBe("ล้างมือก่อนบ้วนปาก");
     expect(realizeInstructionGraph(graph, "en", { position: "post", preferSourceText: false })?.toLowerCase()).toBe("take 1 tablet");
   });
 });
