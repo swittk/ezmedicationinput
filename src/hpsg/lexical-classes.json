@@ -2073,6 +2073,7 @@
     "moist"
   ],
   "resultStateI18n": {
+    "open": { "en": "open", "th": "เปิด" },
     "dry": { "en": "dry", "th": "แห้ง" },
     "completely dry": { "en": "completely dry", "th": "แห้งสนิท" },
     "fully dry": { "en": "fully dry", "th": "แห้งสนิท" },

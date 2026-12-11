@@ -2155,7 +2155,8 @@ function realizeAction(
         realizerKey === "container-activity" && negateContainer ||
         // Negate the complete selected container phrase together with its
         // local duration. A registered renderer retains its own context.
-        realizerKey === "object-duration" && input.container &&
+        (realizerKey === "object-duration" && input.container ||
+          realizerKey === "leave-duration" && input.result) &&
           !registeredWording && !hasRegisteredInstructionActionWording(locale, true) ||
         realizerKey === "relation-duration" && frame.args.some(arg =>
           arg.role === AdviceArgumentRole.Substance &&

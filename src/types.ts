@@ -1619,6 +1619,8 @@ export interface MedicationInstructionActionDefinition {
   argumentParserConfig?: {
     /** Registered head containing the material governor; its adjacent noun fills WITH. */
     incorporatedMaterialAlias?: string;
+    /** A direct object may bear a registered result state before an optional duration. */
+    objectResult?: boolean;
     /** Declared role of a bare direct nominal, before generic anatomical fallback. */
     directObjectRole?: AdviceArgumentRole.Object;
     /** The communication head selects a recipient nominal, including unknown recipient wording. */

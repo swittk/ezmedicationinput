@@ -1507,6 +1507,9 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     case "relation-duration": return renderEnglishRelationDuration(c);
     case "leave-duration": {
       const durationArg = c.frame.args.find((arg) => arg.role === AdviceArgumentRole.Duration);
+      const object = c.site || c.container ? siteRelationObject(c) : c.theme;
+      if (object && c.result)
+        return `${c.label} ${object} ${c.result}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}`;
       if (durationArg?.conceptId === "overnight" && c.duration) return `${c.label} on ${c.duration}`;
       return `${c.label} on${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}`;
     }
@@ -1705,6 +1708,9 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "relation-duration": return renderThaiRelationDuration(c);
     case "leave-duration": {
       const durationArg = c.frame.args.find((arg) => arg.role === AdviceArgumentRole.Duration);
+      const object = c.site || c.container ? siteRelationObject(c) : c.theme;
+      if (object && c.result)
+        return `${c.label}โดยที่${object}${c.result}อยู่${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
       if (durationArg?.conceptId === "overnight" && c.duration) return `${c.label}${c.duration}`;
       return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
     }

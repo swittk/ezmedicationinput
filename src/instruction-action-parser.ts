@@ -4101,6 +4101,25 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   return { args };
 };
 const DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
+  if (c.definition.argumentParserConfig?.objectResult) {
+    const { parts, argumentStart, segmentEnd, input, options, duration } = c;
+    const end = duration?.span
+      ? partIndexForAbsoluteSourceStart(parts, duration.span.start, c.offset) : segmentEnd;
+    // A state predicates a completed direct noun. A linker or the next
+    // directive cannot fill that noun, even for a homographic adjective.
+    if (end !== undefined && end > argumentStart + 1 && RESULT_STATE_I18N.has(key(parts[end - 1])) &&
+        !actionAtDirectiveBoundary(parts, end - 1) && !INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[end - 2])) &&
+        !resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, end), options)) {
+      const state = argumentFromParts(parts, end - 1, end, input, AdviceArgumentRole.Result, options);
+      const object = argumentFromParts(parts, argumentStart, end - 1, input, AdviceArgumentRole.Object, options);
+      if (state?.role === AdviceArgumentRole.Result && hasAdviceArgumentFacts(state) &&
+          (object?.role === AdviceArgumentRole.Object || object?.role === AdviceArgumentRole.Container ||
+           object?.role === AdviceArgumentRole.Site || object?.role === AdviceArgumentRole.Theme)) {
+        state.span = rangeFor(parts, end - 1, end, c.offset);
+        return { args: parsedArgs(object, state, duration) };
+      }
+    }
+  }
   const parsed = parseDurationArgument(c.parts, c.argumentStart, c.segmentEnd, c.input, c.offset) ?? c.duration;
   return { args: parsedArgs(parsed, parsed ? undefined : argumentFromParts(
     c.parts, c.argumentStart, c.segmentEnd, c.input, undefined, c.options
@@ -6354,12 +6373,16 @@ function governedNominalOwnsHead(
  * already marks them as a governed finite predicate. */
 function governedResultOwnsHead(
   frame: AdviceFrame, parts: Lexeme[], argumentStart: number, start: number, end: number,
-  prefix: ReturnType<typeof prefixedActionAt> | undefined, input: string, options?: ParseOptions
+  prefix: ReturnType<typeof prefixedActionAt> | undefined, input: string, options?: ParseOptions, objectResult?: boolean
 ): boolean {
   if (prefix && !((prefix.modality === AdviceModality.Can || prefix.modality === AdviceModality.Could) &&
       actionDirectiveLicenseAt(parts, prefix.actionIndex) === false)) return false;
   for (const result of frame.args) {
-    if (result.role !== AdviceArgumentRole.Result || result.relation !== AdviceRelation.Until || !result.span) continue;
+    if (result.role !== AdviceArgumentRole.Result || !result.span) continue;
+    if (objectResult && !prefix && !result.relation &&
+        result.span.start === parts[start].sourceStart && result.span.end === parts[end - 1].sourceEnd &&
+        hasAdviceArgumentFacts(result)) return true;
+    if (result.relation !== AdviceRelation.Until) continue;
     if (result.span.start <= parts[start].sourceStart && parts[end - 1].sourceEnd <= result.span.end) return true;
     // The second governor can select a registered Activity whose entire
     // nominal also spells an imperative. Require both adjacent daughters
@@ -6791,7 +6814,7 @@ export function instructionActionLexicalCandidates(
         // retains its nominal alternative; a direct Object/accompaniment or
         // Until Result keeps its selected extent. Independent heads remain.
         if (leadingCoordination === "unknown" &&
-            (definition.argumentParser === "mix-substance" ||
+            (definition.argumentParserConfig?.objectResult || definition.argumentParser === "mix-substance" ||
              accompanimentRelationStart !== undefined &&
                (!definition.argumentParser || definition.argumentParser === "default" ||
                 definition.argumentParser === "site-relation" ||
@@ -6804,7 +6827,7 @@ export function instructionActionLexicalCandidates(
           if (complete) for (const other of heads) {
             if (!other || other.actionStart <= actionStart || other.start >= end) continue;
             const owned = governedResultOwnsHead(complete.frame, parts, argumentStart,
-                other.start, other.argumentStart, other.prefix, sourceText, options) ||
+                other.start, other.argumentStart, other.prefix, sourceText, options, definition.argumentParserConfig?.objectResult) ||
               (definition.argumentParser === "mix-substance" || accompanimentRelationStart !== undefined) &&
                 governedNominalOwnsHead(complete.frame, definition, parts,
                   other.start, other.argumentStart, sourceText, options, Boolean(other.prefix));
