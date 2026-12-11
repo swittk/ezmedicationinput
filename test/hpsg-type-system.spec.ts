@@ -1176,7 +1176,16 @@ it("keeps an authored successor cadence free of an earlier daily source", () => 
   const source = "1 drop OS at 12:00 daily for 7 days then 2 drops OS at 12:00 daily";
   const targetStart = source.indexOf("2 drops");
   const daily = { start: source.lastIndexOf("daily"), end: source.length };
-  const chart = vi.spyOn(chartParser, "parseHpsgChart");
+  // Check the ordinary selected sign and every complete reading. The
+  // production call can return just the winner for closed scalar courses.
+  const selected = parseClauseSign(source)!.synsem.cont.utterance!;
+  expect(selected.members).toHaveLength(2);
+  const original = chartParser.parseHpsgChart;
+  const chart = vi.spyOn(chartParser, "parseHpsgChart").mockImplementation(
+    (context, grammar, options, closure, ranks) => {
+      const exhaustive = { ...options, bestOnly: false };
+      return original(context, grammar, exhaustive, closure, ranks);
+    });
   try {
     parseClauseSign(source);
     const limit = tokenize(source).length;
@@ -1187,7 +1196,7 @@ it("keeps an authored successor cadence free of an earlier daily source", () => 
           return value && !value.pending && value.members.length === 2 ? [value] : [];
         }) : []);
     expect(complete.length).toBeGreaterThan(0);
-    for (const value of complete) {
+    for (const value of [selected, ...complete]) {
       const target = value.members[1].synsem;
       expect(target.valence.temporal?.recurrenceRanges).toContainEqual(daily);
       expect(target.head.schedule).toMatchObject({ frequency: 1, period: 1, periodUnit: "d",
