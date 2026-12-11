@@ -25,7 +25,7 @@ import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, prese
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
-import type { HpsgEventSelection } from "./event-constituents";
+import { selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedNextDayEventCount, selectedRelativePhaseInterval } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
@@ -172,6 +172,36 @@ function measuredActivityTime(sign: HpsgSign): boolean {
 function independentClockTime(sign: HpsgSign): boolean {
   return clockFragment(sign) &&
     !!sign.synsem.valence.temporal?.clocks?.every(clock => !clock.relation && clock.selectedScope !== "procedure");
+}
+/** A bare registered Time can be the second nominal in Clock OR Event.
+ * Only a complete nominal under that selected coordination fills the slot. */
+function bareEventFragment(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, anchors = valence.temporal?.eventAnchors;
+  if (head.schedule?.when?.length !== 1 || head.schedule.timeOfDay?.length ||
+      anchors?.length !== 1 || !anchors[0].bare || anchors[0].onset || anchors[0].owner ||
+      anchors[0].event !== head.schedule.when[0] || anchors[0].event === EventTiming.Immediate ||
+      cont.eventSelections?.length || cont.utterance || valence.prn || valence.instructions?.length) return false;
+  return scheduleAdjunct(sign);
+}
+/** Resolve the Event before the ordinary coordinated-argument rule.
+ * The two selected complements then exhaust a provisional Time spanning OR. */
+function clockAlternativeEvent(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: TextRange, context: HpsgClauseContext
+): HpsgUtteranceMember | undefined {
+  const prior = left.synsem, next = right.synsem;
+  if (!prior.valence.temporal?.clocks?.some(clock => clock.selectedScope === "administration" &&
+      clock.sourceRange.end <= link.start &&
+      clock.values.some(value => (prior.head.schedule?.timeOfDay?.indexOf(value) ?? -1) >= 0))) return undefined;
+  const anchor = next.valence.temporal!.eventAnchors![0];
+  if (anchor.sourceRange.start < link.end) return undefined;
+  const indices = collectTokenIndicesInRange(memberSigns.get(right)!.tokens, anchor.sourceRange.start, anchor.sourceRange.end);
+  if (!indices.length) return undefined;
+  const selected = selectedRegimenEventNominal(context, indices[0], indices[indices.length - 1] + 1, anchor.event);
+  if (!selected?.cont.eventSelections?.length || selected.head.schedule?.when?.[0] !== anchor.event) return undefined;
+  return changedMember(right, { ...next,
+    valence: { ...next.valence, temporal: { ...next.valence.temporal,
+      eventAnchors: selected.valence.temporal?.eventAnchors } },
+    cont: { ...next.cont, eventSelections: selected.cont.eventSelections } });
 }
 function clockFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
@@ -7615,6 +7645,11 @@ function join(
     successor = selected.next;
     connective = selectedConnective(connector, { ...connective, kind: "sequence" });
   } else if (connector && !condition) {
+    if (connective.kind === "alternative" && bareEventFragment(memberSigns.get(successor)!)) {
+      const nominal = clockAlternativeEvent(predecessor, successor, connective.sourceRange, context);
+      if (!nominal) return undefined;
+      successor = nominal;
+    }
     const first = memberSigns.get(predecessor)!, second = memberSigns.get(successor)!;
     const selected = selectCoordinatedAdministrationComplements(first, second, connector, context.deps.sourceText);
     if (selected) {
@@ -9493,7 +9528,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       acceptsMarker: (isAdministration || eventFragment(sign) ? 8 : 0) |
         (indexedAddition(sign) ? 16 : 0) | (nextDayFragment(sign) ? 5 : 0) |
         (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || measuredActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
-        (clockFragment(sign) || pendingActivityTime(sign) ? 2 : 0) |
+        (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) ? 2 : 0) |
         (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) ? 4 : 0),
       adjunct: !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
         (sign.type === "utterance-adjunct-phrase" || Boolean(pendingConditionalTarget(sign.synsem)) || generalEventOperandClosed(sign)),
@@ -9660,7 +9695,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     if (connective && (administration(right) || eventFragment(right) ||
         (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) || measuredActivityTime(right) || independentClockTime(right)) ||
-        connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right)) ||
+        connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right) || bareEventFragment(right)) ||
         connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right) || elapsedRepeatPoint(right) || additionSequenceFragment(right)) ||
         right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {
       const body = utterance(right);
