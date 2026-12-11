@@ -8493,17 +8493,41 @@ function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number): bo
   return Boolean(s.valence.instructionCondition?.predicate) || negativeAdjunct(sign) || closed(sign) && !s.head.method && !s.head.dose && Boolean(s.valence.prn) || closed(sign) &&
     Boolean(s.cont.clinicalAdjunct || s.cont.scopedAdministrations?.length) && !s.head.dose && !s.head.method;
 }
-/** A schedule Event is local to this measured recipient only when its owner
- * is the exact current Dose Action. Borrowed source ranges alone do not prove
- * another independently timed administration. */
+/** A local Event belongs to the selected Dose Action or to an
+ * independently measured conjunct with an inherited Method. Borrowing
+ * the Method does not transfer that conjunct's own Event to its donor. */
 function selectedDoseEventBetween(member: HpsgUtteranceMember, from: number, to: number): boolean {
-  const owner = member.synsem.head.dose?.actionBinding?.frame;
-  const actions = member.synsem.valence.instructionActions;
+  const { head, valence, cont } = member.synsem;
+  const owner = head.dose?.actionBinding?.frame;
+  const actions = valence.instructionActions;
+  if (!owner && head.dose && !head.dose.defaulted && head.dose.attachmentClass !== "procedure" &&
+      head.method?.headClass === "administration" && head.method.sourceRange &&
+      head.method.sourceRange.end <= member.sourceRange.start && !actions?.length) {
+    const temporal = valence.temporal;
+    const amount = temporal?.doseRanges?.length === 1 ? temporal.doseRanges[0] : undefined;
+    if (amount && member.sourceRange.start <= amount.start && amount.end === from) {
+      for (const event of cont.eventSelections ?? []) {
+        if (event.owner || event.representation !== "schedule" || !event.timing ||
+            event.timing.schedule !== head.schedule || event.source.start < from ||
+            event.source.end > member.sourceRange.end || event.source.end > to) continue;
+        const anchors = temporal?.eventAnchors;
+        if (anchors && event.timing.anchors?.some(anchor => anchors.indexOf(anchor) >= 0)) return true;
+      }
+    }
+  }
   if (!owner || !actions || actions.indexOf(owner) < 0) return false;
   for (const event of member.synsem.cont.eventSelections ?? []) {
     const head = event.administration?.head;
     if (event.representation !== "schedule" || !event.timing?.schedule || event.owner !== owner ||
-        !head || head.start !== owner.span.start || head.end !== owner.span.end) continue;
+        !head || head.start !== owner.span.start) continue;
+    if (head.end !== owner.span.end) {
+      // After coordination narrows the Action, the selected Time can
+      // still be its exact argument while the original head spans both
+      // conjuncts. Source overlap alone cannot establish that ownership.
+      if (head.end < owner.span.end || owner.span.end !== member.sourceRange.end ||
+          event.source.end > owner.span.end || !event.timing.arguments.length ||
+          !event.timing.arguments.every(arg => owner.args.indexOf(arg) >= 0)) continue;
+    }
     if (from <= event.source.start && event.source.end <= to) return true;
   }
   return false;
