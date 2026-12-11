@@ -312,16 +312,20 @@ export function getInstructionActionLocaleAdapter(locale: string): InstructionAc
 
 /** Recognize a complete native label, without replaying a registered
  * renderer or probing language detectors to join two known words. */
-export function matchesNativeNegatedGuard(
-  input: InstructionActionRealizationInput, kind: AdviceRelation, body: string, wording: string
+export function matchesNativeNegatedWording(
+  input: InstructionActionRealizationInput, wording: string, kind?: AdviceRelation, body?: string
 ): boolean {
   const native = NATIVE_ADAPTERS.get(baseLanguageTag(input.locale) ?? input.locale.toLowerCase());
-  const lead = localizeAdviceRelation(kind, input.locale);
-  if (!native || !lead || !body) return false;
-  const guard = native.joinConditionLead(lead, body);
-  if (!wording.endsWith(guard)) return false;
+  if (!native) return false;
+  let guard: string | undefined;
+  if (kind !== undefined) {
+    const lead = localizeAdviceRelation(kind, input.locale);
+    if (!lead || !body) return false;
+    guard = native.joinConditionLead(lead, body);
+    if (!wording.endsWith(guard)) return false;
+  }
   const action = native.renderNegated(native.selectLexicalRealization?.(input) ?? input, undefined);
-  return wording === action + guard || wording === action + " " + guard;
+  return guard === undefined ? wording === action : wording === action + guard || wording === action + " " + guard;
 }
 
 /** The selected object can retain its source article while its lexical

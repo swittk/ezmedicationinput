@@ -34,7 +34,7 @@ import { hasRegisteredLocaleDetectors, inferMedicationLocale, shouldJoinAdjacent
 import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
-  matchesNativeNegatedGuard,
+  matchesNativeNegatedWording,
   hasRegisteredInstructionActionCallbacks,
   hasRegisteredInstructionActionWording,
   hasSelectedActionWording,
@@ -2494,11 +2494,11 @@ function sameWithholdingTranslation(
   const definition = instructionActionDefinitionForRealization(frame);
   if (!definition || hasSelectedActionWording(frame, locale) ||
       (frame.predicate.realizer ?? definition.realizer ?? "default") !== "default") return false;
-  return matchesNativeNegatedGuard({
+  return matchesNativeNegatedWording({
     frame, locale, definition, label: actionLabel(frame, locale, definition),
     translateArgumentConcept: argument => translatedArgumentConcept(argument, locale),
     translateQuantity: quantity => translatedQuantity(quantity, locale)
-  }, guard.kind, label ?? condition.text, wording);
+  }, wording, guard.kind, label ?? condition.text);
 }
 
 /** The selected mother retains the source it actually owns. Imported partial
@@ -3439,6 +3439,32 @@ type InstructionAdviceWordingBinding = Pick<InstructionAdviceBinding,
   "instruction" | "actionIndices" | "codingProved" | "range" |
   "derivedQualifier" | "completeRow" | "graphOwnsWording">;
 
+/** The directive constructor normalizes a single modal head in English
+ * when its advice code cannot express the full warning. Its exact label
+ * can follow the selected Action across locales. Additional authored
+ * wording and a different row occurrence retain their own labels. */
+function selectedModalWarningLabel(row: CanonicalAdditionalInstructionExpr, frame: AdviceFrame): boolean {
+  if (!frame.modality || frame.force !== AdviceForce.Warning || frame.polarity !== AdvicePolarity.Negate ||
+      frame.relation || frame.sourceRelationCoding || frame.predicate.semanticComponents?.length ||
+      frame.args.length !== 1 || !frame.authoredOccurrenceId ||
+      row.attachment !== "independent" || !row.coding?.code || !row.text || row.frames?.length !== 1 ||
+      row.frames[0].authoredOccurrenceId !== frame.authoredOccurrenceId ||
+      !selectedAdviceFrameMatchesGraph(row.frames[0], frame)) return false;
+  const object = frame.args[0];
+  if (object.role !== AdviceArgumentRole.Substance || !object.conceptId || object.relation ||
+      object.quantity || object.components?.length || object.relationAlternatives?.length ||
+      composedCodedAdviceActions(row.frames, row.coding)[0] !== row.frames[0] ||
+      adviceTemplateRepresentedActions(row.frames, row.coding).length) return false;
+  const definition = instructionActionDefinitionForRealization(frame);
+  if (!definition || (frame.predicate.realizer ?? definition.realizer ?? "default") !== "default") return false;
+  return matchesNativeNegatedWording({
+    frame, locale: "en", definition, label: actionLabel(frame, "en", definition),
+    selectedObject: object, substance: translatedArgumentConcept(object, "en"),
+    translateArgumentConcept: argument => translatedArgumentConcept(argument, "en"),
+    translateQuantity: quantity => translatedQuantity(quantity, "en")
+  }, row.text);
+}
+
 // Complete the existing call-local binding; do not allocate another formatter row.
 function completeInstructionAdviceWordingBinding(
   graph: CanonicalInstructionGraph, binding: InstructionAdviceWordingBinding,
@@ -3520,7 +3546,9 @@ function completeInstructionAdviceWordingBinding(
   binding.derivedQualifier = derivedQualifier;
   binding.completeRow = completeRow;
   // External qualifiers remain graph nodes even when a row owns the action wording.
-  binding.graphOwnsWording = derivedQualifier || selectedManner || Boolean(!instruction.coding?.code && !instruction.frames?.length && range &&
+  binding.graphOwnsWording = derivedQualifier || selectedManner ||
+    !externalCondition && actionIndices.length === 1 && selectedModalWarningLabel(instruction, graph.actions[actionIndices[0]]) ||
+    Boolean(!instruction.coding?.code && !instruction.frames?.length && range &&
         !localizedValue(instruction.i18n, locale) && graph.opaqueSpans?.some(opaque =>
           opaque.start <= range!.start && range!.end <= opaque.end)) ||
         Boolean(actionIndices.length && completeRow &&
