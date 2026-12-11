@@ -9250,6 +9250,13 @@ function extend(
     }
   }
   const edge = headSide === "left" ? value.members.length - 1 : 0;
+  // A leading prohibition with its OR still open selects the adjacent
+  // bare Action. It cannot distribute as advice over alternative recipients.
+  const boundary = headSide === "right" ? adjunct.synsem.cont.coordinationMarker : undefined;
+  if (boundary?.coordination === "disjunction" && boundary.sourceRange &&
+      sourceRange(adjunct).end === boundary.sourceRange.end &&
+      requiresSharedNegativeCoordination(adjunct.synsem, value.members[edge].synsem,
+        boundary.sourceRange, boundary.coordination, sourceRange(adjunct), value.members[edge].sourceRange)) return undefined;
   // Open coordination cannot license the Amount of an independent
   // administration as a modifier of this already saturated recipient.
   // The coordination production joins both occurrences, with their Times.
