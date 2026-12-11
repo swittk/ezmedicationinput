@@ -9255,6 +9255,36 @@ function distinctMeasuredAdministrations(a: HpsgSynsem, b: HpsgSynsem): boolean 
   const second = first && measuredAdministrationOwner(b);
   return Boolean(second && second !== first);
 }
+/** A sequence can admit both administrations as distinct members.
+ * Direct adjunct scope instead needs one Method. Its own affirmative
+ * administration head remains selected, as does the measured head of
+ * the successor. Neither can be a support predicate for the other. */
+function competingEdgeMethods(left: HpsgSynsem, right: HpsgSynsem, context: HpsgClauseContext): boolean {
+  const a = left.head.method, b = right.head.method;
+  if (!a || !b || a.verb === b.verb || left.head.dose ||
+      a.headClass !== "administration" || b.headClass !== "administration" ||
+      a.doseReference || b.doseReference || a.supportVerb || b.supportVerb) return false;
+  const dose = right.head.dose, binding = dose?.actionBinding;
+  if (!dose || !binding || binding.preparation || binding.administration || dose.attachmentClass === "procedure" ||
+      right.cont.instructionRelationMarkers?.length !== 1) return false;
+  const link = right.cont.instructionRelationMarkers[0];
+  const from = left.valence.instructionActions, to = right.valence.instructionActions;
+  if (link.kind !== AdviceRelation.Then || from?.length !== 1 || to?.length !== 1 ||
+      from[0].predicate.semanticClass !== "administration" || to[0] !== binding.frame ||
+      from[0].span.end > link.sourceRange.start || link.sourceRange.end > to[0].span.start ||
+      !selectedActionOwnsMethod(from[0], a) || !selectedActionOwnsMethod(to[0], b)) return false;
+  for (const operand of [left, right]) {
+    const { valence: v, cont: c } = operand, frame = v.instructionActions![0];
+    if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
+        v.instructionReferences?.length || v.opaqueInstruction || v.instructionCondition ||
+        v.instructionConditionAntecedents?.length || v.instructionCoordinations?.length ||
+        c.guard || c.coordinationMarker || c.condition || c.clinicalAdjunct ||
+        c.eventSelections?.length || c.scopedAdministrations?.length ||
+        operand.nonlocal?.scopeRequirements?.length) return false;
+  }
+  return canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
+}
+
 /** A relation needs a left endpoint before its marker and a right
  * endpoint after it. An exterior Then on the adjunct's far edge
  * cannot take either endpoint from the opposite daughter. Test the
@@ -9585,6 +9615,9 @@ function extend(
     if (index === edge && !completedCourseEdge && !mealRelation &&
         (headSide === "left" ? original.span.end === adjunct.span.start : adjunct.span.end === original.span.start) &&
         unfilledExteriorLink(adjunct, context, headSide, anatomical)) return undefined;
+    if (index === edge && headSide === "left" && !completedCourseEdge && !mealRelation &&
+        original.span.end === adjunct.span.start && adjunct.synsem.head.dose &&
+        competingEdgeMethods(original.synsem, adjunct.synsem, context)) return undefined;
     // Only the direct recipient must pass this test. Nested daughters
     // may decline an extension without invalidating the whole member.
     const requiredHead = index === edge && scope === composeSharedAdjunct &&

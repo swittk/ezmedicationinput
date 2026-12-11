@@ -2570,13 +2570,16 @@ interface ProcedureSuccessor {
   time: HpsgSign;
   marker: HpsgSign;
   method: HpsgSign;
+  manner?: HpsgSign;
+  // Only lexical modifiers belonging to this same independent successor.
+  modifiers?: HpsgSign[];
 }
 
 /** A recurrence may be followed by a separate Method. If an
  * instruction also starts on the marker, its head must be exactly
  * that Method's own Action. Keep all competing recipients live. */
-function procedureSuccessor(time: HpsgSign, starts: LexicalBoundaries): ProcedureSuccessor | undefined {
-  const entries = starts[time.span.end];
+function procedureSuccessor(time: HpsgSign, starts: LexicalBoundaries, manner?: HpsgSign): ProcedureSuccessor | undefined {
+  const entries = starts[(manner ?? time).span.end];
   let marker = soleSequenceLink(entries);
   let alternative: AdviceFrame | undefined;
   if (!marker && entries?.length === 2) {
@@ -2601,33 +2604,76 @@ function procedureSuccessor(time: HpsgSign, starts: LexicalBoundaries): Procedur
         actions[0].polarity || actions[0].modality) return;
     method = sign;
   }
-  if (method) return { time, marker, method };
+  if (method) return { time, marker, method, manner };
 }
 
-/** A bare PRN Manner after a separate Method and its complete
- * recurrence cannot fill any earlier preparation argument. Keep the
- * Manner itself available to the ordinary scope rules. A reason or
- * conditional reading leaves the exterior open. */
-function trailingProcedureManner(context: HpsgClauseContext, sign: HpsgSign, time: HpsgSign,
-  starts: LexicalBoundaries, earlier: ReadonlyMap<number, ProcedureSuccessor>): boolean {
+/** A Manner is self-contained only if its argument owns the complete
+ * source. A reason must point to that same local indication throughout.
+ * Leave triggered, conditional and compound reasons open. */
+function closedProcedureManner(sign: HpsgSign): boolean {
   const prn = sign.synsem.valence.prn, manner = prn?.instructionArguments?.[0];
-  if (!prn?.enabled || sign.warnings?.length || prn.conditional || prn.triggerPhase ||
-      prn.reasonText || prn.reasons?.length || prn.lookupRequest || prn.lookupRequests?.length ||
-      !prn.sourceRange || prn.sourceRange.start !== sign.tokens[0].sourceStart ||
+  if (sign.type !== "prn-sign" || sign.warnings?.length || !prn?.enabled || prn.conditional ||
+      prn.triggerPhase || !prn.sourceRange || prn.sourceRange.start !== sign.tokens[0].sourceStart ||
       prn.sourceRange.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
       prn.instructionArguments?.length !== 1 || manner?.role !== AdviceArgumentRole.Manner ||
       !equalStructuredValues(manner.span, prn.sourceRange) ||
       sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return false;
-  if (sign.span.end !== context.limit) {
-    const final = soleSequenceLink(starts[sign.span.end]);
-    if (final?.span.end !== context.limit || !final.synsem.cont.instructionRelationMarkers![0].implicit) return false;
-  }
-  for (const { method, marker } of earlier.values()) {
-    if (marker.synsem.cont.instructionRelationMarkers![0].implicit &&
-        method.synsem.valence.instructionActions![0].span.end ===
-          context.tokens[time.span.start - 1].sourceEnd) return true;
+  if (!prn.reasonText && !prn.reasons?.length && !prn.lookupRequest && !prn.lookupRequests?.length) return true;
+  const request = prn.lookupRequest, range = request?.range;
+  return !!range && !request.isProbe && !request.triggerPhase &&
+    prn.sourceRange.start < range.start && range.end === prn.sourceRange.end &&
+    prn.reasons?.length === 1 && !prn.reasons[0].conjuncts && !prn.reasons[0].triggerPhase &&
+    prn.lookupRequests?.length === 1 && prn.reasons[0].text === prn.reasonText && request.text === prn.reasonText &&
+    equalStructuredValues(prn.reasons[0].lookupRequest, request) &&
+    equalStructuredValues(prn.lookupRequests[0], request);
+}
+
+/** Every selected Time modifier has its own complete lexical source.
+ * An introduced Duration can follow a recurrence, with or without a
+ * PRN between them. Do not infer its scope from the numeric value. */
+function procedureDuration(rows: LexicalBoundaries[number]): HpsgSign | undefined {
+  const sign = rows?.length === 1 ? rows[0].sign : undefined;
+  if (!sign || sign.type !== "schedule-sign" || sign.warnings?.length ||
+      !sign.synsem.head.schedule?.duration || sign.synsem.head.schedule.frequency ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) return;
+  const duration = sign.synsem.valence.temporal?.durations;
+  if (duration?.length === 1 && duration[0].kind === "duration" && duration[0].introducer &&
+      duration[0].sourceRange.start === sign.tokens[0].sourceStart &&
+      duration[0].sourceRange.end === sign.tokens[sign.tokens.length - 1].sourceEnd) return sign;
+}
+
+/** The number is still a chart daughter. It need not reopen the earlier
+ * preparation when the Duration owns precisely this quantity through
+ * its own quantity-and-unit constituent. */
+function durationQuantity(sign: HpsgSign, starts: LexicalBoundaries, whole: HpsgSign): boolean {
+  const dose = sign.synsem.head.dose, range = sign.synsem.valence.temporal?.doseRanges;
+  if (sign.type !== "dose-sign" || sign.warnings?.length || !dose?.value ||
+      whole.span.start >= sign.span.start || whole.span.end <= sign.span.end ||
+      range?.length !== 1 || range[0].start !== sign.tokens[0].sourceStart ||
+      range[0].end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
+  for (const key in dose) if (key !== "value" && dose[key as keyof typeof dose] !== undefined) return false;
+  const schedule = whole.synsem.head.schedule!;
+  if (schedule.duration !== dose.value || !schedule.durationUnit) return false;
+  for (const { sign: part } of starts[sign.span.start] ?? []) {
+    const time = part?.synsem.head.schedule, source = part?.synsem.valence.temporal?.durations;
+    if (part?.type === "schedule-sign" && !part.warnings?.length && part.span.end === whole.span.end &&
+        time?.duration === schedule.duration && time.durationUnit === schedule.durationUnit &&
+        source?.length === 1 && source[0].kind === "duration" && source[0].sourceRange.start === range[0].start &&
+        source[0].sourceRange.end === whole.tokens[whole.tokens.length - 1].sourceEnd) return true;
   }
   return false;
+}
+
+/** A local Time modifier cannot supply a missing preparation
+ * argument when the complete recurrence immediately follows its
+ * own selected Method across an independent boundary. */
+function separateTimeOwner(context: HpsgClauseContext, time: HpsgSign,
+  earlier: ReadonlyMap<number, ProcedureSuccessor>): ProcedureSuccessor | undefined {
+  for (const phase of earlier.values()) {
+    if (phase.marker.synsem.cont.instructionRelationMarkers![0].implicit &&
+        phase.method.synsem.valence.instructionActions![0].span.end ===
+          context.tokens[time.span.start - 1].sourceEnd) return phase;
+  }
 }
 
 /** An implicit phase with its own Method and cadence cannot supply
@@ -2656,17 +2702,20 @@ function separateProcedurePhases(right: HpsgSign, starts: LexicalBoundaries,
         last.synsem.head.dose.actionBinding.preparation) ||
       to[0].polarity || to[0].modality || first.synsem.valence.opaqueInstruction ||
       last.synsem.valence.opaqueInstruction) return false;
-  for (const { time, method, marker } of earlier.values()) {
-    const start = method.span.start;
+  for (const { time, method, marker, manner } of earlier.values()) {
+    const start = method.span.start, ending = manner ?? time;
     if (method.synsem.valence.instructionActions![0] !== to[0] ||
         !equalStructuredValues(marker.synsem.cont.instructionRelationMarkers![0].sourceRange, link.sourceRange)) continue;
     if (first.synsem.head.schedule !== time.synsem.head.schedule ||
-        first.sourceRange.end !== time.tokens[time.tokens.length - 1].sourceEnd ||
+        manner && !equalStructuredValues(first.synsem.valence.prn, manner.synsem.valence.prn) ||
+        first.sourceRange.end !== ending.tokens[ending.tokens.length - 1].sourceEnd ||
         last.sourceRange.start !== to[0].span.start ||
         link.sourceRange.start < first.sourceRange.end || link.sourceRange.end > last.sourceRange.start) continue;
+    // The left witness must cover any selected Manner as well as
+    // the recurrence, right up to the independent marker.
     let prefix: HpsgSign | undefined;
     witness: for (const { sign } of starts[right.span.start] ?? []) {
-      if (!sign || sign.span.end !== time.span.end || sign.warnings?.length ||
+      if (!sign || sign.span.end !== marker.span.start || sign.warnings?.length ||
           sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) continue;
       const prior = sign.synsem.cont.utterance;
       if (value.pending ? !prior || prior.members.length !== 1 || prior.adjuncts ||
@@ -2682,7 +2731,7 @@ function separateProcedurePhases(right: HpsgSign, starts: LexicalBoundaries,
       break;
     }
     if (!prefix) continue;
-    for (const { sign } of starts[time.span.end] ?? []) {
+    for (const { sign } of starts[marker.span.start] ?? []) {
       if (!sign || sign.span.end !== right.span.end || sign.warnings?.length ||
           sign.score + prefix.score + 1 !== right.score ||
           sign.evidence.length + prefix.evidence.length + 1 !== right.evidence.length) continue;
@@ -2690,7 +2739,7 @@ function separateProcedurePhases(right: HpsgSign, starts: LexicalBoundaries,
       if (tail?.members.length !== 1 || tail.links.length || tail.mealPattern || tail.members[0].phase ||
           tail.pending?.kind !== link.kind || !tail.pending.implicit || tail.pending.condition ||
           sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
-          sign.tokens[start - time.span.end]?.sourceStart !== last.sourceRange.start ||
+          sign.tokens[start - marker.span.start]?.sourceStart !== last.sourceRange.start ||
           !equalStructuredValues(tail.pending.sourceRange, link.sourceRange) ||
           tail.members[0].synsem.valence.instructionActions?.[0] !== to[0] ||
           !equalStructuredValues(tail.members[0], { ...last, phase: 0 })) continue;
@@ -2699,6 +2748,57 @@ function separateProcedurePhases(right: HpsgSign, starts: LexicalBoundaries,
       if (adjunct ? tail.adjuncts?.length === 1 &&
           equalStructuredValues(tail.adjuncts[0], { ...adjunct, from: 0, to: 0 }) : !tail.adjuncts) return true;
     }
+  }
+  return false;
+}
+
+/** A pending independent member may already have selected its
+ * next local modifier. Require that exact licensed extension in
+ * the chart before sharing it with an earlier timed procedure. */
+function extendedProcedureTail(right: HpsgSign, next: HpsgSign, starts: LexicalBoundaries): boolean {
+  const value = right.synsem.cont.utterance!;
+  if (!independentRecipients(right, true) || value.members.length !== 1 || right.warnings?.length ||
+      right.consumedTokenIndices.length !== right.span.end - right.span.start) return false;
+  const member = value.members[0], current = member.synsem;
+  const { head, valence } = current;
+  const time = next.synsem.head.schedule, prn = next.synsem.valence.prn;
+  if (!head.method || !selectedActionOwnsMethod(valence.instructionActions![0], head.method) ||
+      prn && valence.prn || time?.frequency && head.schedule || time?.duration && head.schedule?.duration)
+    return false;
+  const adjunct = value.adjuncts?.[0];
+  if (value.adjuncts && (value.adjuncts.length !== 1 || !adjunct || adjunct.from || adjunct.to ||
+      adjunct.alternativeGroup !== undefined || !adjunct.boundaryPending ||
+      !adjunct.synsem.head.schedule)) return false;
+  const end = next.tokens[next.tokens.length - 1].sourceEnd;
+  for (const { sign } of starts[right.span.start] ?? []) {
+    if (!sign || sign.type !== right.type || sign.span.end !== next.span.end || sign.warnings?.length ||
+        sign.score !== right.score + next.score + 1 ||
+        sign.evidence.length !== right.evidence.length + next.evidence.length + 1 ||
+        sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) continue;
+    const full = sign.synsem.cont.utterance;
+    if (!full || full.members.length !== 1 || full.adjuncts?.length !== value.adjuncts?.length) continue;
+    const result = full.members[0].synsem, schedule = result.head.schedule;
+    if (result.head.method !== head.method || result.head.dose !== head.dose ||
+        result.valence.instructionActions?.[0] !== valence.instructionActions![0]) continue;
+    if (time?.frequency && schedule !== time || prn && schedule !== head.schedule) continue;
+    if (time?.duration && (!head.schedule || !schedule ||
+        !equalStructuredValues(schedule, { ...head.schedule, attachmentClass: "administration",
+          duration: time.duration, durationUnit: time.durationUnit,
+          sourceRanges: [...(head.schedule.sourceRanges ?? []), ...(time.sourceRanges ?? [])] }))) continue;
+    const temporal = time ? { ...valence.temporal, ...next.synsem.valence.temporal } : valence.temporal;
+    if (!equalStructuredValues(result, { ...current, head: { ...head, schedule },
+        valence: { ...valence, temporal, prn: prn ?? valence.prn } })) continue;
+    if (adjunct && !equalStructuredValues(full.adjuncts, value.adjuncts)) {
+      const prior = adjunct.synsem;
+      if (adjunct.sourceRange.end !== member.sourceRange.end ||
+          !equalStructuredValues(prior.head.schedule, head.schedule) ||
+          !equalStructuredValues(prior.valence.prn, valence.prn) ||
+          !equalStructuredValues(full.adjuncts![0], { ...adjunct, sourceRange: { ...adjunct.sourceRange, end },
+            synsem: { ...prior, head: { ...prior.head, schedule }, valence: { ...prior.valence,
+              temporal, prn: result.valence.prn }, nonlocal: prior.nonlocal ?? {} } })) continue;
+    }
+    if (equalStructuredValues(full, { ...value, adjuncts: full.adjuncts, members: [{ ...member, synsem: result,
+        sourceRange: { ...member.sourceRange, end } }] })) return true;
   }
   return false;
 }
@@ -2720,7 +2820,8 @@ function outsideBindings(context: HpsgClauseContext, starts: LexicalBoundaries) 
   let cadence: HpsgSign | undefined;
   let earlier: Map<number, ProcedureSuccessor> | undefined;
   let countParts: Set<HpsgSign> | undefined;
-  let localManner: HpsgSign | undefined;
+  let localManner: HpsgSign | undefined, localDuration: HpsgSign | undefined;
+  let afterDuration: HpsgSign | undefined;
   let otherAmount = false;
   let incoming: HpsgSign | undefined;
   const selected: AdviceFrame[] = [];
@@ -2751,14 +2852,22 @@ function outsideBindings(context: HpsgClauseContext, starts: LexicalBoundaries) 
             dose.frame.args.indexOf(dose.argument) >= 0 && dose.argument.span &&
             dose.argument.span.start === sign.tokens[0].sourceStart &&
             dose.argument.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) {
+          if (afterDuration?.span.end === i && afterDuration.synsem.valence.instructionActions![0] === dose.frame)
+            owned = true;
           for (const { marker, method } of earlier.values()) {
             if (method.span.end === i && method.synsem.valence.instructionActions![0] === dose.frame &&
                 marker.synsem.cont.instructionRelationMarkers![0].implicit) owned = true;
           }
         }
-        if (!owned) otherAmount = true;
+        if (!owned && !(localDuration && durationQuantity(sign, starts, localDuration))) otherAmount = true;
       }
-      if (valence.prn && sign !== localManner) return;
+      if (valence.prn && sign !== localManner) {
+        // A shorter projection of the very same reason supplies no
+        // additional external argument. Keep distinct requests open.
+        if (!localManner || sign.span.start <= localManner.span.start || sign.span.end !== localManner.span.end ||
+            !valence.prn.lookupRequest || !closedProcedureManner(sign) ||
+            !equalStructuredValues(valence.prn.lookupRequest, localManner.synsem.valence.prn!.lookupRequest)) return;
+      }
       if (valence.instructionReferences?.length || valence.instructionCondition ||
           valence.instructionConditionAntecedents?.length || cont.coordinationMarker || cont.condition ||
           cont.clinicalAdjunct || cont.guard || sign.type === "guard-marker-sign" ||
@@ -2769,21 +2878,48 @@ function outsideBindings(context: HpsgClauseContext, starts: LexicalBoundaries) 
       if (i >= end) {
         if (features.schedule?.frequency && sign.type === "schedule-sign") {
           const boundary = starts[sign.span.end];
-          const manner = boundary?.length === 1 && boundary[0].sign;
-          if (earlier && manner && manner.type === "prn-sign" && completeCadence(sign, starts)) {
-            if (trailingProcedureManner(context, manner, sign, starts, earlier)) localManner = manner;
-            continue;
+          const only = boundary?.length === 1 ? boundary[0].sign : undefined;
+          let manner = only && closedProcedureManner(only) ? only : undefined;
+          const duration = earlier && procedureDuration(manner ? starts[manner.span.end] : boundary);
+          // A Duration and a PRN may be in either order. The later
+          // source boundary is shared only when both are fully licensed.
+          let ending = duration ?? manner;
+          if (duration && !manner) {
+            const after = starts[duration.span.end];
+            const next = after?.length === 1 && after[0].sign;
+            if (next && closedProcedureManner(next)) {
+              manner = next;
+              ending = next;
+            }
           }
-          const link = soleSequenceLink(boundary);
-          if (sign.span.end === context.limit || link?.span.end === context.limit &&
-              link.synsem.cont.instructionRelationMarkers![0].implicit) {
-            if (!completeCadence(sign, starts)) continue;
-            if (!cadence || sign.span.start < cadence.span.start) cadence = sign;
+          const cut = (ending ?? sign).span.end;
+          const link = soleSequenceLink(starts[cut]);
+          const terminal = cut === context.limit || link?.span.end === context.limit &&
+            link.synsem.cont.instructionRelationMarkers![0].implicit;
+          if (terminal || duration) {
+            const owner = earlier && separateTimeOwner(context, sign, earlier);
+            if (ending && !owner || !completeCadence(sign, starts)) continue;
+            if (terminal) {
+              if (!cadence || sign.span.start < cadence.span.start) cadence = sign;
+            } else {
+              // An overt successor owns its own measured argument.
+              const phase = procedureSuccessor(ending!, starts);
+              if (!phase || phase.marker.synsem.cont.instructionRelationMarkers![0].implicit) continue;
+              afterDuration = phase.method;
+            }
+            if (duration) localDuration = duration;
+            if (owner && !owner.modifiers) {
+              owner.modifiers = [sign];
+              if (manner) owner.modifiers.push(manner);
+              if (duration) owner.modifiers.push(duration);
+            }
           } else {
-            const phase = procedureSuccessor(sign, starts);
-            if (!phase || !completeCadence(sign, starts)) continue;
+            const phase = procedureSuccessor(sign, starts, manner);
+            if (!phase || manner && !phase.marker.synsem.cont.instructionRelationMarkers![0].implicit ||
+                !completeCadence(sign, starts)) continue;
             (earlier ??= new Map()).set(sign.span.start, phase);
           }
+          if (manner) localManner = manner;
           const count = terminalFrequencyCount(sign, starts);
           if (count) (countParts ??= new Set()).add(count);
         }
@@ -2835,6 +2971,27 @@ function outsideBindings(context: HpsgClauseContext, starts: LexicalBoundaries) 
     return true;
   };
   return (left: HpsgSign, right: HpsgSign) => {
+    // A detached procedure ending in its own recurrence cannot
+    // consume the independent member's already selected local Time.
+    // Keep the complete join, including its open discourse marker.
+    if (earlier && !otherAmount && left.span.start >= end && right.synsem.cont.utterance?.pending?.implicit) {
+      const tail = right.synsem.cont.utterance, prior = left.synsem.cont.utterance;
+      const source = prior?.members[0]?.synsem ?? left.synsem;
+      if (tail.members.length === 1 && tail.pending?.kind === "independent" && !left.warnings?.length &&
+          !source.head.dose && source.head.method && source.valence.temporal?.independentCadence &&
+          (!prior || prior.members.length === 1 && !prior.links.length && !prior.mealPattern && !prior.adjuncts)) {
+        for (const phase of earlier.values()) {
+          if (!phase.modifiers || right.span.start !== phase.marker.span.start ||
+              source.head.schedule !== phase.time.synsem.head.schedule ||
+              !equalStructuredValues(tail.pending.sourceRange,
+                phase.marker.synsem.cont.instructionRelationMarkers![0].sourceRange)) continue;
+          const actions = tail.members[0].synsem.valence.instructionActions;
+          if (actions?.length !== 1 || actions[0] !== phase.method.synsem.valence.instructionActions![0]) continue;
+          for (const next of phase.modifiers)
+            if (next.span.start === right.span.end && extendedProcedureTail(right, next, starts)) return false;
+        }
+      }
+    }
     if (earlier && !otherAmount && right.span.start >= end && right.synsem.cont.utterance?.links.length &&
         (left.synsem.valence.instructionActions?.length ||
           left.synsem.cont.instructionRelationMarkers?.[0]?.implicit) &&
