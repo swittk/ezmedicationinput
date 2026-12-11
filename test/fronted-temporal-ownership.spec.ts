@@ -97,6 +97,9 @@ describe("fronted temporal procedure ownership", () => {
     const program = parseInstructionActionProgram(source);
     expect(program.frames).toEqual([]);
     expect(program.opaqueSpans).toEqual([{ start: 0, end: source.length, text: source }]);
+    expect(parseInstructionActionProgram(source, 12).opaqueSpans)
+      .toEqual([{ start: 12, end: 12 + source.length, text: source }]);
+    expect(parseInstructionActionProgram("1 tablet daily").opaqueSpans).toBeUndefined();
   });
 });
 
@@ -176,7 +179,7 @@ describe("FULL6201939459 fronted activity ownership", () => {
       const node = pending.pop()!;
       const left = node.features.LEFT_DTR, right = node.features.RIGHT_DTR;
       if (left?.kind === "node" && right?.kind === "node") {
-        if (node.type === "head-adjunct-phrase" && left.type === "event-nominal-sign" && right.type === "instruction-sign") {
+        if (node.type === "head-adjunct-phrase" && left.type === "event-complement-phrase" && right.type === "instruction-sign") {
           constituent = node;
           break;
         }
@@ -189,8 +192,10 @@ describe("FULL6201939459 fronted activity ownership", () => {
       for (const feature of features) node = node.features[feature] as HpsgFeatureNode;
       return node;
     };
-    expect(path(constituent!.features.LEFT_DTR as HpsgFeatureNode,
-      "SYNSEM", "CONT", "EVENT_SYNTAX", "NOMINAL").features.CONCEPT).toMatchObject({ value: "exercise" });
+    const event = constituent!.features.LEFT_DTR as HpsgFeatureNode;
+    expect(event.features.LEFT_DTR).toMatchObject({ type: "event-head-sign" });
+    expect(event.features.RIGHT_DTR).toMatchObject({ type: "event-nominal-sign" });
+    expect(path(event, "RIGHT_DTR", "SYNSEM", "CONT", "EVENT_SYNTAX", "NOMINAL").features.CONCEPT).toMatchObject({ value: "exercise" });
     expect(path(constituent!.features.RIGHT_DTR as HpsgFeatureNode,
       "SYNSEM", "VALENCE", "ACTIONS", "MEMBERS", "FIRST").features.PREDICATE).toMatchObject({ value: "call" });
     const parsed = parseSig(source), original = JSON.stringify(parsed);
@@ -214,6 +219,19 @@ describe("FULL6201939459 fronted activity ownership", () => {
       expect(JSON.stringify(input)).toBe(saved);
     }
     expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("binds an initial Activity to a complete advice head without an administration", () => {
+    const source = "After exercising call your doctor";
+    const result = parseSig(source);
+    const member = result.meta.canonical.course!.stages[0].administrations[0];
+    expect(member.amounts).toBeUndefined();
+    expect(member.schedule?.recurrence).toBeUndefined();
+    const action = member.syntax!.instructionGraph!.actions[0];
+    expect(action.predicate.lemma).toBe("call");
+    const argument = action.args.find(arg => arg.role === AdviceArgumentRole.Activity)!;
+    expect(argument.relation).toBe(AdviceRelation.After);
+    expect(source.slice(argument.span!.start, argument.span!.end)).toBe("exercising");
   });
 
   it("retains the postfix exercise daughter when no following procedure owns it", () => {
