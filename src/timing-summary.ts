@@ -273,15 +273,15 @@ export function isSpecificMealTimingEvent(code: EventTiming): boolean {
   return MEAL_TIMING_DETAILS[code] !== undefined;
 }
 
-/** Without an explicit qualifier, the clock must fit the event's daypart.
- * A relative meal position has its own timing, as does bedtime beside a
- * morning dose. Use the same daypart ranges as named dose selection. */
+/** Match an unshifted meal or bedtime to a single daily clock using
+ * the same daypart ranges as named dose selection. Coordinated times
+ * carry their own cardinality from the source schedule. */
 export function isSingleDailyClockAnchor(anchor: EventTiming, clock: string): boolean {
-  switch (anchor) {
-    case EventTiming["Before Sleep"]: return positionQualifiesClock(EventTiming.Night, clock);
-    case EventTiming.Breakfast: return positionQualifiesClock(EventTiming.Morning, clock);
-    case EventTiming.Lunch: return positionQualifiesClock(EventTiming.Afternoon, clock);
-    case EventTiming.Dinner: return positionQualifiesClock(EventTiming.Evening, clock);
+  if (anchor === EventTiming["Before Sleep"]) return positionQualifiesClock(EventTiming.Night, clock);
+  switch (MEAL_TIMING_DETAILS[anchor]?.meal) {
+    case "breakfast": return positionQualifiesClock(EventTiming.Morning, clock);
+    case "lunch": return positionQualifiesClock(EventTiming.Afternoon, clock);
+    case "dinner": return positionQualifiesClock(EventTiming.Evening, clock);
     default: return false;
   }
 }

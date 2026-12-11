@@ -1065,6 +1065,12 @@ function expandTiming(
   }
   return normalized;
 }
+/** Relative meal positions also identify their underlying meal, even
+ * when a written clock directly supplies the administration time. */
+function timingAnchorOrigin(code: TimingEvent): DueDoseOrigin {
+  const event = SPECIFIC_BEFORE_MEALS[code] ?? SPECIFIC_AFTER_MEALS[code];
+  return event ? { kind: "anchor", code, event } : { kind: "anchor", code };
+}
 /** Consolidates TimingEvent arrays into a deduplicated/sorted clock list. */
 function expandWhenCodes(
   whenCodes: readonly TimingEvent[],
@@ -1088,10 +1094,7 @@ function expandWhenCodes(
     for (const expansion of expansions) {
       const key = expansion.eventTime === undefined ? `${expansion.dayShift}|${expansion.time}`
         : `${expansion.dayShift}|${expansion.time}|${expansion.eventTime}|${expansion.elapsedOffsetMinutes}`;
-      if (capture && !expansion.origins) {
-        const event = SPECIFIC_BEFORE_MEALS[code] ?? SPECIFIC_AFTER_MEALS[code];
-        expansion.origins = [event ? { kind: "anchor", code, event } : { kind: "anchor", code }];
-      }
+      if (capture && !expansion.origins) expansion.origins = [timingAnchorOrigin(code)];
       if (seen.has(key)) {
         const selected = representatives?.get(key);
         if (selected) mergeDueOrigins(selected.origins!, expansion.origins);
@@ -11664,7 +11667,7 @@ function singleQualifiedClock(
     if (!qualified) return undefined;
   }
   const entry = clockEntry(clock, capture);
-  if (capture) entry.origins!.unshift({ kind: "anchor", code: anchor });
+  if (capture) entry.origins!.unshift(timingAnchorOrigin(anchor));
   return entry;
 }
 /** Occurrence enumeration, historical caps and totals use exactly the same clock defaults. */
