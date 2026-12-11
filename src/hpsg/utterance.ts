@@ -3988,6 +3988,12 @@ function eventCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTarget[]
     ? targets : undefined;
 }
 
+/** A closed negative with its own calendar can precede a separate administration. */
+function frontedCalendarWarning(sign: HpsgSign): boolean {
+  return Boolean(sign.synsem.valence.instructionWithholding?.length) &&
+    terminalInstruction(sign) && unmarkedCalendarAdjunct(sign);
+}
+
 /** A complete withholding clause can select its adjacent administration without
  * punctuation. The current Action must own the whole selected source envelope. */
 function unmarkedCalendarAdjunct(sign: HpsgSign): boolean {
@@ -9336,7 +9342,7 @@ function extend(
   phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext,
   scope: typeof composeAdjunct
 ): HpsgUtterance | undefined {
-  const calendarAdjunct = headSide === "left" && unmarkedCalendarAdjunct(adjunct);
+  const calendarAdjunct = headSide === "left" ? unmarkedCalendarAdjunct(adjunct) : frontedCalendarWarning(adjunct);
   let value = phrase.synsem.cont.utterance ??
     ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct) &&
       (administration(phrase) || markedInstructionWarning(adjunct) && independentInstructionBody(phrase)) ? utterance(phrase) : undefined);
@@ -10862,7 +10868,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
     const adjunct = !a && b ? b : a && !b ? a : b && (leftAdministration ||
       a && markedInstructionWarning(b) && independentInstructionBody(a)) &&
-      (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b)) ? b : undefined;
+      (b.type === "utterance-adjunct-phrase" || pendingConditionalTarget(b.synsem) || unmarkedCalendarAdjunct(b)) ? b :
+      a && b && rightAdministration && frontedCalendarWarning(a) ? a : undefined;
     const adjunctConstraints = adjunct === a ? ac : bc;
     if (!adjunct || !adjunctConstraints?.adjunct) return undefined;
     // Connector/administration joins have already been considered. A
@@ -10873,7 +10880,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       return undefined;
     const nextPending = !a ? left.pending : undefined;
     const nextOwner = !a ? left.pendingIdentity : undefined;
-    const body = !a ? left : !b ? right : left;
+    const body = adjunct === a ? right : left;
     const adjunctHead = adjunct.synsem.head, adjunctValence = adjunct.synsem.valence;
     // In the certified same-phase fragment, an existing Clock prevents a
     // Clock adjunct from distributing beyond its edge recipient. A fused
@@ -10903,6 +10910,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     { left: administrationDaughter, right: sign => sign.type === "connector-sign" },
     { left: closedTerminalInstruction, right: sign => sign.type === "connector-sign" },
     { left: independentInstructionBody, right: markedInstructionWarning },
+    { left: frontedCalendarWarning, right: administrationDaughter },
     { left: administrationDaughter, right: sign => sign.type === "utterance-adjunct-phrase" ||
       Boolean(pendingConditionalTarget(sign.synsem)) || unmarkedCalendarAdjunct(sign) }
   ],
@@ -10989,7 +10997,8 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase" ||
       pendingConditionalTarget(right.synsem) || unmarkedCalendarAdjunct(right)
       ? extend(left, right, "left", context, scope)
-      : right.synsem.cont.utterance ? extend(right, left, "right", context, scope) : undefined;
+      : right.synsem.cont.utterance || frontedCalendarWarning(left)
+        ? extend(right, left, "right", context, scope) : undefined;
     const selected = value && composeUtteranceDaughters(value, context,
       left.span.start === 0 && right.span.end === context.limit);
     return selected && makeMother(left, right, selected, context, this.id, acceptMother);
