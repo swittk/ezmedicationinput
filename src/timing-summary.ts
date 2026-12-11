@@ -292,7 +292,9 @@ const INFERABLE_DAILY_EVENT_TIMINGS = new Set<EventTiming>([
 function hasSingleDailyClock(repeat: CanonicalRecurrence, clocks = repeat.clocks): boolean {
   return clocks?.length === 1 && repeat.frequency === 1 &&
     repeat.period === 1 && repeat.periodUnit === FhirPeriodUnit.Day &&
-    !repeat.frequencyUnresolved && repeat.frequencyMax === undefined && repeat.periodMax === undefined &&
+    !repeat.frequencyUnresolved &&
+    (repeat.frequencyMax === undefined || repeat.frequencyMax === repeat.frequency) &&
+    (repeat.periodMax === undefined || repeat.periodMax === repeat.period) &&
     repeat.offset === undefined && repeat.offsetMin === undefined && repeat.offsetMax === undefined &&
     !repeat.eventWindow && !repeat.clockWindow && !repeat.activityTiming?.length;
 }
@@ -315,11 +317,13 @@ export function singleDailyEventClock(
   return !!range && clockHourInRange(Number(clocks[0].split(":")[0]), range);
 }
 
-/** Only a single coarse anchor and one precise clock can name the same daily position.
- * This is compatibility, not ownership. An independent additional clock remains independent. */
+/** A coarse anchor or the meal itself can name one precise daily clock.
+ * The adapter checks ownership separately. Additional clocks stay independent,
+ * and directional meal cues still require their own timing proof. */
 export function canQualifyDailyClock(repeat: CanonicalRecurrence, code: EventTiming): boolean {
   return hasSingleDailyClock(repeat) &&
-    INFERABLE_DAILY_EVENT_TIMINGS.has(code) && code !== EventTiming.Noon && !isSpecificMealTimingEvent(code);
+    INFERABLE_DAILY_EVENT_TIMINGS.has(code) && code !== EventTiming.Noon &&
+    (!isSpecificMealTimingEvent(code) || MEAL_TIMING_DETAILS[code]?.relation === "with");
 }
 
 function uniqueValues<T>(values: T[]): T[] {
