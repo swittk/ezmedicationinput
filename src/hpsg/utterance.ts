@@ -8098,11 +8098,16 @@ function join(
       rightMembers[index] = bindCivilPhaseInterval(rightMembers[index], sharedCivilPhase, origin);
     }
   }
+  // A cadence-only successor can select the preceding administration
+  // method. A rate alone supplies no Amount for this new phase. An
+  // explicit dose with a derived rate ratio still supplies its Amount.
+  const rateCadence = cadenceEllipsis && !prnEllipsis &&
+    predecessor.synsem.head.dose?.clinicalQuantity?.representation === "rate-quantity";
   // Head ellipsis is licensed by these actual connected clauses. The authored
   // Amount and Time remain the right daughter's values.
   for (let index = 0; index < rightMembers.length; index++) {
     const antecedent = index ? rightMembers[index - 1] : predecessor;
-    rightMembers[index] = additionEllipsis && index === 0
+    rightMembers[index] = (additionEllipsis || rateCadence) && index === 0
       ? selectSequenceAmount(rightMembers[index], [], predecessor)
       : prnEllipsis && index === 0
       ? selectSequenceAmount(rightMembers[index], a.members.filter(item => item.phase === predecessor.phase), predecessor)
