@@ -2776,11 +2776,15 @@ const THEME_DESTINATION_AMOUNT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const themeEnd = relIndex >= 0 ? relIndex : segmentEnd;
   let theme = argumentFromParts(parts, argumentStart, themeEnd, input, AdviceArgumentRole.Theme, options);
   const amountIndex = amount?.span ? partIndexForAbsoluteSourceStart(parts, amount.span.start, offset) : undefined;
+  // Scalar and range readers can include or exclude the registered
+  // abbreviation period. Both realizations close the same Amount slot.
+  const amountEnd = amountIndex !== undefined && amount?.span
+    ? partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, offset, amountIndex) : undefined;
   // The selected terminal Amount is a separate daughter of this valence.
   // Complete terminology nominals and unknown material after the quantity
   // retain their own full source instead of being cut at a numeric token.
   if (amountIndex !== undefined && amountIndex >= argumentStart && amountIndex < themeEnd &&
-      amount?.span && partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, offset, amountIndex) === themeEnd &&
+      (amountEnd === themeEnd || amountEnd === themeEnd - 1 && dottedDoseUnitAt(parts, themeEnd - 2)) &&
       !theme?.conceptId && !theme?.coding && !theme?.components?.length)
     // With no nominal to the left, the Amount fills the entire span.
     // Keep the original terminology lookup, including custom Themes.
@@ -6479,10 +6483,16 @@ export function instructionActionLexicalCandidates(
     let end = argumentStart;
     while (end < parts.length && !ACTION_SEQUENCE_MARKERS.has(key(parts[end]))) {
       if (/^[;.!?]$/u.test(parts[end].lower)) {
-        // A registered abbreviation can continue into the same Action's
-        // calendar complement or the existing cadence and Duration.
-        if (parts[end].lower !== "." || !dottedDoseUnitAt(parts, end - 1) ||
-            end !== explicitDoseLexicalEnd(parts, argumentStart, options, end)) break;
+        if (parts[end].lower !== "." || !dottedDoseUnitAt(parts, end - 1)) break;
+        // A measured Material can continue into its nominal complement.
+        // A transfer licenses a locative complement after its own Amount.
+        // Neither license extends to a following independent directive.
+        const connector = end + 2 < parts.length ? key(parts[end + 1]) : undefined;
+        if (connector && definition.argumentParser === "mix-substance" &&
+            isInstructionQuantityNominalConnector(connector)) { end++; continue; }
+        if (end !== explicitDoseLexicalEnd(parts, argumentStart, options, end)) break;
+        if (connector && definition.argumentParser === "theme-destination-amount" &&
+            relationHasSemanticClass(actionArgumentRelation(connector), "locative")) { end++; continue; }
         if (definition.argumentParserConfig?.medicationConditionEffect) {
           const relation = parts[end + 1] && actionArgumentRelation(key(parts[end + 1]));
           const calendar = weekdayNominalAt({ tokens: parts, options },
