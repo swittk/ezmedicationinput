@@ -294,10 +294,18 @@ function registeredLocalization(key: string | undefined): SigLocalization | unde
 }
 
 /** Only providers that render a dose or a short clause can cover its short unit. */
-export function selectedDoseUnitLabels(locale: string): SigLocalization["doseUnitLabels"] {
+export function selectedDoseUnitLabels(locale: string, primaryClause = false): SigLocalization["doseUnitLabels"] {
   const key = locale.toLowerCase(), separator = key.indexOf("-");
   const exact = REGISTERED_LOCALIZATIONS.get(key)?.localization;
   const parent = separator < 0 ? undefined : REGISTERED_LOCALIZATIONS.get(key.slice(0, separator))?.localization;
+  if (primaryClause) {
+    // An ordinary dose is rendered by the short clause itself. The
+    // separately labelled amounts use the amount renderer below.
+    const short = exact?.formatShort ? exact : parent;
+    return hasClauseFormatOverride(short, "short")
+      ? short?.doseUnitLabels ?? parent?.doseUnitLabels
+      : registeredNativeClauseRendering(exact ?? parent)?.doseUnitLabels;
+  }
   const owner = exact?.formatDose || exact?.formatShort ? exact : parent;
   // An independent amount renderer does not inherit another renderer’s vocabulary.
   if (owner?.formatDose) return owner.doseUnitLabels;

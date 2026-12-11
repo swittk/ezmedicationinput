@@ -4,7 +4,8 @@ import { inheritedFrameTimeRelation } from "./instruction-graph-ownership";
 import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
-import { standardAmountRoleCode } from "./canonical/course";
+import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical/course";
+import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, componentTranslation, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept } from "./canonical/format-course";
 import { registeredMethodManner, retainedNamedCycleText, selectedCycleDayOneWording } from "./format";
 import { instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, temporalDisplayWording } from "./instruction-action-locale-adapter";
@@ -150,12 +151,12 @@ function registeredDoseUnitLabel(text: string,
 }
 
 function untranslatedUnit(unit: string | undefined, locale: string,
-  element?: FhirR6PrimitiveElement): boolean {
+  element?: FhirR6PrimitiveElement, primaryClause = false): boolean {
   const text = unit?.trim();
   if (!text) return Boolean(missingCompanionWording(element, locale));
   if (suppliedTranslation(locale, element)) return false;
   const normalized = normalizeUnit(text);
-  const labels = selectedDoseUnitLabels(locale);
+  const labels = selectedDoseUnitLabels(locale, primaryClause);
   const label = labels?.[text.toLowerCase()] ?? (normalized ? labels?.[normalized.toLowerCase()] : undefined);
   if (label?.long.trim() || label?.short.trim() || registeredDoseUnitLabel(text, labels)) return false;
   // Reuse the registered whole/factor lookup, retaining lexical qualifications
@@ -209,9 +210,9 @@ function untranslatedCourseUnit(measure: CanonicalMeasure | undefined, locale: s
   return !compatibleLocale(getPrimitiveLanguage(primitive), locale) && untranslatedVerbatimUnitLabel(label, locale);
 }
 
-function untranslatedMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {
+function untranslatedMeasure(measure: CanonicalMeasure | undefined, locale: string, primaryClause = false): boolean {
   return Boolean(measure && untranslatedUnit(measure.unit, locale,
-    (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit));
+    (measure as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit, primaryClause));
 }
 
 function untranslatedArgument(
@@ -548,15 +549,20 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
         untranslatedWording({ text: retainedNamedCycleText(a.cycleDays) }, locale, "concept", undefined, sourceLocale))
       return true;
   }
-  for (const amount of a.amounts ?? [])
+  const primary = primaryAdministrationAmount(a);
+  for (const amount of a.amounts ?? []) {
+    // Endpoint-specific wording is a separately rendered range even
+    // when this is the only amount on the administration.
+    const primaryRange = amount === primary && !!amount.range && !doseRangeNeedsEndpointPreview(amount.range);
     if (untranslatedAmountRole(amount.role, locale) || untranslatedExpression(amount.expression, locale) ||
         untranslatedExpression(amount.rateExpression, locale) ||
-        untranslatedMeasure(amount.quantity, locale) ||
-        untranslatedMeasure(amount.range?.low, locale) || untranslatedMeasure(amount.range?.high, locale) ||
+        untranslatedMeasure(amount.quantity, locale, amount === primary) ||
+        untranslatedMeasure(amount.range?.low, locale, primaryRange) || untranslatedMeasure(amount.range?.high, locale, primaryRange) ||
         untranslatedVerbatimMeasure(amount.rate, locale) ||
         untranslatedVerbatimMeasure(amount.rateRange?.low, locale) || untranslatedVerbatimMeasure(amount.rateRange?.high, locale) ||
         untranslatedVerbatimMeasure(amount.rateRatio?.numerator, locale) ||
         untranslatedVerbatimMeasure(amount.rateRatio?.denominator, locale)) return true;
+  }
   return false;
 }
 
