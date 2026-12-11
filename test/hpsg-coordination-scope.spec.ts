@@ -4063,8 +4063,19 @@ describe("withholding target identity", () => {
       expect(members.filter(member => member.predicate).flatMap(member => member.schedule?.recurrence?.clocks ?? []))
         .toEqual(matches ? ["08:00:00"] : []);
       expect(nextDueDoses(input, { ...query, evaluateCondition: () => false })).toEqual(matches ? [all[1], all[3]] : all);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d", evaluateCondition: () => false }))
-        .toMatchObject({ totalUnits: matches ? 20 : 30, unit: "mL" });
+      const withheld = () => calculateTotalUnits({ dosage: input, ...query, durationValue: 2,
+        durationUnit: "d", evaluateCondition: () => false });
+      if (matches) expect(withheld()).toMatchObject({ totalUnits: 20, unit: "mL" });
+      else {
+        // Neither the tolerance of "about" nor a concentration is stated.
+        // Keep the times but require review before allocating a withheld share.
+        const unresolved = members.filter(member => member.conditionAllocationUnresolved);
+        expect(unresolved).toHaveLength(1);
+        expect(unresolved[0].conditionTarget?.condition).toMatchObject({
+          kind: "not", condition: { kind: "state", name: "dizzy" }
+        });
+        expect(withheld).toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+      }
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d", evaluateCondition: () => true }))
         .toMatchObject({ totalUnits: 30, unit: "mL" });
     }
