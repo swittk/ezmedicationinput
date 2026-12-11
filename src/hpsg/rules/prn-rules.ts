@@ -1286,6 +1286,32 @@ function conditionalPrnDaughter(context: HpsgClauseContext, sign: HpsgSign): Hps
   return result;
 }
 
+/** An unquantified prefix of the same counted predicate cannot expose
+ * its count as a new dose. Keep independently licensed indications. */
+function partialCountedPredicate(context: HpsgClauseContext, sign: HpsgSign): boolean {
+  const condition = sign.synsem.valence.instructionCondition;
+  const atom = condition?.predicate, request = condition?.prnReading?.lookupRequest;
+  if (!request || !atom || !("role" in atom) || !atom.conceptId || atom.quantity || !atom.span ||
+      sign.span.end >= context.limit) return false;
+  for (const full of intrinsicConditionCandidatesAt(context, sign.span.start)) {
+    if (full.span.end <= sign.span.end) continue;
+    const whole = full.synsem.valence.instructionCondition, counted = whole?.predicate;
+    if (whole?.relation === condition?.relation && counted && "role" in counted && counted.quantity &&
+        counted.conceptId === atom.conceptId && counted.span?.start === atom.span.start &&
+        counted.span.end > atom.span.end)
+      return !matchPrnReasonSelection(context.options?.prnReasonSelections, request) &&
+        !isKnownPrnReasonText(context, request.text);
+  }
+  return false;
+}
+
 export function prnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
-  return lexicalRule("hpsg.lex.prn", (context, start) => prnAt(context, start).map(sign => conditionalPrnDaughter(context, sign)));
+  return lexicalRule("hpsg.lex.prn", (context, start) => {
+    const daughters: HpsgSign[] = [];
+    for (const sign of prnAt(context, start)) {
+      const daughter = conditionalPrnDaughter(context, sign);
+      if (!partialCountedPredicate(context, daughter)) daughters.push(daughter);
+    }
+    return daughters;
+  });
 }

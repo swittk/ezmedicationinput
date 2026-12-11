@@ -6250,20 +6250,29 @@ function blockedByOpenScopedAdministration(
     const condition = scope.condition;
     if (scope.head.dose || condition.sourceEnd > condition.targetStart) continue;
     // A preposed predicate selects the complete coordinated alternative.
-    // Its reach is independent of which endpoint supplies directive force.
-    // A distinct predicate on the right retains its own recipient.
-    if (coordination?.coordination === "disjunction" && !coordination.implicit &&
-        coordination.sourceRange && synsem.valence.instructionActions?.length &&
+    // A counted situation also governs its contiguous program of bare
+    // instructions. Only the actual zero-width conjunction licenses this
+    // continuation; a new predicate keeps its own recipient.
+    const alternative = coordination?.coordination === "disjunction" && !coordination.implicit
+      ? coordination.sourceRange : undefined;
+    const atom = condition.predicate;
+    const counted = !coordination && condition.relation === AdviceRelation.If &&
+      atom && "role" in atom && atom.role === AdviceArgumentRole.Condition && atom.quantity;
+    if ((alternative || counted) && synsem.valence.instructionActions?.length &&
         relationHasGrammarFeature(condition.relation, "conditionalTail")) {
-      const edge = synsem.valence.instructionCoordinations?.find(value =>
-        value.sourceRange === coordination.sourceRange && value.coordination === coordination.coordination && !value.implicit);
+      const edge = synsem.valence.instructionCoordinations?.find(value => alternative
+        ? value.sourceRange === alternative && value.coordination === "disjunction" && !value.implicit
+        : value.coordination === "conjunction" && value.implicit &&
+          value.sourceRange.start === right.tokens[0]?.sourceStart && value.sourceRange.end === value.sourceRange.start);
       if (edge) {
         const occurrences = selectedActionOccurrences(synsem.valence.instructionActions);
         const from = occurrences.current(edge.left), to = occurrences.current(edge.right);
         if (from && to && from !== to &&
+            (alternative || (from.force === AdviceForce.Sequence && to.force === AdviceForce.Sequence &&
+              !from.polarity && !to.polarity && !from.modality && !to.modality)) &&
             condition.frames.some(frame => occurrences.current(frame) === from) &&
             !condition.frames.some(frame => occurrences.current(frame) === to) &&
-            !guardedPrnConjunct(right.synsem, coordination.sourceRange, to) &&
+            !guardedPrnConjunct(right.synsem, edge.sourceRange, to) &&
             !right.synsem.cont.scopedAdministrations?.some(other =>
               other.condition.frames.some(frame => occurrences.current(frame) === to)) &&
             !tokens.some(token => from.span.end <= token.sourceStart && token.sourceEnd <= to.span.start &&
@@ -6930,7 +6939,8 @@ function finalizeCombinedSynsem(
   // coordination or sequence must close before the antecedent can select it.
   // Closing only the first action cannot make the selected successor independent.
   if (synsem.cont.scopedAdministrations?.length &&
-      (synsem.cont.instructionRelations?.length || operation === "coordinate-actions") &&
+      (synsem.cont.instructionRelations?.length || operation === "coordinate-actions" ||
+        synsem.valence.instructionCoordinations?.length) &&
       blockedByOpenScopedAdministration(left, right, synsem, operation)) return undefined;
   if (synsem.valence.instructionConditionAntecedents?.length &&
       !selectedProcedurePrnDaughtersCompatible(synsem, left, right, context.sourceText)) return undefined;

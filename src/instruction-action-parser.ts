@@ -2202,6 +2202,12 @@ function quantifiedWorkflowActivityAt(
   return nominal ? { start: relationStart + 1, end: nominal.end } : undefined;
 }
 
+function localInstructionObjectAt(parts: Lexeme[], start: number, end: number, options?: ParseOptions): boolean {
+  const reference = end > start ? resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, end), options)
+    : undefined;
+  return reference?.role === AdviceArgumentRole.Object && reference.localInstructionObject === true;
+}
+
 function resolveDefaultDirectObjectTimeOrSlot(
   c: ActionArgumentParseContext,
   index: number,
@@ -2255,10 +2261,7 @@ function resolveDefaultDirectObjectTimeOrSlot(
   }
   // A registered administration reference can select a complete registered
   // Time nominal without promoting that local time into the regimen.
-  const reference = index > argumentStart
-    ? resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, index), options)
-    : undefined;
-  const referenceTime = reference?.role === AdviceArgumentRole.Object && reference.localInstructionObject === true
+  const referenceTime = localInstructionObjectAt(parts, argumentStart, index, options)
     ? internalArgument(canonicalTokenRange(parts, index, objectEnd),
         trimSemanticText(sourceFor(parts, index, objectEnd, input)), options)
     : undefined;
@@ -6535,8 +6538,16 @@ export function instructionActionLexicalCandidates(
       const quantifiedActivityOwnsHead = nextHead && !nextHead.prefix && quantifiedActivity &&
         quantifiedActivity.start <= nextHead.start && nextHead.argumentStart <= quantifiedActivity.end;
       // A governed nominal keeps its extent; independent heads remain in the chart.
+      // A Time joined to its licensed local Object can close this Action
+      // before a separated bare head. Keep that head as a chart candidate
+      // without cutting the reference at its provisional preposed modifier.
+      const localTime = primary && nextHead?.prefix?.preposedModifier?.argument.role === AdviceArgumentRole.Time &&
+        nextHead.actionStart === index + 1 && index > argumentStart &&
+        parts[index - 1].sourceEnd === parts[index].sourceStart &&
+        parts[index].sourceEnd < parts[nextHead.actionStart].sourceStart &&
+        localInstructionObjectAt(parts, argumentStart, index, options);
       const competingHead = nextHead && nextHead.actionStart > actionStart && !governedAbility &&
-        !quantifiedActivityOwnsHead && governedList?.role !== AdviceArgumentRole.Substance;
+        !localTime && !quantifiedActivityOwnsHead && governedList?.role !== AdviceArgumentRole.Substance;
       let materialModifier = false;
       if (competingHead && !nextHead.prefix && nextHead.match.definition.materialModifier &&
           definition.argumentParser === "mix-substance" && mediumStart !== undefined) {
