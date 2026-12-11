@@ -16,7 +16,7 @@ import { ACTION_SEQUENCE_MARKERS, ACTION_SEQUENCE_RELATION_SURFACES, relationHas
 import { clinicalDurationAt, isPunctuation, normalizeTokenLower, parseClockToken, type HpsgClauseContext } from "./rule-context";
 import { guardHasMeasurement, hasFrontedInstructionCondition, sharedNegativeActionGroupStart } from "./constructions";
 import { LexKind } from "../lexer/token-types";
-import { LIST_SEPARATORS, FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
+import { INSTRUCTION_LEADING_SEPARATORS, LIST_SEPARATORS, FREQUENCY_SIMPLE_WORDS_DATA, MEAL_TIMING_BY_RELATION, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, coordinationConnectorKind } from "./lexical-classes";
 import { explicitDoseLexicalEnd, contextualDoseLexicalEnd, explicitRouteEnd } from "./rules/core-rules";
 import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, cycleSchedulesForContext } from "./rules/timing-rules";
 import { hasKnownPrnNominalBefore, hasSymptomOnsetPrnAt, knownPrnNominalEndBefore, prnAt, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
@@ -241,16 +241,22 @@ export function preposedProcedureTime(context: HpsgClauseContext, start: number,
   const selected = selectedActionValenceAt(context, token.sourceStart, next.sourceEnd);
   if (!selected?.definition || selected.frame.span.start !== token.sourceStart ||
       intrinsicActionDirective(selected.frame)?.head.start !== next.sourceStart) return false;
-  if (selected.definition.administrationMethod || !selected.definition.procedural) {
-    // With an administration-capable head an explicit coordinator can
-    // link a prepared Amount to this use. A separately delimited command
-    // with its own object or site retains its own local modifier.
-    const delimiter = normalizeTokenLower(context.tokens[start - 1]);
-    if (selected.dose || !isPunctuation(delimiter) || !LIST_SEPARATORS.has(delimiter) ||
+  if (selected.attachmentClass !== "procedure" ||
+      selected.definition.administrationMethod || !selected.definition.procedural) {
+    // An explicit coordinator can link a prepared Amount to its use.
+    // A separate undosed command with its own object or Site keeps its
+    // modifier even when the Site also licenses administration attachment.
+    // The lexical normalization of a clause separator can be empty.
+    const delimiter = context.tokens[start - 1].original;
+    // An independently delimited administration can own its own onset.
+    // Only a list boundary allows a preposed modifier on that same head.
+    const separators = selected.definition.administrationMethod || !selected.definition.procedural
+      ? LIST_SEPARATORS : INSTRUCTION_LEADING_SEPARATORS;
+    if (selected.dose || !isPunctuation(delimiter) || !separators.has(delimiter) ||
         !selected.frame.args.some(arg => arg.role === AdviceArgumentRole.Site ||
           arg.role === AdviceArgumentRole.Substance || !arg.relation &&
           (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme))) return false;
-  } else if (selected.attachmentClass !== "procedure") return false;
+  }
   return selected.frame.args.some(arg => arg.role === AdviceArgumentRole.Time && !arg.relation &&
     arg.conceptId === code && arg.span?.start === token.sourceStart && arg.span.end === token.sourceEnd);
 }
