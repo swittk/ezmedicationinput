@@ -73,7 +73,7 @@ import {
   ACTION_COORDINATED_DIRECTIVE_PREFIXES,
   ACTION_DIRECTIVE_SUBJECTS,
   NEGATIVE_ACTION_DIRECTIVE_LEADS,
-  ACTION_SEQUENCE_MARKERS,
+  ACTION_SEQUENCE_MARKERS, guardConsequentPrefixAt,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_PARTITIVE_CONNECTORS,
   AS_NEEDED_LEAD_PHRASES,
@@ -4985,6 +4985,22 @@ function prefixedActionAt(
     };
   }
   return unresolved;
+}
+
+/** A consequent may select a local Time or Manner before its head. Use
+ * the directive's actual complement selection, including provider concepts.
+ * A bare modifier inside the predicate supplies no directive boundary. */
+export function selectedConsequentPrefixAt(
+  parts: Lexeme[], head: number, minimumSource: number, options?: ParseOptions
+) {
+  const direct = guardConsequentPrefixAt(parts, head, minimumSource);
+  if (direct.start !== head || !head || parts[head - 1].sourceStart < minimumSource) return direct;
+  const modified = guardConsequentPrefixAt(parts, head - 1, minimumSource);
+  const sequence = ACTION_SEQUENCE_MARKERS.has(key(parts[modified.start]));
+  if (!sequence && !modified.prefix) return direct;
+  const selected = prefixedActionAt(parts, sequence ? modified.start + 1 : modified.start, options);
+  return selected?.actionIndex === head && selected.preposedModifier?.index === head - 1 &&
+    (!modified.prefix || actionDirectiveLicenseAt(parts, head - 1) === true) ? modified : direct;
 }
 
 /** A bounded predicate can describe inability to perform a registered

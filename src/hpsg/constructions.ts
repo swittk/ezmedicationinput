@@ -15,10 +15,10 @@ import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning 
 import type { Token } from "../parser-state";
 import type { HpsgClauseContext } from "./rule-context";
 import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, TextRange } from "../types";
-import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
+import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
-import { guardConsequentPrefixAt, ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { medicationAmountAt } from "./quantity-lexicon";
 import { clinicalDurationAt, maximumConstituentAt, isIndependentMaximum, type MaximumPredicateScope } from "./rule-context";
@@ -1724,7 +1724,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
     if (delimiter !== undefined) ends.add(delimiter);
     const action = actionMatchAt(context.tokens, cursor, context.options);
     if (action && token.sourceStart > markerEnd) {
-      const consequent = guardConsequentPrefixAt(context.tokens, cursor, markerEnd);
+      const consequent = selectedConsequentPrefixAt(context.tokens, cursor, markerEnd, context.options);
       let boundary = consequent.start;
       const directive = consequent.prefix;
       if (actionDirectiveLicenseAt(context.tokens, cursor) === false) {
@@ -2064,7 +2064,7 @@ function parseMedicationGuardAt(
       const match = actionMatchAt(tokens, index, options);
       if (!match) continue;
       const administration = administrationMatch(match);
-      const consequent = guardConsequentPrefixAt(tokens, index, lead.end);
+      const consequent = selectedConsequentPrefixAt(tokens, index, lead.end, options);
       const consequentIndex = consequent.start, directive = consequent.prefix;
       const positiveDirective = Boolean(directive && !directive.polarity && !directive.modality && !directive.complement);
       // An overt procedural directive closes the same complete observation.
