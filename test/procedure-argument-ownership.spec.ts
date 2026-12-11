@@ -2,6 +2,42 @@ import { describe, expect, it } from "vitest";
 import { importCanonicalCourse, parseSig, projectCanonicalCourse } from "../src/index";
 
 describe("procedural arguments and their source", () => {
+  it("keeps coordinated skin preparation and the post-application hand wash on their own actions", () => {
+    const source = "Clean the skin and let dry. Apply 1 g to the affected area once daily. Wash hands after applying.";
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["clean", "dry", "wash"]);
+      const [clean, , wash] = graph.actions;
+      expect(clean.args).toMatchObject([{ role: "site", text: "the skin" }]);
+      expect(wash.args).toMatchObject([{ role: "site", text: "hands" },
+        { role: "activity", relation: "after", text: "applying" }]);
+      for (const arg of wash.args) expect(source.slice(arg.span!.start, arg.span!.end)).toBe(arg.text);
+      const [row] = projectCanonicalCourse(course).fhir;
+      expect(row.site?.text).toBe("affected area");
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+      expect(row.timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    }
+  });
+
+  it("keeps Thai hand preparation as advice for the single measured wound application", () => {
+    const source = "ล้างมือแล้วเช็ดมือให้แห้ง. ทายา 1 กรัม บริเวณแผล วันละ 2 ครั้ง. ล้างมือหลังจากทายา.";
+    const parsed = parseSig(source, { locale: "th" });
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["wash", "wipe", "dry", "wash"]);
+      expect(graph.actions[3].args).toMatchObject([{ role: "site", text: "มือ" },
+        { role: "activity", relation: "after", text: "ทายา" }]);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].site?.text).toBe("wound");
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    }
+  });
+
   it("keeps the nested activity on the procedure and the dose on the following administration", () => {
     const source = "Clean external intimate area before rinse with clean water before shake bottle then take 1 tablet daily";
     const parsed = parseSig(source, { locale: "en" });
