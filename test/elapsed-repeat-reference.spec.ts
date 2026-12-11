@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages,
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages,
   type ParseOptions } from "../src";
 
 const query = { from: "2026-10-21T01:00:00Z", orderedAt: "2026-10-21T01:00:00Z", timeZone: "UTC",
@@ -296,6 +296,76 @@ describe("need before a timed action", () => {
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
         .toContain("ทำซ้ำการล้างหลัง 6 ชั่วโมง");
       expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(1);
+    }
+  });
+});
+
+describe("optional indication before a separate action on a PRN dose", () => {
+  const retake = { instructionActionMap: { retake: { code: "retry", display: "Retake", semanticClass: "repeat",
+    procedural: true, realizer: "relation-duration" as const } } };
+  it.each([
+    ["Take 1 tablet PRN repeat every 6 hours", 4, undefined],
+    ["Take 1 tablet PRN then repeat every 6 hours if needed", 4, undefined],
+    ["Take 1 tablet PRN repeat every 6 hours up to 3 doses", 3, undefined],
+    ["กิน 1 เม็ดเมื่อจำเป็นแล้วกินซ้ำทุก 6 ชั่วโมง", 4, undefined],
+    ["Take 1 tablet as needed retake every 6 hours", 4, retake]
+  ] as const)("retains PRN opportunities and the selected Repeat in %s", (source, maximum, options) => {
+    for (const input of views(source, options)) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      expect(member.asNeeded).toBe(true);
+      expect(member.syntax?.prn?.reason).toBeUndefined();
+      expect(member.syntax?.instructionGraph?.actions).toMatchObject([
+        { predicate: { lemma: options ? "retry" : "repeat", semanticClass: "repeat" } }
+      ]);
+      expect(member.schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
+      expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({
+        totalUnits: maximum, quantityKind: "maximum", unit: "tab" });
+      const due = nextDueDosesDetailed(input, { ...query, limit: 4 });
+      expect(due).toHaveLength(maximum);
+      for (const opportunity of due) expect(opportunity.asNeeded).toBe(true);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).not.toContain("as needed for");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("เมื่อจำเป็น");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each(["Take 1 tablet PRN repeat after 6 hours", "กิน 1 เม็ดเมื่อจำเป็นกินซ้ำหลัง 6 ชั่วโมง"])(
+    "keeps the interval on the action when no dose has a known start in %s", source => {
+      for (const input of views(source)) {
+        const stage = importCanonicalCourse(input).stages[0];
+        expect(stage.start).toBeUndefined();
+        const member = stage.administrations[0];
+        expect(member.asNeeded).toBe(true);
+        expect(member.syntax?.prn?.reason).toBeUndefined();
+        expect(member.syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { semanticClass: "repeat" },
+          args: [{ role: "duration", relation: "after", quantity: { value: 6, unit: "h" } }] }]);
+        expect(nextDueDoses(input, query)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...query })).toThrowError(
+          expect.objectContaining({ code: "timing-required" }));
+      }
+    });
+
+  it.each(["repeat headache", "then headache", "for repeat headaches"])("preserves the indication in PRN %s", reason => {
+    for (const input of views("Take 1 tablet PRN " + reason)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax?.prn?.reason?.text).toBe(reason.replace(/^for /u, ""));
+      expect(member.syntax?.instructionGraph?.actions).toBeUndefined();
+    }
+  });
+
+  it("respects configured meanings at the otherwise unmarked boundary", () => {
+    const reason = { text: "repeat", coding: { system: "urn:clinic", code: "indication" } };
+    for (const options of [{ prnReasonMap: { repeat: reason } },
+      { prnReasonSelections: { canonical: "repeat", resolution: reason } }]) {
+      for (const input of views("Take 1 tablet PRN repeat every 6 hours", options)) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.syntax?.prn?.reason).toMatchObject(reason);
+        expect(member.syntax?.instructionGraph?.actions).toBeUndefined();
+      }
     }
   });
 });
