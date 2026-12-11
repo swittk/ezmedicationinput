@@ -2281,3 +2281,23 @@ describe("Thai written daily frequency", () => {
     }
   });
 });
+
+describe("Code-only Thai daily frequency", () => {
+  it("keeps the qualified BID label once when the Coding alone supplies the cadence", () => {
+    const label = "วันละสองครั้งช่วงตื่น";
+    const component = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { code: { coding: [{ code: "BID",
+        system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation",
+        display: "Twice daily", _display: withPrimitiveTranslation(undefined, "th", label) }] } } };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [component] }] };
+    for (const value of [fresh<FhirDosage>(component), fresh(r6), importCanonicalCourse(r6)]) {
+      expect(hasUntranslatedText(value, "th")).toBe(false);
+      for (const style of ["short", "long"] as const) {
+        const rendered = formatSig(value, style, { locale: "th" });
+        expect(rendered).toContain("1 เม็ด");
+        expect(rendered.split(label)).toHaveLength(2);
+        expect(rendered.split("วันละ")).toHaveLength(2);
+      }
+    }
+  });
+});
