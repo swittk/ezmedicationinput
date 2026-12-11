@@ -2,7 +2,7 @@ import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { isCadenceArgument } from "./cadence-argument";
 import { isElapsedRepeatReference, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { LexKind } from "../lexer/token-types";
-import { AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame, type TextRange } from "../types";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { selectedActionOrigin, orderedActionOrigins, originPosition } from "./action-binding";
 import type {
@@ -176,7 +176,7 @@ export function completeImplicitProcedureSequence(
       left.consumedTokenIndices.length !== left.span.end - left.span.start ||
       right.consumedTokenIndices.length !== right.span.end - right.span.start ||
       synsem.valence.instructionCondition || synsem.valence.prn ||
-      synsem.cont.clinicalAdjunct?.condition || synsem.cont.scopedAdministrations?.length)
+      synsem.cont.clinicalAdjunct?.condition)
     return synsem;
   const members = synsem.valence.instructionActions;
   const origins = members && orderedActionOrigins(members);
@@ -198,6 +198,20 @@ export function completeImplicitProcedureSequence(
       from.force !== AdviceForce.Sequence || to.force !== AdviceForce.Sequence ||
       from.polarity === AdvicePolarity.Negate || to.polarity === AdvicePolarity.Negate ||
       from.modality || to.modality) return synsem;
+  const scoped = synsem.cont.scopedAdministrations;
+  if (scoped?.length) {
+    // A preposed guard can close on the preceding procedure alone. Its
+    // separately anchored course continuation still follows that procedure.
+    // A shared or independently qualified pair has no implicit order.
+    const guard = scoped[0].condition;
+    if (scoped.length !== 1 || guard.relation !== AdviceRelation.If ||
+        guard.frames.length !== 1 || guard.frames[0] !== from ||
+        guard.sourceEnd > from.span.start || guard.targetStart !== from.span.start ||
+        guard.targetEnd !== from.span.end || to.predicate.semanticClass !== "course" ||
+        !to.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
+          argument.relation === AdviceRelation.After && argument.span &&
+          contains(to.span, argument.span))) return synsem;
+  }
   const fromEndpoint = { action: from, sourceRange: selectedActionOrigin(from).span };
   const toEndpoint = { action: to, sourceRange: selectedActionOrigin(to).span };
   const administration = (sign: HpsgSign, endpoint: HpsgInstructionRelationEndpoint): boolean =>

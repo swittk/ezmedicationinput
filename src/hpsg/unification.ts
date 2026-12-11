@@ -3900,6 +3900,24 @@ function unifyClinicalAdjunctsAndCoordination(
   );
   if (clinicalAdjunct === undefined &&
       left.cont.clinicalAdjunct && right.cont.clinicalAdjunct) return undefined;
+  // A coded end cannot also close a treatment when the very same Until
+  // complement completes a local procedure. Its full Action constituent
+  // remains available with the selected Activity and its original scope.
+  const end = clinicalAdjunct?.courseEnd;
+  if (end?.anchor === "coded-event" && instructionActions?.length) {
+    const coding = end.contextCode?.coding?.[0];
+    if (coding?.code && coding.system) for (const evidence of clinicalAdjunct?.evidence ?? []) {
+      if (evidence.kind !== "course-boundary") continue;
+      for (const range of evidence.ranges) {
+        const scope = selectedActionScope(range, instructionActions, dose, method, undefined, AdviceArgumentRole.Activity);
+        const arg = scope.argument;
+        if (scope.attachmentClass === "procedure" && scope.owner && arg?.relation === AdviceRelation.Until &&
+            arg.span && scope.owner.span.start < range.start && range.start < arg.span.start &&
+            arg.span.end === range.end && range.end <= scope.owner.span.end &&
+            arg.coding?.code === coding.code && arg.coding.system === coding.system) return undefined;
+      }
+    }
+  }
   const calendarWithholding = selectedWithholdingCalendar(instructionWithholding, constraints, instructionActions);
   if (calendarWithholding?.adjunct) {
     clinicalAdjunct = mergeClinicalAdjunct(clinicalAdjunct, calendarWithholding.adjunct);
