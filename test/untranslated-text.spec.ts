@@ -2244,3 +2244,40 @@ describe("FULL6293349824 clinical timing and amount wording", () => {
     }
   });
 });
+
+describe("Thai written daily frequency", () => {
+  it("renders the full qualified dose frequency once in either style", () => {
+    for (const [frequency, code, label] of [
+      [2, "BID", "วันละสองครั้งเฉพาะเวลาตื่น"],
+      [3, "TID", "วันละสามครั้งหลังอาหาร"],
+      [4, "QID", "วันละสี่ครั้งเฉพาะเวลาตื่น"]
+    ] as const) {
+      const coding = { system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation",
+        code, display: code, _display: withPrimitiveTranslation(undefined, "th", label) };
+      const dosage: FhirDosage = { ...tablet(), timing: { code: { coding: [coding] },
+        repeat: { frequency, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+      for (const value of [fresh(dosage), importCanonicalCourse(dosage)]) {
+        expect(importCanonicalCourse(value).stages[0].administrations[0].schedule?.recurrence)
+          .toMatchObject({ frequency, period: 1, periodUnit: "d" });
+        for (const style of ["short", "long"] as const) {
+          const rendered = formatSig(value, style, { locale: "th-TH", realizationMode: "normalized" });
+          expect(rendered.split(label)).toHaveLength(2);
+          expect(rendered.split("วันละ")).toHaveLength(2);
+        }
+      }
+    }
+  });
+
+  it("preserves a separate two-times maximum on an independently supplied daily instruction", () => {
+    const label = "สูงสุดวันละสองครั้ง";
+    const coding = { system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation",
+      code: "QD", _display: withPrimitiveTranslation(undefined, "th", label) };
+    const dosage: FhirDosage = { ...tablet(), timing: { code: { coding: [coding] },
+      repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+    for (const style of ["short", "long"] as const) {
+      const rendered = formatSig(dosage, style, { locale: "th", realizationMode: "normalized" });
+      expect(rendered).toContain(label);
+      expect(rendered).toContain("วันละครั้ง");
+    }
+  });
+});
