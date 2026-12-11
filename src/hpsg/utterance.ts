@@ -3083,13 +3083,42 @@ function qualifiedRestatement(first: HpsgSign, second: HpsgSign, amount: TextRan
     outerCourse ? TIMING_OUTSIDE_COURSE : TIMING_SOURCE);
 }
 
+/** A second measured directive can state its own need predicate or
+ * elapsed point or cadence. Its scope must include this very Amount.
+ * A procedural amount and a lone trailing PRN have no such boundary. */
+function qualifiedMeasuredDirective(sign: HpsgSign): boolean {
+  const { head, valence } = sign.synsem;
+  if (!head.dose || !(valence.prn?.enabled || head.schedule?.relativeAdministrationInterval ||
+      valence.temporal?.recurrenceRanges?.length)) return false;
+  const frame = measuredAdministrationOwner(sign.synsem), amount = doseSource(sign);
+  if (!frame || !amount || frame.modality || head.dose.actionBinding?.preparation) return false;
+  const indication = valence.prn?.sourceRange;
+  if (indication && (indication.start === sign.tokens[0].sourceStart &&
+      indication.end <= frame.span.start && frame.span.start <= amount.start ||
+      amount.end <= indication.start && frame.span.start <= amount.start)) return true;
+  const delay = valence.relativeInterval, end = sourceRange(sign).end;
+  return Boolean(head.schedule?.relativeAdministrationInterval && delay &&
+    amount.end <= delay.sourceRange.start && delay.sourceRange.end <= end ||
+    valence.temporal?.independentCadence && hasRecurringTiming(head.schedule, false, false) &&
+    valence.temporal.recurrenceRanges?.some(range => amount.end <= range.start && range.end <= end));
+}
+
+function immediateMeasuredAntecedent(s: HpsgSynsem): boolean {
+  const { head, valence, cont } = s;
+  return Boolean(head.dose && !head.dose.defaulted && !head.dose.actionBinding?.preparation &&
+    head.dose.attachmentClass !== "procedure" && !valence.prn && !cont.guard && !cont.condition &&
+    !cont.clinicalAdjunct?.condition && head.schedule?.when?.length === 1 && head.schedule.when[0] === EventTiming.Immediate &&
+    !head.schedule.relativeAdministrationInterval && !hasRecurringTiming(head.schedule, false, false));
+}
+
 function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   if (!administration(left) || !administration(right)) return false;
   const a = left.synsem.cont.utterance?.members[left.synsem.cont.utterance.members.length - 1], b = right.synsem.cont.utterance?.members[0];
   const first = a ? memberSigns.get(a)! : left, second = b ? memberSigns.get(b)! : right;
   const from = doseSource(first), to = doseSource(second);
   if (!from || !to || from.end > to.start) return false;
-  if ((!independentlyTimedAmount(first) || !independentlyTimedAmount(second)) &&
+  const followUp = immediateMeasuredAntecedent(first.synsem) && qualifiedMeasuredDirective(second);
+  if (!followUp && (!independentlyTimedAmount(first) || !independentlyTimedAmount(second)) &&
       !indexedAdministrationPair(first, second)) {
     if (!independentlyTargetedCadence(first) || !independentlyTargetedCadence(second)) return false;
     const firstTarget = first.synsem.valence.site!.coding!, secondTarget = second.synsem.valence.site!.coding!;
@@ -3113,10 +3142,10 @@ function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
       recurringAmount(first.synsem, from, open.sourceRange.start) &&
       recurringAmount(second.synsem, to, sourceRange(second).end)) return false;
   // Unmarked Amount succession cannot move a preposed condition across the
-  // preceding complete administration. An actual connector selects that
-  // guarded clause through the ordinary pending-link construction instead.
+  // preceding complete administration. The measured follow-up above
+  // already owns its local predicate. Other guards require a connector.
   for (const condition of second.synsem.valence.instructionConditionAntecedents ?? []) {
-    if (condition.clinicalGuard && condition.clinicalCondition &&
+    if (!followUp && condition.clinicalGuard && condition.clinicalCondition &&
         condition.targetStart !== undefined && condition.targetEnd !== undefined &&
         condition.sourceEnd <= condition.targetStart && condition.sourceStart < to.start &&
         condition.targetStart <= to.start && to.end <= condition.targetEnd) return false;
@@ -8436,6 +8465,14 @@ function postposedAdjunctHasLocalTiming(
   const earlier = prior.synsem.valence.prn;
   const timed = earlier?.enabled && earlier.sourceRange && (hasAnchors(adjunct.synsem.head.schedule) ||
     hasScheduleKeys(adjunct.synsem.head.schedule, CADENCE));
+  // The first measured point is already immediate. A relative
+  // interval following a second explicit dose cannot also delay it.
+  const delay = adjunct.synsem.valence.relativeInterval;
+  if (delay && adjunct.synsem.head.schedule?.relativeAdministrationInterval &&
+      immediateMeasuredAntecedent(prior.synsem) && measuredAdministrationOwner(adjacent.synsem)) {
+    const amount = doseSource(memberSigns.get(adjacent)!);
+    if (amount && amount.end <= delay.sourceRange.start) return true;
+  }
   if (!timed && !localPrn && !localEvent && !clinicalPredicate) return false;
   const first = doseSource(memberSigns.get(prior)!), last = doseSource(memberSigns.get(adjacent)!);
   if (!first || !last || first.end > last.start) return false;
@@ -8454,6 +8491,9 @@ function postposedAdjunctHasLocalTiming(
     first.end <= range.start && range.end <= last.start);
   // PRN retains its existing recurrence ownership. A conditional predicate
   // also selects an actual independently authored administration Clock.
+  if ((localPrn && last.end <= localPrn.start || clinicalPredicate && last.end <= predicate!.sourceStart) &&
+      immediateMeasuredAntecedent(prior.synsem) &&
+      qualifiedMeasuredDirective(memberSigns.get(adjacent)!)) return true;
   if (priorRecurrence && (localPrn && last.end <= prn.sourceRange!.start ||
       localEvent && last.end <= attachedPrn.sourceRange!.start)) return true;
   if (!clinicalPredicate) return false;
@@ -10017,7 +10057,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     // Without an open link only juxtaposition remains. Both licenses read
     // the first actual member, not an aggregate or inherited phrase head.
     const first = memberSigns.get(value.members[0])!;
-    return !independentlyTimedAmount(first) && !independentlyTargetedCadence(first);
+    return !independentlyTimedAmount(first) && !independentlyTargetedCadence(first) && !qualifiedMeasuredDirective(first);
   },
   prepareContinuation: prepareClockContinuations,
   ranking: { memberFeatures: utteranceMemberRankBound,
@@ -10039,7 +10079,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     );
     const nativeConstraints: NativeUtteranceConstraints = {
       administration: isAdministration,
-      independentlyTimedAmount: independentlyTimedAmount(sign) || independentlyTargetedCadence(sign), connective,
+      independentlyTimedAmount: independentlyTimedAmount(sign) || independentlyTargetedCadence(sign) || qualifiedMeasuredDirective(sign), connective,
       terminalBody: isAdministration || terminalInstruction(sign),
       acceptsMarker: (isAdministration || eventFragment(sign) ? 8 : 0) |
         (indexedAddition(sign) ? 16 : 0) | (nextDayFragment(sign) ? 5 : 0) |
