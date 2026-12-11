@@ -11646,7 +11646,7 @@ function explicitAdministrationCompletion(
   const count = repeat ? repeatOccurrenceCap(repeat) : undefined;
   // A recorded start owns occupancy independently of any finite allowance.
   // The chronological collector still owns all of its own history.
-  const query = localAdmission && (options.priorDoseTimes?.length || count !== undefined && options.priorCount !== undefined)
+  const query = localAdmission && (options.priorDoseTimes?.length || options.priorCount !== undefined)
     ? coerceDate(options.from, "from") : undefined;
   // Only starts admitted within this component can establish its occupied
   // end. A recorded infusion may continue beyond that admission window.
@@ -11656,8 +11656,12 @@ function explicitAdministrationCompletion(
     ? recordedCountInWindow(options.priorDoseTimes, eligibleFrom > start ? eligibleFrom : start,
         ownedEnd && ownedEnd < query ? ownedEnd : query, recorded)
     : undefined;
-  const priorCount = count !== undefined && query ? options.priorCount ?? recordedCount : undefined;
-  const from = query && (recordedCount !== undefined || priorCount !== undefined) && query > eligibleFrom
+  // A spent start needs dated coverage even without a finite allowance.
+  // Only a capped admission consumes priorCount in the scheduling probe.
+  const used = query ? options.priorCount ?? recordedCount : undefined;
+  const spent = Math.floor(used ?? 0);
+  const priorCount = count !== undefined ? used : undefined;
+  const from = query && (spent > 0 || priorCount !== undefined) && query > eligibleFrom
     ? query : eligibleFrom;
   const due = nextDueDoses(localAdmission ? raw : withoutOccurrenceCap(raw), { ...options, from, orderedAt: start,
     candidateOnly: true, explicitEventStatus: eventStatus,
@@ -11667,7 +11671,6 @@ function explicitAdministrationCompletion(
   // opportunities determine its completion; a final finite tail has no fence.
   let ownedCount = due.length;
   if (ownedEnd) while (ownedCount && new Date(due[ownedCount - 1]) >= ownedEnd) ownedCount--;
-  const spent = Math.floor(priorCount ?? 0);
   if (eventStatus.possible && (count === undefined || ownedCount < count - spent)) return undefined;
   // A later accepted event establishes the end regardless of history.
   // Otherwise each spent start needs a date before the latest can close it.

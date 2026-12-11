@@ -590,10 +590,11 @@ function selectedTimeEnd(
 
 /** A translation of just the anchor cannot attest to independent wording
  * following the measured anchor. Keep that wording with its original Time. */
-function selectedTimeQualifier(selected: AdviceArgument, locale: string): string | undefined {
+function selectedTimeQualifier(
+  selected: AdviceArgument, locale: string, label = localizedValue(selected.i18n, locale)
+): string | undefined {
   if (!selected.quantity || !selected.normalized || !selected.text ||
       selected.relation !== AdviceRelation.Before && selected.relation !== AdviceRelation.After) return undefined;
-  const label = localizedValue(selected.i18n, locale);
   if (!label || label === selected.text) return undefined;
   if (label !== selected.normalized && label !== localizedTimeArgument(selected.normalized, locale)) {
     const point = suppliedTimeContext(label, locale);
@@ -757,14 +758,16 @@ function suppliedTimeDurationMatches(
       upper === elapsedDurationInUnit(duration.maximum, duration.unit, unit));
 }
 
+/** Share retained wording between realization and translation audit. */
 export function retainedTimeArgumentWording(
-  selected: AdviceArgument, locale: string, time: string, relation = selected.relation
+  selected: AdviceArgument, locale: string, time: string, relation = selected.relation,
+  requested = localizedValue(selected.i18n, locale)
 ): string | undefined {
   if (!selected.quantity || !selected.normalized ||
       (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) ||
       !getQuantityDurationUnit(selected.quantity) ||
-      !localizedTimeArgument(selected.normalized, locale) && !CLOCK_ARGUMENT.test(selected.normalized) ||
-      localizedValue(selected.i18n, locale) !== undefined) return undefined;
+      !localizedTimeArgument(selected.normalized, locale) && !CLOCK_ARGUMENT.test(selected.normalized)) return undefined;
+  if (requested !== undefined) return selectedTimeQualifier(selected, locale, requested) ? selected.text : undefined;
   const sourceLocale = inferMedicationLocale(selected.text) ?? locale;
   const source = localizedValue(selected.i18n, sourceLocale) ?? selected.text;
   const stock = localizedTimeArgument(selected.normalized, sourceLocale);
@@ -832,12 +835,11 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) {
       const requested = localizedValue(selected.i18n, c.locale);
-      if (requested && selectedTimeQualifier(selected, c.locale)) {
+      const retained = retainedTimeArgumentWording(selected, c.locale, c.time, relation, requested);
+      if (requested !== undefined && retained !== undefined) {
         if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
-        return selected.text;
+        return retained;
       }
-      const retained = requested === undefined
-        ? retainedTimeArgumentWording(selected, c.locale, c.time, relation) : undefined;
       const supplied = requested ?? retained;
       const suppliedLocale = retained !== undefined ? inferMedicationLocale(selected.text) ?? c.locale : c.locale;
       const suppliedAnchor = supplied === anchor ? supplied
