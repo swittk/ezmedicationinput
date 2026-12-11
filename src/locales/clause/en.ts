@@ -19,7 +19,7 @@ import { getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resol
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "../../advice";
 import { getPrimitiveTranslation } from "../../fhir-translations";
-import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, retainedInstructionWording, localizedTemporalInstruction } from "../../instruction-action-locale-adapter";
+import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, localizedTemporalInstruction } from "../../instruction-action-locale-adapter";
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { localizedInstructionConceptText } from "../../instruction-concept-terminology";
@@ -1641,7 +1641,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
 
 function formatAdditionalInstruction(instruction: CanonicalAdditionalInstructionExpr, verb: string, locale: string): string | undefined {
   const system = codingSystemWithSnomedDefault(instruction.coding);
-  const translation = localizedValue(instruction.i18n, locale);
+  const translation = selectedInstructionTranslation(instruction, locale);
   let text: string | undefined;
   if (instruction.coding?.code === SLOWLY_QUALIFIER_CODE) {
     const definition = system !== undefined

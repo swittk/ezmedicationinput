@@ -876,8 +876,15 @@ function uncoveredNamedCycleSource(
         repeated = true;
       }
     }
-    if (consumed && ordinal && /^[,;，]/u.test(rest.slice(consumed)))
-      return rest.slice(consumed + 1).trim() || undefined;
+    if (consumed && ordinal && /^[,;，]/u.test(rest.slice(consumed))) {
+      const tail = rest.slice(consumed + 1).trim();
+      if (!cap && cycle.maxTreatmentDays !== undefined && tail) {
+        // Only the typed cap may consume text past the ordinal separator.
+        rest = source = tail;
+        continue;
+      }
+      return tail || undefined;
+    }
     if (!consumed || consumed < rest.length && !/\s/u.test(rest[consumed])) return source;
     if (dayOne && !ordinal && !cap) source = source.slice(consumed).trim();
     rest = rest.slice(consumed).trim();

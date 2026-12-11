@@ -28,7 +28,7 @@ import {
   frequencyDisplay, registeredMethodManner, methodDisplayWording, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
-import { selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, retainedInstructionWording, registerInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
+import { selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { normalizeUnit } from "./unit-lexicon";
@@ -312,7 +312,7 @@ export function selectedDoseUnitLabels(locale: string, primaryClause = false): S
     // The independent formatDose callback only sees separately labelled amounts.
     const short = exact?.formatShort ? exact : parent;
     return hasClauseFormatOverride(short, "short")
-      ? short?.doseUnitLabels ?? parent?.doseUnitLabels
+      ? short?.doseUnitLabels
       : registeredNativeClauseRendering(exact ?? parent)?.doseUnitLabels;
   }
   const owner = exact?.formatDose ? exact : parent?.formatDose ? parent : exact?.formatShort ? exact : parent;
@@ -2871,7 +2871,7 @@ function formatAdditionalInstructionThai(
   // retain it whole unless the caller supplied its Thai realization. Comma
   // and semicolon presentation alone do not add meaning to full stock wording.
   const authoredWording = definition && !isStockAdditionalInstructionWording(instruction.text, definition);
-  const translation = localizedValue(instruction.i18n, locale);
+  const translation = selectedInstructionTranslation(instruction, locale);
   const selectedTranslation = translation && translation !== definition?.i18n?.th;
   if (definition && !authoredWording && !selectedTranslation && instruction.coding?.code === SLOWLY_QUALIFIER_CODE)
     return `${verb ? `${verb}ช้าๆ` : "ช้าๆ"}.`;

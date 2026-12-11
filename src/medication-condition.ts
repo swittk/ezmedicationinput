@@ -87,6 +87,13 @@ export function medicationConditionLexicalFeatures(locale?: string): MedicationC
     getAdviceLocaleAdapter("en").medicationConditions!;
 }
 
+/** Preserve authored unit spelling on the wire. Compare localized unit
+ * labels only where the stock vocabulary supplies an equivalent symbol. */
+export function measurementUnitIdentity(unit: string | undefined): string | undefined {
+  const aliases: Readonly<Record<string, string>> = lexicalSource.measurementUnitAliases;
+  return unit && Object.prototype.hasOwnProperty.call(aliases, unit) ? aliases[unit] : unit;
+}
+
 const MEASUREMENT_NAME_ALIASES = new Map<string, string>(
   Object.keys(lexicalSource.measurementNameAliases).map(name =>
     [name, (lexicalSource.measurementNameAliases as Record<string, string>)[name]])

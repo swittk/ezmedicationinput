@@ -2394,6 +2394,29 @@ describe("FULL6282200340 measured wording and selected clinical arguments", () =
     expect(tokens).toStrictEqual(original);
   });
 
+  it("keeps persistence on dizziness alone in a translated disjunction", () => {
+    const body = "dizziness or nausea";
+    const complete = "ยังเวียนศีรษะอยู่หรือคลื่นไส้";
+    for (const th of ["เวียนศีรษะหรือคลื่นไส้", complete]) {
+      checkGraph({ sourceText: "", sourceLocale: "en", actions: [{
+        force: F.Warning, polarity: AdvicePolarity.Negate, predicate: { lemma: "drive", semanticClass: "activity" },
+        sourceText: "", span: { start: 0, end: 0 }, args: [
+          { role: A.Condition, text: body, relation: R.If, i18n: { en: body, th } }
+        ]
+      }], relations: [{ kind: R.If, toActionIndex: 0, text: "if " + body,
+        condition: { operator: "any", operands: [
+          { role: A.Condition, text: "dizziness", aspect: "persists", i18n: { en: "dizziness", th: "เวียนศีรษะ" } },
+          { role: A.Condition, text: "nausea", i18n: { en: "nausea", th: "คลื่นไส้" } }
+        ] } }] }, (_, render) => {
+        expect(render("en")).toContain("Do not drive if dizziness persists or nausea");
+        const warning = render("th");
+        expect(warning).toMatch(/ห้ามขับรถถ้ายังเวียนศีรษะ(?:อยู่)?\s*หรือ\s*คลื่นไส้/u);
+        expect(warning.match(/เวียนศีรษะ/gu)).toHaveLength(1);
+        if (th === complete) expect(warning).toContain(complete);
+      });
+    }
+  });
+
   it("B06 covers one typed inline dizziness trigger only on the matching textless If edge", () => {
     for (const kind of ["same", "different", "unless"]) {
       const dizziness = { role: A.Condition, text: "dizziness",

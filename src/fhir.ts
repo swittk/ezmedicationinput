@@ -1324,7 +1324,9 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   const spatialRelation = parseBodySiteSpatialRelationExtension(concept);
   return {
     text: concept.text ?? (companion || undefined),
-    i18n: i18n.text ?? (companion ? i18n.display : undefined),
+    i18n: companion && coding?.code && !defaultSymptomTextTranslations(system, coding.code, undefined)
+      ? withTranslationFallback(i18n.text, i18n.display)
+      : i18n.text ?? (companion ? i18n.display : undefined),
     spatialRelation,
     triggerPhase: parsePrnTriggerPhase(concept),
     coding: coding?.code

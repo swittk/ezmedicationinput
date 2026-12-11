@@ -25,6 +25,7 @@
     "cycles",
     "รอบ"
   ],
+  "measurementUnitAliases": { "มม.ปรอท": "mmHg" },
   "measurementNameAliases": {
     "systolic blood pressure": "sbp",
     "systolic bp": "sbp",
@@ -3314,7 +3315,7 @@
     "alternative": "(?:(?:[,;]\\s*|\\s+)\\b(?:otherwise|else)\\b|(?:มิฉะนั้น|ไม่เช่นนั้น))(?:\\s*[:,])?",
     "bareLead": "\\bif\\s+|(?:หาก|ถ้า|เมื่อ)\\s*",
     "operator": "(?:>=|<=|≥|≤|>|<|==|=|\\b(?:not\\s+less\\s+than|not\\s+below|not\\s+under|not\\s+more\\s+than|not\\s+greater\\s+than|no\\s+greater\\s+than|not\\s+above|not\\s+over|(?:greater|more|less)\\s+than\\s+or\\s+equal\\s+to|greater\\s+than|more\\s+than|exceeds?|at\\s+least|no\\s+less\\s+than|above|over|less\\s+than|at\\s+most|below|under|no\\s+more\\s+than|equal\\s+to|equals?)\\b|ไม่น้อยกว่า|ไม่มากกว่า|ไม่สูงกว่า|(?:มากกว่า|สูงกว่า|น้อยกว่า|ต่ำกว่า)\\s*หรือ\\s*เท่ากับ|มากกว่า|สูงกว่า|ตั้งแต่|อย่างน้อย|ไม่ต่ำกว่า|ต่ำกว่า|น้อยกว่า|ไม่เกิน|เท่ากับ)",
-    "measurementUnit": "(?:(%|mmhg|mm\\[Hg\\]|mg/dl|mmol/l|bpm|kg|lbs?|°c|c)|องศา)",
+    "measurementUnit": "(?:(%|mmhg|มม\\.ปรอท|mm\\[Hg\\]|mg/dl|mmol/l|bpm|kg|lbs?|°c|c)|องศา)",
     "changeLead": "\\b(?:increases?|decreases?|rises?|falls?|gains?|drops?)\\s+by",
     "observationLead": "(?:in|over|within|during)",
     "observationUnits": "(?:hours?|hrs?|h|days?|d|weeks?|wk|minutes?|mins?|min)",

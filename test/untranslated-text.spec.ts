@@ -3232,6 +3232,8 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
     return [fresh([row]), wire, importCanonicalCourse(wire)];
   }
   for (const [id, source, partial, thai] of [
+    ["Meal with a separate place and day restriction", "15 minutes before breakfast at home on dialysis days",
+      "before breakfast at home", "15 นาทีก่อนอาหารเช้าที่บ้านเฉพาะวันที่ฟอกไต"],
     ["I08", "15 minutes before breakfast on dialysis days", "before breakfast", "15 นาทีก่อนอาหารเช้าเฉพาะวันที่ฟอกไต"],
     ["I09", "breakfast at home minus 15 minutes on dialysis days", "breakfast", "15 นาทีก่อนอาหารเช้าที่บ้านเฉพาะวันที่ฟอกไต"]
   ]) {

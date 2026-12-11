@@ -223,6 +223,13 @@ function sameCompleteTemporalInstructionLabel(text: string, display: string): bo
   return Boolean(selected) && selected === display.trim().replace(/[.!?。]+$/u, "").trim();
 }
 
+/** A translated Coding labels its own display, never a separate direction. */
+export function selectedInstructionTranslation(instruction: CanonicalAdditionalInstructionExpr, locale: string): string | undefined {
+  return localizedValue(instruction.i18n, locale) ??
+    (!instruction.text?.trim() || instruction.text === instruction.coding?.display
+      ? localizedValue(instruction.coding?.i18n, locale) : undefined);
+}
+
 /** A primitive-only direction may be the only available clinical wording. */
 export function retainedInstructionWording(instruction: CanonicalAdditionalInstructionExpr): string | undefined {
   const labels = instruction.i18n;
@@ -701,13 +708,12 @@ function suppliedTimeAnchor(
     // clock. An ordinary relation inside the qualifier can instead govern
     // its own duration, as in “on the day before 24 hours of observation”.
     for (let index = qualifierStart + 1; index < clockContext.limit; index++) {
-      const surface = normalizeTokenLower(clockTokens[index]);
-      const offset = resolveEventOffsetRelationSurface(surface);
+      const offset = resolveEventOffsetRelationSurface(clockTokens[index].canonical);
       if ((offset === AdviceRelation.Before || offset === AdviceRelation.After) &&
           clinicalDurationAt(clockContext, index + 1, true)) return undefined;
       const duration = clinicalDurationAt(clockContext, index, true);
       const trailing = duration && duration.end < clockContext.limit
-        ? resolveEventOffsetRelationSurface(normalizeTokenLower(clockTokens[duration.end])) : undefined;
+        ? resolveEventOffsetRelationSurface(clockTokens[duration.end].canonical) : undefined;
       if (trailing === AdviceRelation.Before || trailing === AdviceRelation.After) return undefined;
     }
   }
@@ -889,14 +895,7 @@ function qualifiedMeasuredSource(
 ): string | undefined {
   if (!selected.quantity || !selected.normalized || !supplied || !selected.text || selected.text === supplied ||
       (relation !== AdviceRelation.Before && relation !== AdviceRelation.After)) return undefined;
-  let partialAnchor: boolean;
-  if (CLOCK_ARGUMENT.test(selected.normalized)) {
-    partialAnchor = suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity, relation) !== undefined;
-  } else {
-    const point = suppliedTimeContext(supplied, locale);
-    const start = suppliedEventAnchorStart(point.tokens, relation);
-    partialAnchor = start < point.limit && selectedTimeAnchorEnd(point, supplied, start, selected, locale, false) === point.limit;
-  }
+  const partialAnchor = suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity, relation) !== undefined;
   if (!partialAnchor) {
     const label = suppliedTimeContext(supplied, locale);
     const measure = clinicalDurationAt(label, 0, true);

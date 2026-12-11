@@ -21,13 +21,15 @@ import { codingSystemWithSnomedDefault } from "../snomed";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
 import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
-import { AdviceForce, EventTiming } from "../types";
+import { AdviceForce, AdviceRelation, EventTiming } from "../types";
+import { getAdviceRelationSurfaceForms } from "../relation-terminology";
+import { shouldJoinAdjacentSourceTokens } from "../locale-detection";
+import { isSentenceBoundaryChar } from "../lexer/surface";
 import { cloneStructuredValue, equalStructuredValues } from "../stable-structure";
 import { instructionGraphAdviceAssociation } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
 import { localizedInstructionConceptText } from "../instruction-concept-terminology";
 import { getDoseQuantityUnit } from "../maps";
-import { isSentenceBoundaryChar } from "../lexer/surface";
 import { firstTranslationContent, getPrimitiveTranslation } from "../fhir-translations";
 import { localizedValue } from "../localization";
 import { getQuantityDurationUnit, isDiscreteUnit } from "../unit-lexicon";
@@ -1030,16 +1032,37 @@ function memberDirectionTranslation(member: CanonicalAdministration, locale?: st
   return getPrimitiveTranslation(member.provenance?.data._text as FhirR6PrimitiveElement | undefined, locale);
 }
 
-/** Only an independently delimited direction can qualify an otherwise
- * structured member summary. Agreed source and complete graph text already
- * have semantic owners. The prose is retained verbatim, never re-parsed. */
+/** Unverified narrative remains visible unless it already belongs to the
+ * complete selected graph or an agreed source projection. */
+function retainsUnverifiedMemberText(
+  source: CanonicalAdministration, graph: CanonicalSigClause["instructionGraph"], text: string | undefined
+): boolean {
+  return source.provenance?.sourceTextVerified === false && source.provenance.sourceTextAgreed !== true &&
+    !(graph?.coverage?.complete && graph.sourceText === text);
+}
+
+/** A fresh unverified direction retained in the preview still needs
+ * localization, including a qualifier within the same sentence. */
 export function hasSeparateMemberDirections(a: CanonicalAdministration, graph: CanonicalSigClause["instructionGraph"]): boolean {
-  if (!a.text || a.provenance?.sourceTextVerified !== false || a.provenance.sourceTextAgreed === true ||
-      graph?.coverage?.complete && graph.sourceText === a.text) return false;
-  const text = a.text.trim();
+  if (!a.text || !retainsUnverifiedMemberText(a, graph, a.text)) return false;
+  const text = a.text.trim().toLowerCase();
   for (let i = 1; i + 1 < text.length; i++) {
     if ((text[i] === ";" || text[i] === "\n" || isSentenceBoundaryChar(text, i)) &&
         /[^\s.;!?]/u.test(text.slice(i + 1))) return true;
+  }
+  // An accompaniment can qualify the dose within its own sentence.
+  // Look only for registered boundaries. Do not reinterpret the narrative.
+  for (const relation of [AdviceRelation.With, AdviceRelation.Without]) {
+    for (const surface of getAdviceRelationSurfaceForms(relation)) {
+      const lead = surface.toLowerCase();
+      if (!lead) continue;
+      for (let at = text.indexOf(lead); at >= 0; at = text.indexOf(lead, at + lead.length)) {
+        const end = at + lead.length;
+        if (at && !/[\s,;(]/u.test(text[at - 1]) && !shouldJoinAdjacentSourceTokens(text.slice(0, at), lead)) continue;
+        const tail = text.slice(end);
+        if (/[^\s.;!?]/u.test(tail) && (/^[\s,(]/u.test(tail) || shouldJoinAdjacentSourceTokens(lead, tail))) return true;
+      }
+    }
   }
   return false;
 }
@@ -1358,11 +1381,8 @@ function formatCanonicalBaseNative(
     hasPrimaryQualifiers && selectedText?.trim() && !administrationHasAmountFacts(a) &&
     !canonicalClauseHasAdministrationSemantics(clause) && !clause.instructionGraph?.actions.length;
   const sourceOwnsPrimary = !administrationOwnsSourceDirections(source, clause.instructionGraph, a.text);
-  const graphOwnsDirections = clause.instructionGraph?.coverage?.complete &&
-    clause.instructionGraph.sourceText === a.text;
   const partialAuthoredDirections = !headerOwnsDirections && !authoredQualifiers && selectedText?.trim() &&
-    (sourceOwnsPrimary || source.provenance?.sourceTextVerified === false &&
-      source.provenance.sourceTextAgreed !== true && !graphOwnsDirections);
+    (sourceOwnsPrimary || retainsUnverifiedMemberText(source, clause.instructionGraph, a.text));
   if ((authoredQualifiers || partialAuthoredDirections) && authored && authored.text === a.text) authored.rendered = true;
   let displayClause = authoredQualifiers
     ? Object.assign({}, clause, { clinicalAdjuncts: Object.assign({}, clause.clinicalAdjuncts, {
@@ -1490,7 +1510,8 @@ function formatCanonicalBaseNative(
       directions = directions.replace(/[.。]$/u, "") + " (" +
         resolveNativeClauseRendering(env.localization).timing.offset(authoredDelay) + ").";
     rendered = a.additionalInstructions?.length || a.patientInstruction
-      ? directions + " " + rendered : directions;
+      ? directions + " " + rendered
+      : administrationTimingNote ? joinGeneratedClauses([directions, administrationTimingNote]) : directions;
   }
   if (style !== "long" && !authoredQualifiers)
     rendered = composeNativePrimaryDirections(rendered, authoredPrimary, a.predicate, words, primaryDirections, clause, env.locale);

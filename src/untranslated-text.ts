@@ -378,6 +378,9 @@ function graphRepresents(graph: CanonicalInstructionGraph | undefined, text: str
 
 function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: string): boolean {
   if (!boundary) return false;
+  if (untranslatedCourseUnit(boundary.displacement, locale) ||
+      untranslatedCourseUnit(boundary.displacementRange?.low, locale) ||
+      untranslatedCourseUnit(boundary.displacementRange?.high, locale)) return true;
   const coding = boundaryContextCoding(boundary, locale);
   const { context: event, whole } = boundaryEventWording(boundary, coding, locale);
   if (whole && boundary.displacement?.value === undefined && !boundary.displacementRange) return false;
@@ -652,7 +655,8 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput | CanonicalC
     const missing = missingCompanionWording(companion, target);
     if (missing && previewNeedsAuthoredHeader(course, missing, undefined, missing, target)) return true;
   }
-  if (untranslatedSafety(course.safety, course.provenance?.data.safety, target)) return true;
+  if (untranslatedCourseUnit(course.cycleInterval, target) ||
+      untranslatedSafety(course.safety, course.provenance?.data.safety, target)) return true;
   const batchLeftover = !Array.isArray(dosage) && "items" in dosage && dosage.meta.leftoverText?.trim();
   let batchSourceCompatible: boolean | undefined;
   for (const stage of course.stages) {

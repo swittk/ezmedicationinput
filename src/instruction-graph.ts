@@ -29,7 +29,7 @@ import { resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary } from "./medication-condition";
+import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
   instructionArgumentNeedsAuthoredDirections,
@@ -3261,7 +3261,7 @@ export function measurementConditionWordingCovered(
   const selected = condition.measurement;
   const sameMeasurement = (value: typeof selected): boolean =>
     value.name === selected.name.toLowerCase() && value.operation === selected.operation &&
-    value.value === selected.value && value.unit === selected.unit;
+    value.value === selected.value && measurementUnitIdentity(value.unit) === measurementUnitIdentity(selected.unit);
   const measurementSource = (displayedWording ?? selected.text)?.trim();
   if (!comparisonOnly && measurementSource && (displayedWording !== undefined || selectedConditionCoversMeasurementSource(condition))) {
     // The existing typed renderer also covers complete observation names and units
@@ -3919,6 +3919,14 @@ function instructionGraphCondition(
           // An identical actual output needs no duplicate copy of that label.
           selectedInlineBody = measured && measured !== selected
             ? joinLocalizedTokens(targetLocale, [selected, "(" + measured + ")"]) : selected;
+        } else if (condition && "operator" in condition && instructionConditionHasAspect(condition)) {
+          // A coordinated label can translate every finding and still omit
+          // persistence on only one of them. Test the corresponding daughter.
+          const parts = selected.split(medicationConditionLexicalFeatures(targetLocale).connectors);
+          const complete = parts.length === condition.operands.length &&
+            condition.operands.every((child, index) => !("operator" in child) &&
+              (!child.aspect || conditionBodyHasAspect(parts[index].trim(), child.aspect, targetLocale)));
+          selectedInlineBody = complete ? selected : realizeCodedCondition(condition, targetLocale) ?? selected;
         } else if (condition && !("operator" in condition) && condition.measurement) {
           if (measurementConditionWordingCovered(condition, targetLocale, selected)) {
             // The complete selected relation already states this live comparison.
