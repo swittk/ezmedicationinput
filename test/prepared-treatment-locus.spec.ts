@@ -94,6 +94,29 @@ describe("prepared application with a selected treatment locus", () => {
     expect(applications).toHaveLength(1);
     expect(applications[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
   });
+  it("keeps the final measured application separate from the transfer and local rinse", () => {
+    const source = prefix + "clean the wound; rinse hands; apply 1 g to the wound three times daily.";
+    const parsed = parseSig(source, { locale: "en" });
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      let applications = 0, rinses = 0;
+      for (const stage of course.stages) for (const member of stage.administrations) {
+        for (const action of member.syntax?.instructionGraph?.actions ?? []) {
+          if (action.predicate.lemma !== "rinse") continue;
+          expect(action.args.find(arg => arg.role === "site")?.text).toBe("hands");
+          expect(source.slice(action.span.start, action.span.end)).toBe(action.sourceText);
+          rinses++;
+        }
+        if (member.target?.text !== "wound") continue;
+        expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "g" } }]);
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 3, period: 1, periodUnit: "d" });
+        applications++;
+      }
+      expect(applications).toBe(1);
+      expect(rinses).toBe(1);
+    }
+  });
   it("does not borrow a different registered Site as an implicit recipient", () => {
     const parsed = parseSig(prefix + "wash clinic region; apply twice daily", { locale: "en",
       siteCodeMap: { "clinic region": { text: "clinic region", routeHint: RouteCode["Topical route"] } } });
