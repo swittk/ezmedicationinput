@@ -3547,9 +3547,12 @@ function independentAppointmentOpening(
   if (isolated && !displacement && repeat?.anchors?.length && !repeat.calendarWindow &&
       !member.asNeeded && !member.predicate && !member.choice && !member.choiceIssue &&
       !repeat.activityTiming?.length &&
-      // Use the event reader for both kinds of complete dates. A
-      // timestamp keeps its own instant even alongside a meal visit.
-      events.some(event => event.length === 10) && events.every(event => event.length >= 10)) {
+      events.some(event => event.length <= 10) && events.some(event => event.length >= 10)) {
+    // A partial date cannot prove a stage opening. At an isolated visit
+    // keep the complete events and let the dated reader test the partial
+    // period against the actual query, including any shift across midnight.
+    if (events.some(event => event.length < 10))
+      return scope === "visit" && visitFloor ? visitFloor : null;
     // Only an isolated uncounted visit can use the admission floor.
     // The event reader keeps exact timestamps and checks the offset
     // range against the supply horizon. No stage starts at that floor.
