@@ -327,3 +327,68 @@ it.each(["", " if needed"])("retains two separately licensed doses across an exp
       .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
   }
 });
+
+it.each([
+  { source: "1 tablet now, repeat Zorbix 2 tablets after 6 hours", text: "Zorbix 2 tablets", hours: 6, unit: "tab" },
+  { source: "1 tablet now, repeat Zorbix 2 tablets after 6 hours up to 3 times", text: "Zorbix 2 tablets", hours: 6, unit: "tab", cap: 3 },
+  { source: "1 capsule now, repeat Alphora XR 1 tablet after 4 hours", text: "Alphora XR 1 tablet", hours: 4, unit: "cap" },
+  { source: "1 capsule now, repeat Unnamed 1 to 2 tablets after 4 hours", text: "Unnamed 1 to 2 tablets", hours: 4, unit: "cap" },
+  { source: "1 capsule now, repeat 2 tablets Alphora after 4 hours", text: "2 tablets Alphora", hours: 4, unit: "cap" },
+  { source: "1 capsule now, repeat Alphora 1 tablet and 2 capsules after 4 hours", text: "Alphora 1 tablet and 2 capsules", hours: 4, unit: "cap" },
+  { source: "1 เม็ดทันที, กินซ้ำ ยาซอร์บิกซ์ 2 เม็ดหลัง 4 ชั่วโมง", text: "ยาซอร์บิกซ์ 2 เม็ด", hours: 4, unit: "tab" }
+])("retains an unidentified measured object and leaves the total open in $source", ({ source, text, hours, unit, cap }) => {
+  for (const input of views(source)) {
+    const before = JSON.stringify(input);
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    const members = course.stages[0].administrations;
+    expect(members).toHaveLength(1);
+    const m = members[0];
+    expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit });
+    expect(m.schedule?.recurrence?.countMax).toBe(cap);
+    const actions = m.syntax?.instructionGraph?.actions;
+    expect(actions).toMatchObject([
+      { predicate: { semanticClass: "repeat" }, args: [
+        { role: "object", text },
+        { role: "duration", quantity: { value: hours, unit: "h" } }
+      ] }
+    ]);
+    expect(actions?.[0].args[0].quantity).toBeUndefined();
+    expect(m.unresolvedFollowUpDose).toBe(true);
+    expect(nextDueDoses(input, query)).toEqual(immediate);
+    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    for (const locale of ["en", "th"] as const) {
+      expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase()).toContain(text.toLowerCase());
+    }
+    expect(JSON.stringify(input)).toBe(before);
+  }
+});
+
+it.each(["qwertyx", "blood test", "2 tests", "2 test kits", "random 2", "Alphora 2 blargs", "water 5 mL"])(
+  "keeps the known initial total for an independent object such as %s", text => {
+    for (const input of views("1 capsule now, repeat " + text + " after 4 hours")) {
+      const m = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(m.unresolvedFollowUpDose).toBeUndefined();
+      expect(m.syntax?.instructionGraph?.actions?.[0].args[0]).toMatchObject({ role: "object", text });
+      expect(nextDueDoses(input, query)).toEqual(immediate);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "cap" });
+    }
+  }
+);
+
+it("respects negation and provider refusal of an Amount inside a nominal", () => {
+  const retake = { code: "retry", display: "Retake", semanticClass: "repeat", procedural: true,
+    realizer: "relation-duration", acceptsAmount: false } as const;
+  for (const head of ["do not repeat", "retake"]) {
+    for (const input of views("1 capsule now, " + head + " Alphora 2 tablets after 4 hours", { instructionActionMap: { retake } })) {
+      const m = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(m.syntax?.instructionGraph?.actions?.[0].args[0]).toMatchObject({ role: "object", text: "Alphora 2 tablets" });
+      expect(m.unresolvedFollowUpDose).toBeUndefined();
+      expect(nextDueDoses(input, query)).toEqual(immediate);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 1, unit: "cap" });
+    }
+  }
+});
