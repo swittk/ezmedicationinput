@@ -53,3 +53,26 @@ it.each([false, true])("keeps the local rinse and its material off the oral dose
     if (registered) expect(rinse?.conceptId).toBe("clinic-event");
   }
 }, 30000);
+
+it("keeps repeated procedure arguments distinct around a measured preparation and timed administration", () => {
+  const source = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
+    "rub to form foam; clean external intimate area; rub to form foam; clean external intimate area; " +
+    "then rinse with clean water; use in the morning in the evening. Do not douche the vagina";
+  const result = parseSig(source, { locale: "en" });
+  const imported = fromFhir(JSON.parse(JSON.stringify(result.fhirNext)), { locale: "en" });
+  expect(result.fhir[0].site).toBeUndefined();
+  expect(result.fhir[0].timing?.repeat?.when).toEqual(["MORN", "EVE"]);
+  expect(result.fhir[0].doseAndRate?.[0].doseRange).toMatchObject({
+    low: { value: 1, unit: "mL" }, high: { value: 2, unit: "mL" }
+  });
+  for (const graph of [result.meta.canonical.clauses[0].instructionGraph!,
+    parseInstructionGraphExtension(result.fhir[0].extension)!, imported.meta.canonical.clauses[0].instructionGraph!]) {
+    expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual([
+      "shake", "pour", "mix", "rub", "clean", "rub", "clean", "rinse", "douche"
+    ]);
+    expect(graph.primaryOwnership?.dose).toMatchObject({ actionIndex: 1, preparation: "amount" });
+    expect(graph.actions[1].args.find(arg => arg.role === "destination")?.text).toBe("the palm");
+    expect(graph.actions[8].polarity).toBe("negate");
+    for (const action of graph.actions) expect(source.slice(action.span.start, action.span.end)).toBe(action.sourceText);
+  }
+}, 30000);
