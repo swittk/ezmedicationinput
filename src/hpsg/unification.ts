@@ -3850,6 +3850,55 @@ function hasScheduleSelection(source: HpsgSynsem): boolean {
   ));
 }
 
+/** A sequence of locally qualified positions cannot be flattened into
+ * a single product of all weekdays and all times. Shared lists may
+ * precede or follow each other, but their actual daughters do not alternate. */
+function alternatingWeekdayPositions(
+  temporal: HpsgSynsem["valence"]["temporal"], left: HpsgSynsem, right: HpsgSynsem,
+  unmeasuredActions: HpsgSynsem["valence"]["instructionActions"]
+): boolean {
+  if (!temporal?.constraints?.length) return false;
+  let firstDay = Infinity, lastDay = -1, firstTime = Infinity, lastTime = -1;
+  for (const day of temporal.constraints) {
+    if (!day.value.dayOfWeek?.length || day.selectedScope === "procedure") continue;
+    firstDay = Math.min(firstDay, day.sourceRange.start);
+    lastDay = Math.max(lastDay, day.sourceRange.start);
+  }
+  if (firstDay >= lastDay) return false;
+  for (const anchor of temporal.eventAnchors ?? []) {
+    if (anchor.selectedScope === "procedure") continue;
+    firstTime = Math.min(firstTime, anchor.sourceRange.start);
+    lastTime = Math.max(lastTime, anchor.sourceRange.start);
+  }
+  for (const clock of temporal.clocks ?? []) {
+    if (clock.selectedScope === "procedure") continue;
+    firstTime = Math.min(firstTime, clock.sourceRange.start);
+    lastTime = Math.max(lastTime, clock.sourceRange.start);
+  }
+  const firstEnds = Math.max(firstDay, firstTime), lastStarts = Math.min(lastDay, lastTime);
+  if (firstEnds >= lastStarts) return false;
+  // A transitive head without an Amount may still select an Object
+  // across this boundary. It has no measured positions to distribute.
+  for (const action of unmeasuredActions ?? []) {
+    for (const arg of action.args) {
+      if (arg.role === AdviceArgumentRole.Object && arg.span &&
+          arg.span.start <= firstEnds && lastStarts < arg.span.end) return false;
+    }
+  }
+  // An overt temporal sequence selects its own phase boundary.
+  for (const source of [left, right]) {
+    for (const link of source.cont.instructionRelationMarkers ?? []) {
+      if (!link.implicit && link.kind === AdviceRelation.Then &&
+          firstEnds < link.sourceRange.start && link.sourceRange.end <= lastStarts) return false;
+    }
+    for (const link of source.cont.instructionRelations ?? []) {
+      if (!link.implicit && link.kind === AdviceRelation.Then &&
+          firstEnds < link.sourceRange.start && link.sourceRange.end <= lastStarts) return false;
+    }
+  }
+  return true;
+}
+
 function unifySelectedScheduleAndRelative(
   left: HpsgSynsem,
   right: HpsgSynsem,
@@ -3957,6 +4006,10 @@ function unifySelectedScheduleAndRelative(
   const adjustmentSchedule = left.cont.regimenAdjustment === "replace-target"
     ? selectedAdjustmentEventSchedule(left, right, leftSchedule, rightSchedule) : undefined;
   let schedule = eventRefinement?.schedule ?? adjustmentSchedule ?? mergeSchedule(leftSchedule, rightSchedule);
+  if (schedule?.dayOfWeek && schedule.dayOfWeek.length > 1 &&
+      (schedule.when?.length ?? 0) + (schedule.timeOfDay?.length ?? 0) > 1 &&
+      alternatingWeekdayPositions({ constraints, clocks, eventAnchors }, left, right,
+        dose ? undefined : instructionActions)) return undefined;
   if (schedule === undefined && leftSchedule && rightSchedule) return undefined;
   // The selected method, scalar Amount and elapsed daughter form one quantity
   // here. An intervening route does not remove their dimensional relation.

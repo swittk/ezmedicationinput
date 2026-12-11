@@ -578,6 +578,14 @@ function timeAlternativeAntecedent(member: HpsgUtteranceMember): boolean {
       daughter.nominal.argument?.role === AdviceArgumentRole.Time ||
       daughter.nominal.argument?.role === AdviceArgumentRole.MealState)));
 }
+/** Each conjunct selects a weekday domain and its own Event or Clock. */
+function pairedWeekdayPositions(left: HpsgSynsem, right: HpsgSynsem): boolean {
+  const a = left.head.schedule, b = right.head.schedule;
+  return Boolean(left.head.dose && a?.dayOfWeek?.length && b?.dayOfWeek?.length &&
+    (a.when?.length || a.timeOfDay?.length) && (b.when?.length || b.timeOfDay?.length) &&
+    !equalStructuredValues(a.dayOfWeek, b.dayOfWeek));
+}
+
 function separateEventOffsets(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
   const a = left.synsem.head.schedule, b = right.synsem.head.schedule;
   if (!left.synsem.head.dose || !a || !b) return false;
@@ -3012,6 +3020,84 @@ function preparedUseEventEllipsisCompatible(
   return !second.valence.temporal?.eventAnchors?.some(anchor =>
     anchor.event === EventTiming.Immediate && anchor.selectedScope !== "procedure" &&
     local(anchor.sourceRange, anchor.owner));
+}
+
+/** Coordinate two local weekday schedules under the same lexical
+ * administration, including its preparation. A weekday is realized by
+ * the schedule. Each Action retains only its own selected Time. */
+function completeWeekdayPositions(
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, context: HpsgClauseContext
+): { left: HpsgUtteranceMember; right: HpsgUtteranceMember } | undefined {
+  const source = left.synsem, next = right.synsem, binding = source.head.dose?.actionBinding;
+  const method = source.head.method, actions = source.valence.instructionActions;
+  if (!binding || !method || !actions || next.valence.instructionActions?.length) return undefined;
+  const action = selectedActionOccurrences(actions).current(binding.administration ?? binding.frame);
+  if (!action || !selectedActionOwnsMethod(action, method) || action.polarity === AdvicePolarity.Negate)
+    return undefined;
+  // Only a selected temporal daughter can discharge a provisional
+  // argument. A different local Time or a procedure keeps its evidence.
+  const coversTime = (value: HpsgSynsem, span: TextRange): boolean => {
+    const temporal = value.valence.temporal;
+    for (const anchor of temporal?.eventAnchors ?? []) {
+      if (anchor.selectedScope !== "procedure" && anchor.sourceRange.start <= span.start &&
+          span.end <= anchor.sourceRange.end) return true;
+    }
+    for (const clock of temporal?.clocks ?? []) {
+      if (clock.selectedScope !== "procedure" && clock.sourceRange.start <= span.start &&
+          span.end <= clock.sourceRange.end) return true;
+    }
+    return false;
+  };
+  const coversDay = (value: HpsgSynsem, span: TextRange): boolean =>
+    Boolean(value.valence.temporal?.constraints?.some(c => c.selectedScope !== "procedure" &&
+      c.value.dayOfWeek?.length && c.sourceRange.start <= span.start && span.end <= c.sourceRange.end));
+  const local = (receiver: HpsgSynsem, sibling: HpsgSynsem): HpsgSynsem => {
+    const remove: AdviceArgument[] = [];
+    for (const arg of action.args) {
+      const span = arg.span;
+      if (!span) continue;
+      if (arg.role === AdviceArgumentRole.Time && !coversTime(receiver, span) &&
+          (coversTime(sibling, span) || coversDay(receiver, span) || coversDay(sibling, span))) remove.push(arg);
+      // A bare activity can span the Event nominal and its entire
+      // weekday list. Only the selected Event and the last Day close it.
+      if ((arg.role === AdviceArgumentRole.Activity || arg.role === AdviceArgumentRole.Time) &&
+          !arg.conceptId && !arg.coding && !arg.codings?.length &&
+          next.cont.eventSelections?.some(e => e.representation === "schedule" &&
+            e.timing?.arguments.some(a => a.span?.start === span.start && a.role === AdviceArgumentRole.Time)) &&
+          next.valence.temporal?.constraints?.some(c => c.value.dayOfWeek?.length && c.sourceRange.end === span.end))
+        remove.push(arg);
+    }
+    const base = selectActionArguments(action, remove);
+    const args = base.args.slice();
+    for (const event of receiver.cont.eventSelections ?? []) {
+      if (event.representation !== "schedule" || !event.timing) continue;
+      for (const arg of event.timing.arguments) {
+        if (arg.role !== AdviceArgumentRole.Time || !arg.span) continue;
+        const span = arg.span;
+        const found = args.findIndex(a => a.role === arg.role && a.span?.start === span.start && a.span.end === span.end);
+        if (found < 0) args.push(arg);
+        else args[found] = arg;
+      }
+    }
+    const relation = action.relation && remove.some(a => a.relation === action.relation) &&
+      !args.some(a => a.relation === action.relation) ? undefined : action.relation;
+    const frame = preserveSelectedActionOrigin(base, { ...base, args, relation });
+    return publishSelectedActionOccurrences(source, method, actions.map(a => a === action ? frame : a));
+  };
+  const first = local(source, next), second = local(next, source);
+  // The shared head supplies the selected Dose and its preparation.
+  // The second conjunct supplies its own schedule through ordinary unification.
+  const donor: HpsgSynsem = { ...second, head: { ...second.head, schedule: undefined },
+    valence: { ...second.valence, temporal: { ...second.valence.temporal,
+      constraints: second.valence.temporal?.constraints?.filter(c => !c.value.dayOfWeek?.length || c.selectedScope === "procedure"),
+      eventAnchors: second.valence.temporal?.eventAnchors?.filter(t => t.selectedScope === "procedure"),
+      clocks: second.valence.temporal?.clocks?.filter(t => t.selectedScope === "procedure") } },
+    cont: { ...second.cont, eventSelections: second.cont.eventSelections?.filter(e => e.representation !== "schedule") } };
+  const completed = unifySynsem(donor, next, context.deps);
+  const mother = completed && clauseMother(memberSigns.get(left)!, memberSigns.get(right)!, completed,
+    "hpsg.cx.utterance.shared-weekday-time");
+  if (!mother) return undefined;
+  return { left: changedMember(left, first), right: changedMember(right, mother.synsem, mother) };
 }
 
 /** These actual conjunctive Event daughters share one selected measured head.
@@ -8722,6 +8808,12 @@ function join(
   const prnEllipsis = connective.kind === "sequence" && prnSequenceFragment(memberSigns.get(successor)!);
   const additionEllipsis = connective.kind === "sequence" && additionSequenceFragment(memberSigns.get(successor)!);
   const eventEllipsis = !successor.synsem.head.dose && !successor.synsem.head.method;
+  const weekdayPair = eventEllipsis && connective.kind === "coordination" &&
+    pairedWeekdayPositions(predecessor.synsem, successor.synsem);
+  // A withholding target requires a recipient. An unheaded position
+  // must first acquire its Amount and Action through coordination.
+  if (weekdayPair && (successor.synsem.cont.clinicalAdjunct?.conditionTarget ||
+      successor.synsem.valence.instructionWithholding?.length)) return undefined;
   const sequential = connective.kind === "sequence";
   const latestSuccessorSign = memberSigns.get(successor)!;
   // A sequence can continue either a measured dose or a complete undosed
@@ -8749,7 +8841,7 @@ function join(
       (!nextSite.routeHint || nextSite.routeHint === (recipientSource.head.route?.code ?? previousSite.routeHint ?? recipientSource.head.method.defaultRoute)) ||
       sequential && recipientFragment(latestSuccessorSign) && disjointBodySiteSelections(previousSite, nextSite) &&
       Boolean(selectedRecipientDelay(predecessor, connective, context)));
-  if (eventEllipsis && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
+  if (eventEllipsis && !weekdayPair && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
   const separate = pauseBoundary || sequential && !clockSequenceWithinPhase(predecessor, successor) ||
     connective.kind === "independent";
@@ -8795,7 +8887,18 @@ function join(
   }
   if (eventEllipsis && connective.kind === "coordination" && connector) {
     if (!preparedUseEventEllipsisCompatible(predecessor, rightMembers[0], connector)) return undefined;
-    const completed = completeConjunctiveEventHeads(predecessor, rightMembers[0], connector, context);
+    if (weekdayPair) {
+      // A provisional argument spanning a trailing weekday list must
+      // take that complete list before it can be assigned to one position.
+      const owner = predecessor.synsem.head.dose?.actionBinding;
+      if (owner && (owner.administration ?? owner.frame).args.some(a =>
+          (a.role === AdviceArgumentRole.Time || a.role === AdviceArgumentRole.Activity) &&
+          a.span && successor.sourceRange.start <= a.span.start && a.span.start < successor.sourceRange.end &&
+          a.span.end > successor.sourceRange.end)) return undefined;
+    }
+    const completed = weekdayPair
+      ? completeWeekdayPositions(predecessor, successor, context)
+      : completeConjunctiveEventHeads(predecessor, rightMembers[0], connector, context);
     if (completed) { predecessor = completed.left; rightMembers[0] = completed.right; }
   }
   const leftMembers = a.members.slice();
@@ -8854,6 +8957,13 @@ function join(
     const allowance = sharedAllowance(donor, group,
       priorSchedule?.count === undefined && priorSchedule?.countMax === undefined, predecessor.allowance);
     for (let index = 0; index < leftMembers.length; index++) if (leftMembers[index].administrationGroup === group) {
+      // A predicate following the coordination targets the full phrase
+      // of the shared Action. Each member still owns its local schedule.
+      if (weekdayPair) {
+        const whole = memberSigns.get(donor)!;
+        if (whole.span.start <= memberSigns.get(leftMembers[index])!.span.start)
+          leftMembers[index] = changedMember(leftMembers[index], leftMembers[index].synsem, whole);
+      }
       leftMembers[index] = shareCalendar(leftMembers[index], donor, context);
       if (allowance) leftMembers[index] = selectAllowance(leftMembers[index], donor, allowance);
     }
