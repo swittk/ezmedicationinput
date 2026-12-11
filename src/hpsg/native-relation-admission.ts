@@ -1917,7 +1917,7 @@ export class NativeRelationAdmissionHash {
         let cnt = 4;
         if (c.relation !== undefined) { h = (h + Math.imul(K_RELATION ^ hashStr(c.relation), 0x01000193)) >>> 0; cnt++; }
         if (c.quantity !== undefined) { h = (h + Math.imul(K_QUANTITY ^ hashStructuredValue(c.quantity, this.values), 0x01000193)) >>> 0; cnt++; }
-        if (c.recurring !== undefined) { h = (h + Math.imul(K_RECURRING ^ hashBool(c.recurring), 0x01000193)) >>> 0; cnt++; }
+        if (c.recurring !== undefined) { h = (h + Math.imul(K_RECURRING ^ (c.recurring === true ? hashBool(true) : hashStr(c.recurring)), 0x01000193)) >>> 0; cnt++; }
         if (c.cadence !== undefined) { h = (h + Math.imul(K_CADENCE ^ hashStructuredValue(c.cadence, this.values), 0x01000193)) >>> 0; cnt++; }
         if (c.unresolved !== undefined) { h = (h + Math.imul(K_UNRESOLVED ^ hashBool(c.unresolved), 0x01000193)) >>> 0; cnt++; }
         if (c.nominalRelation !== undefined) { h = (h + Math.imul(K_NOMINAL_REL ^ hashStr(c.nominalRelation), 0x01000193)) >>> 0; cnt++; }

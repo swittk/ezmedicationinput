@@ -32,7 +32,7 @@ import { activityEventNominalAt, clinicalDurationAt, type HpsgClauseContext, typ
 import { doseNumberValue, hasPrecedingMedicationAmount, quantityTokenAvailable } from "./quantity-lexicon";
 import { actionArgumentSpan, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
 import {
-  EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
+  CALENDAR_EVENT_DETERMINERS, EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
   ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
 } from "./lexical-classes";
 import {
@@ -81,8 +81,8 @@ export interface HpsgEventHead {
   end: number;
   relation?: EventRelation;
   quantity?: EventOffsetQuantity;
-  /** EVERY contributes overt recurrence independently of a civil onset. */
-  recurring?: true;
+  /** A calendar determiner requires an Event or meal as its complement. */
+  recurring?: true | "calendar";
   /** Intrinsic counted/alternate cadence, completed by this head's actual nominal. */
   cadence?: Pick<HpsgScheduleFeature, "period" | "periodUnit" | "frequency" | "frequencyMax" | "timingCode">;
   /** An authored connector supplies no executable temporal relation. */
@@ -517,7 +517,8 @@ export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext
     if (relation || EVENT_PREPOSITIONS.has(lower) || relationHasGrammarFeature(adviceRelation, "activityFallback"))
       signs.push(eventLexeme(context, start, start + 1, "event-head-sign",
         { kind: "head", heads: [{ start, end: start + 1, ...(relation ? { relation } : { argumentRelation: resolveActionRelationSurface(lower) ?? adviceRelation }),
-          ...(EVERY_INTERVAL_TOKENS_DATA.has(lower) ? { recurring: true as const } : {}) }] }));
+          ...(EVERY_INTERVAL_TOKENS_DATA.has(lower)
+            ? { recurring: CALENDAR_EVENT_DETERMINERS.has(lower) ? "calendar" as const : true as const } : {}) }] }));
     if (adviceRelation === AdviceRelation.On)
       signs.push(eventLexeme(context, start, start + 1, "event-head-sign",
         { kind: "head", heads: [{ start, end: start + 1, nominalRelation: AdviceRelation.On }] }));
@@ -895,6 +896,10 @@ function eventMother(context: HpsgClauseContext, acceptMother: HpsgMotherAccepta
   // A material accompaniment has no temporal offset slot. Its nominal
   // may still own a quantity, and a separate Duration can govern the course.
   if (syntax.kind === "phrase") for (const daughter of syntax.selection.daughters) {
+    // The calendar determiner selects an Event, including a qualified
+    // meal. It cannot turn an Activity or its Action reading into a day.
+    if (daughter.recurring === "calendar" && !daughter.nominal.event && daughter.nominal.kind !== "qualified-meal")
+      return undefined;
     if (daughter.quantity && daughter.relation === "with" &&
         (daughter.nominal.kind === "substance" || daughter.nominal.kind === "material") &&
         !daughter.nominal.event && !daughter.nominal.temporalActivity) return undefined;
@@ -1765,7 +1770,8 @@ function combineEventNonHeadNominal(
     if (l.kind === "head" && r.kind === "head" &&
         l.heads.every(head => Boolean(head.relation)) &&
         r.heads.every(head => head.recurring && !head.relation && !head.quantity)) {
-      const heads = l.heads.map(head => ({ ...head, end: right.span.end, recurring: true as const }));
+      const recurring: HpsgEventHead["recurring"] = r.heads.some(head => head.recurring === "calendar") ? "calendar" : true;
+      const heads = l.heads.map(head => ({ ...head, end: right.span.end, recurring }));
       return eventMother(context, acceptMother, left, right, "event-head-phrase", { ...l, heads });
     }
     if (l.kind === "measure" && r.kind === "head") {

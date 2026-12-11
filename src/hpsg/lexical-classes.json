@@ -1798,6 +1798,7 @@
     ["same-time"]
   ],
   "eventOffsetUnresolvedConnectors": ["of"],
+  "calendarEventDeterminers": ["each"],
   "eventPrepositions": [
     "in",
     "at",

@@ -558,7 +558,8 @@ export const TIMING_ANAPHORA_PHRASES =
 
 export const CLOCK_LEAD_TOKENS = setOf(source.clockLeadTokens);
 export const EVENT_OFFSET_UNRESOLVED_CONNECTORS = setOf(source.eventOffsetUnresolvedConnectors);
-export const EVENT_PREPOSITIONS = setOf(source.eventPrepositions);
+export const CALENDAR_EVENT_DETERMINERS = setOf(source.calendarEventDeterminers);
+export const EVENT_PREPOSITIONS = setOf([...source.eventPrepositions, ...CALENDAR_EVENT_DETERMINERS]);
 export const EVENT_ARTICLE_TOKENS = setOf(source.eventArticleTokens);
 export const INSTRUCTION_NOMINAL_ARTICLES = setOf(source.instructionNominalArticles);
 export const FIXED_EVENT_PHRASES = eventTimingMap(source.fixedEventPhrases);

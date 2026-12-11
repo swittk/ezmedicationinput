@@ -275,6 +275,7 @@ function eventHeadsFeature(heads: readonly HpsgEventHead[]): HpsgFeatureNode {
       ...(head.relation ? { RELATION: featureAtom(head.relation) } : {}),
       ...(head.bare ? { BARE: featureAtom(true, "boolean") } : {}),
       ...(head.recurring ? { RECURRING: featureAtom(true, "boolean") } : {}),
+      ...(head.recurring === "calendar" ? { CALENDAR_COMPLEMENT: featureAtom(true, "boolean") } : {}),
       ...(head.unresolved ? { UNRESOLVED: featureAtom(true, "boolean") } : {}),
       ...(head.nominalRelation ? { NOMINAL_RELATION: featureAtom(head.nominalRelation) } : {}),
       ...(head.argumentRelation ? { ARGUMENT_RELATION: featureAtom(head.argumentRelation) } : {}),
