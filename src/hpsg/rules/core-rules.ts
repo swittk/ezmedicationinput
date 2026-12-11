@@ -14,7 +14,7 @@ import {
   phaseDoseNouns as fixedLexicalPhaseDoseNouns,
   phaseTargetLinkers as fixedLexicalPhaseTargetLinkers
 } from "../lexical-classes.json";
-import { coordinatedTimedDuration, unresolvedTimedMeasureEnd, timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
+import { closedCadenceNominalEnd, coordinatedTimedDuration, unresolvedTimedMeasureEnd, timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
 import { eventExpressionPartsAt, mealRelationFromToken, relatedEventTimingExpression } from "../event-lexicon";
 import { siteLexicalRule } from "./site-rules";
 import {
@@ -40,6 +40,7 @@ import { buildTranslationPrimitiveElement } from "../../fhir-translations";
 import { isMedicationDosageFormConcept, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { frameActionDefinition } from "../../instruction-graph";
 import {
+  EVERY_INTERVAL_TOKENS,
   FREQUENCY_NUMBER_WORDS,
   FREQUENCY_TIMES_WORDS,
   mapIntervalUnit,
@@ -2018,6 +2019,11 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const amount = medicationAmountAt(context, start);
     const numerator = doseNumeratorValue(token, lower);
+    // A closed interval already selects this cardinal with its time
+    // unit. It cannot independently supply a unitless medication Amount.
+    if (!amount && start > 0 && (numerator !== undefined || token.kind === LexKind.NumberRange) &&
+        EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(context.tokens[start - 1])) &&
+        (closedCadenceNominalEnd(context, start - 1) ?? start) > start + 1) return [];
     const denominatorToken = context.tokens[start + 1];
     const denominatorLower = denominatorToken && !context.state.consumed.has(denominatorToken.index)
       ? normalizeTokenLower(denominatorToken)

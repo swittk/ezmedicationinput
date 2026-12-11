@@ -174,6 +174,14 @@ function recipientFragment(sign: HpsgSign): boolean {
   return !s.cont.utterance && !s.head.method && !s.head.dose &&
     Boolean(s.valence.site?.range && s.valence.site.attachmentClass !== "procedure") && closed(sign);
 }
+/** A coordinated recipient can select an independent recurrence while
+ * leaving its Method and Amount open. The actual donor is checked at join. */
+function timedRecipientFragment(sign: HpsgSign): boolean {
+  const s = sign.synsem;
+  return !s.head.method && !s.head.dose && !!s.valence.site && !s.valence.site.actionOwner &&
+    s.head.schedule?.attachmentClass !== "procedure" && hasRecurringTiming(s.head.schedule) &&
+    recipientFragment(sign);
+}
 /** A direct NEXT daypart leaves its administration head open. It
  * is not a second clock on the preceding civil day. */
 function nextDayFragment(sign: HpsgSign): boolean {
@@ -8166,14 +8174,18 @@ function join(
       for (let i = 0; i < evSels.length; i++) if (!evSels[i].timing) { alternativeEvent = false; break; }
     }
   }
-  // A bare Site can borrow a whole administration only for the
-  // corresponding recipient of that same selected anatomical region.
-  const previousSite = predecessor.synsem.valence.site, nextSite = successor.synsem.valence.site;
-  const recipientEllipsis = sequential && recipientFragment(latestSuccessorSign) &&
-    previousSite && nextSite && hasSiteCode(previousSite) && hasSiteCode(nextSite) &&
-    disjointBodySiteSelections(previousSite, nextSite) &&
-    administrationHeadCompatible(successor.synsem, predecessor.synsem) &&
-    Boolean(selectedRecipientDelay(predecessor, connective, context));
+  // Two independently timed Sites can share the compatible Method and
+  // any measured dose. Their local schedules and the connective remain
+  // independent. A bare delayed recipient still needs the opposite side.
+  const recipientSource = predecessor.synsem, previousSite = recipientSource.valence.site, nextSite = successor.synsem.valence.site;
+  const recipientEllipsis = eventEllipsis && previousSite && nextSite &&
+    hasSiteCode(previousSite) && hasSiteCode(nextSite) &&
+    administrationHeadCompatible(successor.synsem, recipientSource) && (
+      !condition && connector && recipientSource.head.method && timedRecipientFragment(latestSuccessorSign) &&
+      hasRecurringTiming(recipientSource.head.schedule) &&
+      (!nextSite.routeHint || nextSite.routeHint === (recipientSource.head.route?.code ?? previousSite.routeHint ?? recipientSource.head.method.defaultRoute)) ||
+      sequential && recipientFragment(latestSuccessorSign) && disjointBodySiteSelections(previousSite, nextSite) &&
+      Boolean(selectedRecipientDelay(predecessor, connective, context)));
   if (eventEllipsis && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
   const separate = pauseBoundary || sequential && !clockSequenceWithinPhase(predecessor, successor) ||
@@ -10147,7 +10159,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       administration: isAdministration,
       independentlyTimedAmount: independentlyTimedAmount(sign) || independentlyTargetedCadence(sign) || qualifiedMeasuredDirective(sign), connective,
       terminalBody: isAdministration || terminalInstruction(sign),
-      acceptsMarker: (isAdministration || eventFragment(sign) ? 8 : 0) |
+      acceptsMarker: (isAdministration || eventFragment(sign) || timedRecipientFragment(sign) ? 8 : 0) |
         (indexedAddition(sign) ? 16 : 0) | (nextDayFragment(sign) ? 5 : 0) |
         (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || measuredActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
         (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) ? 2 : 0) |
@@ -10319,7 +10331,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       connectiveSigns.set(marked, selected);
       return makeMother(left, right, { ...body, pending: marked }, context, this.id, acceptMother);
     }
-    if (connective && (administration(right) || eventFragment(right) ||
+    if (connective && (administration(right) || eventFragment(right) || timedRecipientFragment(right) ||
         (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) || measuredActivityTime(right) || independentClockTime(right)) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right) || bareEventFragment(right)) ||
