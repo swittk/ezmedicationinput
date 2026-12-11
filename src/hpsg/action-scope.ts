@@ -349,14 +349,18 @@ export function selectedReviewOnlyFollowUp(
     // the Object intact, without promoting a second executable Dose.
     let possibleAmount = false;
     if (action.args[0]?.role === AdviceArgumentRole.Object &&
-        (cadence || action.args.length === 2 && isElapsedRepeatReference(action.args[1]))) {
+        (cadence || modal && action.args.length === 1 ||
+          action.args.length === 2 && isElapsedRepeatReference(action.args[1]))) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
       const measure = intrinsicActionDirective(action)?.possibleRepeatAmount?.span;
       const object = action.args[0].span;
       if (prior && prior.end <= action.span.start && object && measure &&
           object.start <= measure.start && measure.end <= object.end) {
-        if (synsem.head.schedule?.when?.[0] === EventTiming.Immediate) return true;
-        possibleAmount = !!cadence;
+        if (synsem.head.schedule?.when?.[0] === EventTiming.Immediate ||
+            modal && action.args.length === 1) return true;
+        // A recurring antecedent still requires a selected link to
+        // the modal, whether it has an interval or a cadence.
+        possibleAmount = modal;
       }
     }
     const scope = synsem.cont.scopedAdministrations?.find(scope => scope.condition.frames.length === 1 &&

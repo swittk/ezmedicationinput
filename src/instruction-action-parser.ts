@@ -1802,13 +1802,20 @@ type ActionArgumentParser = (context: ActionArgumentParseContext) => ParsedActio
 function possibleMeasuredRepeatObject(
   frame: AdviceFrame, parts: Lexeme[], start: number, input: string, options?: ParseOptions
 ): AdviceArgument | undefined {
-  const object = frame.args[0], span = object?.span;
-  // A modal noun can precede its separate calendar daughter. Only the
-  // completed local reference can use this evidence for dose review.
-  if (frame.polarity === AdvicePolarity.Negate || !span || object.role !== AdviceArgumentRole.Object ||
+  // A modal noun can precede a separate calendar daughter or close
+  // without a time. Retain the evidence with the selected nominal.
+  if (frame.polarity === AdvicePolarity.Negate ||
       !(frame.args.length === 2 && isElapsedRepeatReference(frame.args[1]) ||
-        frame.args.length === 1 && modalRepeat(frame)) ||
-      hasAdviceArgumentFacts(object) || parts[start]?.sourceStart !== span.start) return;
+        frame.args.length === 1 && modalRepeat(frame))) return;
+  return embeddedRepeatMeasure(frame.args[0], parts, start, input, options);
+}
+
+function embeddedRepeatMeasure(
+  object: AdviceArgument, parts: Lexeme[], start: number, input: string, options?: ParseOptions
+): AdviceArgument | undefined {
+  const span = object.span;
+  if (!span || object.role !== AdviceArgumentRole.Object || hasAdviceArgumentFacts(object) ||
+      parts[start]?.sourceStart !== span.start) return;
   const end = partIndexAfterAbsoluteSourceEnd(parts, span.end, 0, start);
   if (end === undefined || end <= start + 1) return;
   // Retain the entire source even when the measure only belongs to
@@ -4918,12 +4925,22 @@ function buildActionFrame(
       if (tail.start !== temporalIndex || !(completeTimes || completeCompanion)) return undefined;
     }
   }
+  // A Repeat has one direct nominal. A measured substring of an
+  // unresolved Object is evidence for review, not a second Amount
+  // from which a dose-defining provider can create a schedule.
+  let ownsAmount = parsed.ownsAmount;
+  if (!ownsAmount && modality && definition.semanticClass === "repeat" && amount?.quantity?.unit &&
+      amount.span && !definition.argumentParserConfig?.directObjectRole &&
+      !definition.argumentParserConfig?.directObjectCategory && args.length) {
+    const measure = embeddedRepeatMeasure(args[0], parts, argumentStart, input, options)?.span;
+    if (measure?.start === amount.span.start && measure.end === amount.span.end) ownsAmount = true;
+  }
   // A selected direct Amount occupies the Repeat's nominal slot,
   // before its elapsed complement, just like the untyped Object.
-  if (!parsed.ownsAmount && amount?.span && definition.semanticClass === "repeat" &&
+  if (!ownsAmount && amount?.span && definition.semanticClass === "repeat" &&
       args.length === 1 && isElapsedRepeatReference(args[0]) && args[0].span &&
       amount.span.end <= args[0].span.start) args.unshift(amount);
-  else if (!parsed.ownsAmount) pushArgument(args, amount);
+  else if (!ownsAmount) pushArgument(args, amount);
   if (authoredBoundStart !== undefined && semanticEnd === authoredBoundStart) {
     // Keep the complete unresolved time reference. Its local number cannot
     // become a free-standing duration. Earlier typed daughters stay separate.

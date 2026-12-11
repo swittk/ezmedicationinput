@@ -6798,10 +6798,11 @@ function completeSelectedProcedureCoordination(
       !dose.defaulted && dose.attachmentClass !== "procedure" && ranges?.length === 1 &&
       a.head.schedule?.when?.[0] === EventTiming.Immediate && synsem.head.dose === dose &&
       ranges[0].end <= boundary.start && boundary.end <= frame.span.start) {
-    // Only a completed time complement can discharge Repeat here.
-    // A partial nominal may still be waiting for its own cadence.
+    // A measured but unresolved Object is itself a complete modal
+    // complement. Keep it as advice even without a time daughter.
     const licensed = frame.predicate.semanticClass === "repeat"
-      ? repeat || frame === current && modalRepeatCadence(frame)
+      ? repeat || frame === current && (modalRepeatCadence(frame) ||
+        frame.args.length === 1 && intrinsicActionDirective(frame)?.possibleRepeatAmount)
       : frame === current && (frame.force === AdviceForce.Warning || frame.force === AdviceForce.Instruction) &&
         !b.head.dose && !b.head.schedule && !b.valence.prn && !b.cont.guard && !b.cont.condition &&
         !b.cont.clinicalAdjunct && !b.cont.scopedAdministrations?.length &&
