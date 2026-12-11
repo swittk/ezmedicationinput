@@ -18,7 +18,7 @@ import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, C
 import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
 import type { HpsgEventSelection } from "./event-constituents";
 import type { HpsgUnificationContext } from "./unification";
-import { canPlanNativeUnification, nativeGrammarCallbacks } from "./native-unification-context";
+import { canPlanNativeUnification } from "./native-unification-context";
 
 /** A relative clause extends the anatomical complement, without extending
  * the lexical head. A provisional untyped Object is refined only when its
@@ -3220,7 +3220,7 @@ function firstActionPast(actions: readonly AdviceFrame[], position: number, curs
 
 /** An explicit warning can own a direct Object and a further Site
  * selected by WITH. An untyped complementary Event cannot weaken it.
- * Registered grammar callbacks retain their own selection and wording. */
+ * The selected roles retain that meaning under every wording provider. */
 export function selectedWarningSite(frame: AdviceFrame): AdviceArgument | undefined {
   if (frame.force !== AdviceForce.Warning || frame.args.length !== 2 ||
       frame.args[0].role !== AdviceArgumentRole.Object || frame.args[0].relation) return undefined;
@@ -3229,7 +3229,7 @@ export function selectedWarningSite(frame: AdviceFrame): AdviceArgument | undefi
       !site.span || site.span.end !== frame.span.end ||
       !site.conceptId && !site.coding && !site.codings?.length) return undefined;
   const directive = intrinsicActionDirective(frame);
-  return directive?.explicit && directive.safetyScopeTarget && nativeGrammarCallbacks() ? site : undefined;
+  return directive?.explicit && directive.safetyScopeTarget ? site : undefined;
 }
 
 export function selectedActionEventsCompatible(

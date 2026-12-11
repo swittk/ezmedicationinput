@@ -30,7 +30,7 @@ import { PRODUCT_FORM_HINTS } from "./maps";
 import { findSymptomDefinitionByCoding, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { withoutBodySiteNominalArticles } from "./body-site-grammar";
-import { hasRegisteredLocaleDetectors, inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
+import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
@@ -1606,8 +1606,10 @@ function defaultActionAccompaniment(c: ActionRealizationContext, arg: AdviceArgu
       c.frame.force === AdviceForce.Warning && arg.text && target !== arg.text &&
       target === localizedValue(arg.i18n, c.locale) &&
       withoutBodySiteNominalArticles(target) === arg.normalized &&
-      !hasRegisteredLocaleDetectors() &&
-      (baseLanguageTag(c.locale) ?? c.locale) === inferMedicationLocale(arg.text)) target = arg.text;
+      // The Site constructor already retained the source spelling in
+      // its detected language. Do not replace an actual translation
+      // with that spelling or probe the detector again during display.
+      !Object.keys(arg.i18n ?? {}).some(language => arg.i18n?.[language] === arg.text)) target = arg.text;
   const relationContext = c.presentation === "adjunct" && arg.role !== AdviceArgumentRole.MealState
     ? undefined : "complement";
   const localized = localizeAdviceRelation(relation, c.locale, relationContext) ?? relation;
