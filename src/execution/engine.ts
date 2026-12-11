@@ -4165,16 +4165,17 @@ function clippedAdmissionEnd(
  * can own its opening independently. Its source index and resolved
  * window follow it through the same execution and supply traversal. */
 function* independentAppointments(
-  course: CanonicalCourse, step: PlannedTreatmentStep, anchor: Date, timeZone: string,
+  course: CanonicalCourse, step: PlannedTreatmentStep, nextStageIndex: number, anchor: Date, timeZone: string,
   sourceClock: TreatmentWallClock | undefined, options: NextDueDoseOptions | undefined,
   deferFiniteCompletion: boolean, capContext?: MedicationContext, cycleEnd?: Date, detail?: DetailedExecution
 ): Generator<PlannedTreatmentStep> {
-  const { window, nextStageIndex } = step;
+  const { window } = step;
   const next = course.stages[nextStageIndex];
   if (!next) return;
   const closed = independentVisitFloor(window, next);
   if (!closed) return;
   for (let sourceIndex = 0; sourceIndex < next.administrations.length; sourceIndex++) {
+    if (nextStageIndex === step.nextStageIndex && step.offered?.[sourceIndex]) continue;
     const member = next.administrations[sourceIndex];
     const eligible = independentAppointmentOpening(member, timeZone, closed, options);
     if (!eligible) continue;
@@ -4248,24 +4249,21 @@ function* treatmentStepWindows(
         if (repetition + 1 < repetitions)
           throw new MedicationQuantityCalculationError("step-repeat-unresolved",
             "The repeated treatment step has no resolved completion or duration. Retain the step and supply its boundary before execution.");
-        if (!deferFiniteCompletion && nextStageIndex < stopBeforeStage)
-          yield* independentAppointments(course, step, anchor, timeZone, sourceClock, options,
+        // A closed admission can expose later dated visits without opening
+        // any intervening NEXT. Let the first fixed stage own its whole tail.
+        if (!clippedAdmissionEnd(window)) return;
+        for (; nextStageIndex < stopBeforeStage; nextStageIndex++) {
+          const next = course.stages[nextStageIndex];
+          if (next.start && !isPreviousPhaseAnchor(next.start.anchor)) break;
+          yield* independentAppointments(course, step, nextStageIndex, anchor, timeZone, sourceClock, options,
             deferFiniteCompletion, capContext, cycleEnd, detail);
-        // The intervening stage never opened as a whole. Its independent
-        // visits have already been offered, including by the chronological
-        // collector. Resume only at a new, independently anchored boundary.
-        // A further predecessor-dependent boundary has no completion to
-        // inherit either. Advance without admitting any of its members.
-        while (nextStageIndex + 1 < stopBeforeStage &&
-            isPreviousPhaseAnchor(course.stages[nextStageIndex + 1].start?.anchor)) nextStageIndex++;
-        const restart = nextStageIndex + 1 < stopBeforeStage ? course.stages[nextStageIndex + 1] : undefined;
+        }
+        const restart = nextStageIndex < stopBeforeStage ? course.stages[nextStageIndex] : undefined;
         if (!restart?.start || options?.orderedAt === undefined ||
             (options as PhaseCountOptions).clinicalOpeningKnown === false ||
             restart.start.anchor !== "treatment-start" && restart.start.anchor !== "treatment-day-start" ||
             isPreviousPhaseAnchor(restart.end?.anchor) || restart.administrations.some(member =>
-              isPreviousPhaseAnchor(member.phaseStart?.anchor) || isPreviousPhaseAnchor(member.phaseEnd?.anchor)) ||
-            !clippedAdmissionEnd(window)) return;
-        nextStageIndex++;
+              isPreviousPhaseAnchor(member.phaseStart?.anchor) || isPreviousPhaseAnchor(member.phaseEnd?.anchor))) return;
         previousEnd = predecessorPoint = undefined;
         predecessorClock = undefined;
         offered = undefined;
@@ -4666,7 +4664,8 @@ function scheduleTreatmentRelativeCourse(
   capContext?: MedicationContext,
   eventQueryFrom?: Date,
   eventQueryEnd?: Date,
-  resolveCycleEnd?: () => Date, clippedSupply?: ClippedSupplyTransition
+  resolveCycleEnd?: () => Date, clippedSupply?: ClippedSupplyTransition,
+  atAdmissionEnd?: (at: number, close: () => void) => void
 ): Occurrence[] {
   const limit = Math.floor(options.limit ?? 10);
   if (!Number.isFinite(limit) || limit <= 0) return [];
@@ -4690,6 +4689,14 @@ function scheduleTreatmentRelativeCourse(
     while (!planned.done) {
       const step = planned.value;
       const { index, stage, window } = step;
+      if (collect && !appointment && window.independentVisit) {
+        if (!window.administrations[0].completionPending) {
+          consume(planned, true);
+          if (clippedSupply) clippedSupply.independentVisits = true;
+        }
+        planned = planner.next();
+        continue;
+      }
       // All members must complete before an implicit successor can begin.
       // Only finite counts and proved complete dated lists can resolve a
       // deferred end; an unbounded member cannot create a transition.
@@ -4978,20 +4985,29 @@ function scheduleTreatmentRelativeCourse(
         if (!member.appointmentOffered) scheduleMember(member, memberIndex);
       }
       if (appointment) return;
-      if (collect && !window.end && step.repetition + 1 === (stage.count ?? 1) &&
+      if (suspended && !window.end && step.repetition + 1 === (stage.count ?? 1) &&
           step.nextStageIndex < course.stages.length) {
         // Queue independent visits without resuming the suspended generator.
         // An actual completion can still open the dependent members later.
-        for (const visit of independentAppointments(course, step, anchor, timeZone, sourceClock,
+        for (const visit of independentAppointments(course, step, step.nextStageIndex, anchor, timeZone, sourceClock,
             options, true, capContext, eventCycleEnd)) {
           const member = visit.window.administrations[0];
           if (member.completionPending) continue;
           consume({ done: false, value: visit }, true);
-          if (suspended) {
-            member.appointmentOffered = true;
-            (step.offered ??= [])[member.sourceIndex!] = member;
-          }
+          member.appointmentOffered = true;
+          (step.offered ??= [])[member.sourceIndex!] = member;
           if (clippedSupply) clippedSupply.independentVisits = true;
+        }
+        const closed = clippedAdmissionEnd(window);
+        if (closed && atAdmissionEnd) {
+          // Earlier accepted doses may still exhaust a shared allowance.
+          // Otherwise advance without an endpoint and retain the supply warning.
+          atAdmissionEnd(closed.getTime(), () => {
+            if (!pending || !canComplete) return;
+            canComplete = false;
+            awaitingCompletion = false;
+            consume(planner.next());
+          });
         }
       }
       if (suspended) return;
@@ -5738,7 +5754,8 @@ function chronologicalRepeatedEvents(
   );
   const singleCycle = { ...course, cycleInterval: undefined };
   const cycleLead = absoluteEventCycleLead(course);
-  const queue = new ChronologicalQueue<UncommittedCycleEvent>();
+  type AdmissionBoundary = { at: number; serial: number; close: () => void };
+  const queue = new ChronologicalQueue<UncommittedCycleEvent | AdmissionBoundary>();
   const results: UncommittedCycleEvent[] = [];
   const prior: number[] = [];
   for (const stamp of options.priorDoseTimes ?? []) prior.push(coerceDate(stamp, "priorDoseTimes").getTime());
@@ -5838,6 +5855,11 @@ function chronologicalRepeatedEvents(
     let next = queue.first();
     while (next && next.at < before) {
       const event = queue.pop()!;
+      if ("close" in event) {
+        event.close();
+        next = queue.first();
+        continue;
+      }
       const allowance = cycleCountAllowance(event.quota);
       let rangeCandidate = false;
       if (event.quota.shared && allowance.remaining === 0) {
@@ -5929,7 +5951,10 @@ function chronologicalRepeatedEvents(
       context,
       from,
       until,
-      opening?.resolveEnd, clippedSupply
+      opening?.resolveEnd, clippedSupply,
+      (at, close) => {
+        if (!until || at < until.getTime()) queue.push({ at, serial: serial++, close });
+      }
     );
     drain(next ? next.getTime() + cycleLead : until?.getTime() ?? Number.POSITIVE_INFINITY);
     if (!next || results.length >= resultLimit) break;
