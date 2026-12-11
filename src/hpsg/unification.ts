@@ -3315,19 +3315,26 @@ function markTemporalDurationScope(
   });
 }
 
-function applySelectedRuntimeQuantity(
-  dose: HpsgDoseFeature,
-  schedule: HpsgScheduleFeature,
+/** A selected scalar amount and elapsed duration supply a single ratio,
+ * whether the method was local or inherited. Ranges never imply a point rate. */
+export function applySelectedRuntimeQuantity(
+  dose: HpsgDoseFeature | undefined,
+  schedule: HpsgScheduleFeature | undefined,
   route: HpsgRouteFeature | undefined
-): HpsgDoseFeature {
-  const unit = dose.unit!;
+): HpsgDoseFeature | undefined {
+  if (dose?.value === undefined || dose.value <= 0 || !dose.unit || dose.range || dose.defaulted ||
+      dose.clinicalQuantity || dose.divisionCount !== undefined ||
+      schedule?.administrationDuration === undefined || schedule.administrationDuration <= 0 ||
+      !schedule.administrationDurationUnit || schedule.administrationDurationMax !== undefined ||
+      schedule.administrationDurationRange) return dose;
+  const unit = dose.unit;
   const dimension = getUnitCategory(unit);
   if (dimension !== "volume" && !(dimension === "mass" && route?.code === RouteCode["Intravenous route"])) {
     return dose;
   }
-  const numerator = { value: dose.value!, unit,
+  const numerator = { value: dose.value, unit,
     ...(dose.comparator ? { comparator: dose.comparator } : {}) };
-  const duration = { value: schedule.administrationDuration!, unit: schedule.administrationDurationUnit!,
+  const duration = { value: schedule.administrationDuration, unit: schedule.administrationDurationUnit,
     ...(schedule.administrationDurationComparator ? { comparator: schedule.administrationDurationComparator } : {}) };
   return { ...dose, clinicalQuantity: {
     representation: "dose-with-rate-ratio", status: "resolved",
@@ -3781,10 +3788,7 @@ function unifySelectedScheduleAndRelative(
   if (schedule === undefined && leftSchedule && rightSchedule) return undefined;
   // The selected method, scalar Amount and elapsed daughter form one quantity
   // here. An intervening route does not remove their dimensional relation.
-  if ((leftDurationSchedule !== left.head.schedule || rightDurationSchedule !== right.head.schedule) &&
-      dose?.value !== undefined && dose.unit && !dose.clinicalQuantity && dose.divisionCount === undefined &&
-      schedule?.administrationDuration !== undefined && schedule.administrationDurationUnit &&
-      schedule.administrationDurationMax === undefined && !schedule.administrationDurationRange) {
+  if (leftDurationSchedule !== left.head.schedule || rightDurationSchedule !== right.head.schedule) {
     dose = applySelectedRuntimeQuantity(dose, schedule, route);
   }
   if (eventRefinement) {
