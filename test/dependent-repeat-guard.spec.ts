@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages,
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages,
   type ParseOptions } from "../src";
 
 const query = { from: "2026-10-21T01:00:00Z", orderedAt: "2026-10-21T01:00:00Z", timeZone: "UTC",
-  limit: 5, durationValue: 1, durationUnit: "d" as const };
+  limit: 5, durationValue: 1, durationUnit: FhirPeriodUnit.Day };
 function views(source: string, options?: ParseOptions) {
   const p = parseSig(source, options);
   return [p.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(p.fhir, p.course))),
@@ -108,4 +108,85 @@ describe("dependent Repeat guard and cadence", () => {
       }
     }
   });
+});
+
+it.each([
+  { source: "1 tablet now may repeat 2 tablets after 6 hours", modal: "may", amount: 2 },
+  { source: "1 tablet now, may repeat 2 tablets after 6 hours up to 3 doses", modal: "may", amount: 2, cap: 3 },
+  { source: "1 tablet now, may repeat 1 tablet in 6 hours if needed", modal: "may", amount: 1, guard: true, relation: "in" },
+  { source: "Take 1 tablet now can repeat 2 tablets after 6 hours if pain persists", modal: "can", amount: 2, guard: true },
+  { source: "Take 1 tablet now then should repeat 5 mL after 6 hours", modal: "should", amount: 5, unit: "mL" },
+  { source: "1 tablet now may retake 2 tablets after 6 hours", modal: "may", amount: 2, custom: true },
+  { source: "1 tablet now, may retake 2 tablets after 6 hours up to 3 doses", modal: "may", amount: 2, custom: true, cap: 3 },
+  { source: "Take 1 tablet now then may retake 2 tablets after 6 hours up to 3 doses", modal: "may", amount: 2, custom: true, cap: 3 },
+  { source: "1 เม็ดทันที, อาจกินซ้ำ 2 เม็ดหลัง 6 ชั่วโมงถ้ายังปวด", modal: "may", amount: 2, guard: true },
+  { source: "กิน 1 เม็ดทันที ควรทำซ้ำ 2 เม็ดหลัง 6 ชั่วโมง", modal: "should", amount: 2 }
+])("keeps the measured modal repeat dependent in $source", ({ source, modal, amount, unit, cap, custom, guard, relation }) => {
+  const retake = { code: "retry", display: "Retake", semanticClass: "repeat", procedural: true,
+    realizer: "relation-duration" as const, acceptsAmount: true, definesDose: true };
+  for (const input of views(source, custom ? { instructionActionMap: { retake } } : undefined)) {
+    const before = JSON.stringify(input);
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    expect(course.stages[0].administrations).toHaveLength(1);
+    const member = course.stages[0].administrations[0];
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(member.asNeeded).not.toBe(true);
+    expect(member.unresolvedFollowUpDose).toBe(true);
+    expect(member.schedule?.recurrence?.countMax).toBe(cap);
+    const graph = member.syntax?.instructionGraph;
+    expect(graph?.actions).toMatchObject([{ modality: modal, args: [
+      { role: "amount", quantity: { value: amount, unit: unit ?? "tab" } },
+      { role: "duration", relation: relation ?? "after", quantity: { value: 6, unit: "h" } }
+    ] }]);
+    if (guard) expect(graph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0 }]);
+    if (!source.includes("then")) expect(graph?.relations?.some(edge => edge.kind === "then")).not.toBe(true);
+    expect(nextDueDoses(input, query)).toEqual([start]);
+    expect(() => calculateTotalUnits({ dosage: input, ...query }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase()).toContain(modal);
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("6 ชั่วโมง");
+    expect(JSON.stringify(input)).toBe(before);
+  }
+});
+
+it.each(["may not repeat 2 tablets", "may repeat blood test", "may repeat 2 tests"])(
+  "retains the immediate dose independently of %s", phrase => {
+    for (const input of views("1 tablet now, " + phrase + " after 6 hours")) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.unresolvedFollowUpDose).toBeUndefined();
+      expect(member.syntax?.instructionGraph?.actions?.[0].args[0].role).toBe("object");
+      expect(nextDueDoses(input, query)).toEqual([start]);
+      expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: 1, unit: "tab" });
+    }
+  }
+);
+
+it.each([
+  { source: "1 tablet now, may crush tablet", verb: "crush", modal: "may" },
+  { source: "1 tablet now, cannot drive", verb: "drive", modal: "can", negative: true },
+  { source: "1 tablet now, should not crush tablet", verb: "crush", modal: "should", negative: true },
+  { source: "1 เม็ดทันที, อาจบดเม็ดยา", verb: "crush", modal: "may" },
+  { source: "1 เม็ดทันที, ไม่ควรขับรถ", verb: "drive", modal: "should", negative: true },
+  { source: "1 เม็ดทันที, ไม่ควรบดเม็ดยา", verb: "crush", modal: "should", negative: true }
+])("retains an independent modal warning following a headless immediate dose in $source", ({ source, verb, modal, negative }) => {
+  for (const input of views(source)) {
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    expect(course.stages[0].administrations).toHaveLength(1);
+    const member = course.stages[0].administrations[0];
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(member.unresolvedFollowUpDose).toBeUndefined();
+    const graph = member.syntax?.instructionGraph;
+    expect(graph?.actions).toMatchObject([{ predicate: { lemma: verb }, modality: modal }]);
+    expect(graph?.actions?.[0].polarity).toBe(negative ? "negate" : undefined);
+    expect(graph?.relations?.some(edge => edge.kind === "then")).not.toBe(true);
+    expect(nextDueDoses(input, query)).toEqual([start]);
+    expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: 1, unit: "tab" });
+    if (negative && modal === "can") {
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.toLowerCase()).toContain("cannot " + verb);
+    }
+  }
 });
