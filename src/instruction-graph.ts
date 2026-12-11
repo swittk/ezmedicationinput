@@ -41,6 +41,7 @@ import {
   hasRegisteredInstructionActionCallbacks,
   hasRegisteredInstructionActionWording,
   hasSelectedActionWording,
+  elapsedRepeatObject,
   hasRegisteredConditionWording,
   articleSelectsInstructionObject,
   selectedConditionalContinuation,
@@ -1902,7 +1903,10 @@ function realizeAction(
   // An opaque nominal can keep its authored action, but a short action
   // surface cannot stand in for an independently supplied argument.
   let adjunctLocale = locale;
-  if (usesAuthoredActionSource(frame, locale)) {
+  const retainedObject = frame.predicate.semanticClass === "repeat" && !hasRegisteredAdviceWording(locale)
+    ? elapsedRepeatObject(frame, locale) : undefined;
+  if (usesAuthoredActionSource(frame, locale) &&
+      !(retainedObject && localizedValue(frame.predicate.i18n, locale))) {
     if (sourceTextCoversFrameMeaning(frame)) return trimSemanticText(frame.sourceText);
     // Keep the token boundary of the retained nominal when adjoining
     // a separate Time, including a supplied translation of that Time.
@@ -2018,6 +2022,10 @@ function realizeAction(
       amountSharesMeasuredAccompaniment(frame, amountArgument)) amount = undefined;
   const objectArg = defaultArguments?.objectArg;
   let objectText = objectArg ? argumentText(objectArg) : undefined;
+  // Even an unmeasured nominal may have a complete registered unit label.
+  // Preserve source spelling only for the normalized fallback itself.
+  if (retainedObject && objectArg === retainedObject && objectText === retainedObject.normalized)
+    objectText = retainedObject.text;
   if (objectArg) {
     const amountArg = defaultArguments?.amountArg ?? firstArguments[AdviceArgumentRole.Amount];
     const objectSource = normalizedInstructionSurface(objectArg.text);
