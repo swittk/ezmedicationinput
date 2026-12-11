@@ -62,7 +62,10 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters) 
       if (!sign) continue;
       const { head, cont, valence, nonlocal } = sign.synsem;
       if (sign.span.end > through) through = sign.span.end;
-      if (valence.instructionCondition || cont.condition || cont.clinicalAdjunct?.condition ||
+      // An interval before a second measured head may introduce its
+      // phase. Retaining both Action origins does not establish which
+      // member owns the interval. Keep that attachment in competition.
+      if (valence.relativeInterval || valence.instructionCondition || cont.condition || cont.clinicalAdjunct?.condition ||
           nonlocal?.scopeRequirements?.length || valence.prn || valence.instructionReferences ||
           valence.instructionSiteEllipsis || head.method?.doseReference || sign.type === "guard-marker-sign" ||
           sign.selectedScheduleDaughters?.length) return;
