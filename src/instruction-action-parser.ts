@@ -2725,6 +2725,17 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   }
   let object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options,
     c.definition.argumentParserConfig?.directObjectRole);
+  // A complete registered nominal retains its whole span. A head licensing
+  // an independent Duration can instead close an unresolved object before
+  // that selected measure. Governed complements keep their own boundaries.
+  const directDuration = localDurationStart !== undefined && localDurationStart >= argumentStart &&
+    c.definition.argumentParserConfig?.directObjectDuration && !relation && !c.amount &&
+    !typedLocalTimes && !finalManner && object && unresolvedObjectArgument(object) && !object.components?.length;
+  if (directDuration) {
+    objectEnd = localDurationStart;
+    object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options,
+      c.definition.argumentParserConfig?.directObjectRole);
+  }
   // A negative administration can select a medication reference whose
   // noun is part of the registered head. Leave the dose and Site slots alone.
   if (c.polarity === AdvicePolarity.Negate && c.definition.semanticClass === "administration" &&
@@ -2766,7 +2777,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const args = parsedArgs(amountOnly ? undefined : object, finalManner, directSite);
   for (const time of typedLocalTimes ?? []) pushArgument(args, time);
   const durationSpan = duration?.span;
-  if (typedLocalTimes && duration && !measuredEventOffset &&
+  if ((typedLocalTimes || directDuration) && duration && !measuredEventOffset &&
       !(durationSpan && c.relationTimes?.some(time => time.role === AdviceArgumentRole.Time && time.span &&
         time.span.start <= durationSpan.start && durationSpan.end <= time.span.end))) pushArgument(args, duration);
   else if (relationHasGrammarFeature(relation, "includeDuration") && duration) pushArgument(args, duration);

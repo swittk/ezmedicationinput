@@ -1621,6 +1621,8 @@ export interface MedicationInstructionActionDefinition {
     incorporatedMaterialAlias?: string;
     /** A direct object may bear a registered result state before an optional duration. */
     objectResult?: boolean;
+    /** A terminal ungoverned duration can measure this action alongside its direct object. */
+    directObjectDuration?: boolean;
     /** Declared role of a bare direct nominal, before generic anatomical fallback. */
     directObjectRole?: AdviceArgumentRole.Object;
     /** The communication head selects a recipient nominal, including unknown recipient wording. */

@@ -2054,6 +2054,7 @@
         "กด"
       ],
       "procedural": true,
+      "argumentParserConfig": { "directObjectDuration": true },
       "realizer": "object-duration"
     },
     {
