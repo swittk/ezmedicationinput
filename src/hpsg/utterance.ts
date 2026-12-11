@@ -7267,9 +7267,10 @@ function selectedTreatmentPause(
     // A delimiter alone supplies no pause. An implicit edge is sufficient
     // when both its current endpoints are the selected Dose and terminal Stop.
     if (relation.kind === AdviceRelation.Then && relation.to.action &&
-        (!relation.implicit || relation.to.action === stopped && relation.from.action !== undefined &&
-          relation.from.action === (synsem.head.dose?.actionBinding?.administration ??
-            synsem.head.dose?.actionBinding?.frame)) &&
+        (!relation.implicit || relation.to.action === stopped && (relation.from.administration
+          ? !synsem.head.dose?.actionBinding
+          : relation.from.action !== undefined && relation.from.action ===
+            (synsem.head.dose?.actionBinding?.administration ?? synsem.head.dose?.actionBinding?.frame))) &&
         ownsAdministrationAmount(source, relation.from) &&
         selectedActionOrigin(relation.to.action) === stop &&
         (relation.from.action?.span.end ?? relation.from.sourceRange.end) <= relation.sourceRange.start &&

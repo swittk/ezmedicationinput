@@ -6225,19 +6225,24 @@ function completeSelectedProcedureCoordination(
   const headed = owner && a.head.method && selectedActionOwnsMethod(owner, a.head.method) &&
     owner.polarity !== AdvicePolarity.Negate && !owner.modality &&
     a.valence.instructionActions?.some(current => selectedActionOrigin(current) === selectedActionOrigin(owner));
-  // The sole selected ingestion Method can take an anonymous Amount across
-  // its own implicit delimiter. A registered manner is the whole predicate
-  // complement; a separate beverage or a second authored head cannot bind it.
+  // An omitted head still supplies the selected administration endpoint.
+  // Its implicit Then can bind the actual ingestion Method or a terminal
+  // finite Pause. The latter never gives the Dose a new Method.
+  const pause = b.cont.clinicalAdjunct?.treatmentPause;
   if (anonymous && marker!.implicit && administration === left &&
       !dose.defaulted && dose.attachmentClass !== "procedure" && ranges?.length === 1 &&
-      synsem.head.dose === dose && synsem.head.method?.headClass === "administration" &&
-      frame?.predicate.semanticClass === "ingest" && frame.force === AdviceForce.Sequence &&
+      synsem.head.dose === dose && frame?.force === AdviceForce.Sequence &&
       frame.polarity !== AdvicePolarity.Negate && !frame.modality &&
       synsem.valence.instructionActions?.length === 1 && synsem.valence.instructionActions[0] === frame &&
-      selectedActionOwnsMethod(frame, synsem.head.method) && frame.args.length &&
-      frame.args.every(arg => arg.role === AdviceArgumentRole.Manner && (arg.conceptId || arg.coding?.code)) &&
       ranges[0].end <= boundary.start && boundary.end <= frame.span.start &&
-      !b.cont.guard && !b.cont.scopedAdministrations?.length && !b.cont.clinicalAdjunct && !b.valence.prn) {
+      !b.cont.guard && !b.cont.scopedAdministrations?.length && !b.valence.prn &&
+      (pause && synsem.cont.clinicalAdjunct?.treatmentPause === pause &&
+        !synsem.head.method && !b.head.schedule && !b.cont.condition &&
+        frame.span.start === pause.range.start && frame.span.end === pause.range.end ||
+       !b.cont.clinicalAdjunct && synsem.head.method?.headClass === "administration" &&
+        frame.predicate.semanticClass === "ingest" && selectedActionOwnsMethod(frame, synsem.head.method) &&
+        frame.args.length && frame.args.every(arg =>
+          arg.role === AdviceArgumentRole.Manner && (arg.conceptId || arg.coding?.code)))) {
     const count = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
     for (let index = 0; index < count; index++) {
       const relation = relationView ? relationView.relationAtSlot(index) : synsem.cont.instructionRelations![index];
