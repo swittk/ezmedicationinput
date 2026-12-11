@@ -458,3 +458,28 @@ it("keeps the two local Activities and the alternative wash Site distinct from t
     ]);
   }
 }, 60000);
+
+it("keeps a counted PRN procedure on its own site before the separately held capsule dose", () => {
+  const source = "Rub into the scalp, then wash the scalp twice daily as needed. " +
+    "Take 2 capsules in the morning and at bedtime on Tuesdays and Thursdays, hold the morning dose on Tuesday.";
+  const p = parseSig(source, { locale: "en" });
+  for (const input of [p.meta.canonical.course!, JSON.parse(JSON.stringify(p.fhir)),
+    JSON.parse(JSON.stringify(p.fhirNext))]) {
+    const rows = [];
+    for (const stage of importCanonicalCourse(input).stages)
+      for (const row of stage.administrations) rows.push(row);
+    expect(rows).toHaveLength(3);
+    const [procedure, morning, bedtime] = rows;
+    expect(procedure.target?.text).toBe("scalp");
+    expect(procedure.schedule?.recurrence?.frequency).toBe(2);
+    expect(procedure.asNeeded).toBe(true);
+    expect(procedure.amounts?.length ?? 0).toBe(0);
+    expect(procedure.syntax?.instructionGraph?.actions.map(a => a.predicate.lemma)).toEqual(["rub", "wash"]);
+    for (const dose of [morning, bedtime]) {
+      expect(dose.asNeeded).toBeFalsy();
+      expect(dose.amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "cap" });
+    }
+    expect(morning.excludedWeekdays).toEqual(["tue"]);
+    expect(bedtime.excludedWeekdays).toBeUndefined();
+  }
+});
