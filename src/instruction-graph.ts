@@ -1740,6 +1740,31 @@ const DEFAULT_ACTION_REALIZER = (
   text = appendLocale(text, resultPhrase);
   return text;
 };
+
+/** Reuse the generic stock renderer for an unmarked accompaniment.
+ * This exact argument set never delegates a Site, Activity or Time to a
+ * registered provider. A distinct supplied wording remains authoritative. */
+export function defaultAccompanimentWording(frame: AdviceFrame, locale: string): string | undefined {
+  if (frame.modality || frame.polarity === AdvicePolarity.Negate || frame.polaritySource === "shared")
+    return undefined;
+  const selected = defaultActionArguments(frame);
+  const { relationTargetArg: noun, amountArg } = selected;
+  if (!noun || noun.authoredPhrase || noun.relationAlternatives?.length || noun.components?.length ||
+      noun.role !== AdviceArgumentRole.Object && noun.role !== AdviceArgumentRole.Substance ||
+      !relationHasSemanticClass(noun.relation, "accompaniment") ||
+      frame.args.length !== (amountArg ? 2 : 1) || amountArg && !amountArg.quantity)
+    return undefined;
+  const definition = instructionActionDefinitionForRealization(frame);
+  if (!definition || (frame.predicate.realizer ?? definition.realizer ?? "default") !== "default")
+    return undefined;
+  return DEFAULT_ACTION_REALIZER({
+    frame, locale, definition, label: actionLabel(frame, locale, definition),
+    amount: amountArg?.quantity && translatedQuantity(amountArg.quantity, locale),
+    translateArgumentConcept: argument => translatedArgumentConcept(argument, locale),
+    translateQuantity: quantity => translatedQuantity(quantity, locale)
+  }, selected);
+}
+
 const RESULT_REALIZER: ActionRealizer = (c) => {
   const profile = localeRealizationProfile(c.locale);
   const head = c.amount ? c.label + profile.quantitySeparator + c.amount : c.label;

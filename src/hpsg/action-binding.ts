@@ -3,7 +3,7 @@ import { defaultSymptomTextTranslations } from "../symptom-terminology";
 import { isCadenceArgument, selectedCadenceTimeArgument } from "./cadence-argument";
 import { equalStructuredValues } from "../stable-structure";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
-import { realizeSelectedInstructionAction } from "../instruction-graph";
+import { defaultAccompanimentWording, realizeSelectedInstructionAction } from "../instruction-graph";
 import { getInstructionActionLocaleAdapter, hasRegisteredInstructionActionWording } from "../instruction-action-locale-adapter";
 import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
 import { isElapsedRepeatReference, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
@@ -2959,17 +2959,21 @@ function completeBoundEvent(
     selectedActionOrigin(original) === selectedActionOrigin(frame) &&
     original.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity &&
       argument.span && argument.span.end <= event.source.start && frame.args.indexOf(argument) >= 0) &&
-    !event.arguments.some(argument => argument.authoredPhrase) &&
-    !hasRegisteredInstructionActionWording("en", false) && !hasRegisteredAdviceWording("en");
+    !event.arguments.some(argument => argument.authoredPhrase);
   if ((provisionalTake || sharedAmount) && event.arguments.every(argument => argument.role === AdviceArgumentRole.Substance ||
       argument.role === AdviceArgumentRole.Material ||
       // An Object of accompaniment also belongs to the selected Action.
       // Preserve its own relation, authored phrases and provider wording.
       argument.role === AdviceArgumentRole.Object && relationHasSemanticClass(argument.relation, "accompaniment") &&
-        !argument.authoredPhrase && frame.args.indexOf(argument) >= 0 &&
-        !hasRegisteredInstructionActionWording("en", frame.polarity === AdvicePolarity.Negate) &&
-        !hasRegisteredAdviceWording("en"))) {
-    const text = realizeSelectedInstructionAction(local, "en");
+        !argument.authoredPhrase && frame.args.indexOf(argument) >= 0)) {
+    // The provider has already seen the provisional frame. Preserve any
+    // distinct result and never replay that callback on the bound view.
+    const supplied = (sharedAmount || event.arguments.some(argument => argument.role === AdviceArgumentRole.Object)) &&
+      (hasRegisteredInstructionActionWording("en", frame.polarity === AdvicePolarity.Negate) ||
+       hasRegisteredAdviceWording("en"));
+    const text = !supplied ? realizeSelectedInstructionAction(local, "en")
+      : instruction.text && instruction.text === defaultAccompanimentWording(original, "en")
+        ? defaultAccompanimentWording(local, "en") : undefined;
     if (text) selectedInstruction.text = text;
   } else if (provisional && instruction.text && frame.predicate.lemma === original.predicate.lemma &&
       frame.force === AdviceForce.Instruction && frame.modality && !original.modality &&
