@@ -1131,6 +1131,14 @@ interface AuthoredDirectionsState {
   displayText?: string;
 }
 
+/** Classify only the complete label of a recognized preview Coding. */
+export function stockTimingConcept(coding: FhirCoding, text?: string): boolean {
+  const label = text?.trim();
+  if (!label) return true;
+  const code = coding.code?.toUpperCase();
+  return !!code && (label.toUpperCase() === code || stockFrequencyLabel(code, label) === true);
+}
+
 /** Wording beside a daily code is independent of the executable cadence.
  * Retain an otherwise untranslated qualification even on a stock scalar. */
 export function independentTimingDisplay(
@@ -1139,10 +1147,9 @@ export function independentTimingDisplay(
   if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept._text) ||
       !isPreviewTimingCoding(coding)) return undefined;
   const code = coding.code.toUpperCase();
-  // Authored concept wording takes precedence. Repeating just the code
-  // cannot cover a separate clinical qualification on its Coding.
-  const text = concept.text?.trim();
-  if (text && text.toUpperCase() !== code) return undefined;
+  // Distinct authored wording has priority. Identical concept and display
+  // wording share one label, including any qualification on that label.
+  if (!stockTimingConcept(coding, concept.text) && concept.text?.trim() !== coding.display?.trim()) return undefined;
   // The interval and event formatters own their own lexical expansions.
   const independent = (label: string) => stockFrequencyLabel(code, label) === false;
   if (concept._text?.extension?.length) {
@@ -1155,7 +1162,7 @@ export function independentTimingDisplay(
     }
   }
   const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
-  if (selected) return independent(selected) ? { text: selected } : undefined;
+  if (selected && independent(selected)) return { text: selected };
   const label = coding.display?.trim();
   if (label && independent(label)) return { text: label, scalarDisplay: true };
   const source = firstTranslationContent(coding._display, independent);

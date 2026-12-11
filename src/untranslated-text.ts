@@ -4,7 +4,7 @@ import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { standardAmountRoleCode } from "./canonical/course";
-import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, componentTranslation, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay } from "./canonical/format-course";
+import { boundaryContextCoding, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, componentTranslation, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept } from "./canonical/format-course";
 import { registeredMethodManner, retainedNamedCycleText, selectedCycleDayOneWording } from "./format";
 import { instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, temporalDisplayWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -406,7 +406,9 @@ function untranslatedSpatialTarget(
   spatial: BodySiteSpatialRelation, locale: string, sourceLocale?: string
 ): boolean {
   const target = resolveBodySiteSpatialTargetText(spatial);
-  if (target === undefined) return false;
+  if (target === undefined) return resolveBodySiteSpatialTargetText(spatial, locale) === undefined &&
+    Boolean(missingCompanionWording(spatial.targetTextSource?._valueString, locale) ||
+      missingCompanionWording(spatial.targetConcept?._text, locale));
   // Use the same selected target and primitive precedence as the preview.
   // A symptom translation does not cover a separately appended location.
   if (resolveBodySiteSpatialTargetText(spatial, locale) !== target ||
@@ -511,8 +513,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     if (selected?.retained) return true;
     if (selected?.scalarDisplay && coding &&
         untranslatedWording({ coding: [coding] }, locale, "concept", undefined, sourceLocale)) return true;
-    const stock = coding && isPreviewTimingCoding(coding) &&
-      (!timing.text?.trim() || timing.text.trim().toUpperCase() === coding.code?.toUpperCase() || timing.text === coding.display);
+    const stock = coding && isPreviewTimingCoding(coding) && stockTimingConcept(coding, timing.text);
     if (!selected && !stock && untranslatedWording({ ...timing, coding: coding ? [coding] : undefined },
         locale, "concept", undefined, sourceLocale)) return true;
   }
