@@ -57,7 +57,7 @@ function governedTime(sign: HpsgSign): GovernedTime | undefined {
       !only(valence.temporal, ["constraints"]) || valence.temporal?.constraints?.length !== holds.length ||
       clinical.localRanges.length !== holds.length || clinical.evidence.length !== holds.length ||
       (links?.length ?? 0) !== holds.length - 1 ||
-      (holds.length > 1 && (!only(target, ["members"]) || target.members?.length !== holds.length))) return undefined;
+      (target.members && (!only(target, ["members"]) || target.members.length !== holds.length))) return undefined;
 
   // A sequence is a single outward continuation. Check each actual role
   // and each explicit link in order. Do not combine different projections
@@ -82,14 +82,23 @@ function governedTime(sign: HpsgSign): GovernedTime | undefined {
 function calendarSelection(sign: HpsgSign, index: number): Selection | undefined {
   const { cont, valence } = sign.synsem, clinical = cont.clinicalAdjunct!;
   const group = clinical.conditionTarget!, target = group.members ? group.members[index] : group;
-  if (index === 0 && group.members && valence.instructionWithholding!.length === 1) return undefined;
+  const holds = valence.instructionWithholding!;
+  if (group.members && holds.length === 1) return undefined;
   if (!target || !only(target, ["site", "dose", "excludedWeekdays", "sourceActionRanges"]) ||
       !only(target.dose, ["unit"]) || !target.excludedWeekdays?.length) return undefined;
-  const member = valence.instructionWithholding![index], owner = member.frame;
+  const member = holds[index], owner = member.frame;
+  // Equal targets may share one clinical restriction. Its ordered source
+  // occurrences still select distinct Actions, Arguments and Times. Require
+  // every owner to license the whole target on its own.
+  const shared = !group.members && holds.length > 1;
+  if (shared && (!member.target || !only(member.target, ["site", "dose"]) ||
+      !equalStructuredValues(member.target.site, target.site) ||
+      !equalStructuredValues(member.target.dose, target.dose))) return undefined;
   if (!only(member, ["frame", "target"]) || owner.force !== AdviceForce.Sequence ||
       owner.polarity || owner.modality || owner.predicate.semanticClass !== "withhold-administration" ||
       selectedActionPredecessor(owner) !== selectedActionOrigin(owner) ||
-      target.sourceActionRanges?.length !== 1 || !equalStructuredValues(target.sourceActionRanges[0], owner.span) ||
+      target.sourceActionRanges?.length !== (shared ? holds.length : 1) ||
+      !equalStructuredValues(target.sourceActionRanges[shared ? index : 0], owner.span) ||
       valence.instructionActions?.[index] !== owner || valence.instructionDirectives?.[index]?.frame !== owner)
     return undefined;
   const constraint = valence.temporal!.constraints![index];
@@ -185,6 +194,77 @@ function coveredFragment(full: GovernedTime, bare: GovernedTime): boolean {
         token.sourceEnd > route.end && token.sourceStart < full.extent.start) return false;
   }
   return true;
+}
+
+type Recipients = NonNullable<HpsgSynsem["cont"]["utterance"]>["members"];
+
+/** Every available administration Site must already supply its own
+ * Route and survive intact as an actual recipient. An open Site, an
+ * independent path or a competing source leaves both readings live. */
+function fixedRecipient(s: HpsgSynsem, members: Recipients): boolean {
+  const site = s.valence.site, route = s.head.route;
+  if (!site && !route || site?.attachmentClass === "procedure" && route?.attachmentClass === "procedure")
+    return true;
+  if (!site?.range || !site.coding?.code || !route?.sourceRange || site.lateralComplement ||
+      site.lateralComplementRequired || site.attachmentClass === "procedure" ||
+      route.attachmentClass === "procedure") return false;
+  for (const { synsem } of members) {
+    if (equalStructuredValues(synsem.valence.site, site) && equalStructuredValues(synsem.head.route, route))
+      return true;
+  }
+  return false;
+}
+
+/** A projected procedure Site cannot supply an administration Site or
+ * Route already fixed by the recipient. Require its entire locative
+ * argument on the independent instruction, the selected coded target,
+ * and a separate demanded reading carrying both without the projection.
+ * The unprojected continuation itself is never postponed here. */
+function coveredProcedureSite(siblings: GovernedTime[], projected: GovernedTime,
+  members: Recipients): boolean {
+  const { head, valence, cont } = projected.sign.synsem;
+  const site = valence.site, route = head.route, owner = site?.actionOwner;
+  if (!site?.range || !owner || !site.coding?.code || !site.locativeGovernor ||
+      site.attachmentClass !== "procedure" || !route?.sourceRange || route.code !== site.routeHint ||
+      !only(route, ["code", "attachmentClass", "sourceRange"]) ||
+      !only(site, ["text", "locativeGovernor", "i18n", "source", "coding", "routeHint",
+        "lookupRequest", "range", "actionOwner", "attachmentClass"])) return false;
+  const targets = cont.clinicalAdjunct!.conditionTarget!;
+  let ownsSite = false;
+  for (let i = 0; i < projected.selections.length; i++) {
+    const selected = projected.selections[i];
+    const target = targets.members ? targets.members[i] : targets;
+    const row = valence.instructions?.[i];
+    if (!target.site?.coding?.code || !only(target.site, ["text", "coding"]) ||
+        row?.attachment !== "independent" || row.frames?.length !== 1 ||
+        !equalStructuredValues(row.frames[0], selected.owner)) return false;
+    if (owner !== selected.owner) continue;
+    if (!equalStructuredValues(target.site.coding, site.coding)) return false;
+    for (const arg of owner.args) {
+      if (arg.role !== AdviceArgumentRole.Site) continue;
+      if (ownsSite || !arg.span || arg.relation !== site.locativeGovernor ||
+          !equalStructuredValues(arg.coding, site.coding) || route.sourceRange.start >= arg.span.start ||
+          arg.span.start > site.range.start || arg.span.end !== site.range.end ||
+          route.sourceRange.end !== site.range.end || route.sourceRange.start < owner.span.start ||
+          route.sourceRange.end > selected.extent.start) return false;
+      ownsSite = true;
+    }
+  }
+  if (!ownsSite) return false;
+  let received = false;
+  for (const { synsem } of members) {
+    const actual = synsem.valence.site, path = synsem.head.route;
+    if (!actual?.coding?.code || actual.attachmentClass === "procedure" ||
+        !path || path.attachmentClass === "procedure" || !synsem.head.dose) return false;
+    if (equalStructuredValues(actual.coding, site.coding) && path.code === route.code) received = true;
+  }
+  if (!received) return false;
+  for (const full of siblings) {
+    const a = full.sign.synsem;
+    if (!a.head.route && !a.valence.site && sameSelection(full, projected) &&
+        equalStructuredValues(a.valence.instructions, valence.instructions)) return true;
+  }
+  return false;
 }
 
 function coveredContinuation(siblings: GovernedTime[], bare: GovernedTime): boolean {
@@ -315,7 +395,8 @@ export function closedAdjunctDependencies(
   if (!witnesses) return undefined;
   const alternatives = new Map<AdviceFrame, GovernedTime[]>();
   const warning = independentWarning(complete, after);
-  let markedWarning = !warning;
+  let markedWarning = !warning, fixed = true;
+  let fragments: GovernedTime[] | undefined;
   for (const sign of demanded) {
     // These dependencies can read or extend the Time outside its owner.
     const { head, cont, valence } = sign.synsem;
@@ -327,7 +408,10 @@ export function closedAdjunctDependencies(
         valence.instructionConditionAntecedents?.[0] === warning &&
         valence.instructionActions?.length === 1 && valence.instructionActions[0] === warning.frames?.[0])
       markedWarning = true;
+    if (fixed && !fixedRecipient(sign.synsem, value.members)) fixed = false;
     const sibling = governedTime(sign);
+    if (sibling && !sibling.complete && !head.route && !valence.site &&
+        valence.instructions?.[0]?.attachment === "administration") (fragments ??= []).push(sibling);
     if (!sibling || !sibling.complete) continue;
     const origin = selectedActionOrigin(sibling.owner);
     const proof = witnesses.get(origin), marker = cont.instructionRelationMarkers?.[0];
@@ -365,8 +449,14 @@ export function closedAdjunctDependencies(
   if (!markedWarning) return undefined;
   return alternative => {
     const bare = governedTime(alternative);
-    if (!bare || bare.complete) return false;
+    if (!bare) return false;
     const full = alternatives.get(selectedActionOrigin(bare.owner));
-    return !!full && coveredContinuation(full, bare);
+    if (!full) return false;
+    if (!bare.complete) return coveredContinuation(full, bare);
+    if (!fixed || !bare.sign.synsem.valence.site) return false;
+    // Preserve the independent witness of any split continuation.
+    if (fragments) for (const split of fragments)
+      if (sameSelection(bare, split) && coveredFragment(bare, split)) return false;
+    return coveredProcedureSite(full, bare, value.members);
   };
 }

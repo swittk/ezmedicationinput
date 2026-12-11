@@ -164,6 +164,8 @@ export interface HpsgClauseContext {
     dependentEventObjects?: Map<number, HpsgSign | PendingActivity | null>;
     /** Local argument starts indexed by the end of each actual daughter. */
     calendarArguments?: Map<number, number>;
+    /** Interior starts that still owe an argument to an earlier selected head. */
+    argumentSuccessors?: Map<number, AdviceFrame>;
     /** The actual local marker and predicate candidates reused by lexical consumers. */
     conditionMarkerLookahead?: Map<number, IntrinsicConditionMarker | undefined>;
     conditionLookahead?: Map<number, HpsgSign[]>;

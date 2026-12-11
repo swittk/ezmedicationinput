@@ -1209,25 +1209,59 @@ function dividedFrequency(schedule: HpsgScheduleFeature, count: number): HpsgSch
  * refinement can only change cadence. Two amounts or two anatomical
  * recipients must fill the same respective slot in ordinary unification. */
 function fixedAdministrationOperand({ head, valence, cont }: HpsgSynsem): boolean {
-  return !head.method && !head.dose?.actionBinding && !valence.instructionActions?.length &&
+  return !head.method && !valence.instructionActions?.length &&
     !valence.instructionDirectives?.length && !valence.site?.treatmentLocus &&
     !valence.temporal?.constraints?.length && !valence.instructionCoordinations?.length &&
     !cont.eventSelections?.length && !cont.clinicalAdjunct && !cont.regimenAdjustment;
 }
 
-/** An unowned anatomical Site can still be reclassified by its Route.
- * An already selected procedure, destination or Action has its own owner
- * and needs the complete scope selection before comparing Site codes. */
+/** An ordinary lexical Amount may already name an Action. It cannot
+ * select a Site without that Action in the daughters. A preparation,
+ * reference, Route or treatment locus can still change the owner. */
 function fixedSiteOperand(s: HpsgSynsem): boolean {
   const site = s.valence.site!;
   return !site.actionOwner && !site.administrationOwner && !site.destination &&
     site.attachmentClass !== "procedure" && s.head.route?.attachmentClass !== "procedure" &&
-    !site.preparationHeads && !site.coordination && fixedAdministrationOperand(s);
+    !site.preparationHeads && !site.coordination && !s.head.dose?.actionBinding?.preparation &&
+    !s.head.dose?.actionBinding?.administration && fixedAdministrationOperand(s);
+}
+
+/** One positive administration may already own one of the Sites.
+ * The opposite Site has no second owner and the only Action already
+ * selects its Method and Amount. No Material or destination may take
+ * the nominal out of the administration slot during refinement. */
+function fixedOwnedSite(owner: HpsgSynsem, other: HpsgSynsem): boolean {
+  const { head, valence, cont } = owner;
+  const site = valence.site!, action = site.actionOwner;
+  const binding = head.dose?.actionBinding;
+  if (!action || valence.instructionActions?.length !== 1 || valence.instructionActions[0] !== action ||
+      valence.instructionDirectives?.length !== 1 || valence.instructionDirectives[0].frame !== action ||
+      site.administrationOwner || site.destination || site.coordination || site.treatmentLocus ||
+      site.attachmentClass !== "administration" || site.preparationHeads ||
+      !binding || binding.frame !== action || binding.administration || binding.preparation ||
+      head.method?.headClass !== "administration" || head.method.doseReference ||
+      !selectedActionOwnsMethod(action, head.method) ||
+      selectedActionAttachment(action, head.dose, head.method) !== "administration" ||
+      valence.instructionCoordinations?.length || valence.temporal?.constraints?.length ||
+      cont.eventSelections?.length || cont.regimenAdjustment || cont.clinicalAdjunct ||
+      other.head.dose?.actionBinding || other.valence.instructionWithholding?.length ||
+      !fixedSiteOperand(other) || hasConditionDaughters(owner, other)) return false;
+  for (const hold of valence.instructionWithholding ?? []) {
+    if (!hold.requiresNegation || selectedActionOrigin(hold.frame) !== selectedActionOrigin(action)) return false;
+  }
+  const selected = scopeSelectedSite(site, valence.instructionActions, head.dose, head.method, head.route);
+  const opposite = scopeSelectedSite(other.valence.site, valence.instructionActions, head.dose, head.method, other.head.route);
+  return !!selected && !!opposite && !preferredAttachment(selected, opposite) &&
+    (!opposite.actionOwner || opposite.actionOwner === action);
 }
 
 function requiresConditionSelection(left: HpsgSynsem, right: HpsgSynsem): boolean {
   return Boolean(left.valence.instructionWithholding?.length || right.valence.instructionWithholding?.length ||
-      left.valence.opaqueInstruction || right.valence.opaqueInstruction ||
+      hasConditionDaughters(left, right));
+}
+
+function hasConditionDaughters(left: HpsgSynsem, right: HpsgSynsem): boolean {
+  return Boolean(left.valence.opaqueInstruction || right.valence.opaqueInstruction ||
       left.valence.prn || right.valence.prn ||
       left.valence.instructionCondition || right.valence.instructionCondition ||
       left.valence.instructionConditionAntecedents?.length || right.valence.instructionConditionAntecedents?.length ||
@@ -7270,11 +7304,12 @@ export function combineSigns(
   const ordinary = operation === "unify" && selectedConstruction.motherType !== "site-coordination-phrase";
   if (ordinary && ls.valence.site?.coding && rs.valence.site?.coding && !requiresPreparationUse &&
       !sameCoding(ls.valence.site.coding, rs.valence.site.coding) &&
-      fixedSiteOperand(ls) && fixedSiteOperand(rs) &&
-      !requiresConditionSelection(ls, rs) && canPlanNativeUnification(context)) return undefined;
+      (fixedSiteOperand(ls) && fixedSiteOperand(rs) && !requiresConditionSelection(ls, rs) ||
+       fixedOwnedSite(ls, rs) || fixedOwnedSite(rs, ls)) && canPlanNativeUnification(context)) return undefined;
   if (ordinary && ls.head.dose && rs.head.dose && !requiresPreparationUse &&
       !sameOptionalScalar(ls.head.dose.value, rs.head.dose.value) &&
       !preferredAttachment(ls.head.dose, rs.head.dose) &&
+      !ls.head.dose.actionBinding && !rs.head.dose.actionBinding &&
       fixedAdministrationOperand(ls) && fixedAdministrationOperand(rs) &&
       !requiresConditionSelection(ls, rs) && canPlanNativeUnification(context)) return undefined;
   if (ordinary && !requiresPreparationUse &&

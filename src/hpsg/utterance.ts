@@ -8805,15 +8805,17 @@ function distinctMeasuredAdministrations(a: HpsgSynsem, b: HpsgSynsem): boolean 
 /** An exterior Then requires a subsequent Action or administration
  * in the right daughter. Check actual lexical origins before unifying
  * the recipient. Gapped covers, conditions and coordination have
- * separate marker discharge rules. The independent delimiter is
- * still available after closing the actual action sequence. */
-function unfilledExteriorLink(adjunct: HpsgSign, context: HpsgClauseContext): boolean {
+ * separate marker discharge rules. A complete anatomical Calendar
+ * selects an existing recipient, never a new Action beyond the edge.
+ * Its delimiter remains available after the action sequence closes. */
+function unfilledExteriorLink(adjunct: HpsgSign, context: HpsgClauseContext,
+  anatomical: readonly SelectedCalendarTarget[] | undefined): boolean {
   const { head, valence, cont } = adjunct.synsem;
   const links = cont.instructionRelationMarkers, actions = valence.instructionActions;
   if (!links?.length || !actions?.length || head.dose || head.method && head.method.headClass !== "procedure" ||
       cont.coordinationMarker || valence.instructionCondition || valence.instructionConditionAntecedents ||
-      cont.clinicalAdjunct || cont.scopedAdministrations ||
-      pendingConditionalTarget(adjunct.synsem)) return false;
+      cont.clinicalAdjunct && (!anatomical || cont.clinicalAdjunct.condition || cont.clinicalAdjunct.programBoundary) ||
+      cont.scopedAdministrations || pendingConditionalTarget(adjunct.synsem)) return false;
   const end = adjunct.tokens[adjunct.tokens.length - 1].sourceEnd;
   for (const link of links) {
     if (!link.implicit || link.kind !== AdviceRelation.Then || link.sourceRange.end !== end) continue;
@@ -9119,7 +9121,7 @@ function extend(
     const original = memberSigns.get(members[index])!;
     if (headSide === "left" && index === edge && !completedCourseEdge && !mealRelation &&
         original.span.end === adjunct.span.start &&
-        unfilledExteriorLink(adjunct, context)) return undefined;
+        unfilledExteriorLink(adjunct, context, anatomical)) return undefined;
     const selected = index === edge && completedCourseEdge ? completedCourseEdge
       : anatomical && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
       : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)

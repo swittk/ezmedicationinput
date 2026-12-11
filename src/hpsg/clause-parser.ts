@@ -1092,9 +1092,80 @@ function bindActivityMethod(
   }
 }
 
+/** A sentence delimiter is an independent edge only when every
+ * lexical path at the next position selects the same overt Action.
+ * A marker with another reading, a free modifier or a dependent head
+ * can still extend the preceding nominal. */
+function independentSuccessor(starts: LexicalBoundaries, link: HpsgSign): AdviceFrame | undefined {
+  let successor: AdviceFrame | undefined;
+  for (const { sign } of starts[link.span.end] ?? []) {
+    if (!sign || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+    const { valence, cont } = sign.synsem;
+    const frames = valence.instructionActions, directives = valence.instructionDirectives;
+    if (frames?.length !== 1 || directives?.length !== 1 || directives[0].frame !== frames[0] ||
+        directives[0].dependent || directives[0].complementRelation || directives[0].unresolvedCoordinationTail ||
+        valence.instructionCondition || valence.instructionReferences || cont.coordinationMarker ||
+        frames[0].span.start !== sign.tokens[0].sourceStart || successor && successor !== frames[0]) return;
+    if (selectedDirectiveClosure(sign).heads[0] !== directives[0]) return;
+    for (const arg of frames[0].args) if (!arg.span || arg.span.start < frames[0].span.start) return;
+    successor = frames[0];
+  }
+  return successor;
+}
+
+/** Every lexical reading of this head needs the same final argument.
+ * It cannot license an interior complement attached to the next actual
+ * head first: the two heads would then have to meet with this argument
+ * still outside the earlier daughter. Keep all readings of the argument
+ * itself, all associations containing its head, and every competing path. */
+function bindArgumentExtent(context: HpsgClauseContext, sign: HpsgSign,
+  starts: LexicalBoundaries, ends: LexicalBoundaries): void {
+  const frame = sign.synsem.valence.instructionActions?.[0];
+  const { start, end } = sign.span;
+  if (!frame || frame.span.start !== sign.tokens[0].sourceStart ||
+      frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      sign.synsem.head.dose || sign.synsem.head.method || sign.warnings?.length ||
+      !frame.args.some(arg => arg.span?.end === frame.span.end)) return;
+
+  let link: HpsgSign | undefined;
+  for (const { sign: edge } of starts[end] ?? []) {
+    if (edge?.type === "event-coordinator-sign") continue;
+    if (!edge || edge.type !== "connector-sign" || edge.synsem.cont.coordinationMarker ||
+        edge.synsem.cont.instructionRelationMarkers?.length !== 1 ||
+        edge.synsem.cont.instructionRelationMarkers[0].kind !== AdviceRelation.Then || link) return;
+    link = edge;
+  }
+  if (!link) return;
+  // A shorter Event coordinator can consume part of a delimiter only
+  // if the remaining connector still selects the same next position.
+  for (const { sign: edge } of starts[end] ?? []) {
+    if (edge && edge !== link && soleSequenceLink(starts[edge.span.end])?.span.end !== link.span.end) return;
+  }
+  const next = independentSuccessor(starts, link);
+  if (!next || selectedActionOrigin(next) === selectedActionOrigin(frame)) return;
+  for (const { sign: part } of starts[start] ?? []) {
+    if (!part || part.synsem.valence.instructionActions?.length !== 1 ||
+        part.synsem.valence.instructionActions[0] !== frame || part.span.end > end ||
+        part.synsem.head.dose || part.synsem.valence.instructionCondition || part.synsem.nonlocal?.scopeRequirements?.length) return;
+    const closure = selectedDirectiveClosure(part);
+    if (closure.heads.length !== 1 || closure.heads[0].frame !== frame || closure.closed !== (part.span.end === end)) return;
+  }
+  for (let i = start + 1; i < end; i++) {
+    for (const { sign: entry } of ends[i] ?? []) if (!entry || entry.span.start < start) return;
+    for (const { sign: entry } of starts[i] ?? []) {
+      if (!entry || entry.span.end > end || entry.synsem.valence.instructionActions?.length ||
+          entry.synsem.head.dose || entry.synsem.head.method || entry.synsem.valence.instructionCondition ||
+          entry.synsem.nonlocal?.scopeRequirements?.length) return;
+    }
+  }
+  const bounds = context.clinicalCache.argumentSuccessors ??= new Map();
+  const origin = selectedActionOrigin(next);
+  for (let i = start + 1; i < end; i++) bounds.set(i, origin);
+}
+
 /** A selected anatomical hold can expose several suffixes of its Site
- * and an unowned Calendar. At an explicit sequence boundary those local
- * arguments cannot become recipients of the next withholding Action.
+ * and an unowned Calendar. At an independent boundary those local
+ * arguments cannot become recipients of the next Action.
  * Require the actual locative, weekday and complete selected roles. */
 function bindCalendarArguments(
   context: HpsgClauseContext, sign: HpsgSign, starts: LexicalBoundaries, ends: LexicalBoundaries
@@ -1141,9 +1212,9 @@ function bindCalendarArguments(
       constraint.value.dayOfWeek[0] !== time.normalized) return;
   for (const { sign: marker } of starts[day.span.end] ?? []) {
     const links = marker?.synsem.cont.instructionRelationMarkers;
-    if (marker?.type !== "connector-sign" || links?.length !== 1 || links[0].implicit ||
-        links[0].kind !== AdviceRelation.Then || !starts[marker.span.end]?.some(({ sign }) =>
-          sign?.synsem.valence.instructionWithholding?.length)) continue;
+    if (marker?.type !== "connector-sign" || links?.length !== 1 || links[0].kind !== AdviceRelation.Then) continue;
+    if (links[0].implicit ? soleSequenceLink(starts[marker.span.start]) !== marker || !independentSuccessor(starts, marker) :
+        !starts[marker.span.end]?.some(({ sign }) => sign?.synsem.valence.instructionWithholding?.length)) continue;
     const argumentsByEnd = context.clinicalCache.calendarArguments ??= new Map();
     argumentsByEnd.set(sign.span.end, anchor.span.start);
     const object = action.args[0].span;
@@ -1582,6 +1653,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const nominal = entry.sign;
       if (nominal?.type === "event-nominal-sign") { bindSupportActivity(context, nominal, starts); continue; }
       if (nominal?.type === "instruction-sign") {
+        bindArgumentExtent(context, nominal, starts, ends);
         if (nominal.synsem.valence.instructionWithholding) bindCalendarArguments(context, nominal, starts, ends);
         if (starts[nominal.span.end]?.length === 2 && closedProcedure(context, nominal))
           bindActivityMethod(context, nominal.span.end, starts, ends);
@@ -2386,6 +2458,11 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   },
   daughterKeys: [{ left: unifyAdjacentDaughter, right: unifyAdjacentDaughter }],
   combine(context, left, right, acceptMother) {
+    const successor = context.clinicalCache.argumentSuccessors?.get(left.span.start);
+    if (successor && right.synsem.valence.instructionActions?.length) {
+      for (const head of selectedDirectiveClosure(right).heads)
+        if (selectedActionOrigin(head.frame) === successor) return undefined;
+    }
     const bounds = context.clinicalCache.calendarArguments;
     if (bounds && !left.synsem.valence.instructionActions?.length && !left.synsem.head.method &&
         !left.synsem.head.dose && (left.synsem.valence.site ||
