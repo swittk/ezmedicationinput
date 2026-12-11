@@ -1147,6 +1147,8 @@ function inferWhenFallbackEntries(code: string, repeat: CanonicalRecurrence, cap
 type ExplicitEventStatus = {
   /** Calendar-only visits need an independently resolved time. */
   requireClock?: boolean;
+  /** Complete source instants that belong outside this admission window. */
+  outsideWindow?: number;
   possible: boolean; from?: Date; end?: Date;
   /** The enclosing calendar filter also owns possible dates of a partial event. */
   eligibleDate?: (date: Date) => boolean;
@@ -1187,6 +1189,8 @@ function exactTimingEventOccurrences(
   const candidates: Date[] = [];
   const origins = capture ? new Map<Date, DueDoseOrigin[]>() : undefined;
   const record = (candidate: Date, value: string, entry?: ExpandedTime) => {
+    if (!expanded.length && eventStatus?.outsideWindow !== undefined && (candidate < begin || queryEnd && candidate >= queryEnd))
+      eventStatus.outsideWindow++;
     candidates.push(candidate);
     if (origins) origins.set(candidate, [{ kind: "date", value }, ...entry?.origins ?? []]);
   };
@@ -3123,6 +3127,8 @@ function durationStepper(
  * completion. Search limits stay in query options and never become completion.
  * A final administration is a point, never the exclusive (+1ms) replay fence. */
 interface ResolvedAdministrationWindow {
+  /** Last dated opportunity, never evidence that the opportunity was admitted. */
+  explicitThrough?: Date;
   /** A query can seed the search grid without locating a clinical dose. */
   clinicalOpeningKnown?: false;
   administration: CanonicalAdministration;
@@ -3314,6 +3320,7 @@ function resolveAdministrationWindow(
   let completionEnd = earlierDate(getQuantityComparator(duration) ? null : durationEnd, actualEnd);
   let completionPoint: Date | undefined;
   let ownedCompletion: AcceptedStageCompletion | undefined;
+  let explicitThrough: Date | undefined;
   const hasCountCompletion = finiteCompletionCount(recurrence) !== undefined;
   const retained = retainedCompletion && (hasCountCompletion || administration.schedule?.explicitEvents?.length)
     ? retainedCompletion(cadence.origin) : undefined;
@@ -3323,11 +3330,27 @@ function resolveAdministrationWindow(
     const completion = explicitAdministrationCompletion(administration, cadence.origin,
       eligibleFrom, countOptions ?? { from: cadence.origin, timeZone }, timeZone, cycleEnd, endExclusive,
       !deferFiniteCompletion);
-    if (completion) {
+    // The calendar probe cannot spend a rolling allowance. Defer only a
+    // complete, independent scalar list with no other clinical end or history.
+    // A qualified course length still clips starts, not occupied duration.
+    if (completion?.explicitThrough && !completionEnd && !stage.end && (stage.count ?? 1) === 1 &&
+        !stage.countUnresolved && !delay && !administration.asNeeded && !getDosageCondition(administration) &&
+        !administration.conditionAllocationUnresolved && !administration.calendarPredicate &&
+        !administration.excludedDates?.length && !administration.excludedWeekdays?.length &&
+        !options?.priorDoseTimes?.length && !options?.priorCount &&
+        (options as PhaseCountOptions | undefined)?.independentDatedSources?.has(administration) &&
+        !recurrence?.sharedCount && recurrence?.count === undefined && recurrence?.countMax === undefined &&
+        !getTimingOccurrenceCap(recurrence) && !readOccurrenceDurationRange(recurrence) &&
+        !hasAuthoredQuantityRange(administration) && !hasLifetimeLimit(administration) && hasPeriodLimits(administration)) {
+      const caps = executableQuantityCaps(administration, capContext);
+      if (caps.length && caps.every(cap => cap.periodUnit !== DurationUnit.Month && cap.periodUnit !== DurationUnit.Year))
+        explicitThrough = completion.explicitThrough;
+    }
+    if (completion && !explicitThrough) {
       const fence = completion.point ? new Date(completion.end.getTime() + 1) : completion.end;
       if (captureCompletion || retainedCompletion)
         ownedCompletion = { end: fence, point: completion.point ? completion.end : undefined };
-      // The selected dated start owns its occupied end.
+      // The last admitted start owns its occupied end.
       endExclusive = earlierDate(endExclusive, fence);
       if (!completionEnd || fence <= completionEnd) {
         completionEnd = fence;
@@ -3412,7 +3435,8 @@ function resolveAdministrationWindow(
   window.allowanceStart = allowanceStart;
   window.priorCount = priorCount;
   window.capClock = cadence.capClock;
-  if (deferCount) window.completionPending = true;
+  if (explicitThrough) window.explicitThrough = explicitThrough;
+  if (deferCount || explicitThrough) window.completionPending = true;
   return window;
 }
 
@@ -4297,6 +4321,9 @@ interface SharedCycleCountAllowance extends CycleCountAllowance {
   rangeWitness?: { remaining: number; quantity: number; maximum: number; historyAfter: number; after?: number } | null;
 }
 interface CycleEventQuota extends CycleCountAllowance {
+  /** The acceptor alone can prove a dated rolling list exhausted. */
+  explicitThrough?: Date;
+  explicitExhausted?: true;
   shared?: SharedCycleCountAllowance;
   /** Explicit-event uncertainty is checked after this phase's accepted plan. */
   explicitEventStatus?: ExplicitEventStatus;
@@ -4616,7 +4643,8 @@ function scheduleTreatmentRelativeCourse(
       if (canComplete) {
         for (const member of window.administrations) {
           const end = member.completionEnd;
-          if (member.completionPending && finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined) {
+          if (member.completionPending && (member.explicitThrough ||
+              finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined)) {
             pending++;
           } else if (end) {
             if (!latest || end > latest.end)
@@ -4654,10 +4682,10 @@ function scheduleTreatmentRelativeCourse(
         const key = rollingCycleKey(index, member.sourceIndex ?? memberIndex, member.administration.sourceMember);
         const trackCompletion = dependencies && member.administration.sourceMember !== undefined &&
           dependencies.waiting.has(member.administration.sourceMember) &&
-          finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined;
+          (member.explicitThrough || finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined);
         const deferred = Boolean(collect && (canComplete || trackCompletion) &&
           (member.completionPending || !member.completionEnd) &&
-          finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined);
+          (member.explicitThrough || finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined));
         const effectiveEnd = cycleOwnedAdministrationEnd(window, member, eventCycleEnd) ??
           (deferred ? undefined : cycleDefaultEnd);
         if (effectiveEnd && from >= effectiveEnd) return;
@@ -4787,10 +4815,15 @@ function scheduleTreatmentRelativeCourse(
           };
           // Retain this course search's opportunity bound even when every
           // member is withheld. Rejected opportunities never spend a dose.
+          // Resolve the proved finite list once with its original detail owner.
+          // Offer one start at a time; an empty or clipped search never closes it.
+          const dated = member.explicitThrough ? scheduleDue(execution, { ...localOptions, limit }, detail) : undefined;
+          if (dated) quota.explicitThrough = member.explicitThrough;
+          let datedIndex = 0;
           let remainingCandidates = limit;
           const emitNext = (after: Date) => {
             if (collect(undefined, key, original, quota)) return;
-            const next = remainingCandidates-- > 0
+            const next = dated ? dated[datedIndex++] : remainingCandidates-- > 0
               ? scheduleDue(execution, { ...localOptions, from: after, limit: 1 }, detail)[0] : undefined;
             if (next && (!effectiveEnd || Date.parse(occurrenceTime(next)) < effectiveEnd.getTime()))
               collect(occurrenceTime(next), key, original, quota,
@@ -4802,7 +4835,7 @@ function scheduleTreatmentRelativeCourse(
             // A condition-eligible candidate restarts the existing search
             // allowance even when a rolling cap withholds that opportunity.
             if (conditionEligible) remainingCandidates = limit;
-            if (accepted && cycleCountAllowance(quota).remaining === 0) {
+            if (accepted && (quota.explicitExhausted || cycleCountAllowance(quota).remaining === 0)) {
               const completion = completionAfterAcceptedAdministration(original, new Date(at), timeZone);
               if (!completion) {
                 // The authored fence still completes this window when the
@@ -5530,6 +5563,18 @@ function chronologicalCapAcceptor(
     }
     if (occurrence && !rollingOccurrence) policy.occurrenceUsed++;
     if (rollingOccurrence && policy.occurrenceTimes) policy.occurrenceTimes.push(at);
+    const through = event.quota.explicitThrough;
+    if (through && !event.quota.shared && !state.rangePlan && !memberRange) {
+      // The new start is irrevocable. If the most recent cap.max admitted
+      // starts are still inside an elapsed window at the LAST opportunity,
+      // that cap bars every intervening start too. Never advance heads into
+      // the future or backdate a successor after a later rejection.
+      if (at === through.getTime() || at < through.getTime() && caps.some(cap =>
+          cap.periodUnit !== DurationUnit.Month && cap.periodUnit !== DurationUnit.Year &&
+          state.times.length >= cap.max &&
+          state.times[state.times.length - cap.max] > quantityCapWindowStart(through, cap, zone)))
+        event.quota.explicitExhausted = true;
+    }
     return true;
   };
   return Object.assign(accept, { wantsRangeCandidate(event: UncommittedCycleEvent): boolean {
@@ -5670,7 +5715,10 @@ function chronologicalRepeatedEvents(
   // still occupy their common quantity-cap ledger.
   let rangedSharedGroups: Set<string> | undefined;
   let quantitySharedGroups: Set<string> | undefined;
+  let independentDatedSources: Set<CanonicalAdministration> | undefined;
   for (const stage of course.stages) for (const member of stage.administrations) {
+    if (member.schedule?.explicitEvents?.length && hasPeriodLimits(member))
+      (independentDatedSources ??= new Set()).add(member);
     const group = member.schedule?.recurrence?.sharedCount?.groupId;
     if (!group) continue;
     const ranged = hasAuthoredQuantityRange(member);
@@ -5679,6 +5727,28 @@ function chronologicalRepeatedEvents(
     // required by a member's period cap or the group's ranged supply plan.
     if (hasPeriodLimits(member) || quantityEstimation && ranged)
       (quantitySharedGroups ??= new Set()).add(group);
+  }
+  if (independentDatedSources) {
+    // A continuation can reuse an earlier rolling ledger without sharedCount.
+    // Also leave independent stage cutovers to their authored boundary owner.
+    const owners = new Map<number, CanonicalAdministration>();
+    for (let index = 0; index < course.stages.length; index++) {
+      const next = course.stages[index + 1];
+      const cutover = next && (next.start ? !isPreviousPhaseAnchor(next.start.anchor)
+        : next.administrations.some(member =>
+          member.schedule?.recurrence?.calendarWindow?.start || member.schedule?.explicitEvents?.length));
+      for (const member of course.stages[index].administrations) {
+        if (cutover) independentDatedSources.delete(member);
+        const id = member.sourceMember;
+        if (id === undefined) continue;
+        const previous = owners.get(id);
+        if (previous) {
+          independentDatedSources.delete(previous);
+          independentDatedSources.delete(member);
+        } else owners.set(id, member);
+      }
+    }
+    options = { ...options, independentDatedSources } as PhaseCountOptions;
   }
   const accept = chronologicalCapAcceptor(prior, zone, context, !quantityEstimation, quantityEstimation,
     from.getTime(), undefined, lifetimeUsage, rangedSharedGroups, quantitySharedGroups);
@@ -6195,6 +6265,8 @@ function hasClinicalOrder(options?: PhaseCountOptions): boolean {
 type PhaseCountOptions = NextDueDoseOptions & {
   /** Internal orderedAt can denote only a query-derived recurrence origin. */
   clinicalOpeningKnown?: false;
+  /** Dated rolling sources whose key belongs to just one course member. */
+  independentDatedSources?: ReadonlySet<CanonicalAdministration>;
   countEligibilityStart?: Date;
   /** An independent view retains its original first stage's predecessor. */
   initialStageCompletion?: AcceptedStageCompletion;
@@ -11728,7 +11800,7 @@ function explicitAdministrationCompletion(
   dosage: CanonicalAdministration, start: Date, eligibleFrom: Date,
   options: NextDueDoseOptions, zone: string, cycleEnd: Date | undefined,
   admissionEnd: Date | null | undefined, localAdmission: boolean
-): { end: Date; point: boolean } | undefined {
+): { end: Date; point: boolean; explicitThrough?: Date } | undefined {
   const repeat = dosage.schedule?.recurrence;
   const raw = {
     ...dosage, phaseOrigin: undefined, phaseStart: undefined, phaseEnd: undefined, phaseOriginIssue: undefined, phasePredecessors: undefined,
@@ -11738,6 +11810,7 @@ function explicitAdministrationCompletion(
   };
   const ownedEnd = earlierDate(absoluteEventCycleBoundary(dosage, cycleEnd) ?? null, admissionEnd ?? null) ?? undefined;
   const eventStatus: ExplicitEventStatus = { possible: false, end: ownedEnd };
+  if (!localAdmission) eventStatus.outsideWindow = 0;
   const count = repeat ? repeatOccurrenceCap(repeat) : undefined;
   // A recorded start owns occupancy independently of any finite allowance.
   // The chronological collector still owns all of its own history.
@@ -11771,7 +11844,16 @@ function explicitAdministrationCompletion(
   // Otherwise each spent start needs a date before the latest can close it.
   const last = ownedCount ? new Date(due[ownedCount - 1])
     : recordedCount !== undefined && recordedCount >= spent ? recorded?.last : undefined;
-  return last ? completionAfterAcceptedAdministration(dosage, last, zone) : undefined;
+  if (!last) return undefined;
+  const completion = completionAfterAcceptedAdministration(dosage, last, zone);
+  // With no clock expansion each source event contributes at most one start.
+  // Account for every source row: one distinct admitted-window opportunity
+  // or an instant proved outside by the same date reader. Duplicates, partial
+  // dates and a truncated in-window prefix cannot establish exhaustion.
+  return completion && !localAdmission && !eventStatus.possible && !dosage.schedule?.code &&
+    !repeat?.clocks?.length && !repeat?.anchors?.length && !repeat?.activityTiming?.length &&
+    ownedCount + (eventStatus.outsideWindow ?? 0) === dosage.schedule?.explicitEvents?.length
+    ? { ...completion, explicitThrough: last } : completion;
 }
 interface FiniteAdministrationResult {
   completion?: { end: Date; point: boolean };
