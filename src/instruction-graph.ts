@@ -34,6 +34,7 @@ import {
   getInstructionActionLocaleAdapter,
   hasRegisteredInstructionActionCallbacks,
   hasRegisteredInstructionActionWording,
+  hasSelectedActionWording,
   hasRegisteredConditionWording,
   articleSelectsInstructionObject,
   selectedConditionalContinuation,
@@ -3531,6 +3532,42 @@ function selectLocalizedInstructionAdviceOwners(
 function hasSelectedProhibitionTime(frame: AdviceFrame): boolean {
   return frame.polarity === AdvicePolarity.Negate &&
     frame.args.some(arg => arg.role === AdviceArgumentRole.Time && (arg.coding?.code || arg.quantity));
+}
+
+export const SPREAD_THINLY_INSTRUCTION_CODE = "420162004";
+
+/** A row's coding can abbreviate a bare manner. It cannot replace an
+ * independently supplied action with another argument or a different
+ * polarity. Keep the row and the selected argument codings separate. */
+export function applicationAdviceWording(
+  row: CanonicalAdditionalInstructionExpr, locale: string
+): AdviceFrame | FhirCoding | undefined {
+  const frames = row.frames;
+  if (frames?.length !== 1 || row.text || row.coding?.display || localizedValue(row.i18n, locale))
+    return row.coding;
+  const frame = frames[0];
+  if (frame.predicate.semanticClass !== "administration" || frame.predicate.lemma !== "apply" ||
+      hasRegisteredAdviceWording(locale) || hasRegisteredInstructionActionWording(locale, frame.polarity === AdvicePolarity.Negate))
+    return row.coding;
+  const manner = frame.args.length === 1 ? frame.args[0] : undefined;
+  if (manner?.role === AdviceArgumentRole.Manner && !manner.relation && !frame.relation && !frame.modality &&
+      !frame.predicate.realizer && !frame.predicate.realizerConfig &&
+      frame.polarity !== AdvicePolarity.Negate && manner.coding?.code === SPREAD_THINLY_INSTRUCTION_CODE &&
+      codingSystemWithSnomedDefault(manner.coding) === SNOMED_SYSTEM &&
+      !frame.predicate.semanticComponents?.length && !manner.quantity &&
+      row.attachment !== "independent" && (!row.coding?.code || codingEquivalent(row.coding, manner.coding) ||
+        codingSystemWithSnomedDefault(row.coding) === undefined)) {
+    const concept = getMedicationInstructionConcept(manner.coding.code, manner.coding.system);
+    const label = localizedValue(manner.i18n, locale);
+    if (concept && (!manner.conceptId || manner.conceptId === concept.code) &&
+        !hasSelectedActionWording(frame, locale) &&
+        (!label || label === (localizedValue(concept.i18n, locale) ?? concept.display))) return manner.coding;
+  }
+  if (frame.args.some(arg => arg.role === AdviceArgumentRole.Manner)) return frame;
+  if (row.coding?.code === SPREAD_THINLY_INSTRUCTION_CODE &&
+      codingSystemWithSnomedDefault(row.coding) === SNOMED_SYSTEM &&
+      !adviceTemplateRepresentedActions(frames, row.coding, locale).length) return frame;
+  return row.coding;
 }
 
 /** A stock code for the bare action need not encode the selected

@@ -22,7 +22,7 @@ import { EN_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, localiz
 import { medicationInstructionActionLocaleRealizerConfig, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "../../instruction-action-terminology";
 import { baseLanguageTag, localizedValue, quantityComparatorText } from "../../localization";
 import { getMedicationInstructionConcept, localizedInstructionConceptText } from "../../instruction-concept-terminology";
-import { instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, instructionGraphRoundTripSource, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type ActionRealizationCoverage, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
+import { applicationAdviceWording, SPREAD_THINLY_INSTRUCTION_CODE, realizeSelectedInstructionAction, instructionGraphPrimaryAdministrationModality, instructionGraphPrimarySiteRelation, instructionGraphRichPrimaryAction, realizeRichPrimaryWithCanonicalDose, instructionGraphSourceConflictsWithDose, instructionGraphPreparationOwnsDose, instructionGraphRoundTripPrimaryAction, instructionGraphRoundTripSource, realizeClauseInstructions, attachInstructionGraphPrimaryConditions, type ActionRealizationCoverage, type InstructionGraphPrimaryCondition, instructionGraphPostAdministrationDiscourseConnector } from "../../instruction-graph";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "../../body-site-grammar";
 import { bodySiteTargetScope, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "../../body-site-target";
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
@@ -1301,7 +1301,6 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
   return parts.filter(Boolean).join(" ") + (administrationTimingNote ? "." : "");
 }
 
-const SPREAD_THINLY_INSTRUCTION_CODE = "420162004";
 
 function applyEnglishAdministrationModality(verb: string, clause: CanonicalSigClause): string {
   const modality = instructionGraphPrimaryAdministrationModality(clause);
@@ -1346,7 +1345,11 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       (temporalQualifiers ??= new Map()).set(instruction, covered ? "" : temporal.text);
       continue;
     }
-    if (!hasCanonicalAdministration || explicitDosePart || integratedThinLayer || instruction.coding?.code !== SPREAD_THINLY_INSTRUCTION_CODE) continue;
+    if (!hasCanonicalAdministration || explicitDosePart || integratedThinLayer) continue;
+    const coding = applicationAdviceWording(instruction, adviceLocale);
+    if (!coding || "predicate" in coding || coding.code !== SPREAD_THINLY_INSTRUCTION_CODE) continue;
+    if (coding !== instruction.coding && (methodDefinition?.code !== "apply" || preparationSuppliesDose || clause.dose))
+      continue;
     // The wire attachment retains the selected administration's own Manner.
     // Emitting a second Apply command instead creates another occurrence.
     if (roundTrip) {
@@ -1355,12 +1358,12 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       if (preparationSuppliesDose || clause.dose || instruction.attachment !== "administration" ||
           methodDefinition?.code !== "apply" || frame?.predicate.lemma !== methodDefinition.code ||
           frame.modality || frame.polarity === "negate" || frame.relation ||
-          manner?.role !== "manner" || manner.relation || manner.coding?.code !== instruction.coding.code) continue;
+          manner?.role !== "manner" || manner.relation || manner.coding?.code !== coding.code) continue;
     }
-    const system = codingSystemWithSnomedDefault(instruction.coding);
+    const system = codingSystemWithSnomedDefault(coding);
     const definition = system !== undefined
-      ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
-    const authored = localizedValue(instruction.i18n, adviceLocale) ?? instruction.text ?? instruction.coding.display;
+      ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
+    const authored = localizedValue(instruction.i18n, adviceLocale) ?? instruction.text ?? coding.display;
     if (definition && isStockAdditionalInstructionWording(authored, definition)) integratedThinLayer = instruction;
   }
   const directSiteObject = Boolean(
@@ -1666,7 +1669,9 @@ function formatAdditionalInstruction(instruction: CanonicalAdditionalInstruction
   const system = codingSystemWithSnomedDefault(instruction.coding);
   const translation = localizedValue(instruction.i18n, locale);
   let text: string | undefined;
-  if (instruction.coding?.code === SLOWLY_QUALIFIER_CODE) {
+  const selected = applicationAdviceWording(instruction, locale);
+  if (selected && "predicate" in selected) text = realizeSelectedInstructionAction(selected, locale);
+  else if (instruction.coding?.code === SLOWLY_QUALIFIER_CODE) {
     const definition = system !== undefined
       ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
     const authored = translation ?? instruction.text ?? instruction.coding.display;

@@ -316,7 +316,7 @@ function lowerInitial(value: string): string {
 }
 
 /** Only stock action wording belongs to the inherited English casing rules. */
-function hasSelectedActionWording(frame: AdviceFrame, locale: string): boolean {
+export function hasSelectedActionWording(frame: AdviceFrame, locale: string): boolean {
   const definition = getMedicationInstructionAction(frame.predicate.lemma);
   const selected = localizedValue(frame.predicate.i18n, locale);
   return selected !== undefined

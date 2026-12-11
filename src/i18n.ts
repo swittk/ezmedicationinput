@@ -73,6 +73,7 @@ import { realizeCodedCondition,
   instructionGraphRoundTripSource,
   instructionGraphPreparationOwnsDose,
   instructionGraphRoundTripPrimaryAction,
+  applicationAdviceWording,
   realizeSelectedInstructionAction,
   realizeClauseInstructions,
   attachInstructionGraphPrimaryConditions,
@@ -2342,11 +2343,16 @@ function applyThaiAdministrationModality(verb: string, clause: CanonicalSigClaus
 }
 
 function thaiIntegratedAdministrationQualifier(
-  instruction: NonNullable<CanonicalSigClause["additionalInstructions"]>[number], locale: string
+  instruction: NonNullable<CanonicalSigClause["additionalInstructions"]>[number], locale: string,
+  verb: string
 ): string | undefined {
   if (instruction.attachment === "independent") return undefined;
-  const coding = instruction.coding;
-  if (!coding?.code) return undefined;
+  const coding = applicationAdviceWording(instruction, locale);
+  if (!coding || "predicate" in coding || !coding.code) return undefined;
+  // Only abbreviate an imported application when its actual head is
+  // already rendered. Another administration verb cannot carry it.
+  if (coding !== instruction.coding && verb !== getMedicationInstructionAction("apply")?.i18n?.th)
+    return undefined;
   const system = codingSystemWithSnomedDefault(coding);
   const definition = system !== undefined
     ? findAdditionalInstructionDefinitionByCoding(system, coding.code) : undefined;
@@ -2419,7 +2425,7 @@ function formatLongThai(
       // An instruction-only clause has no administration verb on which to
       // realize the qualifier. Its selected Action owns the full wording.
       if (hasCanonicalAdministration) {
-        const qualifier = thaiIntegratedAdministrationQualifier(instruction, adviceLocale);
+        const qualifier = thaiIntegratedAdministrationQualifier(instruction, adviceLocale, baseVerb);
         if (qualifier) integratedQualifiers.set(instruction, qualifier);
       }
     }
@@ -2865,11 +2871,13 @@ function formatAdditionalInstructionThai(
   if (definition && !authoredWording && !selectedTranslation && instruction.coding?.code === SLOWLY_QUALIFIER_CODE)
     return `${verb ? `${verb}ช้าๆ` : "ช้าๆ"}.`;
   if (!authoredWording && !translation && isEmptyStomachInstruction(instruction)) return "ขณะท้องว่าง.";
-  let text = translation ?? (authoredWording ? instruction.text : undefined) ??
+  const selected = applicationAdviceWording(instruction, locale);
+  const action = selected && "predicate" in selected ? realizeSelectedInstructionAction(selected, locale) : undefined;
+  let text = action ?? translation ?? (authoredWording ? instruction.text : undefined) ??
     (instruction.frames?.length ? realizeAdviceFramesThai(instruction.frames, instruction.attachment) : undefined) ??
     (instruction.text ? THAI_ADMINISTRATION_WINDOW_TRANSLATIONS.get(instruction.text.toLowerCase().trim()) : undefined) ??
     instruction.text ?? instruction.coding?.display;
-  if (!translation && !authoredWording && instruction.coding?.code) {
+  if (!action && !translation && !authoredWording && instruction.coding?.code) {
     const concept = system !== undefined
       ? getMedicationInstructionConcept(instruction.coding.code, instruction.coding.system) : undefined;
     text = concept?.i18n?.th ?? definition?.i18n?.th ?? text;
