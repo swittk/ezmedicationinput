@@ -7185,6 +7185,24 @@ describe("coordinated conditional marker ownership", () => {
     }
   });
 
+  it("keeps each guarded administration's selected meal or bedtime anchor", () => {
+    const source = "If systolic BP exceeds 160 mmHg, take 1 tablet PO with food; " +
+      "if pulse is below 60 bpm, take 2 tablets PO at bedtime";
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
+        { value: 1, unit: "tab" }, { value: 2, unit: "tab" }
+      ]);
+      expect(members.map(member => member.predicate)).toMatchObject([
+        { kind: "measurement", name: "sbp", operation: "gt", value: 160, unit: "mmHg" },
+        { kind: "measurement", name: "pulse", operation: "lt", value: 60, unit: "bpm" }
+      ]);
+      expect(members.map(member => member.schedule?.recurrence?.anchors)).toEqual([["C"], ["HS"]]);
+      expect(members.map(member => member.route?.coding?.[0].code)).toEqual(["26643006", "26643006"]);
+    }
+  });
+
   it("keeps separate guarded administrations independent", () => {
     const source = `If SBP > 160, ${dose}; if heart rate < 90, take 2 tablets daily for 2 days`;
     const parsed = parsePublicSig(source);

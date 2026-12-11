@@ -53,3 +53,30 @@ it.each([
     probe.mockRestore();
   }
 });
+
+it("keeps both selected food readings on the actual guarded administration", () => {
+  const source = "If blood glucose is above 150 mg/dL, take 1 tablet PO with food";
+  const original = chart.parseHpsgChart;
+  const probe = vi.spyOn(chart, "parseHpsgChart").mockImplementation((context, grammar, options, closure) =>
+    original(context, grammar, { limit: options?.limit }, closure));
+  try {
+    parseSig(source, { locale: "en" });
+    const readings = new Set<string>();
+    for (const result of probe.mock.results) if (result.type === "return") {
+      for (const sign of result.value.signs) {
+        const s = sign.synsem, event = s.cont.eventSelections?.[0];
+        const guard = s.valence.instructionConditionAntecedents?.[0];
+        if (sign.span.start || sign.tokens[sign.tokens.length - 1].sourceEnd !== source.length ||
+            !event?.owner || !guard?.clinicalGuard) continue;
+        expect(source.slice(guard.targetStart, guard.targetEnd)).toBe("take 1 tablet PO with food");
+        expect(guard.frames).toContain(event.owner);
+        expect(s.head.dose?.value).toBe(1);
+        expect(source.slice(event.source.start, event.source.end)).toBe("with food");
+        if (event.representation) readings.add(event.representation);
+      }
+    }
+    expect([...readings].sort()).toEqual(["instruction", "schedule"]);
+  } finally {
+    probe.mockRestore();
+  }
+});
