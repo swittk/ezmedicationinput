@@ -1381,6 +1381,19 @@ export function publishSelectedActionOccurrences(
     if (previous) return previous;
     const frames = mapSelectedCarriers(value.frames, current);
     let next = frames === value.frames ? value : { ...value, frames };
+    // A generated, uncoded directive may precede its measured Activity.
+    // The selected occurrence now includes both arguments. Do not publish
+    // the shorter generated label as authoritative wording for that frame.
+    if (frames !== value.frames && frames?.length === 1 && value.attachment === "independent" &&
+        !value.coding && !value.i18n && value.text && frames[0].span.end > value.frames![0].span.end &&
+        bindings.get(frames[0])?.events.some(event => event.owner === frames[0] &&
+          event.representation === "instruction" && event.arguments?.length === 2 &&
+          event.arguments[0].role === AdviceArgumentRole.Duration && event.arguments[1].role === AdviceArgumentRole.Activity &&
+          frames[0].args.indexOf(event.arguments[0]) >= 0 && frames[0].args.indexOf(event.arguments[1]) >= 0) &&
+        value.evidence?.some(proof => proof.lexicalCategory === "instruction" && proof.spans.length === 1 &&
+          proof.spans[0].start === value.frames![0].span.start && proof.spans[0].end === value.frames![0].span.end &&
+          proof.spans[0].text === value.frames![0].sourceText))
+      next = { ...next, text: realizeSelectedInstructionAction(frames[0], "en") || frames[0].sourceText };
     // The lexical warning was complete before the Action selected its Event.
     // Recheck just its composition-only code when the new Activity changes
     // the relation. Keep independently authored labels and Event-local views.
@@ -3257,7 +3270,13 @@ export function selectedActionEventsCompatible(
         // closed here. A provisional bound on a dose can still select its event.
         if (measuredEvent && overlaps(argument.span, event.source) &&
             (argument === localDuration || argument.role === AdviceArgumentRole.Duration && argument.quantity &&
-              selectedActionAttachment(action, dose, method, argument) === "procedure")) return false;
+              selectedActionAttachment(action, dose, method, argument) === "procedure")) {
+          // The local measure can be the very same argument that the
+          // selected procedural Event contributes to its own head.
+          if (event.owner === action && event.representation === "instruction" &&
+              event.arguments?.some(value => equalStructuredValues(value, argument))) continue;
+          return false;
+        }
         // The complete Activity keeps its selected role and governor. A shorter
         // registered head plus location must not weaken that same source into an
         // opaque Time wrapper; genuinely expanded unknown events remain eligible.

@@ -600,7 +600,10 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
     return [{ role: AdviceArgumentRole.Duration, text: source(context, measureStart, measureEnd),
       quantity: { value: quantity.value, unit: quantity.unit,
         ...(quantity.comparator ? { comparator: quantity.comparator } : {}) },
-      normalized: `${quantity.value} ${quantity.unit}`, relation: single.relation as AdviceRelation,
+      normalized: `${quantity.value} ${quantity.unit}`,
+      // An upper bound constrains the interval. Before/After still selects
+      // the anchor and cannot replace the bound on its measure.
+      relation: quantity.bound === "maximum" ? AdviceRelation.Within : single.relation as AdviceRelation,
       span: sourceRange(context, measureStart, measureEnd) },
       { ...single.nominal.argument, relation: single.relation as AdviceRelation,
         span: localTimes ? single.nominal.argument.span : sourceRange(context, single.nominal.start, single.nominal.end) },

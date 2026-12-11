@@ -25,7 +25,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, pendingConditionalTarget, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, unfilledModalAdministration, unifySynsem } from "./unification";
 import { selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -5260,9 +5260,9 @@ function bindSelectedProcedureCourse(
     ] } } };
 }
 
-/** A selected measured hydration nominal can accompany the preceding dose.
- * Its own Time remains an independent administration; only the complete,
- * untimed nominal licenses the procedural Amount at this actual boundary. */
+/** A measured hydration nominal can accompany a preceding dose when
+ * untimed or explicitly dependent on that administration. A separate
+ * schedule leaves the measured drink independent. */
 function fuseSupplementalHydrationAdvice(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
   context: HpsgClauseContext
@@ -5274,14 +5274,23 @@ function fuseSupplementalHydrationAdvice(
   if (!primary?.actionBinding || primary.defaulted || primary.attachmentClass === "procedure" ||
       !binding || binding.preparation || binding.administration || !method || !frame || !nominal ||
       link.kind !== "independent" || !link.implicit || !equalStructuredValues(left.choice, right.choice) ||
-      right.allowance || b.head.schedule || b.valence.prn || b.valence.site || b.cont.clinicalAdjunct ||
-      b.cont.guard || b.cont.scopedAdministrations?.length || b.cont.eventSelections?.length ||
+      right.allowance || b.valence.prn || b.valence.site || b.cont.clinicalAdjunct ||
+      b.cont.guard || b.cont.scopedAdministrations?.length ||
       frame.polarity === AdvicePolarity.Negate || frame.modality ||
       frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||
       selectedActionOrigin(frame) !== selectedActionOrigin(binding.frame) ||
-      !selectedActionOwnsMethod(frame, method) || frame.args.length !== 2 ||
+      !selectedActionOwnsMethod(frame, method) ||
       frame.args.indexOf(binding.argument) < 0 || frame.args.indexOf(nominal) < 0 ||
       !isSupplementalHydrationInstruction(frame, true)) return undefined;
+  const events = b.cont.eventSelections;
+  if (events?.length) {
+    const event = events[0];
+    if (events.length !== 1 || !event.owner || selectedActionOrigin(event.owner) !== selectedActionOrigin(frame) ||
+        event.daughters.length !== 1 || event.daughters[0].recurring ||
+        b.valence.instructionReferences?.length ||
+        referencedAdministrationDaughter(a, b, mergeInstructionAmounts(a, b),
+          [...(a.valence.instructionActions ?? []), frame])?.dose !== primary) return undefined;
+  } else if (b.head.schedule || frame.args.length !== 2) return undefined;
   const owner = primary.actionBinding.administration ?? primary.actionBinding.frame;
   if (!a.valence.instructionActions?.some(action => selectedActionOrigin(action) === selectedActionOrigin(owner)) ||
       !a.head.method || !selectedActionOwnsMethod(owner, a.head.method) ||
@@ -5291,14 +5300,18 @@ function fuseSupplementalHydrationAdvice(
       !closed(first) || !closed(second)) return undefined;
   const procedural = { ...amount!, attachmentClass: "procedure" as const };
   const scopedMethod = { ...method, headClass: "procedure" as const };
-  const scoped = changedMember(right, { ...b,
+  const scopedDaughter: HpsgSynsem = { ...b,
     head: { ...b.head, dose: undefined, method: scopedMethod,
       route: b.head.route ? { ...b.head.route, attachmentClass: "procedure" } : undefined },
     valence: { ...b.valence, instructionAmounts: (b.valence.instructionAmounts ?? [{ dose: amount! }]).map(item =>
       item.dose.actionBinding?.argument === binding.argument &&
       selectedActionOrigin(item.dose.actionBinding.frame) === selectedActionOrigin(frame)
         ? { ...item, dose: procedural, method: scopedMethod } : item) }
-  });
+  };
+  const selectedScope = selectEventDaughters(scopedDaughter, actions, undefined, scopedMethod, undefined, a);
+  if (selectedScope.head.schedule || selectedScope.cont.eventSelections?.some(event =>
+      event.representation !== "instruction")) return undefined;
+  const scoped = changedMember(right, selectedScope);
   const marked = combineSigns(connector, memberSigns.get(scoped)!, context.deps,
     "hpsg.cx.utterance.marked-hydration-advice");
   const selected = marked && combineSigns(first, marked, context.deps,
@@ -5306,10 +5319,12 @@ function fuseSupplementalHydrationAdvice(
   if (!selected || !closed(selected) || selected.synsem.head.dose !== primary ||
       !selected.synsem.valence.instructionActions?.some(action =>
         selectedActionOrigin(action) === selectedActionOrigin(frame) &&
-        frame.args.every(argument => action.args.indexOf(argument) >= 0)) ||
+        frame.args.every(argument => action.args.indexOf(argument) >= 0 ||
+          argument.role === AdviceArgumentRole.Duration && action.args.some(value => equalStructuredValues(value, argument)))) ||
       !selected.synsem.valence.instructionAmounts?.some(item =>
-        item.dose === procedural && item.dose.actionBinding?.argument === binding.argument &&
-        item.dose.actionBinding.nominal === nominal)) return undefined;
+        item.dose.attachmentClass === "procedure" && item.dose.actionBinding?.argument === binding.argument &&
+        item.dose.actionBinding.nominal === nominal &&
+        selectedActionOrigin(item.dose.actionBinding.frame) === selectedActionOrigin(frame))) return undefined;
   const result: HpsgUtteranceMember = { ...left, synsem: selected.synsem, daughters: undefined, daughterLinks: undefined,
     sourceRange: { start: left.sourceRange.start, end: right.sourceRange.end } };
   memberSigns.set(result, selected);
