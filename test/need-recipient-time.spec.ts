@@ -1,0 +1,69 @@
+import { describe, expect, it } from "vitest";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig,
+  toFhirR5Dosages, type ParseOptions } from "../src";
+
+const query = { from: "2026-10-21T01:00:00Z", orderedAt: "2026-10-21T01:00:00Z",
+  timeZone: "UTC", limit: 5, durationValue: 1, durationUnit: "d" as const };
+function views(source: string, options?: ParseOptions) {
+  const parsed = parseSig(source, options);
+  return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+    JSON.parse(JSON.stringify(parsed.fhirNext))];
+}
+
+describe("a preposed need predicate on a communication directive", () => {
+  const page = { instructionActionMap: { page: { code: "page-practitioner", display: "Page",
+    i18n: { th: "เรียก" }, semanticClass: "communicate", procedural: true, argumentParser: "object-duration",
+    argumentParserConfig: { directObjectCategory: "recipient" }, realizer: "object-duration" } } } as const;
+  it.each([
+    ["Take 1 tablet now, PRN call clinic after 2 hours", "call", "after", undefined],
+    ["Take 1 tablet now, if needed call clinic after 2 hours", "call", "after", undefined],
+    ["Take 1 tablet now, if pain persists contact the doctor after 2 hours", "contact", "after", undefined],
+    ["Take 1 tablet now then PRN notify your doctor in 2 hours", "notify", "in", undefined],
+    ["Take 1 tablet now PRN call clinic after 2 hours", "call", "after", undefined],
+    ["กิน 1 เม็ดทันที, ถ้าจำเป็นโทรหาคลินิกหลัง 2 ชั่วโมง", "call", "after", undefined],
+    ["Take 1 tablet now, PRN page clinic in 2 hours", "page-practitioner", "in", page]
+  ] as const)("separates the elapsed time from the dose in %s", (source, lemma, relation, options) => {
+    for (const input of views(source, options)) {
+      const before = JSON.stringify(input);
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      expect(member.asNeeded).not.toBe(true);
+      expect(member.unresolvedFollowUpDose).toBeUndefined();
+      const graph = member.syntax?.instructionGraph;
+      expect(graph?.actions).toMatchObject([{ predicate: { lemma },
+        args: [{ role: "object" }, { role: "duration", relation, quantity: { value: 2, unit: "h" } }] }]);
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+      expect(nextDueDoses(input, query)).toEqual(["2026-10-21T01:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain(relation + " 2 hours");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain((relation === "after" ? "หลัง" : "ในอีก") + " 2 ชั่วโมง");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("keeps an authored event on the recipient directive", () => {
+    for (const input of views("Take 1 tablet now, PRN call clinic after breakfast")) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+        { role: "object", conceptId: "clinic" }, { role: "time", relation: "after", text: "breakfast" }
+      ]);
+      expect(nextDueDoses(input, query)).toEqual(["2026-10-21T01:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(1);
+    }
+  });
+
+  it("keeps an unresolved indication and an explicitly registered homonym", () => {
+    const parsed = parseSig("Take 1 tablet now, PRN contact dermatitis");
+    expect(parsed.meta.canonical.clauses[0].prn?.reason?.text).toBe("contact dermatitis");
+    const reason = { text: "call clinic", coding: { system: "urn:clinic", code: "contact-event" } };
+    for (const options of [{ prnReasonMap: { "call clinic": reason } },
+      { prnReasonSelections: { canonical: "call clinic", resolution: reason } }]) {
+      const selected = parseSig("Take 1 tablet now, PRN call clinic", options);
+      expect(selected.meta.canonical.clauses[0].prn?.reason).toMatchObject(reason);
+    }
+  });
+});
