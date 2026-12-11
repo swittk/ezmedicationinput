@@ -1452,12 +1452,13 @@ function translatedQuantity(
 function argumentTextFallback(arg: AdviceArgument): string {
   // Repeated annotated copies of one finding can supply one authored label.
   // Keep each occurrence on the argument and never choose between alternatives.
-  if (arg.role === AdviceArgumentRole.Condition && !arg.coding && arg.codings?.length &&
+  if (arg.role === AdviceArgumentRole.Condition && (arg.coding || arg.codings?.length) &&
       !arg.text.trim() && !arg.normalized?.trim()) {
-    const first = arg.codings[0], label = first.display?.trim();
-    if (!label) return "";
-    for (let i = 1; i < arg.codings.length; i++) {
-      const other = arg.codings[i];
+    const entries = arg.codings;
+    const first = arg.coding ?? entries?.[0], label = first?.display?.trim();
+    if (!first || !label || !entries?.length) return label ?? "";
+    for (let i = arg.coding ? 0 : 1; i < entries.length; i++) {
+      const other = entries[i];
       if (!codingEquivalent(first, other) || first.version !== other.version || other.display?.trim() !== label)
         return "";
     }
@@ -3375,8 +3376,28 @@ function coveredConditionSupplement(
   // action preceding it changed. A later instruction cannot cover it.
   if (time && direct?.suffix && direct.suffix.toLowerCase() === time.trim().toLowerCase()) time = undefined;
   const guardWording = direct?.guard ?? wording;
-  const measured = missingGuardMeasurement(relation,
-    guardWording && conditionRelationBody(guardWording, relation.kind), wordingLocale, locale);
+  const body = guardWording && conditionRelationBody(guardWording, relation.kind);
+  const condition = relation.condition;
+  // Compare the full selected finding and aspect. Another predicate with
+  // the same aspect cannot cover this one. Reuse the Time already selected
+  // for the row so that a covered suffix is never printed twice.
+  if (condition && !("operator" in condition) && condition.aspect && !condition.measurement) {
+    const guard = localizeConditionRelationText(
+      { ...relation, text: undefined, conditionTiming: undefined }, sourceLocale, locale);
+    if (typeof guard === "string" && guard) {
+      const expected = normalizedInstructionSurface(guard);
+      const actual = normalizedInstructionSurface(guardWording ?? "");
+      if (actual !== expected) {
+        if (timing && actual.startsWith(expected)) {
+          const suffix = time ?? realizeConditionTiming(timing, locale);
+          if (suffix && actual === normalizedInstructionSurface(joinLocalizedTokens(locale, [guard, suffix])))
+            return undefined;
+        }
+        return "(" + (time ? joinLocalizedTokens(locale, [guard, time]) : guard) + ")";
+      }
+    }
+  }
+  const measured = missingGuardMeasurement(relation, body, wordingLocale, locale);
   if (time && !(direct?.terminal ?? terminal)) {
     const guard = measured && !relation.restrictive
       ? getInstructionActionLocaleAdapter(locale).joinConditionLead(
@@ -3406,8 +3427,9 @@ function instructionGraphCondition(
         arg.role === AdviceArgumentRole.Free && arg.text.trim() === body));
     }
     if (sourceCovered) {
-      if (!relation.conditionTiming && !(relation.condition && instructionConditionHasMeasurement(relation.condition)))
-        return undefined;
+      const leaf = relation.condition;
+      if (!relation.conditionTiming && !(leaf && (instructionConditionHasMeasurement(leaf) ||
+          !("operator" in leaf) && leaf.aspect))) return undefined;
       const terminal = Boolean(relation.span && relation.span.end === target.span.end &&
         relation.span.start > target.span.start);
       const text = coveredConditionSupplement(relation, target, sourceLocale, targetLocale,
@@ -4813,9 +4835,9 @@ function realizeInstructionGraphInternal(
       const measured = condition && instructionConditionHasMeasurement(condition);
       const finding = !measured && !relation.text?.trim() && condition && !("operator" in condition) &&
         !condition.text.trim() && !condition.normalized?.trim() &&
-        (codedInstructionConditionDefinition(condition) ||
-          !condition.coding && condition.codings?.length && argumentTextFallback(condition));
-      const needsGuard = measured || relation.conditionTiming || finding;
+        (codedInstructionConditionDefinition(condition) || argumentTextFallback(condition));
+      const needsGuard = measured || relation.conditionTiming || finding ||
+        condition && !("operator" in condition) && condition.aspect;
       // Shared rows must leave the supplement on the actual target below.
       const node = needsGuard && direct.actionIndices.length === 1
         ? nodes.find(item => item.rowIndex === direct.rowIndex && item.actionIndex === relation.toActionIndex)
