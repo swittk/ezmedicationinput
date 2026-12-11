@@ -36,6 +36,14 @@ export function isElapsedRepeatReference(argument: AdviceArgument): boolean {
     (argument.relation === AdviceRelation.After || argument.relation === AdviceRelation.In);
 }
 
+/** After an explicit need marker a recipient head can also start an
+ * indication. An opaque noun alone does not choose that head. An actual
+ * elapsed complement can disambiguate a locally named recipient. */
+export function hasNeedRecipient(frame: AdviceFrame): boolean {
+  const recipient = frame.args.find(arg => arg.role === AdviceArgumentRole.Object);
+  return !!recipient && !!(recipient.conceptId || recipient.coding?.code || frame.args.some(isElapsedRepeatReference));
+}
+
 /** The final argument is the repeat interval. Only an elided object,
  * a selected amount or an explicit medication-dose reference can refer
  * back to the dose. An unrelated object retains its own meaning. */

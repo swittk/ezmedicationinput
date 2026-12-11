@@ -3070,6 +3070,12 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       objectEnd = timeStart;
     }
   }
+  // A recipient followed by a measured delay owns that delay. Its
+  // governor distinguishes when to contact from how long the action lasts.
+  if (duration?.quantity && durationIndex === relIndex + 1 && relIndex > argumentStart &&
+      c.definition.argumentParserConfig?.directObjectCategory === "recipient" &&
+      (c.relation === AdviceRelation.After || c.relation === AdviceRelation.In))
+    duration.relation ??= c.relation;
   if (duration && relationHasGrammarFeature(c.relation, "includeDuration")) duration.relation ??= c.relation;
   let object = objectEnd > argumentStart
     ? argumentFromParts(parts, argumentStart, objectEnd, input,

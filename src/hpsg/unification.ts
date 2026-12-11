@@ -13,7 +13,7 @@ import { selectCalendarRestriction } from "./calendar-restriction";
 import { hasRecurringTiming } from "./schedule-recurrence";
 import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
-import { isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
+import { hasNeedRecipient, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { unmeasuredRepeat, modalRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
@@ -6955,13 +6955,16 @@ function finalizeCombinedSynsem(
       }
     }
   }
-  // A guard between the selected delimiter and a Repeat belongs to
-  // the consequent. Closing it on the preceding dose would leave the
-  // dependent cadence available as a second standing prescription.
+  // A guard between the selected delimiter and its consequent cannot
+  // also close on the prior dose. Otherwise the interval of a Repeat or
+  // a recipient directive can become a standing prescription or delay.
   const indication = left.synsem.valence.prn?.sourceRange;
   const guards = left.synsem.valence.instructionConditionAntecedents;
   const next = guards?.length ? right.synsem.valence.instructionActions?.[0] : undefined;
-  if (guards && next?.predicate.semanticClass === "repeat" && next.polarity !== AdvicePolarity.Negate) {
+  if (guards && next && next.polarity !== AdvicePolarity.Negate &&
+      (next.predicate.semanticClass === "repeat" || right.synsem.valence.instructionDirectives?.some(d =>
+        d.directObjectCategory === "recipient" && selectedActionOrigin(d.frame) === selectedActionOrigin(next) &&
+        hasNeedRecipient(next)))) {
     if (indication && left.synsem.head.dose &&
         left.synsem.head.schedule?.when?.indexOf(EventTiming.Immediate) === 0 &&
         left.tokens[left.tokens.length - 1]?.sourceEnd === indication.end &&

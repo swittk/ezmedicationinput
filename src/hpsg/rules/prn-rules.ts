@@ -2,7 +2,7 @@ import { isRepeatTime } from "../cadence-argument";
 import { prepareInstructionCandidates } from "../procedural-context";
 import { medicationAmountAt, quantityTokenAvailable } from "../quantity-lexicon";
 import { eventOffsetQuantityAt } from "../event-lexicon";
-import { argumentFromConceptDefinition, getMedicationInstructionConcept, isElapsedRepeatReference,
+import { argumentFromConceptDefinition, getMedicationInstructionConcept, hasNeedRecipient, isElapsedRepeatReference,
   medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { relationHasGrammarFeature, resolveActionRelationSurface } from "../../relation-terminology";
 import { actionMatchAt } from "../../instruction-action-parser";
@@ -908,9 +908,9 @@ function prnBoundAt(context: HpsgClauseContext, start: number, lower: string): b
       (maximumOccurrenceAt(context, start + 1) || clinicalDurationAt(context, start + 1, true)));
 }
 
-/** A complete PRN before a timed Repeat is its need predicate. The
- * lexical Action and elapsed or cadence complement license the boundary;
- * ordinary reason nouns and a selected indication still own their text. */
+/** A complete PRN can govern a timed Repeat or a recipient directive.
+ * Its selected complement licenses the boundary. Registered indications
+ * and ordinary reason nouns retain their own text. */
 function preposedNeedCondition(
   context: HpsgClauseContext, tokens: Token[], start: number, next: number
 ): HpsgSign | undefined {
@@ -922,8 +922,9 @@ function preposedNeedCondition(
   const head = context.tokens[next];
   if (!head || !quantityTokenAvailable(context, next)) return;
   const match = actionMatchAt(context.tokens, next, context.options);
-  if (!match?.definition.procedural || match.definition.semanticClass !== "repeat" ||
-      isKnownPrnReasonText(context, head.original)) return;
+  if (!match?.definition.procedural || isKnownPrnReasonText(context, head.original)) return;
+  const repeat = match.definition.semanticClass === "repeat";
+  if (!repeat && match.definition.argumentParserConfig?.directObjectCategory !== "recipient") return;
   const range = rangeFromTokens(tokens)!;
   const text = context.state.input.slice(range.start, range.end);
   const definition = resolveMedicationInstructionConcept(text, context.options) ??
@@ -935,7 +936,9 @@ function preposedNeedCondition(
     if (frame.span.start !== head.sourceStart || frame.predicate.lemma !== match.definition.code ||
         frame.polarity === AdvicePolarity.Negate || frame.modality) continue;
     const time = frame.args[frame.args.length - 1];
-    if (!time || !isElapsedRepeatReference(time) && !isRepeatTime(time)) {
+    if (!repeat) {
+      if (!hasNeedRecipient(frame)) continue;
+    } else if (!time || !isElapsedRepeatReference(time) && !isRepeatTime(time)) {
       const argument = next + match.length;
       const amount = medicationAmountAt(context, argument);
       if (cadenceNominalEnd(context, amount?.end ?? argument) === undefined) continue;

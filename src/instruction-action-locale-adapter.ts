@@ -1,3 +1,4 @@
+import { isElapsedRepeatReference } from "./instruction-concept-terminology";
 import { nativeCallbackFieldsMatch } from "./native-callbacks";
 import { EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind,
   eventRelativeTimeAt, mapIntervalUnit, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
@@ -1527,7 +1528,10 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "object-duration": {
       const object = c.site ? siteRelationObject(c) : c.theme;
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ?? ""}${c.manner ?? ""}${renderThaiAccompaniment(c)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time ?? ""}`;
+      const delay = c.duration && c.frame.args.find(isElapsedRepeatReference);
+      const duration = delay ? (localizeAdviceRelation(delay.relation!, c.locale, "duration") ?? delay.relation) +
+        thaiAsciiSeparated(c.duration) : c.duration ? " " + realizeDurationArgument(c, "") : "";
+      return `${c.label}${object ?? ""}${c.manner ?? ""}${renderThaiAccompaniment(c)}${duration}${time ?? ""}`;
     }
     case "object-time": {
       const object = c.theme ?? c.site;
