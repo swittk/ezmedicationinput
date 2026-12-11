@@ -872,7 +872,7 @@ export function preparationUseDaughters(
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
   const dose = leftSynsem.head.dose, binding = dose?.actionBinding;
   const method = rightSynsem.head.method;
-  if (!binding?.preparation || binding.administration ||
+  if (!dose || !binding?.preparation || binding.administration ||
       left.span.end !== right.span.start ||
       left.consumedTokenIndices.length !== left.span.end - left.span.start ||
       right.consumedTokenIndices.length !== right.span.end - right.span.start) return undefined;
@@ -900,10 +900,36 @@ export function preparationUseDaughters(
   const local = method?.applicationVerb && use && locus?.treatmentLocus &&
     locus.administrationOwner === use && locus.actionOwner?.force === AdviceForce.Sequence
     ? locus.actionOwner : undefined;
-  // A selected support head can consume the whole preparation/application
-  // procedure. Its intervening unmeasured actions retain their own arguments.
+  // A generic support Method can supply Time to the actual application.
+  // The measured preparation, located application and temporal arguments
+  // must all be selected by these two daughters. Keep the specific head.
+  const patient = leftSynsem.valence.site?.actionOwner, located = leftSynsem.head.method;
+  let application: AdviceFrame | undefined;
+  if (patient && located?.applicationVerb && method?.supportVerb && use &&
+      binding.preparation === "amount" && dose.attachmentClass === "procedure" &&
+      !rightSynsem.head.dose && !locus && !method.productFormKey && !method.doseReference &&
+      !method.actionOwner && !method.sourceRanges && !rightSynsem.valence.instructionSupports?.length &&
+      !leftSynsem.valence.prn && !rightSynsem.valence.prn && !leftSynsem.cont.guard && !rightSynsem.cont.guard &&
+      patient.force === AdviceForce.Sequence && !patient.modality && !patient.polarity &&
+      use.force === AdviceForce.Sequence && preparation.span.end <= patient.span.start &&
+      patient.span.end <= use.span.start && selectedActionOwnsMethod(patient, located) &&
+      preparation.args.some(arg => arg.role === AdviceArgumentRole.Destination && arg.span) &&
+      patient.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span)) {
+    const events = rightSynsem.cont.eventSelections;
+    if (use.args.length && events?.length === use.args.length) {
+      let complete = true;
+      for (let i = 0; i < events.length; i++) {
+        const arg = use.args[i], event = events[i];
+        if (arg.role !== AdviceArgumentRole.Time || !arg.span || event.owner !== use ||
+            event.representation !== "schedule" || event.source.start > arg.span.start ||
+            event.source.end !== arg.span.end) { complete = false; break; }
+      }
+      if (complete) application = patient;
+    }
+  }
+  // An intervening unmeasured action retains its own arguments.
   const continuesPreparation = (action: AdviceFrame): boolean =>
-    (action === local || action.predicate.semanticClass === "prepare" ||
+    (action === local || action === application || action.predicate.semanticClass === "prepare" ||
       // An intervening resultative process can still govern the prepared
       // amount. Its result provides no independent application recipient.
       method?.applicationVerb && action.predicate.semanticClass === "apply" &&
@@ -1013,8 +1039,19 @@ export function preparationUseDaughters(
     rightSynsem = { ...rightSynsem, head: { ...rightSynsem.head, method: { ...selected,
       headClass: "administration", doseReference: { frame: use, argument: reference } } } };
   }
+  if (application) {
+    const selected = leftSynsem.head.method!;
+    if (!selected.sourceRange || selected.actionOwner || selected.sourceRanges || method.sourceRanges) return undefined;
+    // Keep both Method sources for Event ownership. The selected support
+    // is now a complement, so it cannot also emit a separate instruction.
+    rightSynsem = { ...rightSynsem, valence: { ...rightSynsem.valence, instructionSupports: [
+      { frame: use, sourceRange: method.sourceRange, administration: application }
+    ] } };
+    leftSynsem = { ...leftSynsem, head: { ...leftSynsem.head, method: { ...selected,
+      sourceRanges: [selected.sourceRange, method.sourceRange] } } };
+  }
   return { left: { ...leftSynsem, head: { ...leftSynsem.head, dose: { ...dose,
-    attachmentClass: "administration", actionBinding: { ...binding, administration: use } } } }, right: rightSynsem };
+    attachmentClass: "administration", actionBinding: { ...binding, administration: application ?? use } } } }, right: rightSynsem };
 }
 
 /** A consuming head's selected Immediate remains local when another selected

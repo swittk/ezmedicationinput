@@ -6513,7 +6513,13 @@ function fuseReferencedMembers(
     if (preparation) {
       if (!primary.preparation || !primary.administration ||
           selectedActionOrigin(primary.frame) !== selectedActionOrigin(binding.frame) ||
-          !selectedActionOwnsMethod(primary.administration, b.head.method!)) return undefined;
+          !selectedActionOwnsMethod(primary.administration, b.head.method!) &&
+          !(b.head.method?.supportVerb && a.head.method?.applicationVerb &&
+            selectedActionOwnsMethod(primary.administration, a.head.method) &&
+            selected.synsem.valence.site?.actionOwner === primary.administration &&
+            selected.synsem.valence.instructionSupports?.some(support =>
+              support.administration === primary.administration &&
+              selectedActionOwnsMethod(support.frame, b.head.method!)))) return undefined;
     } else if (selectedActionOrigin(primary.administration ?? primary.frame) !==
         selectedActionOrigin(binding.administration ?? binding.frame)) return undefined;
   }

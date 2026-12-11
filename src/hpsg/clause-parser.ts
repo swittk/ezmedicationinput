@@ -2481,6 +2481,134 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   };
 }
 
+/** A terminal support Method has its own complete Time arguments.
+ * A measured preparation before the implicit sequence delimiter can
+ * combine with that Method, but cannot govern a bare interior Time. */
+function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { limit, tokens } = context;
+  const transfers = context.clinicalCache.preparationDestinations;
+  if (transfers?.size !== 1) return;
+  const [destination, binding] = transfers.entries().next().value!;
+  const preparer = selectedActionOrigin(binding.frame);
+  let support: HpsgSign | undefined, selected: HpsgSign | undefined, seam = -1;
+  for (const entries of starts) for (const { sign } of entries ?? []) {
+    if (!sign || sign.warnings?.length) return;
+    const { head, valence, nonlocal, cont } = sign.synsem;
+    if (valence.prn || valence.instructionReferences || valence.instructionCondition ||
+        valence.instructionConditionAntecedents || valence.relativeInterval || valence.instructionSiteEllipsis ||
+        nonlocal?.scopeRequirements?.length || cont.condition || cont.guard || cont.regimenAdjustment ||
+        cont.coordinationMarker?.coordination === "disjunction" || head.method?.doseReference) return;
+    if (head.dose) {
+      if (head.dose.actionBinding !== binding) return;
+      if (sign.type === "instruction-sign" && sign.span.end === destination.span.end) selected = sign;
+    }
+    if (sign.type === "connector-sign" && cont.instructionRelationMarkers?.[0]?.implicit && !support)
+      seam = sign.span.start;
+    if (!head.method?.supportVerb || sign.type !== "method-sign") continue;
+    const frame = valence.instructionActions?.[0];
+    if (!frame?.args.length || frame.args[0].role !== AdviceArgumentRole.Time) continue;
+    if (support || valence.instructionActions!.length !== 1 || frame.modality || frame.polarity ||
+        frame.force !== AdviceForce.Sequence || frame.span.start !== sign.tokens[0].sourceStart ||
+        !selectedActionOwnsMethod(frame, head.method)) return;
+    support = sign;
+  }
+  if (!support || !selected || seam <= destination.span.end) return;
+  const frame = support.synsem.valence.instructionActions![0], origin = selectedActionOrigin(frame);
+  const start = support.span.start;
+  const link = soleSequenceLink(starts[seam]);
+  if (!link || link.span.end !== start || preparer.span.end > tokens[seam].sourceStart ||
+      !link.synsem.cont.instructionRelationMarkers![0].implicit) return;
+  let stop = support.span.end;
+  for (const argument of frame.args) {
+    if (argument.role !== AdviceArgumentRole.Time || !argument.span) return;
+    let next = 0;
+    for (const { sign } of starts[stop] ?? []) {
+      const events = sign?.synsem.cont.eventSelections;
+      if (!sign || !sign.synsem.head.schedule || events?.length !== 1 || events[0].owner ||
+          events[0].representation !== "schedule" || events[0].source.end !== argument.span.end) continue;
+      if (next && next !== sign.span.end) return;
+      next = sign.span.end;
+    }
+    if (!next) return;
+    stop = next;
+  }
+  if (tokens[stop - 1].sourceEnd !== frame.span.end) return;
+  let warning: AdviceFrame | undefined;
+  if (stop < limit) {
+    const marker = soleSequenceLink(starts[stop]);
+    if (!marker?.synsem.cont.instructionRelationMarkers![0].implicit) return;
+    for (const { sign } of starts[marker.span.end] ?? []) {
+      const actions = sign?.synsem.valence.instructionActions;
+      if (!sign || sign.span.end !== limit || actions?.length !== 1 ||
+          actions[0].force !== AdviceForce.Warning || actions[0].polarity !== AdvicePolarity.Negate) return;
+      if (warning && warning !== selectedActionOrigin(actions[0])) return;
+      warning = selectedActionOrigin(actions[0]);
+    }
+    if (!warning) return;
+  }
+  // One selected patient Site follows the transfer. A second possible
+  // recipient, an open reference or a crossing lexical sign keeps the
+  // original unrestricted chart.
+  let recipient: AdviceFrame | undefined;
+  for (const entries of starts) for (const { sign } of entries ?? []) {
+    if (!sign || sign === link) continue;
+    if (sign.span.start < seam && sign.span.end > seam) return;
+    const heads = sign.synsem.valence.instructionActions;
+    if (!heads) continue;
+    for (const head of heads) {
+      if (sign.span.start < seam && head.span.end > tokens[seam].sourceStart) return;
+      if (sign.span.start >= start && sign.span.start < stop && selectedActionOrigin(head) !== origin) return;
+    }
+    const method = sign.synsem.head.method;
+    if (!method || method.supportVerb || method.procedureHead || sign.span.start >= seam) continue;
+    if (method.headClass !== "administration" || heads.length !== 1 || heads[0].modality || heads[0].polarity ||
+        !selectedActionOwnsMethod(heads[0], method) || heads[0].span.start <= preparer.span.end ||
+        !heads[0].args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span)) return;
+    const patient = selectedActionOrigin(heads[0]);
+    if (recipient && recipient !== patient) return;
+    recipient = patient;
+  }
+  if (!recipient) return;
+  const bound = selected.span;
+  function owns(root: HpsgSign): boolean {
+    const u = root.synsem.cont.utterance;
+    if (u && (u.members.length !== 1 || u.pending || u.mealPattern ||
+        u.members[0].choice || u.members[0].allowance)) return false;
+    const b = u ? u.members[0].synsem : root.synsem;
+    const patient = b.valence.site?.actionOwner, amount = b.head.dose?.actionBinding;
+    if (!patient || selectedActionOrigin(patient) !== recipient || !b.head.method ||
+        !selectedActionOwnsMethod(patient, b.head.method) || !selectedActionOwnsMethod(frame, b.head.method) ||
+        !amount || amount.administration !== patient || selectedActionOrigin(amount.frame) !== preparer ||
+        amount.argument !== binding.argument || b.head.dose?.attachmentClass !== "administration" ||
+        !b.valence.instructionSupports?.some(s => s.administration === patient &&
+          selectedActionOrigin(s.frame) === origin) || !b.head.schedule ||
+        warning && !b.valence.instructionActions?.some(a => selectedActionOrigin(a) === warning &&
+          a.polarity === AdvicePolarity.Negate && a.force === AdviceForce.Warning)) return false;
+    const events = b.cont.eventSelections;
+    if (!events) return false;
+    let i = 0;
+    for (const event of events) {
+      if (!event.owner || selectedActionOrigin(event.owner) !== origin) continue;
+      if (event.representation !== "schedule" || event.source.end !== frame.args[i++]?.span?.end) return false;
+    }
+    return i === frame.args.length;
+  }
+  return {
+    admits(low: number, high: number): boolean {
+      if (low < bound.start && high > bound.start && high < bound.end ||
+          low > bound.start && low < bound.end && high > bound.end) return false;
+      return high <= seam || low >= start || !low && high === start ||
+        (low === seam || low === 0) && (high === stop || high === limit);
+    },
+    // A reading that leaves these selected obligations open cannot
+    // displace their complete realization in a source-spanning root.
+    compareRoots(candidate: HpsgSign, prior: HpsgSign) {
+      return Number(owns(candidate)) - Number(owns(prior));
+    },
+    owns
+  };
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   connectedLexicon(context, first, rows) {
     if (first.type !== "medication-guard-phrase" || !first.synsem.valence.instructionCondition?.clinicalGuard ||
@@ -2503,7 +2631,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   directiveDomains(context, starts) {
     if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps) ||
         !nativeDependencyOptions(context)) return;
-    return directiveDomains(context, starts) ?? guardedDirectiveDomains(context, starts);
+    return scheduledSupport(context, starts) ?? directiveDomains(context, starts) ?? guardedDirectiveDomains(context, starts);
   },
   stagedDirectiveDomains(context) {
     // closedCoverage already proved the selected native source membership.
