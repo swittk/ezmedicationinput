@@ -1153,7 +1153,7 @@ function foldThaiPostunitFraction(
   const qualified = whole.kind === LexKind.Word
     ? doseComparatorNumberAt(tokens, end - 2, end - 1, word) : undefined;
   // A half after the shared unit qualifies the last written number.
-  const range = elapsed && whole.kind === LexKind.NumberRange;
+  const range = whole.kind === LexKind.NumberRange;
   const cardinal = range ? whole.high : whole.kind === LexKind.Number ? whole.value
     : qualified?.value ?? DOSE_NUMBER_WORDS.get(word);
   const part = DOSE_FRACTION_WORDS.get(fraction.canonical ?? fraction.lower);
