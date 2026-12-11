@@ -703,7 +703,8 @@ function hasInstructionWitnesses(rows: HpsgInstructionFeature[] | undefined, sco
 function composeMaterialReferenceInstructions(
   left: HpsgSynsem, right: HpsgSynsem, actions: AdviceFrame[] | undefined,
   instructions: HpsgInstructionFeature[] | undefined, context: HpsgUnificationContext,
-  split: number | undefined, pendingConditionTargets?: readonly AdviceFrame[]
+  split: number | undefined, pendingConditionTargets?: readonly AdviceFrame[],
+  dischargedManners?: ReadonlySet<HpsgInstructionFeature>
 ): { actions: AdviceFrame[]; instructions: HpsgInstructionFeature[] | undefined } | undefined {
   const leftActions = left.valence.instructionActions, rightActions = right.valence.instructionActions;
   if (!actions?.length || !leftActions?.length || !rightActions?.length) return undefined;
@@ -796,10 +797,15 @@ function composeMaterialReferenceInstructions(
   };
   // The witness is licensed before provider labels are installed. Neither
   // requested locale nor its translations can change its ownership or polarity.
-  if (native && (!rows || rows.length < 2))
+  // A local Manner is discharged from independent publication when its Action
+  // differs from the canonical Method. The very same daughter can still support
+  // a joint qualifier replacing an actual remaining instruction.
+  const local = hasJoint && rows?.length && dischargedManners ? Array.from(dischargedManners) : undefined;
+  const witnesses = local ? rows!.concat(local) : rows;
+  if (native && (!witnesses || witnesses.length < 2))
     return bindings?.length ? { actions: selected, instructions: rows } : undefined;
   const codingFrames = selectedAdviceCodingFrames(actions, left, right) ?? actions;
-  if (native && !hasInstructionWitnesses(rows, codingFrames !== actions))
+  if (native && !hasInstructionWitnesses(witnesses, codingFrames !== actions))
     return bindings?.length ? { actions: selected, instructions: rows } : undefined;
   const supportingOccurrences: AdviceFrame[][] = [];
   // A reference or joint must select a witness on each daughter.
@@ -851,8 +857,10 @@ function composeMaterialReferenceInstructions(
     frames.sort((a, b) => a.span.start - b.span.start);
     const candidate: HpsgInstructionFeature = { text: definition.text, frames };
     if (!rows?.length) continue;
-    const covered = rows.filter(row => !row.coding && !row.i18n && !row.unresolvedMaximum && !row.textualMaximum &&
-      instructionRefines(candidate, row));
+    const covers = (row: HpsgInstructionFeature) =>
+      !row.coding && !row.i18n && !row.unresolvedMaximum && !row.textualMaximum && instructionRefines(candidate, row);
+    const covered = rows.filter(covers);
+    if (joined && covered.length && local) for (const row of local) if (covers(row)) covered.push(row);
     // A narrower registered warning may already have consumed the final
     // uncoded row. Only a new joint over exact, strictly smaller components
     // can add a summary without replacing any of the constituent rows.
@@ -4563,7 +4571,7 @@ export function unifySynsem(
       left.valence.instructionActions?.length && right.valence.instructionActions?.length
     ? composeMaterialReferenceInstructions(left, right, instructionActions, mergedInstructions, context,
         left.valence.instructionActions === leftActions && right.valence.instructionActions === rightActions
-          ? split : undefined, pendingConditionTargets)
+          ? split : undefined, pendingConditionTargets, manners?.consumed)
     : undefined;
   if (materialReferences) instructionActions = materialReferences.actions;
   // A successful ordered merge has selected its exact Action, instruction
