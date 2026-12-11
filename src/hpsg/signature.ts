@@ -563,6 +563,8 @@ export interface HpsgGuardFeature {
   operator?: "all" | "any" | "not";
   marker?: "if" | "only-if" | "unless";
   intervalEligibility?: true;
+  /** An explicit window qualifies the observation on this predicate. */
+  observationDuration?: true;
   licensesBareIf?: true;
 }
 

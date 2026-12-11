@@ -172,7 +172,8 @@ export function medicationConditionAtomLexeme(input: string, lexicon = medicatio
   if (lexicon.measurementChange.test(observationHead) ||
       observationWindow && lexicon.measurement.test(observationHead) || dayInvariant) {
     return { expression: { kind: "predicate", value: { kind: "text", text },
-      ...(dayInvariant ? { dayInvariant: true as const } : {}) }, licensesBareIf: true };
+      ...(dayInvariant ? { dayInvariant: true as const } : {}) }, licensesBareIf: true,
+      ...(observationWindow && !dayInvariant ? { observationDuration: true as const } : {}) };
   }
   const headless = text.match(lexicon.headlessMeasurement);
   if (headless && Number.isFinite(Number(headless[2]))) {

@@ -740,6 +740,14 @@ export function guardHasMeasurement(value: MedicationCondition): boolean {
     value.kind === "not" && guardHasMeasurement(value.condition);
 }
 
+/** A bounded observation is a complete predicate only before an explicitly
+ * prospective treatment course. Its duration cannot become a course itself. */
+function licensesFollowingCourse(
+  scope: MaximumPredicateScope, predicate: HpsgSign | undefined, prospective?: boolean
+): boolean {
+  return scope === "measurement" || !!(prospective && predicate?.synsem.cont.guard?.observationDuration);
+}
+
 /** Only the final predicate daughter supplies scope for a following limit or prospective course. */
 function guardFinalPredicateScope(value: HpsgGuardExpression, lexicon: MedicationConditionLexicalFeatures, options?: ParseOptions): MaximumPredicateScope {
   if (value.kind === "coordination") {
@@ -1525,7 +1533,7 @@ interface IndependentMaximumDaughter {
 
 function intrinsicConditionSign(
   context: HpsgClauseContext, start: number, markerEnd: number, end: number,
-  relation: AdviceRelation, requiredPredicate?: "measurement" | "known" | "known-or-explicit-state",
+  relation: AdviceRelation, requiredPredicate?: "measurement" | "prospective-course" | "known" | "known-or-explicit-state",
   followingMaximum?: { start: number; value: Parameters<typeof isIndependentMaximum>[2] },
   independentMaxima?: readonly IndependentMaximumDaughter[]
 ): HpsgSign | undefined {
@@ -1573,8 +1581,9 @@ function intrinsicConditionSign(
   if (requiredPredicate) {
     if (!expression) return undefined;
     const scope = guardFinalPredicateScope(expression, lexicon, context.options);
-    if (requiredPredicate === "measurement" && scope !== "measurement") return undefined;
-    if (requiredPredicate !== "measurement" && scope === "unresolved" &&
+    if (requiredPredicate === "measurement" || requiredPredicate === "prospective-course") {
+      if (!licensesFollowingCourse(scope, selected.sign, requiredPredicate === "prospective-course")) return undefined;
+    } else if (scope === "unresolved" &&
         !(expression.kind === "predicate" && expression.instruction)) {
       if (requiredPredicate === "known") return undefined;
       requiresExplicitStateGuard = true;
@@ -1669,8 +1678,8 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
       ? clinicalDurationAt(context, header.valueIndex, true, courseDurationUnit)?.end ?? header.tokenEnd
       : courseContinuationDurationAt(context.tokens, cursor, context.limit)?.end;
     if (courseEnd !== undefined && courseEnd <= context.limit) {
-      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation, "measurement",
-        undefined, independentMaxima);
+      const predicate = intrinsicConditionSign(context, start, markerEnd, token.sourceStart, relation,
+        header?.prospective ? "prospective-course" : "measurement", undefined, independentMaxima);
       if (predicate) signs.push(predicate);
     }
     // A complete typed Maximum supplies another intrinsic predicate extent.
@@ -2148,10 +2157,10 @@ function parseMedicationGuardAt(
       if (!guard?.synsem.cont.clinicalAdjunct?.condition) continue;
       const expression = predicate?.synsem.cont.guard?.expression;
       const predicateScope = expression ? guardFinalPredicateScope(expression, lexicon, options) : "unresolved";
-      // A complete prospective course can follow a closed measurement. Bare
-      // durations and opaque observation histories keep their original scope.
+      // An observation window closes its predicate before a separately
+      // marked prospective course. Preserve the full observation as text.
       if (maximum ? !isIndependentMaximum(lexicalContext, index, maximum, predicateScope) :
-          predicateScope !== "measurement") continue;
+          !licensesFollowingCourse(predicateScope, predicate, header?.prospective)) continue;
       end = boundary;
       scopedGuard = guard;
       break;
