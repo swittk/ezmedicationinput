@@ -47,6 +47,21 @@ describe("procedural arguments and their source", () => {
     }
   });
 
+  it("retains the preparation, twice-daily use and terminal prohibition in an unpunctuated course", () => {
+    const source = "เขย่าขวดก่อนใช้ เทผลิตภัณฑ์ลงฝ่ามือ 1-2 มิลลิลิตร ผสมน้ำเล็กน้อยถูให้เกิดฟอง ทำความสะอาดบริเวณภายนอกจุดซ่อนเร้น จากนั้นล้างด้วยน้ำสะอาด ใช้วันละ 2 ครั้ง เช้าเย็น (ห้ามสวนล้างช่องคลอด).";
+    const parsed = parseSig(source, { locale: "th" });
+    const actions = parsed.meta.canonical.clauses.flatMap(clause => clause.instructionGraph?.actions ?? []);
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["shake", "pour", "mix", "rub", "clean", "rinse", "douche"]);
+    expect(actions[1].args).toMatchObject([{ role: "theme" }, { role: "destination", text: "ฝ่ามือ" },
+      { role: "amount", quantity: { range: { low: 1, high: 2 }, unit: "mL" } }]);
+    expect(actions[4].args[0]).toMatchObject({ role: "site", text: "บริเวณภายนอกจุดซ่อนเร้น" });
+    expect(actions[6]).toMatchObject({ polarity: "negate", args: [{ role: "site", text: "ช่องคลอด" }] });
+    for (const dosage of [parsed.fhir[0], parsed.fhirNext.step![0].component[0]]) {
+      expect(dosage.doseAndRate?.[0].doseRange).toMatchObject({ low: { value: 1, unit: "mL" }, high: { value: 2, unit: "mL" } });
+      expect(dosage.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d", when: ["MORN", "EVE"] });
+    }
+  });
+
   it("retains unfamiliar wording within an activity", () => {
     const source = "Clean wound before shake mystery bottle";
     const parsed = parseSig(source);
