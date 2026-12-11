@@ -43,6 +43,10 @@ export interface HpsgLexicalClosure<TContext> {
   completedNativeRoot?(context: TContext): ((root: HpsgSign) => boolean) | undefined;
   stagedDirectiveDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]):
     { admits(start: number, end: number): boolean; owns(root: HpsgSign): boolean } | undefined;
+  /** A compulsory terminal can support a connected lexical cover.
+   * The grammar must certify every requested argument and the whole cover. */
+  connectedLexicon?(context: TContext, first: HpsgSign,
+    rows: () => readonly (readonly { sign: HpsgSign }[] | undefined)[] | undefined): HpsgSign | LocalChartDomains | undefined;
   /** Best-only normal form over the admitted lexical daughters. */
   lexicalRoot?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): HpsgSign | undefined;
   /** Complete local readings of independently governed source members. */
@@ -1213,36 +1217,92 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     }
   };
 
-  for (let index = 0; index < limit; index += 1) {
-    const lexicalRules = grammar.lexicalRules;
-    for (let ruleIndex = 0; ruleIndex < lexicalRules.length; ruleIndex++) {
-      const rule = lexicalRules[ruleIndex];
-      const matches = rule.match(context, index);
-      for (let matchIndex = 0; matchIndex < matches.length; matchIndex++) {
-        const sign = matches[matchIndex];
-        enqueue(sign);
-        if (lexicalClosure?.bindArguments && (sign.type === "site-sign" &&
-            (byEnd[sign.span.start]?.[0].sign?.type === "instruction-sign" ||
-             byEnd[sign.span.start]?.[0].sign?.type === "dose-sign") ||
-            sign.type === "event-nominal-sign" && sign.synsem.cont.eventSyntax?.kind === "nominal" &&
-            sign.synsem.cont.eventSyntax.nominal.siteValence === "action" ||
-            sign.type === "instruction-sign" && sign.tokens.length > 1 &&
-            sign.synsem.valence.instructionActions?.length === 1) &&
-            agenda[agenda.length - 1]?.sign === sign)
-          (argumentsToBind ??= []).push(agenda[agenda.length - 1]);
-        const syntax = sign.synsem.cont.eventSyntax;
-        if (syntax?.kind === "modifier" && !syntax.article && lexicalClosure &&
-            agenda.length && agenda[agenda.length - 1].sign === sign)
-          (modifiers ??= []).push(agenda[agenda.length - 1]);
-        const openCandidate = hasOpenInstructionDirective(sign.synsem) || sign.synsem.valence.site?.lateralComplementRequired || syntax?.kind === "modifier" ||
-          syntax?.kind === "nominal" && syntax.nominal.kind === "opaque";
-        if (lexicalCoverage && !openCandidate)
-          for (const token of sign.consumedTokenIndices) lexicalCoverage[token] = 1;
+  const coversTokens = (sign: HpsgSign): boolean => {
+    const syntax = sign.synsem.cont.eventSyntax;
+    const openCandidate = hasOpenInstructionDirective(sign.synsem) || sign.synsem.valence.site?.lateralComplementRequired || syntax?.kind === "modifier" ||
+      syntax?.kind === "nominal" && syntax.nominal.kind === "opaque";
+    return !openCandidate;
+  };
+  const admitLexeme = (sign: HpsgSign): void => {
+    enqueue(sign);
+    if (lexicalClosure?.bindArguments && (sign.type === "site-sign" &&
+        (byEnd[sign.span.start]?.[0].sign?.type === "instruction-sign" ||
+         byEnd[sign.span.start]?.[0].sign?.type === "dose-sign") ||
+        sign.type === "event-nominal-sign" && sign.synsem.cont.eventSyntax?.kind === "nominal" &&
+        sign.synsem.cont.eventSyntax.nominal.siteValence === "action" ||
+        sign.type === "instruction-sign" && sign.tokens.length > 1 &&
+        sign.synsem.valence.instructionActions?.length === 1) &&
+        agenda[agenda.length - 1]?.sign === sign)
+      (argumentsToBind ??= []).push(agenda[agenda.length - 1]);
+    const syntax = sign.synsem.cont.eventSyntax;
+    if (syntax?.kind === "modifier" && !syntax.article && lexicalClosure &&
+        agenda.length && agenda[agenda.length - 1].sign === sign)
+      (modifiers ??= []).push(agenda[agenda.length - 1]);
+    if (lexicalCoverage && coversTokens(sign))
+      for (const token of sign.consumedTokenIndices) lexicalCoverage[token] = 1;
+  };
+
+  // A complete root is assembled from adjacent daughters. Start at the
+  // compulsory first sign and extend *every* lexical path. A selected
+  // interior, a gap or an uncertified domain needs the full inventory.
+  const lexicalRules = grammar.lexicalRules;
+  let requested: ({ sign: HpsgSign }[] | undefined)[] | undefined;
+  let connected: LocalChartDomains | undefined;
+  const requestCover = (first: HpsgSign) => {
+    if (!lexicalClosure?.adjacentSpans?.(context, grammar)) return;
+    const rows: ({ sign: HpsgSign }[] | undefined)[] = [[{ sign: first }]];
+    const prefix = new Uint8Array(limit + 1);
+    prefix[0] = 2;
+    const extend = (sign: HpsgSign, start: number): boolean => {
+      const end = sign.span.end;
+      if (sign.span.start !== start || !Number.isInteger(end) || end <= start || end > limit ||
+          sign.selectedScheduleDaughters?.length) return false;
+      for (const rule of selectedRules) if (typeMatches(sign.type, rule.left) &&
+          rule.selectedDaughters!(context, sign).length) return false;
+      // 1 reaches a possible boundary. 2 also witnesses lexical coverage
+      // of every token, so no production across unparsed text is needed.
+      if (prefix[start] === 2 && sign.consumedTokenIndices.length === end - start && coversTokens(sign))
+        prefix[end] = 2;
+      else if (!prefix[end]) prefix[end] = 1;
+      return true;
+    };
+    if (!extend(first, 0)) return;
+    requested = rows;
+    for (let start = first.span.end; start < limit; start++) {
+      if (!prefix[start]) continue;
+      const row: { sign: HpsgSign }[] = [];
+      rows[start] = row;
+      let valid = true;
+      for (const rule of lexicalRules) for (const sign of rule.match(context, start)) {
+        row.push({ sign });
+        if (!extend(sign, start)) valid = false;
       }
+      if (!valid) return;
+    }
+    if (prefix[limit] === 2) return rows;
+  };
+
+  for (let index = 0; index < limit; index++) {
+    // Reuse already requested terminals in grammar order even when a
+    // complete cover could not be certified. Never rerun their matchers.
+    const existing = requested?.[index];
+    if (existing) {
+      for (const entry of existing) admitLexeme(entry.sign);
+    } else if (!connected) {
+      for (const rule of lexicalRules)
+        for (const sign of rule.match(context, index)) admitLexeme(sign);
+    }
+    if (!index && options.bestOnly && projectRootRanks && lexicalClosure?.connectedLexicon &&
+        byStart[0]?.length === 1 && byStart[0][0].sign) {
+      const first = byStart[0][0].sign;
+      const proof = lexicalClosure.connectedLexicon(context, first, () => requestCover(first));
+      if (proof && "span" in proof) {
+        if (closedRoot(proof, limit)) return { best: proof };
+      } else connected = proof;
     }
   }
   if (argumentsToBind) lexicalClosure!.bindArguments!(context, argumentsToBind, byStart, byEnd);
-  if (options.bestOnly && lexicalClosure?.lexicalRoot) {
+  if (!connected && options.bestOnly && lexicalClosure?.lexicalRoot) {
     const best = lexicalClosure.lexicalRoot(context, byStart);
     if (best && closedRoot(best, limit)) return { best };
   }
@@ -1267,7 +1327,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   // holds no second meaning index and is discarded if materialization fails.
   let pendingAdmission: ChartAdmission | undefined;
   const independent = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size &&
-    lexicalClosure?.resolve ? lexicalClosure.independentMembers?.(context, byStart) : undefined;
+    lexicalClosure?.resolve ? connected ?? lexicalClosure.independentMembers?.(context, byStart) : undefined;
   if (independent) {
     stagedRules.clear();
     recordingOrder = false;

@@ -2482,6 +2482,13 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
 }
 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
+  connectedLexicon(context, first, rows) {
+    if (first.type !== "medication-guard-phrase" || !first.synsem.valence.instructionCondition?.clinicalGuard ||
+        !canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
+    const starts = rows();
+    if (starts) return guardedCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ??
+      guardedMemberDomains(context, starts);
+  },
   lexicalRoot(context, starts) {
     if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
     return scalarCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ??
