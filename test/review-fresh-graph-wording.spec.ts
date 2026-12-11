@@ -1963,3 +1963,82 @@ describe("Independent timing on a supplied conditional instruction", () => {
     }
   });
 });
+
+type Q223Api = typeof import("../src/index");
+type Q223Fixture = {
+  id: string; family: "weekday" | "guard" | "frame" | "boolean" | "amount";
+  row: FhirDosage; graph?: CanonicalInstructionGraph;
+  predicate?: import("../src").MedicationCondition; days?: import("../src").FhirDayOfWeek[];
+  independent?: boolean; qualified?: boolean; operator?: "any" | "all"; value?: number; role?: string;
+  conditionKey?: string;
+};
+export function q223Fixtures(M: Q223Api): Q223Fixture[] {
+  const { AdviceArgumentRole: A, AdviceRelation: L, AdviceForce: F, FhirPeriodUnit: U } = M;
+  const result: Q223Fixture[] = [];
+  const row = (graph?: CanonicalInstructionGraph): FhirDosage => ({
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: U.Day, timeOfDay: ["08:00:00"] } },
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    ...(graph ? { extension: [M.buildInstructionGraphExtension(graph)!] } : {})
+  });
+  for (const [role, value, id] of [
+    ["ordered", undefined, "ordered-incomplete"], ["ordered", 0, "ordered-zero"],
+    ["ordered", 2, "ordered-numeric"], ["calculated", undefined, "calculated-incomplete"]
+  ] as const) {
+    const input = row();
+    input.doseAndRate = [{ type: { coding: [{
+      system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: role
+    }] }, doseQuantity: { ...(value === undefined ? {} : { value }), unit: "mg" } }];
+    result.push({ id, family: "amount", row: input, value, role });
+  }
+  return result;
+}
+export function q223Native(f: Q223Fixture): import("../src").CanonicalCourse {
+  const repeat = f.row.timing!.repeat!, source = f.graph?.sourceText ?? "";
+  return { kind: "course", stages: [{ administrations: [{
+    kind: "administration",
+    amounts: f.row.doseAndRate!.map(amount => ({ quantity: structuredClone(amount.doseQuantity),
+      ...(amount.type ? { role: structuredClone(amount.type) } : {}) })),
+    schedule: { recurrence: { frequency: repeat.frequency, period: repeat.period,
+      periodUnit: repeat.periodUnit, clocks: structuredClone(repeat.timeOfDay) } },
+    ...(f.predicate ? { predicate: structuredClone(f.predicate) } : {}),
+    ...(f.days ? { excludedWeekdays: [...f.days] } : {}),
+    ...(f.graph ? { syntax: { kind: "administration" as const, rawText: source,
+      raw: { text: source, start: 0, end: source.length }, leftovers: [], evidence: [], confidence: 1,
+      instructionGraph: structuredClone(f.graph) } } : {})
+  }] }] };
+}
+export function q223Views(M: Q223Api, f: Q223Fixture) {
+  const native = q223Native(f), projection = M.projectCanonicalCourse(native);
+  const fresh = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
+  return [
+    { form: "native", input: native },
+    { form: "directR5", input: fresh([f.row]) },
+    { form: "directR6", input: fresh({ step: [{ component: [f.row] }] } as FhirR6DosageInstruction) },
+    { form: "projectedR5", input: fresh(M.toFhirR5Dosages(projection.fhirNext)) },
+    { form: "projectedR6", input: fresh(projection.fhirNext) }
+  ];
+}
+
+import * as Q223 from "../src/index";
+describe("FULL622223 complete authored instruction ownership", () => {
+  it.each(q223Fixtures(Q223))("preserves complete selected clinical meaning: $id", fixture => {
+    const original = structuredClone(fixture);
+    for (const { form, input } of q223Views(Q223, fixture)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(member.amounts?.[0].quantity, form).toMatchObject(fixture.row.doseAndRate![0].doseQuantity!);
+      expect(member.amounts?.[0].role, form).toEqual(fixture.row.doseAndRate![0].type);
+      if (fixture.value === undefined) {
+        expect(en, form).toContain((fixture.role === "ordered" ? "Ordered" : "Calculated") + " dose: unspecified mg");
+        expect(member.amounts?.[0].quantity?.value, form).toBeUndefined();
+      } else {
+        expect(en, form).toContain("Use " + fixture.value + " mg");
+        expect(en, form).not.toContain("Ordered dose:");
+      }
+      expect(input, form).toStrictEqual(before);
+    }
+    expect(fixture).toStrictEqual(original);
+  });
+});
