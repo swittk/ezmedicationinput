@@ -1,5 +1,18 @@
 {
   "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-action",
+  "bareProhibitions": [
+    {
+      "action": "take",
+      "aliases": ["รับประทาน", "รับประทานยา", "กิน", "กินยา", "ทาน", "ทานยา"],
+      "i18n": { "en": "take by mouth" }
+    },
+    {
+      "action": "take",
+      "aliases": ["take"],
+      "complement": "meal_state",
+      "i18n": { "en": "take by mouth" }
+    }
+  ],
   "actions": [
     {
       "code": "drive",

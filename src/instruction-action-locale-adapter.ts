@@ -1,5 +1,5 @@
 import { nativeCallbackFieldsMatch } from "./native-callbacks";
-import { EVERY_INTERVAL_TOKENS_DATA, LIST_SEPARATORS, coordinationConnectorKind,
+import { EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind,
   eventRelativeTimeAt, mapIntervalUnit, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import { selectedActionSiteRelation } from "./hpsg/action-complements";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
@@ -11,7 +11,7 @@ import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { classifyLexKind, scanSurfaceTokens } from "./lexer/surface";
 import { LexKind, SurfaceTokenKind } from "./lexer/token-types";
-import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, TIMING_ABBREVIATIONS } from "./maps";
+import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, routeCodeFromCodings, TIMING_ABBREVIATIONS } from "./maps";
 import {
   getAdviceRelationDefinition,
   getRelationSplitPrefixes,
@@ -37,6 +37,7 @@ import {
   AdviceFrame,
   AdviceModality,
   EventTiming,
+  RouteCode,
   AdvicePolarity,
   AdviceRelation,
   MedicationInstructionActionDefinition,
@@ -538,7 +539,7 @@ function suppliedTimeContext(label: string, locale: string) {
 /** Match the selected anchor with the existing provider readers, without rendering it. */
 function selectedTimeAnchorEnd(
   context: ReturnType<typeof suppliedTimeContext>, source: string, start: number,
-  selected: AdviceArgument, locale: string
+  selected: AdviceArgument, locale: string, allowSupplied = true
 ): number | undefined {
   const { tokens, limit } = context;
   if (start >= limit) return undefined;
@@ -562,41 +563,73 @@ function selectedTimeAnchorEnd(
   const retained = source.slice(tokens[start].sourceStart, tokens[limit - 1].sourceEnd).trim();
   const weekday = localizedWeekdayArgument(normalized, locale);
   if (weekday && localizedWeekdayArgument(retained, locale) === weekday) return limit;
+  if (!allowSupplied) return undefined;
   const label = (localizedValue(selected.i18n, locale) ??
     (selected.normalized === undefined ? selected.text : undefined))?.trim();
   return label && retained === label ? limit : undefined;
 }
 
-/** Only the guard's own displayed words can cover its selected Time.
- * A matching anchor alone cannot stand in for an offset or a governor. */
-export function conditionWordingCoversTime(
+/** End of this selected Time's measure, governor and anchor in one wording. */
+function selectedTimeEnd(
+  context: ReturnType<typeof suppliedTimeContext>, wording: string, start: number,
+  selected: AdviceArgument, locale: string
+): number | undefined {
+  if (selected.quantity) {
+    const duration = clinicalDurationAt(context, start, true);
+    if (!duration || !suppliedTimeDurationMatches(duration, selected.quantity)) return undefined;
+    start = duration.end;
+    if (!selected.normalized && !selected.relation && start === context.limit) return start;
+  }
+  if (selected.relation) {
+    if (start >= context.limit ||
+        resolveActionRelationSurface(normalizeTokenLower(context.tokens[start])) !== selected.relation) return undefined;
+    start++;
+  }
+  return selectedTimeAnchorEnd(context, wording, start, selected, locale);
+}
+
+/** A translation of just the anchor cannot attest to independent wording
+ * following the measured anchor. Keep that wording with its original Time. */
+function selectedTimeQualifier(selected: AdviceArgument, locale: string): string | undefined {
+  if (!selected.quantity || !selected.normalized || !selected.text ||
+      selected.relation !== AdviceRelation.Before && selected.relation !== AdviceRelation.After) return undefined;
+  const label = localizedValue(selected.i18n, locale);
+  if (!label || label === selected.text) return undefined;
+  if (label !== selected.normalized && label !== localizedTimeArgument(selected.normalized, locale)) {
+    const point = suppliedTimeContext(label, locale);
+    if (!point.limit || selectedTimeAnchorEnd(point, label, 0, selected, locale, false) !== point.limit)
+      return undefined;
+  }
+  const language = inferMedicationLocale(selected.text) ?? locale;
+  const source = suppliedTimeContext(selected.text, language);
+  const end = source.limit ? selectedTimeEnd(source, selected.text, 0, selected, language) : undefined;
+  if (end === undefined || end >= source.limit) return undefined;
+  return selected.text.slice(source.tokens[end].sourceStart, source.tokens[source.limit - 1].sourceEnd);
+}
+
+/** An undefined remainder requires the whole Time. An empty remainder means
+ * the guard already covers it. Otherwise only the independent qualifier is missing. */
+export function conditionTimeRemainder(
   wording: string, selected: AdviceArgument, locale: string, whole = false
-): boolean {
+): string | undefined {
   const context = suppliedTimeContext(wording, locale);
   const { tokens, limit } = context;
   for (let i = 0; i < limit && (!whole || i === 0); i++) {
-    let start = i;
-    if (selected.quantity) {
-      const duration = clinicalDurationAt(context, i, true);
-      if (!duration || !suppliedTimeDurationMatches(duration, selected.quantity)) continue;
-      start = duration.end;
-      if (!selected.normalized && !selected.relation && start === limit) return true;
-    }
-    if (selected.relation) {
-      if (start >= limit || resolveActionRelationSurface(normalizeTokenLower(tokens[start])) !== selected.relation)
-        continue;
-      start++;
-    }
-    if (selectedTimeAnchorEnd(context, wording, start, selected, locale) === limit) return true;
+    const end = selectedTimeEnd(context, wording, i, selected, locale);
+    if (end === undefined) continue;
+    const qualifier = selectedTimeQualifier(selected, locale);
+    if (end === limit) return qualifier ?? "";
+    if (qualifier && wording.slice(tokens[end].sourceStart, tokens[limit - 1].sourceEnd) === qualifier) return "";
   }
-  return false;
+  return undefined;
 }
 
 /** A complete cadence can qualify the anchor without expressing its displacement. */
 function suppliedCadenceQualifier(
   { tokens, limit }: ReturnType<typeof suppliedTimeContext>, start: number
 ): boolean {
-  if (start + 1 >= limit || !EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(tokens[start]))) return false;
+  if (start + 1 === limit) return FREQUENCY_ADVERB_UNITS_DATA.has(normalizeTokenLower(tokens[start]));
+  if (start >= limit || !EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(tokens[start]))) return false;
   if (start + 2 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 1]))) return true;
   if (start + 2 < limit && clinicalDurationAt({ tokens, limit }, start + 1, true)?.end === limit) return true;
   // Otherwise require the entire registered weekday list.
@@ -661,9 +694,9 @@ function suppliedTimeAnchor(
   if (clockEnd !== limit) {
     const qualifierStart = tokens[clockEnd]?.lower === "," ? clockEnd + 1 : clockEnd;
     const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[qualifierStart]));
-    if (!quantity || qualifierStart + 1 >= limit ||
-        !suppliedCadenceQualifier(context, qualifierStart) &&
-        !relationHasSemanticClass(qualifier, "locative") && !relationHasSemanticClass(qualifier, "accompaniment"))
+    if (!quantity || !suppliedCadenceQualifier(context, qualifierStart) &&
+        (qualifierStart + 1 >= limit ||
+          !relationHasSemanticClass(qualifier, "locative") && !relationHasSemanticClass(qualifier, "accompaniment")))
       return undefined;
     // A later displacement retains complete authored Time wording. This reader
     // only distinguishes an already selected clock's independent qualifier.
@@ -799,6 +832,10 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       (CLOCK_ARGUMENT.test(selected.normalized) ? selected.normalized : undefined);
     if (anchor) {
       const requested = localizedValue(selected.i18n, c.locale);
+      if (requested && selectedTimeQualifier(selected, c.locale)) {
+        if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+        return selected.text;
+      }
       const retained = requested === undefined
         ? retainedTimeArgumentWording(selected, c.locale, c.time, relation) : undefined;
       const supplied = requested ?? retained;
@@ -1657,7 +1694,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
     // and caller-selected action wording keep their existing realization.
     const bareOralProhibition = input.frame.polarity === AdvicePolarity.Negate &&
       !input.selectedObject && !input.theme && !input.site && !input.amount &&
-      input.definition?.code === "take" && !hasSelectedActionWording(input.frame, input.locale)
+      input.definition?.code === "take" && !hasSelectedActionWording(input.frame, input.locale) &&
+      routeCodeFromCodings(input.frame.predicate.codings) === RouteCode["Oral route"]
       ? "Take by mouth" : undefined;
     const label = stockObjectHead(input, "en") ?? bareOralProhibition ?? finiteLabel ?? transitiveWithhold;
     return label ? { ...input, label } : input;

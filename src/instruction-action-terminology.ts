@@ -111,6 +111,22 @@ const DEFAULT_SEPARABLE_BY_LEAD = new Map<string, Map<string, MedicationInstruct
 const DEFAULT_SPAN_BY_LEAD = new Map<string, number>();
 const DEFAULT_BY_METHOD = new Map<string, Map<string, MedicationInstructionActionDefinition>>();
 
+/** Wording of the matched stock head, independent of the administration route.
+ * A caller-defined action with the same code keeps its own selected wording. */
+export function bareProhibitionWording(
+  definition: MedicationInstructionActionDefinition, alias: string, args: readonly AdviceArgument[]
+): Record<string, string> | undefined {
+  if (DEFAULT_BY_CODE.get(definition.code) !== definition) return undefined;
+  for (const entry of source.bareProhibitions) {
+    if (entry.action !== definition.code || entry.aliases.indexOf(alias) < 0) continue;
+    if (args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme ||
+        arg.role === AdviceArgumentRole.Site || arg.role === AdviceArgumentRole.Amount || arg.quantity))
+      return undefined;
+    if (!entry.complement || args.some(arg => arg.role === entry.complement)) return entry.i18n;
+  }
+  return undefined;
+}
+
 function sameMethodCoding(left: FhirR6Coding | undefined, right: FhirR6Coding): boolean {
   const system = left && codingSystemWithSnomedDefault(left);
   return Boolean(left?.code && left.code === right.code && system !== undefined &&

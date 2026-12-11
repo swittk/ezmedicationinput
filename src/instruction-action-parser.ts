@@ -134,7 +134,7 @@ import {
   isMedicationWithholdingHeadCandidate,
   medicationInstructionActionTypedWithholdingTarget,
   refineMedicationInstructionWithholdingSense,
-  getMedicationInstructionAction,
+  getMedicationInstructionAction, bareProhibitionWording,
   cloneMedicationInstructionActionRealizerConfig,
   medicationInstructionActionSemanticComponentsForArgs,
   medicationInstructionActionContextualCodings,
@@ -4714,6 +4714,10 @@ function buildActionFrame(
   const prefixForce = prefixed?.force === AdviceForce.Warning &&
     polarity !== AdvicePolarity.Negate && definitionCanRepresentPrimaryAdministration(definition)
     ? undefined : prefixed?.force;
+  // The matched lexeme retains its own head even when several aliases
+  // normalize to one Action. Keep that label with the selected predicate.
+  const prohibition = polarity === AdvicePolarity.Negate && actionMatch.length === 1
+    ? bareProhibitionWording(definition, parts[actionIndex].lower, args) : undefined;
   const frame: AdviceFrame = {
     force: prefixForce ?? (polarity === AdvicePolarity.Negate
       ? AdviceForce.Warning
@@ -4726,7 +4730,8 @@ function buildActionFrame(
       lemma: definition.code,
       semanticClass: definition.semanticClass,
       display: definition.display,
-      i18n: definition.i18n ? { ...definition.i18n } : undefined,
+      i18n: prohibition ? { ...definition.i18n, ...prohibition } :
+        definition.i18n ? { ...definition.i18n } : undefined,
       realizer: definition.realizer,
       realizerConfig: cloneMedicationInstructionActionRealizerConfig(definition.realizerConfig),
       codings,
