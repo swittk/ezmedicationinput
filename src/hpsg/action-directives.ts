@@ -236,13 +236,14 @@ function unresolvedWarningNominal(from: AdviceFrame, before: HpsgInstructionDire
   return unresolvedCoordinatedNominal(to, after);
 }
 
-/** Binary association may leave a bare middle head affirmative until its list
- * closes. Follow only the selected implicit conjunctions back to the explicit
- * directive; an argument-bearing, governed, or separately licensed head starts
- * its own domain. Exact membership/constructor predecessors resolve each edge. */
-function implicitWarningOwner(
+/** A bare head awaiting its list can use only implicit conjunctions.
+ * Once polarity has been selected, a member with its own arguments can
+ * instead witness the shared prohibition through actual negative endpoints.
+ * In both cases follow one ordered path to the explicit local directive. */
+function warningOwner(
   frame: AdviceFrame, actions: readonly AdviceFrame[],
-  directives: readonly HpsgInstructionDirective[], edges: readonly HpsgInstructionCoordination[]
+  directives: readonly HpsgInstructionDirective[], edges: readonly HpsgInstructionCoordination[],
+  path: "implicit" | "shared" = "implicit"
 ): { frame: AdviceFrame; directive: HpsgInstructionDirective } | undefined {
   const occurrences = selectedActionOccurrences(actions);
   const facts = new Map<AdviceFrame, HpsgInstructionDirective>();
@@ -256,11 +257,14 @@ function implicitWarningOwner(
     if (!fact || fact.dependent || fact.complementRelation) return undefined;
     if (fact.explicit) return current.polarity === AdvicePolarity.Negate
       ? { frame: current, directive: fact } : undefined;
-    if (current.args.length || current.modality || fact.unresolvedCoordinationTail) return undefined;
+    if (fact.unresolvedCoordinationTail) return undefined;
+    if (path === "shared") {
+      if (current.polarity !== AdvicePolarity.Negate || current.polaritySource !== "shared") return undefined;
+    } else if (current.args.length || current.modality) return undefined;
     let previous: AdviceFrame | undefined;
     for (const edge of edges) {
-      if (!edge.implicit || edge.coordination !== "conjunction" ||
-          occurrences.current(edge.right) !== current) continue;
+      if (path === "implicit" && (!edge.implicit || edge.coordination !== "conjunction")) continue;
+      if (occurrences.current(edge.right) !== current) continue;
       const candidate = occurrences.current(edge.left);
       const before = candidate && facts.get(candidate);
       if (!candidate || !before || before.head.start >= fact.head.start ||
@@ -408,12 +412,61 @@ export function hasUnresolvedWarningBoundary(left: HpsgSynsem, right: HpsgSynsem
     if (action) { after = directive; to = action; }
   }
   if (!before || !after || !from || !to) return false;
-  const owner = implicitWarningOwner(from, left.valence.instructionActions ?? [],
+  const owner = warningOwner(from, left.valence.instructionActions ?? [],
     left.valence.instructionDirectives ?? [], left.valence.instructionCoordinations ?? []);
   if (!owner) return false;
   if (unresolvedWarningNominal(owner.frame, owner.directive, to, after)) return true;
   return !after.explicit && to.polarity !== AdvicePolarity.Negate &&
     (hasOpaqueWarningChain(right, to) || bareWarningDisjunction(right, to, after));
+}
+
+/** A later administration can supply the whole daughter's Dose and Time.
+ * Such a Dose does not make a preceding disjunct independently measured.
+ * Prove the complete selected chain up to the implicit sequence boundary. */
+function doseOnSuccessor(right: HpsgSynsem, first: AdviceFrame, source: TextRange): boolean {
+  const { head, valence, cont } = right;
+  const binding = head.dose?.actionBinding, actions = valence.instructionActions;
+  if (!binding || binding.preparation || binding.administration || !head.method ||
+      !actions?.length || !cont.instructionRelations?.length) return false;
+  const occurrences = selectedActionOccurrences(actions);
+  const owner = occurrences.current(binding.frame);
+  if (!owner || owner === first || !selectedActionOwnsMethod(owner, head.method) ||
+      owner.polarity === AdvicePolarity.Negate || owner.span.start < first.span.end) return false;
+  for (const member of valence.instructionAmounts ?? []) {
+    const b = member.dose.actionBinding;
+    if (!b || occurrences.current(b.administration ?? b.frame) !== owner) return false;
+  }
+  if (head.schedule) {
+    const temporal = valence.temporal;
+    if (!head.schedule.sourceRanges?.length || head.schedule.attachmentClass === "procedure") return false;
+    for (const range of head.schedule.sourceRanges) {
+      if (range.start < owner.span.start || range.end > source.end) return false;
+      // A separate cadence daughter can follow the last lexical Dose head.
+      if (range.end > owner.span.end && (owner !== actions[actions.length - 1] ||
+          range.start < owner.span.end || !temporal?.independentCadence ||
+          !temporal.recurrenceRanges?.some(r => r.start === range.start && r.end === range.end))) return false;
+    }
+  }
+  const start = actions.indexOf(first), end = actions.indexOf(owner);
+  if (start < 0 || end <= start) return false;
+  const last = actions[end - 1];
+  if (!cont.instructionRelations.some(link => link.kind === AdviceRelation.Then && link.implicit &&
+      link.from.action && link.to.action && occurrences.current(link.from.action) === last &&
+      occurrences.current(link.to.action) === owner && last.span.end <= link.sourceRange.start &&
+      link.sourceRange.end <= owner.span.start)) return false;
+  for (let i = start; i < end; i++) {
+    const action = actions[i];
+    if (action.modality || action.polarity === AdvicePolarity.Negate ||
+        action.args.some(arg => arg.role === AdviceArgumentRole.Amount || temporalArgument(arg, action))) return false;
+    if (i === start) continue;
+    const prior = actions[i - 1];
+    const directive = valence.instructionDirectives?.find(d => occurrences.current(d.frame) === action);
+    if (!directive || directive.explicit || directive.dependent || directive.complementRelation ||
+        !valence.instructionCoordinations?.some(edge => edge.coordination === "disjunction" && !edge.implicit &&
+          occurrences.current(edge.left) === prior && occurrences.current(edge.right) === action &&
+          prior.span.end <= edge.sourceRange.start && edge.sourceRange.end <= action.span.start)) return false;
+  }
+  return true;
 }
 
 /** The selected negative directive owns a bare second head before an
@@ -446,10 +499,18 @@ export function requiresSharedNegativeCoordination(
   // A separately measured, guarded or timed administration is independent.
   if (!before.explicit) {
     if (coordination !== "disjunction" || after.dependent || after.complementRelation || to.modality ||
-        right.head.dose || right.head.schedule && !activityAfterSequenceHead(right, to) || right.valence.prn ||
-        right.cont.scopedAdministrations?.length || right.cont.clinicalAdjunct) return false;
-    const owner = implicitWarningOwner(from, left.valence.instructionActions ?? [],
-      left.valence.instructionDirectives ?? [], left.valence.instructionCoordinations ?? []);
+        right.valence.prn || right.cont.scopedAdministrations?.length || right.cont.clinicalAdjunct) return false;
+    const actions = left.valence.instructionActions!, facts = left.valence.instructionDirectives!;
+    const edges = left.valence.instructionCoordinations ?? [];
+    if (!right.head.dose && (!right.head.schedule || activityAfterSequenceHead(right, to))) {
+      const implicit = warningOwner(from, actions, facts, edges);
+      if (implicit && implicit.directive.head.start >= leftSource.start) return true;
+    } else if (!right.head.dose || from.polaritySource !== "shared" || !doseOnSuccessor(right, to, rightSource)) return false;
+    // A selected prohibition can have an overt coordinator and several
+    // argument-bearing heads. It retains the same owner across associations.
+    if (from.polarity !== AdvicePolarity.Negate || from.polaritySource !== "shared" ||
+        right.valence.instructionCondition || independentlyGuarded(right, range, to)) return false;
+    const owner = warningOwner(from, actions, facts, edges, "shared");
     return Boolean(owner && owner.directive.head.start >= leftSource.start);
   }
   if (from.polarity !== AdvicePolarity.Negate) return false;
@@ -485,7 +546,7 @@ function unresolvedWarningDaughters(left: HpsgSign, right: HpsgSign,
     if (implicitList) {
       if (!unresolvedWarningNominal(from, before, to, after)) {
         if (after.explicit || !unresolvedCoordinatedNominal(to, after)) continue;
-        const owner = implicitWarningOwner(edge.left,
+        const owner = warningOwner(edge.left,
           (leftSynsem.valence.instructionActions ?? []).concat(rightSynsem.valence.instructionActions ?? []),
           (leftSynsem.valence.instructionDirectives ?? []).concat(rightSynsem.valence.instructionDirectives ?? []),
           edges);
