@@ -3797,50 +3797,67 @@ function refineEventCalendarMembers(
   return { ...value, members, links, ...(adjuncts ? { adjuncts } : {}) };
 }
 
-/** The final adjunct can precede the join of its named recipient. Resolve
- * a single Site and Clock against the completed daughters before equal Times
- * fuse. Punctuation leaves that argument open, an independent marker does not. */
+/** Each named Site and Clock must independently select a unique earlier
+ * administration. A local or ambiguous position does not license sharing. */
+function earlierCalendarRecipient(
+  value: HpsgUtterance, from: number, target: SelectedCalendarTarget
+): HpsgUtteranceMember | undefined {
+  let recipient: HpsgUtteranceMember | undefined;
+  for (let i = 0; i < value.members.length; i++) {
+    const member = value.members[i], s = member.synsem, site = s.valence.site;
+    if (!site || !selectsAnatomicalSite(target.site!, site)) continue;
+    const schedule = s.head.schedule;
+    if (!schedule?.timeOfDay?.length || schedule.when?.length || schedule.eventAlternatives?.length) return undefined;
+    if (!schedule.timeOfDay.some(clock => targetSelectsClock(target, clock))) continue;
+    if (recipient || i >= from || member.choice || s.valence.prn || s.cont.guard || s.cont.condition ||
+        s.cont.scopedAdministrations?.length || hasCalendarRestriction(s) || !uniqueTargetClock(target, member))
+      return undefined;
+    recipient = member;
+  }
+  return recipient;
+}
+/** The final adjunct can precede the join of its named recipients. Resolve
+ * its selected targets before equal Times fuse. Punctuation leaves those
+ * arguments open, an independent marker does not. */
 function closeCalendarRecipient(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
   const scopes = value.adjuncts, scope = scopes?.[scopes.length - 1];
   if (!scope?.from || scope.to !== value.members.length - 1 || scope.boundaryPending || scope.alternativeGroup)
     return value;
   const adjunct = utteranceAdjunctSigns.get(scope)!;
-  const targets = eventCalendarTargets(adjunct), target = targets?.length === 1 && targets[0];
-  if (!target || !target.site || target.site.administrationTargetCount === 2 ||
-      !(target.clockRanges?.length || target.timeOfDay?.length)) return value;
+  const targets = eventCalendarTargets(adjunct);
+  if (!targets?.length || targets.some(target => !target.site || target.site.administrationTargetCount === 2 ||
+      !(target.clockRanges?.length || target.timeOfDay?.length))) return value;
   const { instructionWithholding, instructionActions } = scope.synsem.valence;
   if (instructionWithholding?.length !== 1 || instructionActions?.length !== 1 ||
       instructionWithholding[0].frame !== instructionActions[0] ||
       !value.links.some(link => link.to === scope.from && link.kind === "independent" && link.implicit))
     return value;
-  let recipient: HpsgUtteranceMember | undefined;
-  for (let i = 0; i < value.members.length; i++) {
-    const member = value.members[i], s = member.synsem, site = s.valence.site;
-    if (!site || !selectsAnatomicalSite(target.site, site)) continue;
-    const schedule = s.head.schedule;
-    if (!schedule?.timeOfDay?.length || schedule.when?.length || schedule.eventAlternatives?.length) return value;
-    if (!schedule.timeOfDay.some(clock => targetSelectsClock(target, clock))) continue;
-    if (recipient || i >= scope.from || member.choice || s.valence.prn || s.cont.guard || s.cont.condition ||
-        s.cont.scopedAdministrations?.length || hasCalendarRestriction(s) || !uniqueTargetClock(target, member))
-      return value;
-    recipient = member;
+  // A uniquely named earlier Clock can select one member across a phase
+  // boundary. Do not distribute a coordinated selector over distinct phases.
+  if (value.links.some(link => link.condition || link.kind === "alternative" ||
+      targets.length > 1 && link.kind === "sequence" || link.kind === "independent" && !link.implicit)) return value;
+  const recipients = new Set<HpsgUtteranceMember>(), pending: SelectedCalendarTarget[] = [];
+  for (const target of targets) {
+    const recipient = earlierCalendarRecipient(value, scope.from, target);
+    if (!recipient) continue;
+    recipients.add(recipient);
+    pending.push(target);
   }
-  if (!recipient || value.links.some(link => link.condition || link.kind === "alternative" ||
-      link.kind === "independent" && !link.implicit)) return value;
-  const refined = refineEventCalendarMembers(value, context, targets, undefined, new Set([recipient]));
+  if (!pending.length) return value;
+  const refined = refineEventCalendarMembers(value, context, pending, undefined, recipients);
   const adjuncts = refined.adjuncts!.slice(), last = adjuncts.length - 1;
-  for (let i = 0; i < adjuncts[last].from; i++) {
-    const item = refined.members[i];
-    if (!eventCalendarTargetMatches(target, item, false, adjunct.synsem)) continue;
+  const members = refined.members.slice(), from = adjuncts[last].from;
+  for (let i = 0; i < from; i++) {
+    const item = members[i];
+    const matched = filterMatchingEventTargets(pending, item, false, adjunct.synsem);
+    if (!matched?.length) continue;
     const original = memberSigns.get(item)!;
-    const selected = inheritCalendarAdjunct(original, adjunct, [target], context);
+    const selected = inheritCalendarAdjunct(original, adjunct, matched, context);
     if (!selected || !closed(selected)) return value;
-    const members = refined.members.slice();
     members[i] = changedMember(item, selected.synsem, { ...original, evidence: selected.evidence });
-    adjuncts[last] = movedScope(adjuncts[last], i, adjuncts[last].to);
-    return { ...refined, members, adjuncts };
+    if (i < adjuncts[last].from) adjuncts[last] = movedScope(adjuncts[last], i, adjuncts[last].to);
   }
-  return value;
+  return adjuncts[last].from === from ? value : { ...refined, members, adjuncts };
 }
 
 function eventCalendarPair(value: Pick<HpsgUtterance, "members">, from: number, to: number, phase?: number): boolean {
