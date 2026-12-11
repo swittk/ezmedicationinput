@@ -230,3 +230,99 @@ it.each(["1 tablet", "5 mL", "dose"])("keeps a repeat of %s unresolved when the 
       .toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
+
+const cadenceProvider = {
+  code: "retry", display: "Retake", semanticClass: "repeat", procedural: true,
+  realizer: "relation-duration" as const, acceptsAmount: true, definesDose: true
+};
+
+it.each([
+  { source: "1 tablet now, may repeat 2 tablets every 6 hours" },
+  { source: "1 tablet now may repeat 2 tablets every 6 hours" },
+  { source: "Take 1 tablet now, may repeat 2 tablets every 6 hours or call the clinic", choice: true },
+  { source: "Take 1 tablet now, may repeat 2 tablets every 6 hours if needed", guarded: true },
+  { source: "1 tablet now, may repeat 2 tablets every 6 hours up to 3 doses", cap: 3 },
+  { source: "1 tablet now, may retake 2 tablets every 6 hours", registered: true },
+  { source: "1 tablet now may retake 2 tablets every 6 hours", registered: true },
+  { source: "1 เม็ดทันที, อาจกินซ้ำ 2 เม็ดทุก 6 ชั่วโมง" },
+  { source: "กิน 1 เม็ดทันที, อาจกินซ้ำ 2 เม็ดทุก 6 ชั่วโมงถ้าจำเป็น", guarded: true }
+])("binds the modal cadence only to the repeat in $source", ({ source, registered, cap, guarded, choice }) => {
+  const options = registered ? { instructionActionMap: { retake: cadenceProvider } } : undefined;
+  for (const input of views(source, options)) {
+    const before = JSON.stringify(input);
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    const members = course.stages[0].administrations;
+    expect(members).toHaveLength(1);
+    const m = members[0], graph = m.syntax?.instructionGraph;
+    expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(m.asNeeded).not.toBe(true);
+    expect(m.schedule?.recurrence?.countMax).toBe(cap);
+    expect(m.unresolvedFollowUpDose).toBe(true);
+    expect(graph?.actions[0]).toMatchObject({ modality: "may", args: [
+      { role: "amount", quantity: { value: 2, unit: "tab" } },
+      { role: "time", coding: { code: "Q6H" } }
+    ] });
+    if (guarded) expect(graph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0 }]);
+    const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en.match(/every 6 hours/gi)).toHaveLength(1);
+    expect(th.match(/ทุก 6 ชั่วโมง/gu)).toHaveLength(1);
+    if (choice) {
+      expect(en).toContain("or call");
+      expect(th).toContain("หรือ");
+    }
+    expect(nextDueDoses(input, query)).toEqual([start]);
+    expect(() => calculateTotalUnits({ dosage: input, ...query }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    expect(JSON.stringify(input)).toBe(before);
+  }
+});
+
+it.each(["", " and call the clinic"])("keeps the modal cadence duration on the same action%s", tail => {
+  for (const input of views("Take 1 tablet now, may repeat 2 tablets every 4 hours for 3 days" + tail)) {
+    const course = importCanonicalCourse(input);
+    const m = course.stages[0].administrations[0];
+    expect(m.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+      { role: "amount", quantity: { value: 2, unit: "tab" } },
+      { role: "time", coding: { code: "Q4H" } },
+      { role: "duration", relation: "for", quantity: { value: 3, unit: "d" } }
+    ]);
+    expect(nextDueDoses(input, query)).toEqual([start]);
+    expect(() => calculateTotalUnits({ dosage: input, ...query }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it.each([
+  { object: "blood test", review: false },
+  { object: "2 tests", review: false },
+  { object: "Zorbix 2 tablets", review: true }
+])("retains the literal object of a modal cadence in $object", ({ object, review }) => {
+  for (const input of views("1 tablet now, may repeat " + object + " every 6 hours")) {
+    const m = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(m.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+      { role: "object", text: object }, { role: "time", coding: { code: "Q6H" } }
+    ]);
+    expect(!!m.unresolvedFollowUpDose).toBe(review);
+    expect(nextDueDoses(input, query)).toEqual([start]);
+    const total = () => calculateTotalUnits({ dosage: input, ...query });
+    if (review) expect(total).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    else expect(total()).toMatchObject({ totalUnits: 1, unit: "tab" });
+  }
+});
+
+it("keeps a registered modal cadence outside the regular breakfast schedule even with a limit", () => {
+  const source = "Take 1 tablet after breakfast, may retake 2 tablets every 6 hours up to 3 doses";
+  const options = { instructionActionMap: { retake: cadenceProvider } };
+  for (const input of views(source, options)) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(members[0].unresolvedFollowUpDose).toBe(true);
+    expect(nextDueDoses(input, { ...query, limit: 2, eventClock: { CM: "08:00" } }))
+      .toEqual(["2026-10-21T08:00:00+00:00", "2026-10-22T08:00:00+00:00"]);
+    expect(() => calculateTotalUnits({ dosage: input, ...query }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
