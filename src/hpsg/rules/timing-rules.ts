@@ -1312,7 +1312,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if ((relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
           parseClockAt(context.tokens, start - 1, context.limit, context.state.consumed)?.tokens[1] === token) return [];
     }
-    const countCadenceUnit = mapFrequencyAdverb(lower);
+    const countCadenceUnit = token.countedFrequency ? undefined : mapFrequencyAdverb(lower);
     const followingCount = context.tokens[start + 1];
     const followingTimes = context.tokens[start + 2];
     const beginsCadenceFirstFrequency = Boolean(

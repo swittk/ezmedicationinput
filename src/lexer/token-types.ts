@@ -35,6 +35,8 @@ export interface LexToken {
   clockSuffixLength?: number;
   /** Provider-owned period denominator, distinct from a frequency adverb with the same canonical lexeme. */
   unitDenominator?: true;
+  /** This frequency lexeme states its own count and cannot accept another cardinal. */
+  countedFrequency?: true;
   /** Canonical meaning of an explicitly registered adjacent dotted spelling. */
   dottedCanonical?: string;
   /** Provider-owned grammar particle between selected event adjuncts; literal source stays unchanged. */
