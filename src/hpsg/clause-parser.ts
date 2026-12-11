@@ -1774,6 +1774,81 @@ function recordLocalArguments(context: HpsgClauseContext, left: HpsgSign, right:
   }
 }
 
+/** A sole terminal cadence can complete the measured successor of an
+ * explicit sequence link. Keep every local analysis. Require an actual
+ * admitted daughter containing the same Amount owner and cadence before
+ * avoiding interleavings with the earlier procedures. */
+function scheduledSuccessor(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { limit, tokens } = context;
+  let end = limit, link: HpsgSign | undefined;
+  while (end > 0) {
+    const rows = starts[--end];
+    if (!rows) continue;
+    link = soleSequenceLink(rows);
+    if (link) break;
+  }
+  if (!end || !link || link.synsem.cont.instructionRelationMarkers![0].implicit) return;
+  const begin = link.span.end, heads = starts[begin];
+  if (heads?.length !== 1) return;
+  const head = heads[0].sign, owners = head?.synsem.valence.instructionActions;
+  if (!head || owners?.length !== 1) return;
+  const owner = owners[0], amount = owner.args[0];
+  if (owner.args.length !== 1 || amount.role !== AdviceArgumentRole.Amount || !amount.span ||
+      owner.span.start !== tokens[begin].sourceStart || owner.span.end !== amount.span.end ||
+      owner.span.end >= tokens[limit - 1].sourceEnd) return;
+  const negative = owner.polarity === AdvicePolarity.Negate;
+  let boundary = head.span.end;
+  if (negative) {
+    const targets = head.synsem.valence.instructionWithholding;
+    if (targets?.length !== 1 || !targets[0].target.dose || targets[0].frame.span.start !== owner.span.start ||
+        targets[0].frame.span.end !== owner.span.end) return;
+  } else {
+    const measures = starts[boundary];
+    if (!head.synsem.head.method || measures?.length !== 1) return;
+    const dose = measures[0].sign, binding = dose?.synsem.head.dose?.actionBinding;
+    if (!dose || binding?.frame !== owner || binding.argument !== amount) return;
+    boundary = dose.span.end;
+  }
+  if (amount.span.end !== tokens[boundary - 1].sourceEnd) return;
+  const times = starts[boundary];
+  if (times?.length !== 1) return;
+  const cadence = times[0].sign;
+  if (cadence?.type !== "schedule-sign" || cadence.span.end !== limit ||
+      !cadence.synsem.valence.temporal?.independentCadence ||
+      !cadence.synsem.valence.temporal.independentFrequency) return;
+  // Another possible recipient of a schedule, an unclosed argument,
+  // or a lexical alternative across the link invalidates local scope.
+  for (let i = 0; i < end; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign) continue;
+    const { head, valence, cont, nonlocal } = sign.synsem;
+    // An opaque workflow can include the sequence marker. Its
+    // trailing punctuation does not extend through the successor.
+    if (sign.span.end > end && !(sign.span.end === begin && valence.patientInstruction) ||
+        head.dose || head.schedule || head.method?.headClass === "administration" ||
+        valence.prn || valence.instructionReferences?.length || valence.instructionCondition ||
+        valence.instructionConditionAntecedents?.length || cont.condition || cont.guard ||
+        cont.clinicalAdjunct || sign.type === "guard-marker-sign" || nonlocal?.scopeRequirements?.length) return;
+    for (const frame of valence.instructionActions ?? [])
+      if (frame.span.end > tokens[end].sourceStart || frame.predicate.semanticClass === "administration") return;
+  }
+  let closed = false;
+  return (left: HpsgSign, right: HpsgSign) => {
+    if (right.span.end !== boundary || left.span.start >= end) return true;
+    if (!closed) for (const { sign } of heads) {
+      if (!sign || sign.span.end !== limit) continue;
+      const local = sign.synsem.valence.instructionActions;
+      if (local?.length !== 1 || selectedActionOrigin(local[0]) !== owner) continue;
+      if (negative ? local[0].args.some(arg => arg.role === AdviceArgumentRole.Time &&
+            arg.span?.start === tokens[boundary].sourceStart && arg.span.end === tokens[limit - 1].sourceEnd)
+          : sign.synsem.head.dose?.actionBinding?.frame === owner && sign.synsem.head.schedule) {
+        closed = true;
+        break;
+      }
+    }
+    return !closed;
+  };
+}
+
 const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.unify-adjacent",
   outside(context, byStart) {
@@ -1827,10 +1902,12 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
     }
     const closing = outsideBindings(context, byStart);
     if (local || guard) context.clinicalCache.selectedProcedureRuns = { selected: new Map() };
+    const cadence = !guard && scheduledSuccessor(context, byStart);
     for (let i = 1; i < context.limit; i++) {
-      if (!guard && !closing && ends[i] !== undefined && suffix[i] && ends[i] <= context.tokens[i].sourceStart) continue;
+      if (!guard && !closing && !cadence && ends[i] !== undefined && suffix[i] && ends[i] <= context.tokens[i].sourceStart) continue;
       return (left, right) => {
         if (closing && !closing(left, right)) return false;
+        if (cadence && !cadence(left, right)) return false;
         if (guard && (left.span.start === guard || left.span.start === delimiter) && right.span.end >= lastDose &&
             independentGuardedTarget(left, right)) return false;
         const extent = ends[left.span.start];
