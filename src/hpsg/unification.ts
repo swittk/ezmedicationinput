@@ -12,10 +12,11 @@ import { composeAdministrationTechnique } from "./administration-technique";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { hasRecurringTiming } from "./schedule-recurrence";
 import { getTimingAbbreviationMeaning } from "../lexer/meaning";
+import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat } from "../instruction-concept-terminology";
 import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
+import { selectedActionConjunction, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { endsInImmediateDoseGuard, ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { intrinsicActionDirective, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -2403,38 +2404,65 @@ function dependentRepeatAmount(
     if (prior && prior.end <= dose.actionBinding.frame.span.start) return undefined;
   }
   // A headless dose supplies its own selected administration endpoint.
-  // The Repeat alone contributes an Action to this reading.
-  if (actions?.length === 1 && dose && !dose.actionBinding && !dose.defaulted && dose.unit &&
+  // A further conjunct is independent of its measured complement.
+  if (actions?.length && dose && !dose.actionBinding && !dose.defaulted && dose.unit &&
       dose.attachmentClass !== "procedure" && !synsem.head.method &&
       !synsem.cont.scopedAdministrations?.length && !synsem.valence.instructionCondition &&
       synsem.head.schedule?.when?.[0] === EventTiming.Immediate) {
     const repeat = actions[0], ranges = synsem.valence.temporal?.doseRanges;
     const object = repeat.args[0];
+    if (actions.length > 1 && (repeat.predicate.semanticClass !== "repeat" ||
+        !selectedActionConjunction(synsem, repeat, actions[1]))) return synsem;
+    const target = repeat.span.start >= right.tokens[0].sourceStart ? right : left;
     // A coextensive Repeat complement is a distinct occurrence even
     // when it is numerically identical to the antecedent.
     if (ranges?.length === 2 && ranges[0].end <= repeat.span.start &&
         repeat.args.length === 2 && isElapsedRepeatReference(repeat.args[1]) &&
         (object.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(object) ||
           object.role === AdviceArgumentRole.Amount && object.quantity?.unit) &&
-        object.span?.start === ranges[1].start && object.span.end === ranges[1].end) return undefined;
+        object.span?.start === ranges[1].start && (object.span.end === ranges[1].end ||
+          selectedUnitPeriod(target, dose.unit, object.span.end, ranges[1].end))) return undefined;
     if (repeat.args.length === 2 && isElapsedRepeatReference(repeat.args[1]) &&
         ranges?.length === 1 && ranges[0].end <= repeat.span.start) {
-      const selected = selectedRepeatAmount(repeat, repeat.span.start >= right.tokens[0].sourceStart ? right : left, context);
-      if (selected) return publishSelectedActionOccurrences(synsem, undefined, [selected]);
+      const selected = selectedRepeatAmount(repeat, target, context);
+      if (selected) {
+        const refined = actions.slice();
+        refined[0] = selected;
+        return publishSelectedActionOccurrences(synsem, undefined, refined);
+      }
     }
   }
-  if (actions?.length !== 2 || !dose?.actionBinding || dose.attachmentClass === "procedure" ||
-      dose.actionBinding.preparation || synsem.cont.scopedAdministrations?.length ||
+  if (!actions || actions.length < 2 || !dose?.actionBinding || dose.attachmentClass === "procedure" ||
+      dose.actionBinding.preparation ||
       synsem.valence.instructionCondition ||
       synsem.valence.instructionCoordinations?.some(edge => edge.coordination !== "conjunction")) return synsem;
   const primary = dose.actionBinding.administration ?? dose.actionBinding.frame;
   const [owner, repeat] = actions;
+  if (actions.length > 2) {
+    // The local conjunct can have a guard of its own. It cannot take
+    // the preceding Repeat's measured complement or change its owner.
+    if (repeat.predicate.semanticClass !== "repeat" || synsem.head.schedule?.when?.[0] !== EventTiming.Immediate ||
+        !selectedActionConjunction(synsem, repeat, actions[2])) return synsem;
+  } else if (synsem.cont.scopedAdministrations?.length) return synsem;
   if (selectedActionOrigin(owner) !== selectedActionOrigin(primary) ||
       owner.polarity === AdvicePolarity.Negate || owner.span.end > repeat.span.start ||
       repeat.args.length !== 2 || !isElapsedRepeatReference(repeat.args[1])) return synsem;
+  // An independently bound antecedent cannot inherit a range or
+  // comparator from a second amount coextensive with this nominal.
   const target = repeat.span.start >= right.tokens[0].sourceStart ? right : left;
+  const ranges = synsem.valence.temporal?.doseRanges, nominal = repeat.args[0];
+  if (ranges?.length === 2 && (dose.range && !dose.actionBinding.argument.quantity?.range ||
+      dose.comparator && !dose.actionBinding.argument.quantity?.comparator) &&
+      dose.actionBinding.argument.span?.end === ranges[0].end &&
+      ranges[0].end <= repeat.span.start && nominal.span?.start === ranges[1].start &&
+      (nominal.span.end === ranges[1].end || selectedUnitPeriod(target, dose.unit, nominal.span.end, ranges[1].end)) &&
+      (nominal.role === AdviceArgumentRole.Amount ||
+        nominal.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(nominal))) return undefined;
   const selected = selectedRepeatAmount(repeat, target, context);
-  return selected ? publishSelectedActionOccurrences(synsem, synsem.head.method, [owner, selected]) : synsem;
+  if (!selected) return synsem;
+  const refined = actions.slice();
+  refined[1] = selected;
+  return publishSelectedActionOccurrences(synsem, synsem.head.method, refined);
 }
 
 function scopeSynsem(

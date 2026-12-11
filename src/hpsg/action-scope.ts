@@ -13,6 +13,15 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventT
 import { selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
+/** A refinement keeps the conjunction selected by its lexical heads. */
+export function selectedActionConjunction(synsem: HpsgSynsem, left: AdviceFrame, right: AdviceFrame): boolean {
+  for (const edge of synsem.valence.instructionCoordinations ?? []) {
+    if (edge.coordination === "conjunction" && selectedActionOrigin(edge.left) === selectedActionOrigin(left) &&
+        selectedActionOrigin(edge.right) === selectedActionOrigin(right)) return true;
+  }
+  return false;
+}
+
 /** A Time or elapsed Duration alone does not turn Repeat into a selecting Dose head. */
 export function unmeasuredRepeat(frame: AdviceFrame): boolean {
   return frame.predicate.semanticClass === "repeat" && frame.force === AdviceForce.Sequence &&
@@ -352,10 +361,12 @@ export function selectedReviewOnlyFollowUp(
     if (!argument || !selectsRepeatDose(action, !!scope?.head.dose) ||
         !(isElapsedRepeatReference(argument) || (modal || scope) && isRepeatTime(argument))) continue;
     // A local modal Repeat selects its antecedent without requiring
-    // a sequencing relation. A later conjunct cannot sever this link.
+    // a sequencing relation. A choice of follow-ups does not make
+    // the independent Immediate dose a member of that choice.
     if (modal && synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
         (!primary || actions[0] === primary) && actions[primary ? 1 : 0] === action &&
-        !synsem.valence.instructionCoordinations?.some(edge => edge.coordination === "disjunction")) {
+        !synsem.valence.instructionCoordinations?.some(edge => edge.coordination === "disjunction" &&
+          occurrences.current(edge.right) === action)) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
       if (prior && prior.end <= action.span.start) return true;
     }

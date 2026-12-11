@@ -2,7 +2,7 @@ import { hasProcedureSpan, procedureRun, selectedLocalSite } from "./procedure-s
 import { closedAdjunctDependencies } from "./adjunct-dependencies";
 import { hasAdviceArgumentFacts } from "../advice";
 import { canPlanNativeUnification, nativeDependencyOptions, nativeGrammarCallbacks } from "./native-unification-context";
-import { dottedDoseUnitAt } from "./quantity-lexicon";
+import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
@@ -26,7 +26,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsScopedHead, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
 import { selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { selectedActionConjunction, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -355,31 +355,35 @@ function elapsedRepeatPoint(sign: HpsgSign): AdviceFrame | undefined {
   return selectsElapsedAmount(sign, action) ? action : undefined;
 }
 
-/** A numeric daughter can include the final punctuation of a registered
- * unit even when its governing argument ends at the unit itself. */
-function selectedUnitPeriod(sign: HpsgSign, unit: string | undefined, end: number, doseEnd: number): boolean {
-  if (!unit || doseEnd !== end + 1) return false;
-  const tokens = sign.tokens;
-  for (let i = 1; i < tokens.length; i++) {
-    if (tokens[i].sourceEnd === doseEnd && tokens[i - 1].sourceEnd === end)
-      return dottedDoseUnitAt(tokens, i - 1) === unit;
-  }
-  return false;
+function selectsElapsedAmount(sign: HpsgSign, action: AdviceFrame): boolean {
+  return sign.synsem.head.dose?.value !== undefined && matchesElapsedNominal(sign.synsem, action, sign);
 }
 
-function selectsElapsedAmount(sign: HpsgSign, action: AdviceFrame): boolean {
-  const { head, valence } = sign.synsem;
+function matchesElapsedNominal(
+  { head, valence }: HpsgSynsem, action: AdviceFrame, sign: HpsgSign
+): boolean {
   if (!head.dose || !valence.relativeInterval) return false;
   // The separate Amount daughter must match the whole direct nominal.
   // A registered Object retains independent meaning.
   const object = action.args[0], range = valence.temporal?.doseRanges;
-  if (action.args.length !== 2 || !head.dose.unit || head.dose.defaulted || head.dose.value === undefined ||
+  if (action.args.length !== 2 || !head.dose.unit || head.dose.defaulted ||
+      head.dose.value === undefined && !head.dose.range ||
       !object.span || object.span.end > valence.relativeInterval.sourceRange.start) return false;
   if (object.role === AdviceArgumentRole.Amount)
     return head.dose.attachmentClass !== "procedure" && head.dose.actionBinding?.argument === object;
   return range?.length === 1 && object.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(object) &&
     object.span.start === range[0].start && (object.span.end === range[0].end ||
       selectedUnitPeriod(sign, head.dose.unit, object.span.end, range[0].end));
+}
+
+/** A repeated amount, including a range, cannot also head a point
+ * whose interval is the same selected argument of that Repeat. */
+function repeatOwnsPoint(member: HpsgUtteranceMember, action: AdviceFrame): boolean {
+  const interval = member.synsem.valence.relativeInterval;
+  return !!interval && action.predicate.semanticClass === "repeat" && action.args.length === 2 &&
+    isElapsedRepeatReference(action.args[1]) && action.args[1].span?.end === interval.sourceRange.end &&
+    action.args[1].relation === interval.relation &&
+    matchesElapsedNominal(member.synsem, action, memberSigns.get(member)!);
 }
 
 /** After inheritance the selected directive still identifies the source
@@ -6770,16 +6774,38 @@ function composeUtteranceDaughters(
         // A lexical Dose and a local elapsed argument do not by
         // themselves supply a separate scheduled point. Preserve
         // independently timed courses and explicit coordination.
-        const target = successor.synsem;
-        if ((link.kind === "sequence" || link.implicit) && !prior.choice && !successor.choice &&
-            prior.synsem.head.dose?.unit && prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
-            target.valence.instructionActions?.length === 1 && !hasScheduleKeys(target.head.schedule, COURSE) &&
+        if (prior.choice || successor.choice || !prior.synsem.head.dose?.unit ||
+            prior.synsem.head.schedule?.when?.[0] !== EventTiming.Immediate) continue;
+        const target = successor.synsem, actions = target.valence.instructionActions;
+        // A Repeat on the left may already own the entire apparent
+        // point on the right, including its elapsed complement.
+        if (target.valence.relativeInterval && prior.synsem.valence.instructionActions?.some(action =>
+            action.span.start < successor.sourceRange.start && repeatOwnsPoint(successor, action))) return undefined;
+        if (!actions?.length) continue;
+        const first = actions[0], bound = target.head.dose?.actionBinding;
+        if (first.predicate.semanticClass !== "repeat") continue;
+        // A separate administration coordinated with Repeat cannot
+        // inherit its delay. A Method can discharge the interval, but
+        // its selected temporal daughter still identifies the source.
+        const time = first.args[1];
+        if (bound && target.head.schedule?.relativeAdministrationInterval && time && isElapsedRepeatReference(time) &&
+            selectedActionConjunction(target, first, bound.administration ?? bound.frame) &&
+            target.valence.temporal?.durations?.some(duration => duration.kind === "relative-interval" &&
+              duration.sourceRange.end === time.span?.end && duration.relation === time.relation)) return undefined;
+        if ((link.kind === "sequence" || link.implicit) && !hasScheduleKeys(target.head.schedule, COURSE) &&
             !hasScheduleKeys(target.head.schedule, CADENCE)) {
+          // A following procedure can coordinate with a dependent
+          // Repeat. An explicit sequence with a definite antecedent
+          // retains the independent point licensed by its own Amount.
+          if (actions.length > 1) {
+            if (link.kind === "sequence" && !link.implicit && immediateRepeatSource(prior, value.members) ||
+                !selectedActionConjunction(target, first, actions[1])) continue;
+            if (repeatOwnsPoint(successor, first)) return undefined;
+          }
           const scopes = target.cont.scopedAdministrations;
-          const binding = target.head.dose?.actionBinding ??
-            (scopes?.length === 1 ? scopes[0].head.dose?.actionBinding : undefined);
+          const binding = bound ?? (scopes?.length === 1 ? scopes[0].head.dose?.actionBinding : undefined);
           if (binding && isDirectElapsedRepeat(binding.frame) &&
-              selectedActionOrigin(binding.frame) === selectedActionOrigin(target.valence.instructionActions[0])) return undefined;
+              selectedActionOrigin(binding.frame) === selectedActionOrigin(first)) return undefined;
         }
         continue;
       }

@@ -27,6 +27,18 @@ export function dottedDoseUnitAt(tokens: readonly LexToken[], index: number): st
   return qualified?.numericIndex === index - 1 && !qualified.rawUnit ? canonical : undefined;
 }
 
+/** A numeric daughter can include the final punctuation of a registered
+ * unit even when its governing argument ends at the unit itself. */
+export function selectedUnitPeriod(sign: HpsgSign, unit: string | undefined, end: number, doseEnd: number): boolean {
+  if (!unit || doseEnd !== end + 1) return false;
+  const tokens = sign.tokens;
+  for (let i = 1; i < tokens.length; i++) {
+    if (tokens[i].sourceEnd === doseEnd && tokens[i - 1].sourceEnd === end)
+      return dottedDoseUnitAt(tokens, i - 1) === unit;
+  }
+  return false;
+}
+
 /** Complete amount morphology is available before grammar construction. The
  * optional admitted signs preserve the richer HPSG lookahead's ownership. */
 export interface QuantityLexicalContext {
