@@ -4651,13 +4651,21 @@ describe("round57 independent graph and calendar meaning", () => {
     expect(row).toEqual(before);
   });
   it("still selects a dose-defining missing head from a spanless graph", () => {
-    const frame = fresh(parseInstructionActions("Swallow 2 tablets before bedtime")[0]); frame.sourceText = "";
+    const frame: AdviceFrame = { force: AdviceForce.Sequence, relation: AdviceRelation.Before,
+      predicate: { lemma: "swallow", semanticClass: "ingest", display: "Swallow", i18n: { th: "กลืน" } },
+      sourceText: "", span: { start: 0, end: 0 }, args: [
+        { role: AdviceArgumentRole.Time, text: "bedtime", normalized: "HS", relation: AdviceRelation.Before },
+        { role: AdviceArgumentRole.Amount, text: "2 tablets", normalized: "tab", quantity: { value: 2, unit: "tab" } }
+      ] };
     const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 2, unit: "tab" } }],
-      extension: [buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", actions: [frame] })!] };
+      extension: [buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", actions: [frame],
+        primaryOwnership: { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 1 } } })!] };
     const result = fromFhirDosage(fresh(row), { locale: "en", realizationMode: "normalized" });
     expect(instructionGraphRichPrimaryAction(result.meta.canonical.clauses[0])?.predicate.lemma).toBe("swallow");
     expect(result.longText).toMatch(/^Swallow\b/u);
     expect(result.longText).not.toContain("Use");
+    expect(result.longText).toBe("Swallow 2 tablets before sleep.");
+    expect(formatSig(row, "long", { locale: "th", realizationMode: "normalized" })).toBe("กลืน 2 เม็ดก่อนนอน.");
   });
 
   it.each(["where the surface feels rough", ""])("retains an untranslated authored site restriction: %s", sourceText => {
@@ -8268,8 +8276,9 @@ describe("negative material accompaniment realization", () => {
 describe("selected primary and procedural complement ownership", () => {
   it("keeps an inferred primary's indexed guard distinct from independent advice", () => {
     const action = parseInstructionActions("Swallow 1 tablet whole")[0];
-    const call = { ...parseInstructionActions("Call the clinic")[0], span: { start: 50, end: 65 } };
-    const graph: CanonicalInstructionGraph = { sourceText: "", sourceLocale: "en", actions: [action, call], relations: [
+    const call = parseInstructionActions("Call the clinic", 50)[0];
+    const graph: CanonicalInstructionGraph = { sourceText: "", sourceLocale: "en", actions: [action, call],
+      primaryOwnership: { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 1 } }, relations: [
       { kind: AdviceRelation.If, toActionIndex: 0, text: "if able to swallow" },
       { kind: AdviceRelation.If, toActionIndex: 1, text: "if dizzy" }
     ] };
