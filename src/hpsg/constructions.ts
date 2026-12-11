@@ -1723,16 +1723,24 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
     const delimiter = conditionDelimiterSourceStart(token);
     if (delimiter !== undefined) ends.add(delimiter);
     const action = actionMatchAt(context.tokens, cursor, context.options);
-    // A registered modal without its required directive boundary belongs to
-    // the predicate. It cannot license a shorter predicate plus a consequent.
-    if (action && token.sourceStart > markerEnd &&
-        actionDirectiveLicenseAt(context.tokens, cursor) !== false) {
+    if (action && token.sourceStart > markerEnd) {
       const consequent = guardConsequentPrefixAt(context.tokens, cursor, markerEnd);
       let boundary = consequent.start;
       const directive = consequent.prefix;
+      if (actionDirectiveLicenseAt(context.tokens, cursor) === false) {
+        // A complete registered predicate can itself supply the boundary
+        // required by a modal advice clause. Keep longer predicate readings
+        // available, including a modal governed by its own subject.
+        if (action.definition.adviceClauseHead && directive?.requiresDirectiveBoundary &&
+            directive.modality && !directive.polarity && boundary + directive.parts.length === cursor &&
+            boundary > start + 1) {
+          const predicate = intrinsicConditionSign(context, start, markerEnd, context.tokens[boundary - 1].sourceEnd,
+            relation, "known", undefined, independentMaxima);
+          if (predicate) signs.push(predicate);
+        }
       // A declared nonfinite Activity belongs to this predicate unless an
       // actual directive prefix licenses it as a consequent head.
-      if (directive || actionActivityForm(context.tokens, cursor,
+      } else if (directive || actionActivityForm(context.tokens, cursor,
           cursor + action.length, action.definition, context.options) !== "nonfinite") {
         let punctuated = false, coordinated = false;
         while (boundary > start + 1) {
