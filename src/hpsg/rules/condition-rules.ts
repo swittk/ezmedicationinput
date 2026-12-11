@@ -31,7 +31,7 @@ import { ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, co
 import { EVENT_TIMING_TOKENS } from "../../maps";
 import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
-import { eventOffsetMinutes, eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
+import { eventOffsetMinutes, eventOffsetQuantityAt, eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
 import { LexKind } from "../../lexer/token-types";
 import { dottedDoseUnitAt } from "../../lexer/lex";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
@@ -301,10 +301,17 @@ function calendarPrefixBeforeTime(
   const start = CLOCK_LEAD_TOKENS.has(normalizeTokenLower(head)) ? end + 2 : end + 1;
   const clock = parseClockAt(context.tokens, start, context.limit, context.state.consumed);
   if (clock && clock.tokens[clock.tokens.length - 1].sourceEnd <= scopeEnd) return connector.sourceStart;
-  const relation = MEAL_RELATION_BY_TOKEN.get(normalizeTokenLower(head));
+  // An offset starts the same Event complement as a bare relation.
+  // Only a complete licensed Event closes the preceding calendar here.
+  const offset = eventOffsetQuantityAt(context, end + 1);
+  const index = offset?.next ?? end + 1;
+  const lead = context.tokens[index];
+  if (!lead || index >= context.limit || lead.sourceStart >= scopeEnd) return undefined;
+  const relation = MEAL_RELATION_BY_TOKEN.get(normalizeTokenLower(lead));
   if (!relation) return undefined;
-  const event = eventExpressionPartsAt(context, end + 2);
-  return relatedEventTimingExpression(event.parts, relation) ? connector.sourceStart : undefined;
+  const event = eventExpressionPartsAt(context, index + 1);
+  const selected = relatedEventTimingExpression(event.parts, relation);
+  return selected && event.members[selected.length - 1].sourceEnd <= scopeEnd ? connector.sourceStart : undefined;
 }
 
 const COURSE_DURATION_RULE = countAndDurationRule();
