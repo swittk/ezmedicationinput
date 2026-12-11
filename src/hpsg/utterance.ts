@@ -71,7 +71,7 @@ function closedWithholding(sign: HpsgSign): boolean {
   }
   return true;
 }
-function closedValence(s: HpsgSynsem, lateralComplement = false): boolean {
+function closedValence(s: HpsgSynsem, lateralComplement = false, doseOwner?: HpsgSynsem): boolean {
   return !s.nonlocal?.scopeRequirements?.length && !s.cont.coordinationMarker &&
     !s.cont.instructionRelationMarkers?.some(link => link.kind === AdviceRelation.Then &&
       !(link.implicit && pendingConditionalTarget(s) &&
@@ -80,11 +80,14 @@ function closedValence(s: HpsgSynsem, lateralComplement = false): boolean {
           condition.sourceEnd <= condition.targetStart))) && !s.valence.opaqueInstruction &&
     !s.valence.instructionCondition && !s.valence.maximumBound && !s.valence.instructionSiteEllipsis &&
     (lateralComplement || !s.valence.site?.lateralComplementRequired) &&
-    !hasOpenActionDose(s) && !hasOpenInstructionDirective(s) && !hasOpenInstructionRelation(s) &&
+    // An elided dose may discharge against its actual predecessor only
+    // while the selected binding and Method both remain identical.
+    !hasOpenActionDose(doseOwner && s.head.dose === doseOwner.head.dose && s.head.method === doseOwner.head.method
+      ? doseOwner : s) && !hasOpenInstructionDirective(s) && !hasOpenInstructionRelation(s) &&
     (!s.cont.eventSyntax || s.cont.eventSyntax.kind === "phrase");
 }
-function closed(sign: HpsgSign, lateralComplement = false): boolean {
-  if (!closedWithholding(sign) || !closedValence(sign.synsem, lateralComplement)) return false;
+function closed(sign: HpsgSign, lateralComplement = false, doseOwner?: HpsgSynsem): boolean {
+  if (!closedWithholding(sign) || !closedValence(sign.synsem, lateralComplement, doseOwner)) return false;
   // A selected recipient can begin with a complete anatomical noun.
   // The head's own Site slot remains open until the daughter includes
   // the whole selected complement, including any local restriction.
@@ -4649,6 +4652,7 @@ interface ProcedureComposition {
   first: HpsgUtteranceMember;
   second: HpsgUtteranceMember;
   markLeft?: true;
+  doseOwner?: HpsgSynsem;
   alternatives: readonly ProcedureMotherConstraints[];
 }
 function retainedProcedureArgument(index: ProcedureOccurrences, constraint: ProcedureArgumentConstraint): boolean {
@@ -4973,7 +4977,8 @@ function preparationBeforeDose(prior: HpsgUtteranceMember, next: HpsgUtteranceMe
  * by selected local valence, not by temporal order or a donor's present fields. */
 function selectedMeasuredProcedure(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
-  leftIndex: ProcedureOccurrences, rightIndex: ProcedureOccurrences, context: HpsgClauseContext, completeSource: boolean
+  leftIndex: ProcedureOccurrences, rightIndex: ProcedureOccurrences, context: HpsgClauseContext, completeSource: boolean,
+  antecedent?: HpsgSynsem
 ): ProcedureComposition | undefined {
   const fronted = !left.synsem.head.dose && Boolean(right.synsem.head.dose);
   const primary = fronted ? right : left, procedure = fronted ? left : right;
@@ -4991,8 +4996,14 @@ function selectedMeasuredProcedure(
       !method?.procedureHead || method.doseReference || b.head.dose || !site?.actionOwner) return undefined;
   const owner = binding && (binding.administration ?? binding.frame);
   const action = selectedMethodAction(localIndex.actions, method);
+  // A cadence-only successor inherits the selected Amount and Method, not
+  // a new occurrence of the Action. Its actual predecessor can witness that
+  // binding without borrowing the predecessor's timing or instruction rows.
+  const inherited = !fronted && sequence && owner && !primaryIndex.actions.length &&
+    a.valence.temporal?.recurrenceRanges?.length && antecedent?.head.dose === dose &&
+    antecedent.head.method === a.head.method && (antecedent.valence.instructionActions?.indexOf(owner) ?? -1) >= 0;
   if (!action || owner && (owner.polarity === AdvicePolarity.Negate ||
-      !selectedActionOwnsMethod(owner, a.head.method!) || !primaryIndex.origins.has(selectedActionOrigin(owner))) ||
+      !selectedActionOwnsMethod(owner, a.head.method!) || !inherited && !primaryIndex.origins.has(selectedActionOrigin(owner))) ||
       selectedActionOrigin(site.actionOwner) !== selectedActionOrigin(action) ||
       !unqualifiedProcedureRecipient(a, owner) || !unqualifiedProcedureRecipient(b, action)) return undefined;
   // A following local procedure can close the same selected comma as a
@@ -5021,7 +5032,8 @@ function selectedMeasuredProcedure(
     if (!selectedProcedureChain(localIndex, localActions, action)) return undefined;
   }
   const first = memberSigns.get(left)!, second = memberSigns.get(right)!;
-  if (!closed(first) || !closed(second)) return undefined;
+  const doseOwner = inherited ? antecedent : undefined;
+  if (!closed(first, false, doseOwner) || !closed(second)) return undefined;
   const localCourse = !fronted && sequence && (b.head.schedule || b.valence.temporal)
     ? bindSelectedProcedureCourse(second, action, context) : undefined;
   if ((b.head.schedule || b.valence.temporal) && !localCourse) return undefined;
@@ -5030,7 +5042,7 @@ function selectedMeasuredProcedure(
   const required: ProcedureArgumentConstraint[] = [];
   for (const frame of localActions) required.push({ action: frame, arguments: frame.args, attachment: "procedure" });
   for (const frame of primaryProcedures) required.push({ action: frame, arguments: frame.args, attachment: "procedure" });
-  return { first: fronted ? scoped : left, second: fronted ? right : scoped, markLeft: fronted || undefined,
+  return { first: fronted ? scoped : left, second: fronted ? right : scoped, markLeft: fronted || undefined, doseOwner,
     alternatives: [{ recipient: primary, amount: { value: dose, exact: true }, arguments: required,
       course: localCourse ? { value: b.head.schedule!, recipient: a.head.schedule } : undefined,
       endpoint: sequence || comma || independent ? { from: fronted ? sequenceEndpoint : undefined,
@@ -5042,7 +5054,8 @@ function selectedMeasuredProcedure(
  * treatment/application proofs no longer repeat that operation. */
 function composeProcedureMembers(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink,
-  context: HpsgClauseContext, indexes: Map<HpsgSynsem, ProcedureOccurrences>, completeSource: boolean
+  context: HpsgClauseContext, indexes: Map<HpsgSynsem, ProcedureOccurrences>, completeSource: boolean,
+  antecedent?: HpsgSynsem
 ): HpsgUtteranceMember | undefined {
   const independent = completeSource && link.kind === "independent" && link.implicit && !link.condition && right.synsem.head.dose &&
     left.synsem.valence.site?.actionOwner && left.synsem.head.method?.procedureHead;
@@ -5065,7 +5078,7 @@ function composeProcedureMembers(
   // another label for the same unification. Its valence branches are disjoint.
   for (let scope = 0; scope < 2; scope++) {
     const composition = scope === 0 ? native : a.head.dose || b.head.dose
-      ? selectedMeasuredProcedure(left, right, link, leftIndex, rightIndex, context, completeSource)
+      ? selectedMeasuredProcedure(left, right, link, leftIndex, rightIndex, context, completeSource, antecedent)
       : selectedUndosedProcedure(left, right, link, leftIndex, rightIndex);
     if (!composition) continue;
     const selectedFirst = memberSigns.get(composition.first)!, selectedSecond = memberSigns.get(composition.second)!;
@@ -5075,7 +5088,7 @@ function composeProcedureMembers(
     if (!marked) continue;
     let accepted: ProcedureMotherConstraints | undefined, currentIndex: ProcedureOccurrences | undefined;
     const accepts: HpsgMotherAcceptance = (_type, _start, _end, synsem) => {
-      if (!closedValence(synsem)) return false;
+      if (!closedValence(synsem, false, composition.doseOwner)) return false;
       currentIndex = procedureOccurrences(synsem);
       for (const constraint of composition.alternatives) if (selectedProcedureMother(synsem, currentIndex, constraint)) {
         accepted = constraint; return true;
@@ -6037,8 +6050,11 @@ function composeUtteranceDaughters(
       const selected = selectMeasuredRepeat(members[members.length - 1], current, context);
       if (selected !== current) { current = selected; refined = true; }
     }
+    const prior = link && adjacent[link.from];
     const fused = members.length && link
-      ? composeProcedureMembers(members[members.length - 1], current, link, context, procedureIndexes, completeSource) ??
+      ? composeProcedureMembers(members[members.length - 1], current, link, context, procedureIndexes, completeSource,
+          prior?.kind === "sequence" && prior.phaseBoundary && !prior.condition
+            ? sourceMembers[prior.from]?.synsem : undefined) ??
         (completeSource ? fuseSupplementalHydrationAdvice(members[members.length - 1], current, link, context) : undefined) ??
         (completeSource ? fuseMedicationReferenceAdvice(members[members.length - 1], current, link, context) : undefined) ??
         fuseSupportMembers(members[members.length - 1], current, link, context) ??
