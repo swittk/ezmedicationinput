@@ -2286,10 +2286,19 @@ export function procedureOwnsScopedHead(
   head: HpsgScopedAdministrationFeature["head"], frames: readonly AdviceFrame[],
   site?: HpsgScopedAdministrationFeature["site"]
 ): boolean {
-  const { method, route, dose, schedule } = head;
+  return !head.dose && !head.schedule && procedureOwnsMethodRoute(head, frames, site);
+}
+
+/** The Method and its default anatomical Route can be supplied by one
+ * registered procedure, independently of its own recurrence. */
+export function procedureOwnsMethodRoute(
+  head: HpsgScopedAdministrationFeature["head"], frames: readonly AdviceFrame[],
+  site?: HpsgScopedAdministrationFeature["site"]
+): boolean {
+  const { method, route } = head;
   if (!method?.procedureHead || !method.usesSiteRoute || !method.coding?.code || !method.sourceRange ||
       method.sourceRanges || method.applicationVerb || method.doseReference || method.durationValence ||
-      method.supportVerb || method.productFormKey || method.defaultRoute || dose || schedule) return false;
+      method.supportVerb || method.productFormKey || method.defaultRoute) return false;
   if (route && (route.productFormKey || route.sourceRanges || !route.sourceRange ||
       route.sourceRange.start !== method.sourceRange.start || route.sourceRange.end !== method.sourceRange.end ||
       site?.routeHint && site.routeHint !== route.code)) return false;

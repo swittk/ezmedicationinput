@@ -23,7 +23,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsScopedHead, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
+import { applySelectedRuntimeQuantity, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
 import { selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { selectedActionConjunction, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -115,16 +115,19 @@ function administrationDaughter(sign: HpsgSign): boolean {
  * Amount, Time, administration reference, route or treatment relation still
  * licenses the ordinary medication readings. */
 function closedDirectProcedure(synsem: HpsgSynsem, paired = false): boolean {
+  return !synsem.head.schedule && !synsem.valence.prn && directProcedureSite(synsem, paired);
+}
+function directProcedureSite(synsem: HpsgSynsem, paired: boolean): boolean {
   const { head, valence, cont } = synsem;
   const method = head.method, site = valence.site;
   const owner = site?.actionOwner;
-  if (!method?.procedureHead || !site || !owner || method.doseReference || head.dose || head.schedule ||
+  if (!method?.procedureHead || !site || !owner || method.doseReference || head.dose ||
       site.administrationOwner || site.locativeGovernor || site.preparationHeads?.length ||
-      valence.prn || valence.instructionReferences?.length || cont.clinicalAdjunct || cont.condition ||
+      valence.instructionReferences?.length || cont.clinicalAdjunct || cont.condition ||
       !selectedActionOwnsMethod(owner, method) || owner.predicate.semanticClass === "administration") return false;
   const range = site.nominalRange ?? site.range, route = head.route, anchor = site.range;
   if (!range || !anchor) return false;
-  if (route && !(paired && procedureOwnsScopedHead(head, [owner], site))) {
+  if (route && !(paired && procedureOwnsMethodRoute(head, [owner], site))) {
     // A Route supplied by the anatomical daughter is not independent.
     // With a measured recipient, check the joint Method scope as well.
     if (route.code !== site.routeHint || route.productFormKey ||
@@ -309,12 +312,16 @@ function cadenceFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
   if (s.cont.utterance || s.head.method || s.head.dose || s.valence.site ||
       !hasScheduleKeys(s.head.schedule, CADENCE) || !closed(sign)) return false;
-  // A procedure heading the recurrence is already a complete successor.
-  // A later instruction can still follow a genuinely headless cadence.
+  return !procedureHeadsRecurrence(s);
+}
+/** A procedure heading the recurrence is already a complete successor,
+ * with or without a PRN. A later instruction can still follow a genuinely
+ * headless cadence. */
+function procedureHeadsRecurrence(s: HpsgSynsem): boolean {
   const cadence = s.valence.temporal?.recurrenceRanges?.[0];
-  return !cadence || !s.valence.instructionDirectives?.some(directive =>
+  return Boolean(cadence && s.valence.instructionDirectives?.some(directive =>
     directive.head.end <= cadence.start &&
-    selectedActionAttachment(directive.frame, s.head.dose, s.head.method) === "procedure");
+    selectedActionAttachment(directive.frame, s.head.dose, s.head.method) === "procedure"));
 }
 /** The same directive and its own elapsed complement must still be
  * present after the member inherits its administration head. Schedule
@@ -420,7 +427,8 @@ function prnSequenceFragment(sign: HpsgSign): boolean {
   const condition = s.valence.instructionCondition;
   if (condition && (!condition.prnReading?.enabled || condition.clinicalGuard)) return false;
   if (s.cont.utterance || s.head.dose || s.valence.site || s.head.method?.headClass === "procedure" ||
-      !(s.valence.prn?.enabled || condition?.prnReading?.enabled && !condition.clinicalGuard)) return false;
+      !(s.valence.prn?.enabled || condition?.prnReading?.enabled && !condition.clinicalGuard) ||
+      procedureHeadsRecurrence(s)) return false;
   return condition ? closed({ ...sign, synsem: { ...s,
     valence: { ...s.valence, instructionCondition: undefined } } }) : closed(sign);
 }
@@ -6756,6 +6764,34 @@ function selectedMealPositions(
   });
 }
 
+/** A recurring step on the same Site can close a local procedure
+ * sequence. Its PRN and cadence cannot cross the next boundary and
+ * become the indication and cadence of a different administration. */
+function sameProcedureSite(left: AdviceFrame, right: AdviceFrame): boolean {
+  return localPreparation(left) && localPreparation(right) &&
+    left.args.length === 1 && right.args.length === 1 &&
+    left.args[0].role === AdviceArgumentRole.Site && right.args[0].role === AdviceArgumentRole.Site &&
+    !right.args[0].relation && codingEquivalent(left.args[0].coding, right.args[0].coding);
+}
+function displacedProcedureIndication(s: HpsgSynsem, first?: AdviceFrame): boolean {
+  const { method } = s.head, { site, prn, temporal } = s.valence, indication = prn?.sourceRange;
+  if (!indication || !prn.enabled || method?.headClass !== "administration" || method.procedureHead ||
+      !temporal?.independentCadence || !temporal.recurrenceRanges?.length || !s.cont.instructionRelations ||
+      site?.coordination || site?.restrictions?.length) return false;
+  const sites = new Set<AdviceFrame>();
+  if (first) sites.add(selectedActionOrigin(first));
+  else for (const edge of s.cont.instructionRelations) {
+    if (!edge.implicit && edge.kind === AdviceRelation.Then && edge.from.action && edge.to.action &&
+        sameProcedureSite(edge.from.action, edge.to.action)) sites.add(selectedActionOrigin(edge.to.action));
+  }
+  return sites.size > 0 && s.cont.instructionRelations.some(edge =>
+    edge.implicit && edge.kind === AdviceRelation.Then && edge.from.action &&
+    sites.has(selectedActionOrigin(edge.from.action)) && edge.to.action &&
+    edge.to.action.polarity !== AdvicePolarity.Negate && selectedActionOwnsMethod(edge.to.action, method) &&
+    indication.end <= edge.sourceRange.start && edge.sourceRange.end <= edge.to.sourceRange.start &&
+    temporal.recurrenceRanges!.some(range => edge.from.sourceRange.end <= range.start && range.end <= indication.start));
+}
+
 function composeUtteranceDaughters(
   value: HpsgUtterance, context: HpsgClauseContext, completeSource = false
 ): HpsgUtterance | undefined {
@@ -6766,12 +6802,34 @@ function composeUtteranceDaughters(
     const selected = closeCoordinationCadence(value, context);
     if (!selected) return undefined;
     value = closeSequenceCadence(selected, context);
+    for (const member of value.members)
+      if (!member.choice && !member.allowance && displacedProcedureIndication(member.synsem)) return undefined;
     for (const link of value.links) {
       // A Repeat cannot supply both a dependent instruction and an
       // independent scheduled point. The latter requires a definite
       // predecessor and one unqualified interval, even for a stated dose.
       const successor = value.members[link.to], repeat = selectedRepeatPoint(successor);
       const prior = value.members[link.from];
+      // A local procedure sequence can also straddle the selected link.
+      if (link.kind === "sequence" && link.phaseBoundary && !link.condition &&
+          !prior.synsem.head.schedule && !prior.synsem.valence.prn &&
+          successor.synsem.valence.temporal?.independentCadence &&
+          !prior.choice && !successor.choice && !successor.allowance) {
+        const steps = prior.synsem.valence.instructionActions;
+        // A later condition can also refer to this predecessor.
+        let last: AdviceFrame | undefined;
+        if (steps) for (const step of steps)
+          if (step.span.end <= link.sourceRange.start && (!last || step.span.end > last.span.end)) last = step;
+        const s = successor.synsem, target = s.valence.instructionActions?.[0];
+        if (last && target && link.sourceRange.end <= target.span.start && sameProcedureSite(last, target)) {
+          const schedule = s.head.schedule, owner = s.valence.site?.actionOwner;
+          if (schedule && owner && selectedActionOrigin(owner) === selectedActionOrigin(target) &&
+              directProcedureSite(s, true) && Object.keys(schedule).every(key =>
+                key === "sourceRanges" || key === "attachmentClass" || CADENCE.some(field => field === key)))
+            return undefined;
+          if (displacedProcedureIndication(s, target)) return undefined;
+        }
+      }
       if (!repeat) {
         // A lexical Dose and a local elapsed argument do not by
         // themselves supply a separate scheduled point. Preserve
