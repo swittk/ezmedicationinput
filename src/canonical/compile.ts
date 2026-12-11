@@ -613,18 +613,21 @@ function additionalInstructionsForAdministration(a: CanonicalAdministration): Ca
       codingSystemWithSnomedDefault(code) === codingSystemWithSnomedDefault(original.coding) &&
       code?.display === original.coding?.display && code?.version === original.coding?.version;
   };
-  return a.additionalInstructions.map((instruction, index) => {
+  const result: NonNullable<CanonicalSigClause["additionalInstructions"]> = [];
+  for (let index = 0; index < a.additionalInstructions.length; index++) {
+    const instruction = a.additionalInstructions[index];
     const coding = selectAdditionalInstructionCoding(instruction.coding);
     const text = additionalInstructionFallbackText(instruction, coding);
     const view = { text, coding };
-    const original = source?.[index];
-    if (matches(view, original)) return original!;
-    // Reordering/removing an earlier instruction must not attach its source
-    // language evidence to another instruction. Compare typed identities only
-    // after the ordinary same-order path has failed.
-    for (const item of source ?? []) if (matches(view, item)) return item;
-    return view;
-  });
+    let original = source?.[index];
+    // After a removal or a reorder, only reuse evidence for the same typed instruction.
+    if (source && !matches(view, original)) {
+      original = undefined;
+      for (const item of source) if (matches(view, item)) { original = item; break; }
+    }
+    result.push(original ?? view);
+  }
+  return result;
 }
 
 /** Correct only a recognized label that contradicts the live symptom code.

@@ -4006,11 +4006,18 @@ export function instructionGraphAdviceAssociation(
   instruction: CanonicalAdditionalInstructionExpr,
   includeRepresentation = false
 ): { actionIndices: number[]; representedActionIndices: number[]; codingProved: boolean } {
-  let actionIndices: number[] = [];
+  const actionIndices: number[] = [];
   if (instruction.frames?.length) {
-    const selected = instruction.frames.map(frame => graph.actions.findIndex(action =>
-      selectedAdviceFrameMatchesGraph(frame, action)));
-    if (selected.every(index => index >= 0)) actionIndices = selected;
+    // Associate the whole selected group or leave it to the coding proof.
+    for (const frame of instruction.frames) {
+      let index = 0;
+      while (index < graph.actions.length && !selectedAdviceFrameMatchesGraph(frame, graph.actions[index])) index++;
+      if (index === graph.actions.length) {
+        actionIndices.length = 0;
+        break;
+      }
+      actionIndices.push(index);
+    }
   }
   // This existing coded matcher retains its selected frame identity instead
   // of projecting it to a source string and finding that occurrence again.
@@ -4029,7 +4036,7 @@ export function instructionGraphAdviceAssociation(
       const represented = adviceTemplateRepresentedActions(graph.actions, instruction.coding);
       if (represented.length === graph.actions.length) supporting = represented;
     }
-    actionIndices = supporting.map(frame => graph.actions.indexOf(frame));
+    for (const frame of supporting) actionIndices.push(graph.actions.indexOf(frame));
     codingProved = actionIndices.length > 0;
   }
   // Association may license a richer graph realization. Only standard materialization
@@ -4263,12 +4270,17 @@ function collectGraphInstructionOwnership(
   locale: string
 ): InstructionAdviceBinding[] {
   let context: InstructionAdviceAssociationContext | undefined;
-  return instructions.map((instruction, rowIndex) => {
+  const bindings: InstructionAdviceBinding[] = [];
+  for (let rowIndex = 0; rowIndex < instructions.length; rowIndex++) {
+    const instruction = instructions[rowIndex];
     const { actionIndices, codingProved, definition, wordingDefinition, stockWording, associationGraph } =
       associateInstructionAdvice(context ??= { graph, locale, source }, instruction);
     const stockComposite = Boolean(definition && stockWording && codingProved && actionIndices.length > 1);
-    const stockFrames = instruction.coding?.code && actionIndices.length
-      ? actionIndices.map(index => associationGraph.actions[index]) : undefined;
+    let stockFrames: AdviceFrame[] | undefined;
+    if (instruction.coding?.code && actionIndices.length) {
+      stockFrames = [];
+      for (const index of actionIndices) stockFrames.push(associationGraph.actions[index]);
+    }
     const localizedStock = Boolean(stockWording && stockFrames && localizedValue(wordingDefinition?.i18n, locale));
     const binding: InstructionAdviceBinding = {
       instruction, actionIndices, rowIndex, codingProved, stockComposite, stockWording, stockFrames, localizedStock,
@@ -4276,8 +4288,9 @@ function collectGraphInstructionOwnership(
       alreadyRendered: rendered.indexOf(instruction) >= 0
     };
     completeInstructionAdviceWordingBinding(graph, binding, source, locale);
-    return binding;
-  });
+    bindings.push(binding);
+  }
+  return bindings;
 }
 
 // Bindings belong to one realization; prove each selected occurrence once.
@@ -4465,6 +4478,7 @@ interface ClauseInstructionContext {
   result: ClauseInstructionRealization;
   source: string;
   amountOwner?: PrimaryDoseAmountOwner | null;
+  unrenderedBinding?: InstructionAdviceBinding;
 }
 
 /** Internal clause preview uses the same selected node walk as the public graph
@@ -4498,6 +4512,15 @@ export function realizeClauseInstructions(
     render, presentGraphAction,
     result: {}
   };
+  const whole = wholeInstructionBinding(clause.instructionGraph, context, options);
+  if (whole && !hasRegisteredAdviceWording(locale)) {
+    const direct = boundInstructionText(clause.instructionGraph, clause.instructionGraph.actions[0],
+      locale, whole, context, options, false);
+    if (direct) return { whole: direct.trim().replace(/[.!?]+$/u, "") || undefined };
+    // The row renderer declined this action. Continue with its typed wording
+    // without re-offering the same binding to a locale provider.
+    context.unrenderedBinding = whole;
+  }
   realizeInstructionGraphInternal(clause.instructionGraph, locale, options, context);
   if (context.result.patient && context.result.patient === clause.patientInstruction)
     context.result.patient = localizedValue(clause.patientInstructionI18n, locale) ?? context.result.patient;
@@ -4602,6 +4625,60 @@ function completeDirectGuard(
     conditionTargetActionIndex: relation.toActionIndex, conditionRelation: relation
   });
   return true;
+}
+
+function boundInstructionText(
+  graph: CanonicalInstructionGraph, frame: AdviceFrame, locale: string, binding: InstructionAdviceBinding,
+  preview: ClauseInstructionContext, options: Parameters<typeof realizeInstructionGraph>[2],
+  registeredAdviceWording: boolean, composedWithCoveredPrimary = false, rowAlreadyEmitted = false,
+  uncoveredExternalRelation = false
+): string | undefined {
+  if (binding === preview.unrenderedBinding) return undefined;
+  let graphOwnsWording = binding.graphOwnsWording || composedWithCoveredPrimary || rowAlreadyEmitted;
+  let explicitWording = !binding.derivedQualifier && !composedWithCoveredPrimary && !rowAlreadyEmitted
+    ? localizedValue(binding.instruction.i18n, locale) : undefined;
+  // Generated stock labels remain exported but do not freeze a registered
+  // wording provider or repeat an external relation owned by this graph.
+  // A different authored translation keeps its priority.
+  if (explicitWording && (registeredAdviceWording ||
+      graphOwnsWording && binding.completeRow && !binding.instruction.coding?.code && uncoveredExternalRelation) &&
+      binding.instruction.frames?.length === 1 &&
+      explicitWording === realizeInstructionAction(frame, locale, graph, false)) {
+    explicitWording = undefined;
+    graphOwnsWording = true;
+  }
+  if (explicitWording && graphOwnsWording && options?.roundtripSafe) {
+    const definition = instructionActionDefinitionForRealization(frame);
+    const ordinaryLabel = actionLabel(frame, locale, definition);
+    if (explicitWording === ordinaryLabel && actionLabel(frame, locale, definition, true) !== ordinaryLabel)
+      explicitWording = undefined;
+  }
+  return explicitWording ?? (!graphOwnsWording
+    ? preview.render(binding.instruction) : undefined);
+}
+
+/** A complete row that owns the entire selected graph already supplies the
+ * display node. Only the graph compositor can discharge a primary, an edit,
+ * external scope, an omitted action or another independent source fragment. */
+function wholeInstructionBinding(
+  graph: CanonicalInstructionGraph, preview: ClauseInstructionContext,
+  options: NonNullable<Parameters<typeof realizeInstructionGraph>[2]>
+): InstructionAdviceBinding | undefined {
+  if (preview.bindings.length !== 1 || graph.primaryAdministrationSpan || !graph.primaryOwnership ||
+      graph.primaryOwnership.administrationActionIndex !== undefined || preview.amountOwner ||
+      graph.relations?.length || graph.opaqueSpans?.length || preview.clause.patientInstruction ||
+      graph.primaryOwnership.dose || preview.clause.clinicalAdjuncts?.condition ||
+      preview.clause.clinicalAdjuncts?.excludedWeekdays?.length ||
+      options.omitRenderedAction || options.omitSourceTexts?.length || options.onlyWarnings ||
+      options.includeWarnings === false || options.roundtripSafe) return undefined;
+  const row = preview.bindings[0];
+  if (row.alreadyRendered || row.stockComposite || row.graphOwnsWording || !row.completeRow ||
+      !row.instruction.text?.trim() || row.actionIndices.length !== graph.actions.length || row.actionIndices.length !== 1 ||
+      row.range?.start !== 0 || row.range.end !== graph.sourceText.length) return undefined;
+  const action = graph.actions[0];
+  if (action.polarity === AdvicePolarity.Negate || action.predicate.semanticClass === "withhold-administration")
+    return undefined;
+  return row;
 }
 
 function realizeInstructionGraphInternal(
@@ -4966,27 +5043,8 @@ function realizeInstructionGraphInternal(
     // of repeating the whole composite label at that warning.
     const composedWithCoveredPrimary = Boolean(binding?.codingProved && binding.actionIndices.length > 1 &&
       coveredPrimaryAction !== undefined && binding.actionIndices.indexOf(coveredPrimaryAction) >= 0);
-    let graphOwnsWording = binding?.graphOwnsWording || composedWithCoveredPrimary || rowAlreadyEmitted;
-    let explicitWording = binding && !binding.derivedQualifier && !composedWithCoveredPrimary && !rowAlreadyEmitted
-      ? localizedValue(binding.instruction.i18n, locale) : undefined;
-    // Generated stock labels remain exported but do not freeze a registered
-    // wording provider or repeat an external relation owned by this graph.
-    // A different authored translation keeps its priority.
-    if (explicitWording && (registeredAdviceWording ||
-        graphOwnsWording && binding?.completeRow && !binding.instruction.coding?.code && uncoveredExternalRelation) &&
-        binding?.instruction.frames?.length === 1 &&
-        explicitWording === realizeInstructionAction(frame, locale, graph, false)) {
-      explicitWording = undefined;
-      graphOwnsWording = true;
-    }
-    if (explicitWording && graphOwnsWording && options?.roundtripSafe) {
-      const definition = instructionActionDefinitionForRealization(frame);
-      const ordinaryLabel = actionLabel(frame, locale, definition);
-      if (explicitWording === ordinaryLabel && actionLabel(frame, locale, definition, true) !== ordinaryLabel)
-        explicitWording = undefined;
-    }
-    let direct = explicitWording ?? (binding && !graphOwnsWording
-      ? preview!.render(binding.instruction) : undefined);
+    let direct = binding && preview ? boundInstructionText(graph, frame, locale, binding, preview,
+      options, registeredAdviceWording, composedWithCoveredPrimary, rowAlreadyEmitted, uncoveredExternalRelation) : undefined;
     if (direct && binding && !binding.range && binding.actionIndices.length > 1 &&
         (!spanlessMemberRepresented || uncoveredExternalRelation)) {
       // The authored row remains intact. A qualifier not represented by that
