@@ -370,13 +370,19 @@ function boundaryDescriptionText(boundary: CanonicalBoundary | undefined, locale
     boundary?.description;
 }
 
-/** Only known course origins need independent point wording. External
+/** Keep independent wording after the complete calendar window. External
  * events already combine their label and displacement in boundaryEventText. */
-function memberBoundaryPoint(point: string | undefined, boundary: CanonicalBoundary, locale?: string): string | undefined {
-  if (!point || boundary.anchor !== "treatment-start" && boundary.anchor !== "treatment-day-start" &&
-      !isPreviousPhaseAnchor(boundary.anchor)) return point;
+function memberBoundaryNote(
+  boundary: CanonicalBoundary | undefined, point: string | undefined, timing: string, locale?: string
+): string | undefined {
+  if (!boundary || !point || boundary.anchor !== "treatment-start" && boundary.anchor !== "treatment-day-start" &&
+      !isPreviousPhaseAnchor(boundary.anchor)) return undefined;
   const note = boundaryDescriptionText(boundary, locale)?.trim().replace(/[.。]$/u, "");
-  return note && note !== point ? point + " (" + note + ")" : point;
+  if (!note) return undefined;
+  const label = note.toLowerCase(), position = point.toLowerCase();
+  // The window supplies its own prepositions. Only a complete point with
+  // that exact surrounding wording can account for the boundary label.
+  return label === position || label.endsWith(position) && timing.toLowerCase().includes(label) ? undefined : note;
 }
 
 /** Show a known external event and displacement without inventing its date. */
@@ -2130,7 +2136,8 @@ export function formatCanonicalCourse(
             body = words.withAuthoredDirections(body.replace(/\.\s*$/u, ""), deferredDirections.text);
           let memberTiming = component.phasePredecessors?.length && !component.phaseStart && !origin
             ? words.afterPreviousPhase : undefined;
-          let memberStartPoint: string | undefined;
+          let memberStartPoint: string | undefined, memberEndPoint: string | undefined;
+          const boundaryLocale = environment.locale ?? environment.localization?.locale;
           if (component.phaseStart) {
             const boundary = component.phaseStart;
             const quantity = treatmentStepOffsetQuantity(boundary);
@@ -2142,12 +2149,11 @@ export function formatCanonicalCourse(
             const originText = boundary.anchor === "treatment-start" ? cycleStart ?? words.treatmentStart
               : boundary.anchor === "previous-phase-next-day" ? words.nextDayAfterPreviousPhase
               : boundary.anchor === "previous-phase-end" ? words.previousPhaseEnd ?? words.afterPreviousPhase : words.treatmentDayStart;
-            const locale = environment.locale ?? environment.localization?.locale;
-            if (knownOrigin) memberStartPoint = memberBoundaryPoint(point ??
-              (!boundary.displacement && !boundary.displacementRange ? originText : undefined), boundary, locale);
+            if (knownOrigin) memberStartPoint = point ??
+              (!boundary.displacement && !boundary.displacementRange ? originText : undefined);
             memberTiming = knownOrigin && memberStartPoint
               ? component.phaseEnd || step.end || index + 1 < oneOrCourse.stages.length ? memberStartPoint
-                : days !== undefined ? memberBoundaryPoint(words.fromDay(days + 1), boundary, locale)
+                : days !== undefined ? words.fromDay(days + 1)
                 : words.calendarWindow(memberStartPoint)
               : words.reviewTiming(point ?? boundaryDescriptionText(boundary, environment.locale ?? environment.localization?.locale) ?? (knownOrigin ? originText : undefined));
           }
@@ -2171,13 +2177,19 @@ export function formatCanonicalCourse(
           }
           if (component.phaseEnd) {
             const boundary = component.phaseEnd;
-            const locale = environment.locale ?? environment.localization?.locale;
-            const point = memberBoundaryPoint(treatmentBoundaryRangeText(boundary, words, cycleStart) ??
+            const point = treatmentBoundaryRangeText(boundary, words, cycleStart) ??
               courseBoundaryPoint(treatmentStepOffsetQuantity(boundary), boundary.anchor, words, cycleStart) ??
-              boundaryEventText(boundary, words, cycleStart, locale), boundary, locale);
+              boundaryEventText(boundary, words, cycleStart, boundaryLocale);
+            memberEndPoint = point;
             const endTiming = point ? words.calendarWindow(undefined, point) : words.reviewTiming(boundaryDescriptionText(boundary, environment.locale ?? environment.localization?.locale), "end");
             memberTiming = memberStartPoint && point ? words.calendarWindow(memberStartPoint, point)
               : memberTiming ? memberTiming + "; " + endTiming : endTiming;
+          }
+          if (memberTiming) {
+            const opening = memberBoundaryNote(component.phaseStart, memberStartPoint, memberTiming, boundaryLocale);
+            const closing = memberBoundaryNote(component.phaseEnd, memberEndPoint, memberTiming, boundaryLocale);
+            if (opening) memberTiming += " (" + opening + ")";
+            if (closing && closing !== opening) memberTiming += " (" + closing + ")";
           }
           return memberTiming ? memberTiming + ": " + body : body;
         };
