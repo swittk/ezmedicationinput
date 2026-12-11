@@ -320,8 +320,8 @@ export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem, nat
 }
 
 /** Repeat can select an earlier measured administration without restating
- * its Amount. Only the condition on that actual elapsed Repeat leaves an
- * open follow-up. Never copy the Dose into its argument list or schedule. */
+ * its Amount. A direct reference on a single member remains open.
+ * Never copy the Dose into the action's argument list or schedule. */
 export function selectedReviewOnlyFollowUp(
   synsem: HpsgSynsem, actions: readonly AdviceFrame[]
 ): true | undefined {
@@ -337,19 +337,18 @@ export function selectedReviewOnlyFollowUp(
     // shared Amount. A per-period rate on a scheduled dose does not.
     if (dose.defaulted || synsem.valence.prn?.enabled && synsem.head.schedule?.countMax !== undefined ||
         action.args.length !== 1 || !isElapsedRepeatReference(action.args[0]) || !unmeasuredRepeat(action)) continue;
-    for (const scope of synsem.cont.scopedAdministrations ?? []) {
-      const frames = scope.condition.frames;
-      if (frames.length !== 1 || occurrences.current(frames[0]) !== action) continue;
-      if (primary) for (const edge of synsem.valence.instructionCoordinations ?? []) {
-        if (edge.coordination === "conjunction" && occurrences.current(edge.left) === primary &&
-            occurrences.current(edge.right) === action) return true;
-      }
-      for (const edge of synsem.cont.instructionRelations ?? []) {
-        if (edge.kind !== AdviceRelation.Then || !edge.to.action ||
-            occurrences.current(edge.to.action) !== action) continue;
-        if (primary ? edge.from.action && occurrences.current(edge.from.action) === primary
-            : edge.from.administration) return true;
-      }
+    // An independent sequence already has a second measured member.
+    // A local repeat on this same administration has no separate point,
+    // whether a guard is present or the Amount reference stayed open.
+    if (primary) for (const edge of synsem.valence.instructionCoordinations ?? []) {
+      if (edge.coordination === "conjunction" && occurrences.current(edge.left) === primary &&
+          occurrences.current(edge.right) === action) return true;
+    }
+    for (const edge of synsem.cont.instructionRelations ?? []) {
+      if (edge.kind !== AdviceRelation.Then || !edge.to.action ||
+          occurrences.current(edge.to.action) !== action) continue;
+      if (primary ? edge.from.action && occurrences.current(edge.from.action) === primary
+          : edge.from.administration) return true;
     }
   }
   return undefined;

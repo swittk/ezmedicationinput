@@ -10,7 +10,7 @@ import { selectCalendarRestriction } from "./calendar-restriction";
 import { hasRecurringTiming } from "./schedule-recurrence";
 import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { LexKind } from "../lexer/token-types";
-import { isFirstAdministrationReference, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
+import { isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
@@ -3458,6 +3458,28 @@ interface UnifiedScheduleState {
   relativeInterval: HpsgSynsem["valence"]["relativeInterval"];
 }
 
+/** A relative Duration selected by a later Repeat cannot displace
+ * the preceding Dose. The Action keeps its local interval. A separate
+ * sequence mother can license the repeat as a measured administration. */
+function repeatOwnsInterval(
+  actions: readonly AdviceFrame[] | undefined, interval: NonNullable<HpsgSynsem["valence"]["relativeInterval"]>,
+  dose: HpsgDoseFeature, temporal: HpsgSynsem["valence"]["temporal"]
+): boolean {
+  if (!actions?.length || dose.attachmentClass === "procedure") return false;
+  const amount = dose.actionBinding?.argument.span ??
+    (temporal?.doseRanges?.length === 1 ? temporal.doseRanges[0] : undefined);
+  if (!amount || amount.end > interval.sourceRange.start) return false;
+  for (const action of actions) {
+    if (action.predicate.semanticClass !== "repeat" || amount.end > action.span.start ||
+        action.span.start >= interval.sourceRange.start || action.span.end < interval.sourceRange.end) continue;
+    for (const arg of action.args) {
+      if (isElapsedRepeatReference(arg) && arg.relation === interval.relation &&
+          arg.span?.end === interval.sourceRange.end && arg.span.start >= interval.sourceRange.start) return true;
+    }
+  }
+  return false;
+}
+
 function unifySelectedScheduleAndRelative(
   left: HpsgSynsem,
   right: HpsgSynsem,
@@ -3586,7 +3608,14 @@ function unifySelectedScheduleAndRelative(
     ? mergeStructuredFeature(left.valence.relativeInterval, right.valence.relativeInterval)
     : left.valence.relativeInterval ?? right.valence.relativeInterval;
   if (!interval && left.valence.relativeInterval && right.valence.relativeInterval) return undefined;
-  const relative = interval ? composeRelativeInterval(interval, instructionActions, dose, method, schedule) : undefined;
+  const localRepeat = interval && dose && schedule?.relativeAdministrationInterval &&
+    repeatOwnsInterval(instructionActions, interval, dose, temporalContext);
+  if (localRepeat && schedule) {
+    schedule = { ...schedule };
+    delete schedule.relativeAdministrationInterval;
+    delete schedule.administrationOffsetMinutes;
+  }
+  const relative = interval && !localRepeat ? composeRelativeInterval(interval, instructionActions, dose, method, schedule) : undefined;
   if (relative) instructionActions = relative.actions;
   if (dose?.divisionCount !== undefined || dose?.clinicalQuantity?.dividedDoseCount !== undefined) {
     const divided = applyDividedDoseAndSchedule(dose, schedule, left.head.dose, right.head.dose);

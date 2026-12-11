@@ -8,6 +8,7 @@ import { generalEventOperandClosed } from "./constructions";
 import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
+import { isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { argumentEventTiming, frameActionDefinition } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
@@ -238,6 +239,59 @@ function cadenceFragment(sign: HpsgSign): boolean {
     directive.head.end <= cadence.start &&
     selectedActionAttachment(directive.frame, s.head.dose, s.head.method) === "procedure");
 }
+/** A Repeat can head a single relative point. The interval must be
+ * the complete selected Duration of the same affirmative Action.
+ * The only other argument licensed is the actual local Dose. */
+function elapsedRepeatPoint(sign: HpsgSign): AdviceFrame | undefined {
+  const { head, valence, cont } = sign.synsem, interval = valence.relativeInterval;
+  if (!interval || !head.schedule?.relativeAdministrationInterval || head.method ||
+      valence.site || valence.prn || valence.instructionCondition || cont.utterance || cont.condition ||
+      cont.scopedAdministrations?.length || valence.instructionActions?.length !== 1) return undefined;
+  const action = valence.instructionActions[0], argument = action.args[action.args.length - 1];
+  if (!argument || action.modality || action.force !== AdviceForce.Sequence || action.polarity === AdvicePolarity.Negate ||
+      action.predicate.semanticClass !== "repeat" || !isElapsedRepeatReference(argument) ||
+      argument.relation !== interval.relation || argument.span?.end !== interval.sourceRange.end ||
+      argument.span.start < interval.sourceRange.start || action.span.start !== sign.tokens[0].sourceStart ||
+      interval.sourceRange.end !== sign.tokens[sign.tokens.length - 1].sourceEnd || !closed(sign)) return undefined;
+  if (!head.dose) return action.args.length === 1 ? action : undefined;
+  // The separate Amount daughter discharges only a coextensive untyped
+  // direct object. A registered nominal retains independent meaning.
+  const object = action.args[0], range = valence.temporal?.doseRanges;
+  return action.args.length === 2 && head.dose.unit && !head.dose.defaulted && head.dose.value !== undefined &&
+    range?.length === 1 && object.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(object) &&
+    object.span?.start === range[0].start && object.span.end === range[0].end &&
+    object.span.end <= interval.sourceRange.start ? action : undefined;
+}
+
+/** A selected sequence point owns the full Repeat and its interval. */
+function selectedRepeatPoint(s: HpsgSynsem): boolean {
+  if (!s.valence.relativeInterval) return false;
+  const frame = s.valence.instructionActions?.[0];
+  return Boolean(frame && unmeasuredRepeat(frame) && s.head.schedule?.sourceRanges?.some(range =>
+    range.start === frame.span.start && range.end === frame.span.end));
+}
+
+/** A single affirmative administration supplies the omitted Amount.
+ * Recheck at closure because an earlier conjunct or bound may still
+ * attach when the right-hand sequence was built first. */
+function immediateRepeatSource(item: HpsgUtteranceMember, members: readonly HpsgUtteranceMember[]): boolean {
+  const { head, valence, cont } = item.synsem, dose = head.dose, timing = head.schedule;
+  if (item.choice || !dose?.unit || dose.value === undefined || dose.defaulted || dose.comparator ||
+      dose.actionBinding?.preparation || dose.attachmentClass === "procedure" || valence.prn ||
+      cont.condition || cont.guard || cont.scopedAdministrations?.length || valence.instructions?.length ||
+      valence.opaqueInstruction || valence.patientInstruction || selectedAdministrationRate(item.synsem) ||
+      timing?.when?.length !== 1 || timing.when[0] !== EventTiming.Immediate ||
+      timing.maxDosePerPeriod?.length || timing.maxDosePerAdministration?.length || timing.occurrenceCap ||
+      timing.timeOfDay?.length || timing.activityTiming?.length || timing.eventAlternatives?.length ||
+      timing.administrationOffsetMinutes !== undefined || !unboundedPoint(item) && !unboundedPoint(item, 1)) return false;
+  const actions = valence.instructionActions;
+  if (actions?.length && (actions.length !== 1 || actions[0].modality || actions[0].polarity === AdvicePolarity.Negate ||
+      actions[0].args.some(arg => arg.role !== AdviceArgumentRole.Time && arg.role !== AdviceArgumentRole.Amount &&
+        arg.role !== AdviceArgumentRole.Site))) return false;
+  for (const other of members) if (other !== item && other.phase === item.phase) return false;
+  return true;
+}
+
 /** An authored PRN can select an omitted Amount through its actual Then link.
  * The ordinary adjunct reading remains available outside that sequence. */
 function prnSequenceFragment(sign: HpsgSign): boolean {
@@ -5561,6 +5615,11 @@ function composeUtteranceDaughters(
     const selected = closeCoordinationCadence(value, context);
     if (!selected) return undefined;
     value = closeSequenceCadence(selected, context);
+    for (const link of value.links) {
+      if (link.kind !== "sequence") continue;
+      const target = value.members[link.to].synsem;
+      if (selectedRepeatPoint(target) && !immediateRepeatSource(value.members[link.from], value.members)) return undefined;
+    }
   }
   if (value.pending || value.members.length < 2) return value;
   const sourceMembers = value.members, sourceLinks = value.links;
@@ -7462,6 +7521,18 @@ function join(
     successor = lateralResult.successor;
     recipientDomain = lateralResult.recipientDomain;
   }
+  const point = connective.kind === "sequence" && elapsedRepeatPoint(memberSigns.get(successor)!);
+  const elapsedEllipsis = point && !successor.synsem.head.dose;
+  if (elapsedEllipsis &&
+      (condition || !immediateRepeatSource(predecessor, a.members) || !unboundedPoint(successor))) return undefined;
+  if (point && !condition && unboundedPoint(successor)) {
+    // The entire Repeat directive realizes this one relative point.
+    // Its lexical head and Duration are already expressed by the stage
+    // boundary, inherited Amount and delay. They do not order a third dose.
+    const target = successor.synsem, schedule = target.head.schedule!;
+    successor = changedMember(successor, { ...target, head: { ...target.head,
+      schedule: { ...schedule, sourceRanges: [...(schedule.sourceRanges ?? []), point.span] } } });
+  }
   const prnEllipsis = connective.kind === "sequence" && prnSequenceFragment(memberSigns.get(successor)!);
   const additionEllipsis = connective.kind === "sequence" && additionSequenceFragment(memberSigns.get(successor)!);
   const eventEllipsis = !successor.synsem.head.dose && !successor.synsem.head.method;
@@ -7482,7 +7553,7 @@ function join(
   }
   const recipientEllipsis = sequential && recipientFragment(latestSuccessorSign) &&
     Boolean(selectedRecipientDelay(predecessor, connective, context));
-  if (eventEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
+  if (eventEllipsis && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
   const separate = pauseBoundary || sequential && !clockSequenceWithinPhase(predecessor, successor) ||
     connective.kind === "independent";
@@ -8230,6 +8301,10 @@ function extend(
   // An explicit repeat selects its own following measured Event before
   // distribution. The standing cadence is not another target for that Event.
   const adjacent = value.members[edge].synsem;
+  // A predicate must select its Repeat before an omitted Amount can
+  // be supplied. A lexical guard cannot reopen an ordered point.
+  if (headSide === "left" && (adjunct.synsem.valence.instructionCondition || adjunct.synsem.valence.prn ||
+      adjunct.synsem.cont.clinicalAdjunct?.condition) && selectedRepeatPoint(adjacent)) return undefined;
   const event = headSide === "left" && adjunct.synsem.cont.eventSelections?.length === 1
     ? adjunct.synsem.cont.eventSelections[0] : undefined;
   const repeat = event?.timing && event.daughters.length === 1 && event.daughters[0].quantity &&
@@ -9257,7 +9332,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         (indexedAddition(sign) ? 16 : 0) | (nextDayFragment(sign) ? 5 : 0) |
         (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || measuredActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
         (clockFragment(sign) || pendingActivityTime(sign) ? 2 : 0) |
-        (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || additionSequenceFragment(sign) ? 4 : 0),
+        (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) ? 4 : 0),
       adjunct: !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
         (sign.type === "utterance-adjunct-phrase" || Boolean(pendingConditionalTarget(sign.synsem)) || generalEventOperandClosed(sign)),
       terminal: sign.type === "connector-sign" && Boolean(sign.synsem.cont.coordinationMarker?.implicit ||
@@ -9424,7 +9499,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
         (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) || measuredActivityTime(right) || independentClockTime(right)) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right)) ||
-        connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right) || additionSequenceFragment(right)) ||
+        connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right) || elapsedRepeatPoint(right) || additionSequenceFragment(right)) ||
         right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {
       const body = utterance(right);
       // An independent or sequential daughter lies outside this consequent.
