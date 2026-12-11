@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, AdviceForce, AdviceRelation, FhirPeriodUnit, buildInstructionGraphExtension,
+  AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, FhirPeriodUnit, buildInstructionGraphExtension,
   formatSig, importCanonicalCourse, projectCanonicalCourse, hasUntranslatedText,
   type CanonicalInstructionGraph, type FhirDosage, type FhirR6DosageInstruction, type FhirExtension
 } from "../src";
@@ -92,6 +92,50 @@ describe("FULL6293349824 direct and measured call guards", () => {
     expect(source).toStrictEqual(before);
   }
 
+  it("FULL6300431421 I11 I13 requires the complete display on a singular or repeated coded trigger", () => {
+    const source = "If symptoms occur, call the clinic";
+    const coding = { system: "http://snomed.info/sct", code: "404640003", display: "Dizziness on standing" };
+    for (const leaf of [{ coding }, { codings: ["a", "b"].map(id => ({ id, ...coding })) }]) {
+      for (const selected of [source, "If dizziness, call the clinic", "If dizziness on standing, call the clinic"]) {
+        const graph = callGraph(source);
+        graph.relations = [{ kind: AdviceRelation.If, toActionIndex: 0, span: { start: 0, end: source.indexOf(",") },
+          condition: { role: AdviceArgumentRole.Condition, text: "", ...leaf } }];
+        const row = doseRow(graph);
+        row.additionalInstruction = [{ text: source, _text: translation("en", selected) }];
+        checkCall(row, "en", preview => {
+          expect.soft(preview.toLowerCase()).toContain(selected.toLowerCase());
+          expect.soft(preview.match(/\bcall the clinic\b/giu)).toHaveLength(1);
+          expect.soft(preview.match(/\bif dizziness on standing\b/giu) ?? [], preview).toHaveLength(1);
+        });
+      }
+    }
+  });
+
+  it("FULL6300431421 I12 retains the aspect through source replay and a direct action row", () => {
+    for (const direct of [false, true]) for (const aspect of ["persists", "worsens"] as const) {
+      for (const complete of [false, true]) {
+        const guard = complete ? "if dizziness " + aspect : "if dizzy";
+        const sourceText = "Do not drive " + guard;
+        const span = { start: 0, end: sourceText.length };
+        const graph: CanonicalInstructionGraph = { sourceText, sourceLocale: "en", actions: [{
+          force: AdviceForce.Warning, polarity: AdvicePolarity.Negate, span, sourceText,
+          predicate: { lemma: "drive", display: "Drive", semanticClass: "activity", i18n: { th: "ขับรถ" } }, args: []
+        }], relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: guard,
+          span: { start: sourceText.indexOf("if "), end: sourceText.length },
+          condition: { role: AdviceArgumentRole.Condition, text: complete ? "dizziness" : "dizzy",
+            normalized: "Dizziness", coding: { system: "http://snomed.info/sct", code: "404640003" }, aspect } }] };
+        const row = doseRow(graph);
+        if (direct) row.additionalInstruction = [{ text: sourceText, _text: translation("en", sourceText) }];
+        checkCall(row, "en", preview => {
+          expect.soft(preview.toLowerCase()).toContain(sourceText.toLowerCase());
+          expect.soft(preview.match(/do not drive/giu) ?? [], preview).toHaveLength(1);
+          expect.soft(preview.match(new RegExp("\\bif dizziness " + aspect + "\\b", "giu")) ?? [], preview)
+            .toHaveLength(1);
+        });
+      }
+    }
+  });
+
   it("FULL6294756902 I13 preserves a shared display when the row names only generic symptoms", () => {
     const source = "If symptoms occur, call the clinic";
     const display = "Dizziness on standing";
@@ -107,6 +151,41 @@ describe("FULL6293349824 direct and measured call guards", () => {
         expect(preview.match(/\bcall the clinic\b/giu)).toHaveLength(1);
         expect(preview.match(/\bif dizziness on standing\b/giu)).toHaveLength(1);
       });
+    }
+  });
+
+  it("retains the selected finding when another predicate carries the same aspect and keeps its Time once", () => {
+    for (const direct of [false, true]) for (const aspect of ["persists", "worsens"] as const) {
+      const broad = aspect === "persists" ? "if symptoms persist" : "if symptoms worsen";
+      const selected = "if dizziness " + aspect;
+      for (const [label, timing] of [
+        [broad, false], ["if nausea " + aspect, false], [broad, true],
+        [broad + " after walking", true], [selected, true], [selected + " after walking", true],
+        ["if dizzy after walking", true], ["if dizzy", true]
+      ] as const) {
+        const guard = direct ? "if dizzy" : label;
+        const sourceText = "Do not drive " + guard;
+        const graph: CanonicalInstructionGraph = { sourceText, sourceLocale: "en", actions: [{
+          force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
+          span: { start: 0, end: sourceText.length }, sourceText,
+          predicate: { lemma: "drive", display: "Drive", semanticClass: "activity", i18n: { th: "ขับรถ" } }, args: []
+        }], relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: guard,
+          span: { start: sourceText.indexOf("if "), end: sourceText.length },
+          condition: { role: AdviceArgumentRole.Condition, text: "dizzy", normalized: "Dizziness",
+            coding: { system: "http://snomed.info/sct", code: "404640003" }, aspect },
+          ...(timing ? { conditionTiming: { role: AdviceArgumentRole.Activity, text: "walking",
+            relation: AdviceRelation.After, i18n: { th: "เดิน" } } } : {})
+        }] };
+        const row = doseRow(graph);
+        if (direct) row.additionalInstruction = [{ text: sourceText, _text: translation("en", "Do not drive " + label) }];
+        checkCall(row, "en", preview => {
+          const text = preview.toLowerCase();
+          expect(text).toContain("do not drive " + label);
+          expect(text.split("do not drive")).toHaveLength(2);
+          expect(text.split(selected)).toHaveLength(2);
+          expect(text.split("after walking")).toHaveLength(timing ? 2 : 1);
+        });
+      }
     }
   });
 });
