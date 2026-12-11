@@ -11016,7 +11016,49 @@ interface NativeUtteranceConstraints {
 interface LiteralDoseRun {
   first: number; last: number; prefix: number; suffix: number; widest: number;
 }
+/** A pending, headless weekday conjunct has one local recipient. Keep its
+ * actual Day and Time domains correlated with that recipient. A string
+ * denotes a single value, true denotes at least two distinct values. */
+interface WeekdayPosition {
+  day?: string | true; time?: string | true;
+  firstDay: number; lastDay: number; firstTime: number; lastTime: number;
+}
+function schedulePosition(s: HpsgSynsem): WeekdayPosition | undefined {
+  const { head, valence: v, cont } = s, schedule = head.schedule, t = v.temporal;
+  if (!schedule || !t || head.method || head.dose || head.route || v.instructionAmounts?.length ||
+      v.instructionActions?.length || v.instructionDirectives?.length || v.instructionWithholding?.length ||
+      cont.instructionRelationMarkers?.length) return undefined;
+  let day: string | true | undefined, time: string | true | undefined;
+  for (const d of schedule.dayOfWeek ?? []) day = day === undefined || day === d ? d : true;
+  for (const a of schedule.timeOfDay ?? schedule.when ?? []) time = time === undefined || time === a ? a : true;
+  let firstDay = Infinity, lastDay = -1, firstTime = Infinity, lastTime = -1;
+  for (const d of t.constraints ?? []) {
+    if (d.owner) return undefined;
+    firstDay = Math.min(firstDay, d.sourceRange.start);
+    lastDay = Math.max(lastDay, d.sourceRange.start);
+  }
+  for (const a of t.clocks ?? t.eventAnchors ?? []) {
+    if (a.owner || "administration" in a && a.administration) return undefined;
+    firstTime = Math.min(firstTime, a.sourceRange.start);
+    lastTime = Math.max(lastTime, a.sourceRange.start);
+  }
+  if (Boolean(day) !== (lastDay >= 0) || Boolean(time) !== (lastTime >= 0) ||
+      !day && !time || cont.eventSelections?.some(e => e.owner || e.administration)) return undefined;
+  return { day, time, firstDay, lastDay, firstTime, lastTime };
+}
+function positionUnion(a: WeekdayPosition, b: WeekdayPosition): WeekdayPosition | undefined {
+  const day = !b.day || a.day === b.day ? a.day : a.day ? true : b.day;
+  const time = !b.time || a.time === b.time ? a.time : a.time ? true : b.time;
+  const firstDay = Math.min(a.firstDay, b.firstDay), lastDay = Math.max(a.lastDay, b.lastDay);
+  const firstTime = Math.min(a.firstTime, b.firstTime), lastTime = Math.max(a.lastTime, b.lastTime);
+  // The same strict overlap as alternatingWeekdayPositions. In the
+  // single measured family there is no Object, phase or procedural scope.
+  if (day === true && time === true &&
+      Math.max(firstDay, firstTime) < Math.min(lastDay, lastTime)) return undefined;
+  return { day, time, firstDay, lastDay, firstTime, lastTime };
+}
 interface UtteranceConstraint extends HpsgActiveConstraint {
+  position?: WeekdayPosition;
   members: number;
   rankMode?: 4 | 5 | 6 | 7 | 8 | 12;
   actionCount?: number;
@@ -12006,6 +12048,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       key: "native:" + identity, native: sign, nativeConstraints, identity, members: 1, rankMode,
       ownCore: own?.ownCore, ownFull: own?.ownFull, hasExternalRange: own?.external
     };
+    if (rankMode === 8) active.position = schedulePosition(s);
     if (rankMode === 7) {
       active.actionCount = s.valence.instructionActions?.length ?? 0;
       const value = s.head.dose?.value;
@@ -12027,7 +12070,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const make = (pending?: HpsgUtterance["pending"], owner?: number,
       members = left.members, rankMode = left.rankMode,
       actionCount = rankMode === 7 ? left.actionCount! + right.actionCount! : undefined,
-      doseRun?: LiteralDoseRun, hasLiteralClock = false): UtteranceConstraint => {
+      doseRun?: LiteralDoseRun, hasLiteralClock = false, position?: WeekdayPosition): UtteranceConstraint => {
       const ownKey = !hasExternalRange && ownCore !== undefined
         ? ":" + ownCore + (ownFull !== ownCore ? "/" + ownFull : "") : ":x";
       const key = (pending ? "p" + owner : "c") + ":" + members +
@@ -12036,10 +12079,13 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         (rankMode === 7 ? doseRun
           ? ":d" + doseRun.first + "/" + doseRun.last + "/" + doseRun.prefix + "/" +
             doseRun.suffix + "/" + doseRun.widest + (hasLiteralClock ? ":h" : "")
-          : ":du" : "");
+          : ":du" : "") +
+        (position ? ":w/" + position.day + "/" + position.time + "/" + position.firstDay + "/" +
+          position.lastDay + "/" + position.firstTime + "/" + position.lastTime : "");
       const active: UtteranceConstraint = {
         key, pending, pendingIdentity: owner, members, rankMode, ownCore, ownFull, hasExternalRange
       };
+      if (position) active.position = position;
       if (actionCount !== undefined) active.actionCount = actionCount;
       if (rankMode === 7) {
         active.literalDoseRun = doseRun;
@@ -12050,7 +12096,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     if (a && b && exclusivelyAdjunct(a, b)) return undefined;
     if (bc?.terminal && end === context.limit && (!a || ac?.terminalBody))
       return make(left.pending, left.pendingIdentity, left.members, left.rankMode, undefined,
-        left.literalDoseRun, Boolean(left.hasLiteralClock));
+        left.literalDoseRun, Boolean(left.hasLiteralClock), left.position);
     const connective = ac?.connective;
     const linker = !b && punctuatedLinker(connective, right.pending);
     if (linker)
@@ -12060,14 +12106,20 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         (8 | (connective.kind === "coordination" ? 1 : connective.kind === "alternative" ? 2 :
           connective.kind === "sequence" ? 4 : connective.implicit ? 16 : 0))) : !right.pending))
       return make(connective, left.identity, right.members, right.rankMode, undefined,
-        right.literalDoseRun, Boolean(right.hasLiteralClock));
+        right.literalDoseRun, Boolean(right.hasLiteralClock),
+        b && connective.kind === "coordination" ? right.position : undefined);
     const leftAdministration = ac ? ac.administration : !left.pending;
     const rightAdministration = bc ? bc.administration : !right.pending;
-    if (!b && right.pending && leftAdministration)
+    if (!b && right.pending && leftAdministration) {
+      // The headless coordination must satisfy pairedWeekdayPositions.
+      // There are no exclusions, offsets, Sites or other ellipsis licenses
+      // in this family. A missing local Day or Time cannot be inherited.
+      if (right.position && (!right.position.day || !right.position.time)) return undefined;
       return make(undefined, undefined, left.members + right.members,
         left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 12 : undefined,
         undefined, right.pending.kind === "coordination" ? joinedLiteralDoseRun(left, right) : undefined,
-        Boolean(left.hasLiteralClock || right.hasLiteralClock));
+        Boolean(left.hasLiteralClock || right.hasLiteralClock), right.position);
+    }
     if (leftAdministration && rightAdministration &&
         ((!ac || ac.independentlyTimedAmount) && (!bc || bc.independentlyTimedAmount) ||
           a && b && frontedTreatmentIndex(b)) &&
@@ -12102,11 +12154,22 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       hasAnchors(adjunctHead.schedule) ? body.literalDoseRun.widest : body.members;
     const preservesDose = !adjunctHead.method && !adjunctHead.dose &&
       !adjunctValence.instructionActions?.length && !adjunctValence.instructionAmounts?.length;
+    let position: WeekdayPosition | undefined;
+    if (!a && b && left.position && right.position) {
+      position = positionUnion(left.position, right.position);
+      if (!position) return undefined;
+    } else if (!a && left.position && b?.type === "connector-sign" &&
+        onlyDefinedFields(adjunctHead, []) && onlyDefinedFields(adjunctValence, []) &&
+        !b.synsem.cont.eventSelections?.length) {
+      // A bare linker can be a local adjunct without supplying a new
+      // temporal daughter. The edge recipient retains its own position.
+      position = left.position;
+    }
     return make(nextPending, nextOwner, body.members, body.rankMode,
       body.rankMode === 7 ? body.actionCount! + recipients *
         (adjunctValence.instructionActions?.length ?? 0) : undefined,
       preservesDose ? body.literalDoseRun : undefined,
-      preservesDose && Boolean(body.hasLiteralClock || adjunctHead.schedule?.timeOfDay?.length));
+      preservesDose && Boolean(body.hasLiteralClock || adjunctHead.schedule?.timeOfDay?.length), position);
   }
 };
 
