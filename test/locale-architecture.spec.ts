@@ -100,16 +100,24 @@ describe("locale-extensible language architecture", () => {
           timeUnit: (unit, value) => `registered-${unit}-${value}`
         }
       });
-      for (const source of [
-        "Take 1 tablet daily for 2 days",
-        "Take 1 tablet daily from 1 January 2027 for 2 days"
-      ]) {
+      for (const [source, anchored] of [
+        ["Take 1 tablet daily for 2 days", false],
+        ["Take 1 tablet daily from 1 January 2027 for 2 days", true]
+      ] as const) {
         const parsed = parseSig(source);
         for (const row of [parsed.fhir[0], parsed.fhirNext.step![0].component![0]]) {
-          const duration = row.timing?.repeat?.boundsDuration ??
-            row.modifierExtension?.find(extension =>
+          // A derived end and the labeled duration travel together.
+          // An unanchored course carries its duration directly in Timing.
+          let duration = row.timing?.repeat?.boundsDuration;
+          if (anchored) {
+            const marker = row.modifierExtension?.find(extension =>
               extension.url === "urn:ezmedicationinput:StructureDefinition:medication-anchored-course-duration"
-            )?.valueQuantity;
+            );
+            expect(row.timing?.repeat?.boundsPeriod).toMatchObject({ start: "2027-01-01", end: "2027-01-02" });
+            expect(marker?.extension?.find(child => child.url === "projectedEnd")?.valueDateTime)
+              .toBe("2027-01-02");
+            duration = marker?.extension?.find(child => child.url === "anchoredLength")?.valueQuantity;
+          }
           expect(duration).toMatchObject({
             value: 2, unit: "registered-d-2", code: "d", system: "http://unitsofmeasure.org"
           });
