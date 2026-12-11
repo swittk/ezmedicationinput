@@ -6502,16 +6502,16 @@ function selectOrderedPoints(item: HpsgUtteranceMember, count: number,
   return changedMember(item, { ...item.synsem, head: { ...item.synsem.head,
     schedule: { ...item.synsem.head.schedule, count } } }, selected);
 }
-/** A single measured administration with an authored Clock can precede
- * NEXT. A calendar, occupied interval or condition has a different completion
- * rule and cannot establish a simple initial-day position. */
+/** A single measured Clock can precede NEXT. A start alone locates that
+ * point. A course limit, occupied interval or condition has its own
+ * completion rule. Callers distinguish dated and undated origins. */
 function initialAdministrationClock(item: HpsgUtteranceMember): boolean {
   const { head, valence, cont } = item.synsem, schedule = head.schedule;
   const clocks = valence.temporal?.clocks, amounts = valence.temporal?.doseRanges;
   if (item.phase !== 0 || item.choice || item.allowance || item.authored === false ||
       !head.dose || head.method?.headClass !== "administration" || !schedule || !amounts || amounts.length !== 1 ||
       valence.prn || cont.condition || cont.guard || cont.regimenAdjustment ||
-      hasScheduleKeys(schedule, COURSE) || schedule.countMax !== undefined ||
+      COURSE.some(key => key !== "boundsStart" && schedule[key] !== undefined) || schedule.countMax !== undefined ||
       schedule.dayOfWeek?.length || schedule.dayOfMonth?.length || schedule.calendarEvents?.length ||
       schedule.cycleDayConstraint || schedule.repeatCycle || schedule.administrationDuration !== undefined ||
       schedule.phaseStartReference || schedule.treatmentStartOffsetDays !== undefined ||
@@ -6533,13 +6533,12 @@ function explicitNextDaySequence(link: HpsgUtteranceLink, successor: HpsgUtteran
 }
 /** One explicitly daily Clock followed by THEN and a single NEXT occurrence
  * supplies one predecessor admission. Weekly and multi-day cadences do not. */
-function dailyPointBeforeNext(value: HpsgUtterance, link: HpsgUtteranceLink,
+function dailyPointBeforeNext(members: readonly HpsgUtteranceMember[], link: HpsgUtteranceLink,
   prior: HpsgUtteranceMember, next: HpsgUtteranceMember): boolean {
   const schedule = prior.synsem.head.schedule;
-  return value.members.length === 2 && schedule?.frequency === 1 && schedule.period === 1 &&
+  return members.length === 2 && schedule?.frequency === 1 && schedule.period === 1 &&
     schedule.periodUnit === FhirPeriodUnit.Day && schedule.frequencyMax === undefined &&
     schedule.periodMax === undefined && schedule.count === undefined &&
-    next.synsem.head.schedule?.phaseStartReference === "previous-phase-next-day" &&
     explicitNextDaySequence(link, next) && initialAdministrationClock(prior);
 }
 /** Multiple separately measured positions joined by AND form one initial
@@ -6551,7 +6550,8 @@ function initialDayClockGroup(value: HpsgUtterance, link: HpsgUtteranceLink): bo
   let previous: string | undefined;
   for (let i = 0; i <= link.from; i++) {
     const item = value.members[i], schedule = item.synsem.head.schedule;
-    if (!initialAdministrationClock(item) || !schedule || hasScheduleKeys(schedule, CADENCE)) return false;
+    if (!initialAdministrationClock(item) || !schedule || schedule.boundsStart !== undefined ||
+        hasScheduleKeys(schedule, CADENCE)) return false;
     // Early binary sequence composition may already have closed its left
     // Clock. An authored count must keep its independent completion rule.
     if (schedule.count !== undefined && (i !== link.from || schedule.count !== 1 ||
@@ -6579,7 +6579,9 @@ function closeOrderedAdministrationPoints(value: HpsgUtterance, context: HpsgCla
     const predecessor = (members ?? value.members)[link.from], successor = (members ?? value.members)[link.to];
     if (predecessor.phase === successor.phase || !hasAnchors(successor.synsem.head.schedule)) continue;
     const count = orderedPointCount(predecessor, successor) ??
-      (dailyPointBeforeNext(value, link, predecessor, successor) ? 1 : undefined);
+      (predecessor.synsem.head.schedule?.boundsStart === undefined &&
+       successor.synsem.head.schedule?.phaseStartReference === "previous-phase-next-day" &&
+       dailyPointBeforeNext(value.members, link, predecessor, successor) ? 1 : undefined);
     if (count === undefined) continue;
     members ??= value.members.slice();
     members[link.from] = selectOrderedPoints(predecessor, count, link, context);
@@ -6590,7 +6592,7 @@ function closeOrderedAdministrationPoints(value: HpsgUtterance, context: HpsgCla
  * authored treatment origin already fills that slot and remains authoritative. */
 function selectedNextCalendarOrigin(
   item: HpsgUtteranceMember, predecessor: HpsgUtteranceMember,
-  members: readonly HpsgUtteranceMember[]
+  members: readonly HpsgUtteranceMember[], link: HpsgUtteranceLink
 ): { date: string; evidence: HpsgSign["evidence"] } | undefined {
   let prior: HpsgUtteranceMember | undefined;
   for (const member of members) {
@@ -6611,8 +6613,9 @@ function selectedNextCalendarOrigin(
   } else if (schedule.calendarEvents?.length === 1 && !hasScheduleKeys(schedule, CADENCE) &&
       (schedule.count === undefined || schedule.count === 1)) {
     date = schedule.calendarEvents[0].isoDate; field = "calendarEvents";
-  } else if (schedule.boundsStart && !schedule.openEndedStart && !hasScheduleKeys(schedule, CADENCE) &&
-      (schedule.count === undefined || schedule.count === 1)) {
+  } else if (schedule.boundsStart && !schedule.openEndedStart &&
+      (schedule.count === undefined || schedule.count === 1) &&
+      (!hasScheduleKeys(schedule, CADENCE) || dailyPointBeforeNext(members, link, prior, item))) {
     date = schedule.boundsStart; field = "boundsStart";
   }
   if (!date) return undefined;
@@ -6632,7 +6635,7 @@ function selectedNextCalendarOrigin(
 }
 function selectNextDayOrigin(
   item: HpsgUtteranceMember, predecessor: HpsgUtteranceMember, members: readonly HpsgUtteranceMember[],
-  connective: NonNullable<HpsgUtterance["pending"]>, context: HpsgClauseContext
+  connective: HpsgUtteranceLink, context: HpsgClauseContext
 ): HpsgUtteranceMember {
   const temporal = item.synsem.valence.temporal, schedule = item.synsem.head.schedule;
   if (!temporal?.dayOnset || temporal.independentPhaseOrigin ||
@@ -6644,7 +6647,7 @@ function selectNextDayOrigin(
   // its open relative origin is bound to this actual preceding phase.
   const original = selectClauseDurationValence(memberSigns.get(item)!);
   const selected: HpsgScheduleFeature = { ...original.synsem.head.schedule };
-  const calendar = selectedNextCalendarOrigin(item, predecessor, members);
+  const calendar = selectedNextCalendarOrigin(item, predecessor, members, connective);
   const priorPause = calendar ? undefined : selectedTreatmentPause(predecessor);
   const pause = priorPause && priorPause.range.end <= connective.sourceRange.start ? priorPause : undefined;
   delete selected.treatmentStartOffsetDays;
