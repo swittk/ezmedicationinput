@@ -82,7 +82,7 @@ describe("selected clause cover ownership", () => {
     expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" }))
       .toBe("Take 1 tablet orally once daily. If dizzy, call the clinic.");
     expect(formatSig(parsed.meta.canonical.course!, "long", { locale: "th", realizationMode: "normalized" }))
-      .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง. ถ้าเวียนศีรษะให้ติดต่อคลินิก.");
+      .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง. ถ้าเวียนศีรษะให้โทรติดต่อคลินิก.");
   });
 
   it("retains the polarity of a selected procedure", () => {
@@ -95,7 +95,13 @@ describe("selected clause cover ownership", () => {
   });
 
   it("keeps action-only and time-only inputs usable", () => {
-    expect(parseClauseSign("Call the clinic.")?.synsem.valence.patientInstruction).toBeDefined();
+    const call = parseClauseSign("Call the clinic.")!.synsem;
+    expect(call.valence.instructionActions).toMatchObject([{
+      predicate: { lemma: "call", semanticClass: "communicate" },
+      args: [{ role: AdviceArgumentRole.Object, conceptId: "clinic" }]
+    }]);
+    expect(call.head.dose).toBeUndefined();
+    expect(call.head.schedule).toBeUndefined();
     expect(parseClauseSign("Morning")?.synsem.head.schedule?.when).toEqual(["MORN"]);
   });
 });
