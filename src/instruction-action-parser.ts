@@ -7,7 +7,7 @@ import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures, negatesConditionLead } from "./medication-condition";
-import { isPerDoseMarker, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
+import { sequenceConnectorEnd, isPerDoseMarker, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
@@ -6519,7 +6519,13 @@ export function instructionActionLexicalCandidates(
         // independent head candidate remains available to the same chart.
         const activity = activityRelationStart === undefined ? undefined
           : activityEventNominalAt({ tokens: parts, options, limit: end }, activityRelationStart + 1);
-        end = activity?.end === end ? activityRelationStart! : index;
+        // The competing head discharges the lexical sequencer. The
+        // preceding measured Action cannot also take its final word as
+        // an unknown Activity (for instance the pronoun in “after that”).
+        const sequencer = primaryAmount?.unit && activityRelationStart !== undefined &&
+          primaryAmount.end <= activityRelationStart && sequenceConnectorEnd(parts, activityRelationStart) === index &&
+          !activity && !resolveMedicationInstructionConcept(canonicalTokenRange(parts, activityRelationStart + 1, index), options);
+        end = activity?.end === end || sequencer ? activityRelationStart! : index;
         break;
       }
       const argumentRelation = actionArgumentRelation(key(parts[index]));

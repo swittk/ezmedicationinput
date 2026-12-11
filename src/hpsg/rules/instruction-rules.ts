@@ -57,7 +57,7 @@ import {
   NEGATIVE_COORDINATION_MARKERS,
   ACTION_DIRECTIVE_SUBJECTS,
   coordinationConnectorKind,
-  ACTION_SEQUENCE_MARKERS,
+  ACTION_SEQUENCE_MARKERS, sequenceConnectorEnd,
   ACTIVITY_DAY_ADJUNCTS,
   DOSE_NUMBER_WORDS,
   DOSE_FRACTION_WORDS,
@@ -1751,6 +1751,11 @@ function workflowInstructionAt(
   const activityNominal = temporalRelation === AdviceRelation.Before || temporalRelation === AdviceRelation.After
     ? activityEventNominalAt(context, first.index + 1) : undefined;
   const bodyEnd = bodyTokens[bodyTokens.length - 1].index + 1;
+  // A complete lexical sequencer before its next Action or Amount
+  // is a connector. A longer governed activity keeps its own reading.
+  if (bodyEnd < context.limit && sequenceConnectorEnd(context.tokens, first.index) === bodyEnd &&
+      (actionMatchAt(context.tokens, bodyEnd, context.options) || medicationAmountAt(context, bodyEnd)?.unit))
+    return undefined;
   if (activityNominal && (activityNominal.end === bodyEnd ||
       activityNominal.end < bodyEnd && directArticleSite(context, activityNominal.end)?.span.end === bodyEnd))
     return undefined;

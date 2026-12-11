@@ -2318,10 +2318,16 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const ordinary = CONNECTORS.has(lower) || ACTION_COORDINATION_CONNECTORS.has(lower) ||
       isPunctuation(lower) || eventRelation || compactList || boundaryPunctuation;
-    // The registered phrasal sequencers license the same typed relation as
-    // THEN. Keep any shorter independent lexical reading for the chart.
-    const sequenceEnd = !ACTION_SEQUENCE_MARKERS.has(lower)
-      ? sequenceConnectorEnd(context.tokens, start) : undefined;
+    // A registered sequencer can head the connector after punctuation
+    // and an overt conjunction. The complete daughter owns the relation.
+    // Neither punctuation nor a conjunction alone supplies sequence.
+    const first = boundaryPunctuation ? start + 1 : start;
+    const conjunct = first < context.limit &&
+      coordinationConnectorKind(normalizeTokenLower(context.tokens[first])) === "conjunction";
+    const head = conjunct ? first + 1 : first;
+    const sequenceEnd = head < context.limit && (conjunct ||
+        !ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[head])))
+      ? sequenceConnectorEnd(context.tokens, head) : undefined;
     const sequenceTokens = sequenceEnd !== undefined && sequenceEnd <= context.limit
       ? tokensAvailable(context, start, sequenceEnd - start) : undefined;
     if (!ordinary && !phrases.length && !sequenceTokens) return [];
