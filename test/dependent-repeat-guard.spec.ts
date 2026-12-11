@@ -212,3 +212,21 @@ it("keeps a modal repeat dependent when a separate instruction follows it", () =
       .toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
+
+it.each(["1 tablet", "5 mL", "dose"])("keeps a repeat of %s unresolved when the reader may call instead", object => {
+  for (const input of views("1 tablet now, may repeat " + object + " after 6 hours or call the clinic")) {
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    const members = course.stages[0].administrations;
+    expect(members).toHaveLength(1);
+    const m = members[0];
+    expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(m.syntax?.instructionGraph?.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    }));
+    expect(m.unresolvedFollowUpDose).toBe(true);
+    expect(nextDueDoses(input, query)).toEqual([start]);
+    expect(() => calculateTotalUnits({ dosage: input, ...query }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
