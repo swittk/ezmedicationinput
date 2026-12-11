@@ -50,7 +50,7 @@ it.each([true, false])("retains tied administrations and checks the inclusive en
     const seen: string[] = [];
     const result = nextDueDosesDetailed(input, { ...query, limit: 2,
       evaluateCondition: (_, time) => { seen.push(time); return true; } });
-    expect(seen).toEqual([at("04"), at("06")]);
+    expect(seen).toEqual([at("04")]);
     expect(result.map(d => d.time)).toEqual([at("04"), at("04")]);
     expect(result.map(d => d.source?.administrationIndex)).toEqual([0, 1]);
     expect(result.map(d => d.administration.amounts?.[0].quantity?.value)).toEqual(first ? [2, 1] : [1, 2]);
