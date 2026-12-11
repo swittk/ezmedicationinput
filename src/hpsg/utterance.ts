@@ -6455,6 +6455,18 @@ function composeUtteranceDaughters(
       }
     }
     const link = adjacent[index];
+    // One selected consumer cannot take its preparation on only the first
+    // of its projected Times. Bind the Amount before refining that Action.
+    // A second authored Method or Amount has its own valence.
+    if (link?.kind === "coordination" && link.implicit && members.length &&
+        !current.synsem.head.dose && current.synsem.head.method?.sourceRange) {
+      const previous = members[members.length - 1].synsem;
+      const binding = previous.head.dose?.actionBinding;
+      if (binding?.preparation && binding.administration && previous.head.method === current.synsem.head.method) {
+        const consumer = selectedMethodAction(current.synsem.valence.instructionActions ?? [], current.synsem.head.method);
+        if (consumer && selectedActionOrigin(consumer) === selectedActionOrigin(binding.administration)) return undefined;
+      }
+    }
     // The right Start can be a later adjunct. Both derivations must respect
     // the same constituent boundary once their actual dated heads close.
     if (link?.kind === "alternative" && !link.condition) {
