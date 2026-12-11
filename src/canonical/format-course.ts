@@ -700,13 +700,20 @@ function previewSourceAllowanceMatches(group: PreviewSharedGroup, member: Canoni
   return group.sourceOrigin !== undefined && equalStructuredValues(group.sourceOrigin, member.phaseOrigin) &&
     group.shared.count === repeat?.count && group.shared.countMax === repeat?.countMax;
 }
-function previewChoiceGroups(course: CanonicalCourse, sharedGroups?: PreviewSharedGroups): PreviewChoiceGroups {
+function previewChoiceGroups(
+  course: CanonicalCourse, courseShared?: PreviewSharedGroups, repeatedShared?: Map<number, PreviewSharedGroups>
+): PreviewChoiceGroups {
   const groups: PreviewChoiceGroups = new Map();
   for (let index = 0; index < course.stages.length; index++) {
     const stage = course.stages[index];
+    let sharedGroups = courseShared;
+    if (repeatedShared && stageRepeatsSharedAllowance(stage)) {
+      sharedGroups = new Map();
+      repeatedShared.set(index, sharedGroups);
+    }
     for (const member of stage.administrations) {
       const repeat = member.schedule?.recurrence, shared = repeat?.sharedCount, choice = member.choice;
-      if (sharedGroups && !stageRepeatsSharedAllowance(stage)) {
+      if (sharedGroups) {
         const count = repeat?.countMax ?? repeat?.count;
         const sourceId = !shared && member.phaseOrigin && count !== undefined && Number.isFinite(count) && count > 0
           ? member.sourceMember : undefined;
@@ -1649,7 +1656,9 @@ export function formatCanonicalCourse(
   // Rendering needs each component's projection, not a persisted copy of
   // the whole course plus edit markers on every component.
   const sharedGroups: PreviewSharedGroups | undefined = !customFormatter ? new Map() : undefined;
-  const groups = previewChoiceGroups(oneOrCourse, sharedGroups);
+  const repeatedShared = sharedGroups && oneOrCourse.stages.some(stageRepeatsSharedAllowance)
+    ? new Map<number, PreviewSharedGroups>() : undefined;
+  const groups = previewChoiceGroups(oneOrCourse, sharedGroups, repeatedShared);
   const labels = new Map<string, Map<string, string>>();
   const stages: string[] = [];
   let labelIndex = 1;
@@ -1700,24 +1709,28 @@ export function formatCanonicalCourse(
       if (joint) stages.push(words.choicePrefix + joint.join(words.anySeparator) + ".");
     }
   }
-  let sharedLabels: Map<string | number, string> | undefined;
-  const sharedPreambles: string[] = [];
-  for (const [groupId, group] of sharedGroups ?? []) {
-    // A mixed choice cannot enclose members outside its own choice scope.
-    // This also applies inside an outer branch: a nested arm and its sibling
-    // administration may share one allowance without sharing every choice.
-    let needsLabel = group.acrossStages;
-    if (!needsLabel) for (const [choice, members] of group.choiceGroups ?? []) {
-      if (members < group.members! && groups.get(choice)?.mixedSharedGroups) {
-        needsLabel = true;
-        break;
+  const allowanceLabels = (allowanceGroups: PreviewSharedGroups | undefined) => {
+    let sharedLabels: Map<string | number, string> | undefined;
+    const sharedPreambles: string[] = [];
+    for (const [groupId, group] of allowanceGroups ?? []) {
+      // A mixed choice cannot enclose members outside its own choice scope.
+      // This also applies inside an outer branch: a nested arm and its sibling
+      // administration may share one allowance without sharing every choice.
+      let needsLabel = group.acrossStages;
+      if (!needsLabel) for (const [choice, members] of group.choiceGroups ?? []) {
+        if (members < group.members! && groups.get(choice)?.mixedSharedGroups) {
+          needsLabel = true;
+          break;
+        }
       }
+      if (!needsLabel) continue;
+      const label = String(labelIndex++);
+      (sharedLabels ??= new Map()).set(groupId, label);
+      sharedPreambles.push(formatSharedAdministration("(" + label + ")", group.shared, environment.localization) + ".");
     }
-    if (!needsLabel) continue;
-    const label = String(labelIndex++);
-    (sharedLabels ??= new Map()).set(groupId, label);
-    sharedPreambles.push(formatSharedAdministration("(" + label + ")", group.shared, environment.localization) + ".");
-  }
+    return { sharedLabels, sharedPreambles };
+  };
+  const { sharedLabels, sharedPreambles } = allowanceLabels(sharedGroups);
   // Each standalone/default callback view stays complete. The ordinary course
   // display shares only the same selected warning occurrence across its members.
   // A parser display view can omit its source header for normalized wording;
@@ -1754,14 +1767,16 @@ export function formatCanonicalCourse(
     const postInstructions = deferAdvice && step.administrations.length > 1 &&
       !step.administrations.some(member => member.choice) ? [] as string[] : cycleInstructions;
     let generatedPrimary = step.administrations.length === 1 && step.count === undefined && !step.countUnresolved;
-    const stageSharedLabels = stageRepeatsSharedAllowance(step) ? undefined : sharedLabels;
+    const localGroups = repeatedShared?.get(index);
+    const localAllowance = localGroups && allowanceLabels(localGroups);
+    const stageSharedLabels = localAllowance ? localAllowance.sharedLabels : sharedLabels;
     const { start: startDays, end: endDays, startAnchor, endAnchor, choiceDependentStart, datedStart, datedEnd } = windows[index];
     const displayEnd = datedEnd ? undefined : step.end;
     let rendered = formatCourseChoices(
       step.administrations,
       (component, sharedCountAlreadyDisplayed) => {
         const groupId = component.schedule?.recurrence?.sharedCount?.groupId ?? component.sourceMember;
-        const sharedGroup = groupId === undefined ? undefined : sharedGroups?.get(groupId);
+        const sharedGroup = groupId === undefined ? undefined : (localGroups ?? sharedGroups)?.get(groupId);
         const sourceAllowance = typeof groupId === "number" && sharedGroup !== undefined &&
           previewSourceAllowanceMatches(sharedGroup, component);
         const sharedLabel = groupId === undefined || typeof groupId === "number" && !sourceAllowance
@@ -2051,6 +2066,8 @@ export function formatCanonicalCourse(
       } : undefined
     );
     if (!cycleInstructions && postInstructions?.length) rendered = [rendered, ...postInstructions].filter(Boolean).join(" ");
+    if (localAllowance?.sharedPreambles.length)
+      rendered = localAllowance.sharedPreambles.join(" ") + " " + rendered;
     const scoped = formatStageScope(rendered, oneOrCourse, index, windows[index], style, environment,
       cycleStart, customFormatter, contextualSequence);
     if (scoped) stages.push(contextualSequence && stages.length
