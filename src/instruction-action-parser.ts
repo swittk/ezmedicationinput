@@ -2901,8 +2901,20 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     // A complete measured relative time belongs to this procedure's Time
     // daughter. Exact caller nominals still precede the shared duration grammar.
     if (first && last && !resolveMedicationInstructionConcept(text, c.options) &&
-        c.duration.span.start === c.offset + first.sourceStart && c.duration.span.end === c.offset + last.sourceEnd)
-      time = { start: bounds.start, argument: { ...c.duration, role: AdviceArgumentRole.Time, relation: c.relation } };
+        c.duration.span.start === c.offset + first.sourceStart) {
+      // A repeat can place its complete Amount after the elapsed Time.
+      // Both selected spans must be adjacent and exhaust the complement.
+      const amountStart = c.definition.semanticClass === "repeat" && c.relation === AdviceRelation.After &&
+        c.relIndex === c.argumentStart && c.relationTargetEnd === c.segmentEnd &&
+        c.amount?.quantity && c.amount.span && c.amount.span.end === c.offset + last.sourceEnd
+        ? partIndexForAbsoluteSourceStart(c.parts, c.amount.span.start, c.offset) : undefined;
+      if (c.duration.span.end === c.offset + last.sourceEnd ||
+          amountStart !== undefined && amountStart > bounds.start &&
+          c.duration.span.end === c.offset + c.parts[amountStart - 1].sourceEnd &&
+          !resolveMedicationInstructionConcept(c.duration.text, c.options) &&
+          !resolveMedicationInstructionConcept(sourceFor(c.parts, c.argumentStart, bounds.endExclusive, c.input), c.options))
+        time = { start: bounds.start, argument: { ...c.duration, role: AdviceArgumentRole.Time, relation: c.relation } };
+    }
   }
   // The Duration parser has already attached the governor. Split only a
   // complete terminal span, never a relative Time or part of a longer Object.
@@ -3596,6 +3608,7 @@ interface SelectedElapsedArguments {
   duration: AdviceArgument;
   cadence?: TextRange;
   temporalAdjuncts?: AdviceArgument[];
+  clockAlternatives?: AdviceArgument[];
 }
 
 type MeasuredTemporalReference = TextRange & {
@@ -3603,7 +3616,12 @@ type MeasuredTemporalReference = TextRange & {
   clockTiming?: { arguments: AdviceArgument[]; startIndex: number; endIndex: number; sourceEnd: number };
   continuation?: { span: TextRange; lemma: string };
 };
-type InterleavedCadence = TextRange & { meal?: TextRange; measuredReference?: MeasuredTemporalReference };
+type InterleavedCadence = TextRange & {
+  meal?: TextRange;
+  measuredReference?: MeasuredTemporalReference;
+  /** Lexical evidence only. The public Time retains the whole choice. */
+  clockAlternatives?: AdviceArgument[];
+};
 
 function buildActionFrame(
   parts: Lexeme[],
@@ -4770,6 +4788,26 @@ function actionTailIsRegimenModifier(
         !relationHasSemanticClass(previousRelation, "accompaniment") &&
         !relationHasGrammarFeature(previousRelation, "accompanimentComplement")) return true;
   }
+  // The elapsed measurement belongs to the repeat. Once its medication
+  // delay and optional medication amount are complete, an independent
+  // count or dose-per-period ceiling belongs to the regimen.
+  if (definition?.semanticClass === "repeat" && definition.acceptsAmount && !negatedAction &&
+      MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(token) &&
+      (maximumOccurrenceAt({ tokens: parts, options }, index)?.headStart === index ||
+        maximumDosePerPeriodAt({ tokens: parts, options }, index)?.headStart === index)) {
+    const end = key(parts[index - 1]) === "," ? index - 1 : index;
+    const context = { tokens: parts, options, limit: end };
+    const amount = medicationAmountAt(context, argumentStart);
+    const after = amount?.unit ? amount.end : argumentStart;
+    if (after + 1 < end && resolveActionRelationSurface(key(parts[after])) === AdviceRelation.After) {
+      const delay = clinicalDurationAt(context, after + 1, true);
+      if (delay?.end === end) return true;
+      if (delay && !amount?.unit && delay.end < end) {
+        const trailing = medicationAmountAt(context, delay.end);
+        if (trailing?.unit && trailing.end === end) return true;
+      }
+    }
+  }
   // A complete selected Time can end before an independent occurrence cap,
   // including without a separator. The declared nominal owner supplies proof;
   // an unknown object or a procedural count cannot supply that Time.
@@ -4907,17 +4945,17 @@ function elapsedArgumentEndsAt(parts: Lexeme[], index: number, options?: ParseOp
 function elapsedClockAt(
   parts: Lexeme[], relationIndex: number, relation: AdviceRelation | undefined, input: string, offset: number,
   options?: ParseOptions
-): { temporalAdjuncts: AdviceArgument[]; end: number } | undefined {
+): { temporalAdjuncts: AdviceArgument[]; clockAlternatives?: AdviceArgument[]; end: number } | undefined {
   if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
   const clocks = referenceClocksAt(parts, relationIndex, input, offset, options, true);
   if (!clocks || !elapsedArgumentEndsAt(parts, clocks.end, options)) return undefined;
-  return { temporalAdjuncts: clocks.args, end: clocks.end };
+  return { temporalAdjuncts: clocks.args, clockAlternatives: clocks.clockAlternatives, end: clocks.end };
 }
 
 function referenceClocksAt(
   parts: Lexeme[], start: number, input: string, offset: number, options?: ParseOptions, relativeLimits = false,
   governedTimeEnd?: number
-): { args: AdviceArgument[]; end: number; extent: number } | undefined {
+): { args: AdviceArgument[]; end: number; extent: number; clockAlternatives?: AdviceArgument[] } | undefined {
   let args: AdviceArgument[] | undefined;
   let next = start, end = start, extent = start;
   let relation: AdviceRelation | undefined;
@@ -4957,7 +4995,8 @@ function referenceClocksAt(
     if (relativeLimits && alternative) {
       const span = rangeFor(parts, start, extent, offset);
       return { args: [{ role: AdviceArgumentRole.Time, span,
-        text: input.slice(parts[start].sourceStart, parts[extent - 1].sourceEnd) }], end, extent };
+        text: input.slice(parts[start].sourceStart, parts[extent - 1].sourceEnd) }], end, extent,
+        clockAlternatives: args };
     }
     const complete = argumentFromParts(parts, firstClockStart, extent, input, AdviceArgumentRole.Time, options);
     if (!complete) return undefined;
@@ -6071,8 +6110,12 @@ export function parseInstructionActionProgram(
             tailStart: unresolvedLocative.span.start };
         }
         frames.push(frame);
-        if (interleaved && frame.args.indexOf(interleaved.duration) >= 0)
-          (interleavedCadences ??= new Map()).set(frame, interleaved.cadence);
+        if (interleaved && frame.args.indexOf(interleaved.duration) >= 0) {
+          const { cadence, clockAlternatives, temporalAdjuncts } = interleaved;
+          if (clockAlternatives && temporalAdjuncts && frame.args.indexOf(temporalAdjuncts[0]) >= 0)
+            cadence.clockAlternatives = clockAlternatives;
+          (interleavedCadences ??= new Map()).set(frame, cadence);
+        }
         sequenceIndex += 1;
         withoutComplementEnd = scopedWithout || continuesWithout && activityForm ? frame.span.end : undefined;
         if (pendingOpaque && frame.span.end > pendingOpaque.tailStart) {

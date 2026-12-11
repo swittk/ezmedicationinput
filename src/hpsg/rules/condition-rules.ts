@@ -416,6 +416,10 @@ function withholdsMedicationAdministration(
   // represents that complete relation. AFTER bedtime is not the bedtime dose;
   // ordinary AT bedtime and supported meal/sleep relations keep their meaning.
   for (const argument of frame.args) {
+    // UNTIL ends the conditional instruction. Preserve that action and its
+    // endpoint together, without deriving an indefinite dose predicate.
+    if (argument.role === AdviceArgumentRole.Time &&
+        (argument.relation ?? frame.relation) === AdviceRelation.Until) return false;
     const relation = argument.relation;
     if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) continue;
     const eventTiming = argumentEventTiming(argument);
@@ -474,10 +478,8 @@ function withholdsMedicationAdministration(
         !argument.conceptId && !argument.coding && !argument.relation && words.length === 1 &&
         medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input))
           .medicationTargetReferences?.has(words[0]) &&
-        // A hold endpoint cannot identify an administration to suppress.
-        // Every selected temporal sibling can reach the target binder below.
         frame.args.every(member => member === argument ||
-          member.role === AdviceArgumentRole.Time && (member.relation ?? frame.relation) !== AdviceRelation.Until ||
+          member.role === AdviceArgumentRole.Time ||
           member.role === AdviceArgumentRole.Duration ||
           member.role === AdviceArgumentRole.Site && Boolean(member.coding?.code)) &&
         frame.args.some(member => {

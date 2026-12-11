@@ -677,7 +677,7 @@ describe("FULL626717 selected primitive wording and boundary labels", () => {
         const action = fixture.id === "I03-empty-translation-scalar-fallback-control"
           ? "Call the clinic before the next dose" : "โทรหาคลินิกก่อนรับประทานยาครั้งต่อไป";
         for (const text of [actual.short, actual.long]) {
-          expect(text).toContain(action);
+          expect(text).toContain("หากเกินขีดจำกัด: " + action);
           expect(text.split(action)).toHaveLength(2);
           if (fixture.id === "I03-member-cap-translation-only" ||
               fixture.id === "I03-empty-translation-scalar-fallback-control")
@@ -1008,6 +1008,63 @@ describe("standalone coded advice on plain dosage inputs", () => {
       const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(text).toContain(advice.text);
       expect(text).toContain("อาจทำให้ง่วงซึม");
+    }
+  });
+});
+
+describe("FULL6302684421 selected wording", () => {
+  const daily = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+  const th = { locale: "th", realizationMode: "normalized" } as const;
+
+  it("B07 selects the requested regional Thai method before the base translation", () => {
+    const base = "กลืนโดยไม่เคี้ยว", regional = "กลืนทั้งเม็ดโดยไม่เคี้ยว";
+    const _display = withPrimitiveTranslation(withPrimitiveTranslation(undefined, "th", base), "th-TH", regional);
+    const method = { coding: [{ system: "urn:clinic:methods", code: "swallow", _display }] };
+    const component = [{ ...tablet(), timing: { repeat: daily }, method }];
+    for (const input of wireViews({ step: [{ component }] })) {
+      expect(formatSig(input, "long", { ...th, locale: "th-TH" })).toContain(regional);
+      expect(formatSig(input, "long", th)).toContain(base);
+    }
+  });
+
+  it("B08 retains a Thai-only IV technique beside a stock route and respects the whole concept", () => {
+    const technique = "ผ่านสายให้น้ำเกลือเดิม", whole = "ให้ยาทางสายเฉพาะ";
+    const text = "Intravenous route";
+    const coding = [{ system: SNOMED, code: "47625008", display: text,
+      _display: withPrimitiveTranslation(undefined, "th", technique) }];
+    for (const [route, selected] of [
+      [{ text, coding }, technique],
+      [{ text, coding, _text: withPrimitiveTranslation(undefined, "th", whole) }, whole],
+      [{ text: "through the central line only", coding }, "through the central line only"]
+    ] as const) {
+      const component = [{ doseAndRate: [{ doseQuantity: { value: 500, unit: "mL" } }], route, timing: { repeat: daily } }];
+      for (const input of wireViews({ step: [{ component }] })) {
+        const saved = structuredClone(input);
+        const rendered = formatSig(input, "long", th);
+        expect(rendered).toContain(selected);
+        if (selected !== technique) expect(rendered).not.toContain(technique);
+        expect(hasUntranslatedText(input, "th")).toBe(selected === "through the central line only");
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  });
+
+  it("B10 audits the visible offset reference even with a translated whole boundary", () => {
+    const appointment = "First dressing change", thai = "การเปลี่ยนแผลครั้งแรก";
+    const whole = "เริ่มหลังรับการดูแล";
+    for (const translated of [false, true]) {
+      const contextReference = { reference: "Appointment/first-dressing", display: appointment,
+        ...(translated ? { _display: withPrimitiveTranslation(undefined, "th", thai) } : {}) };
+      const start = { contextCode: { coding: [{ system: "urn:clinic:events", code: "dressing" }] },
+        contextReference, offsetDuration: { value: 1, unit: "d", code: "d" }, text: "Start after care",
+        _text: withPrimitiveTranslation(undefined, "th", whole) };
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ start, component: [{ ...tablet(), timing: { repeat: daily } }] }] });
+      for (const input of [wire, importCanonicalCourse(wire)]) {
+        const preview = formatSig(input, "long", th);
+        expect(preview).toContain(whole);
+        expect(preview).toContain(translated ? thai : appointment);
+        expect(hasUntranslatedText(input, "th")).toBe(!translated);
+      }
     }
   });
 });

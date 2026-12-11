@@ -3355,3 +3355,114 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
     }
   });
 });
+
+describe("FULL6302684421 clinical meaning and translation", () => {
+  const daily = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+  const doseAndRate = [{ doseQuantity: { value: 1, unit: "tab" } }];
+  const exact = { policy: { unknownContent: "exact" } } as const;
+  const en = { locale: "en", realizationMode: "normalized" } as const;
+  const th = { locale: "th", realizationMode: "normalized" } as const;
+  function guarded(extension: import("../src").FhirR6Extension[]): FhirR6DosageInstruction {
+    return fresh({ step: [{ component: [{ doseAndRate, timing: { repeat: daily },
+      condition: [{ text: "Monitoring", extension: [{
+        url: "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+        extension: [{ url: "predicate", extension }]
+      }] }]
+    }] }] });
+  }
+
+  it("I01 keeps a one-sided eye pain Coding uncertain even when both labels agree", () => {
+    const order = (code?: string) => guarded([
+      { url: "kind", valueCode: "state" }, { url: "name", valueString: "eye pain" },
+      { url: "text", valueString: "eye pain" }, { url: "expected", valueBoolean: true },
+      { url: "wording", extension: [
+        { url: "role", valueCode: "condition" }, { url: "text", valueString: "eye pain" },
+        ...code ? [{ url: "coding", valueCoding: { system: "urn:clinic:eye-pain", code } }] : []
+      ] }
+    ]);
+    const left = order("left"), unspecified = order();
+    const saved = structuredClone([left, unspecified]);
+    for (const [a, b] of [[left, unspecified], [unspecified, left]]) {
+      expect(compareDosages(a, b).status).toBe("indeterminate");
+      expect(compareDosages(a, b, exact).status).toBe("different");
+    }
+    expect(compareDosages(left, order("left")).status).toBe("equivalent");
+    expect(compareDosages(left, order("right")).status).toBe("different");
+    expect([left, unspecified]).toStrictEqual(saved);
+  });
+
+  it("B05 accepts a complete registered operator but retains posture and the cutoff", () => {
+    const order = (text: string, value = 90) => guarded([
+      { url: "kind", valueCode: "measurement" }, { url: "name", valueString: "SBP" },
+      { url: "operation", valueCode: "lt" }, { url: "value", valueDecimal: value },
+      { url: "unit", valueString: "mmHg" }, { url: "text", valueString: text }
+    ]);
+    const symbol = order("SBP < 90 mmHg"), words = order("SBP below 90 mmHg");
+    expect(compareDosages(symbol, words).status).toBe("equivalent");
+    expect(compareDosages(words, symbol, exact).status).toBe("different");
+    expect(compareDosages(order("standing SBP < 90 mmHg"), order("seated SBP < 90 mmHg")).status)
+      .toBe("indeterminate");
+    expect(compareDosages(order("SBP below 90 mmHg while standing"), symbol).status).toBe("indeterminate");
+    expect(compareDosages(words, order("SBP < 100 mmHg", 100)).status).toBe("different");
+  });
+
+  it("I02 retains the scalar waking-hours restriction beside Q6H without changing its interval", () => {
+    const repeat = { frequency: 1, period: 6, periodUnit: FhirPeriodUnit.Hour };
+    const start = "2027-01-01T07:00:00Z";
+    for (const display of ["Every 6 hours while awake", "Every 6 hours", "Q6H"]) {
+      const qualified = display === "Every 6 hours while awake";
+      const coding = [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "Q6H", display }];
+      const row = { doseAndRate, timing: { repeat, code: { coding } } };
+      for (const wire of [fresh<FhirDosage>(row), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })]) {
+        for (const input of [wire, importCanonicalCourse(wire)]) {
+          const saved = structuredClone(input);
+          for (const style of ["short", "long"] as const) {
+            const text = formatSig(input, style, en);
+            expect(text.split("while awake")).toHaveLength(qualified ? 2 : 1);
+            expect(text).toMatch(/\b(?:q6h|every 6 hours)\b/iu);
+            if (!qualified) expect(text.match(/\b(?:q6h|every 6 hours)\b/giu)).toHaveLength(1);
+          }
+          expect(hasUntranslatedText(input, "th")).toBe(qualified);
+          expect(nextDueDoses(input, { orderedAt: start, from: start, timeZone: "UTC", limit: 3 }))
+            .toEqual(["07", "13", "19"].map(hour => "2027-01-01T" + hour + ":00:00+00:00"));
+          expect(input).toStrictEqual(saved);
+        }
+      }
+    }
+  });
+
+  it("I12 carries the authored left side through a local generic eye selection", () => {
+    const coding = { system: "urn:clinic:sites", code: "left-eye" };
+    for (const [text, thai, selected, translated] of [
+      ["eye", "ตา", "left eye", "ตาซ้าย"],
+      ["left eye", "ตาซ้าย", "left eye", "ตาซ้าย"],
+      ["the specified target", "บริเวณที่แพทย์ระบุ", "the specified target", "บริเวณที่แพทย์ระบุ"]
+    ]) {
+      const parsed = parseSig("Instill 1 drop into the left eye daily", {
+        siteCodeSelections: { canonical: "left eye", resolution: { text, coding, i18n: { th: thai } } }
+      });
+      const projection = projectCanonicalCourse(parsed.meta.canonical.course!);
+      for (const site of [projection.fhir[0].site, projection.fhirNext.step![0].component![0].site?.concept]) {
+        expect(site?.coding?.[0]).toMatchObject(coding);
+        expect(site?.text).toBe(selected);
+        expect(getPrimitiveTranslation(site?._text, "th")).toBe(translated);
+      }
+    }
+  });
+
+  it("B09 recognizes a registered English whole rate without licensing its wording in Thai", () => {
+    for (const unit of ["drops/min", "calibrated drops/min"]) {
+      const rateQuantity = { value: 30, unit, code: "[drp]/min", system: "http://unitsofmeasure.org" };
+      const amount = { doseQuantity: { value: 500, unit: "mL" }, rateQuantity };
+      const row = { timing: { repeat: daily }, doseAndRate: [amount] };
+      for (const wire of [fresh<FhirDosage>(row), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })]) {
+        for (const input of [wire, importCanonicalCourse(wire)]) {
+          expect(formatSig(input, "long", en)).toContain("30 " + unit);
+          expect(hasUntranslatedText(input, "en")).toBe(unit !== "drops/min");
+          expect(formatSig(input, "long", th)).toContain(unit);
+          expect(hasUntranslatedText(input, "th")).toBe(true);
+        }
+      }
+    }
+  });
+});

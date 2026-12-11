@@ -1469,7 +1469,11 @@ describe("FULL622901 root complete withholding and suffix-clock siblings", () =>
           expect.soft(en, fixture.id + index).toMatch(/\bdo not swallow if your throat is numb\b/i);
         } else {
           const positiveHold = /(?:^|[.!?;]\s*|\band\s+)hold\b[^.!?;]*\bif your throat is numb\b/i;
-          expect.soft(gargleGuard.test(en) || positiveHold.test(en), fixture.id + index).toBe(true);
+          const holds = en.match(/\bhold\b/giu) ?? [];
+          if (holds.length) {
+            expect.soft(holds, fixture.id + index).toHaveLength(1);
+            expect.soft(en, fixture.id + index).toMatch(positiveHold);
+          } else expect.soft(en, fixture.id + index).toMatch(gargleGuard);
           expect.soft(en, fixture.id + index).not.toMatch(/\bgargle\b(?:(?!\bhold\b)[^.!?;])*\bif your throat is numb\b/i);
           expect.soft(en, fixture.id + index).not.toMatch(/\b(?:do not|don't|not)\s+hold\b/i);
         }

@@ -630,10 +630,25 @@ function cadenceSigns(tokens: readonly Token[], start: number, nominal: CadenceN
   return [sign];
 }
 
+/** Longer registered meal complements own the whole bounded cadence. */
+function longerMealCadenceEnd(
+  context: QuantityLexicalContext, start: number, intervalEnd: number | undefined
+): number | undefined {
+  const end = qualifiedMealStateNominalEnd(context.tokens, start + 1, context.options);
+  if (end === undefined || intervalEnd !== undefined && end <= intervalEnd) return undefined;
+  for (let index = start + 1; index < end; index++)
+    if (!quantityTokenAvailable(context, index)) return undefined;
+  return end;
+}
+
 export function separatedIntervalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.separatedInterval", (context, start) => {
     if (context.clinicalCache.ownedScheduleDaughterStarts?.has(start)) return [];
-    return cadenceSigns(context.tokens, start, separatedIntervalAt(context, start));
+    const interval = separatedIntervalAt(context, start);
+    if (!interval) return [];
+    const end = longerMealCadenceEnd(context, start, interval.end);
+    return end === undefined ? cadenceSigns(context.tokens, start, interval)
+      : [authoredEventOffset(context, context.tokens.slice(start, end), interval.rule, true)];
   });
 }
 
@@ -1087,14 +1102,8 @@ export function cadenceNominalEnd(context: QuantityLexicalContext, start: number
   const alternate = alternateEventCadenceAt(context, start);
   const end = alternate && (!interval || alternate.end > interval.end) ? alternate.end : interval?.end;
   if (every) {
-    // The same complete MealState that owns the chart span also owns
-    // lookahead before a following condition, within this caller's limit.
-    const qualified = qualifiedMealStateNominalEnd(context.tokens, start + 1, context.options);
-    if (qualified !== undefined && (end === undefined || qualified > end)) {
-      for (let index = start + 1; index < qualified; index++)
-        if (!quantityTokenAvailable(context, index)) return end;
-      return qualified;
-    }
+    const qualified = longerMealCadenceEnd(context, start, end);
+    if (qualified !== undefined) return qualified;
   }
   if (end !== undefined) return end;
   const event = every ? eventTimingNominalAt(context, start + 1) : undefined;
@@ -3987,7 +3996,9 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       // Keep an Oxford comma before AND outside the preceding clock daughter.
       if (pendingSeparator) {
         consumed.push(pendingSeparator);
-        if (coordinationConnectorKind(normalizeTokenLower(pendingSeparator)) !== "conjunction") conjunctive = false;
+        // Only between two complete clocks is a comma itself additive.
+        if (pendingSeparator.original !== "," &&
+            coordinationConnectorKind(normalizeTokenLower(pendingSeparator)) !== "conjunction") conjunctive = false;
       }
       consumed.push(...parsed.tokens);
       timeOfDay.push(parsed.value);

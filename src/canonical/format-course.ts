@@ -385,16 +385,9 @@ function calendarBoundaryNote(
   return label === position || label.endsWith(position) && timing.toLowerCase().includes(label) ? undefined : note;
 }
 
-/** Show a known external event and displacement without inventing its date. */
-function boundaryEventText(
-  boundary: CanonicalCourse["stages"][number]["start"], words: CourseLanguage, cycleStart?: string, locale = "en"
-): string | undefined {
-  // A bare origin can clarify a review note. An authored displacement must
-  // still resolve through the position owner; a unit alone is not a point.
-  if (!boundary || boundary.anchor === "treatment-start" &&
-      (boundary.displacement || boundary.displacementRange) &&
-      !(boundary.displacement?.value !== undefined && boundary.displacement.value < 0)) return undefined;
-  const selectedCoding = boundaryContextCoding(boundary, locale);
+/** A whole-boundary translation suppresses a bare code fallback, so a
+ * reference can still supply the visible name in a displacement. */
+export function boundaryEventWording(boundary: CanonicalBoundary, selectedCoding: FhirCoding | undefined, locale: string) {
   let context = localizedInstructionConceptText({
     text: boundary.contextCode?.text || selectedCoding?.display, coding: selectedCoding, i18n: boundary.contextCode?.i18n
   }, locale)?.trim();
@@ -412,6 +405,20 @@ function boundaryEventText(
     const code = coding.code?.trim();
     if (code) { context = code; break; }
   }
+  return { context, whole };
+}
+
+/** Show a known external event and displacement without inventing its date. */
+function boundaryEventText(
+  boundary: CanonicalCourse["stages"][number]["start"], words: CourseLanguage, cycleStart?: string, locale = "en"
+): string | undefined {
+  // A bare origin can clarify a review note. An authored displacement must
+  // still resolve through the position owner; a unit alone is not a point.
+  if (!boundary || boundary.anchor === "treatment-start" &&
+      (boundary.displacement || boundary.displacementRange) &&
+      !(boundary.displacement?.value !== undefined && boundary.displacement.value < 0)) return undefined;
+  const selectedCoding = boundaryContextCoding(boundary, locale);
+  const { context, whole } = boundaryEventWording(boundary, selectedCoding, locale);
   const referenceLabel = !context && boundary.contextReference
     ? getPrimitiveTranslation((boundary.contextReference as { _display?: FhirR6PrimitiveElement })._display, locale)
     : undefined;

@@ -42,7 +42,9 @@ import { defaultSymptomDefinitionByCoding, matchesDefaultSymptomText } from "../
 import {
   matchesDailyCodeCadence, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS
 } from "../timing-summary";
-import { AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
+import { AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
+import { inferMedicationLocale } from "../locale-detection";
+import { measurementConditionWordingCovered } from "../instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, FhirCodeableConcept, FhirCoding, MedicationCondition
 } from "../types";
@@ -410,7 +412,12 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
         // independent wording, including the posture of the observation.
         const qualified = (condition: typeof a) => {
           const label = realizeMedicationMeasurement(condition);
-          return retainedMedicationMeasurementWording(condition.text, label, label);
+          const text = retainedMedicationMeasurementWording(condition.text, label, label);
+          // Only a complete registered comparison can cover alternate operator
+          // wording. A leading measurement does not cover posture or a window.
+          return text && !measurementConditionWordingCovered(
+            { role: AdviceArgumentRole.Condition, text, measurement: condition },
+            inferMedicationLocale(text), text, true);
         };
         return !qualified(a) && !qualified(b) || uncertain(state, path, a, b, "uncompared-modifier");
       }
@@ -458,7 +465,21 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
             first = a.wording?.codings?.find(entry => entry.code && codedIdentity(entry) === id);
           }
         }
-        if (!a.finding && !b.finding && (!first || !second)) return sameSelectedStateWording(a, b, state, path);
+        if (!a.finding && !b.finding && (!first || !second)) {
+          // A one-sided wording code is accounted for only when both
+          // complete labels select that same registered symptom.
+          const code = first ?? second;
+          if (code && state?.policy.unknownContent !== "ignore") {
+            if (!state || state.policy.unknownContent === "exact") return false;
+            const left = resolveWholePrnSymptom(a.wording?.text ?? a.text ?? a.name);
+            const right = left?.coding && resolveWholePrnSymptom(b.wording?.text ?? b.text ?? b.name);
+            if (!left?.coding || !right?.coding || left.text !== right.text ||
+                codedIdentity(code) !== codedIdentity(left.coding) ||
+                codedIdentity(code) !== codedIdentity(right.coding))
+              return uncertain(state, path, a, b, "uncompared-modifier");
+          }
+          return sameSelectedStateWording(a, b, state, path);
+        }
         const findingsAgree = first || second
           ? equivalent(first, second, (leftCode, rightCode) => codedIdentity(leftCode) === codedIdentity(rightCode))
           : a.name === b.name;

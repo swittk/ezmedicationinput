@@ -1253,8 +1253,10 @@ describe("FULL622901 NEXT and authored option obligations", () => {
           expect(alternatives).toHaveLength(hours.length);
           expect(body).not.toMatch(locale === "en" ? /\band\b/iu : /และ/u);
           const english = { "08": "8:00 am", "14": "2:00 pm", "20": "8:00 pm" };
-          for (const [index, hour] of hours.entries())
-            expect(alternatives[index]).toContain(locale === "en" ? english[hour as keyof typeof english] : hour + ":00");
+          for (const [index, hour] of hours.entries()) {
+            const clocks = alternatives[index].match(/\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]\.?m)?/giu) ?? [];
+            expect(clocks).toEqual([locale === "en" ? english[hour as keyof typeof english] : hour + ":00"]);
+          }
         }
         expect(input).toStrictEqual(before);
       }

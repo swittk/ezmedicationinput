@@ -2442,6 +2442,7 @@
         "ใช้ซ้ำ"
       ],
       "procedural": true,
+      "acceptsAmount": true,
       "realizer": "relation-duration"
     },
     {

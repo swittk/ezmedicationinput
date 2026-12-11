@@ -767,9 +767,18 @@ function completeAuthoredTime(
       const source = suppliedTimeContext(selected.text, inferMedicationLocale(selected.text) ?? locale);
       const duration = clinicalDurationAt(source, 0, true);
       if (duration && duration.end + 1 < source.limit && suppliedTimeDurationMatches(duration, selected.quantity) &&
-          resolveActionRelationSurface(normalizeTokenLower(source.tokens[duration.end])) === selected.relation &&
-          selected.text.slice(source.tokens[duration.end].sourceStart, source.tokens[source.limit - 1].sourceEnd)
-            .toLowerCase() === requested.trim().toLowerCase()) return selected.text;
+          selected.relation && resolveActionRelationSurface(normalizeTokenLower(source.tokens[duration.end])) === selected.relation) {
+        const label = suppliedTimeContext(requested, inferMedicationLocale(requested) ?? locale);
+        // A governed reference can change its determiner without supplying
+        // the measured delay. Keep complete labels with a trailing measure.
+        if (label.limit > 1 && resolveActionRelationSurface(normalizeTokenLower(label.tokens[0])) === selected.relation) {
+          for (let index = 1; index < label.limit; index++) {
+            const measure = clinicalDurationAt(label, index, true);
+            if (measure && suppliedTimeDurationMatches(measure, selected.quantity)) return requested;
+          }
+          return selected.text;
+        }
+      }
     }
     return requested;
   }
@@ -881,7 +890,7 @@ function qualifiedMeasuredSource(
       (relation !== AdviceRelation.Before && relation !== AdviceRelation.After)) return undefined;
   let partialAnchor: boolean;
   if (CLOCK_ARGUMENT.test(selected.normalized)) {
-    partialAnchor = suppliedTimeAnchor(supplied, selected.normalized, locale, undefined, relation) !== undefined;
+    partialAnchor = suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity, relation) !== undefined;
   } else {
     const point = suppliedTimeContext(supplied, locale);
     const start = suppliedEventAnchorStart(point.tokens, relation);

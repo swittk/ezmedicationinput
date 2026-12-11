@@ -1381,7 +1381,10 @@ describe("FULL624627 clinical offset, denominator and wording boundaries", () =>
           "(?:^|[.;\\n])\\s*(?:Take\\b[^.;\\n]*\\bunless|Do not take\\b[^.;\\n]*\\bif)\\s+(?:you have )?" +
           expected.english + "\\b", "iu"));
         expect(en).not.toMatch(new RegExp("\\bdo not take\\b[^.;\\n]*\\bunless\\b[^.;\\n]*" + expected.english, "iu"));
-        expect(th).toMatch(new RegExp("(?:เว้นแต่|ห้าม[^.]*ถ้า|ห้าม[^.]*หาก)[^.]*" + expected.thai, "u"));
+        expect(th).toMatch(new RegExp(
+          "(?:^|[.;\\n])\\s*(?:รับประทาน(?:(?!ห้าม|อย่า|งด|ไม่)[^.;\\n])*เว้นแต่|ห้าม[^.;\\n]*(?:ถ้า|หาก))" +
+          "\\s*(?:มี(?:อาการ)?\\s*)?" + expected.thai, "u"));
+        expect(th).not.toMatch(new RegExp("ห้าม[^.;\\n]*เว้นแต่[^.;\\n]*" + expected.thai, "u"));
         expect(th).not.toMatch(new RegExp(
           "(?:^|[.;\\n])\\s*รับประทาน(?:(?!ห้าม|อย่า|งด|ไม่|เว้นแต่)[^.;\\n])*(?:ถ้า|หาก)\\s*(?:มี(?:อาการ)?\\s*)?" + expected.thai, "u"));
         expect(th).not.toMatch(new RegExp(

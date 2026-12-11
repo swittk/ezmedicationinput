@@ -2,7 +2,7 @@ import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical/course";
-import { boundaryContextCoding, sourceOnlyAdministrationText, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
+import { boundaryContextCoding, boundaryEventWording, sourceOnlyAdministrationText, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { registeredMethodManner, methodDisplayWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
 import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
@@ -94,7 +94,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const codedRoute = routeCodeFromCodings(value.coding);
     const route = codedRoute ?? registered?.code;
     // Check the complete selected route wording before the native-code exit.
-    const retained = retainedRouteQualification(value.coding, codedRoute, locale, text);
+    const retained = retainedRouteQualification(value.coding, codedRoute, locale, text, hasNativeRouteWording);
     if (retained) return !retained.translated && !compatibleLocale(getPrimitiveLanguage(retained.scalar), locale);
     complete = Boolean(route && (!label ||
       registered && registered.text === ROUTE_TEXT[registered.code] ||
@@ -123,7 +123,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   // The route chooser may keep an authored text ahead of its Coding, even
   // when the two source labels are equal. Both Coding exits need this proof.
   const displaySelected = kind !== "route" || !text ||
-    routeDisplayForFormat(value, routeCodeFromCodings(value.coding), locale) !== value.text;
+    routeDisplayForFormat(value, routeCodeFromCodings(value.coding), locale, hasNativeRouteWording) !== value.text;
   if (complete && displaySelected &&
       suppliedTranslation(locale, coding?._display, coding?.i18n) &&
         (kind !== "prn" || prnReasonCodingCoversText({ text, coding }, prnWhole))) return false;
@@ -200,6 +200,8 @@ function untranslatedVerbatimUnitLabel(text: string, locale: string): boolean {
   }
   const temporal = getQuantityDurationUnit({ unit: text });
   if (temporal && (text === temporal || baseLanguageTag(locale) === "en")) return false;
+  // A registered whole infusion rate need not be a standalone UCUM dose.
+  if (baseLanguageTag(locale) === "en" && getDoseUnitKind(text) === "infusion_rate") return false;
   const coded = getStandardDoseUnitCoding(text, (canonical, code, authoredLabel) => {
     if (baseLanguageTag(locale) === "en" || authoredLabel === code) return true;
     const kind = getDoseUnitKind(canonical);
@@ -382,11 +384,14 @@ function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: s
   if (!(registered && registeredTranslation(locale, registered.i18n)) &&
       untranslatedWording(context, locale, "concept", undefined, undefined, coding)) return true;
   const reference = boundary.contextReference as { display?: string; _display?: FhirR6PrimitiveElement } | undefined;
-  const contextSuppliesLabel = boundary.contextCode?.text?.trim() ||
-    boundary.contextCode?.coding?.some(coding => coding.display?.trim() || coding.code?.trim());
-  if (!contextSuppliesLabel && reference && (reference.display?.trim()
-    ? untranslatedWording({ text: reference.display, _text: reference._display }, locale)
-    : missingCompanionWording(reference._display, locale))) return true;
+  if (reference) {
+    const { context: event, whole } = boundaryEventWording(boundary, coding, locale);
+    // Without an offset, whole wording can stand alone. A selected
+    // reference translation already supplies its own coverage.
+    if (!event && (!whole || boundary.displacement?.value !== undefined || boundary.displacementRange) &&
+        (reference.display?.trim() ? untranslatedWording({ text: reference.display, _text: reference._display }, locale)
+          : missingCompanionWording(reference._display, locale))) return true;
+  }
   const companion = boundary.provenance?._text as FhirR6PrimitiveElement | undefined;
   return boundary.description?.trim()
     ? boundary.description !== boundary.contextCode?.text && !suppliedTranslation(locale, companion)

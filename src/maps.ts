@@ -99,7 +99,7 @@ export function routeCodingForDisplay(
  * route name is not a translation of a specific administration method. */
 export function retainedRouteQualification(
   codings: readonly (FhirCoding | FhirR6Coding)[] | undefined, route: RouteCode | undefined,
-  locale: string, text?: string
+  locale: string, text: string | undefined, hasNativeRouteWording: typeof import("./i18n").hasNativeRouteWording
 ): { text: string; scalar?: FhirR6PrimitiveElement; translated?: boolean } | undefined {
   if (!codings?.length) return undefined;
   const independent = (content: string) => {
@@ -137,12 +137,13 @@ export function retainedRouteQualification(
       if (translated) return { text: selected, translated: true };
       fallback ??= { text: phrase };
     } else if (selected === undefined || translated) {
-      // Repeated stock concept text still owns the route. A translation of
-      // the Coding alone cannot displace it. A distinct qualification in
-      // the terminology's source language may have its own translation.
+      // A selected technique can accompany the route when the locale
+      // independently realizes that stock route. Otherwise the concept
+      // retains priority unless the source also establishes a qualification.
       if (text !== undefined) {
         const source = routeCodingTranslation(coding, "en");
-        if (!source || !independent(source)) continue;
+        if (source ? !independent(source) : !translated || coded !== route ||
+            !hasNativeRouteWording(locale, route, text)) continue;
       }
       const label = translated ? { text: selected, translated: true } : { text: phrase };
       if (!companion || translated && !companion.translated) companion = label;
@@ -157,14 +158,14 @@ export function retainedRouteQualification(
 export function routeDisplayForFormat(
   route: { text?: string; _text?: FhirPrimitiveElement | FhirR6PrimitiveElement;
     coding?: readonly (FhirCoding | FhirR6Coding)[] } | undefined,
-  code: RouteCode | undefined, locale: string
+  code: RouteCode | undefined, locale: string, hasNativeRouteWording: typeof import("./i18n").hasNativeRouteWording
 ): string | { codingDisplay: string } | undefined {
   if (!route) return undefined;
   const translated = route._text && getPrimitiveTranslation(route._text, locale);
   if (translated !== undefined) return translated;
   const coding = routeCodingForDisplay(route.coding, locale);
   if (code) {
-    const retained = retainedRouteQualification(route.coding, code, locale, route.text);
+    const retained = retainedRouteQualification(route.coding, code, locale, route.text, hasNativeRouteWording);
     if (retained) return { codingDisplay: retained.text };
     if (route.text !== undefined) return route.text;
     const codingDisplay = routeCodingTranslation(coding, locale);

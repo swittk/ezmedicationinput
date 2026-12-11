@@ -288,8 +288,11 @@ function applySiteDefinition(
         i18n: selectedI18n
       }
     : undefined;
+  // A local identifier is retained on export. Only its registered nominal
+  // can establish compatibility with the side on the original anatomy.
+  const local = coding?.system && coding.system !== SNOMED_SYSTEM;
   const selectedText = bodySiteTextWithInheritedLaterality(
-    definition.text, coding, internal.siteLookupRequest?.canonical);
+    definition.text, local ? undefined : coding, internal.siteLookupRequest?.canonical);
   const modifiers = internal.siteLookupRequest?.nominalModifiers;
   const selectedWords = modifiers?.length && selectedText
     ? new Set(lexInput(selectedText).map(token => token.canonical ?? token.lower)) : undefined;
@@ -317,7 +320,6 @@ function applySiteDefinition(
     // inherited side. A missing capability retains the complete label.
     // A local identifier stays on the Site. Its selected nominal supplies
     // the anatomical head for a registered whole-label translation.
-    const local = coding?.system && coding.system !== SNOMED_SYSTEM;
     const selectedSite = suppliedI18n && selectedText && (local || modifiers?.length)
       ? resolveBodySitePhrase(selectedText) : undefined;
     const translationHead = local && selectedText

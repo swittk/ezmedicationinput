@@ -87,7 +87,7 @@ import type {
 import { arrayIncludes } from "../utils/array";
 import { convertValue, convertQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
-import { positionQualifiesClock } from "../hpsg/lexical-classes";
+import { DOSE_TARGET_DAYPART_CLOCK_RANGES, positionQualifiesClock } from "../hpsg/lexical-classes";
 import { EVENT_TIMING_TOKENS, getDoseQuantityUnit } from "../maps";
 import { selectAdditionalInstructionCoding } from "../advice";
 import { getMedicationInstructionConcept } from "../instruction-concept-terminology";
@@ -3571,16 +3571,15 @@ function independentAppointmentOpening(
     !repeat?.countUnresolved && !repeat?.sharedCount && repeat?.count === undefined && repeat?.countMax === undefined &&
     !getTimingOccurrenceCap(repeat) && !hasPeriodLimits(member) && !hasLifetimeLimit(member) ? clippedAt : undefined;
   // Resolve complete dates with their event clock alongside any timestamps.
-  // Partial dates cannot locate an opening, and an empty clock expansion
-  // must not turn the calendar day's lower bound into an administration.
+  // An uncounted visit can use the admission floor without claiming that
+  // a partial calendar date or an offset range located its first dose.
   if (visitFloor && !displacement && repeat?.anchors?.length && !repeat.calendarWindow &&
       !member.asNeeded && !member.predicate && !member.choice && !member.choiceIssue &&
       !repeat.activityTiming?.length &&
-      events.some(event => event.length === 10) && events.every(event => event.length >= 10)) {
-    // An offset range cannot locate the first visit. Use only the earlier
-    // admission floor, so the event reader retains exact timestamps and
-    // checks the unresolved dates against the actual supply interval.
-    if (resolvedEventOffsetMinutes(repeat) === null)
+      events.some(event => event.length <= 10) && events.some(event => event.length >= 10)) {
+    // Leave possible date/clock intersections to the dated reader with
+    // the actual query bounds, including any shifts across midnight.
+    if (resolvedEventOffsetMinutes(repeat) === null || events.some(event => event.length < 10))
       return { instant: visitFloor, clinicalOpeningKnown: false };
     const first = exactTimingEventOccurrences(member, member.schedule!, repeat,
       resolveExecutionConfig(options ?? {}, zone), visitFloor, null, null, zone, 1, 0, false, false,
@@ -4255,6 +4254,10 @@ function* treatmentStepWindows(
         // The intervening stage never opened as a whole. Its independent
         // visits have already been offered, including by the chronological
         // collector. Resume only at a new, independently anchored boundary.
+        // A further predecessor-dependent boundary has no completion to
+        // inherit either. Advance without admitting any of its members.
+        while (nextStageIndex + 1 < stopBeforeStage &&
+            isPreviousPhaseAnchor(course.stages[nextStageIndex + 1].start?.anchor)) nextStageIndex++;
         const restart = nextStageIndex + 1 < stopBeforeStage ? course.stages[nextStageIndex + 1] : undefined;
         if (!restart?.start || options?.orderedAt === undefined ||
             (options as PhaseCountOptions).clinicalOpeningKnown === false ||
@@ -7683,7 +7686,8 @@ function nextDueDosesSingle(
       from,
       timeZone,
       clockOrigin,
-      calendarEligibility
+      calendarEligibility,
+      requiresCompleteSupplyTiming(options)
     );
   }
   if (!timing || !repeat) {
@@ -7941,6 +7945,24 @@ function recordedUseInWindow(
   }
   return last && { count, last };
 }
+/** A missing daypart cannot spend a count outside its civil hours.
+ * Require a single local day with no offset transition. An actual clock,
+ * a shifted event or an uncovered position keeps ordinary strict replay. */
+function historyExcludesDaypart(
+  repeat: CanonicalRecurrence, config: NextDueDoseConfig, start: Date, end: Date, zone: string
+): boolean {
+  if (repeat.anchors?.length !== 1 || !repeat.clocks?.length ||
+      repeat.frequency !== repeat.clocks.length + 1 || resolvedEventOffsetMinutes(repeat) !== undefined) return false;
+  const anchor = repeat.anchors[0], range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(anchor);
+  if (!range || config.eventClock?.[anchor]) return false;
+  const first = getTimeParts(start, zone), last = getTimeParts(new Date(end.getTime() - 1), zone);
+  if (first.year !== last.year || first.month !== last.month || first.day !== last.day ||
+      calendarOffsetTransition(start, end, zone) !== undefined) return false;
+  return range.startHour <= range.endHour
+    ? first.hour >= range.endHour || last.hour < range.startHour
+    : first.hour >= range.endHour && last.hour < range.startHour;
+}
+
 function derivePriorCountFromHistory(
   dosage: CanonicalAdministration,
   timing: CanonicalTiming,
@@ -7950,7 +7972,8 @@ function derivePriorCountFromHistory(
   from: Date,
   timeZone: string,
   clockOrigin?: Date,
-  calendarEligibility?: (date: Date) => boolean
+  calendarEligibility?: (date: Date) => boolean,
+  completeSupply = true
 ): number {
   if (from <= orderedAt) {
     return 0;
@@ -8008,7 +8031,8 @@ function derivePriorCountFromHistory(
   const timeOfDayEntries = repeat.clocks ?? [];
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
-    const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter);
+    const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter,
+      completeSupply || !historyExcludesDaypart(repeat, config, orderedAt, from, timeZone));
     if (arrayIncludes(whenCodes, TimingEvent.Immediate)) {
       if (recordCandidate(orderedAt) && normalizedCount !== undefined && seen.size >= normalizedCount) {
         return count;

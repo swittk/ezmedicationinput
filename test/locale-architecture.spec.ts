@@ -4249,7 +4249,10 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
           expect("Take 2 tablets orally 1 hour after breakfast.").not.toMatch(afterBreakfast);
           expect(branches[1]).toMatch(afterBreakfast);
           expect(branches[1]).not.toMatch(/\b(?:hold|withhold|omit|skip|unless|do not|don't|must not|never)\b/iu);
-          for (const branch of branches) expect(affirmativeCall(branch)).toBe(true);
+          for (const branch of branches) {
+            expect(affirmativeCall(branch)).toBe(true);
+            expect(branch.match(/\bcall\b/giu)).toHaveLength(1);
+          }
           const graphs = course.stages.flatMap(stage => stage.administrations)
             .map(administration => administration.syntax?.instructionGraph).filter(Boolean);
           expect(graphs.some(graph => graph!.actions.some(action => action.predicate.lemma === "call"))).toBe(true);
@@ -6523,7 +6526,9 @@ describe("FULL625031 selected wording and complete owner coverage", () => {
           if (expected.mode !== "stock") expect(texts.en[style].split(expected.qualified)).toHaveLength(2);
           if (expected.kind === "boundary") {
             expect(texts.en[style]).toMatch(/2 days after/iu);
-            expect(texts.th[style]).toContain("2");
+            const event = expected.mode === "stock" ? "วันแรกที่ประจำเดือนมา"
+              : expected.mode === "translated" ? expected.thai : expected.qualified;
+            expect(texts.th[style].replace(/\s+/gu, "")).toContain("2วันหลัง" + event.replace(/\s+/gu, ""));
           }
         }
         expect(release625031.hasUntranslatedText(input, "th")).toBe(expected.mode === "qualified");
@@ -12272,6 +12277,29 @@ describe("FULL6290763737 independent actions and condition fields", () => {
       expect(input).toStrictEqual(before);
     }
   }
+
+  it("FULL6302684421 I08 keeps a measured reference when its label changes the determiner", () => {
+    const source = "15 minutes after the first dose";
+    for (const label of ["after your first dose", "15 minutes after your first dose"]) {
+      const time = group("argument", code("role", "time"), code("relation", "after"), str("text", source),
+        group("quantity", { url: "value", valueDecimal: 15 }, str("unit", "min")), translation(label));
+      graphViews([call(time)], preview => {
+        expect(preview).toContain("Call the clinic " + (label.startsWith("15") ? label : source));
+        expect(preview.match(/15 minutes/gu)).toHaveLength(1);
+      });
+    }
+  });
+
+  it("FULL6302684421 I09 retains the dialysis restriction beyond a qualified Monday clock", () => {
+    const source = "15 minutes before 08:00 on Mondays when you have dialysis";
+    for (const label of ["08:00 on Mondays", source]) {
+      graphViews([call(group("argument", ...clock(label, "08:00", source)))], preview => {
+        expect(preview).toContain("Call the clinic " + source);
+        expect(preview.match(/15 minutes/gu)).toHaveLength(1);
+        expect(preview.match(/08:00/gu)).toHaveLength(1);
+      });
+    }
+  });
 
   it("FULL6293349824 I09 keeps dialysis days beside the duration-only translation", () => {
     const source = "15 minutes before 08:00 on dialysis days";

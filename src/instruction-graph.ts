@@ -3446,11 +3446,11 @@ function localizeConditionRelationText(
   // The relation owns its complete wording; a separately selected timing
   // daughter adds to that wording rather than replacing it with a partial leaf.
   const timing = relation.conditionTiming;
-  const sourceOwnsTiming = selectedInlineBodyCoversTiming && timing && (
+  const sourceOwnsTiming = selectedInlineBody !== undefined ? selectedInlineBodyCoversTiming : timing && (
     timing.span && relation.span &&
       timing.span.start >= relation.span.start && timing.span.end <= relation.span.end ||
     (!timing.span || !relation.span) && text &&
-      conditionWordingCoversTime(text, timing, selectedInlineBody === undefined ? sourceLocale : targetLocale));
+      conditionWordingCoversTime(text, timing, sourceLocale));
   const separate = timing && !sourceOwnsTiming ? timing : undefined;
   // Inherited grammar can reuse source wording, but an explicitly supplied
   // label for the requested locale still belongs to the selected condition.
@@ -3779,8 +3779,10 @@ function coveredConditionSupplement(
     if (!guard) return null;
     const row = codedRow.trim().toLowerCase(), expected = guard.trim().toLowerCase();
     const first = row.slice(0, medicationGuardClauseBoundary(row)).trim();
+    const separator = localeRealizationProfile(targetLocale).tokenSeparator;
     if (first === expected ||
-        directGuardTail(row, expected, localeRealizationProfile(targetLocale).tokenSeparator)?.text === expected)
+        !separator && row.startsWith(expected) && /\s/u.test(row[expected.length] ?? "") ||
+        directGuardTail(row, expected, separator)?.text === expected)
       return undefined;
     if (!timing && selected && !("operator" in selected) && !selected.aspect) {
       // A complete alias with the same relation and Coding also suffices.
@@ -3896,12 +3898,15 @@ function instructionGraphCondition(
                 measured && measured !== selected
               ? joinLocalizedTokens(targetLocale, [selected, "(" + measured + ")"]) : measured ?? selected;
           }
+        } else if (condition && !("operator" in condition)) {
+          // Either label can qualify the same finding. An inline label that
+          // already contains the selected edge wording can carry more detail.
+          const edge = localizedValue(condition.i18n, targetLocale)?.trim();
+          const body = edge && !selected.includes(edge) ? edge : selected;
+          selectedInlineBody = condition.aspect && !conditionBodyHasAspect(body, condition.aspect, targetLocale)
+            ? realizeCodedCondition({ ...condition, i18n: { ...condition.i18n, [targetLocale]: body } }, targetLocale)
+            : body;
         } else selectedInlineBody = selected;
-        if (condition && !("operator" in condition) && condition.aspect && !condition.measurement) {
-          if (!conditionBodyHasAspect(selected, condition.aspect, targetLocale))
-            selectedInlineBody = realizeCodedCondition({ ...condition,
-              i18n: { ...condition.i18n, [targetLocale]: selected } }, targetLocale);
-        }
         if (selectedInlineBody !== undefined && relation.conditionTiming) {
           const covered = selectedConditionTimeWording(selectedInlineBody, relation.conditionTiming, targetLocale, true);
           selectedInlineBodyCoversTiming = covered !== undefined;
@@ -4953,7 +4958,8 @@ function realizeInstructionGraphInternal(
       const condition = relation.condition;
       const coded = !relation.text?.trim() && condition && !("operator" in condition) &&
         !condition.text.trim() && !measured &&
-        (codedInstructionConditionDefinition(condition) || sharedConditionDisplay(condition));
+        (codedInstructionConditionDefinition(condition) || sharedConditionDisplay(condition) ||
+          localizedValue(condition.i18n, locale)?.trim());
       // A source span alone cannot prove a comparison, named finding or
       // separate Time. Multi-action rows retain the targeted relation path.
       const needsGuard = measured || relation.conditionTiming || coded ||

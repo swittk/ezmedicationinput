@@ -316,6 +316,10 @@ describe("FULL621621 counted events and complete temporal ownership", () => {
         const alternatives = (text.split(choicePrefix)[1] ?? "").split(/\.\s/u, 1)[0]
           .split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
         expect.soft(alternatives).toHaveLength(2);
+        for (const option of alternatives) {
+          const amounts = option.match(locale === "en" ? /\d+(?:\.\d+)?\s+tablets?\b/giu : /\d+(?:\.\d+)?\s*เม็ด/gu);
+          expect.soft(amounts?.map(value => value.replace(/\s+/gu, ""))).toEqual([locale === "en" ? "1tablet" : "1เม็ด"]);
+        }
         expect.soft(alternatives[0]).toContain(locale === "en" ? "before breakfast" : "ก่อนอาหารเช้า");
         expect.soft(alternatives[1]).toContain(locale === "en" ? "after breakfast" : "หลังอาหารเช้า");
         if (clocks.length === 2) {

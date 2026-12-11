@@ -282,7 +282,9 @@ export function isUnshiftedSingleDailyPosition(
   return timing.frequency === 1 && (timing.frequencyMax === undefined || timing.frequencyMax === timing.frequency) &&
     timing.periodUnit === FhirPeriodUnit.Day && (timing.period ?? 1) === 1 &&
     (timing.periodMax === undefined || timing.periodMax === timing.period) &&
-    timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined;
+    (timing.offset === undefined || timing.offset === 0) &&
+    (timing.offsetMin === undefined && timing.offsetMax === undefined ||
+      timing.offsetMin === 0 && timing.offsetMax === 0);
 }
 
 /** On a single unshifted daily position the authored clock locates the

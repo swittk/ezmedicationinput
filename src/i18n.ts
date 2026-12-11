@@ -1,5 +1,5 @@
 import { sameBodySiteSpatialRelation } from "./body-site-spatial";
-import { formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
+import { describeFrequency as describeFrequencyEnglish, formatLong as formatLongEnglish, formatShort as formatShortEnglish, formatDoseEnglish, EN_FREQUENCY_CODE_TEXT, WHEN_TEXT as EN_WHEN_TEXT } from "./locales/clause/en";
 import { bodySiteTargetScope, bodySiteTextConflictsWithCoding, bodySiteWordingIncludesTarget, pairedSiteDoseScope, resolveBodySiteSpatialTargetText, usesExplicitPairedSiteWording } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
@@ -103,7 +103,7 @@ import {
 import {
   FHIR_GTS_TIMING_SYSTEM, TIMING_CODE_DAILY_FREQUENCIES, timingCodeMeaning,
   getMealTimingGroup,
-  timingPreviewDescriptor,
+  timingPreviewDescriptor, intervalTimingPreviewDescriptor,
   isCompactIntervalTimingCode,
   inferDailyOccurrenceCount,
   type MealTimingGroup,
@@ -1074,21 +1074,22 @@ const THAI_EARLY_SITE_ROUTES = new Set<RouteCode>([
 function resolveThaiMethodVerb(
   clause: CanonicalSigClause,
   grammar: ThaiRouteGrammar,
-  resolvedMethod?: MedicationInstructionActionDefinition
+  resolvedMethod: MedicationInstructionActionDefinition | undefined,
+  locale: string
 ): string {
   // An explicitly configured method may override wording. Resolving a
   // built-in through an empty map does not erase an authored translation.
   if (resolvedMethod && resolvedMethod !== getMedicationInstructionAction(resolvedMethod.code))
-    return localizedValue(resolvedMethod.i18n, "th") ?? resolvedMethod.display;
-  const translatedText = getPrimitiveTranslation(clause.method?._text, "th");
+    return localizedValue(resolvedMethod.i18n, locale) ?? resolvedMethod.display;
+  const translatedText = getPrimitiveTranslation(clause.method?._text, locale);
   if (translatedText) {
     return translatedText;
   }
 
-  const display = methodDisplayWording(clause.method?.coding, "th");
+  const display = methodDisplayWording(clause.method?.coding, locale);
   const translatedDisplay = display?.retained ? undefined : display?.text;
   const manner = registeredMethodManner(clause.method, resolvedMethod);
-  const localizedManner = manner && localizedValue(manner.i18n, "th");
+  const localizedManner = manner && localizedValue(manner.i18n, locale);
   if (localizedManner) return translatedDisplay ?? localizedManner;
 
   const unit = clause.dose?.unitIdentity ?? clause.dose?.unit;
@@ -1109,7 +1110,7 @@ function resolveThaiMethodVerb(
     return THAI_METHOD_TEXT_VERBS[methodText] ?? methodText;
   if (translatedDisplay) return translatedDisplay;
   if (resolvedMethod) {
-    const label = localizedValue(resolvedMethod.i18n, "th") ?? resolvedMethod.display;
+    const label = localizedValue(resolvedMethod.i18n, locale) ?? resolvedMethod.display;
     return selectThaiApplyLabel(resolvedMethod.code, label, unit) ?? label;
   }
   if (methodText) {
@@ -1386,13 +1387,24 @@ export function stockFrequencyLabel(code: string, text: string): boolean | undef
   return label.toUpperCase() === code || label.toLowerCase() === english || label === thai;
 }
 
-/** Event-only descriptors own their complete stock label, never additional
- * wording on that label. Intervals retain their separate cadence owner. */
+/** Only a complete stock label belongs to the cadence. A scalar display
+ * can qualify the interval even without a separate concept text. */
 export function stockTimingLabel(coding: { system?: string; code?: string }, text: string): boolean | undefined {
   const code = coding.code?.toUpperCase();
   if (!code) return undefined;
   const frequency = stockFrequencyLabel(code, text);
   if (frequency !== undefined) return frequency;
+  if (text.trim().toUpperCase() === code) return true;
+  if (isCompactIntervalTimingCode(code)) {
+    const interval = intervalTimingPreviewDescriptor(code);
+    if (interval) {
+      // Render the interval alone, without a repeat count or provider overrides.
+      const { period, periodMax, periodUnit } = interval;
+      const schedule = { period, periodMax, periodUnit };
+      return text.trim().toLowerCase() === describeFrequencyEnglish(schedule, ENGLISH_COURSE) ||
+        text.trim() === describeFrequencyThai(schedule, THAI_COURSE);
+    }
+  }
   const descriptor = timingPreviewDescriptor(timingCodeMeaning(coding) ?? code);
   if (descriptor?.when?.length !== 1 || descriptor.periodUnit) return undefined;
   const event = descriptor.when[0], label = text.trim().toLowerCase();
@@ -2399,7 +2411,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
     parts.push(asNeeded);
   }
   if (!parts.length && clause.method)
-    parts.push(resolveThaiMethodVerb(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), resolvedMethod));
+    parts.push(resolveThaiMethodVerb(clause, resolveRouteGrammarThai(clause, routeDisplay?.code), resolvedMethod, requestedLocale));
   return parts.filter(Boolean).join(" ") + (administrationTimingNote ? "." : "");
 }
 
@@ -2475,7 +2487,7 @@ function formatLongThai(
     methodDefinition?.realizerConfig,
     "th"
   );
-  const baseVerb = resolveThaiMethodVerb(clause, grammar, resolvedMethod);
+  const baseVerb = resolveThaiMethodVerb(clause, grammar, resolvedMethod, conditionLocale);
   const integratedQualifiers = new Map<
     NonNullable<CanonicalSigClause["additionalInstructions"]>[number],
     string

@@ -30,7 +30,7 @@ import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
 import { getPrimitiveTranslation } from "../fhir-translations";
-import { resolveSigWordingLocale } from "../i18n";
+import { hasNativeRouteWording, resolveSigWordingLocale } from "../i18n";
 
 const quantity = (
   value: number | undefined,
@@ -821,7 +821,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   const routeCode = routeCodeFromCodings(a.route?.coding);
   if(a.route){
     const routeDisplay = routeDisplayForFormat(a.route, routeCode,
-      resolveSigWordingLocale(options?.locale, options?.i18n));
+      resolveSigWordingLocale(options?.locale, options?.i18n), hasNativeRouteWording);
     const routeText = typeof routeDisplay === "string" ? routeDisplay : undefined;
     const codingDisplay = typeof routeDisplay === "object" ? routeDisplay.codingDisplay : undefined;
     const same=routeCode===base?.route?.code&&routeText===base?.route?.text&&

@@ -383,7 +383,7 @@ export const EN_FREQUENCY_CODE_TEXT: Readonly<Record<string, string>> = {
   QOD: "every other day", WK: "once weekly", MO: "once monthly"
 };
 
-function describeFrequency(schedule: CanonicalScheduleExpr | undefined, words: CourseLanguage): string | undefined {
+export function describeFrequency(schedule: CanonicalScheduleExpr | undefined, words: CourseLanguage): string | undefined {
   const display = frequencyDisplay(schedule, true);
   if (!display) return undefined;
   const { frequency, frequencyMax, period, periodMax, periodUnit, rangeEnd } = display;

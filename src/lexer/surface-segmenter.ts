@@ -22,11 +22,29 @@ function statelessScript(script: RegExp): RegExp {
 
 // Only active lexer-pack boundaries enter the scan, in registration order.
 const SCRIPT_BOUNDARIES: RegExp[] = [];
-export function setMedicationScriptBoundaries(packs: Iterable<{ scriptBoundary?: RegExp }>): void {
+const ABBREVIATION_LETTERS: RegExp[] = [];
+export function setMedicationScriptBoundaries(
+  packs: Iterable<{ scriptBoundary?: RegExp; dottedAbbreviationLetter?: RegExp }>
+): void {
   SCRIPT_BOUNDARIES.length = 0;
+  ABBREVIATION_LETTERS.length = 0;
   for (const pack of packs) {
     if (pack.scriptBoundary) SCRIPT_BOUNDARIES.push(statelessScript(pack.scriptBoundary));
+    if (pack.dottedAbbreviationLetter) ABBREVIATION_LETTERS.push(statelessScript(pack.dottedAbbreviationLetter));
   }
+}
+
+/** Both initials must belong to the same provider. A period between
+ * complete multi-letter words remains visible to the clause grammar. */
+export function isMedicationAbbreviationPeriod(input: string, index: number): boolean {
+  for (const letter of ABBREVIATION_LETTERS) {
+    if (index === 0 || !letter.test(input[index - 1])) continue;
+    if (index + 1 < input.length && letter.test(input[index + 1])) {
+      if ((index < 2 || !letter.test(input[index - 2])) &&
+          (index + 2 >= input.length || !letter.test(input[index + 2]))) return true;
+    } else if (index >= 3 && input[index - 2] === "." && letter.test(input[index - 3])) return true;
+  }
+  return false;
 }
 
 export function registerMedicationSurfaceSegmenter(segmenter: MedicationSurfaceSegmenter): void {

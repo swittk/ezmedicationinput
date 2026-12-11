@@ -366,9 +366,12 @@ export function localAdministrationDurationSpan(
 export function procedureOwnsRelativeClock(
   context: HpsgClauseContext, sourceStart: number, value: string, relation: AdviceRelation
 ): boolean {
-  return getProceduralFrames(context).some(frame => frame.span.start < sourceStart &&
-    frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation === relation &&
-      arg.span?.start === sourceStart && arg.normalized === value) &&
+  const program = getProceduralActionProgram(context);
+  const matches = (arg: AdviceFrame["args"][number]) =>
+    arg.role === AdviceArgumentRole.Time && arg.relation === relation &&
+    arg.span?.start === sourceStart && arg.normalized === value;
+  return program.frames.some(frame => frame.span.start < sourceStart &&
+    (frame.args.some(matches) || program.interleavedCadences?.get(frame)?.clockAlternatives?.some(matches)) &&
     localProcedureDurationSpan(frame, frameActionDefinition(frame, context.options)));
 }
 

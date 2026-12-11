@@ -1,4 +1,4 @@
-import { resolveCourseLanguage, resolveSigWordingLocale, selectedProhibitionCadence } from "./i18n";
+import { hasNativeRouteWording, resolveCourseLanguage, resolveSigWordingLocale, selectedProhibitionCadence } from "./i18n";
 import { localizedValue } from "./localization";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
@@ -2282,7 +2282,7 @@ export function deserializeCanonicalContext(
   clause.instructionGraph = parseInstructionGraphExtension(dosage.extension);
   const routeCode = routeCodeFromCodings(dosage.route?.coding);
   const routeDisplay = routeDisplayForFormat(dosage.route, routeCode,
-    resolveSigWordingLocale(options?.locale, options?.i18n));
+    resolveSigWordingLocale(options?.locale, options?.i18n), hasNativeRouteWording);
   const routeText = typeof routeDisplay === "string" ? routeDisplay : undefined;
   const codingDisplay = typeof routeDisplay === "object" ? routeDisplay.codingDisplay : undefined;
   if (routeCode || routeText || codingDisplay) {

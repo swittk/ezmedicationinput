@@ -16116,6 +16116,60 @@ describe("FULL6293349824 direct and measured call guards", () => {
     expect(source).toStrictEqual(before);
   }
 
+  function driveGraph(inline: string, edge: string | undefined, timed: boolean): CanonicalInstructionGraph {
+    const sourceText = "Do not drive if dizzy" + (timed ? " after breakfast" : "");
+    const finding = { role: AdviceArgumentRole.Condition, text: "dizzy" };
+    return { sourceText, sourceLocale: "en", actions: [{
+      force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
+      predicate: { lemma: "drive", display: "Drive", semanticClass: "activity", i18n: { th: "ขับรถ" } },
+      sourceText: "Do not drive", span: { start: 0, end: 12 },
+      args: [{ ...finding, relation: AdviceRelation.If, i18n: { th: inline } }]
+    }], relations: [{
+      kind: AdviceRelation.If, toActionIndex: 0, text: "if dizzy", span: { start: 13, end: 21 },
+      condition: { ...finding, ...(edge ? { i18n: { th: edge } } : {}) },
+      ...(timed ? { conditionTiming: { role: AdviceArgumentRole.Time, relation: AdviceRelation.After,
+        text: "breakfast", normalized: "CM", span: { start: 28, end: sourceText.length } } } : {})
+    }] };
+  }
+
+  it("FULL6302684421 I10 retains the more specific standing qualification on matching warning fields", () => {
+    for (const [inline, edge] of [
+      ["เวียนศีรษะ", "เวียนศีรษะขณะยืน"],
+      ["เวียนศีรษะขณะยืน", "เวียนศีรษะ"],
+      ["เวียนศีรษะขณะยืน", undefined]
+    ] as const) {
+      checkCall(doseRow(driveGraph(inline, edge, false)), "th", preview => {
+        expect(preview).toContain("ห้ามขับรถถ้าเวียนศีรษะขณะยืน");
+        expect(preview.match(/เวียนศีรษะ/gu)).toHaveLength(1);
+      });
+    }
+  });
+
+  it("FULL6302684421 B06 counts the breakfast time in the emitted predicate once", () => {
+    for (const phrase of ["เวียนศีรษะหลังอาหารเช้า", "เวียนศีรษะ"]) {
+      checkCall(doseRow(driveGraph(phrase, undefined, true)), "th", preview => {
+        expect(preview).toContain("ห้ามขับรถถ้าเวียนศีรษะหลังอาหารเช้า");
+        expect(preview.match(/อาหารเช้า/gu)).toHaveLength(1);
+      });
+    }
+  });
+
+  it("FULL6302684421 I11 keeps a translation-only dizziness trigger on a direct call exactly once", () => {
+    const source = "If dizzy, call the clinic";
+    for (const selected of ["โทรหาคลินิก", "ถ้าเวียนศีรษะ โทรหาคลินิก", "โทรหาคลินิกถ้าเวียนศีรษะ"]) {
+      const graph = callGraph(source);
+      graph.relations = [{ kind: AdviceRelation.If, toActionIndex: 0, span: { start: 0, end: 8 },
+        condition: { role: AdviceArgumentRole.Condition, text: "", i18n: { th: "เวียนศีรษะ" } } }];
+      const row = doseRow(graph);
+      row.additionalInstruction = [{ text: source, _text: translation("th", selected) }];
+      checkCall(row, "th", preview => {
+        expect(preview).toContain(selected);
+        expect(preview.match(/โทรหาคลินิก/gu)).toHaveLength(1);
+        expect(preview.match(/ถ้าเวียนศีรษะ/gu)).toHaveLength(1);
+      });
+    }
+  });
+
   it("FULL6300431421 I11 I13 requires the complete display on a singular or repeated coded trigger", () => {
     const source = "If symptoms occur, call the clinic";
     const coding = { system: "http://snomed.info/sct", code: "404640003", display: "Dizziness on standing" };
