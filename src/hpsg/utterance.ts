@@ -26,7 +26,7 @@ import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { applySelectedRuntimeQuantity, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
-import { selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
+import { selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { selectedActionLink, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
@@ -12064,8 +12064,8 @@ function scalarFields(sign: HpsgSign): number {
   return 0;
 }
 
-/** A selected affirmative Method and its adjacent Amount form one closed
- * head when the very same lexical argument is the frame's only dependent. */
+/** A measured Method needs its actual adjacent Amount. Provisional clock
+ * list arguments can close only on independently signed administration Times. */
 function scalarMeasuredHead(headSign: HpsgSign, amount: HpsgSign): boolean {
   const { head, valence, cont, nonlocal } = headSign.synsem;
   const method = head.method, acts = valence.instructionActions, dose = amount.synsem.head.dose;
@@ -12077,12 +12077,17 @@ function scalarMeasuredHead(headSign: HpsgSign, amount: HpsgSign): boolean {
       !onlyDefinedFields(dose, ["value", "unit", "range", "comparator", "actionBinding"]) ||
       acts?.length !== 1 || binding.frame !== acts[0] || !selectedActionOwnsMethod(acts[0], method) ||
       acts[0].polarity === AdvicePolarity.Negate || acts[0].modality ||
-      acts[0].args.length !== 1 || acts[0].args[0] !== binding.argument ||
-      binding.argument.role !== AdviceArgumentRole.Amount || !binding.argument.span ||
+      acts[0].args.indexOf(binding.argument) < 0 || binding.argument.role !== AdviceArgumentRole.Amount || !binding.argument.span ||
       binding.argument.span.start !== amount.tokens[0].sourceStart ||
       binding.argument.span.end !== amount.tokens[amount.tokens.length - 1].sourceEnd ||
-      acts[0].span.start !== headSign.tokens[0].sourceStart || acts[0].span.end !== binding.argument.span.end)
+      acts[0].span.start !== headSign.tokens[0].sourceStart)
     return false;
+  if (acts[0].args.length === 1) {
+    if (acts[0].span.end !== binding.argument.span.end) return false;
+  } else if (headSign.span.start !== 0 || acts[0].args.some(arg => arg !== binding.argument &&
+      (arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Time ||
+       !arg.span || arg.span.start < binding.argument.span!.end || arg.quantity ||
+       arg.relation !== AdviceRelation.On || !unannotatedCoordinatedArgument(arg)))) return false;
   return !nonlocal?.scopeRequirements?.length && !amount.synsem.nonlocal?.scopeRequirements?.length &&
     !headSign.selectedScheduleDaughters && !amount.selectedScheduleDaughters &&
     onlyDefinedFields(head, ["method", "route"]) && onlyDefinedFields(amount.synsem.head, ["dose"]) &&
@@ -12090,6 +12095,30 @@ function scalarMeasuredHead(headSign: HpsgSign, amount: HpsgSign): boolean {
     onlyDefinedFields(valence, ["instructionActions", "instructionDirectives", "instructionWithholding"]) &&
     (!valence.instructionWithholding || valence.instructionWithholding.every(d => d.requiresNegation)) &&
     onlyDefinedFields(amount.synsem.valence, ["temporal"]) && onlyDefinedFields(amount.synsem.valence.temporal, ["doseRanges"]);
+}
+
+/** The regular coordination construction must have discharged the lexical
+ * head's wider reading. Each selected Time stays with its own measured
+ * administration, including when the later members inherit the Method. */
+function ownsMeasuredClocks(course: HpsgSign | undefined, origin: AdviceFrame): boolean {
+  const members = course?.synsem.cont.utterance?.members;
+  if (!members || members.length < 2) return false;
+  for (let i = 0; i < members.length; i++) {
+    const { synsem, sourceRange } = members[i];
+    const clocks = synsem.valence.temporal?.clocks, amounts = synsem.valence.temporal?.doseRanges;
+    if (clocks?.length !== 1 || clocks[0].selectedScope !== "administration" ||
+        amounts?.length !== 1 || amounts[0].start < sourceRange.start ||
+        amounts[0].end > clocks[0].sourceRange.start || clocks[0].sourceRange.end > sourceRange.end) return false;
+    const actions = synsem.valence.instructionActions;
+    if (!i && (actions?.length !== 1 || selectedActionOrigin(actions[0]) !== selectedActionOrigin(origin))) return false;
+    for (const action of actions ?? []) {
+      if (action.span.start < sourceRange.start || action.span.end > sourceRange.end ||
+          action.args.some(argument => !argument.span || argument.span.start < sourceRange.start ||
+            argument.span.end > sourceRange.end ||
+            argument.role !== AdviceArgumentRole.Amount && argument.role !== AdviceArgumentRole.Time)) return false;
+    }
+  }
+  return true;
 }
 
 /** With a single contiguous lexical path and a single writer per field,
@@ -12102,6 +12131,7 @@ export function scalarCourseRoot(
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>
 ): HpsgSign | undefined {
   let fields = 0;
+  let clockHead: AdviceFrame | undefined;
   let series: "sequence" | "coordination" | "alternative" | undefined;
   for (let start = 0; start < context.limit;) {
     const entries = starts[start];
@@ -12110,7 +12140,7 @@ export function scalarCourseRoot(
     start = sign.span.end;
     if (sign.type === "connector-sign") {
       const link = marker(sign);
-      if (!link || link.implicit || link.condition ||
+      if (!link || link.implicit || link.condition || clockHead && !(fields & ScalarField.Clock) ||
           link.kind !== "sequence" && link.kind !== "coordination" && link.kind !== "alternative" ||
           series && series !== link.kind || !(fields & ScalarField.Amount) ||
           !(fields & (link.kind === "sequence" ? ScalarField.Cadence | ScalarField.Clock : ScalarField.Clock))) return;
@@ -12119,13 +12149,16 @@ export function scalarCourseRoot(
     } else if (sign.type === "method-sign") {
       const following = starts[start];
       const amount = following?.length === 1 ? following[0].sign : undefined;
-      if (fields || !amount || amount.consumedTokenIndices.length !== amount.span.end - start ||
+      if (fields || clockHead || !amount || amount.consumedTokenIndices.length !== amount.span.end - start ||
           !scalarMeasuredHead(sign, amount)) return;
+      const frame = sign.synsem.valence.instructionActions![0];
+      if (frame.args.length > 1) clockHead = frame;
       fields = ScalarField.Amount | (sign.synsem.head.route ? ScalarField.Route : 0);
       start = amount.span.end;
     } else {
       const introduced = scalarFields(sign);
-      if (!introduced || (introduced & fields)) return;
+      if (!introduced || (introduced & fields) || clockHead &&
+          introduced !== ScalarField.Clock && introduced !== ScalarField.Amount) return;
       fields |= introduced;
     }
   }
@@ -12151,5 +12184,5 @@ export function scalarCourseRoot(
       local = undefined;
     }
   }
-  return course;
+  return !clockHead || ownsMeasuredClocks(course, clockHead) ? course : undefined;
 }
