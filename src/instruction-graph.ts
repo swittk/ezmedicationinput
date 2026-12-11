@@ -4292,15 +4292,28 @@ function selectedRowsUseActionWording(
   graph: CanonicalInstructionGraph, action: AdviceFrame, rows: readonly InstructionAdviceBinding[], locale: string
 ): boolean {
   if (action.authoredOccurrenceId === undefined) return false;
+  // A projected row may contain just its own argument, even when that
+  // argument precedes the head. Require all the selected daughters of the
+  // same Action, in their actual text ranges, before using its wording.
+  const first = rows[0].instruction.frames?.[0];
+  const projected = first && (first.span.start !== action.span.start || first.span.end !== action.span.end);
+  if (projected && (hasRegisteredAdviceCallbacks() || hasRegisteredInstructionActionCallbacks() ||
+      action.args.length !== rows.length || graph.opaqueSpans?.some(span =>
+        span.start < action.span.end && span.end > action.span.start))) return false;
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i], instruction = row.instruction, selected = instruction.frames?.[0];
     if (!row.graphOwnsWording || row.alreadyRendered || !row.completeRow || row.actionIndices.length !== 1 ||
         instruction.coding?.code || instruction.frames?.length !== 1 || !selected ||
         selected.authoredOccurrenceId !== action.authoredOccurrenceId ||
         !row.range || row.range.start < action.span.start || row.range.end > action.span.end ||
-        instruction.text !== graph.sourceText.slice(row.range.start, row.range.end) ||
-        (i === 0 ? selected.span.start !== action.span.start || selected.span.end !== action.span.end
-          : !row.derivedQualifier)) return false;
+        ((projected || i > 0) && !row.derivedQualifier)) return false;
+    if (projected && (instruction.attachment !== "administration" || selected.args.length !== 1 ||
+        !selected.args[0].span || selected.args[0].span.start >= selected.args[0].span.end ||
+        selected.args[0].span.start < row.range.start ||
+        selected.args[0].span.end > row.range.end || !selectedAdviceFrameMatchesGraph(selected, action))) return false;
+    if (instruction.text !== graph.sourceText.slice(row.range.start, row.range.end) &&
+        (!projected || instruction.text !== realizeSelectedInstructionAction(selected, graph.sourceLocale, graph, false)))
+      return false;
     const label = localizedValue(instruction.i18n, locale);
     if (!label || label === realizeSelectedInstructionAction(selected, locale, graph, false)) continue;
     // A projected Activity can carry its own stock adjunct translation
