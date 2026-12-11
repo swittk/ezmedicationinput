@@ -1,0 +1,67 @@
+import { expect, it } from "vitest";
+import { importCanonicalCourse, parseSig } from "../src";
+
+function views(source: string, locale: "en" | "th" = "en") {
+  const parsed = parseSig(source, { locale });
+  return [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext].map(value =>
+    importCanonicalCourse(JSON.parse(JSON.stringify(value))).stages);
+}
+
+const pair = "If dizzy, do not crush, do not chew.";
+const daily = "Take 1 tablet daily. ";
+const thai = "ถ้าเวียนหัว ห้ามบด, ห้ามเคี้ยว.";
+
+it.each([
+  [pair, "en", 1],
+  [daily + pair, "en", 1],
+  ["Take 1 tablet every morning and 2 tablets at bedtime. " + pair, "en", 2],
+  [thai, "th", 1],
+  ["กิน 1 เม็ดวันละครั้ง. " + thai, "th", 1]
+] as const)("coordinates both overt prohibitions in each selected program for %s", (source, locale, count) => {
+  for (const stages of views(source, locale)) {
+    const members = stages[0].administrations;
+    expect(members).toHaveLength(count);
+    for (const member of members) {
+      const graph = member.syntax!.instructionGraph!;
+      expect(graph.actions.map(frame => frame.predicate.lemma)).toEqual(["crush", "chew"]);
+      expect(graph.actions.map(frame => frame.polarity)).toEqual(["negate", "negate"]);
+      expect(graph.relations?.map(edge => [edge.kind, edge.toActionIndex])).toEqual([["if", 0], ["if", 1]]);
+      expect(graph.relations![0].condition).toEqual(graph.relations![1].condition);
+    }
+  }
+});
+
+it.each([". ", "; "])("closes the IF at a separate program boundary %s", separator => {
+  for (const stages of views(daily + "If dizzy, do not crush" + separator + "do not chew.")) {
+    const graph = stages[0].administrations[0].syntax!.instructionGraph!;
+    expect(graph.actions).toHaveLength(2);
+    expect(graph.relations?.filter(edge => edge.kind === "if").map(edge => edge.toActionIndex)).toEqual([0]);
+  }
+});
+
+it("retains the independent predicate on the second prohibition", () => {
+  for (const stages of views(daily + "If dizzy, do not crush, do not chew if tired.")) {
+    const graph = stages[0].administrations[0].syntax!.instructionGraph!;
+    const guards = graph.relations!.filter(edge => edge.kind === "if");
+    expect(guards.map(edge => edge.toActionIndex)).toEqual([0, 1]);
+    expect(guards[0].condition).not.toEqual(guards[1].condition);
+  }
+});
+
+it("keeps the later measured administration and its phase", () => {
+  for (const stages of views("If dizzy, do not crush, do not chew, then take 1 capsule at bedtime.")) {
+    expect(stages).toHaveLength(2);
+    const graph = stages[0].administrations[0].syntax!.instructionGraph!;
+    expect(graph.relations?.filter(edge => edge.kind === "if").map(edge => edge.toActionIndex)).toEqual([0, 1]);
+    expect(stages[1].administrations[0].amounts?.[0].quantity?.value).toBe(1);
+  }
+});
+
+it("keeps a scheduled dose before an undelimited Thai warning", () => {
+  for (const stages of views("กิน 1 เม็ดวันละครั้ง " + thai, "th")) {
+    const member = stages[0].administrations[0];
+    expect(member.asNeeded).toBeFalsy();
+    expect(member.amounts?.[0].quantity?.value).toBe(1);
+    expect(member.syntax!.instructionGraph!.actions.map(a => a.predicate.lemma)).toEqual(["crush", "chew"]);
+  }
+});
