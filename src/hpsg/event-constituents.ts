@@ -1054,7 +1054,7 @@ function completedActivityNominal(context: HpsgClauseContext, nominal: HpsgEvent
  * Both Clock daughters and the explicit linker must close that exact
  * argument before the Action can serve as an Event nominal. */
 function selectedClockAlternative(right: HpsgSign, action: AdviceFrame):
-  { argument: AdviceArgument; connector?: string } | undefined {
+  { argument: AdviceArgument; components?: NonNullable<AdviceArgument["components"]> } | undefined {
   const { head, valence, cont } = right.synsem;
   const marker = cont.coordinationMarker, link = marker?.sourceRange;
   const binding = head.dose?.actionBinding, clocks = valence.temporal?.clocks;
@@ -1063,18 +1063,6 @@ function selectedClockAlternative(right: HpsgSign, action: AdviceFrame):
       clocks?.length !== 2) return undefined;
   const [first, second] = clocks;
   if (first.sourceRange.end > link.start || link.end > second.sourceRange.start) return undefined;
-  for (const clock of clocks) {
-    if (clock.owner !== action || clock.selectedScope !== "administration" ||
-        clock.arguments?.length !== 1 || clock.values.length !== 1) return undefined;
-    const arg = clock.arguments[0];
-    if (arg.role !== AdviceArgumentRole.Time || !arg.span || arg.normalized !== clock.values[0] ||
-        arg.span.start < clock.sourceRange.start || arg.span.end !== clock.sourceRange.end ||
-        arg.relation !== AdviceRelation.On && (clock === first || arg.relation !== undefined)) return undefined;
-  }
-  const start = first.arguments![0].span!.start, end = second.sourceRange.end;
-  const argument = action.args.find(arg => arg.role === AdviceArgumentRole.Time && arg.relation === AdviceRelation.On &&
-      arg.span?.start === start && arg.span.end === end);
-  if (!argument) return undefined;
   let connector: string | undefined;
   for (const token of right.tokens) {
     if (token.sourceStart < first.sourceRange.end || token.sourceEnd > second.sourceRange.start) continue;
@@ -1082,7 +1070,39 @@ function selectedClockAlternative(right: HpsgSign, action: AdviceFrame):
     if (token.sourceStart === link.start && token.sourceEnd === link.end)
       connector = normalizeTokenLower(token);
   }
-  return { argument, connector };
+  const components: NonNullable<AdviceArgument["components"]> = [];
+  let cursor = 0;
+  for (const clock of clocks) {
+    if (clock.owner !== action || clock.selectedScope !== "administration" ||
+        !clock.arguments?.length || clock.arguments.length !== clock.values.length) return undefined;
+    if (clock === second && connector) components.push({ role: "qualifier", text: connector });
+    let end = clock.sourceRange.start;
+    for (let index = 0; index < clock.arguments.length; index++) {
+      const arg = clock.arguments[index];
+      if (arg.role !== AdviceArgumentRole.Time || !arg.span || arg.normalized !== clock.values[index] ||
+          arg.span.start < end || arg.span.end > clock.sourceRange.end ||
+          arg.relation !== AdviceRelation.On && (clock === first || arg.relation !== undefined)) return undefined;
+      // A Clock daughter can itself own a conjunctive list. The selected
+      // lexical proof must cover the actual linker between adjacent times.
+      if (index) {
+        while (cursor < right.tokens.length && right.tokens[cursor].sourceEnd <= end) cursor++;
+        const token = right.tokens[cursor];
+        if (!token || token.sourceStart < end || right.tokens[cursor + 1]?.sourceStart !== arg.span.start ||
+            !right.evidence.some(proof => proof.lexicalCategory === "connector" &&
+              proof.coordination === "conjunction" && proof.tokenIndices.length === 1 &&
+              proof.tokenIndices[0] === token.index)) return undefined;
+        components.push({ role: "qualifier", text: normalizeTokenLower(token) });
+      }
+      components.push({ role: "head", text: clock.values[index] });
+      end = arg.span.end;
+    }
+    if (end !== clock.sourceRange.end) return undefined;
+  }
+  const start = first.arguments![0].span!.start, end = second.sourceRange.end;
+  const argument = action.args.find(arg => arg.role === AdviceArgumentRole.Time && arg.relation === AdviceRelation.On &&
+      arg.span?.start === start && arg.span.end === end);
+  if (!argument) return undefined;
+  return { argument, components: connector ? components : undefined };
 }
 
 function combineEventLeftWithClinicalRight(
@@ -1421,19 +1441,19 @@ function combineEventLeftWithClinicalRight(
           retainTime(argument);
         if (args !== action.args) args.sort((left, right) =>
           (left.span?.start ?? action.span.start) - (right.span?.start ?? action.span.start));
-        if (alternativeTime && alternativeTime.connector && clocks) {
-          // Retain the one selected argument and its authored text. Only a declared
-          // connective spanning the entire link can supply localized wording.
-          const argument = alternativeTime.argument, connector = alternativeTime.connector;
-          const wording = ACTION_COORDINATION_CONNECTOR_I18N[connector];
-          if (wording && !argument.components && !argument.i18n && !argument.coding && !argument.codings && !argument.conceptId) {
-            const first = clocks[0].values[0], second = clocks[1].values[0];
-            const i18n = composeLocalizedRecords([wording], ([link], locale) =>
-              [first, link, second].join(localeRealizationProfile(locale).quantitySeparator));
-            const time: AdviceArgument = { ...argument, components: [
-              { role: "head", text: first }, { role: "qualifier", text: connector }, { role: "head", text: second }
-            ], i18n };
-            args = args.map(value => value === argument ? time : value);
+        if (alternativeTime && alternativeTime.components) {
+          // A single Time retains the ordered heads and all selected linkers.
+          // Never partially translate a list or override supplied wording.
+          const argument = alternativeTime.argument, components = alternativeTime.components;
+          if (!argument.components && !argument.i18n && !argument.coding && !argument.codings && !argument.conceptId) {
+            const links = components.filter(value => value.role === "qualifier")
+              .map(value => ACTION_COORDINATION_CONNECTOR_I18N[value.text]);
+            const i18n = composeLocalizedRecords(links, (words, locale) => {
+              let next = 0;
+              return components.map(value => value.role === "head" ? value.text : words[next++])
+                .join(localeRealizationProfile(locale).quantitySeparator);
+            });
+            if (i18n) args = args.map(value => value === argument ? { ...argument, components, i18n } : value);
           }
         }
         const completed = args === action.args ? action : preserveSelectedActionOrigin(action,
