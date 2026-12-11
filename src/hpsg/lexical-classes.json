@@ -2389,7 +2389,22 @@
     },
     {
       "parts": [
+        "never",
+        "ever"
+      ],
+      "polarity": "negate"
+    },
+    {
+      "parts": [
         "never"
+      ],
+      "polarity": "negate"
+    },
+    {
+      "parts": [
+        "do",
+        "not",
+        "ever"
       ],
       "polarity": "negate"
     },
@@ -2492,6 +2507,15 @@
     {
       "parts": [
         "must",
+        "not",
+        "ever"
+      ],
+      "polarity": "negate",
+      "modality": "must"
+    },
+    {
+      "parts": [
+        "must",
         "not"
       ],
       "polarity": "negate",
@@ -2518,6 +2542,13 @@
       ],
       "polarity": "negate",
       "modality": "should"
+    },
+    {
+      "parts": [
+        "don't",
+        "ever"
+      ],
+      "polarity": "negate"
     },
     {
       "parts": [
