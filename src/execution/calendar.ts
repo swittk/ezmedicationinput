@@ -14,11 +14,21 @@ export const weekdayFormatCache = new Map<string, Intl.DateTimeFormat>();
  * of a process's ICU time-zone database. Cache that expensive Intl expansion
  * once; neither external FHIR objects nor scheduling calls are mutated.
  *
- * Bounded FIFO (not an unbounded memo table): after 8192 distinct instants,
- * evict the oldest. An immutable-by-contract TimeParts value is reused
- * directly, with no defensive clone or JSON serialization. */
-const TIME_PARTS_CACHE_LIMIT = 8192;
-const timePartsCache = new Map<string, TimeParts>();
+ * One FIFO entry represents the same UTC clock in a block of 32 days.
+ * A bit is set only after Intl has returned the recorded shift for that
+ * exact instant. A different shift starts a new set of verified days.
+ * No value is inferred for a missing day or across an offset transition. */
+interface ObservedClocks {
+  days: number;
+  shift: number;
+  instant: number;
+  parts: TimeParts;
+}
+const TIME_PARTS_CACHE_LIMIT = 4096;
+const timePartsCache = new Map<string, ObservedClocks>();
+// A Map iterator follows insertions in FIFO order. Advance only at capacity,
+// so it never reaches the end or rescans removed entries on each eviction.
+let timePartKeys: IterableIterator<string> | undefined;
 
 export interface TimeParts {
   year: number;
@@ -126,16 +136,32 @@ export function getWeekdayFormat(timeZone: string): Intl.DateTimeFormat {
   return formatter;
 }
 
+function utcParts(date: Date): TimeParts {
+  return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate(),
+    hour: date.getUTCHours(), minute: date.getUTCMinutes(), second: date.getUTCSeconds() };
+}
+
 /**
  * Extracts calendar components for a Date interpreted within the supplied time
  * zone.
  */
 export function getTimeParts(date: Date, timeZone: string): TimeParts {
+  // The ISO civil fields of a UTC instant are already available on Date.
+  // Leave invalid instants, era years and missing Intl support to the formatter.
+  if (timeZone === "UTC" && date.getUTCFullYear() > 0 &&
+      typeof (getDateTimeFormat(timeZone) as DateTimeFormatWithParts).formatToParts === "function") {
+    return utcParts(date);
+  }
   const instant = date.getTime();
-  const key = Number.isFinite(instant) ? timeZone + ":" + instant : undefined;
-  if (key !== undefined) {
-    const cached = timePartsCache.get(key);
-    if (cached !== undefined) return cached;
+  const slot = Math.floor(instant / 86400000) & 31;
+  const key = timeZone + ":" + (instant - slot * 86400000);
+  const cached = timePartsCache.get(key);
+  if (cached && (cached.days & (1 << slot))) {
+    if (cached.instant !== instant) {
+      cached.parts = utcParts(new Date(instant + cached.shift));
+      cached.instant = instant;
+    }
+    return cached.parts;
   }
   const formatter = getDateTimeFormat(timeZone);
   const parts: Partial<TimeParts> = {};
@@ -191,10 +217,22 @@ export function getTimeParts(date: Date, timeZone: string): TimeParts {
     throw new Error("Unable to resolve time parts for provided date");
   }
   const result = parts as TimeParts;
-  if (key !== undefined) {
-    if (timePartsCache.size >= TIME_PARTS_CACHE_LIMIT)
-      timePartsCache.delete(timePartsCache.keys().next().value!);
-    timePartsCache.set(key, result);
+  // Date.UTC treats years 0–99 specially and clips at the Date limits.
+  const wall = result.year >= 100 && date.getUTCFullYear() > 0
+    ? Date.UTC(result.year, result.month - 1, result.day, result.hour, result.minute, result.second)
+    : NaN;
+  if (Number.isFinite(wall)) {
+    const shift = wall - instant;
+    if (cached) {
+      cached.days = (cached.shift === shift ? cached.days : 0) | (1 << slot);
+      cached.shift = shift;
+      cached.instant = instant;
+      cached.parts = result;
+    } else {
+      if (timePartsCache.size >= TIME_PARTS_CACHE_LIMIT)
+        timePartsCache.delete((timePartKeys ??= timePartsCache.keys()).next().value!);
+      timePartsCache.set(key, { days: 1 << slot, shift, instant, parts: result });
+    }
   }
   return result;
 }
@@ -264,10 +302,13 @@ export function makeZonedDate(
   // Authored clocks and date boundaries own the first occurrence in a fold.
   // Seed from the preceding civil day without adding another offset lookup.
   const candidate = new Date(initialUtc - 86400000);
-  const offset = getOffset(candidate, timeZone);
+  // UTC has no gap, fold or offset correction. Preserve the civil field
+  // check below, including Date.UTC normalization and the early-year rules.
+  const utc = timeZone === "UTC" && candidate.getUTCFullYear() >= 100;
+  const offset = utc ? 0 : getOffset(candidate, timeZone);
   candidate.setTime(initialUtc - offset * SECONDS_PER_MINUTE * 1000);
   let parts = getTimeParts(candidate, timeZone);
-  const recalculatedOffset = offsetFromTimeParts(candidate, parts);
+  const recalculatedOffset = utc ? 0 : offsetFromTimeParts(candidate, parts);
   if (recalculatedOffset !== offset) {
     candidate.setTime(initialUtc - recalculatedOffset * SECONDS_PER_MINUTE * 1000);
     parts = getTimeParts(candidate, timeZone);

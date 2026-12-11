@@ -275,6 +275,7 @@ interface ExpandedTime {
   origins?: DueDoseOrigin[];
   /** Original local event clock, retained for civil source-day ownership. */
   eventTime?: string;
+  /** Decoded source clock for elapsed offsets, resolved wall clock otherwise. */
   eventClock?: ClockParts;
   elapsedOffsetMinutes?: number;
 }
@@ -294,7 +295,7 @@ function resolveExpandedTime(day: Date, entry: ExpandedTime, zone: string): Date
     return event;
   }
   const targetDay = entry.dayShift ? addLocalDays(day, entry.dayShift, zone) : day;
-  return makeZonedDateFromDay(targetDay, zone, entry.time);
+  return makeZonedDateFromDay(targetDay, zone, entry.eventClock ??= parseClockParts(entry.time));
 }
 
 /** Existing walkers invert this elapsed range to bound their source-day scan. */
@@ -4722,7 +4723,7 @@ function scheduleTreatmentRelativeCourse(
         else if (unresolvedCount) checkUnresolvedCompletion();
       };
       const scheduleMember = (member: ResolvedAdministrationWindow, memberIndex: number,
-        resumed = false, output = doses): void => {
+        resumed = false, output = doses, confirmed?: readonly Occurrence[]): void => {
         const key = rollingCycleKey(index, member.sourceIndex ?? memberIndex, member.administration.sourceMember);
         const trackCompletion = dependencies && member.administration.sourceMember !== undefined &&
           dependencies.waiting.has(member.administration.sourceMember) &&
@@ -4911,7 +4912,7 @@ function scheduleTreatmentRelativeCourse(
         // A later query selects its suffix without re-spending the source count.
         const times = (!collect && !rollingUsage ? member.finiteCandidates : undefined) ??
           scheduleDue(execution, Object.assign({}, localOptions, { limit }), detail, undefined,
-            execution.predicate ? through : undefined);
+            execution.predicate ? through : undefined, confirmed);
         // Register even an all-partial list so history can exhaust its quota.
         if (eventStatus) collect!(undefined, key, original, quota);
         let history = rollingUsage?.get(key), emitted = 0;
@@ -4960,14 +4961,22 @@ function scheduleTreatmentRelativeCourse(
         }
         // Any limit confirmed instants suffice. No later time can enter
         // the final stable prefix. Include ties and retain authored order.
+        let confirmed: readonly Occurrence[] | undefined;
         if (doses.length + (later?.length ?? 0) >= limit) {
+          // The last evaluator can also borrow one ordered prefix in place.
+          // Mixed or unordered lists retain the fixed inclusive bound.
+          if (memberIndex + 1 === window.administrations.length &&
+              step.nextStageIndex === course.stages.length && step.repetition + 1 === (stage.count ?? 1))
+            confirmed = doses.length >= limit ? doses : !doses.length ? later : undefined;
           through = -Infinity;
           for (let i = 0; i < limit; i++) {
             const known = i < doses.length ? doses[i] : later![i - doses.length];
-            through = Math.max(through, Date.parse(occurrenceTime(known)));
+            const instant = Date.parse(occurrenceTime(known));
+            if (instant < through) confirmed = undefined;
+            through = Math.max(through, instant);
           }
         }
-        scheduleMember(member, current);
+        scheduleMember(member, current, false, doses, confirmed);
         if (later) for (const occurrence of later) doses.push(occurrence);
       }
       if (appointment) return;
@@ -6411,9 +6420,15 @@ type PhaseCountOptions = NextDueDoseOptions & {
 interface GuardedClockAdmission {
   /** Inclusive bound on results, separate from the authored treatment end. */
   through?: number;
+  confirmed?: readonly Occurrence[];
+  /** Only civil clock construction survives a larger daily candidate batch.
+   * No eligibility decision is carried across the evaluator boundary. */
+  daily?: { day: Date; iterations: number; nextClock: number; seen: Set<string>; results: Occurrence[] };
   accepts: (at: string) => boolean;
   limit: number;
   handled: boolean;
+  lastInstant?: number;
+  rawCount?: number;
 }
 
 /** Supply may settle a dependent reference only if its one real first
@@ -6839,7 +6854,7 @@ export function nextDueDosesDetailed(dosage: CanonicalScheduleInput, options: Ne
 
 function scheduleDue(
   dosage: CanonicalScheduleInput, options: NextDueDoseOptions, detail?: DetailedExecution,
-  initial?: InitialEligibility, through?: number
+  initial?: InitialEligibility, through?: number, confirmed?: readonly Occurrence[]
 ): Occurrence[] {
   if (Array.isArray(dosage))
     return scheduleDue(courseFromCanonicalRows(dosage), options, detail);
@@ -7081,6 +7096,7 @@ function scheduleDue(
     let candidateLimit = Math.min(10000,
       Math.max(16, Math.floor((maximumEligible ?? limit) * 2)));
     const recorded = (options as PhaseCountOptions).countedActualTimes;
+    let daily: GuardedClockAdmission["daily"];
     while (true) {
       // The weekly admission owner may evaluate a condition before the query
       // floor. Retain its accepted instants so the outer filter does not ask
@@ -7103,7 +7119,9 @@ function scheduleDue(
         (conditionEligibleTimes?.has(Date.parse(at)) || acceptsCondition(at));
       const clockAdmission: GuardedClockAdmission | undefined =
         !quantityCaps.length && !occurrenceCap && !(getAdministrationOffsetMinutes(one) ?? 0)
-          ? { accepts, limit: maximumEligible ?? limit, handled: false, through } : undefined;
+          ? { accepts, limit: maximumEligible ?? limit, handled: false, through, daily,
+              // Replayed history and independently capped quantities need not reach the output.
+              confirmed: maximumEligible === undefined && !range ? confirmed : undefined } : undefined;
       const candidateOptions: PhaseCountOptions = {
         ...options, from: eligibleFrom, priorCount: exactCount === undefined ? options.priorCount : undefined, limit: candidateLimit,
         ...(filteredEventStatus ? { explicitEventStatus: filteredEventStatus } : {}),
@@ -7118,6 +7136,7 @@ function scheduleDue(
       const candidates = clockAdmission
         ? nextDueDosesSingle(unconstrained, candidateOptions, clockAdmission, detail)
         : scheduleDue(unconstrained, candidateOptions, detail);
+      daily = clockAdmission?.daily;
       const accepted: Occurrence[] = clockAdmission?.handled ? candidates : [];
       if (!clockAdmission?.handled) for (const at of candidates) {
         if (!accepts(occurrenceTime(at))) continue;
@@ -7703,8 +7722,8 @@ function nextDueDosesSingle(
     }
     return [formatZonedIso(anchor, timeZone)].slice(0, effectiveLimit);
   }
-  const results: Occurrence[] = [];
-  const seen = new Set<string>();
+  const results: Occurrence[] = clockAdmission?.daily?.results ?? [];
+  const seen = clockAdmission?.daily?.seen ?? new Set<string>();
   const dayFilter = new Set((repeat.dayOfWeek ?? []).map((day) => day.toLowerCase()));
   const enforceDayFilter = dayFilter.size > 0;
   const dayFilteredSeriesRepeat = resolveDayFilteredSeriesRepeat(repeat, enforceDayFilter);
@@ -7869,16 +7888,19 @@ function nextDueDosesSingle(
     if (clocks.length === 0) return [];
     // The configured clocks stay fixed while each civil day resolves its own offset.
     const clockParts = clocks.map(parseClockParts);
-    let currentDay = startOfLocalDay(from, timeZone);
-    let iterations = 0;
-    const maxIterations = calendarScanLimit(currentDay, courseEnd, effectiveLimit, repeat);
+    const start = startOfLocalDay(from, timeZone);
+    const resume = clockAdmission?.daily;
+    let currentDay = resume?.day ?? start;
+    let iterations = resume?.iterations ?? 0;
+    let nextClock = resume?.nextClock ?? 0;
+    const maxIterations = calendarScanLimit(start, courseEnd, effectiveLimit, repeat);
     while (
       results.length < effectiveLimit &&
       iterations < maxIterations &&
       (!courseEnd || currentDay < courseEnd)
     ) {
       if (matchesCalendarDay(currentDay, dayFilter, enforceDayFilter, calendarDays, timeZone)) {
-        for (let clockIndex = 0; clockIndex < clocks.length; clockIndex++) {
+        for (let clockIndex = nextClock; clockIndex < clocks.length; clockIndex++) {
           const zoned = makeZonedDateFromDay(currentDay, timeZone, clockParts[clockIndex]);
           if (!zoned) {
             continue;
@@ -7897,11 +7919,15 @@ function nextDueDosesSingle(
             seen.add(iso);
             results.push(emit ? emit(iso, clocks[clockIndex]) : iso);
             if (results.length === effectiveLimit) {
+              // The last admitted clock can be in the middle of this civil day.
+              if (clockAdmission && !whenCodes.length && effectiveLimit === limit && limit < 10000)
+                clockAdmission.daily = { day: currentDay, iterations, nextClock: clockIndex + 1, seen, results };
               break;
             }
           }
         }
       }
+      nextClock = 0;
       currentDay = addLocalDays(currentDay, 1, timeZone);
       iterations += 1;
     }
@@ -8652,17 +8678,33 @@ function collectClockCandidate<T extends Occurrence>(
   date: Date, zone: string, seen: Set<string>, results: T[], limit: number,
   admission?: GuardedClockAdmission, origins?: DueDoseOrigin[]
 ): boolean {
-  // Admission is active only on the chronologically ordered clock walk.
-  if (admission?.handled && admission.through !== undefined && date.getTime() > admission.through) return true;
+  // The guarded visitor emits in actual time order, including the merge
+  // across shifted source days. Equal instants are adjacent. Count them
+  // once before the evaluator, without retaining every rejected timestamp.
+  if (admission?.handled) {
+    const instant = date.getTime();
+    if (admission.through !== undefined && instant > admission.through) return true;
+    if (admission.lastInstant === instant) return false;
+    admission.lastInstant = instant;
+    admission.rawCount = (admission.rawCount ?? 0) + 1;
+  }
   const iso = formatZonedIso(date, zone);
-  if (!seen.has(iso)) {
-    seen.add(iso);
+  if (admission?.handled || !seen.has(iso)) {
+    if (!admission?.handled) seen.add(iso);
     // A coalesced detail buffer may acquire origins after the first selector
     // emits, before the visitor returns. Keep that occurrence-local reference.
-    if (!admission?.handled || admission.accepts(iso)) results.push((origins ? { time: iso, origins } : iso) as T);
+    if (!admission?.handled || admission.accepts(iso)) {
+      results.push((origins ? { time: iso, origins } : iso) as T);
+      if (admission?.handled && admission.confirmed && results.length < admission.limit) {
+        // With k accepted here, only the first limit - k confirmed siblings
+        // are needed. Include both endpoints so coincident doses still tie.
+        const sibling = admission.confirmed[admission.limit - results.length - 1];
+        admission.through = Math.max(date.getTime(), Date.parse(occurrenceTime(sibling)));
+      }
+    }
   }
   return admission?.handled
-    ? seen.size >= 10000 || results.length >= admission.limit
+    ? admission.rawCount! >= 10000 || results.length >= admission.limit
     : results.length >= limit;
 }
 
