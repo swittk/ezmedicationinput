@@ -57,7 +57,8 @@ import {
   InstructionActionRealizationInput,
   type InstructionActionLocaleAdapter
 } from "./instruction-action-locale-adapter";
-import { joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, renderLocaleTemplate } from "./locale-realization";
+import { nativeGrammarCallbacks } from "./hpsg/native-unification-context";
+import { joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, medicationDoseSlotNominalLabels, renderLocaleTemplate } from "./locale-realization";
 import {
   getUniqueAdviceRelationByGrammarFeature,
   getAdviceRelationDefinition,
@@ -2537,20 +2538,37 @@ export function canonicalWithholdingOccurrence(
  * covered by the same guard. Preserve any additional or supplied wording. */
 function sameWithholdingTranslation(
   frame: AdviceFrame, binding: InstructionAdviceBinding,
-  guards: CanonicalInstructionRelation[], locale: string, wording: string
+  guards: CanonicalInstructionRelation[], locale: string, wording: string,
+  graph: CanonicalInstructionGraph, schedule?: CanonicalSigClause["schedule"]
 ): boolean {
   const row = binding.instruction, selected = row.frames?.[0];
   if (!binding.completeRow || binding.actionIndices.length !== 1 || row.coding?.code ||
       !selected || row.frames?.length !== 1 || !frame.authoredOccurrenceId ||
       selected.authoredOccurrenceId !== frame.authoredOccurrenceId ||
-      !selectedAdviceFrameMatchesGraph(selected, frame) ||
-      frame.args.length || frame.polarity !== AdvicePolarity.Negate || guards.length !== 1) return false;
+      !selectedAdviceFrameMatchesGraph(selected, frame) || guards.length !== 1) return false;
   const guard = guards[0], condition = guard.condition;
   if (!guard.targetBindingComplete || !guard.span || guard.span.start < frame.span.end ||
       guard.restrictive || guard.conditionTiming || guard.alternativeCue ||
-      !condition || "operator" in condition || condition.measurement || condition.quantity || condition.aspect ||
+      !condition || "operator" in condition || condition.quantity || condition.aspect ||
       !condition.span || condition.span.end !== guard.span.end || condition.span.start <= guard.span.start ||
       guard.text?.slice(condition.span.start - guard.span.start) !== condition.text) return false;
+  if (condition.measurement) {
+    // A measured hold selects the complete dose nominal of this one event.
+    // A different nominal, extra qualifier or registered renderer owns its wording.
+    const target = frame.args[0], events = schedule?.when;
+    if (frame.predicate.semanticClass !== "withhold-administration" || frame.args.length !== 1 ||
+        target.conceptId !== "medication-dose" || !events || events.length !== 1 ||
+        condition.i18n || condition.sourceExtensions?.length || !nativeGrammarCallbacks() ||
+        !selectedConditionCoversMeasurementSource(condition)) return false;
+    const nominal = localizedValue(medicationDoseSlotNominalLabels(events[0]), locale);
+    const definition = instructionActionDefinitionForRealization(frame);
+    const sense = getMedicationInstructionAction(frame.predicate.semanticClass);
+    if (!nominal || nominal !== localizedValue(target.i18n, locale) || !definition || !sense ||
+        frame.predicate.display !== definition.display ||
+        localizedValue(frame.predicate.i18n, locale) !== localizedValue(sense.i18n, locale)) return false;
+    return wording === realizeSelectedInstructionAction(frame, locale, graph);
+  }
+  if (frame.args.length || frame.polarity !== AdvicePolarity.Negate) return false;
   const label = localizedValue(condition.i18n, locale);
   if (label ? label !== localizedValue(codedInstructionConditionDefinition(condition)?.conditionI18n, locale)
       : condition.coding?.code || condition.codings?.length || condition.normalized) return false;
@@ -4448,7 +4466,8 @@ function realizeInstructionGraphInternal(
           (normalizedInstructionSurface(wording) === source ||
            translation && binding.instruction.text &&
            normalizedInstructionSurface(binding.instruction.text) === source &&
-           sameWithholdingTranslation(sourceFrame, binding, withholding, locale, translation)) &&
+           sameWithholdingTranslation(sourceFrame, binding, withholding, locale, translation, graph,
+             options?.omitCanonicalAdministration?.schedule)) &&
           uncoveredSourceRanges(binding.range, withholdingRanges)
             .every(part => !trimOpaqueSpan(graph.sourceText, part.start, part.end));
         if (!covered) (independentWithholdingRows ??= new Set()).add(binding.rowIndex);
