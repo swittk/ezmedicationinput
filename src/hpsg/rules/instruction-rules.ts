@@ -1148,11 +1148,14 @@ function matchProceduralActionAt(
           const instruction: CanonicalAdditionalInstructionExpr = {
             text: frame.sourceText, frames: [frame], attachment: "independent"
           };
-          // A complete independent nominal has the same lexical extent as
-          // its selected frame. Pending polarity and extended readings keep
-          // their original evidence until their own arguments are closed.
+          // Only a procedural head that itself selects this relation
+          // delegates the material to an Event. A complete nominal can
+          // carry the same argument role without a separate governor.
           if (!medicationNominal && directNominal && head?.definition.code === frame.predicate.lemma &&
               members[0].sourceStart === frame.span.start && members[members.length - 1].sourceEnd === frame.span.end &&
+              !(head.definition.procedural && frame.relation === AdviceRelation.With && frame.args.length === 1 &&
+                frame.args[0].relation === frame.relation && (frame.args[0].role === AdviceArgumentRole.Substance ||
+                  frame.args[0].role === AdviceArgumentRole.Material)) &&
               frame.args.every(argument => isDirectInstructionNominal(argument) && argument.span &&
                 frame.span.start <= argument.span.start && argument.span.end <= frame.span.end)) {
             instruction.evidence = [{ rule: "hpsg.lex.action.directiveComplement", lexicalCategory: "instruction",

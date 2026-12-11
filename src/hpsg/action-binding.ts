@@ -3142,9 +3142,23 @@ function bindEvent(
       row.text.toLowerCase() === ownerInstruction.text.toLowerCase() &&
       frame.sourceText === next.sourceText && frame.span.start === next.span.start &&
       frame.span.end === next.span.end && event.arguments?.length === 1 &&
-      next.args.indexOf(event.arguments[0]) >= 0)
-    selectedEvents.push({ ...completed, owner: next, instruction: { ...ownerInstruction, frames: [next] } });
-  else selectedEvents.push(completed);
+      next.args.indexOf(event.arguments[0]) >= 0) {
+    const instruction: CanonicalAdditionalInstructionExpr = { ...ownerInstruction, frames: [next] };
+    // The direct Action and the Method projection select the same lexical
+    // material. Certify the complete occurrence at their shared construction,
+    // before any subsequent Activity can extend the frame.
+    const nominal = event.daughters.length === 1 ? event.daughters[0].nominal.argument : undefined;
+    if (nominal && !instruction.evidence && !instruction.coding && !instruction.i18n &&
+        !frame.polarity && !frame.modality && frame.force === AdviceForce.Sequence &&
+        frame.args.length === 1 && frame.args[0] === nominal && next.args.length === 1 &&
+        nominal.relation === AdviceRelation.With && event.arguments[0].relation === nominal.relation &&
+        (nominal.role === AdviceArgumentRole.Substance || nominal.role === AdviceArgumentRole.Material) &&
+        nominal.span?.end === frame.span.end && event.source.end === frame.span.end && frame.sourceText) {
+      instruction.evidence = [{ rule: "hpsg.cx.action.material-complement", lexicalCategory: "instruction",
+        spans: [{ ...frame.span, text: frame.sourceText }] }];
+    }
+    selectedEvents.push({ ...completed, owner: next, instruction });
+  } else selectedEvents.push(completed);
   return next;
 }
 
