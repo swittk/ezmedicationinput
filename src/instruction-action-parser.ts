@@ -12,7 +12,7 @@ import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPr
 import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
   isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor,
-  formBodySiteRestriction, lookupBodySiteDefinition,
+  buildBodySiteCoding, formBodySiteRestriction, lookupBodySiteDefinition, withoutBodySiteNominalArticles,
   realizeBodySiteRestriction,
   resolveBodySitePhrase,
   resolveBodySiteRestrictionPredicate
@@ -528,20 +528,27 @@ function argumentFromResolvedSite(
       resolved.features.kind === "nominal" && !resolved.nominalModifiers?.length &&
       definition === DEFAULT_BODY_SITE_SNOMED[resolved.resolutionCanonical])
     labels.en = resolved.englishObjectText;
+  const simple = resolved.features.kind === "nominal" && !resolved.features.qualifier &&
+    !resolved.spatialRelation && !resolved.nominalModifiers?.length && !resolved.restrictions?.length;
+  return siteArgument(text, resolved.canonical, definition, resolved.coding,
+    withMedicationSourceI18n(text, labels), simple);
+}
+
+function siteArgument(
+  text: string, canonical: string, definition: ReturnType<typeof lookupBodySiteDefinition>,
+  coding: ReturnType<typeof buildBodySiteCoding>, i18n: AdviceArgument["i18n"], simple: boolean
+): AdviceArgument {
   return {
     role: AdviceArgumentRole.Site,
     text,
-    normalized: resolved.canonical,
-    conceptId: resolved.canonical,
-    ...(resolved.definition?.administrationSiteReference && resolved.features.kind === "nominal" &&
-      !resolved.features.qualifier && !resolved.spatialRelation &&
-      !resolved.nominalModifiers?.length && !resolved.restrictions?.length
-      ? { administrationSiteReference: true as const } : {}),
-    coding: resolved.coding,
-    codings: resolved.coding ? [resolved.coding] : undefined,
-    ...(resolved.definition?.administrationTargetCount !== undefined
-      ? { administrationTargetCount: resolved.definition.administrationTargetCount } : {}),
-    i18n: withMedicationSourceI18n(text, labels)
+    normalized: canonical,
+    conceptId: canonical,
+    ...(definition?.administrationSiteReference && simple ? { administrationSiteReference: true as const } : {}),
+    coding,
+    codings: coding ? [coding] : undefined,
+    ...(definition?.administrationTargetCount !== undefined
+      ? { administrationTargetCount: definition.administrationTargetCount } : {}),
+    i18n
   };
 }
 
@@ -555,14 +562,30 @@ function internalArgument(
   // argument on its action. A caller's own typed concept retains priority.
   if (definition?.role === AdviceArgumentRole.Site && options?.siteCodeMap &&
       (!options.instructionConceptMap || definition === resolveMedicationInstructionConcept(canonical))) {
-    const entry = lookupBodySiteDefinition(options.siteCodeMap, normalizeBodySiteKey(canonical));
-    // Resolving the nominal can itself call a registered body-site
-    // formatter. The original provider-selected argument owns that path.
-    if (entry?.coding?.code && nativeGrammarCallbacks() &&
-        !options.siteCodeResolvers && !options.siteCodeSuggestionResolvers) {
-      const recipient = codingFromSite(sourceText, options);
-      if (recipient?.coding?.code === entry.coding.code && recipient.coding.system === entry.coding.system)
-        return recipient;
+    const map = options.siteCodeMap, key = normalizeBodySiteKey(canonical);
+    const entry = lookupBodySiteDefinition(map, key);
+    if (entry?.coding?.code) {
+      // Keep ordinary grammatical inflection when the dictionary omits
+      // it. Never execute a registered formatter or detector for this
+      // extra lexical lookup. A callback supplies no definition by itself.
+      if (nativeGrammarCallbacks() && !options.siteCodeResolvers && !options.siteCodeSuggestionResolvers) {
+        const recipient = codingFromSite(sourceText, options);
+        if (recipient?.coding?.code === entry.coding.code && recipient.coding.system === entry.coding.system)
+          return recipient;
+        return argumentFromConceptDefinition(definition, sourceText);
+      }
+      // A declared whole nominal has its own coding and labels even when
+      // a provider makes another surface realization effectful. Require
+      // the source and the selected concept to resolve to the same entry.
+      let nominal = normalizeBodySiteKey(sourceText);
+      if (!lookupBodySiteDefinition(map, nominal) && !DEFAULT_BODY_SITE_SNOMED[nominal])
+        nominal = normalizeBodySiteKey(withoutBodySiteNominalArticles(stripBodySiteSourceLead(sourceText)));
+      if (key === nominal || lookupBodySiteDefinition(map, nominal) === entry) {
+        const coding = buildBodySiteCoding(entry);
+        const name = entry.text ? normalizeBodySiteKey(entry.text) : nominal;
+        return siteArgument(sourceText, name, entry, coding,
+          { en: entry.text ?? sourceText, ...coding?.i18n, ...entry.i18n }, !entry.spatialRelation);
+      }
     }
   }
   return definition && argumentFromConceptDefinition(definition, sourceText);

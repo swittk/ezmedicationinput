@@ -309,7 +309,7 @@ function resolveContextualBodySiteAlias(
   return undefined;
 }
 
-function buildBodySiteCoding(
+export function buildBodySiteCoding(
   definition: BodySiteDefinition | undefined
 ): FhirCoding | undefined {
   const coding = definition?.coding;
