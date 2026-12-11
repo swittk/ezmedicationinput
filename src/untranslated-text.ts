@@ -19,8 +19,8 @@ import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
-import { defaultSymptomDefinitionByCoding, conditionFindingForWording, readDefaultSymptomDefinition } from "./symptom-terminology";
-import { prnReasonCodingCoversText, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording } from "./prn";
+import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "./symptom-terminology";
+import { prnReasonCodingCoversText, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
@@ -256,7 +256,7 @@ function untranslatedCondition(condition: MedicationCondition | undefined, local
     }
     case "state": {
       if (condition.wording) return untranslatedGraphCondition(condition.wording, locale, sourceLocale);
-      const definition = condition.finding && conditionFindingForWording(condition.finding.system, condition.finding.code, condition.name);
+      const definition = condition.finding && resolveConditionFindingWording(condition.finding.system, condition.finding.code, condition.name);
       if (definition) return !registeredTranslation(locale, definition.conditionI18n ?? definition.i18n);
       // An uncoded observation name is emitted unchanged. Available translations
       // of a recognized symptom do not translate that independent label.

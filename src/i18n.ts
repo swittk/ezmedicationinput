@@ -59,8 +59,8 @@ import {
   normalizeBodySiteKey, splitBodySiteLaterality,
   WORD_FREQUENCIES, ROUTE_TEXT
 } from "./maps";
-import { getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording } from "./prn";
-import { conditionFindingForWording, resolveSymptomDefinition } from "./symptom-terminology";
+import { getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
+import { resolveSymptomDefinition } from "./symptom-terminology";
 import {
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
@@ -118,7 +118,7 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
     case "state": {
       const finding = condition.finding;
       const definition = !condition.wording && finding && words.conditionFindingName &&
-        conditionFindingForWording(finding.system, finding.code, condition.name);
+        resolveConditionFindingWording(finding.system, finding.code, condition.name);
       const findingName = definition
         ? words.conditionFindingName?.(condition.name, definition.conditionI18n ?? definition.i18n, definition.text)
         : undefined;
