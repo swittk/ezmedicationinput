@@ -1696,7 +1696,7 @@ function bindDailyPositions(
       if (item.coordination === "conjunction" && !item.implicitCoordination) {
         joined = selected > 0;
       } else if (fields && (fields.indexOf("when") >= 0 || fields.indexOf("timeOfDay") >= 0)) {
-        if (!selected || joined) selected += item.conjunctiveClockCount ?? 1;
+        if (!selected || joined) selected += item.conjunctivePositionCount ?? 1;
         joined = false;
       } else if (item.lexicalCategory === "dose" || item.lexicalCategory === "method") {
         joined = false;

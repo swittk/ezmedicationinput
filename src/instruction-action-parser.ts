@@ -2428,6 +2428,12 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           const kind = coordinationConnectorKind(key(parts[materialEnd - 1]));
           if (kind === "unknown") break;
           const nextRelation = actionArgumentRelation(key(parts[materialEnd]));
+          if (kind === "conjunction" && relationHasGrammarFeature(nextRelation, "timeComplement") &&
+              !relationHasSemanticClass(nextRelation, "locative") &&
+              !relationHasSemanticClass(nextRelation, "accompaniment")) {
+            separateGovernor = materialEnd + 1 < segmentEnd;
+            break;
+          }
           if (!relationHasSemanticClass(nextRelation, "locative") &&
               !relationHasSemanticClass(nextRelation, "accompaniment")) break;
           if (kind === "conjunction" && nextRelation !== materialRelation) {

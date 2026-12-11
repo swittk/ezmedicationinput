@@ -591,6 +591,7 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
       end: start + 3,
       schedule: buildPeriodScheduleFeature(cardinal, unit, when),
       rule: "hpsg.lex.schedule.separatedInterval",
+      scheduleDefault: cardinal === 1 && unit === FhirPeriodUnit.Day ? "daily-frequency" : undefined,
       score: 10
     };
   }
@@ -2171,6 +2172,7 @@ interface RelatedEventSpan {
   timings: EventTiming[];
   members: Token[];
   next: number;
+  conjunctive: boolean;
   hasQualifiedNominal: boolean;
 }
 
@@ -2204,7 +2206,7 @@ function relatedEventSpanAt(
     ? firstParts?.slice(0, first.length - 1) ?? members.slice(0, -1).map(normalizeTokenLower)
     : [];
   const timings: EventTiming[] = first ? [first.timing] : [];
-  let hasQualifiedNominal = firstQualifiedEnd !== undefined;
+  let hasQualifiedNominal = firstQualifiedEnd !== undefined, conjunctive = false;
   let eventCount = 1;
   let inheritedRelation = relation;
   let cursor = firstEnd;
@@ -2258,6 +2260,8 @@ function relatedEventSpanAt(
       }
     }
     if (consumed < 1 || (qualifiedEnd === undefined && (!timing || timings.indexOf(timing) !== -1))) break;
+    for (const token of connectors)
+      if (coordinationConnectorKind(normalizeTokenLower(token)) === "conjunction") conjunctive = true;
     members.push(...connectors, ...context.tokens.slice(tailStart, tailStart + consumed));
     if (timing) timings.push(timing);
     hasQualifiedNominal ||= qualifiedEnd !== undefined;
@@ -2265,7 +2269,7 @@ function relatedEventSpanAt(
     inheritedRelation = tailRelation;
     cursor = tailStart + consumed;
   }
-  return eventCount >= minimumEvents ? { timings, members, next: cursor, hasQualifiedNominal } : undefined;
+  return eventCount >= minimumEvents ? { timings, members, next: cursor, hasQualifiedNominal, conjunctive } : undefined;
 }
 
 /** Action lookahead admits an unqualified event, then extends its measured meal list. */
@@ -2293,7 +2297,7 @@ function coordinatedRelatedEventSign(
   const list = relatedEventSpanAt(context, start + 1, relation, false, 2);
   if (!list) return undefined;
   const members = [relationToken, ...list.members];
-  return lexicalSign({
+  const sign = lexicalSign({
     type: "schedule-sign",
     rule: "hpsg.lex.schedule.eventPhrase.coordinatedHeadEllipsis",
     tokens: members,
@@ -2306,6 +2310,8 @@ function coordinatedRelatedEventSign(
     // independently attaching the first meal phrase and a bare daypart.
     score: 28 + members.length
   });
+  if (list.conjunctive) sign.evidence[0].conjunctivePositionCount = list.timings.length;
+  return sign;
 }
 
 function eventOffsetLeadLength(
@@ -4029,7 +4035,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       },
       score: 10 + timeOfDay.length
     });
-    if (conjunctive && timeOfDay.length > 1) sign.evidence[0].conjunctiveClockCount = timeOfDay.length;
+    if (conjunctive && timeOfDay.length > 1) sign.evidence[0].conjunctivePositionCount = timeOfDay.length;
     return [sign];
   });
 }

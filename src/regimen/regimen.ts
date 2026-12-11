@@ -362,10 +362,11 @@ export function scopeDelayedTargetAdministrations(
     // A target with its own allowance inherits the onset and choice only.
     // Leave local options and independently authored windows intact.
     if (alternatives && !localSchedule?.eventAlternatives?.length &&
-        (authoredCount || localSchedule?.countMax !== undefined || localSchedule?.sharedCount) &&
-        alternatives.some(option => option.count !== undefined)) {
-      recipient.schedule.eventAlternatives = alternatives.map(({ count: _count, ...option }) => option);
-      states[dependency.to].eventAlternativeSource = states[dependency.from].eventAlternativeSource ?? alternatives[0];
+        (authoredCount || localSchedule?.countMax !== undefined || localSchedule?.sharedCount)) {
+      if (alternatives.some(option => option.count !== undefined)) {
+        recipient.schedule.eventAlternatives = alternatives.map(({ count: _count, ...option }) => option);
+        states[dependency.to].eventAlternativeSource = states[dependency.from].eventAlternativeSource ?? alternatives[0];
+      } else recipient.schedule.eventAlternatives = [...alternatives];
       if (donor.schedule.duration === 1 && donor.schedule.durationUnit === FhirPeriodUnit.Day &&
           donor.schedule.evidence?.some(item => isNextDayScheduleRule(item.rule)) &&
           !donor.schedule.evidence.some(item => (item.scheduleFields?.indexOf("duration") ?? -1) >= 0)) {
