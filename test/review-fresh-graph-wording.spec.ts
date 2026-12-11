@@ -11247,8 +11247,12 @@ describe("FULL6254296665 Review clock qualifier ownership", () => {
         expect(en).toBe("Use 1 tablet once daily in the morning at 8:00 am.");
         expect(th).toBe("ใช้ครั้งละ 1 เม็ด วันละครั้ง ตอนเช้า เวลา 08:00.");
       } else {
-        expect(en).toBe("Take 1 tablet orally daily in the morning and at 8:00 am, 8:00 pm.");
-        expect(th).toBe("รับประทานครั้งละ 1 เม็ด ทุกวัน ตอนเช้า และ เวลา 08:00, 20:00.");
+        // The independent morning event adds a third position to the two clocks.
+        expect(course.stages[0].administrations[0].schedule?.recurrence).toMatchObject({
+          frequency: 3, period: 1, periodUnit: "d", anchors: ["MORN"], clocks: ["08:00:00", "20:00:00"]
+        });
+        expect(en).toBe("Take 1 tablet orally three times daily in the morning and at 8:00 am, 8:00 pm.");
+        expect(th).toBe("รับประทานครั้งละ 1 เม็ด วันละ 3 ครั้ง ตอนเช้า และ เวลา 08:00, 20:00.");
       }
       expect(en.match(/in the morning/gu)).toHaveLength(1);
       expect(th.match(/ตอนเช้า/gu)).toHaveLength(1);
