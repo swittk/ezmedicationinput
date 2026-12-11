@@ -510,6 +510,43 @@ describe("FULL6207856110 quantified reference clock coordination", () => {
       expect(JSON.stringify(input)).toBe(before);
     }
   });
+
+  it.each([
+    ["8 am and/or 8 pm", ["08:00:00", "and/or", "20:00:00"], "08:00:00 และ/หรือ 20:00:00"],
+    ["8 am or 2 pm or 8 pm", ["08:00:00", "or", "14:00:00", "or", "20:00:00"], "08:00:00 หรือ 14:00:00 หรือ 20:00:00"]
+  ] as const)("keeps both governed ends of %s within the reference", (text, parts, th) => {
+    const source = "Swish 5 mL daily for 30 seconds after taking 1 tablet at " + text + ", then spit out";
+    for (const { input, before, member, graph } of views(source)) {
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(member.choice).toBeUndefined();
+      expect(graph.actions.map(a => a.predicate.lemma)).toEqual(["swish", "take", "spit"]);
+      expect(graph.actions[1].args).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Amount, quantity: expect.objectContaining({ value: 1, unit: "tab" })
+      }));
+      expect(graph.actions[1].args.filter(arg => arg.role === AdviceArgumentRole.Time)).toMatchObject([{
+        relation: AdviceRelation.On, text, normalized: text, i18n: { th },
+        components: parts.map((part, n) => ({ role: n % 2 ? "qualifier" : "head", text: part }))
+      }]);
+      expect(graph.relations).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: AdviceRelation.After, fromActionIndex: 0, toActionIndex: 1 }),
+        expect.objectContaining({ kind: AdviceRelation.Then, fromActionIndex: 0, toActionIndex: 2 })
+      ]));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("Taking 1 tablet at " + text + "; then swish 5 mL for 30 seconds once daily; then spit out");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("รับประทาน 1 เม็ด เวลา " + th + " จากนั้นกลั้วปาก 5 มิลลิลิตร นาน 30 วินาที วันละครั้ง จากนั้นบ้วนทิ้ง");
+      const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+      expect(nextDueDoses(input, { ...query, limit: 2 }))
+        .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 20, unit: "mL", quantityKind: "scheduled" });
+      expect(graph.sourceText).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
 });
 
 
