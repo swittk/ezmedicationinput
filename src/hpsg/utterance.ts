@@ -1546,6 +1546,7 @@ function makeMother(
   if (left.span.start === 0 && right.span.end === context.limit) {
     value = closeWeekdayComplementReferences(value, context, consumedCount === context.limit);
     value = closeAlternativeCadence(value, context);
+    if (consumedCount === context.limit) value = closeAlternativeCalendar(value, context);
     value = closeLabelledWeeks(value, context);
     value = closeRoutineEventTransitions(value);
     value = closeRelativeDayTransitions(value, context);
@@ -3955,6 +3956,55 @@ function selectCalendarTargets(
   return { ...selected, synsem,
     fs: { ...selected.fs, features: { ...selected.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
 }
+/** The withholding Action can combine with the adjacent command before
+ * its alternatives join. Its measured target then selects the actual Dose
+ * in each branch independently. Only one source Action owns the warning. */
+function closeAlternativeCalendar(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  const first = value.members[0], choice = first?.choice;
+  if (!choice || value.pending || value.members.length < 2 ||
+      !first.synsem.cont.clinicalAdjunct?.conditionTarget?.dose &&
+      !value.members[value.members.length - 1].synsem.cont.clinicalAdjunct?.conditionTarget?.dose) return value;
+  let owner: HpsgUtteranceMember | undefined, target: SelectedCalendarTarget | undefined;
+  const branches = new Set<string>();
+  for (const item of value.members) {
+    const current = item.choice, synsem = item.synsem, dose = synsem.head.dose;
+    if (!current || current.groupId !== choice.groupId || current.nested || branches.has(current.branchId) ||
+        item.phase !== first.phase || item.allowance || item.daughters?.length || !dose ||
+        dose.attachmentClass === "procedure" || synsem.head.schedule?.attachmentClass === "procedure" ||
+        synsem.cont.condition || synsem.cont.guard) return value;
+    branches.add(current.branchId);
+    const clinical = synsem.cont.clinicalAdjunct, candidate = clinical?.conditionTarget;
+    if (!candidate) continue;
+    if (clinical?.condition || clinical?.unresolved || clinical?.calendarDayCondition ||
+        !candidate.dose || candidate.condition || candidate.hasUnconsumedSource ||
+        candidate.durationBounded || candidate.allocationUnresolved ||
+        !(candidate.excludedWeekdays?.length || candidate.excludedDates?.length) ||
+        candidate.sourceActionRanges?.length !== 1 ||
+        !selectedMedicationCalendarTarget(candidate, synsem, true)) return value;
+    if (target && !equalStructuredValues(target, candidate)) return value;
+    owner = item;
+    target = candidate;
+  }
+  if (!owner || !target?.dose) return value;
+  const warning = target.sourceActionRanges![0];
+  const start = doseSource(memberSigns.get(first)!), last = value.members[value.members.length - 1];
+  const end = doseSource(memberSigns.get(last)!);
+  if (!(start && warning.end <= start.start || end && end.end <= warning.start)) return value;
+  let members: HpsgUtteranceMember[] | undefined;
+  for (let i = 0; i < value.members.length; i++) {
+    const item = value.members[i];
+    if (!item.synsem.head.schedule || sameScalarTargetDose(target.dose, item.synsem.head.dose!) !== true) continue;
+    const original = memberSigns.get(item)!;
+    const selected = item.synsem.cont.clinicalAdjunct?.conditionTarget
+      ? selectCalendarTargets(original, [target])
+      : inheritCalendarAdjunct(original, memberSigns.get(owner)!, [target], context);
+    if (!selected || !closed(selected)) return value;
+    members ??= value.members.slice();
+    members[i] = changedMember(item, selected.synsem, { ...original, evidence: selected.evidence });
+  }
+  return members ? { ...value, members } : value;
+}
+
 function hasSiteCode(site: HpsgAdministrationTargetFeature): site is HpsgAdministrationTargetFeature & { coding: BodySiteCode } {
   return Boolean(site.coding?.code);
 }
@@ -6808,6 +6858,15 @@ function extendSelectedScope(
 ): HpsgUtteranceAdjunct | undefined {
   if (scope.boundaryPending) return movedScope(scope, from, to);
   const adjunct = utteranceAdjunctSigns.get(scope)!, anatomical = anatomicalCalendarTargets(adjunct);
+  // The adjacent branch owns a measured calendar warning. Its target
+  // closes over the completed choice without repeating the Action.
+  if (!scope.alternativeGroup && scope.from === scope.to && members[scope.from].choice &&
+      (from < scope.from || to > scope.to)) {
+    const target = scope.synsem.cont.clinicalAdjunct?.conditionTarget;
+    if (target?.dose && selectedMedicationCalendarTarget(target, scope.synsem) &&
+        eventCalendarTargets(adjunct) && members[from].choice?.groupId === members[scope.from].choice!.groupId &&
+        members[to].choice?.groupId === members[scope.from].choice!.groupId) return scope;
+  }
   // The bound can close before the preceding or following phase joins.
   // Keep sharing with other conjuncts of its own phase in either association.
   if ((from < scope.from || to > scope.to) && phaseLocalScheduleAdjunct(adjunct)) {

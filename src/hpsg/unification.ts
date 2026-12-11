@@ -5964,7 +5964,7 @@ export function selectedDirectiveClosure(sign: HpsgSign): SelectedDirectiveClosu
  * Site selector. A measured target must be the selected withholding
  * daughter's own scalar; matching a recipient still requires its Dose. */
 export function selectedMedicationCalendarTarget(
-  target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>, synsem: HpsgSynsem
+  target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>, synsem: HpsgSynsem, composed = false
 ): boolean {
   if (target.site || target.quantifier || target.when?.length || target.timeOfDay?.length ||
       target.clockRanges?.length || target.offset !== undefined || target.offsetMin !== undefined ||
@@ -5974,10 +5974,11 @@ export function selectedMedicationCalendarTarget(
     const actions = synsem.valence.instructionActions;
     return dose.value !== undefined && !!dose.unit && !dose.range && !dose.comparator && !dose.defaulted &&
       target === synsem.cont.clinicalAdjunct?.conditionTarget && !target.members &&
-      actions?.length === 1 && Boolean(target.sourceActionRanges?.some(range =>
-        range.start === actions[0].span.start && range.end === actions[0].span.end)) &&
+      !!actions && (composed || actions.length === 1) &&
       Boolean(synsem.valence.instructionWithholding?.some(daughter => !daughter.adviceOnly &&
-        daughter.frame === actions[0] && daughter.target.dose === dose && Object.keys(daughter.target).length === 1));
+        daughter.target.dose === dose && Object.keys(daughter.target).length === 1 &&
+        actions.indexOf(daughter.frame) >= 0 && target.sourceActionRanges?.some(range =>
+          range.start === daughter.frame.span.start && range.end === daughter.frame.span.end)));
   }
   return Boolean(synsem.valence.instructionWithholding?.some(daughter =>
     !daughter.adviceOnly && Object.keys(daughter.target).length === 0 &&
