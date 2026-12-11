@@ -138,10 +138,15 @@ it("keeps a registered material on the second rinse without changing the first r
   expect(synsem.head.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
 }, 30000);
 
-it.each(["", " as needed"])("keeps twice-daily use separate from a once-daily wound application%s", qualifier => {
+it.each([
+  ["", ""],
+  ["", " as needed"],
+  ["", " as needed for pain"],
+  [" as needed", " as needed"]
+])("keeps twice-daily use%s separate from a once-daily wound application%s", (first, second) => {
   const source = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
-    "rub to form foam; clean external intimate area; then rinse the eye; use twice daily; " +
-    "apply to the wound once daily" + qualifier + ".";
+    "rub to form foam; clean external intimate area; then rinse the eye; use twice daily" + first +
+    "; apply to the wound once daily" + second + ".";
   const result = parseSig(source, { locale: "en" });
   expect(result.fhir).toHaveLength(2);
   expect(result.fhir[0].site).toBeUndefined();
@@ -150,13 +155,23 @@ it.each(["", " as needed"])("keeps twice-daily use separate from a once-daily wo
   });
   expect(result.fhir[1].site?.text).toBe("wound");
   expect(result.fhir[1].doseAndRate).toBeUndefined();
+  if (second === " as needed for pain") {
+    const indication = [{ text: "pain", coding: [{ code: "22253000" }] }];
+    expect(result.fhir[0].asNeededFor).toBeUndefined();
+    expect(result.fhir[1].asNeededFor).toMatchObject(indication);
+    const components = [];
+    for (const step of result.fhirNext.step ?? []) components.push(...step.component);
+    expect(components).toHaveLength(2);
+    expect(components[0].asNeededFor).toBeUndefined();
+    expect(components[1].asNeededFor).toMatchObject(indication);
+  }
   for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
     JSON.parse(JSON.stringify(result.fhirNext))]) {
     const members = [];
     for (const stage of importCanonicalCourse(input).stages) members.push(...stage.administrations);
     expect(members).toHaveLength(2);
-    expect(members[0].asNeeded).toBeUndefined();
-    expect(members[1].asNeeded).toBe(qualifier ? true : undefined);
+    expect(members[0].asNeeded).toBe(first ? true : undefined);
+    expect(members[1].asNeeded).toBe(second ? true : undefined);
     expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
     expect(members[1].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
     const graph = members[0].syntax!.instructionGraph!;
@@ -167,3 +182,38 @@ it.each(["", " as needed"])("keeps twice-daily use separate from a once-daily wo
     expect(last.args.find(arg => arg.role === AdviceArgumentRole.Site)?.text).toBe("the eye");
   }
 }, 30000);
+
+it.each(["as needed for 7 days", "for 7 days as needed", "as needed for 7 days then take 1 tablet daily"])(
+  "keeps the Duration on its application and the measured daughters independent in %s", suffix => {
+    const source = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
+      "rub to form foam; clean external intimate area; then rinse the eye; use twice daily; " +
+      "apply to the wound once daily " + suffix + ".";
+    const result = parseSig(source, { locale: "en" });
+    const sequel = suffix.includes("tablet");
+    for (const input of [result.meta.canonical.course!, JSON.parse(JSON.stringify(result.fhir)),
+      JSON.parse(JSON.stringify(result.fhirNext))]) {
+      const stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(sequel ? 2 : 1);
+      const initial = stages[0].administrations;
+      expect(initial).toHaveLength(2);
+      expect(initial[0].schedule?.recurrence?.frequency).toBe(2);
+      expect(initial[0].syntax?.instructionGraph?.primaryOwnership?.dose).toMatchObject({
+        actionIndex: 1, preparation: "amount"
+      });
+      expect(initial[1].asNeeded).toBe(true);
+      expect(initial[1].schedule?.recurrence).toMatchObject({
+        frequency: 1, period: 1, periodUnit: "d"
+      });
+      const length = initial[1].schedule?.recurrence?.courseLength;
+      expect(length?.value).toBe(7);
+      expect(length?.code ?? length?.unit).toBe("d");
+      expect(initial[1].amounts?.length ?? 0).toBe(0);
+      if (sequel) {
+        const tablet = stages[1].administrations.find(member => member.amounts?.[0].quantity?.unit === "tab");
+        expect(tablet?.amounts?.[0].quantity?.value).toBe(1);
+        expect(tablet?.schedule?.recurrence?.frequency).toBe(1);
+        expect(tablet?.asNeeded).toBeUndefined();
+      }
+    }
+  }, 30000
+);
