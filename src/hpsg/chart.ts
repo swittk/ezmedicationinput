@@ -33,6 +33,9 @@ interface LiveDaughter {
 export interface HpsgLexicalClosure<TContext> {
   /** Certify concatenation in the absence of gaps and lexical requests. */
   adjacentSpans?(context: TContext, grammar: HpsgGrammar<TContext>): boolean;
+  /** A single-valued feature whose distinct local values cannot combine. */
+  exclusiveDaughters?(context: TContext, signs: readonly HpsgSign[]):
+    { rule: HpsgPhraseRule<TContext>; carries: (sign: HpsgSign) => boolean } | undefined;
   rule: HpsgPhraseRule<TContext>;
   /** Resolve local valence against the live lexical inventory, before any
    * phrase is attempted. Other grammars need no extra dependency pass. */
@@ -524,7 +527,32 @@ interface ChartEntry {
   rightVisitedUntil: number;
 }
 
+interface CompatibleDaughters {
+  through: number;
+  entries: ChartEntry[];
+}
+
+/** Project one live posting only when a constrained partner requests it.
+ * Append in original agenda order, retaining the same replacement entries.
+ * No join results or decisions about pairs are stored here. */
+function complementaryPosting(
+  postings: (CompatibleDaughters | undefined)[], boundary: number, entries: ChartEntry[],
+  carries: (sign: HpsgSign) => boolean
+): ChartEntry[] {
+  const posting = postings[boundary] ??= { through: 0, entries: [] };
+  while (posting.through < entries.length) {
+    const entry = entries[posting.through++];
+    if (entry.sign && !carries(entry.sign)) posting.entries.push(entry);
+  }
+  return posting.entries;
+}
+
 interface DaughterRetrieval<TContext> {
+  exclusive?: {
+    carries: (sign: HpsgSign) => boolean;
+    byStart: (CompatibleDaughters | undefined)[];
+    byEnd: (CompatibleDaughters | undefined)[];
+  };
   rule: HpsgPhraseRule<TContext>;
   position: number;
   ordinal: number;
@@ -655,6 +683,7 @@ function rewindAgenda<TContext>(
   truncatePostings(starts, undo.length);
   truncatePostings(ends, undo.length);
   for (const view of retrievals) {
+    view.exclusive = undefined;
     truncatePostings(view.byStart, undo.length);
     truncatePostings(view.byEnd, undo.length);
   }
@@ -1175,7 +1204,11 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       const requiredType = neighborsOnLeft ? retrieval.rule.right : retrieval.rule.left;
       const requiredKey = neighborsOnLeft ? retrieval.right : retrieval.left;
       if (!typeMatches(currentSign.type, requiredType) || requiredKey && !requiredKey(currentSign)) continue;
-      const entries = neighborsOnLeft ? retrieval.byEnd[boundary] : retrieval.byStart[boundary];
+      let entries = neighborsOnLeft ? retrieval.byEnd[boundary] : retrieval.byStart[boundary];
+      const exclusive = retrieval.exclusive;
+      if (entries?.length && exclusive && exclusive.carries(currentSign))
+        entries = complementaryPosting(neighborsOnLeft ? exclusive.byEnd : exclusive.byStart,
+          boundary, entries, exclusive.carries);
       if (entries?.length) cursors.push({ retrieval, entries, index: 0, limit: entries.length });
     }
     if (!cursors.length) return;
@@ -1208,6 +1241,10 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         !sign.selectedScheduleDaughters?.length && Number.isInteger(sign.span.start) &&
         Number.isInteger(sign.span.end) && sign.span.start >= 0 && sign.span.start < sign.span.end &&
         sign.span.end <= limit && sign.consumedTokenIndices.length <= sign.span.end - sign.span.start)) {
+    const feature = lexicalClosure.exclusiveDaughters?.(context, signs);
+    if (feature) for (const view of daughterRetrievals) {
+      if (view.rule === feature.rule) view.exclusive = { carries: feature.carries, byStart: [], byEnd: [] };
+    }
     const cover = completeSpanPaths(limit, byStart, byEnd, entry => entry.sign?.span);
     if (cover.prefix[limit] && (cover.prefix.indexOf(0) >= 0 || cover.suffix.indexOf(0) >= 0)) paths = cover;
   }

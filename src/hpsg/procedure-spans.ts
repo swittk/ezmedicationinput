@@ -3,7 +3,7 @@ import type { HpsgSynsem, HpsgCoordinationMarkerFeature } from "./signature";
 import { bindTreatmentSiteDaughters, scopeSelectedSite } from "./action-scope";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
-import { selectedActionOrigin, selectedActionPredecessor } from "./action-binding";
+import { selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import type { HpsgMotherAcceptance, HpsgSign, HpsgInstructionRelationMarker } from "./signature";
 
 /** Per-chart actual, contiguous directive projections. A chain can be
@@ -607,12 +607,13 @@ export interface SelectedProcedureRuns {
   /** An agenda rewind discards admissions made in the discarded suffix. */
   accept?: HpsgMotherAcceptance;
   selected: Map<HpsgSign, SelectedRun | null>;
+  terminalSites?: boolean;
   markers?: Map<HpsgCoordinationMarkerFeature, GuardOperands>;
   links?: Map<HpsgCoordinationMarkerFeature | HpsgInstructionRelationMarker, HpsgSign>;
   endpoints?: Map<AdviceFrame, HpsgSign[]>;
 }
 
-function closedRunMember(sign: HpsgSign): boolean {
+function closedRunMember(sign: HpsgSign, terminalSites?: boolean): boolean {
   const { head, valence, cont, nonlocal } = sign.synsem;
   const scoped = cont.scopeClosed && cont.scopedAdministrations?.length &&
     valence.instructionConditionAntecedents?.length && !valence.instructionCondition;
@@ -637,8 +638,25 @@ function closedRunMember(sign: HpsgSign): boolean {
     }
   }
   const site = valence.site, actions = valence.instructionActions;
-  if (site && (site.attachmentClass !== "procedure" || !site.actionOwner || site.administrationOwner ||
-      !actions || actions.indexOf(site.actionOwner) < 0)) return false;
+  if (site) {
+    const owner = site.actionOwner;
+    if (!owner || site.administrationOwner || !actions || actions.indexOf(owner) < 0) return false;
+    // A treatment Site is closed only on its selected terminal head.
+    // An external administration, open argument or preparation still
+    // requires native composition with each possible recipient.
+    if (site.attachmentClass !== "procedure") {
+      if (!terminalSites || site.attachmentClass !== "administration" || !site.range ||
+          actions[actions.length - 1] !== owner || !head.method || !selectedActionOwnsMethod(owner, head.method) ||
+          head.dose && head.dose.actionBinding?.frame !== owner) return false;
+      let selected = false;
+      for (const arg of owner.args) if (arg.role === AdviceArgumentRole.Site && arg.span &&
+          arg.span.start <= site.range.start && arg.span.end === site.range.end) {
+        selected = true;
+        break;
+      }
+      if (!selected) return false;
+    }
+  }
   if (!actions?.length || actions.length !== valence.instructionDirectives?.length ||
       (cont.instructionRelations?.length ?? 0) + (valence.instructionCoordinations?.length ?? 0) !== actions.length - 1)
     return false;
@@ -675,7 +693,7 @@ function closedRunMember(sign: HpsgSign): boolean {
 function fixedParts(table: SelectedProcedureRuns, sign: HpsgSign): SelectedRun | null {
   const known = table.selected.get(sign);
   if (known !== undefined) return known;
-  const result = closedRunMember(sign) ? { prefix: {}, parts: [sign] } : null;
+  const result = closedRunMember(sign, table.terminalSites) ? { prefix: {}, parts: [sign] } : null;
   if (result && sign.type === "connector-sign") {
     const { coordinationMarker, instructionRelationMarkers: markers } = sign.synsem.cont;
     const marker = coordinationMarker ?? markers?.[0];
@@ -857,7 +875,7 @@ export function recordSelectedProcedure(table: SelectedProcedureRuns,
       !sign.synsem.cont.coordinationMarker && !sign.synsem.nonlocal?.scopeRequirements?.length &&
       left.synsem.cont.scopeClosed && right.synsem.cont.scopeClosed)
     guardedPair(table, left, right, sign);
-  if (sign.type === "clause-sign" || sign.type === "phrase-sign" || !closedRunMember(sign)) return;
+  if (sign.type === "clause-sign" || sign.type === "phrase-sign" || !closedRunMember(sign, table.terminalSites)) return;
   if (sign.synsem.cont.eventSelections || sign.synsem.head.dose) boundEndpoint(table, sign);
   const a = fixedParts(table, left);
   if (!a) return;
@@ -914,9 +932,18 @@ export function admittedSelectedProcedure(table: SelectedProcedureRuns,
   if (!sign || sign.score !== left.score + right.score + 1 ||
       sign.evidence.length !== left.evidence.length + right.evidence.length + 1) return false;
   const site = left.synsem.valence.site;
+  const target = right.synsem.valence.site;
+  // A selected administration is shareable only at the end of a
+  // neutral prefix. Reuse the exact head, Amount, schedule and route.
+  if (site?.attachmentClass === "administration") return false;
+  if (target?.attachmentClass === "administration") {
+    const l = left.synsem.head, r = right.synsem.head, bound = sign.synsem.head;
+    if (l.method || l.dose || l.schedule || l.route || bound.method !== r.method || bound.dose !== r.dose ||
+        bound.schedule !== r.schedule || bound.route !== r.route) return false;
+  }
   // A treatment Site can select a preparation even if its own owner
   // stays identical. Preserve both readings when that dependency exists.
-  return !(site && right.synsem.valence.site) &&
+  return !(site && target) &&
     sign.synsem.valence.site === (site ?? right.synsem.valence.site) &&
     (!site?.treatmentLocus || !bindTreatmentSiteDaughters(left, right));
 }

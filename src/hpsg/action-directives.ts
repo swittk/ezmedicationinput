@@ -1203,7 +1203,7 @@ export function mayLinkImplicitDirectives(
 /** Only a selected negative, avoidance warning, or WITHOUT complement
  * licenses the warning-domain checks. Keep the actual edges and still
  * publish row and Event replacements even in a purely affirmative list. */
-function hasDirectiveGovernor(actions: readonly AdviceFrame[] | undefined): boolean {
+export function hasDirectiveGovernor(actions: readonly AdviceFrame[] | undefined): boolean {
   if (actions) for (let i = 0; i < actions.length; i++) {
     const action = actions[i];
     if (action.polarity === AdvicePolarity.Negate ||
@@ -1215,7 +1215,7 @@ function hasDirectiveGovernor(actions: readonly AdviceFrame[] | undefined): bool
   return false;
 }
 
-function hasWithoutComplement(directives: readonly HpsgInstructionDirective[]): boolean {
+export function hasWithoutComplement(directives: readonly HpsgInstructionDirective[]): boolean {
   for (const directive of directives) if (directive.complementRelation === AdviceRelation.Without) return true;
   return false;
 }

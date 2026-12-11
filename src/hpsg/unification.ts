@@ -7464,6 +7464,23 @@ function materializeCombinedSign(
   };
 }
 
+/** A procedure Method cannot be promoted by selectedMethodScopePair
+ * without an Amount. Retain every source of a Dose, including Event
+ * arguments and a measured Time still awaiting its selected owner. */
+function excludesAdministrationHead(source: HpsgSynsem): boolean {
+  const { head, valence, cont } = source;
+  if (head.dose || head.schedule || head.method && head.method.headClass !== "procedure" ||
+      valence.instructionAmounts?.length || valence.temporal || valence.relativeInterval ||
+      cont.regimenAdjustment || cont.clinicalAdjunct || cont.scopedAdministrations?.length ||
+      cont.condition || cont.guard || cont.utterance) return false;
+  const events = cont.eventSelections;
+  if (events?.length) {
+    if (eventMaySupplyOwnedAmount(events)) return false;
+    for (const event of events) for (const daughter of event.daughters) if (daughter.quantity) return false;
+  }
+  return true;
+}
+
 export function combineSigns(
   left: HpsgSign,
   right: HpsgSign,
@@ -7471,7 +7488,8 @@ export function combineSigns(
   rule: string,
   acceptMother?: HpsgMotherAcceptance,
   completeSourceLimit?: number,
-  temporal?: import("./schedule-constituents").ScheduleConstituents
+  temporal?: import("./schedule-constituents").ScheduleConstituents,
+  requiredHead?: "administration"
 ): HpsgSign | undefined {
   // Whole-clause daughters close only through their typed utterance constructions.
   if (!generalConstructionDaughter(left) || !generalConstructionDaughter(right)) return undefined;
@@ -7553,6 +7571,15 @@ export function combineSigns(
   // nor condition refinement can change it. Keep provider callbacks in order.
   if (ordinary && prepared.selectedLeft.cont.coordinationMarker && prepared.selectedRight.cont.coordinationMarker &&
       !mergeCoordinationMarker(prepared.selectedLeft.cont.coordinationMarker, prepared.selectedRight.cont.coordinationMarker) &&
+      canPlanNativeUnification(context)) return undefined;
+  // The consumer may require an administration after directive scope.
+  // Test the selected daughters, since preparation can bind an independent
+  // Amount or move the original Method into a shared prohibition.
+  if (requiredHead === "administration" &&
+      (ordinary || operation === "coordinate-actions") &&
+      selectedConstruction.construction.kind !== "procedure-sequence" &&
+      !requiresConditionSelection(prepared.selectedLeft, prepared.selectedRight) &&
+      excludesAdministrationHead(prepared.selectedLeft) && excludesAdministrationHead(prepared.selectedRight) &&
       canPlanNativeUnification(context)) return undefined;
   const rawSynsem = ordinary
     ? unifySynsem(prepared.selectedLeft, prepared.selectedRight, context)

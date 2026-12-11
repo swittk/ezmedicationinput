@@ -3703,15 +3703,15 @@ function exactScopeTargets(left: readonly SelectedCalendarTarget[] | undefined,
 function composeSharedAdjunct(
   head: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext, headSide: "left" | "right" = "left",
   eventTargets?: readonly SelectedCalendarTarget[], unresolved = false, incompatible = false,
-  linkedCalendar = false, inherited = false
+  linkedCalendar = false, inherited = false, requiredHead?: "administration"
 ): HpsgSign | undefined {
   // Memoize the selected schedule's closed scope operation. A target,
   // guard or new authored instruction forms a dependency of its own,
   // not the shared Schedule projection.
-  if (!adjunct.synsem.head.schedule || eventTargets || adjunct.synsem.cont.clinicalAdjunct ||
+  if (requiredHead || !adjunct.synsem.head.schedule || eventTargets || adjunct.synsem.cont.clinicalAdjunct ||
       !canPlanNativeUnification(context.deps)) {
     return composeAdjunct(head, adjunct, context, headSide, eventTargets, unresolved, incompatible,
-      linkedCalendar, inherited);
+      linkedCalendar, inherited, requiredHead);
   }
   let heads = scopedDaughterPairs.get(context);
   if (!heads) scopedDaughterPairs.set(context, heads = new WeakMap());
@@ -3734,7 +3734,7 @@ function composeSharedAdjunct(
 function composeAdjunct(
   head: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext, headSide: "left" | "right" = "left",
   eventTargets?: readonly SelectedCalendarTarget[], unresolved = false, incompatible = false,
-  linkedCalendar = false, inherited = false
+  linkedCalendar = false, inherited = false, requiredHead?: "administration"
 ): HpsgSign | undefined {
   if (inherited) adjunct = sharedScheduleContribution(head, adjunct, context);
   const conditional = pendingConditionalTarget(adjunct.synsem);
@@ -3807,7 +3807,8 @@ function composeAdjunct(
   }
   const selected = targetScope || list
     ? unified && clauseMother(left, right, unified, "hpsg.utterance.selected-scope")
-    : combineSigns(left, right, context.deps, "hpsg.utterance.shared-adjunct");
+    : combineSigns(left, right, context.deps, "hpsg.utterance.shared-adjunct",
+        undefined, undefined, undefined, requiredHead);
   if (conditional && selected) {
     let executable = false;
     if (eventTargets) {
@@ -9480,11 +9481,17 @@ function extend(
     if (index === edge && !completedCourseEdge && !mealRelation &&
         (headSide === "left" ? original.span.end === adjunct.span.start : adjunct.span.end === original.span.start) &&
         unfilledExteriorLink(adjunct, context, headSide, anatomical)) return undefined;
+    // Only the direct recipient must pass this test. Nested daughters
+    // may decline an extension without invalidating the whole member.
+    const requiredHead = index === edge && scope === composeSharedAdjunct &&
+      !adjunct.synsem.head.schedule && adjunct.synsem.valence.instructionActions?.length &&
+      canPlanNativeUnification(context.deps) && nativeDependencyOptions(context) &&
+      negativeAdjunct(adjunct) && administration(original) ? "administration" : undefined;
     const selected = index === edge && completedCourseEdge ? completedCourseEdge
       : anatomical && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
       : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)
       : scope(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
-          !!continuation, index !== edge);
+          !!continuation, index !== edge, requiredHead);
     if (!selected || !closed(selected) || patternHead && !selectedDirectiveClosure(selected).closed) return undefined;
     if (index === edge && edge > 0 && distribute && !entirePhrase &&
         members[edge - 1] !== value.members[edge - 1] && adjunct.synsem.valence.temporal?.clocks?.length === 1 &&
@@ -10628,14 +10635,6 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     // Its underlying Action still has the same incident dependencies
     // as the ordinary adjacent projection of this local procedure.
     const interior = context.clinicalCache.procedureInterior;
-    const initial = left.synsem.cont.utterance;
-    if (interior && initial && !initial.pending && !initial.kind && !initial.adjuncts &&
-        left.synsem.head.dose?.actionBinding?.preparation && !right.synsem.cont.utterance &&
-        right.synsem.cont.instructionRelationMarkers?.length) {
-      const member = singleRecipient(initial);
-      if (member && member.span.start === left.span.start && member.span.end === left.span.end &&
-          !interior(member, right)) return undefined;
-    }
     const terminal = right.synsem.cont.utterance;
     if (interior && terminal?.adjuncts && !terminal.pending && !terminal.kind &&
         !left.synsem.cont.utterance && !left.synsem.head.dose &&
