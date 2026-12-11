@@ -3307,8 +3307,13 @@ describe("adversarial independent graph quantity and dose-owner edits", () => {
 
   it("does not assign an edited unit to a later independent matching-unit action", () => {
     const source = "Take 1 tablet, then drink 5 mL";
-    const graph = { sourceText: source, sourceLocale: "en",
-      actions: parseInstructionActions(source) };
+    const actions = parseInstructionActions(source);
+    const independent = { sourceText: source, sourceLocale: "en", actions };
+    // The caller identifies the first Take and its Amount. The following Drink is a separate dose.
+    const graph = { ...independent, primaryOwnership: manualPrimaryAmount(actions[0], 0) };
+    expect(actions.map(a => a.predicate.lemma)).toEqual(["take", "drink"]);
+    expect(actions[0].args[graph.primaryOwnership.dose.argumentIndex].quantity)
+      .toMatchObject({ value: 1, unit: "tab" });
     const clause = { ...parsePublicSig("Take 3 mL").meta.canonical.clauses[0] };
     clause.dose = { value: 3, unit: "mL" };
     const unchanged = JSON.stringify(graph);
@@ -3317,6 +3322,12 @@ describe("adversarial independent graph quantity and dose-owner edits", () => {
     });
     expect(text).not.toContain("1 tablet");
     expect(text).toContain("drink 5 mL");
+    // Without that binding, both supplied actions must remain visible.
+    const unlinked = realizeInstructionGraph(independent, "en", {
+      omitCanonicalAdministration: clause, preferSourceText: true
+    });
+    expect(unlinked).toContain("Take 1 tablet");
+    expect(unlinked).toContain("drink 5 mL");
     expect(JSON.stringify(graph)).toBe(unchanged);
   });
 });
@@ -3438,8 +3449,13 @@ describe("review 18: comparator-only graph quantities remain editable", () => {
 describe("review 20: edited canonical administration cannot steal an independent action", () => {
   it("retains a later source-backed Drink 5 mL when a prior Take 1 tablet is edited to Drink 5 mL", () => {
     const original = "Take 1 tablet, then drink 5 mL";
-    const graph = { sourceText: original, sourceLocale: "en",
-      actions: parseInstructionActions(original) };
+    const actions = parseInstructionActions(original);
+    const independent = { sourceText: original, sourceLocale: "en", actions };
+    // The caller identifies the first Take and its Amount. The following Drink is a separate dose.
+    const graph = { ...independent, primaryOwnership: manualPrimaryAmount(actions[0], 0) };
+    expect(actions.map(a => a.predicate.lemma)).toEqual(["take", "drink"]);
+    expect(actions[0].args[graph.primaryOwnership.dose.argumentIndex].quantity)
+      .toMatchObject({ value: 1, unit: "tab" });
     const unchanged = JSON.stringify(graph);
     const edited = parsePublicSig("Drink 5 mL").meta.canonical.clauses[0];
     expect(edited.dose).toMatchObject({ value: 5, unit: "mL" });
@@ -3462,6 +3478,12 @@ describe("review 20: edited canonical administration cannot steal an independent
       expect(administrations).toHaveLength(2);
       expect(whole).not.toContain("1 tablet");
     }
+    // Without that binding, both supplied actions must remain visible.
+    const unlinked = realizeInstructionGraph(independent, "en", {
+      omitCanonicalAdministration: edited, preferSourceText: true
+    });
+    expect(unlinked).toContain("Take 1 tablet");
+    expect(unlinked).toContain("drink 5 mL");
     expect(JSON.stringify(graph)).toBe(unchanged);
     expect(graph.actions[1].args.some(arg => arg.role === AdviceArgumentRole.Amount &&
       arg.quantity?.value === 5 && arg.quantity?.unit === "mL")).toBe(true);
