@@ -4285,10 +4285,14 @@ function sameScalarTargetDose(
   target: NonNullable<SelectedCalendarTarget["dose"]>, dose: NonNullable<HpsgSynsem["head"]["dose"]>
 ): boolean | undefined {
   if (target.value === undefined || dose.value === undefined || !target.unit || !dose.unit ||
-      target.range || target.comparator || target.defaulted || dose.range || dose.comparator ||
+      target.range || target.comparator || target.defaulted || dose.range || dose.comparator && dose.comparator !== "~" ||
       dose.defaulted || dose.clinicalQuantity || dose.divisionCount !== undefined) return undefined;
   const value = convertQuantityValue(target.value, target, dose);
-  return value === null ? undefined : sameConvertedQuantityValue(value, dose.value, target, dose);
+  if (value === null) return undefined;
+  // An unqualified nominal can name the stated amount of an approximate
+  // dose across compatible units. It supplies no tolerance for other values.
+  if (sameConvertedQuantityValue(value, dose.value, target, dose)) return true;
+  return dose.comparator ? undefined : false;
 }
 
 /** A withholding nominal names a recipient. The dose may be a lexical
@@ -4426,6 +4430,9 @@ function eventCalendarTargetMatches(
     const sameDose = sameScalarTargetDose(target.dose, dose);
     if (sameDose === undefined && adjunct && (target.excludedWeekdays?.length || target.excludedDates?.length) &&
         selectedMedicationCalendarTarget(target, adjunct)) return false;
+    // A boundary of an inequality is not a selected scalar amount.
+    if (sameDose === undefined && target.dose.value !== undefined && !target.dose.comparator &&
+        dose.comparator && dose.comparator !== "~") return false;
     if (sameDose === false || sameDose === undefined && (target.dose.unit && target.dose.unit !== dose.unit ||
         target.dose.value !== undefined && target.dose.value !== dose.value ||
         target.dose.range && !equalStructuredValues(target.dose.range, dose.range))) return false;
