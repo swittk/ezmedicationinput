@@ -44,7 +44,7 @@ import {
   getQuantityComparator, simpleQuantityForR5, quantityPrimitiveForR5, quantityForR5, quantityFromR5,
   limitValueAsText,
 } from "./fhir-quantity-operator";
-import { buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
+import { buildConditionExtension, parseConditionExtension, buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
 import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts } from "./prn";
@@ -829,6 +829,7 @@ export const TIMING_OCCURRENCE_CAP_EXTENSION_URL = "urn:ezmedicationinput:Struct
 /** Internal current recurrence fact; deliberately absent from public index exports. */
 export const TIMING_SHARED_COUNT_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-timing-shared-count";
 export const TIMING_EVENT_CALENDAR_SOURCE_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-timing-event-calendar-source";
+export const PRN_PREDICATE_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-prn-predicate";
 export const PRN_TRIGGER_PHASE_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-prn-trigger-phase";
 /** Explicit counted per-target allocation; anatomical cardinality alone is not this fact. */
 export const DOSAGE_DOSE_ALLOCATION_EXTENSION_URL =
@@ -1464,7 +1465,11 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   const fallback = defaultSymptomTextTranslations(system, coding?.code, authoredText);
   const i18n = codeableConceptTranslationI18n(concept, coding, fallback);
   const spatialRelation = parseBodySiteSpatialRelationExtension(concept);
+  const source = concept.extension?.find(field => field.url === PRN_PREDICATE_EXTENSION_URL);
+  const nested = source && cloneExtensions([source])?.[0];
+  const predicate = nested && parseConditionExtension(nested);
   return {
+    ...(predicate && "role" in predicate ? { predicate } : {}),
     text: concept.text,
     i18n: i18n.text,
     spatialRelation,
@@ -1944,7 +1949,8 @@ export function serializeCanonicalContext(
         const triggerExtension = prnTriggerPhaseExtension(reason.triggerPhase);
         const reasonExtensions = [
           ...(buildBodySiteSpatialRelationExtensions(reason.spatialRelation) ?? []),
-          ...(triggerExtension ? [triggerExtension] : [])
+          ...(triggerExtension ? [triggerExtension] : []),
+          ...(reason.predicate ? [{ ...buildConditionExtension(reason.predicate), url: PRN_PREDICATE_EXTENSION_URL }] : [])
         ];
         concept.extension = reasonExtensions.length ? reasonExtensions : undefined;
         dosage.asNeededFor.push(concept);

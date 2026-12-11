@@ -14,7 +14,7 @@ import { canonicalClauseHasAdministrationSemantics } from "../../ir";
 import { addLocalizedClock, collectLocalizedWhenPhrases, combineLocalizedFrequencyAndEvents, type LocalizedTimingGrammar } from "../../localized-timing";
 
 import { appendClinicalConditionText, type SigLongContext, type SigDoseScope } from "../../i18n";
-import { getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resolveLocatedPrnWording } from "../../prn";
+import { prnPredicateWording, getLocalizedCanonicalPrnReasonText, getPrnReasonTextFallbackI18n, resolveLocatedPrnWording } from "../../prn";
 
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, realizeAdviceFramesText } from "../../advice";
 import { getPrimitiveTranslation } from "../../fhir-translations";
@@ -1496,14 +1496,28 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       undefined, wordingLocale);
     const durationPart = describeDuration(schedule, words, ENGLISH_DURATION_WORDING);
     const occurrenceCapPart = describeOccurrenceCapEnglish(schedule);
-    const hasOnset = clause.prn?.reasons?.length
-      ? clause.prn.reasons.some(reason => reason.triggerPhase === "onset")
-      : clause.prn?.reason?.triggerPhase === "onset";
+    // Shared nominal and finite complements each need only one lead.
+    // A mixed list keeps the appropriate complement form for each reason.
+    const reasons = clause.prn?.reasons?.length ? clause.prn.reasons : clause.prn?.reason && [clause.prn.reason];
+    let onset = false;
+    let predicates: Set<CanonicalPrnReasonExpr> | undefined;
+    if (reasons) for (const item of reasons) {
+      if (item.triggerPhase === "onset") onset = true;
+      else if (prnPredicateWording(item, wordingLocale)) (predicates ??= new Set()).add(item);
+    }
+    const mixed = predicates && predicates.size !== reasons?.length ? predicates : undefined;
     const reason = getLocalizedCanonicalPrnReasonText(clause.prn?.reason, clause.prn?.reasons, wordingLocale, undefined,
-      (item, text) => (hasOnset ? realizeTriggeredPrnReasonEnglish : realizeGeneratedPrnReasonEnglish)(
-          item, text, wordingLocale, !roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined));
+      (item, text) => {
+        const site = !roundTrip && !directSiteObject && !richPrimaryGraphText ? renderedSite : undefined;
+        if (onset && !predicates?.has(item)) return realizeTriggeredPrnReasonEnglish(item, text, wordingLocale, site);
+        const body = realizeGeneratedPrnReasonEnglish(item, text, wordingLocale, site);
+        if (!body || !mixed) return body;
+        if (mixed.has(item)) return (onset ? "as needed if " : "if ") + body;
+        return "for " + body;
+      });
     const asNeededPart = clause.prn?.enabled
-      ? hasOnset ? reason : reason ? `as needed for ${reason}` : "as needed"
+      ? onset ? reason : !reason ? "as needed" : mixed ? "as needed " + reason
+        : (predicates ? "as needed if " : "as needed for ") + reason
       : undefined;
 
     const timingParts: LongAdministrationTimingParts = {

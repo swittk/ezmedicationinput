@@ -448,6 +448,26 @@ function projectSiteToState(site: NonNullable<HpsgSign["synsem"]["valence"]["sit
 
 function projectPrnToState(prn: NonNullable<HpsgSign["synsem"]["valence"]["prn"]>, state: ParserState): void {
   state.asNeeded = true;
+  // Only a closed condition that supplied this reading can select a
+  // finite PRN complement. Pair OR daughters in order with their own
+  // requests. A final aspect may also govern preceding bare nominals.
+  if (state.selectedInstructionConditions) for (const daughter of state.selectedInstructionConditions) {
+    const { prnReading, predicate, prnExpression } = daughter;
+    if (!prnReading || !predicate || !prnExpression || daughter.relation !== AdviceRelation.If) continue;
+    const requests = prnReading.lookupRequests ?? [prnReading.lookupRequest];
+    const coordinated = "operator" in predicate;
+    if (coordinated && (predicate.operator !== "any" || predicate.operands.length !== requests.length ||
+        prnExpression.kind !== "coordination" || prnExpression.parts.length !== requests.length)) continue;
+    for (let i = 0; i < requests.length; i++) {
+      const request = requests[i];
+      const leaf = coordinated ? predicate.operands[i] : predicate;
+      const form = prnExpression.kind === "coordination" ? prnExpression.parts[i] : prnExpression;
+      if (!request?.range || !("role" in leaf) || !leaf.coding?.code || !leaf.span || leaf.measurement || leaf.quantity ||
+          leaf.span.start !== request.range.start || leaf.span.end !== request.range.end ||
+          form.kind !== "predicate" || !form.instruction || (!leaf.aspect && form.instruction.bareNominal !== false)) continue;
+      (state.prnReasonPredicates ??= new Map()).set(request, leaf);
+    }
+  }
   if (prn.reasonText !== undefined) {
     state.asNeededReason = prn.reasonText;
   }

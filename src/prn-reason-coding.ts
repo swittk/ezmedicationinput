@@ -502,6 +502,7 @@ function runMultiplePrnReasonResolutionSync(
       i18n: definition?.i18n,
       spatialRelation: request.locativeSiteSpatialRelation ?? parseBodySiteSpatialRelationExtension(definition?.coding),
       triggerPhase: request.triggerPhase,
+      ...(internal.prnReasonPredicates?.has(request) ? { predicate: internal.prnReasonPredicates.get(request) } : {}),
       coding: codingFromPrnDefinition(definition)
     });
     collectSuggestionsForRequestSync(internal, request, definition, options);
@@ -540,6 +541,7 @@ async function runMultiplePrnReasonResolutionAsync(
       i18n: definition?.i18n,
       spatialRelation: request.locativeSiteSpatialRelation ?? parseBodySiteSpatialRelationExtension(definition?.coding),
       triggerPhase: request.triggerPhase,
+      ...(internal.prnReasonPredicates?.has(request) ? { predicate: internal.prnReasonPredicates.get(request) } : {}),
       coding: codingFromPrnDefinition(definition)
     });
     await collectSuggestionsForRequestAsync(internal, request, definition, options);
@@ -672,6 +674,8 @@ function runPrnReasonResolutionSync(
   }
 
   internal.asNeededReasonTriggerPhase = request.triggerPhase;
+  const predicate = internal.prnReasonPredicates?.get(request);
+  if (predicate && internal.primaryClause.prn?.reason) internal.primaryClause.prn.reason.predicate = predicate;
 
   const canonicals = collectPrnReasonLookupCanonicals(request);
   const combinedCanonical = buildCombinedPrnReasonCanonical(request);
@@ -786,6 +790,8 @@ async function runPrnReasonResolutionAsync(
   }
 
   internal.asNeededReasonTriggerPhase = request.triggerPhase;
+  const predicate = internal.prnReasonPredicates?.get(request);
+  if (predicate && internal.primaryClause.prn?.reason) internal.primaryClause.prn.reason.predicate = predicate;
 
   const canonicals = collectPrnReasonLookupCanonicals(request);
   const combinedCanonical = buildCombinedPrnReasonCanonical(request);

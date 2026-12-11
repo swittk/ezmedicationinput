@@ -65,6 +65,7 @@ export class ParserState {
   siteLookupRequest?: SiteCodeLookupRequest;
   siteLookups: SiteLookupDetail[];
   customSiteHints?: Set<string>;
+  prnReasonPredicates?: Map<PrnReasonLookupRequest, NonNullable<CanonicalPrnReasonExpr["predicate"]>>;
   prnReasonLookupRequest?: PrnReasonLookupRequest;
   prnReasonLookupRequests?: PrnReasonLookupRequest[];
   prnReasonConjunctions?: Map<PrnReasonLookupRequest, readonly PrnReasonLookupRequest[]>;
@@ -453,6 +454,7 @@ export class ParserState {
         text: reason.text,
         i18n: cloneI18nRecord(reason.i18n),
         spatialRelation: cloneBodySiteSpatialRelation(reason.spatialRelation),
+        ...(reason.predicate ? { predicate: reason.predicate } : {}),
         triggerPhase: reason.triggerPhase,
         coding: reason.coding
           ? {

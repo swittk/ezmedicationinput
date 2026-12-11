@@ -59,7 +59,7 @@ import {
   normalizeBodySiteKey, splitBodySiteLaterality,
   WORD_FREQUENCIES, ROUTE_TEXT
 } from "./maps";
-import { getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
+import { prnPredicateWording, getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveConditionFindingWording } from "./prn";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import {
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
@@ -2103,6 +2103,10 @@ function findPrnReasonDefinitionByPossiblyPostcoordinatedCoding(
 }
 
 function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, sharedSite?: ThaiRenderedSiteMeaning): string | undefined {
+  if (reason.predicate) {
+    const predicate = prnPredicateWording(reason, locale);
+    if (predicate) return predicate;
+  }
   // A Thai source reason is already a surface proposition (e.g. "มีไข้",
   // "ปวด", "มีอาการปวด"). Preserve it instead of replacing it with a
   // nominal terminology label such as "ไข้". Coded terminology is used when

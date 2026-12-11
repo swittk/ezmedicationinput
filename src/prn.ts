@@ -144,9 +144,36 @@ function wholeSymptomMatchesStockCoding(
       definition.text ?? definition.coding.display ?? ""));
 }
 
+/** Inflect only the typed selected predicate of this same finding.
+ * An independent concept label cannot supply an aspect or a finite form. */
+export function prnPredicateWording(reason: CanonicalPrnReasonExpr, locale: string): string | undefined {
+  const p = reason.predicate;
+  if (!p || p.measurement || p.quantity || !p.coding?.code || reason.triggerPhase || reason.spatialRelation ||
+      reason.text !== p.text || p.coding.code !== reason.coding?.code ||
+      codingSystemWithSnomedDefault(p.coding) !== codingSystemWithSnomedDefault(reason.coding)) return undefined;
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  if (baseLanguageTag(adapter.locale) !== baseLanguageTag(locale)) return undefined;
+  const definition = defaultSymptomForWording(codingSystemWithSnomedDefault(p.coding), p.coding.code, p.normalized ?? p.text);
+  const label = localizedValue(definition?.i18n, locale);
+  const form = localizedValue(p.i18n, locale);
+  const supplied = localizedValue(reason.i18n, locale);
+  if (supplied && supplied !== label && supplied !== form) return supplied;
+  if (!p.aspect && inferMedicationLocale(p.text) === baseLanguageTag(locale)) return p.text;
+  // A translated noun alone cannot supply a finite complement.
+  if (!p.aspect && !form) return undefined;
+  const base = label ?? (p.normalized && adapter.fallbackConceptDisplay?.(p.normalized)) ?? form;
+  if (!base) return undefined;
+  const body = adapter.renderConditionBody(base, p.aspect === "worsens" ? undefined : form, p.aspect === "persists");
+  return p.aspect === "worsens" ? adapter.renderConditionWorsening?.(body) : body;
+}
+
 export function getPrnReasonTextFallbackI18n(
   reason: CanonicalPrnReasonExpr, locale?: string
 ): Record<string, string> | undefined {
+  if (locale && reason.predicate) {
+    const predicate = prnPredicateWording(reason, locale);
+    if (predicate) return { [locale]: predicate };
+  }
   const i18n = reason.coding?.i18n;
   // Consult stock labels only after the requested locale has missed the
   // supplied wording. A US label can satisfy en without blocking en-GB.
@@ -189,7 +216,7 @@ export function getLocalizedCanonicalPrnReasonText(
   const targetLocale = baseLanguageTag(locale) ?? locale.toLowerCase();
   const localized = (item: CanonicalPrnReasonExpr | undefined): string | undefined => {
     if (!item) return undefined;
-    const translated = localizedValue(item.i18n, locale) ??
+    const translated = (item.predicate && prnPredicateWording(item, locale)) ?? localizedValue(item.i18n, locale) ??
       localizedValue(getPrnReasonTextFallbackI18n(item, locale), locale);
     if (translated) return translated;
     const text = item.text?.trim();
