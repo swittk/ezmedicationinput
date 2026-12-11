@@ -7,7 +7,7 @@ import {
   EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode, TIMING_OCCURRENCE_CAP_EXTENSION_URL, TIMING_OFFSET_EXACT_EXTENSION_URL
 } from "../src";
 import type { CanonicalScheduleExpr, FhirDosage, FhirR6DosageInstruction, FhirR6DosageStep } from "../src";
-import { canonicalToFhir, getTimingClocks, TIMING_ADDITIONAL_CLOCK_EXTENSION_URL,
+import { ANCHORED_COURSE_DURATION_EXTENSION_URL, canonicalToFhir, getTimingClocks, TIMING_ADDITIONAL_CLOCK_EXTENSION_URL,
   TIMING_OFFSET_MIN_EXTENSION_URL, TIMING_OFFSET_MAX_EXTENSION_URL } from "../src/fhir";
 import { courseFromR6, courseToR5, courseToR6 } from "../src/adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalCourse } from "../src/canonical/course";
@@ -7434,14 +7434,23 @@ describe("review51 recorded counts and civil duration bounds", () => {
       expect(calculateTotalUnits({ dosage, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: expected.length, unit: "tab" });
       const current = importCanonicalCourse(dosage).stages[0].administrations[0];
-      expect(current.schedule?.recurrence?.calendarWindow?.start).toBe(start);
+      expect(current.schedule?.recurrence?.calendarWindow).toEqual({ start });
       expect(current.schedule?.recurrence?.courseLength ?? current.anchoredLength?.quantity).toMatchObject({ value: 1, unit: "d" });
       expect(current.amounts?.[0].quantity?.extension).toEqual([note]);
       expect(JSON.stringify(dosage)).toBe(before);
     }
     for (const row of [courseToR5(course)[0], courseToR6(course).step![0].component[0]]) {
       const repeat = row.timing!.repeat!;
-      expect(repeat.boundsPeriod).toEqual({ start });
+      // Only a date-anchored day projects its inclusive end. Its duration
+      // owns the projection, so the imported calendar still has just a start.
+      const dateOnly = start === "2026-09-06";
+      expect(repeat.boundsPeriod).toEqual(dateOnly ? { start, end: start } : { start });
+      const duration = row.modifierExtension?.filter(ext => ext.url === ANCHORED_COURSE_DURATION_EXTENSION_URL);
+      expect(duration).toHaveLength(1);
+      expect(duration?.[0].extension?.filter(child => child.url === "courseLength"))
+        .toEqual([{ url: "courseLength", valueQuantity: { value: 1, unit: "d" } }]);
+      expect(duration?.[0].extension?.filter(child => child.url === "projectedEnd"))
+        .toEqual(dateOnly ? [{ url: "projectedEnd", valueDateTime: start }] : []);
       expect(repeat.boundsDuration).toBeUndefined();
       expect(repeat.boundsRange).toBeUndefined();
     }
