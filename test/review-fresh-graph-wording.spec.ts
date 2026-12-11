@@ -15015,6 +15015,8 @@ describe("FULL626347 Review selected Time and condition wording", () => {
         expect(relation?.span).toBeUndefined();
         expect(en.toLowerCase()).toContain(fixture.expected.retainedEnglish!);
         expect(en.match(/\bbreakfast\b/giu)).toHaveLength(1);
+        expect(en.match(/\bpersists\b/giu)).toHaveLength(1);
+        expect(th.match(/persists|ยัง/giu)).toHaveLength(1);
       } else if (fixture.scenario === "coding-display-translation") {
         expect(member.additionalInstructions).toStrictEqual([fixture.expected.wholeInstruction]);
         expect(n6ReviewProjectCourse(course).fhir[0].additionalInstruction).toStrictEqual([fixture.expected.wholeInstruction]);

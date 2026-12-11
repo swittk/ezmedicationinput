@@ -934,14 +934,14 @@ function qualifiedMeasuredSource(
 
 /** Only the retained condition wording can cover its independently typed Time. */
 export function conditionWordingCoversTime(
-  wording: string, selected: AdviceArgument, locale: string
+  wording: string, selected: AdviceArgument, locale: string, suffix?: { start?: number }
 ): boolean {
-  return selectedConditionTimeWording(wording, selected, locale, false) !== undefined;
+  return selectedConditionTimeWording(wording, selected, locale, false, suffix) !== undefined;
 }
 
 /** Return covered wording, optionally completing a selected inline label's final measured anchor. */
 export function selectedConditionTimeWording(
-  wording: string, selected: AdviceArgument, locale: string, completeInline: boolean
+  wording: string, selected: AdviceArgument, locale: string, completeInline: boolean, suffix?: { start?: number }
 ): string | undefined {
   const context = suppliedTimeContext(wording, locale);
   const { tokens, limit } = context;
@@ -1048,17 +1048,30 @@ export function selectedConditionTimeWording(
     if (selected.quantity) {
       const duration = clinicalDurationAt(context, index, true);
       if (duration && duration.end < limit && suppliedTimeDurationMatches(duration, selected.quantity) &&
-          resolveActionRelationSurface(normalizeTokenLower(tokens[duration.end])) === selected.relation &&
-          selectedTimeAnchorEnd(context, wording, duration.end + 1, selected, locale, true) !== undefined) return wording;
+          resolveActionRelationSurface(normalizeTokenLower(tokens[duration.end])) === selected.relation) {
+        const end = selectedTimeAnchorEnd(context, wording, duration.end + 1, selected, locale, true);
+        if (end !== undefined) {
+          if (suffix && end === limit) suffix.start = tokens[index].sourceStart;
+          return wording;
+        }
+      }
       const relative = eventRelativeTimeAt(context, index);
       if (relative && relative.timing === selected.normalized && relative.relation === selected.relation &&
-          suppliedTimeDurationMatches(relative.duration, selected.quantity)) return wording;
+          suppliedTimeDurationMatches(relative.duration, selected.quantity)) {
+        if (suffix && relative.end === limit) suffix.start = tokens[index].sourceStart;
+        return wording;
+      }
       continue;
     }
     const start = selected.relation
       ? resolveActionRelationSurface(normalizeTokenLower(tokens[index])) === selected.relation ? index + 1 : undefined
       : index;
-    if (start !== undefined && selectedTimeAnchorEnd(context, wording, start, selected, locale, true) !== undefined) return wording;
+    if (start === undefined) continue;
+    const end = selectedTimeAnchorEnd(context, wording, start, selected, locale, true);
+    if (end !== undefined) {
+      if (suffix && end === limit) suffix.start = tokens[index].sourceStart;
+      return wording;
+    }
   }
   return undefined;
 }

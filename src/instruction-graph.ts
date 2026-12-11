@@ -3466,11 +3466,15 @@ function localizeConditionRelationText(
   // The relation owns its complete wording; a separately selected timing
   // daughter adds to that wording rather than replacing it with a partial leaf.
   const timing = relation.conditionTiming;
+  // Aspect belongs to the condition head. Retain the selected final time
+  // boundary while proving coverage, even when the wire omitted spans.
+  const suffix: { start?: number } | undefined = timing && relation.condition &&
+    !("operator" in relation.condition) && relation.condition.aspect ? {} : undefined;
   const sourceOwnsTiming = selectedInlineBody !== undefined ? selectedInlineBodyCoversTiming : timing && (
     timing.span && relation.span &&
       timing.span.start >= relation.span.start && timing.span.end <= relation.span.end ||
     (!timing.span || !relation.span) && text &&
-      conditionWordingCoversTime(text, timing, sourceLocale));
+      conditionWordingCoversTime(text, timing, sourceLocale, suffix));
   const separate = timing && !sourceOwnsTiming ? timing : undefined;
   // Inherited grammar can reuse source wording, but an explicitly supplied
   // label for the requested locale still belongs to the selected condition.
@@ -3481,9 +3485,15 @@ function localizeConditionRelationText(
     const retained = extra ? joinLocalizedTokens(targetLocale, [text, extra]) : text;
     const condition = relation.condition;
     if (selectedInlineBody === undefined && condition && !("operator" in condition) &&
-        condition.aspect && !condition.measurement && !conditionBodyHasAspect(text, condition.aspect, sourceLocale)) {
-      const predicate = realizeCodedCondition(condition, targetLocale);
-      if (predicate) return joinLocalizedTokens(targetLocale, [retained, "(" + predicate + ")"]);
+        condition.aspect && !condition.measurement) {
+      const spanStart = sourceOwnsTiming && timing?.span && relation.span &&
+        timing.span.end === relation.span.end && relation.span.end - relation.span.start === text.length
+        ? timing.span.start - relation.span.start : undefined;
+      const prefix = text.slice(0, suffix?.start ?? spanStart).trim();
+      if (!conditionBodyHasAspect(conditionRelationBody(prefix, relation.kind) ?? prefix, condition.aspect, sourceLocale)) {
+        const predicate = realizeCodedCondition(condition, targetLocale);
+        if (predicate) return joinLocalizedTokens(targetLocale, [retained, "(" + predicate + ")"]);
+      }
     }
     if (selectedInlineBody === undefined && condition && "operator" in condition &&
         instructionConditionHasMeasurement(condition)) {
