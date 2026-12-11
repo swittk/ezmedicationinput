@@ -1544,9 +1544,9 @@ function formatEventOffsetQuantityThai(minutes: number, maximum?: number): strin
   return `${stripTrailingZero(minutes)} นาที`;
 }
 
-function formatActivityTimingThai(schedule: CanonicalScheduleExpr | undefined, wordingLocale: string): string[] {
+function formatActivityTimingThai(activities: NonNullable<CanonicalScheduleExpr["activityTiming"]>, wordingLocale: string): string[] {
   const result: string[] = [];
-  for (const timing of schedule?.activityTiming ?? []) {
+  for (const timing of activities) {
     const activity = localizedInstructionConceptText(timing.activity, wordingLocale);
     const relation = timing.relation === "before" ? "ก่อน" : "หลัง";
     if (timing.offsetMin !== undefined && timing.offsetMax !== undefined) {
@@ -2036,10 +2036,10 @@ function formatIsoCalendarDateThai(value: string | undefined): string | undefine
 }
 
 function describeCalendarBoundsThai(
-  schedule: CanonicalScheduleExpr | undefined
+  boundsStart: string | undefined, boundsEnd: string | undefined
 ): string | undefined {
-  const start = formatIsoCalendarDateThai(schedule?.boundsStart);
-  const end = formatIsoCalendarDateThai(schedule?.boundsEnd);
+  const start = formatIsoCalendarDateThai(boundsStart);
+  const end = formatIsoCalendarDateThai(boundsEnd);
   if (start && end) return `ตั้งแต่วันที่ ${start} ถึงวันที่ ${end}`;
   if (start) return `ตั้งแต่วันที่ ${start}`;
   if (end) return `ถึงวันที่ ${end}`;
@@ -2047,10 +2047,8 @@ function describeCalendarBoundsThai(
 }
 
 function describeCalendarEventsThai(
-  schedule: CanonicalScheduleExpr | undefined
+  events: NonNullable<CanonicalScheduleExpr["calendarEvents"]>
 ): string | undefined {
-  const events = schedule?.calendarEvents;
-  if (!events?.length) return undefined;
   const parts: string[] = [];
   for (const event of events) {
     const date = formatIsoCalendarDateThai(event.isoDate);
@@ -2066,11 +2064,12 @@ function describeCalendarEventsThai(
 
 /** Describe typed calendar month days in Thai.
  * @param schedule Calendar-day membership from grammar or a structured import.
+ * @param days Selected month days from the same schedule.
  * @returns A Thai monthly day phrase when a selection is present.
  */
-function describeDayOfMonthThai(schedule: CanonicalScheduleExpr | undefined): string | undefined {
-  const days = schedule?.dayOfMonth ?? [];
-  if (!days.length) return undefined;
+function describeDayOfMonthThai(
+  schedule: CanonicalScheduleExpr, days: NonNullable<CanonicalScheduleExpr["dayOfMonth"]>
+): string {
   const sorted = [...days].sort((a, b) => a - b);
   const contiguous = sorted.every((day, index) => !index || day === sorted[index - 1] + 1);
   const period = dayOfMonthUsesSingleMonth(schedule) ? " ของทุกเดือน" : "";
@@ -2079,11 +2078,9 @@ function describeDayOfMonthThai(schedule: CanonicalScheduleExpr | undefined): st
     : `วันที่ ${sorted.join(" และ ")}${period}`;
 }
 
-function describeDayOfWeekThai(schedule: CanonicalScheduleExpr | undefined): string | undefined {
-  const dayOfWeek = schedule?.dayOfWeek ?? [];
-  if (!dayOfWeek.length) {
-    return undefined;
-  }
+function describeDayOfWeekThai(
+  schedule: CanonicalScheduleExpr, dayOfWeek: NonNullable<CanonicalScheduleExpr["dayOfWeek"]>
+): string | undefined {
   const days: string[] = [];
   for (const day of dayOfWeek) {
     const text = DAY_NAMES_THAI[day];
@@ -2091,7 +2088,7 @@ function describeDayOfWeekThai(schedule: CanonicalScheduleExpr | undefined): str
       days.push(text);
     }
   }
-  if (days.length && schedule?.weekdayOrdinal !== undefined) {
+  if (days.length && schedule.weekdayOrdinal !== undefined) {
     const monthly = dayOfMonthUsesSingleMonth(schedule);
     return schedule.weekdayOrdinal === -1 ? `ใน${joinWithAndThai(days)}สุดท้าย${monthly ? "ของทุกเดือน" : ""}` :
       `ใน${joinWithAndThai(days)}ครั้งที่ ${schedule.weekdayOrdinal}${monthly ? " ของแต่ละเดือน" : ""}`;
@@ -2359,7 +2356,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
   if (events.length) {
     parts.push(events.join(" "));
   }
-  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingThai(schedule, requestedLocale));
+  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingThai(schedule.activityTiming, requestedLocale));
   const eventWindow = describeEventWindowThai(schedule, words);
   if (eventWindow) parts.push(eventWindow);
   if (schedule.timeOfDay?.length) {
@@ -2370,7 +2367,7 @@ function formatShortThai(clause: CanonicalSigClause, words: CourseLanguage = THA
     parts.push(times.join(","));
   }
   if (schedule.dayOfMonth?.length) {
-    parts.push(describeDayOfMonthThai(schedule)!);
+    parts.push(describeDayOfMonthThai(schedule, schedule.dayOfMonth));
   }
   if (schedule.dayOfWeek?.length && !calendarExclusionOwnsWeekdayDisplay(clause)) {
     const days: string[] = [];
@@ -2455,6 +2452,23 @@ function thaiIntegratedAdministrationQualifier(
   return typedStyle ? concept?.i18n?.th?.trim() || undefined : undefined;
 }
 
+
+function describeLongClocksThai(times: NonNullable<CanonicalScheduleExpr["timeOfDay"]>): string | undefined {
+  const timeStrings: string[] = [];
+  for (const time of times) {
+    const clock = formatAdministrationClockThai(time);
+    if (clock) timeStrings.push(clock);
+  }
+  return timeStrings.length ? `เวลา ${timeStrings.join(", ")}` : undefined;
+}
+
+function describeBoundedDoseCountThai(count: number | undefined, maximum: number): string {
+  return count === undefined
+    ? `ไม่เกิน ${stripTrailingZero(maximum)} ครั้ง`
+    : count === maximum
+      ? count === 1 ? "ครั้งเดียว" : `จำนวน ${stripTrailingZero(count)} ครั้ง`
+      : `จำนวน ${stripTrailingZero(count)}-${stripTrailingZero(maximum)} ครั้ง`;
+}
 
 function formatLongThai(
   clause: CanonicalSigClause,
@@ -2557,29 +2571,21 @@ function formatLongThai(
     : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
   const frequencyPart = frequencyBesideThaiLabel(schedule, cadence, timingText);
   const eventWindowPart = describeEventWindowThai(schedule, words);
-  let clockPart: string | undefined;
-  if (schedule.timeOfDay?.length) {
-    const timeStrings: string[] = [];
-    for (const time of schedule.timeOfDay) {
-      const clock = formatAdministrationClockThai(time);
-      if (clock) timeStrings.push(clock);
-    }
-    if (timeStrings.length) {
-      clockPart = `เวลา ${timeStrings.join(", ")}`;
-    }
-  }
+  const clockTimes = schedule.timeOfDay;
+  const clockPart = clockTimes?.length ? describeLongClocksThai(clockTimes) : undefined;
   appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule, independentTemporalInstructions);
   const timing = combineFrequencyAndEventsThai(schedule, frequencyPart, eventParts, options);
-  const dayPart = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : describeDayOfWeekThai(schedule);
-  const monthDayPart = describeDayOfMonthThai(schedule);
-  const calendarEventPart = describeCalendarEventsThai(schedule);
-  const calendarBoundsPart = describeCalendarBoundsThai(schedule);
-  const countPart = schedule.countMax !== undefined && !standaloneOccurrenceCount
-    ? schedule.count === undefined
-      ? `ไม่เกิน ${stripTrailingZero(schedule.countMax)} ครั้ง`
-      : schedule.count === schedule.countMax
-        ? schedule.count === 1 ? "ครั้งเดียว" : `จำนวน ${stripTrailingZero(schedule.count)} ครั้ง`
-        : `จำนวน ${stripTrailingZero(schedule.count)}-${stripTrailingZero(schedule.countMax)} ครั้ง`
+  const weekdays = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : schedule.dayOfWeek;
+  const dayPart = weekdays?.length ? describeDayOfWeekThai(schedule, weekdays) : undefined;
+  const monthDays = schedule.dayOfMonth;
+  const monthDayPart = monthDays?.length ? describeDayOfMonthThai(schedule, monthDays) : undefined;
+  const calendarEvents = schedule.calendarEvents;
+  const calendarEventPart = calendarEvents?.length ? describeCalendarEventsThai(calendarEvents) : undefined;
+  const boundsStart = schedule.boundsStart, boundsEnd = schedule.boundsEnd;
+  const calendarBoundsPart = boundsStart || boundsEnd ? describeCalendarBoundsThai(boundsStart, boundsEnd) : undefined;
+  const countMax = schedule.countMax;
+  const countPart = countMax !== undefined && !standaloneOccurrenceCount
+    ? describeBoundedDoseCountThai(schedule.count, countMax)
     : schedule.count !== undefined && !standaloneOccurrenceCount
       ? schedule.count === 1
         ? "ครั้งเดียว"
@@ -2598,7 +2604,8 @@ function formatLongThai(
   const timingParts = {
     frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
     clockWindow: describeClockWindow(schedule, THAI_CLAUSE_TIMING),
-    activities: formatActivityTimingThai(schedule, conditionLocale), calendarEvents: calendarEventPart,
+    activities: schedule.activityTiming?.length ? formatActivityTimingThai(schedule.activityTiming, conditionLocale) : [],
+    calendarEvents: calendarEventPart,
     dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
     count: countPart, administrationDuration: administrationDurationPart,
     duration: durationPart, occurrenceCap: occurrenceCapPart,

@@ -922,6 +922,70 @@ export function selectedCycleQualifierWording(
   return { text: qualifier, retainedText };
 }
 
+// Keep each recursive projection behind its own schedule guard. A cycle
+// already stated by an instruction can still fall through to an offset.
+function formatSharedCountClause(
+  shared: NonNullable<CanonicalScheduleExpr["sharedCount"]>,
+  clause: CanonicalSigClause,
+  style: "short" | "long",
+  localization: SigLocalization | undefined,
+  options: TimingSummaryOptions | undefined,
+  authoredPrimary: string | undefined,
+  deferredDirections: { text?: string; current?: string } | undefined,
+  sharedCountAlreadyDisplayed: boolean,
+  administrationTimingNote: string | undefined
+): string {
+  const rendered = formatNativeCanonicalClause({ ...clause,
+    schedule: { ...clause.schedule, sharedCount: undefined }
+  }, style, localization, options, authoredPrimary, deferredDirections,
+      sharedCountAlreadyDisplayed, administrationTimingNote);
+  return sharedCountAlreadyDisplayed ? rendered : formatSharedAdministration(rendered, shared, localization);
+}
+
+function formatCycleMemberClause(
+  dropCycle: string | false,
+  dropDefinition: string | undefined,
+  clause: CanonicalSigClause,
+  style: "short" | "long",
+  localization: SigLocalization | undefined,
+  options: TimingSummaryOptions | undefined,
+  authoredPrimary: string | undefined,
+  deferredDirections: { text?: string; current?: string } | undefined,
+  sharedCountAlreadyDisplayed: boolean,
+  administrationTimingNote: string | undefined
+): string {
+  const instructions = dropCycle || dropDefinition ? clause.additionalInstructions?.filter(instruction => {
+    const text = instruction.text?.trim();
+    return !(dropCycle && text === dropCycle || dropDefinition && text === dropDefinition);
+  }) : clause.additionalInstructions;
+  return formatNativeCanonicalClause({ ...clause,
+    additionalInstructions: instructions,
+    schedule: { ...clause.schedule, cycleDayConstraint: undefined }
+  }, style, localization, options, authoredPrimary, deferredDirections,
+    sharedCountAlreadyDisplayed, administrationTimingNote);
+}
+
+function formatElapsedOffsetClause(
+  offset: number,
+  native: ReturnType<typeof resolveNativeClauseRendering>,
+  clause: CanonicalSigClause,
+  style: "short" | "long",
+  localization: SigLocalization | undefined,
+  options: TimingSummaryOptions | undefined,
+  authoredPrimary: string | undefined,
+  deferredDirections: { text?: string; current?: string } | undefined,
+  sharedCountAlreadyDisplayed: boolean,
+  administrationTimingNote: string | undefined
+): string {
+  const schedule = { ...clause.schedule, administrationOffsetMinutes: undefined };
+  // Elapsed displacement is relative to each resolved instant. A preview
+  // has no execution date or zone with which to substitute a wall clock.
+  const note = offset === 0 ? administrationTimingNote : administrationTimingNote
+    ? administrationTimingNote + "; " + native.timing.offset(offset) : native.timing.offset(offset);
+  return formatNativeCanonicalClause({ ...clause, schedule }, style, localization, options,
+    authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, note);
+}
+
 export function formatNativeCanonicalClause(
   clause: CanonicalSigClause,
   style: "short" | "long",
@@ -943,11 +1007,8 @@ export function formatNativeCanonicalClause(
   }
   const shared = clause.schedule?.sharedCount;
   if (shared) {
-    const rendered = formatNativeCanonicalClause({ ...clause,
-      schedule: { ...clause.schedule, sharedCount: undefined }
-    }, style, localization, options, authoredPrimary, deferredDirections,
-        sharedCountAlreadyDisplayed, administrationTimingNote);
-    return sharedCountAlreadyDisplayed ? rendered : formatSharedAdministration(rendered, shared, localization);
+    return formatSharedCountClause(shared, clause, style, localization, options, authoredPrimary,
+      deferredDirections, sharedCountAlreadyDisplayed, administrationTimingNote);
   }
   const native = resolveNativeClauseRendering(localization);
   const cycle = clause.schedule?.cycleDayConstraint;
@@ -972,15 +1033,9 @@ export function formatNativeCanonicalClause(
           !(dropCycle && text === dropCycle || dropDefinition && text === dropDefinition);
       });
     if (namedTiming || dayOneText || !alreadyRealized) {
-      const instructions = dropCycle || dropDefinition ? clause.additionalInstructions?.filter(instruction => {
-        const text = instruction.text?.trim();
-        return !(dropCycle && text === dropCycle || dropDefinition && text === dropDefinition);
-      }) : clause.additionalInstructions;
-      const rendered = formatNativeCanonicalClause({ ...clause,
-        additionalInstructions: instructions,
-        schedule: { ...clause.schedule, cycleDayConstraint: undefined }
-      }, style, localization, options, authoredPrimary, deferredDirections,
-        sharedCountAlreadyDisplayed, administrationTimingNote);
+      const rendered = formatCycleMemberClause(dropCycle, dropDefinition,
+        clause, style, localization, options, authoredPrimary,
+        deferredDirections, sharedCountAlreadyDisplayed, administrationTimingNote);
       const qualifier = selectedCycleQualifierWording(cycle, wordingLocale, words,
         clause.sourceProjectionVerified, named || undefined).text;
       // A live day-one definition already owns this exact complete qualifier.
@@ -992,13 +1047,8 @@ export function formatNativeCanonicalClause(
   }
   const offset = clause.schedule?.administrationOffsetMinutes;
   if (offset !== undefined && Number.isFinite(offset)) {
-    const schedule = { ...clause.schedule, administrationOffsetMinutes: undefined };
-    // Elapsed displacement is relative to each resolved instant. A preview
-    // has no execution date or zone with which to substitute a wall clock.
-    const note = offset === 0 ? administrationTimingNote : administrationTimingNote
-      ? administrationTimingNote + "; " + native.timing.offset(offset) : native.timing.offset(offset);
-    return formatNativeCanonicalClause({ ...clause, schedule }, style, localization, options,
-      authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, note);
+    return formatElapsedOffsetClause(offset, native, clause, style, localization, options, authoredPrimary,
+      deferredDirections, sharedCountAlreadyDisplayed, administrationTimingNote);
   }
   const words = resolveCourseLanguage(localization?.locale, undefined, localization);
   const longOptions = options?.realizationMode === "roundtrip" && options.sitePlacement === undefined

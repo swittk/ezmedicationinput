@@ -136,7 +136,11 @@ export function correspondingAdviceArguments(
  * Preserve selected typed facts while a caller licenses the same occurrence/head.
  * Source/value correspondence and provisional opaque valence remain caller-owned.
  */
-export function preservesAdviceFrameFacts(selected: AdviceFrame, actual: AdviceFrame): boolean {
+export function preservesAdviceFrameFacts(
+  selected: AdviceFrame,
+  actual: AdviceFrame,
+  matchesOccurrence?: (selected: AdviceArgument, actual: AdviceArgument) => boolean
+): boolean {
   const predicate = selected.predicate;
   const candidate = actual.predicate;
   if ((selected.polarity ?? AdvicePolarity.Affirm) !== (actual.polarity ?? AdvicePolarity.Affirm) ||
@@ -156,7 +160,9 @@ export function preservesAdviceFrameFacts(selected: AdviceFrame, actual: AdviceF
       !preservesAdviceCoding(selected.sourceRelationCoding, actual.sourceRelationCoding)) return false;
   for (let index = 0; index < selected.args.length; index += 1) {
     const argument = selected.args[index];
-    if (!hasAdviceArgumentFacts(argument)) continue;
+    const hasFacts = hasAdviceArgumentFacts(argument);
+    // The caller can also require correspondence for arguments without typed facts.
+    if (!hasFacts && !matchesOccurrence) continue;
     let ordinal = 0;
     for (let prior = 0; prior < index; prior += 1) {
       if (selected.args[prior].role === argument.role) ordinal += 1;
@@ -165,7 +171,8 @@ export function preservesAdviceFrameFacts(selected: AdviceFrame, actual: AdviceF
     for (const value of actual.args) {
       if (value.role !== argument.role) continue;
       if (ordinal-- !== 0) continue;
-      matched = preservesAdviceArgumentFacts(argument, value);
+      matched = (!hasFacts || preservesAdviceArgumentFacts(argument, value)) &&
+        (!matchesOccurrence || matchesOccurrence(argument, value));
       break;
     }
     if (!matched) return false;

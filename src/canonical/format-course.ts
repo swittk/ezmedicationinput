@@ -1841,6 +1841,25 @@ export function formatCanonicalCourse(
       return headerDirections ? words.withAuthoredDirections(rendered, headerDirections) : rendered;
     }
   }
+  return formatCourseStages(oneOrCourse, style, options, compiled, authored, courseAction,
+    environment, customFormatter, words, cycleStart, headerDirections);
+}
+
+// Only courses that reach stage composition need the group, window and pause
+// rendering body. Keep every resolved value and the original ownership state.
+function formatCourseStages(
+  oneOrCourse: CanonicalCourse,
+  style: "short" | "long",
+  options: FormatBatchOptions | undefined,
+  compiled: ReadonlyMap<CanonicalAdministration, CanonicalSigClause> | undefined,
+  authored: AuthoredDirectionsState | undefined,
+  courseAction: string | undefined,
+  environment: CourseFormatEnvironment,
+  customFormatter: boolean,
+  words: CourseLanguage,
+  cycleStart: string | undefined,
+  headerDirections: string | undefined
+): string {
   // Rendering needs each component's projection, not a persisted copy of
   // the whole course plus edit markers on every component.
   const sharedGroups: PreviewSharedGroups | undefined = !customFormatter ? new Map() : undefined;

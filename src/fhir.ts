@@ -2435,7 +2435,7 @@ function rowInstructionEvidence(graph: CanonicalInstructionGraph | undefined): C
   return [{
     rule: "fhir.additional-instruction-graph",
     lexicalCategory: "instruction",
-    spans: graph.actions.map(frame => ({ ...frame.span, text: frame.sourceText }))
+    spans: graph.actions.map(frame => ({ start: frame.span.start, end: frame.span.end, text: frame.sourceText }))
   }];
 }
 

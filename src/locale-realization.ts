@@ -30,8 +30,10 @@ export function localeRealizationProfile(locale: string | undefined): LocaleReal
 }
 
 export function joinLocalizedTokens(locale: string | undefined, parts: Array<string | undefined>): string {
-  const separator = localeRealizationProfile(locale).tokenSeparator;
-  return parts.filter((part): part is string => Boolean(part?.length)).join(separator);
+  const separator = localizedConfig(PROFILES, locale)?.tokenSeparator ?? DEFAULT_PROFILE.tokenSeparator;
+  let joined = "";
+  for (const part of parts) if (part?.length) joined += joined ? separator + part : part;
+  return joined;
 }
 
 /** Labels for an already selected complete medication dose-slot nominal. */

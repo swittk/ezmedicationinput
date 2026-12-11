@@ -221,16 +221,15 @@ export function selectedAdviceFrameMatchesGraph(selected: AdviceFrame, actual: A
     const code = resolveMedicationInstructionAction(selected.predicate.lemma)?.code;
     samePredicate = code !== undefined && code === resolveMedicationInstructionAction(actual.predicate.lemma)?.code;
   }
-  if (!samePredicate || selected.modality !== actual.modality ||
-      !preservesAdviceFrameFacts(selected, actual)) return false;
-  return correspondingAdviceArguments(selected.args, actual.args, (expected, candidate) => {
+  if (!samePredicate || selected.modality !== actual.modality) return false;
+  return preservesAdviceFrameFacts(selected, actual, (expected, candidate) => {
     const extendedTime = timeExtension && expected === selected.args.find(arg => arg.role === AdviceArgumentRole.Time) &&
       candidate === actual.args.find(arg => arg.role === AdviceArgumentRole.Time);
     if (!extendedTime && (expected.normalized ?? expected.text) !== (candidate.normalized ?? candidate.text)) return false;
     if (!extendedTime && expected.span !== undefined &&
         !equalStructuredValues(expected.span, candidate.span)) return false;
     return true;
-  }, false);
+  });
 }
 
 /** Locate an authored fragment; this is correspondence, not action identity. */

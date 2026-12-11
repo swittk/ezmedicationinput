@@ -1261,9 +1261,10 @@ function scopeAdviceCodingFrames(
     const frame = scoped[relation.toActionIndex];
     const predicate = relation.condition && !("operator" in relation.condition) ? relation.condition : undefined;
     const body = predicate?.text ?? conditionRelationBody(relation.text ?? "", relation.kind);
-    scoped[relation.toActionIndex] = { ...frame, relation: relation.kind,
-      args: body ? [...frame.args, { ...(predicate ?? { role: AdviceArgumentRole.Condition, text: body }),
-        relation: relation.kind, span: relation.span }] : frame.args };
+    const args = body ? frame.args.slice() : frame.args;
+    if (body) args.push(Object.assign({}, predicate ?? { role: AdviceArgumentRole.Condition, text: body },
+      { relation: relation.kind, span: relation.span }));
+    scoped[relation.toActionIndex] = Object.assign({}, frame, { relation: relation.kind, args });
   }
   return scoped;
 }
@@ -2960,14 +2961,27 @@ function withholdingFrameWordingCovered(graph: CanonicalInstructionGraph, frame:
     const gap = normalizedInstructionSurface(sourceGap);
     if (!gap) return true;
     if (range.start !== frame.span.start) return relations.indexOf(gap) >= 0;
-    const coversHead = (head: string) => gap === normalizedInstructionSurface(head) ||
-      relations.some(relation => gap === normalizedInstructionSurface(
-        joinLocalizedTokens(graph.sourceLocale ?? "en", [head, relation])));
-    return heads.some(head => coversHead(head) || frame.polarity === AdvicePolarity.Negate &&
-      ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.polarity === frame.polarity &&
-        prefix.modality === frame.modality &&
-        coversHead(joinLocalizedTokens(graph.sourceLocale ?? "en", [...prefix.parts, head])))) ||
-      instructionDirectivePrefixCoversSource(sourceGap, heads, frame, graph.sourceLocale ?? "en");
+    // Match the actual gap from its two edges. Building every combination
+    // of prefix, action alias and preposition repeats the same locale work.
+    const locale = graph.sourceLocale ?? "en";
+    const separator = localeRealizationProfile(locale).tokenSeparator;
+    const coversHead = (head: string) => {
+      const normalized = normalizedInstructionSurface(head);
+      if (gap === normalized) return true;
+      if (!gap.startsWith(normalized)) return false;
+      for (const relation of relations) {
+        if (gap.endsWith(relation) && gap === normalizedInstructionSurface(head + separator + relation)) return true;
+      }
+      return false;
+    };
+    for (const head of heads) if (coversHead(head)) return true;
+    if (frame.polarity === AdvicePolarity.Negate) for (const prefix of ACTION_DIRECTIVE_PREFIXES) {
+      if (prefix.polarity !== frame.polarity || prefix.modality !== frame.modality) continue;
+      const lead = prefix.parts.join(separator);
+      if (!gap.startsWith(normalizedInstructionSurface(lead))) continue;
+      for (const head of heads) if (coversHead(lead + separator + head)) return true;
+    }
+    return instructionDirectivePrefixCoversSource(sourceGap, heads, frame, locale);
   });
 }
 
@@ -3931,13 +3945,14 @@ function instructionGraphCondition(
   const localized = localizeConditionRelationText(relation, sourceLocale, targetLocale,
     selectedInlineBody, selectedInlineBodyCoversTiming);
   const text = typeof localized === "string" ? localized : localized?.authored;
-  return text ? {
-    text,
-    ...(typeof localized !== "string" ? { sourceLocale } : {}),
-    position: relation.span && relation.span.end <= target.span.start ? "pre" : "post",
+  if (!text) return undefined;
+  const result: InstructionGraphPrimaryCondition = {
+    text, position: relation.span && relation.span.end <= target.span.start ? "pre" : "post",
     start: relation.span?.start ?? target.span.end,
     imperative: !target.modality && target.polarity !== AdvicePolarity.Negate
-  } : undefined;
+  };
+  if (typeof localized !== "string") result.sourceLocale = sourceLocale;
+  return result;
 }
 
 /** Attach only conditions owned by that primary, before independent graph

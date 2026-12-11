@@ -1,8 +1,8 @@
 import { sameBodySiteSpatialRelation } from "../../body-site-spatial";
 
 
-import { ROUTE_TEXT, findPrnReasonDefinitionByCoding } from "../../maps";
-import { resolveSymptomDefinition } from "../../symptom-terminology";
+import { ROUTE_TEXT } from "../../maps";
+import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "../../symptom-terminology";
 import { inferMedicationLocale } from "../../locale-detection";
 import { getBodySiteText } from "../../body-site-lookup";
 import { normalizeUnit } from "../../unit-lexicon";
@@ -570,9 +570,9 @@ function formatEventOffsetQuantityEnglish(minutes: number, maximum?: number): st
   return `${stripTrailingZero(minutes)} minute${minutes === 1 ? "" : "s"}`;
 }
 
-function formatActivityTimingEnglish(schedule: CanonicalScheduleExpr | undefined, locale = "en"): string[] {
+function formatActivityTimingEnglish(activities: NonNullable<CanonicalScheduleExpr["activityTiming"]>, locale = "en"): string[] {
   const result: string[] = [];
-  for (const timing of schedule?.activityTiming ?? []) {
+  for (const timing of activities) {
     const activity = localizedInstructionConceptText(timing.activity, locale);
     const relation = timing.relation;
     if (timing.offsetMin !== undefined && timing.offsetMax !== undefined) {
@@ -780,7 +780,7 @@ function realizeGeneratedPrnReasonEnglish(
     // PRN takes a noun phrase. Only a complete registered proposition can
     // be replaced by its matching noun. Keep qualified wording verbatim.
     if (coding?.code && system && localizedText === reason.text) {
-      const selected = findPrnReasonDefinitionByCoding(system, coding.code);
+      const selected = defaultSymptomDefinitionByCoding(system, coding.code);
       const clause = localizedValue(selected?.conditionI18n, locale);
       const noun = localizedValue(selected?.i18n, locale) ?? selected?.text;
       if (noun && clause && clause.toLowerCase() === localizedText.toLowerCase())
@@ -788,8 +788,8 @@ function realizeGeneratedPrnReasonEnglish(
     }
     return localizedText;
   }
-  const definition = (coding?.code && system !== undefined ? findPrnReasonDefinitionByCoding(system, findingSite?.focusCode ?? coding.code) : undefined) ??
-    (reason.text ? resolveSymptomDefinition(reason.text) : undefined);
+  const definition = (coding?.code && system !== undefined ? defaultSymptomDefinitionByCoding(system, findingSite?.focusCode ?? coding.code) : undefined) ??
+    (reason.text ? readDefaultSymptomDefinition(reason.text) : undefined);
   const display = definition?.text ?? definition?.coding?.display;
   const wording = resolveLocatedPrnWording(reason, localizedText);
   let composed = localizedText;
@@ -1007,10 +1007,10 @@ function formatIsoCalendarDateEnglish(value: string | undefined): string | undef
 }
 
 function describeCalendarBoundsEnglish(
-  schedule: CanonicalScheduleExpr | undefined
+  boundsStart: string | undefined, boundsEnd: string | undefined
 ): string | undefined {
-  const start = formatIsoCalendarDateEnglish(schedule?.boundsStart);
-  const end = formatIsoCalendarDateEnglish(schedule?.boundsEnd);
+  const start = formatIsoCalendarDateEnglish(boundsStart);
+  const end = formatIsoCalendarDateEnglish(boundsEnd);
   if (start && end) return `from ${start} through ${end}`;
   if (start) return `starting ${start}`;
   if (end) return `through ${end}`;
@@ -1018,10 +1018,8 @@ function describeCalendarBoundsEnglish(
 }
 
 function describeCalendarEventsEnglish(
-  schedule: CanonicalScheduleExpr | undefined
+  events: NonNullable<CanonicalScheduleExpr["calendarEvents"]>
 ): string | undefined {
-  const events = schedule?.calendarEvents;
-  if (!events?.length) return undefined;
   const parts: string[] = [];
   for (const event of events) {
     const formatted = event.fhirDateTime ?? formatIsoCalendarDateEnglish(event.isoDate);
@@ -1032,11 +1030,12 @@ function describeCalendarEventsEnglish(
 
 /** Describe typed month-day selection independently of medication amount.
  * @param schedule Calendar-day membership from grammar or a structured import.
+ * @param days Selected month days from the same schedule.
  * @returns An English monthly day phrase when a selection is present.
  */
-function describeDayOfMonth(schedule: CanonicalScheduleExpr | undefined): string | undefined {
-  const days = schedule?.dayOfMonth ?? [];
-  if (!days.length) return undefined;
+function describeDayOfMonth(
+  schedule: CanonicalScheduleExpr, days: NonNullable<CanonicalScheduleExpr["dayOfMonth"]>
+): string {
   const sorted = [...days].sort((a, b) => a - b);
   const contiguous = sorted.every((day, index) => !index || day === sorted[index - 1] + 1);
   const period = dayOfMonthUsesSingleMonth(schedule) ? " of each month" : "";
@@ -1045,16 +1044,14 @@ function describeDayOfMonth(schedule: CanonicalScheduleExpr | undefined): string
     : `on days ${sorted.join(" and ")}${period}`;
 }
 
-function describeDayOfWeek(schedule: CanonicalScheduleExpr | undefined): string | undefined {
-  const dayOfWeek = schedule?.dayOfWeek ?? [];
-  if (!dayOfWeek.length) {
-    return undefined;
-  }
+function describeDayOfWeek(
+  schedule: CanonicalScheduleExpr, dayOfWeek: NonNullable<CanonicalScheduleExpr["dayOfWeek"]>
+): string | undefined {
   const days: string[] = [];
   for (const day of dayOfWeek) {
     days.push(DAY_NAMES[day] ?? day);
   }
-  if (days.length && schedule?.weekdayOrdinal !== undefined) {
+  if (days.length && schedule.weekdayOrdinal !== undefined) {
     const names: Record<number, string> = { [-1]: "last", 1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth" };
     const period = dayOfMonthUsesSingleMonth(schedule) ? " of each month" : "";
     return `on the ${names[schedule.weekdayOrdinal]} ${joinWithAnd(days)}${period}`;
@@ -1230,11 +1227,11 @@ export function formatShort(clause: CanonicalSigClause, words: CourseLanguage, r
     parts.push(eventSchedule.offset !== undefined || eventSchedule.offsetMin !== undefined || eventSchedule.offsetMax !== undefined
       ? collectWhenPhrases(eventSchedule).join(" ") : eventSchedule.when.join(" "));
   }
-  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingEnglish(schedule, locale));
+  if (schedule.activityTiming?.length) parts.push(...formatActivityTimingEnglish(schedule.activityTiming, locale));
   const eventWindow = describeEventWindowEnglish(schedule, words);
   if (eventWindow) parts.push(eventWindow);
   if (schedule.dayOfMonth?.length) {
-    parts.push(describeDayOfMonth(schedule)!);
+    parts.push(describeDayOfMonth(schedule, schedule.dayOfMonth));
   }
   if (schedule.dayOfWeek?.length && !calendarExclusionOwnsWeekdayDisplay(clause)) {
     const days: string[] = [];
@@ -1301,6 +1298,32 @@ function applyEnglishAdministrationModality(verb: string, clause: CanonicalSigCl
   const prefix = modality ? EN_POSITIVE_MODALITY_PREFIX[modality] : undefined;
   if (!prefix) return verb;
   return `${prefix}${verb.charAt(0).toLowerCase()}${verb.slice(1)}`;
+}
+
+function describeLongClocksEnglish(times: NonNullable<CanonicalScheduleExpr["timeOfDay"]>): string | undefined {
+  const timeStrings: string[] = [];
+  for (const time of times) {
+    const parts = time.split(":");
+    const hours = Number(parts[0]);
+    const minutes = Number(parts[1]);
+    if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
+      continue;
+    }
+    const isAm = hours < 12;
+    const displayHours = hours % 12 || 12;
+    const displayMinutes = minutes < 10 ? `0${minutes}` : `${minutes}`;
+    const seconds = parts[2] && Number(parts[2]) !== 0 ? `:${parts[2]}` : "";
+    timeStrings.push(`${displayHours}:${displayMinutes}${seconds}${isAm ? " am" : " pm"}`);
+  }
+  return timeStrings.length ? `at ${timeStrings.join(", ")}` : undefined;
+}
+
+function describeBoundedDoseCountEnglish(count: number | undefined, maximum: number): string {
+  return count === undefined
+    ? `for up to ${stripTrailingZero(maximum)} doses`
+    : count === maximum
+      ? count === 1 ? "once only" : `for ${stripTrailingZero(count)} doses`
+      : `for ${stripTrailingZero(count)} to ${stripTrailingZero(maximum)} doses`;
 }
 
 export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOptions | undefined, words: CourseLanguage,
@@ -1409,38 +1432,21 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       : independentTimingText(schedule.timingText ?? schedule.timingCode, schedule);
     const frequencyPart = frequencyBesideTimingLabel(schedule, cadence, timingText);
     const eventWindowPart = describeEventWindowEnglish(schedule, words);
-    let clockPart: string | undefined;
-    if (schedule.timeOfDay?.length) {
-      const timeStrings: string[] = [];
-      for (const time of schedule.timeOfDay) {
-        const parts = time.split(":");
-        const hours = Number(parts[0]);
-        const minutes = Number(parts[1]);
-        if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
-          continue;
-        }
-        const isAm = hours < 12;
-        const displayHours = hours % 12 || 12;
-        const displayMinutes = minutes < 10 ? `0${minutes}` : `${minutes}`;
-        const seconds = parts[2] && Number(parts[2]) !== 0 ? `:${parts[2]}` : "";
-        timeStrings.push(`${displayHours}:${displayMinutes}${seconds}${isAm ? " am" : " pm"}`);
-      }
-      if (timeStrings.length) {
-        clockPart = `at ${timeStrings.join(", ")}`;
-      }
-    }
+    const clockTimes = schedule.timeOfDay;
+    const clockPart = clockTimes?.length ? describeLongClocksEnglish(clockTimes) : undefined;
     appendLocalizedClockAndQualifiers(eventParts, temporalQualifiers, timingText, clockPart, schedule, independentTemporalInstructions);
     const timing = combineFrequencyAndEvents(schedule, frequencyPart, eventParts, options);
-    const dayPart = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : describeDayOfWeek(schedule);
-    const monthDayPart = describeDayOfMonth(schedule);
-    const calendarEventPart = describeCalendarEventsEnglish(schedule);
-    const calendarBoundsPart = describeCalendarBoundsEnglish(schedule);
-    const countPart = schedule.countMax !== undefined && !standaloneOccurrenceCount
-      ? schedule.count === undefined
-        ? `for up to ${stripTrailingZero(schedule.countMax)} doses`
-        : schedule.count === schedule.countMax
-          ? schedule.count === 1 ? "once only" : `for ${stripTrailingZero(schedule.count)} doses`
-          : `for ${stripTrailingZero(schedule.count)} to ${stripTrailingZero(schedule.countMax)} doses`
+    const weekdays = calendarExclusionOwnsWeekdayDisplay(clause) ? undefined : schedule.dayOfWeek;
+    const dayPart = weekdays?.length ? describeDayOfWeek(schedule, weekdays) : undefined;
+    const monthDays = schedule.dayOfMonth;
+    const monthDayPart = monthDays?.length ? describeDayOfMonth(schedule, monthDays) : undefined;
+    const calendarEvents = schedule.calendarEvents;
+    const calendarEventPart = calendarEvents?.length ? describeCalendarEventsEnglish(calendarEvents) : undefined;
+    const boundsStart = schedule.boundsStart, boundsEnd = schedule.boundsEnd;
+    const calendarBoundsPart = boundsStart || boundsEnd ? describeCalendarBoundsEnglish(boundsStart, boundsEnd) : undefined;
+    const countMax = schedule.countMax;
+    const countPart = countMax !== undefined && !standaloneOccurrenceCount
+      ? describeBoundedDoseCountEnglish(schedule.count, countMax)
       : schedule.count !== undefined && !standaloneOccurrenceCount
         ? schedule.count === 1
           ? "once only"
@@ -1464,7 +1470,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const timingParts: LongAdministrationTimingParts = {
       frequency: timing.frequency, event: timing.event, eventWindow: eventWindowPart,
       clockWindow: describeClockWindow(schedule, ENGLISH_CLAUSE_TIMING),
-      activities: formatActivityTimingEnglish(schedule, wordingLocale), calendarEvents: calendarEventPart,
+      activities: schedule.activityTiming?.length ? formatActivityTimingEnglish(schedule.activityTiming, wordingLocale) : [],
+      calendarEvents: calendarEventPart,
       dayOfWeek: dayPart, dayOfMonth: monthDayPart, calendarBounds: calendarBoundsPart,
       count: countPart, administrationDuration: administrationDurationPart,
       duration: durationPart, occurrenceCap: occurrenceCapPart,
