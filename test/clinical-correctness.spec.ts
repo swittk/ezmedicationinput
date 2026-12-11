@@ -9475,6 +9475,8 @@ describe("fronted constituents retain their administration boundaries", () => {
   });
 
   it.each([
+    { source: "รับประทาน 1 เม็ด วันละครั้ง 7 วัน หลัง 7 วัน รับประทาน 2 เม็ด วันละครั้ง 7 วัน", frequency: 1, days: 7 },
+    { source: "รับประทาน 1 เม็ด วันละครั้ง 7 วัน หลังจาก 7 วัน รับประทาน 2 เม็ด วันละครั้ง 7 วัน", frequency: 1, days: 7 },
     { source: "Take 1 tablet daily for 7 days; after 7 days, 2 tablets daily for 7 days", frequency: 1, days: 7 },
     { source: "Take 1 tablet daily for 7 days; after 7 days, take 2 tablets daily for 7 days", frequency: 1, days: 7 },
     { source: "Take 1 tablet daily for 7 days, after 7 days take 2 tablets daily for 7 days", frequency: 1, days: 7 },
