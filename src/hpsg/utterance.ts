@@ -9049,15 +9049,18 @@ function groundedGuardMember(item: HpsgUtteranceMember): boolean {
   const guard = valence.instructionConditionAntecedents?.[0], action = valence.instructionActions?.[0];
   if (!guard || valence.instructionConditionAntecedents!.length !== 1 || !action ||
       valence.instructionActions!.length !== 1 || guard.frames.length !== 1 || guard.frames[0] !== action ||
-      guard.clinicalCondition?.kind !== "measurement" || !guard.clinicalGuard || !guard.predicate ||
+      !guard.predicate ||
       guard.sourceStart !== item.sourceRange.start || guard.targetEnd !== item.sourceRange.end ||
       guard.targetStart !== action.span.start || action.span.end > guard.targetEnd ||
-      !frontedPrimaryCondition(s, guard) || !cont.scopeClosed ||
-      cont.clinicalAdjunct?.condition !== guard.clinicalCondition || !selectedConditionPredicateSign(guard) ||
+      !cont.scopeClosed || !selectedConditionPredicateSign(guard) ||
+      !(guard.clinicalGuard && guard.clinicalCondition?.kind === "measurement" && frontedPrimaryCondition(s, guard) &&
+        cont.clinicalAdjunct?.condition === guard.clinicalCondition && !valence.prn ||
+        !guard.clinicalGuard && guard.clinicalCondition?.kind === "state" && guard.clinicalCondition.finding &&
+        !cont.clinicalAdjunct && guard.sourceEnd <= guard.targetStart && measuredIndication(s) === guard) ||
       !onlyDefinedFields(item, ["synsem", "phase", "sourceRange"]) ||
       !onlyDefinedFields(cont, ["clauseKind", "clinicalAdjunct", "scopeClosed", "eventSelections"]) ||
       !onlyDefinedFields(cont.clinicalAdjunct, ["condition", "localRanges", "evidence"]) ||
-      !onlyDefinedFields(valence, ["temporal", "instructionActions", "instructionDirectives", "instructionAmounts",
+      !onlyDefinedFields(valence, ["temporal", "prn", "instructionActions", "instructionDirectives", "instructionAmounts",
         "instructionConditionAntecedents", "instructionWithholding", "instructions"]) ||
       !onlyDefinedFields(valence.temporal, ["doseRanges", "eventAnchors"]) ||
       !onlyDefinedFields(head, ["method", "route", "dose", "schedule"]) ||
@@ -9072,7 +9075,10 @@ function groundedGuardMember(item: HpsgUtteranceMember): boolean {
       action.args.indexOf(binding.argument) < 0 || !event || cont.eventSelections!.length !== 1 ||
       !binding.argument.span || binding.argument.span.end > event.source.start ||
       action.args.some(arg => !arg.span || arg.span.start < guard.targetStart || arg.span.end > guard.targetEnd ||
-        arg !== binding.argument && (event.arguments?.indexOf(arg) ?? -1) < 0 && (event.timing?.arguments.indexOf(arg) ?? -1) < 0) ||
+        arg !== binding.argument && (event.arguments?.indexOf(arg) ?? -1) < 0 && (event.timing?.arguments.indexOf(arg) ?? -1) < 0 &&
+        !(guard.prnReading && arg.role === AdviceArgumentRole.Time && !arg.quantity &&
+          event.timing?.arguments.some(selected => selected.role === arg.role && selected.relation === arg.relation &&
+            selected.span?.start === arg.span!.start && selected.span.end === arg.span!.end))) ||
       valence.instructionAmounts?.some(a => a.dose !== head.dose) ||
       valence.instructionDirectives?.some(d => d.frame !== action || !onlyDefinedFields(d, ["frame", "head"])) ||
       valence.instructionWithholding?.some(d => !d.requiresNegation) ||
@@ -12443,7 +12449,7 @@ function scalarFields(sign: HpsgSign): number {
 
 /** A measured Method needs its actual adjacent Amount. Provisional clock
  * list arguments can close only on independently signed administration Times. */
-function scalarMeasuredHead(headSign: HpsgSign, amount: HpsgSign): boolean {
+function scalarMeasuredHead(headSign: HpsgSign, amount: HpsgSign, localEvent?: TextRange): boolean {
   const { head, valence, cont, nonlocal } = headSign.synsem;
   const method = head.method, acts = valence.instructionActions, dose = amount.synsem.head.dose;
   const binding = dose?.actionBinding;
@@ -12461,6 +12467,10 @@ function scalarMeasuredHead(headSign: HpsgSign, amount: HpsgSign): boolean {
     return false;
   if (acts[0].args.length === 1) {
     if (acts[0].span.end !== binding.argument.span.end) return false;
+  } else if (localEvent) {
+    if (acts[0].args.some(arg => arg !== binding.argument &&
+        (arg.role !== AdviceArgumentRole.Time || !arg.span || arg.quantity ||
+         arg.span.start < localEvent.start || arg.span.end > localEvent.end))) return false;
   } else if (headSign.span.start !== 0 || acts[0].args.some(arg => arg !== binding.argument &&
       (arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Time ||
        !arg.span || arg.span.start < binding.argument.span!.end || arg.quantity ||
@@ -12680,13 +12690,20 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   while (start < limit) {
     const guards: HpsgSign[] = [];
     let body = -1;
-    for (const { sign } of starts[start] ?? []) {
-      const condition = sign?.synsem.valence.instructionCondition;
-      if (!sign || sign.type !== "medication-guard-phrase" || !condition?.clinicalGuard || !condition.predicate ||
-          !condition.clinicalCondition || condition.antecedent || condition.alternative || sign.warnings?.length ||
-          condition.sourceStart !== tokens[start].sourceStart || body >= 0 && sign.span.end !== body) return;
-      body = sign.span.end;
-      guards.push(sign);
+    if (starts[start]?.[0].sign?.synsem.valence.instructionCondition?.clinicalGuard) {
+      for (const { sign } of starts[start] ?? []) {
+        const condition = sign?.synsem.valence.instructionCondition;
+        if (!sign || sign.type !== "medication-guard-phrase" || !condition?.clinicalGuard || !condition.predicate ||
+            !condition.clinicalCondition || condition.antecedent || condition.alternative || sign.warnings?.length ||
+            condition.sourceStart !== tokens[start].sourceStart || body >= 0 && sign.span.end !== body) return;
+        body = sign.span.end;
+        guards.push(sign);
+      }
+    } else {
+      const states = guardReadings(starts, start);
+      if (!states || states.some(sign => sign.synsem.valence.instructionCondition!.sourceStart !== tokens[start].sourceStart)) return;
+      guards.push(...states);
+      body = guards[0].span.end;
     }
     if (!guards.length) return;
     const delimiters = starts[body];
@@ -12746,16 +12763,20 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     if (start === limit) return;
   }
   if (members.length < 2) return;
+  const indications = !members[0].guards[0].synsem.valence.instructionCondition!.clinicalGuard;
+  if (members.some(arm => !arm.guards[0].synsem.valence.instructionCondition!.clinicalGuard !== indications)) return;
   const localEnd = new Int32Array(limit), completeEnds = new Uint8Array(limit + 1);
   const guardedBody = new Int32Array(limit), selectedOperand = new Int32Array(limit);
   for (const arm of members) {
     localEnd.fill(arm.end, arm.start, arm.end);
     completeEnds[arm.end] = 1;
     if (arm.start) localEnd[arm.start - 1] = -arm.end;
-    if (!scalarMeasuredHead(arm.head, arm.amount)) continue;
     const route = soleGuardLeaf(starts, arm.amount.span.end);
     const hasRoute = route && scalarFields(route) === ScalarField.Route && !route.synsem.head.route?.attachmentClass;
-    if (!closedGuardEvent(starts, hasRoute ? route.span.end : arm.amount.span.end, arm.end)) continue;
+    const eventStart = hasRoute ? route.span.end : arm.amount.span.end;
+    if (eventStart === arm.end || !scalarMeasuredHead(arm.head, arm.amount, indications ?
+        { start: tokens[eventStart].sourceStart, end: tokens[arm.end - 1].sourceEnd } : undefined) ||
+        !closedGuardEvent(starts, eventStart, arm.end)) continue;
     guardedBody[arm.start] = arm.head.span.start;
     selectedOperand[arm.amount.span.start] = arm.amount.span.end;
     if (arm.guards[0].span.end < arm.head.span.start)
@@ -12765,6 +12786,8 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   let grounded = members.every(arm => guardedBody[arm.start] !== 0 &&
     (!arm.start || tokens[arm.start - 2].sourceEnd <= tokens[arm.start - 1].sourceStart &&
       tokens[arm.start - 1].sourceEnd <= tokens[arm.start].sourceStart));
+  if (indications && !grounded) return;
+  let certifiedIndications: HpsgSign | undefined;
   return {
     completeProduct: grounded ? (inventory: GuardLexicon, uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined) => {
       grounded = false;
@@ -12795,18 +12818,19 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       const result = root.synsem.cont.utterance;
       if (!result || result.members.length !== chosen.length ||
           !result.members.every((item, i) => item.synsem === chosen[i].synsem)) return;
+      if (indications) certifiedIndications = root;
       return root;
     } : undefined,
     admits(start: number, end: number): boolean {
       const bound = localEnd[start];
       // The selected fronted guard takes its fully measured consequent.
       // Preserve every local complement of the explicit Action.
-      if (guardedBody[start] && end > guardedBody[start] && end < bound ||
-          selectedOperand[start] && end > selectedOperand[start]) return false;
+      if (!indications && (guardedBody[start] && end > guardedBody[start] && end < bound ||
+          selectedOperand[start] && end > selectedOperand[start])) return false;
       return end <= bound || !grounded && (end === -bound || start === 0 && !!completeEnds[end]);
     },
     owns(root: HpsgSign): boolean {
-      if (context.clinicalCache.procedureSpans?.pending?.length) return false;
+      if (context.clinicalCache.procedureSpans?.pending?.length || indications && root !== certifiedIndications) return false;
       const u = root.synsem.cont.utterance;
       if (u?.kind !== "independent" || u.members.length !== members.length ||
           u.links.length !== members.length - 1 || u.pending) return false;
@@ -12817,7 +12841,8 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
         const binding = s.head.dose?.actionBinding, origin = arm.head.synsem.valence.instructionActions![0];
         const link = u.links[index - 1];
         return !!guard && !!selected && conditions!.length === 1 && !item.choice && !item.daughters &&
-          frontedPrimaryCondition(s, guard) && !!binding && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(origin) &&
+          (frontedPrimaryCondition(s, guard) || indications && measuredIndication(s) === guard) &&
+          !!binding && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(origin) &&
           arm.guards.some(g => g.synsem.valence.instructionCondition!.predicate === guard.predicate) &&
           item.sourceRange.start === tokens[arm.start].sourceStart && item.sourceRange.end === tokens[arm.end - 1].sourceEnd &&
           guard.targetEnd <= item.sourceRange.end && (!link || link.kind === "independent" && link.from === index - 1 &&
