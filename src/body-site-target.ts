@@ -210,12 +210,26 @@ export function bodySiteSelectionIncludes(target: CanonicalSiteExpr, member: Can
     (member.administrationTargetCount === undefined || member.administrationTargetCount === 1);
 }
 
-/** Only opposite sides of one registered administration region prove
- * disjoint recipients. Refined selectors (including ear and ear canal)
- * use the same identity as containment. Counts cannot prove exclusion. */
-export function disjointBodySiteSelections(target: CanonicalSiteExpr, member: CanonicalSiteExpr): boolean {
+/** A conditional exclusion can select one of these mutually exclusive
+ * administration sites. Unrelated codes in an open terminology do not
+ * by themselves establish disjointness. */
+const DISTINCT_ADMINISTRATION_REGIONS = new Set([
+  "81745001", // Eye
+  "117590005", // Ear, including the equivalent ear canal selector
+  "1797002" // Naris
+]);
+
+/** An elliptical recipient must be the opposite side of the same
+ * region. A named hold can also exclude a distinct registered region.
+ * Counts and differences in surface wording cannot prove exclusion. */
+export function disjointBodySiteSelections(
+  target: CanonicalSiteExpr, member: CanonicalSiteExpr, use: "ellipsis" | "withholding"
+): boolean {
   const left = bodySiteSelectionIdentity(target), right = bodySiteSelectionIdentity(member);
-  if (!left || !right || bodySiteSelectionBase(left.siteCode) !== bodySiteSelectionBase(right.siteCode)) return false;
+  if (!left || !right) return false;
+  const a = bodySiteSelectionBase(left.siteCode), b = bodySiteSelectionBase(right.siteCode);
+  if (a !== b) return use === "withholding" && !target.spatialRelation && !member.spatialRelation &&
+    DISTINCT_ADMINISTRATION_REGIONS.has(a) && DISTINCT_ADMINISTRATION_REGIONS.has(b);
   return left.lateralityCode === SNOMED_CT_LEFT_QUALIFIER_CODE && right.lateralityCode === SNOMED_CT_RIGHT_QUALIFIER_CODE ||
     right.lateralityCode === SNOMED_CT_LEFT_QUALIFIER_CODE && left.lateralityCode === SNOMED_CT_RIGHT_QUALIFIER_CODE;
 }

@@ -5064,7 +5064,7 @@ function incompatibleNominalTarget(target: SelectedCalendarTarget, member: HpsgU
     const site = member.synsem.valence.site;
     return Boolean(site && !site.coordination && hasSiteCode(site) && !dose.comparator &&
       (dose.allocation === "per-target" || doseUnitUsesTargetScope(dose.unit, dose.allocation)) &&
-      disjointBodySiteSelections(target.site, site));
+      disjointBodySiteSelections(target.site, site, "withholding"));
   }
   if (!target.dose || dose.comparator) return false;
   // Unknown comparison is not a contradiction. A future strength could
@@ -9270,7 +9270,7 @@ function join(
       !condition && connector && recipientSource.head.method && timedRecipientFragment(latestSuccessorSign) &&
       hasRecurringTiming(recipientSource.head.schedule) &&
       (!nextSite.routeHint || nextSite.routeHint === (recipientSource.head.route?.code ?? previousSite.routeHint ?? recipientSource.head.method.defaultRoute)) ||
-      sequential && recipientFragment(latestSuccessorSign) && disjointBodySiteSelections(previousSite, nextSite) &&
+      sequential && recipientFragment(latestSuccessorSign) && disjointBodySiteSelections(previousSite, nextSite, "ellipsis") &&
       Boolean(selectedRecipientDelay(predecessor, connective, context)));
   if (eventEllipsis && !weekdayPair && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
