@@ -2,7 +2,7 @@ import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { standardAmountRoleCode } from "./canonical/course";
-import { boundaryContextCoding, sourceOnlyAdministrationText, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText } from "./canonical/format-course";
+import { boundaryContextCoding, sourceOnlyAdministrationText, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay } from "./canonical/format-course";
 import { registeredMethodManner, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
 import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
@@ -138,7 +138,8 @@ function registeredDoseUnitLabel(text: string,
 function untranslatedUnit(unit: string | undefined, locale: string,
   element?: FhirR6PrimitiveElement): boolean {
   const text = unit?.trim();
-  if (!text || suppliedTranslation(locale, element)) return false;
+  if (!text) return Boolean(missingCompanionWording(element, locale));
+  if (suppliedTranslation(locale, element)) return false;
   const normalized = normalizeUnit(text);
   const labels = selectedDoseUnitLabels(locale);
   const label = labels?.[text.toLowerCase()] ?? (normalized ? labels?.[normalized.toLowerCase()] : undefined);
@@ -418,6 +419,8 @@ function untranslatedAmountRole(role: Wording | undefined, locale: string): bool
     if (amountRoleCodingApplies(text, coding) &&
         missingCompanionWording(coding._display, locale, standard)) return true;
   }
+  if (standard && !text) return Boolean(independentAmountRoleText(role, standard) ||
+    missingCompanionWording(role._text, locale, standard));
   if (standard && !independentAmountRoleText(role, standard))
     return Boolean(missingCompanionWording(role._text, locale, standard));
   return Boolean(!text && missingCompanionWording(role._text, locale)) ||
@@ -428,7 +431,9 @@ function untranslatedPrnReason(
   reason: CanonicalPrnReasonExpr, raw: Wording | undefined, locale: string, sourceLocale?: string
 ): boolean {
   const i18n = localizedValue(reason.i18n, locale) !== undefined
-    ? reason.i18n : getPrnReasonTextFallbackI18n(reason) ?? reason.i18n;
+    ? reason.i18n : getPrnReasonTextFallbackI18n(reason, locale) ?? reason.i18n;
+  if (!reason.text?.trim() && !reason.coding?.display?.trim() &&
+      !localizedValue(i18n, locale) && missingCompanionWording(raw?._text, locale)) return true;
   if (untranslatedWording({ text: reason.text, coding: reason.coding ? [reason.coding] : undefined,
       _text: raw?._text }, locale, "prn", i18n, sourceLocale)) return true;
   const spatial = reason.spatialRelation;
@@ -545,7 +550,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   if (timing) {
     const coding = (preferredPreviewTimingCoding({ code: timing }) ??
       timing.coding?.find(item => item.display?.trim())) as FhirCoding | undefined;
-    const stock = coding && isPreviewTimingCoding(coding) &&
+    const stock = coding && isPreviewTimingCoding(coding) && !independentTimingDisplay(coding) &&
       (!timing.text?.trim() || timing.text === coding.code || timing.text === coding.display);
     if (!stock && untranslatedWording({ ...timing, coding: coding ? [coding] : undefined },
         locale, "concept", undefined, sourceLocale)) return true;

@@ -2823,11 +2823,11 @@ function trailingTimeArgument(
     const governor = governorIndex >= start && governorIndex < index &&
       parts.slice(governorIndex + 1, index).every(part => EVENT_ARTICLE_TOKENS.has(key(part)))
       ? governingRelation : undefined;
-    // A governed choice is one complete Time. Test it before a later suffix
-    // can strand the first clock and its connector on the Object.
+    // A complete governed clock list is one Time. A later suffix must not
+    // strand the first clock and its connector on the Object.
     if (governor !== undefined && relationHasGrammarFeature(governor, "timeComplement") &&
-        canonical.some(word => coordinationConnectorKind(word) === "disjunction")) {
-      const clocks = referenceClocksAt(parts, index, input, offset, options);
+        canonical.some(word => isClockListSeparator(word) || coordinationConnectorKind(word) === "disjunction")) {
+      const clocks = referenceClocksAt(parts, index, input, offset, options, false, end);
       if (clocks?.extent === end && clocks.args.length === 1)
         return { start: index, argument: clocks.args[0] };
     }
@@ -2882,11 +2882,17 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         c.duration.span.start === c.offset + first.sourceStart && c.duration.span.end === c.offset + last.sourceEnd)
       time = { start: bounds.start, argument: { ...c.duration, role: AdviceArgumentRole.Time, relation: c.relation } };
   }
+  // The Duration parser has already attached the governor. Split only a
+  // complete terminal span, never a relative Time or part of a longer Object.
+  const terminalDuration = !time && c.relIndex >= c.argumentStart && c.relation === AdviceRelation.For &&
+    c.duration?.relation === c.relation && c.duration.span &&
+    c.duration.span.start === c.offset + c.parts[c.relIndex].sourceStart &&
+    c.duration.span.end === c.offset + c.parts[c.segmentEnd - 1].sourceEnd ? c.duration : undefined;
   const timeRelation = time && c.relIndex >= c.argumentStart && c.relIndex < time.start &&
     relationHasGrammarFeature(c.relation, "timeComplement") &&
     c.parts.slice(c.relIndex + 1, time.start).every(part => EVENT_ARTICLE_TOKENS.has(key(part)));
   const objectEnd = Math.min(c.separableParticleIndex ?? c.segmentEnd,
-    timeRelation ? c.relIndex : time?.start ?? c.segmentEnd);
+    timeRelation || terminalDuration ? c.relIndex : time?.start ?? c.segmentEnd);
   const object = objectEnd > c.argumentStart
     ? argumentFromParts(c.parts, c.argumentStart, objectEnd, c.input, AdviceArgumentRole.Object, c.options)
     : undefined;
@@ -2896,9 +2902,9 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     !object.coding && !object.codings?.length && !object.i18n && c.amount?.quantity && c.amount.span &&
     c.amount.span.start === c.offset + c.parts[c.argumentStart]?.sourceStart &&
     c.amount.span.end === c.offset + c.parts[objectEnd - 1]?.sourceEnd;
-  return { args: parsedArgs(amountOnly ? undefined : object, selectedDuration,
+  return { args: parsedArgs(amountOnly ? undefined : object, selectedDuration ?? terminalDuration,
     time && timeRelation ? { ...time.argument, relation: c.relation } : time?.argument
-  ), ...(ownsTemporalTail ? {
+  ), ...(terminalDuration ? { ownsFrameRelation: true as const, tailRelationIndex: -1 } : ownsTemporalTail ? {
     ...(c.relIndex >= time!.start && c.offset + c.parts[c.relIndex].sourceEnd <= c.duration!.span!.end
       ? { ownsFrameRelation: true as const } : {}), tailRelationIndex: -1
   } : {}) };
@@ -4881,7 +4887,8 @@ function elapsedClockAt(
 }
 
 function referenceClocksAt(
-  parts: Lexeme[], start: number, input: string, offset: number, options?: ParseOptions, relativeLimits = false
+  parts: Lexeme[], start: number, input: string, offset: number, options?: ParseOptions, relativeLimits = false,
+  governedTimeEnd?: number
 ): { args: AdviceArgument[]; end: number; extent: number } | undefined {
   let args: AdviceArgument[] | undefined;
   let next = start, end = start, extent = start;
@@ -4915,9 +4922,9 @@ function referenceClocksAt(
     next = end + 1;
     if (parts[end]?.original === "," && coordinationConnectorKind(key(parts[next])) !== "unknown") next++;
   }
-  if (alternative && args) {
-    // Keep the complete choice at the existing Time nominal owner; separate
-    // arguments would assert both clocks on this referenced Activity.
+  if (args && (alternative || args.length > 1 && extent === governedTimeEnd)) {
+    // Preserve the original connector on a governed Time or an alternative.
+    // Other referenced Activities still receive individual conjunctive clocks.
     const complete = argumentFromParts(parts, firstClockStart, extent, input, AdviceArgumentRole.Time, options);
     if (!complete) return undefined;
     args = [{ ...complete, role: AdviceArgumentRole.Time, relation: args[0].relation,

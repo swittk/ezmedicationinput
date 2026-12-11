@@ -6,7 +6,7 @@ import { normalizeEmittedSemanticMarkers, projectNativeR5Course, projectNativeR5
 import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
   appendMedicationExcludedWeekdaysText, unevaluatedExpressionText,
-  rateRangePreview, formatDoseLimits } from "./canonical/format-course";
+  rateRangePreview, formatDoseLimits, independentTimingDisplay } from "./canonical/format-course";
 import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel, clauseForAdministration, doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { courseFromR6, courseToR6, projectFreshlyCompiledCourseToR6, administrationToR5, rangeFromFhir, unchangedR6SourceDisplay, isR6DosageInstruction } from "./adapters/canonical-course";
 import type { CanonicalCourse, CanonicalAdministration, CanonicalDoseLimit } from "./canonical/course";
@@ -1237,6 +1237,8 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   // The native schedule owns independent Timing.code text. Keep that label
   // visible without promoting arbitrary prose into the compact lexical code.
   const timingLabel = dosage.timing?.code?.text;
+  if (!timingLabel?.trim() && dosage.timing?.code?.coding?.length &&
+      independentTimingDisplay(preferredTimingCoding(dosage.timing, true))) return true;
   if (timingLabel && independentTimingText(timingLabel, dosage.timing?.repeat) &&
       !preferredTimingCoding(dosage.timing!)?.code) return true;
   // Native quantities retain opaque duration units and independent endpoints.
@@ -1375,10 +1377,7 @@ export function formatSig(
     }
     const clause = canonicalFromFhir(dosage, options);
     const localization = resolveSigLocalization(options?.locale, options?.i18n);
-    const displayed = provisionalFhirDisplay(dosage, clause, style, localization, options, false);
-    return appendSourceLessRateRanges(displayed, dosage,
-      resolveCourseLanguage(options?.locale,options?.i18n,localization),
-      localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");
+    return provisionalFhirDisplay(dosage, clause, style, localization, options, false);
   }
   const quantity = dosage.doseAndRate?.[0];
   // Retain source wording for weight-based amounts whose projected dose
@@ -1412,10 +1411,7 @@ export function formatSig(
       }
       return body;
     } : undefined;
-  const displayed = formatCanonicalClause(clause, style, localization, options, nativeDefault);
-  return appendSourceLessRateRanges(displayed, dosage,
-    resolveCourseLanguage(options?.locale,options?.i18n,localization),
-      localization?.locale ?? options?.i18n?.locale ?? options?.locale ?? "en");
+  return formatCanonicalClause(clause, style, localization, options, nativeDefault);
 }
 
 export function formatSigBatch(

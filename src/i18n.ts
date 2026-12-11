@@ -1713,8 +1713,14 @@ function formatSiteThai(
   // the spatial relation itself, rather than an independent primary nominal.
   const renderedMeaning: ThaiRenderedSiteMeaning | undefined = wording ??
     (count !== undefined && count > 1 && clause.site?.spatialRelation ? {} : undefined);
-  const authoredTranslation = localizedValue(clause.site?.i18n, wordingLocale) ??
-    localizedValue(clause.site?.coding?.i18n, wordingLocale);
+  const wholeSite = localizedValue(clause.site?.i18n, wordingLocale);
+  const codingLabel = wholeSite === undefined && localizedValue(clause.site?.coding?.i18n, wordingLocale);
+  // A Coding translation owns just its nominal. A separate landmark,
+  // qualifier or focus restriction must still pass through whole-site rendering.
+  const authoredTranslation = wholeSite ?? (codingLabel && (!text || text === clause.site?.coding?.display ||
+    resolvedSite?.coding?.code && resolvedSite.coding.code === codingCode &&
+    !resolvedSite.features.qualifier && !resolvedSite.spatialRelation && !resolvedSite.nominalModifiers?.length)
+    ? codingLabel : undefined);
   const selectedLaterality = text ? splitBodySiteLaterality(resolvedSite?.canonical ?? normalizeBodySiteKey(text)) : undefined;
   const baseTranslation = selectedLaterality
     ? THAI_SITE_DEFINITION_TRANSLATIONS[selectedLaterality.baseText] ?? THAI_SITE_TRANSLATIONS[selectedLaterality.baseText]
@@ -2088,7 +2094,7 @@ function translatePrnReasonThai(reason: CanonicalPrnReasonExpr, locale: string, 
   const sourceIsThai = Boolean(sourceText && /[\u0E00-\u0E7F]/u.test(sourceText));
   const reasonTranslation = localizedValue(reason.i18n, locale);
   const fallbackTranslation = sourceIsThai || !reasonTranslation
-    ? localizedValue(getPrnReasonTextFallbackI18n(reason), locale) : undefined;
+    ? localizedValue(getPrnReasonTextFallbackI18n(reason, locale), locale) : undefined;
   const translated = reasonTranslation ?? fallbackTranslation;
   const coding = reason.coding;
   const system = codingSystemWithSnomedDefault(coding);

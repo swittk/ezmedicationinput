@@ -310,9 +310,9 @@ describe("site-qualified withholding retains the original timing choice", () => 
     for (const locale of ["en", "th"] as const) {
       const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
       expect(text.match(locale === "en" ? /Choose one:/g : /เลือกอย่างใดอย่างหนึ่ง:/g)).toHaveLength(1);
-      expect.soft(text).toMatch(locale === "en"
-        ? /right eye[^.;\n]*\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu
-        : /ตาขวา[^.;\n]*เว้นแต่\s*ปวดตา/u);
+      const options = q622901Alternatives(text, locale);
+      expect(options).toHaveLength(2);
+      for (const option of options) expectRightEyeException(option, locale);
     }
     expect(JSON.stringify(input)).toBe(saved);
   });
@@ -720,6 +720,12 @@ import type { HpsgClauseContext as Q622901Context } from "../src/hpsg/rule-conte
 function q622901Views(parsed: ReturnType<typeof parseSig>) {
   return [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)];
 }
+function expectRightEyeException(option: string, locale: "en" | "th") {
+  expect(option).toMatch(locale === "en"
+    ? /right eye[^.;\n]*\bunless\s+(?:eye pain|pain in (?:the )?eye)(?=\s*(?:[.;)]|$))/iu
+    : /ตาขวา[^.;\n]*เว้นแต่\s*ปวดตา(?=\s*(?:[.;)]|$))/u);
+}
+
 function q622901Alternatives(text: string, locale: "en" | "th") {
   const prefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
   expect(text.split(prefix)).toHaveLength(2);
@@ -875,9 +881,7 @@ describe("FULL622901 complete timing and successor owners", () => {
             ? /left eye(?:(?!right eye|[.;\n]).)*/iu : /ตาซ้าย(?:(?!ตาขวา|[.;\n]).)*/u)?.[0];
           expect(left).not.toMatch(locale === "en" ? /\b(?:unless|if|except|omit|skip|pain)\b/iu
             : /เว้นแต่|ถ้า|หาก|งด|ปวดตา/u);
-          expect(option).toMatch(locale === "en"
-            ? /right eye[^.;\n]*\bunless\s+(?:eye pain|pain in (?:the )?eye)\b/iu
-            : /ตาขวา[^.;\n]*เว้นแต่\s*ปวดตา/u);
+          expectRightEyeException(option, locale);
         }
       }
       expect(input).toStrictEqual(before);

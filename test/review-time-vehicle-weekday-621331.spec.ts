@@ -35,6 +35,11 @@ function expectPositiveWeekdays(en: string, th: string, style: "short" | "long")
   expect(thaiDays).not.toMatch(/เสาร์|อาทิตย์/u);
 }
 
+function expectWeekendExclusion(en: string, th: string) {
+  expect(en.split(/\bexcept\b/iu).slice(1)).toEqual([expect.stringMatching(/^\s*Saturday and Sunday\.?$/u)]);
+  expect(th.split("ยกเว้น").slice(1)).toEqual([expect.stringMatching(/^\s*วันเสาร์\s*และ\s*วันอาทิตย์\.?$/u)]);
+}
+
 describe("FULL621331 registered Time, locative Container and weekday positions", () => {
   it.each([
     ["the evening meal", "อาหารเย็น", false],
@@ -141,8 +146,7 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
         const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
         expectPositiveWeekdays(en, th, style);
         expect(en).toContain("except"); expect(th).toContain("ยกเว้น");
-        expect(en).toContain("except Saturday and Sunday");
-        expect(th).toMatch(/ยกเว้นวันเสาร์\s*และ\s*วันอาทิตย์/u);
+        expectWeekendExclusion(en, th);
         if (frequency === 5) {
           expect(en).toContain(style === "short" ? "5x/1wk" : "5 times weekly");
           expect(en).toMatch(style === "short" ? /08:00/u : /8:00 am/u);
@@ -162,8 +166,9 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
       const before = structuredClone(input);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(en).toContain("daily"); expect(en).toContain("except Saturday and Sunday"); expect(en).not.toContain("Monday");
-      expect(th).toContain("วันละครั้ง"); expect(th).toMatch(/ยกเว้นวันเสาร์\s*และ\s*วันอาทิตย์/u); expect(th).not.toContain("จันทร์");
+      expect(en).toContain("daily"); expect(en).not.toContain("Monday");
+      expect(th).toContain("วันละครั้ง"); expect(th).not.toContain("จันทร์");
+      expectWeekendExclusion(en, th);
       expect(input).toStrictEqual(before);
     }
   });
@@ -193,8 +198,7 @@ describe("FULL622901 weekly clock observation", () => {
         expect(en).toMatch(style === "short" ? /08:00/u : /8:00 am/u);
         expect(th).toContain("08:00");
         expectPositiveWeekdays(en, th, style);
-        expect(en).toContain("except Saturday and Sunday");
-        expect(th).toMatch(/ยกเว้นวันเสาร์\s*และ\s*วันอาทิตย์/u);
+        expectWeekendExclusion(en, th);
       }
       expect(input).toStrictEqual(before);
     }

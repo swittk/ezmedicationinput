@@ -4276,17 +4276,16 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   }
   const nominal = courseEndNominalAt(context, start);
   if (!nominal) return undefined;
-  const { clock, next, relativeDay, definition } = nominal;
-  let nominalLength = nominal.nominalLength;
-  let event: ReturnType<typeof activityEventNominalAt>;
-  if (!relativeDay) {
-    if (!definition) {
-      event = activityEventNominalAt(context, next);
-      if (!event || !event.activity && !event.hasEventPhase || actionEventRelationAt(context, start) ||
-          sourceRangeAttachmentClass(context, lead.sourceStart, context.tokens[event.end - 1].sourceEnd) !== "administration")
-        return undefined;
-      nominalLength = event.end - next;
-    }
+  const { clock, next, relativeDay } = nominal;
+  let { nominalLength, definition } = nominal;
+  const event = !relativeDay && (!definition || definition.kind === "event" && context.tokens[next + nominalLength])
+    ? activityEventNominalAt(context, next) : undefined;
+  if (event?.hasEventPhase && event.end > next + nominalLength) definition = undefined;
+  if (!relativeDay && !definition) {
+    if (!event || !event.activity && !event.hasEventPhase || actionEventRelationAt(context, start) ||
+        sourceRangeAttachmentClass(context, lead.sourceStart, context.tokens[event.end - 1].sourceEnd) !== "administration")
+      return undefined;
+    nominalLength = event.end - next;
   }
   // Every selected end nominal owns the same optional clock complement. It
   // remains part of the ending instruction, never a new recurring dose clock.

@@ -5369,17 +5369,25 @@ describe("FULL6288888445 course directions and branch scope", () => {
     const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 6 };
     for (const input of [Q628888.importCanonicalCourse(source), fresh(Q628888.toFhirR5Dosages(source)), fresh(source)]) {
       const before = structuredClone(input);
-      for (const locale of ["en", "th"] as const) {
-        const text = Q628888.formatSig(input, "long", { ...en, locale });
+      for (const locale of ["en", "th"] as const) for (const style of ["short", "long"] as const) {
+        const text = Q628888.formatSig(input, style, { ...en, locale });
         const prefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
         const conditional = locale === "en" ? " only if " : " เฉพาะเมื่อ ";
         const branches = (text.match(/\(\d+\) \(\d+\)/gu) ?? []).map(pair => pair.match(/\d+/gu)!);
         expect(branches).toHaveLength(2);
         expect(new Set([...branches[0], ...branches[1]]).size).toBe(4);
-        for (const [parent, child] of branches) {
-          expect(text).toContain(prefix + "(" + child + ")" + conditional + "(" + parent + ").");
-        }
+        const choices = branches.map(([parent, child]) => "(" + child + ")" + conditional + "(" + parent + ")");
+        expect(text).toContain(prefix + choices.join(locale === "en" ? " or " : " หรือ ") + ".");
         expect(text.split(conditional)).toHaveLength(3);
+      }
+      for (const [slot, time] of [
+        ["early", "2027-01-01T10:00:00+00:00"], ["late", "2027-01-02T16:00:00+00:00"]
+      ]) {
+        const alternativeChoices = { first: "appointment", second: "appointment", slot };
+        expect(Q628888.nextDueDosesDetailed(input, { ...query, alternativeChoices }).map(dose => dose.time))
+          .toEqual([time]);
+        expect(Q628888.calculateTotalUnits({ dosage: input, ...query, alternativeChoices,
+          durationValue: 2, durationUnit: Q628888.FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 1, unit: "tab" });
       }
       for (const [first, second, slot, hours] of [
         ["standard", "standard", undefined, ["08", "08"]],

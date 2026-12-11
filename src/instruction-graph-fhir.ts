@@ -1152,10 +1152,13 @@ export function isModeledConditionExtension(extension: FhirExtension): boolean {
   const fields = extension.extension;
   const rebuilt = buildConditionExtension(condition).extension;
   if (equalStructuredValues(fields, rebuilt)) return true;
-  if (!fields || !rebuilt || fields.length !== rebuilt.length || "operator" in condition) return false;
+  return !!fields && !!rebuilt && sameModeledConditionFields(fields, rebuilt);
+}
 
-  // Match occurrences within each field name. The order of translations
-  // relative to one another matters, their positions among singletons do not.
+function sameModeledConditionFields(fields: readonly FhirExtension[], rebuilt: readonly FhirExtension[]): boolean {
+  if (fields.length !== rebuilt.length) return false;
+  // Compare named occurrences in the same order within each group. Recurse
+  // only into modeled wrappers; operands and translations retain their order.
   const byName = new Map<string, FhirExtension[]>();
   for (const field of rebuilt) {
     const group = byName.get(field.url);
@@ -1164,7 +1167,11 @@ export function isModeledConditionExtension(extension: FhirExtension): boolean {
   }
   for (let index = fields.length - 1; index >= 0; index--) {
     const field = fields[index];
-    if (!equalStructuredValues(field, byName.get(field.url)?.pop())) return false;
+    const expected = byName.get(field.url)?.pop();
+    if (!expected) return false;
+    if ((field.url === "condition" || field.url === "measurement") && field.extension && expected.extension) {
+      if (!sameModeledConditionFields(field.extension, expected.extension)) return false;
+    } else if (!equalStructuredValues(field, expected)) return false;
   }
   return true;
 }

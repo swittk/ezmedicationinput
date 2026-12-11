@@ -191,8 +191,12 @@ describe("complete clinical owners after measured and selected nominals", () => 
         const breakfast = clauses.filter(clause => (locale === "en" ? /\bbreakfast\b/iu : /อาหารเช้า/u).test(clause));
         const bedtime = clauses.filter(clause => (locale === "en" ? /\bbedtime\b/iu : /ก่อนนอน/u).test(clause));
         const nauseaTriggersHold = locale === "en"
-          ? /\b(?:if|when)\s+(?:you\s+(?:have|feel)\s+)?nausea\b/iu
-          : /(?:หาก|ถ้า|เมื่อ)\s*(?:มี(?:อาการ)?)?\s*คลื่นไส้/u;
+          ? /\b(?:if|when)\s+(?:you\s+(?:have|feel)\s+)?nausea(?:\s+is\s+present)?\s*(?=$|,\s*(?:hold|omit|skip)\b)/iu
+          : /(?:หาก|ถ้า|เมื่อ)\s*(?:มี(?:อาการ)?)?\s*คลื่นไส้\s*(?=$|,?\s*(?:งด|ห้าม))/u;
+        expect(locale === "en" ? "Hold both doses when nausea is present" : "งดทั้งสองมื้อเมื่อมีอาการคลื่นไส้")
+          .toMatch(nauseaTriggersHold);
+        expect(locale === "en" ? "Hold both doses when nausea resolves" : "งดทั้งสองมื้อเมื่อคลื่นไส้หายแล้ว")
+          .not.toMatch(nauseaTriggersHold);
         const shared = clauses.some(clause => nauseaTriggersHold.test(clause) &&
           (locale === "en" ? /\b(?:hold|omit|skip)\s+both\s+doses\b/iu : /(?:งด|ห้าม)[^.;\n]*ทั้ง(?:สอง|2)/u).test(clause));
         expect(breakfast.length).toBeGreaterThan(0);
@@ -209,8 +213,8 @@ describe("complete clinical owners after measured and selected nominals", () => 
             ? /\b(?:hold|omit|skip)\s+both\s+doses\b/iu
             : /(?:งด|ห้ามรับประทาน)[^.;\n]*ทั้ง(?:สอง|2)/u).test(clause));
         const positiveNauseaException = locale === "en"
-          ? /\bunless\s+(?:you\s+(?:have|experience)\s+)?\(?\s*nausea\s*\)?(?=[\s,.;]|$)/iu
-          : /เว้นแต่\s*(?:มี(?:อาการ)?\s*)?\(?\s*คลื่นไส้\s*\)?(?=[\s,.;]|$)/u;
+          ? /\bunless\s+(?:you\s+(?:have|experience)\s+)?\(?\s*nausea\s*\)?\s*(?=[,.;]|$)/iu
+          : /เว้นแต่\s*(?:มี(?:อาการ)?\s*)?\(?\s*คลื่นไส้\s*\)?\s*(?=[,.;]|$)/u;
         const nauseaAbsentAdmission = locale === "en"
           ? /\bonly\s+if\s+(?:not\s*\(\s*dizziness\s*\)\s+and\s+)?not\s*\(\s*nausea\s*\)/iu
           : /เฉพาะเมื่อ\s*(?:ไม่\s*\(\s*เวียนศีรษะ\s*\)\s*และ\s*)?ไม่\s*\(\s*คลื่นไส้\s*\)/u;
@@ -2082,7 +2086,12 @@ describe("FULL6280349120 exact measurement text and independent stage boundaries
           due(input, early, [[first, 1], [morning, 2]], "tab");
           expect(review628034.nextDueDosesDetailed(input, early).some(item =>
             item.administration.amounts?.[0].quantity?.value === 3)).toBe(false);
-          expect(() => supply(fourth, 24)).toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+          const visit = supply(fourth, 24);
+          expect(visit).toMatchObject({ totalUnits: 2, unit: "tab" });
+          expect(visit.explanation).toContain("independently dated appointments");
+          expect(visit.explanation).toContain("were not counted");
+          expect(() => supply("2027-01-03T00:00:00Z", 24))
+            .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
         } else {
           due(input, early, [[first, 1], [morning, 2], [evening, 3]], "tab");
           due(input, { ...early, from: afternoon }, [[evening, 3]], "tab");
@@ -2094,6 +2103,107 @@ describe("FULL6280349120 exact measurement text and independent stage boundaries
       }
       expect(course).toStrictEqual(original);
     }
+  });
+
+  it("FULL6290763737 I02 I03 keeps the dated visit once through shared and ordinary induction", () => {
+    const visit = "2027-01-04T09:00:00+00:00";
+    const dated = { kind: "administration" as const, amounts: [{ quantity: { value: 2, unit: "tab" } }],
+      schedule: { explicitEvents: ["2027-01-04T09:00:00Z"] } };
+    const dependent = { kind: "administration" as const, amounts: [{ quantity: { value: 3, unit: "tab" } }],
+      schedule: { recurrence: { ...daily(), clocks: ["20:00:00"], count: 1 } } };
+    for (const shared of [true, false]) for (const count of [2, 1])
+      for (const order of [[dated, dependent], [dependent, dated]]) {
+        const course: review628034.CanonicalCourse = { kind: "course", stages: [
+          { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+            schedule: { recurrence: { ...daily(), clocks: ["08:00:00"], courseLength: clip(),
+              ...(shared ? { sharedCount: { groupId: "induction", count } } : { count }) } } }] },
+          { administrations: order }
+        ] };
+        const original = structuredClone(course);
+        for (const input of forms(course)) {
+          const before = structuredClone(input);
+          const supply = (from: string, durationValue: number) =>
+            calculateTotalUnits({ dosage: input, ...early, from, durationValue, durationUnit: hour });
+          due(input, early, count === 2 ? [[first, 1], [visit, 2]] : [[first, 1], [late, 3], [visit, 2]], "tab");
+          const fourth = "2027-01-04T00:00:00Z";
+          due(input, { ...early, from: fourth }, [[visit, 2]], "tab");
+          const known = supply(fourth, 24);
+          expect(known).toMatchObject({ totalUnits: 2, unit: "tab" });
+          expect(supply(start, 72)).toMatchObject({ totalUnits: count === 2 ? 3 : 6, unit: "tab" });
+          if (count === 2) {
+            expect(known.explanation).toContain("were not counted");
+            expect(() => supply("2027-01-03T00:00:00Z", 24))
+              .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+          }
+          expect(input).toStrictEqual(before);
+        }
+        expect(course).toStrictEqual(original);
+      }
+  });
+
+  it("FULL6290763737 I04 retains a known second weekly induction after an unresolved first cycle", () => {
+    const course: review628034.CanonicalCourse = {
+      kind: "course", cycleCount: 2, cycleInterval: { value: 7, unit: "d" },
+      stages: [
+        { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+          schedule: { recurrence: { ...daily(), clocks: ["08:00:00"], count: 2, courseLength: clip() } } }] },
+        { start: { anchor: "previous-phase-next-day" }, administrations: [{
+          kind: "administration", amounts: [{ quantity: { value: 2, unit: "tab" } }],
+          schedule: { recurrence: { ...daily(), clocks: ["09:00:00"], count: 1 } }
+        }] }
+      ]
+    };
+    const original = structuredClone(course);
+    for (const input of forms(course)) {
+      const before = structuredClone(input);
+      const third = "2027-01-03T00:00:00Z";
+      const supply = (from: string, days: number) =>
+        calculateTotalUnits({ dosage: input, ...early, from, durationValue: days * 24, durationUnit: hour });
+      due(input, { ...early, from: third }, [["2027-01-09T08:00:00+00:00", 1]], "tab");
+      const second = supply(third, 8);
+      expect(second).toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(second.explanation).toContain("were not counted");
+      expect(supply(start, 9)).toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(() => supply(third, 1)).toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+      expect(input).toStrictEqual(before);
+    }
+    expect(course).toStrictEqual(original);
+  });
+
+  it("FULL6290763737 I05 completes a recorded twelve-hour infusion under a rolling limit without a count", () => {
+    const stamp = "2027-01-02T08:00:00Z", next = "2027-01-03T09:00:00+00:00";
+    const course: review628034.CanonicalCourse = { kind: "course", stages: [
+      { administrations: [{
+        kind: "administration", sourceMember: 0, amounts: [{ quantity: { value: 250, unit: "mL" } }],
+        schedule: { explicitEvents: [stamp], recurrence: {
+          courseLength: clip(), occurrenceDuration: 12, occurrenceDurationUnit: hour } },
+        limits: [{ scope: "period", amount: { value: 250, unit: "mL" }, period: { value: 24, unit: "h" } }]
+      }] },
+      { start: { anchor: "previous-phase-next-day" }, administrations: [{
+        kind: "administration", sourceMember: 1, amounts: [{ quantity: { value: 500, unit: "mL" } }],
+        schedule: { recurrence: { ...daily(), clocks: ["09:00:00"], count: 1 } }
+      }] }
+    ] };
+    const original = structuredClone(course);
+    for (const input of forms(course)) {
+      const before = structuredClone(input);
+      const third = "2027-01-03T00:00:00Z";
+      const recorded = { ...early, from: "2027-01-02T12:00:00Z", priorDoseTimes: [stamp] };
+      const saved = structuredClone(recorded);
+      due(input, early, [[first, 250], [next, 500]], "mL");
+      expect(calculateTotalUnits({ dosage: input, ...early, durationValue: 48, durationUnit: hour }))
+        .toMatchObject({ totalUnits: 750, unit: "mL" });
+      due(input, recorded, [[next, 500]], "mL");
+      expect(calculateTotalUnits({ dosage: input, ...recorded, from: third, durationValue: 24, durationUnit: hour }))
+        .toMatchObject({ totalUnits: 500, unit: "mL" });
+      const external = { ...recorded, priorDoseTimes: ["2027-01-01T18:00:00Z"] };
+      due(input, external, [], "mL");
+      expect(() => calculateTotalUnits({ dosage: input, ...external, from: third, durationValue: 24, durationUnit: hour }))
+        .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+      expect(recorded).toStrictEqual(saved);
+      expect(input).toStrictEqual(before);
+    }
+    expect(course).toStrictEqual(original);
   });
 });
 

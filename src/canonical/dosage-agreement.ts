@@ -360,9 +360,24 @@ function sameSelectedStateWording(
   // selected wording. Compare that wording itself, not duplicate storage.
   if (state?.policy.unknownContent === "exact")
     return a.name === b.name && a.text === b.text && equalStructuredValues(a.wording, b.wording);
+  // A selected state can carry a live measurement even when the nominal
+  // observation key and display stay unchanged. Compare its typed cutoff
+  // with the same owner as an independent measurement condition.
+  if ((a.wording?.measurement || b.wording?.measurement) &&
+      !sameCondition(a.wording?.measurement, b.wording?.measurement, state,
+        comparisonPath(state, path, "wording.measurement"))) return false;
   if (state?.policy.unknownContent !== "indeterminate") return true;
-  // A state without a wording object can still qualify the observation
-  // in its own text (for example, left versus right knee swelling).
+  // A generic display need not repeat a qualifier from the observation.
+  // Require agreement on that independent text as well as the selected label.
+  if (a.text !== b.text && (a.wording && a.text && a.text !== a.name && a.text !== a.wording.text ||
+      b.wording && b.text && b.text !== b.name && b.text !== b.wording.text)) {
+    const names = (x: typeof a, value: string | undefined) => {
+      if (!value || value === x.name || value === x.wording?.text) return true;
+      const labels = x.wording?.i18n;
+      return labels && Object.keys(labels).some(key => labels[key] === value);
+    };
+    if (!names(a, b.text) || !names(b, a.text)) return uncertain(state, path, a, b, "uncompared-modifier");
+  }
   const left = a.wording?.text ?? a.text ?? a.name;
   const right = b.wording?.text ?? b.text ?? b.name;
   if (left === right || left === a.name && right === b.name) return true;

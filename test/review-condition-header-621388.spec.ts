@@ -661,7 +661,9 @@ describe("FULL6252731992 Thai selected pain polarity", () => {
       } else {
         expect(member.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "pain", expected: true, text: "pain" } });
         expect(th).toMatch(/เว้นแต่[^.;]*(?:ปวด|pain)/u);
-        expect(th).toMatch(/เว้นแต่\s*(?:ปวด|pain)(?=[.;]|$)/u);
+        const gargleUnlessPain = /^กลั้วคอ[^.;\n]*เว้นแต่\s*(?:ปวด|pain)(?=[.;]|$)/u;
+        expect("ห้ามกลั้วคอ 10 มิลลิลิตร นาน 30 วินาที วันละ 2 ครั้ง เว้นแต่ pain.").not.toMatch(gargleUnlessPain);
+        expect(th).toMatch(gargleUnlessPain);
         expect(th).not.toMatch(/(?:ใช้)?เมื่อ\s*(?:ปวด|pain)/iu);
       }
       expect(input).toStrictEqual(before);

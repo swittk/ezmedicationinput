@@ -3311,11 +3311,19 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
   // The selected finite condition form is not the nominal that an aspect
   // modifies. Recover that registered noun only for the same coded finding
   // and exact retained form; independently supplied wording stays selected.
-  // A single supplied Coding display is wording, not permission to replace
-  // the caller's label with a registry interpretation of that code.
-  const suppliedDisplay = selectedForm === undefined && !condition.coding && !condition.text.trim() &&
-    !condition.normalized?.trim() && condition.codings?.length === 1
-    ? condition.codings[0].display?.trim() : undefined;
+  // Repeated annotated copies can supply one unambiguous display. Keep the
+  // original Coding entries and their annotations independently addressable.
+  let suppliedDisplay: string | undefined;
+  if (selectedForm === undefined && !condition.coding && !condition.text.trim() &&
+      !condition.normalized?.trim() && condition.codings?.length) {
+    const entries = condition.codings, first = entries[0];
+    suppliedDisplay = first.display?.trim();
+    for (let index = 1; suppliedDisplay && index < entries.length; index++) {
+      const other = entries[index];
+      if (!codingEquivalent(first, other) || first.version !== other.version ||
+          other.display?.trim() !== suppliedDisplay) suppliedDisplay = undefined;
+    }
+  }
   const base = registeredForm !== undefined && selectedForm === registeredForm
     ? localizedValue(definition!.i18n, locale) ?? definition!.text ?? translatedArgumentConcept(condition, locale)
     : !selectedForm && condition.coding && !definition
@@ -3449,8 +3457,10 @@ function localizeConditionRelationText(
   const predicate = relation.condition && realizeCodedCondition(relation.condition, targetLocale, undefined,
     sourceLanguage === targetLanguage);
   if (predicate) {
-    const body = timing && !conditionWordingCoversTime(predicate, timing, targetLocale)
-      ? joinLocalizedTokens(targetLocale, [predicate, realizeConditionTiming(timing, targetLocale)]) : predicate;
+    const body = timing
+      ? selectedConditionTimeWording(predicate, timing, targetLocale, true) ??
+        joinLocalizedTokens(targetLocale, [predicate, realizeConditionTiming(timing, targetLocale)])
+      : predicate;
     return targetAdapter.joinConditionLead(
       localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, body);
   }

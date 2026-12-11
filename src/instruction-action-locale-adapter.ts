@@ -2,7 +2,8 @@ import type { BodySiteFeatureStructure } from "./body-site-grammar";
 import { getMedicationInstructionAction, medicationInstructionActionLocaleRealizerConfig } from "./instruction-action-terminology";
 import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
-  ACTION_COORDINATION_CONNECTORS, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS, CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA,
+  ACTION_COORDINATION_CONNECTORS, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS,
+  CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   mapIntervalUnit, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
@@ -11,7 +12,7 @@ import { pushTextToken } from "./lexer/lex";
 import { classifyLexKind, scanSurfaceTokens } from "./lexer/surface";
 import { listMedicationSurfaceSegmenters } from "./lexer/surface-segmenter";
 import { LexKind, SurfaceTokenKind, type LexToken } from "./lexer/token-types";
-import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
+import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, routeCodeFromCodings } from "./maps";
 import {
   getAdviceRelationDefinition,
   getBodySiteRelationRealization,
@@ -35,6 +36,7 @@ import {
   AdviceFrame,
   AdviceModality,
   EventTiming,
+  RouteCode,
   AdvicePolarity,
   AdviceRelation,
   MedicationInstructionActionDefinition,
@@ -279,6 +281,22 @@ export function hasStockEnglishBodySiteWording(
 
 function lowerInitial(value: string): string {
   return value ? value.charAt(0).toLowerCase() + value.slice(1) : value;
+}
+
+function oralTakeEvidence(frame: AdviceFrame, definition: MedicationInstructionActionDefinition, locale: string): boolean {
+  const route = routeCodeFromCodings(frame.predicate.codings);
+  if (route !== undefined) return route === RouteCode["Oral route"];
+  if (definition.verbRouteHint !== RouteCode["Oral route"]) return false;
+  if (frame.args.some(arg => arg.role === AdviceArgumentRole.MealState ||
+      arg.role === AdviceArgumentRole.Substance && (arg.relation ?? frame.relation) === AdviceRelation.With))
+    return true;
+  const source = frame.sourceText.trim();
+  if (!source || !definition.dualUseActivityAliases?.length) return false;
+  return definition.dualUseActivityAliases.some(head => {
+    const start = source.indexOf(head);
+    return start === 0 || start > 0 && instructionDirectivePrefixCoversSource(
+      source.slice(0, start + head.length), [head], frame, inferMedicationLocale(source) ?? locale);
+  });
 }
 
 /** Only stock action wording belongs to the inherited English casing rules. */
@@ -566,6 +584,7 @@ export function instructionDirectivePrefixCoversSource(
 
 /** The whole remainder must be one recurrence or a distributive weekday list. */
 function suppliedCadenceQualifier(tokens: readonly LexToken[], start: number, limit: number, lead: string): boolean {
+  if (start + 1 === limit) return FREQUENCY_ADVERB_UNITS_DATA.has(lead);
   if (!EVERY_INTERVAL_TOKENS_DATA.has(lead)) return false;
   // The selected label may qualify the anchor with a registered interval.
   // Consume the entire qualifier so an additional instruction stays intact.
@@ -643,12 +662,12 @@ function suppliedTimeAnchor(
     // source remains in clockLabel; only its relation lead is inspected here.
     if (clockTokens[qualifierStart]?.lower === "(" &&
         clockTokens[clockContext.limit]?.lower === ")") qualifierStart++;
-    if (!quantity || qualifierStart + 1 >= clockContext.limit) return undefined;
+    if (!quantity || qualifierStart >= clockContext.limit) return undefined;
     const qualifierLead = normalizeTokenLower(clockTokens[qualifierStart]);
     const qualifier = resolveActionRelationSurface(qualifierLead);
     if (!suppliedCadenceQualifier(clockTokens, qualifierStart, clockContext.limit, qualifierLead) &&
-        !relationHasSemanticClass(qualifier, "locative") &&
-        !relationHasSemanticClass(qualifier, "accompaniment")) return undefined;
+        (qualifierStart + 1 >= clockContext.limit || !relationHasSemanticClass(qualifier, "locative") &&
+          !relationHasSemanticClass(qualifier, "accompaniment"))) return undefined;
     // A registered displacement operator can follow the complete qualified
     // clock. An ordinary relation inside the qualifier can instead govern
     // its own duration, as in “on the day before 24 hours of observation”.
@@ -788,6 +807,25 @@ function selectedTimeAnchorEnd(
   return undefined;
 }
 
+/** A translated point alone does not replace restrictions attached to a
+ * measured source Time. Require the same measure, relation and exact point. */
+function qualifiedMeasuredSource(selected: AdviceArgument, supplied: string, locale: string): string | undefined {
+  if (!selected.quantity || !selected.normalized || !supplied || !selected.text || selected.text === supplied ||
+      (selected.relation !== AdviceRelation.Before && selected.relation !== AdviceRelation.After)) return undefined;
+  const point = suppliedTimeContext(supplied, locale);
+  if (!point.limit || selectedTimeAnchorEnd(point, supplied, 0, selected, locale, false) !== point.limit)
+    return undefined;
+  const source = selected.text.trim();
+  const sourceLocale = inferMedicationLocale(source) ?? locale;
+  const context = suppliedTimeContext(source, sourceLocale);
+  const duration = clinicalDurationAt(context, 0, true);
+  if (!duration || duration.end + 1 >= context.limit || !suppliedTimeDurationMatches(duration, selected.quantity) ||
+      resolveActionRelationSurface(normalizeTokenLower(context.tokens[duration.end])) !== selected.relation)
+    return undefined;
+  const end = selectedTimeAnchorEnd(context, source, duration.end + 1, selected, sourceLocale, false);
+  return end !== undefined && end < context.limit ? source : undefined;
+}
+
 /** Only the retained condition wording can cover its independently typed Time. */
 export function conditionWordingCoversTime(
   wording: string, selected: AdviceArgument, locale: string
@@ -802,8 +840,9 @@ export function selectedConditionTimeWording(
   const context = suppliedTimeContext(wording, locale);
   const { tokens, limit } = context;
   const supplied = localizedValue(selected.i18n, locale);
-  const ownedWording = (supplied ?? selected.text).trim();
-  const ownLocale = supplied !== undefined ? locale : inferMedicationLocale(ownedWording) ?? locale;
+  const qualified = supplied && qualifiedMeasuredSource(selected, supplied, locale);
+  const ownedWording = (qualified || (supplied ?? selected.text)).trim();
+  const ownLocale = supplied !== undefined && !qualified ? locale : inferMedicationLocale(ownedWording) ?? locale;
   const ownContext = suppliedTimeContext(ownedWording, ownLocale);
   const first = ownContext.tokens[0] && normalizeTokenLower(ownContext.tokens[0]);
   const ownStart = first && ((selected.relation && resolveActionRelationSurface(first) === selected.relation) ||
@@ -973,8 +1012,9 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
     if (anchor) {
       const requested = localizedValue(selected.i18n, c.locale);
       const retained = requested === undefined
-        ? retainedTimeArgumentWording(selected, c.locale, c.time, relation) : undefined;
-      const supplied = requested ?? retained;
+        ? retainedTimeArgumentWording(selected, c.locale, c.time, relation)
+        : qualifiedMeasuredSource(selected, requested, c.locale);
+      const supplied = retained ?? requested;
       const suppliedLocale = retained !== undefined ? inferMedicationLocale(selected.text) ?? c.locale : c.locale;
       const suppliedAnchor = supplied === anchor ? supplied
         : supplied ? suppliedTimeAnchor(supplied, selected.normalized, suppliedLocale, selected.quantity, relation) : undefined;
@@ -1731,12 +1771,13 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       localizedValue(input.frame.predicate.i18n, input.locale) === undefined &&
       input.label === getMedicationInstructionAction("withhold-administration")?.display
       ? "Withhold" : undefined;
-    // A bare oral Take prohibition must remain distinguishable from a
-    // prohibition of the non-oral administration beside it. Explicit objects
-    // and caller-selected action wording keep their existing realization.
+    // A route default on Take is not an assertion about a particular warning.
+    // Admit only the frame's own oral coding, governed ingestion complement
+    // or registered ingestion verb at the head of its original directive.
     const bareOralProhibition = input.frame.polarity === AdvicePolarity.Negate &&
       !input.selectedObject && !input.theme && !input.site && !input.amount &&
-      input.definition?.code === "take" && !hasSelectedActionWording(input.frame, input.locale)
+      input.definition?.code === "take" && !hasSelectedActionWording(input.frame, input.locale) &&
+      oralTakeEvidence(input.frame, input.definition, input.locale)
       ? "Take by mouth" : undefined;
     const label = stockObjectHead(input, EN_EXPLICIT_OBJECT_HEADS) ?? bareOralProhibition ?? finiteLabel ?? transitiveWithhold;
     return label ? { ...input, label } : input;

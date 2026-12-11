@@ -5,7 +5,7 @@ import { inferMedicationLocale } from "./locale-detection";
 import { joinLocalizedTokens, localeRealizationProfile } from "./locale-realization";
 import { ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, PRN_REASON_SITE_CONNECTORS } from "./hpsg/lexical-classes";
 import { lexInput } from "./lexer/lex";
-import { DEFAULT_SYMPTOM_ENTRIES, findSymptomDefinitionByCoding, matchesDefaultSymptomWording, normalizeSymptomKey, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
+import { DEFAULT_SYMPTOM_ENTRIES, defaultSymptomTextTranslations, findSymptomDefinitionByCoding, matchesDefaultSymptomWording, normalizeSymptomKey, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveBodySitePhrase, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
@@ -121,9 +121,16 @@ function wholeSymptomMatchesStockCoding(
 }
 
 export function getPrnReasonTextFallbackI18n(
-  reason: CanonicalPrnReasonExpr
+  reason: CanonicalPrnReasonExpr, locale?: string
 ): Record<string, string> | undefined {
   const i18n = reason.coding?.i18n;
+  // Consult stock labels only after the requested locale has missed the
+  // supplied wording. A US label can satisfy en without blocking en-GB.
+  if (locale && reason.coding?.code && !localizedValue(i18n, locale)) {
+    const labels = defaultSymptomTextTranslations(codingSystemWithSnomedDefault(reason.coding),
+      reason.coding.code, reason.text?.trim() || reason.coding.display?.trim());
+    if (localizedValue(labels, locale)) return labels;
+  }
   const text = reason.text?.trim(), display = reason.coding?.display;
   if (i18n && (!text || display && normalizeSymptomKey(text) === normalizeSymptomKey(display))) return i18n;
   // Resolve only after the direct display fast path, then reuse this actual
@@ -161,7 +168,7 @@ export function getLocalizedCanonicalPrnReasonText(
   const localized = (item: CanonicalPrnReasonExpr | undefined): string | undefined => {
     if (!item) return undefined;
     const translated = localizedValue(item.i18n, locale) ??
-      localizedValue(getPrnReasonTextFallbackI18n(item), locale);
+      localizedValue(getPrnReasonTextFallbackI18n(item, locale), locale);
     if (translated) return translated;
     const text = item.text?.trim();
     if (text && inferMedicationLocale(text, "en") === targetLocale) return text;

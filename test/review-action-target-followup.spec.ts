@@ -242,6 +242,9 @@ describe("FULL6203456970 selected advice owners", () => {
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         expect(en.match(/do not/gi)).toHaveLength(3);
         expect(th.match(/ห้าม/g)).toHaveLength(3);
+        expect(en.toLowerCase().match(/\b(?:do not )?(?:crush|chew|swallow)\b/gu))
+          .toEqual(["do not crush", "do not chew", "do not swallow"]);
+        expect(th.match(/(?:ห้าม)?(?:บด|เคี้ยว|กลืน)/gu)).toEqual(["ห้ามบด", "ห้ามเคี้ยว", "ห้ามกลืน"]);
         expect(en.match(/immediately/g) ?? []).toHaveLength(immediate ? 1 : 0);
         expect(th.match(/ทันที/g) ?? []).toHaveLength(immediate ? 1 : 0);
         if (immediate) {

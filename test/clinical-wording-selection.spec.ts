@@ -848,6 +848,15 @@ describe("FULL6274849664 Release selected role safety boundary and locale", () =
         if (fixture.id === "B07-later-translation-source-order" || fixture.id === "B07-later-translation-reversed") {
           expect(text).toMatch(/(?:หลังการถอดสายสวน\s*(?<![\d.])2\s*ชั่วโมง|(?<![\d.])2\s*ชั่วโมง\s*หลังการถอดสายสวน)/u);
         }
+        if (fixture.kind === "role" && fixture.expected.quantities?.length === 1) {
+          // A primary dose owns its adjacent qualifier. A labelled dose carries the role in its label.
+          expect(text.match(/เม็ด/gu)).toHaveLength(1);
+          if (fixture.id === "I02-no-applicable-role-translation-control") {
+            expect(text).toMatch(/^(?:รับประทานครั้งละ\s*)?2\s*เม็ด\s+วันละครั้ง\s+(?:เวลา\s+)?08:00\.?$/u);
+          } else expect(text).toMatch(fixture.id === "I02-calculated-role-control"
+            ? /(?:^|;\s*)ขนาดยา\s*\(ใช้สำหรับขนาดยาเริ่มต้นเท่านั้น\):\s*(?:ครั้งละ\s*)?2\s*เม็ด\.?$/u
+            : /^(?:รับประทานครั้งละ\s*)?2\s*เม็ด\s+วันละครั้ง\s+(?:เวลา\s+)?08:00;\s*ใช้สำหรับขนาดยาเริ่มต้นเท่านั้น\.?$/u);
+        }
         if (fixture.id === "I02-multiple-labelled-amounts-control") {
           const doses = text.split(";").filter(part => part.includes("เม็ด")).map(part => part.trim());
           expect(doses).toHaveLength(2);
