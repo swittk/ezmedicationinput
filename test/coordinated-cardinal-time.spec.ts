@@ -5,6 +5,8 @@ describe("a coordinated cardinal with its own Time", () => {
   it.each([
     ["Take one tablet in the morning and two at bedtime.", [1, 2], ["MORN", "HS"]],
     ["Take one tablet in the morning and two at bedtime. Do not chew or crush the tablet.", [1, 2], ["MORN", "HS"]],
+    ["Take one tablet every morning and two every evening.", [1, 2], ["MORN", "EVE"]],
+    ["Take 1 tablet in the morning and 2 every evening.", [1, 2], ["MORN", "EVE"]],
     ["Take one tablet in the morning, two at noon and three at bedtime.", [1, 2, 3], ["MORN", "NOON", "HS"]]
   ] as const)("keeps each selected value on its own administration in %s", (source, amounts, times) => {
     const parsed = parseSig(source, { locale: "en" });
@@ -26,7 +28,7 @@ describe("a coordinated cardinal with its own Time", () => {
         }
       }
       const query = { from: "2026-01-02T00:00:00Z", orderedAt: "2026-01-02T00:00:00Z",
-        timeZone: "UTC", limit: amounts.length, eventClock: { MORN: "08:00", NOON: "12:00", HS: "22:00" } };
+        timeZone: "UTC", limit: amounts.length, eventClock: { MORN: "08:00", NOON: "12:00", EVE: "19:00", HS: "22:00" } };
       expect(nextDueDosesDetailed(input, query).map(d => d.administration.amounts?.[0].quantity?.value))
         .toEqual(amounts);
       expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d" }))
