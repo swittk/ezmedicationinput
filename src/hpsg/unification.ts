@@ -6551,6 +6551,28 @@ function finalizeCombinedSynsem(
     if (!composedSynsem) return undefined;
     synsem = composedSynsem;
   }
+  // A preposed procedure cannot select a Clock across its own
+  // Before/After complement. Require the selected anonymous Amount
+  // endpoint and the same Action owner, not just surface word order.
+  const temporal = synsem.valence.temporal;
+  if (hasRelationWork && temporal?.clocks?.length && temporal.doseRanges?.length === 1 &&
+      synsem.head.dose && !synsem.head.dose.actionBinding && !synsem.head.dose.defaulted &&
+      synsem.head.dose.attachmentClass !== "procedure") {
+    const amount = temporal.doseRanges[0];
+    for (const clock of temporal.clocks) {
+      if (!clock.owner || clock.selectedScope !== "procedure" || clock.relation ||
+          clock.sourceRange.start < amount.end) continue;
+      const count = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
+      for (let i = 0; i < count; i++) {
+        const link = relationView ? relationView.relationAtSlot(i) : synsem.cont.instructionRelations![i];
+        if (!link || link.implicit || !link.to.administration || !link.from.action ||
+            link.kind !== AdviceRelation.Before && link.kind !== AdviceRelation.After ||
+            link.to.sourceRange.start !== amount.start || link.to.sourceRange.end !== amount.end ||
+            link.sourceRange.end > amount.start || link.from.action.span.start >= link.sourceRange.start) continue;
+        if (selectedActionOrigin(link.from.action) === selectedActionOrigin(clock.owner)) return undefined;
+      }
+    }
+  }
   // A timed medication pronoun following the very same measured Action
   // on an implicit sequence needs the reference Method reading. Reject only
   // the unbound procedure alternative. Explicit sequences retain their scope.
