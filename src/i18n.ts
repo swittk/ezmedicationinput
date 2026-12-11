@@ -605,19 +605,20 @@ const TH_TIMES_PER_DAY: Record<number, string> = {
   4: "วันละ 4 ครั้ง"
 };
 
-/** Alternate written forms of the stock daily counts. A full match can
- * cover a generated label, never the frequency of a different schedule. */
-const TH_WRITTEN_DAILY_COUNT: Readonly<Record<number, string>> = {
-  1: "วันละหนึ่งครั้ง", 2: "วันละสองครั้ง", 3: "วันละสามครั้ง", 4: "วันละสี่ครั้ง"
+// Use the actual stock phrase so a coded cadence and an explicit repeat
+// share the same spelling check. A different count or a range stays visible.
+const TH_WRITTEN_DAILY_COUNT: Readonly<Record<string, string>> = {
+  [TH_TIMES_PER_DAY[1]]: "วันละหนึ่งครั้ง",
+  [TH_TIMES_PER_DAY[2]]: "วันละสองครั้ง",
+  [TH_TIMES_PER_DAY[3]]: "วันละสามครั้ง",
+  [TH_TIMES_PER_DAY[4]]: "วันละสี่ครั้ง"
 };
 
 function frequencyBesideThaiLabel(
   schedule: CanonicalScheduleExpr, frequency: string | undefined, label: string | undefined
 ): string | undefined {
-  const count = schedule.frequency;
-  if (frequency && schedule.timingTextIsLiteral && label && count !== undefined &&
-      frequency === TH_TIMES_PER_DAY[count]) {
-    const written = TH_WRITTEN_DAILY_COUNT[count];
+  if (frequency && schedule.timingTextIsLiteral && label) {
+    const written = TH_WRITTEN_DAILY_COUNT[frequency];
     if (written && label.startsWith(written)) return undefined;
   }
   return frequencyBesideTimingLabel(schedule, frequency, label, true);
