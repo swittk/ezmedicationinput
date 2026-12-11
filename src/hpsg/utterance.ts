@@ -9284,6 +9284,11 @@ function frontedDuration(s: HpsgSynsem, before?: number): boolean {
   return false;
 }
 
+function frontedPendingCalendar(sign: HpsgSign): boolean {
+  return Boolean(sign.synsem.valence.instructionWithholding?.length) &&
+    (terminalInstruction(sign) || frontedWithholdingDirective(sign)) && unmarkedCalendarAdjunct(sign);
+}
+
 /** A complete weekday prohibition can supply the instruction before a
  * conjunction or sequence. It does not introduce a positive first dose.
  * Other fronted adjuncts still require their own punctuation. */
@@ -9291,7 +9296,7 @@ function allowsFrontedPendingAdjunct(pending: NonNullable<HpsgUtterance["pending
   return pending.kind === "independent" ||
     pending.kind === "coordination" && pending.implicit === true ||
     (pending.kind === "coordination" || pending.kind === "sequence") && !pending.condition &&
-      frontedCalendarWarning(adjunct);
+      frontedPendingCalendar(adjunct);
 }
 
 function applyExtendPendingRight(
@@ -9305,8 +9310,7 @@ function applyExtendPendingRight(
   // the following administration; its delimiter does not extend the prohibition.
   const frontedHold = pending.kind === "independent" && pending.implicit &&
     frontedWithholdingDirective(adjunct);
-  const calendarWarning = (terminalInstruction(adjunct) || frontedWithholdingDirective(adjunct)) &&
-    unmarkedCalendarAdjunct(adjunct);
+  const calendarWarning = frontedPendingCalendar(adjunct);
   const frontedWarning = calendarWarning || pending.kind === "independent" &&
     (frontedHold || terminalInstruction(adjunct));
   // A fronted Course or relative interval owns its actual comma before

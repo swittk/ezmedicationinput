@@ -6017,9 +6017,20 @@ export function selectedMedicationCalendarTarget(
         range.start === action.span.start && range.end === action.span.end))));
 }
 
+/** A negative Action can precede a separate positive command across
+ * conjunction or sequence. Either daughter can carry this boundary. */
+function calendarCommandLink(cont: HpsgSynsem["cont"], start: number, end: number): boolean {
+  const marker = cont.coordinationMarker;
+  if (marker?.coordination === "conjunction" && marker.sourceRange &&
+      start <= marker.sourceRange.start && marker.sourceRange.end <= end) return true;
+  if (cont.instructionRelationMarkers) for (const link of cont.instructionRelationMarkers)
+    if (link.kind === AdviceRelation.Then && start <= link.sourceRange.start && link.sourceRange.end <= end) return true;
+  return false;
+}
+
 /** A complete calendar still selects its actual administration.
  * Generic Action sequencing cannot discharge that target. */
-function pendingMedicationCalendarTarget(sign: HpsgSign): boolean {
+function pendingMedicationCalendarTarget(sign: HpsgSign, following?: HpsgSign): boolean {
   const synsem = sign.synsem;
   // A measured withholding head still owes its selected weekday. It must
   // close that Time before the separate Dose can select a calendar target.
@@ -6027,7 +6038,12 @@ function pendingMedicationCalendarTarget(sign: HpsgSign): boolean {
   if (slots && withholding) for (const slot of slots) {
     if (sign.consumedTokenIndices.indexOf(slot.tokenIndices[0]) >= 0) continue;
     for (const member of withholding) {
-      if (!member.target.dose || member.requiresNegation || member.frame.polarity === AdvicePolarity.Negate) continue;
+      if (!member.target.dose || member.requiresNegation) continue;
+      if (member.frame.polarity === AdvicePolarity.Negate) {
+        const start = member.frame.span.end, end = following?.synsem.head.method?.sourceRange?.start;
+        if (!following || end === undefined || !(calendarCommandLink(synsem.cont, start, end) ||
+            calendarCommandLink(following.synsem.cont, start, end))) continue;
+      }
       for (const argument of member.frame.args) {
         if (argument.role === AdviceArgumentRole.Time && argument.span &&
             slot.sourceRange.start <= argument.span.start && slot.sourceRange.end === argument.span.end) return true;
@@ -6814,7 +6830,7 @@ function preselectCombineDaughters(
   context: HpsgUnificationContext
 ): PreselectedCombineDaughters | undefined {
   if (right.synsem.head.dose && right.synsem.head.dose.attachmentClass !== "procedure" &&
-      (pendingConditionalTarget(left.synsem) || pendingMedicationCalendarTarget(left)) ||
+      (pendingConditionalTarget(left.synsem) || pendingMedicationCalendarTarget(left, right)) ||
       left.synsem.head.dose && left.synsem.head.dose.attachmentClass !== "procedure" &&
       (pendingConditionalTarget(right.synsem, true) || pendingMedicationCalendarTarget(right))) return undefined;
   // An independent clause boundary selects an utterance daughter. It cannot be
