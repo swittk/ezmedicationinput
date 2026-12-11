@@ -3137,11 +3137,10 @@ function configuredConceptIndex(parts: Lexeme[], start: number, end: number,
   }
   return -1;
 }
-/** The declared head participates in native modifier selection only
- * while the grammar owns all lexical and realization calls. Registered
- * providers retain their own ordered selection and qualification. */
+/** The selected concept supplies the Material role. A registered
+ * qualifier realizes that same head without redefining its valence. */
 export function nativeDeclaredMaterial(argument: AdviceArgument | undefined): boolean {
-  return argument?.role === AdviceArgumentRole.Material && !!argument.conceptId && nativeGrammarCallbacks();
+  return argument?.role === AdviceArgumentRole.Material && !!argument.conceptId;
 }
 
 /** Resolve the two selected words as a modifier and its medium. A
