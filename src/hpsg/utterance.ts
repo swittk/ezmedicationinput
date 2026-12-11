@@ -9251,6 +9251,10 @@ function join(
   // explicit dose with a derived rate ratio still supplies its Amount.
   const rateCadence = cadenceEllipsis && !prnEllipsis &&
     predecessor.synsem.head.dose?.clinicalQuantity?.representation === "rate-quantity";
+  // Keep the shifted temporal daughter before generic head ellipsis.
+  // Weekday coordination supplies the shared head from the Action with
+  // only the arguments selected by that position.
+  const weekdaySuccessor = rightMembers[0];
   // Head ellipsis is licensed by these actual connected clauses. The authored
   // Amount and Time remain the right daughter's values.
   for (let index = 0; index < rightMembers.length; index++) {
@@ -9279,7 +9283,7 @@ function join(
           a.span.end > successor.sourceRange.end)) return undefined;
     }
     const completed = weekdayPair
-      ? completeWeekdayPositions(predecessor, rightMembers[0], context)
+      ? completeWeekdayPositions(predecessor, weekdaySuccessor, context)
       : completeConjunctiveEventHeads(predecessor, rightMembers[0], connector, context);
     if (completed) { predecessor = completed.left; rightMembers[0] = completed.right; }
   }
