@@ -1,3 +1,4 @@
+import { isRepeatTime } from "../cadence-argument";
 import { prepareInstructionCandidates } from "../procedural-context";
 import { medicationAmountAt, quantityTokenAvailable } from "../quantity-lexicon";
 import { eventOffsetQuantityAt } from "../event-lexicon";
@@ -931,11 +932,10 @@ function preposedNeedCondition(
       selectedPrnReasonEnd(context, [], next, true) !== undefined) return;
   for (const action of prepareInstructionCandidates(context).actions) {
     const frame = action.frame;
-    if (frame.span.start !== head.sourceStart || frame.predicate.semanticClass !== "repeat" ||
+    if (frame.span.start !== head.sourceStart || frame.predicate.lemma !== match.definition.code ||
         frame.polarity === AdvicePolarity.Negate || frame.modality) continue;
-    let elapsed = false;
-    for (const argument of frame.args) if (isElapsedRepeatReference(argument)) { elapsed = true; break; }
-    if (!elapsed) {
+    const time = frame.args[frame.args.length - 1];
+    if (!time || !isElapsedRepeatReference(time) && !isRepeatTime(time)) {
       const argument = next + match.length;
       const amount = medicationAmountAt(context, argument);
       if (cadenceNominalEnd(context, amount?.end ?? argument) === undefined) continue;

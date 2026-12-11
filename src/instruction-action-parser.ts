@@ -6460,6 +6460,13 @@ export function instructionActionLexicalCandidates(
       // and negative directives retain their existing complement scope.
       const separated = index > argumentStart && prefix?.polarity !== AdvicePolarity.Negate &&
         isPunctuation(key(parts[index - 1])) && LIST_SEPARATORS.has(key(parts[index - 1]));
+      // The punctuation after a complete procedural head separates it
+      // from a subsequent explicit PRN. It cannot take that PRN as Object.
+      if (separated && index - 1 === argumentStart && definition.procedural && !prefix?.modality &&
+          isExplicitPrnClauseLead(parts, index) && !PRN_STANDALONE_REASON_LEADS.has(key(parts[index]))) {
+        end = index - 1;
+        break;
+      }
       const detachedTime = separated && relationHasGrammarFeature(actionArgumentRelation(key(parts[index])), "timeComplement")
         ? timeArgumentFromParts(parts, index + 1, end, sourceText, true, options) : undefined;
       // A direct onset and a measured offset are also complete Times.
@@ -6593,7 +6600,17 @@ export function instructionActionLexicalCandidates(
         actionActivityForm(parts, index, nextHead.argumentStart,
           nextHead.match.definition, options) === "nonfinite" &&
         explicitDoseLexicalEnd(parts, nextHead.argumentStart, options, end) === undefined;
-      const nominalHead = directActivity || materialModifier || competingHead && actionCandidateIsNominalComplement(parts, index, definition,
+      // A bare procedure between Repeat and its own elapsed Time can name
+      // the repeated task. A measured command or a head with its own object
+      // cannot fill this nominal. Its independent lexical reading remains.
+      const repeatedTask = competingHead && !nextHead.prefix && definition.semanticClass === "repeat" &&
+        index === argumentStart && nextHead.match.definition.procedural &&
+        nextHead.argumentStart + 1 < end &&
+        !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+        (actionArgumentRelation(key(parts[nextHead.argumentStart])) === AdviceRelation.After ||
+          actionArgumentRelation(key(parts[nextHead.argumentStart])) === AdviceRelation.In) &&
+        durationArgumentAt(parts, nextHead.argumentStart + 1, end, sourceText, 0)?.quantity;
+      const nominalHead = repeatedTask || directActivity || materialModifier || competingHead && actionCandidateIsNominalComplement(parts, index, definition,
         options, argumentStart, nextHead.prefix ? undefined : sourceText, end);
       if (nominalHead && index > argumentStart && ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))) {
         (coordinatedNominalStarts ??= []).push(index);

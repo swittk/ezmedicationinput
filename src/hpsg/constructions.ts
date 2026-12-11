@@ -1082,6 +1082,15 @@ function guardPredicateConstituent(
           members.length === 1 && context.lexicon.medicationTargetReferences?.has(normalizeTokenLower(members[0])) ||
           coordinated && completeGuardMedicationOperand(members, context.options)) return undefined;
     }
+    // A completed need predicate can be followed by Repeat and a named
+    // task. The Repeat head cannot also extend an opaque predicate up to
+    // that task. A registered whole predicate retains its own reading.
+    if (context.proceduralList && members.length > 1 && guard.expression?.kind === "predicate" &&
+        !guard.expression.instruction && guard.expression.value.kind === "state" &&
+        resolveMedicationInstructionConcept(members[0].original, context.options)?.code === "needed") {
+      const head = actionMatchAt(members, 1, context.options);
+      if (head?.definition.semanticClass === "repeat" && head.length + 1 === members.length) return undefined;
+    }
     // An opaque predicate is one lexical atom. A clause delimiter or an
     // actual sequence marker and action head belongs to a selected mother,
     // never inside that atom merely because a longer source extent is offered.

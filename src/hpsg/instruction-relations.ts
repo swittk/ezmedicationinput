@@ -1,5 +1,5 @@
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
-import { isCadenceArgument } from "./cadence-argument";
+import { isRepeatTime } from "./cadence-argument";
 import { isElapsedRepeatReference, selectsRepeatDose, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { LexKind } from "../lexer/token-types";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type TextRange } from "../types";
@@ -132,7 +132,7 @@ function timedRepeat(scope: HpsgScopedAdministrationFeature): AdviceFrame | unde
   const action = scope.condition.frames[0], time = action.args[action.args.length - 1];
   if (action.predicate.semanticClass === "repeat" && action.force === AdviceForce.Sequence &&
       action.polarity !== AdvicePolarity.Negate && selectsRepeatDose(action, !!scope.head.dose) &&
-      time && (isElapsedRepeatReference(time) || isCadenceArgument(time))) return action;
+      time && (isElapsedRepeatReference(time) || isRepeatTime(time))) return action;
 }
 
 /** Punctuation alone does not order independently qualified advice.

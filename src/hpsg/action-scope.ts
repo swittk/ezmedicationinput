@@ -1,4 +1,4 @@
-import { isCadenceArgument } from "./cadence-argument";
+import { isRepeatTime } from "./cadence-argument";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { isElapsedRepeatReference, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
@@ -345,7 +345,7 @@ export function selectedReviewOnlyFollowUp(
       occurrences.current(scope.condition.frames[0]) === action);
     const argument = action.args[action.args.length - 1];
     if (!argument || !selectsRepeatDose(action, !!scope?.head.dose) ||
-        !(isElapsedRepeatReference(argument) || (modal || scope) && isCadenceArgument(argument))) continue;
+        !(isElapsedRepeatReference(argument) || (modal || scope) && isRepeatTime(argument))) continue;
     // An independent sequence already has a second measured member.
     // A local repeat on this same administration has no separate point,
     // whether a guard is present or the Amount reference stayed open.

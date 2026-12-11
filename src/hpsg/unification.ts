@@ -4,7 +4,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "../advice";
-import { isCadenceArgument, selectedCadenceTimeArgument } from "./cadence-argument";
+import { isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
 import { relationHasGrammarFeature } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument, ParseOptions } from "../types";
@@ -2271,7 +2271,7 @@ function scopedRepeatAmount(
       frame.polarity === AdvicePolarity.Negate || frame.force !== AdviceForce.Sequence) return;
   const nominal = frame.args[0], span = nominal.span, time = frame.args[1];
   if (!span || nominal.role !== AdviceArgumentRole.Object || hasAdviceArgumentFacts(nominal) ||
-      !(isElapsedRepeatReference(time) || isCadenceArgument(time)) ||
+      !(isElapsedRepeatReference(time) || isRepeatTime(time)) ||
       frameActionDefinition(frame, context.options)?.acceptsAmount === false || !context.sourceText) return;
   const tokens = target.tokens;
   const start = tokens.findIndex(t => t.sourceStart === span.start);
@@ -6959,22 +6959,29 @@ function finalizeCombinedSynsem(
   // the consequent. Closing it on the preceding dose would leave the
   // dependent cadence available as a second standing prescription.
   const indication = left.synsem.valence.prn?.sourceRange;
-  if (indication && left.synsem.head.dose && left.synsem.valence.instructionConditionAntecedents?.some(c =>
-      c.prnReading && c.targetEnd <= c.sourceStart && c.sourceStart === indication.start &&
-      c.sourceEnd === indication.end)) {
-    const next = right.synsem.valence.instructionActions?.[0];
-    if (next?.predicate.semanticClass === "repeat" && next.polarity !== AdvicePolarity.Negate &&
+  const guards = left.synsem.valence.instructionConditionAntecedents;
+  const next = guards?.length ? right.synsem.valence.instructionActions?.[0] : undefined;
+  if (guards && next?.predicate.semanticClass === "repeat" && next.polarity !== AdvicePolarity.Negate) {
+    if (indication && left.synsem.head.dose &&
         left.synsem.head.schedule?.when?.indexOf(EventTiming.Immediate) === 0 &&
         left.tokens[left.tokens.length - 1]?.sourceEnd === indication.end &&
-        right.tokens[0]?.sourceStart === next.span.start) return undefined;
+        right.tokens[0]?.sourceStart === next.span.start && guards.some(c => c.prnReading &&
+          c.targetEnd <= c.sourceStart && c.sourceStart === indication.start && c.sourceEnd === indication.end))
+      return undefined;
     const count = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
     for (let i = 0; i < count; i++) {
       const edge = relationView ? relationView.relationAtSlot(i) : synsem.cont.instructionRelations![i];
-      if (edge?.implicit && edge.kind === AdviceRelation.Then &&
-          edge.from.sourceRange.end <= edge.sourceRange.start && edge.sourceRange.end <= indication.start &&
-          indication.end <= edge.to.sourceRange.start && edge.to.action?.predicate.semanticClass === "repeat" &&
-          edge.to.action.polarity !== AdvicePolarity.Negate && ownsAdministrationAmount(left, edge.from))
-        return undefined;
+      if (!edge?.implicit || edge.kind !== AdviceRelation.Then ||
+          !edge.to.action || selectedActionOrigin(edge.to.action) !== selectedActionOrigin(next) ||
+          edge.from.sourceRange.end > edge.sourceRange.start) continue;
+      for (const guard of guards) {
+        if (guard.relation !== AdviceRelation.If || guard.targetEnd > guard.sourceStart ||
+            guard.sourceStart < edge.sourceRange.end || guard.sourceEnd > edge.to.sourceRange.start) continue;
+        if (indication && guard.prnReading && guard.sourceStart === indication.start &&
+            guard.sourceEnd === indication.end && ownsAdministrationAmount(left, edge.from)) return undefined;
+        if (edge.from.action && guard.frames.length === 1 &&
+            selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(edge.from.action)) return undefined;
+      }
     }
   }
   synsem = completeSelectedProcedureCoordination(left, right, synsem, relationView);

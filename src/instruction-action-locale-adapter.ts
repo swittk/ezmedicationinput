@@ -921,7 +921,12 @@ export function realizeDurationArgument(
 
 /** The same typed complements feed either locale's word order. */
 function relationDurationContent(c: InstructionActionRealizationInput) {
-  const object = c.theme ? joinLocalizedTokens(c.locale, [c.amount, c.theme]) : c.amount ?? c.site;
+  // An ungoverned activity can be the object of Repeat while a separate
+  // Duration supplies the elapsed interval. Keep both selected arguments.
+  const task = c.duration && c.activity && c.frame.predicate.semanticClass === "repeat" &&
+    c.frame.args.some(argument => argument.role === AdviceArgumentRole.Activity && !argument.relation)
+    ? c.activity : undefined;
+  const object = c.theme ? joinLocalizedTokens(c.locale, [c.amount, c.theme]) : c.amount ?? c.site ?? task;
   const target = c.duration ?? c.activity;
   const complement = c.frame.args.find(argument => argument.role ===
     (c.duration ? AdviceArgumentRole.Duration : AdviceArgumentRole.Activity));

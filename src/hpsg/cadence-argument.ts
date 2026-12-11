@@ -1,5 +1,6 @@
+import { relationHasSemanticClass } from "../relation-terminology";
 import { timingCodeForDailyFrequency } from "./timing-lexicon";
-import { AdviceArgumentRole, type AdviceArgument, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type TextRange } from "../types";
 import { TIMING_ABBREVIATIONS } from "../maps";
 import { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM } from "../timing-coding";
 import type { HpsgScheduleFeature, HpsgSynsem } from "./signature";
@@ -70,4 +71,12 @@ export function isCadenceArgument(argument: AdviceArgument): boolean {
       FHIR_GTS_TIMING_CODES.has(argument.coding.code) ||
     argument.quantity && (argument.normalized === "recurrence-interval" ||
       argument.normalized?.startsWith("frequency/")));
+}
+
+/** The dependent action has selected an actual event or cadence. */
+export function isRepeatTime(argument: AdviceArgument): boolean {
+  return isCadenceArgument(argument) ||
+    argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.On ||
+    (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Activity) &&
+    relationHasSemanticClass(argument.relation, "temporal");
 }
