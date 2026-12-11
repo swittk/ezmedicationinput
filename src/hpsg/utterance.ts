@@ -6195,6 +6195,31 @@ function selectAllowance(
   memberSigns.set(result, memberSigns.get(selected)!);
   return result;
 }
+/** A shared Time can already carry a clinical adjunct, so it need not
+ * be a pure schedule. The same Count daughter must have reached every
+ * recipient of this one administration. Equal local counts do not suffice. */
+function distributedOccurrenceCount(
+  sign: HpsgSign, members: readonly HpsgUtteranceMember[], group: string
+): boolean {
+  const schedule = sign.synsem.head.schedule;
+  if (!schedule || schedule.count === undefined && schedule.countMax === undefined) return false;
+  const constraint = sign.synsem.valence.temporal?.constraints?.find(value =>
+    !value.owner && !value.selectedScope && value.value.count === schedule.count &&
+    value.value.countMax === schedule.countMax);
+  if (!constraint) return false;
+  let recipients = 0;
+  for (const member of members) {
+    if (member.administrationGroup !== group) continue;
+    const selected = member.synsem.head.schedule;
+    // This Count supplies no evidence for sharing a different local limit.
+    if (member.allowance || !selected || selected.count !== schedule.count || selected.countMax !== schedule.countMax ||
+        LIMITS.some(key => selected[key] !== undefined) ||
+        (member.synsem.valence.temporal?.constraints?.indexOf(constraint) ?? -1) < 0) return false;
+    recipients++;
+  }
+  return recipients > 1;
+}
+
 function sharedAllowance(
   donor: HpsgUtteranceMember, groupId: string, shareCount: boolean,
   previous?: HpsgUtteranceMember["allowance"]
@@ -8931,7 +8956,7 @@ function extend(
     }
   }
   const group = members[edge].administrationGroup;
-  if (group && distribute && scheduleAdjunct(adjunct)) {
+  if (group && distribute && (scheduleAdjunct(adjunct) || distributedOccurrenceCount(adjunct, members, group))) {
     let shareCount = true;
     for (let i = 0; i < value.members.length; i++) {
       const item = value.members[i];
