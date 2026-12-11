@@ -3534,7 +3534,9 @@ function independentAppointmentOpening(
   if (isolated && !displacement && repeat?.anchors?.length && !repeat.calendarWindow &&
       !member.asNeeded && !member.predicate && !member.choice && !member.choiceIssue &&
       !repeat.activityTiming?.length && resolvedEventOffsetMinutes(repeat) !== null &&
-      events.every(event => event.length === 10)) {
+      // Use the event reader for both kinds of complete dates. A
+      // timestamp keeps its own instant even alongside a meal visit.
+      events.some(event => event.length === 10) && events.every(event => event.length >= 10)) {
     const visit = exactTimingEventOccurrences(member.schedule!, repeat,
       resolveExecutionConfig(options ?? {}, zone), isolated, null, null, zone, 1, 0, false, false,
       { possible: false, requireClock: true })?.[0];
@@ -3919,9 +3921,14 @@ function treatmentStepWindow(
     // parallel member must have one. An undated member cannot borrow a date.
     if (!end && !nextStart && nextStage?.administrations[0]?.schedule?.explicitEvents?.length &&
         !dependencies?.pending && administrations.some(member => member.endExclusive && !member.completionEnd)) {
+      // Share the isolated visit's eligibility floor and event clocks.
+      // Only the actual opening of every member can advance this planner.
+      // A possible month or year must never supply an exact boundary.
+      const floor = independentVisitFloor({ administrations, dependencies }, nextStage);
       let opening: Date | null = null;
       for (const successor of nextStage.administrations) {
-        const first = independentAppointmentOpening(successor, timeZone);
+        const completeDates = floor && successor.schedule?.explicitEvents?.every(event => event.length >= 10);
+        const first = independentAppointmentOpening(successor, timeZone, completeDates ? floor : undefined, options);
         if (!first) { opening = null; break; }
         opening = earlierDate(opening, first);
       }
@@ -4088,7 +4095,9 @@ function nextTreatmentStepRepetition(
 /** A clipped phase cannot open an undated successor. A dated member
  * can own its opening independently. Its source index and resolved
  * window follow it through the same execution and supply traversal. */
-function independentVisitFloor(window: TreatmentStepWindow, next: CanonicalStage): Date | undefined {
+function independentVisitFloor(
+  window: Pick<TreatmentStepWindow, "administrations" | "dependencies">, next: CanonicalStage
+): Date | undefined {
   if (!next || next.start || next.end || next.countUnresolved || (next.count ?? 1) !== 1 ||
       window.dependencies?.pending) return;
   let closed: Date | undefined, clipped = false;
