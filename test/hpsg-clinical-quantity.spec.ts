@@ -3888,8 +3888,22 @@ describe("round63 local timing and quantity ownership", () => {
     const query = { orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
       timeZone: "UTC", limit: clocks.length * 2, eventClock: { MORN: "09:00", HS: "22:00" } };
     const expected = [1, 2].flatMap(day => clocks.map(clock => `2026-12-0${day}T${clock}:00+00:00`));
-    for (const input of [parsed, parsed.meta.canonical.course!, parsed.fhirNext, JSON.parse(JSON.stringify(parsed.fhir))])
+    for (const input of [parsed, parsed.meta.canonical.course!, parsed.fhirNext, JSON.parse(JSON.stringify(parsed.fhir))]) {
       expect(nextDueDoses(input, query)).toEqual(expected);
+      const course = importCanonicalCourse(input);
+      const recurrence = course.stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence?.frequency).toBe(clocks.length);
+      expect(formatSig(course, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain(clocks.length === 2 ? "twice daily" : "three times daily");
+      expect(formatSig(course, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("วันละ " + clocks.length + " ครั้ง");
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }).totalUnits)
+        .toBe(expected.length);
+      const partial = { ...query, eventClock: {}, limit: 2 };
+      expect(nextDueDoses(input, partial)).toEqual(["2026-12-01T08:00:00+00:00", "2026-12-02T08:00:00+00:00"]);
+      expect(() => calculateTotalUnits({ dosage: input, ...partial, durationValue: 2, durationUnit: "d" }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
   });
 
   it.each([false, true])("keeps finite event-anchored divisions distinct from daily divisions (%s)", daily => {

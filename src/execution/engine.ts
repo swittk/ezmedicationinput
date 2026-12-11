@@ -1076,7 +1076,7 @@ function expandWhenCodes(
   whenCodes: readonly TimingEvent[],
   config: NextDueDoseConfig,
   repeat: CanonicalRecurrence,
-  allowFallback: boolean | "named-meals" = false, capture = false
+  allowFallback: boolean | "named-meals" = false, capture = false, requireComplete = false
 ): ExpandedTime[] {
   const entries: ExpandedTime[] = [];
   const seen = new Set<string>();
@@ -1091,6 +1091,14 @@ function expandWhenCodes(
     if (!expansions.length && (allowFallback === true ||
         allowFallback === "named-meals" && isSpecificMealTimingEvent(code)))
       expansions = inferWhenFallbackEntries(code, repeat, capture);
+    // Count resolved positions before merging coincident times. A missing
+    // independent event cannot be supplied by the remaining fixed clocks.
+    if (!expansions.length && requireComplete && repeat.clocks?.length &&
+        repeat.period === 1 && repeat.periodUnit === DurationUnit.Day &&
+        (repeat.frequency ?? 0) > repeat.clocks.length) {
+      throw new MedicationQuantityCalculationError("timing-required",
+        "An independent daily event has no clock. Supply its event time before calculating the total quantity.");
+    }
     for (const expansion of expansions) {
       const key = expansion.eventTime === undefined ? `${expansion.dayShift}|${expansion.time}`
         : `${expansion.dayShift}|${expansion.time}|${expansion.eventTime}|${expansion.elapsedOffsetMinutes}`;
@@ -11689,7 +11697,7 @@ function resolveExplicitClockEntries(
   // Coarse dayparts without an offset keep the ordinary frequency-round policy.
   const allowFallback = clocks.length ? "named-meals" : (dayFiltered || !repeat.frequency || !repeat.period || !repeat.periodUnit ||
     resolvedEventOffsetMinutes(repeat) !== undefined || when.some(isSpecificMealTimingEvent));
-  const entries = expandWhenCodes(when, config, repeat, allowFallback, capture);
+  const entries = expandWhenCodes(when, config, repeat, allowFallback, capture, requireComplete);
   for (const clock of clocks) entries.push(clockEntry(clock, capture, derived));
   if (clocks.length) entries.sort((a, b) => a.dayShift - b.dayShift || a.time.localeCompare(b.time));
   if (capture && clocks.length) {
