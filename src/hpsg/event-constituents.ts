@@ -873,6 +873,13 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
 function eventMother(context: HpsgClauseContext, acceptMother: HpsgMotherAcceptance | undefined,
   left: HpsgSign, right: HpsgSign,
   type: HpsgType, syntax: HpsgEventSyntax, headSide: "left" | "right" = "left"): HpsgSign | undefined {
+  // A material accompaniment has no temporal offset slot. Its nominal
+  // may still own a quantity, and a separate Duration can govern the course.
+  if (syntax.kind === "phrase") for (const daughter of syntax.selection.daughters) {
+    if (daughter.quantity && daughter.relation === "with" &&
+        (daughter.nominal.kind === "substance" || daughter.nominal.kind === "material") &&
+        !daughter.nominal.event && !daughter.nominal.temporalActivity) return undefined;
+  }
   // Activity schedule alternatives are separate regimen daughters. The
   // event-offset choice construction represents exact EventTiming anchors;
   // it cannot collapse an Activity/calendar choice into one instruction row.
