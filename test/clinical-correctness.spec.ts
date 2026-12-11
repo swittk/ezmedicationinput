@@ -10054,11 +10054,13 @@ describe("single-source withholding on partitioned timing", () => {
       if (opaque) expect(graphs.flatMap(graph => graph?.opaqueSpans ?? []).map(span => span.text))
         .toEqual(["follow clinic protocol"]);
       if (prepared) {
-        expect(graphs[0]?.actions.some(action => action.predicate.lemma === "dissolve")).toBe(true);
-        expect(bedtimeGraph.relations).toContainEqual(expect.objectContaining({
-          kind: "then", fromActionIndex: bedtimeGraph.actions.findIndex(action => action.predicate.lemma === "drink"),
-          toActionIndex: holdIndex, implicit: true
-        }));
+        // Each administration prepares and drinks the solution. The warning
+        // guards the bedtime dose. The full stop cannot order Drink before Hold.
+        expect(graphs.map(graph => graph?.actions.map(action => action.predicate.lemma))).toEqual([
+          ["dissolve", "drink"], ["dissolve", "drink", "hold"]
+        ]);
+        expect(graphs[0]?.relations ?? []).toEqual([]);
+        expect(bedtimeGraph.relations).toHaveLength(1);
       }
       if (call) {
         const callIndex = bedtimeGraph.actions.findIndex(action => action.predicate.lemma === "call");
