@@ -1136,15 +1136,29 @@ function closesInstructionEventCoordination(
   // A selected head can satisfy a delimited adjunct directly. Its own
   // dependent is not an open coordination with an absent second Action.
   if (marker.implicit && after.length === 1 && range.end <= after[0].source.start &&
-      !right.head.schedule && !right.valence.prn && !right.cont.guard) {
+      !right.valence.prn && !right.cont.guard) {
     const adjunct = selected?.find(value => value.source === after[0].source);
     const owner = adjunct?.owner;
     // A timing daughter retains its schedule even when a provisional head
     // selects an instruction view. Its coding alone cannot close the delimiter.
     if (owner && !adjunct.timing && adjunct.representation === "instruction" && adjunct.arguments?.length &&
-        adjunct.arguments.every(argument => argument.conceptId || argument.coding?.code) &&
         left.valence.instructionActions?.some(action => action.span.end <= range.start &&
-          selectedActionOrigin(action) === selectedActionOrigin(owner))) return true;
+          selectedActionOrigin(action) === selectedActionOrigin(owner))) {
+      if (!right.head.schedule && adjunct.arguments.every(argument => argument.conceptId || argument.coding?.code))
+        return true;
+      // A local accompaniment selects the same dosed Action even when the
+      // Object has no coding. Any cadence in that daughter must precede
+      // the delimiter; a following schedule keeps its own scope.
+      const binding = left.head.dose?.actionBinding, ranges = right.head.schedule?.sourceRanges;
+      if (binding && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(owner) &&
+          owner.predicate.semanticClass === "administration" && owner.polarity !== AdvicePolarity.Negate &&
+          !owner.modality && !adjunct.condition && !right.cont.condition &&
+          (!right.head.schedule || ranges?.length && ranges.every(part => part.end <= range.start)) &&
+          right.valence.instructions?.length === 1 && right.valence.instructions[0] === after[0].instruction &&
+          selectedLocalEventInstruction(adjunct) && adjunct.arguments.every(argument =>
+            argument.role === AdviceArgumentRole.Object && argument.relation === AdviceRelation.With &&
+            owner.args.indexOf(argument) >= 0)) return true;
+    }
   }
   if (!before?.length) return false;
   let authoredTime = false;
