@@ -2515,8 +2515,8 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   const head = starts[next]?.[0].sign, method = head?.synsem.head.method;
   if (!head || method?.headClass !== "administration" || method.procedureHead || method.supportVerb ||
       method.sourceRange?.start !== source) return;
-  const dose = starts[head.span.end]?.[0].sign?.synsem.head.dose;
-  if (!dose?.actionBinding || selectedActionOrigin(dose.actionBinding.frame) !== indicated.owner) return;
+  const amount = starts[head.span.end]?.[0].sign, dose = amount?.synsem.head.dose;
+  if (!amount || !dose?.actionBinding || selectedActionOrigin(dose.actionBinding.frame) !== indicated.owner) return;
   for (const entries of starts) for (const { sign } of entries ?? []) {
     if (!sign || sign === link) continue;
     const left = sign.span.start < end;
@@ -2531,15 +2531,53 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
         if (arg.span && (left ? arg.span.end > edge.start : arg.span.start < source)) return;
     }
   }
+  // bindTimedArgumentExtent has proved each interior position belongs
+  // to this measured Method up to an independent Action. A Time
+  // fragment cannot take that Action before meeting its own governor.
+  // Permit both transports of the delimiter and every local reading.
+  const successors = context.clinicalCache.argumentSuccessors;
+  const first = amount.span.end, outside = successors?.get(first);
+  let boundary = first;
+  if (outside && successors && outside !== indicated.owner) {
+    while (boundary < context.limit && successors.get(boundary) === outside) boundary++;
+    if (boundary === context.limit || context.tokens[boundary - 1].sourceEnd !== indicated.owner.span.end ||
+        outside.span.start < context.tokens[boundary].sourceEnd) boundary = first;
+  }
+  const following = boundary > first ? outside : undefined;
+  function local(start: number, stop: number) {
+    return !following || start >= boundary || stop <= boundary ||
+      context.tokens[stop - 1].sourceEnd <= following.span.start;
+  }
+  function ownsTimes(b: HpsgSynsem): boolean {
+    if (!following) return true;
+    if (!b.valence.instructionActions?.some(action => selectedActionOrigin(action) === following)) return false;
+    // Require the actual selected Time nominals in source order, for
+    // both a single coordinated Event and separate Event projections.
+    const args = indicated.owner.args;
+    let cursor = 0;
+    for (const event of b.cont.eventSelections ?? []) {
+      if (!event.owner || selectedActionOrigin(event.owner) !== indicated.owner) continue;
+      if (event.representation !== "schedule") return false;
+      for (const { nominal } of event.daughters) {
+        while (cursor < args.length && args[cursor].role !== AdviceArgumentRole.Time) cursor++;
+        const span = args[cursor++]?.span;
+        if (!span || context.tokens[nominal.start]?.sourceStart !== span.start ||
+            context.tokens[nominal.end - 1]?.sourceEnd !== span.end) return false;
+      }
+    }
+    for (; cursor < args.length; cursor++) if (args[cursor].role === AdviceArgumentRole.Time) return false;
+    return true;
+  }
   const transfer = indicatedTransfer(context, starts, procedure);
   return {
     admitsDaughters: transfer && ((left: HpsgSign, right: HpsgSign) =>
       left.span.start !== 0 || (left.span.end < end ? transfer.accepts(left, right) : transfer.provides(left))),
     unrestricted(start: number, stop: number): boolean {
-      return stop <= end && (!transfer || transfer.local(start, stop)) || start >= next;
+      return stop <= end && (!transfer || transfer.local(start, stop)) || start >= next && local(start, stop);
     },
     admits(start: number, stop: number): boolean {
-      return stop <= end && (!transfer || transfer.admits(start, stop)) || start >= next || start === 0 && stop === next ||
+      if (start >= next) return start === next || local(start, stop);
+      return stop <= end && (!transfer || transfer.admits(start, stop)) || start === 0 && stop === next ||
         (start === 0 || start === end) && stop === context.limit;
     },
     owns(root: HpsgSign): boolean {
@@ -2557,7 +2595,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
         return !!actions?.length && selectedActionOrigin(actions[actions.length - 1]) === procedure &&
           !!v.temporal?.independentCadence && range?.start === indicated.range.start && range.end === indicated.range.end &&
           !!binding && !binding.preparation && selectedActionOrigin(binding.administration ?? binding.frame) === indicated.owner &&
-          !b.valence.prn && !!b.head.method && selectedActionOwnsMethod(indicated.owner, b.head.method);
+          !b.valence.prn && !!b.head.method && selectedActionOwnsMethod(indicated.owner, b.head.method) && ownsTimes(b);
       }
       return false;
     }
