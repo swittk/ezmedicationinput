@@ -61,6 +61,11 @@
   },
   "localAsNeededFor": { "en": "as needed for {reason}", "th": "เมื่อ{reason}" },
   "localAsNeeded": { "en": "as needed", "th": "เมื่อจำเป็น" },
+  "occurrenceCount": {
+    "1": { "en": "once", "th": "{count} ครั้ง" },
+    "2": { "en": "twice", "th": "{count} ครั้ง" },
+    "other": { "en": "{count} times", "th": "{count} ครั้ง" }
+  },
   "timeArguments": {
     "frequency/d": { "en": "{count} times daily", "th": "วันละ {count} ครั้ง" },
     "frequency/wk": { "en": "{count} times weekly", "th": "สัปดาห์ละ {count} ครั้ง" },

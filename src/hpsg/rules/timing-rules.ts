@@ -1387,6 +1387,14 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const wordFrequency = WORD_FREQUENCIES[lower];
     if (wordFrequency) {
+      // A fused occurrence selected as the Repeat's own Time has
+      // no period. It cannot also supply a daily frequency to a dose.
+      if (FREQUENCY_SIMPLE_WORDS[lower] !== undefined) {
+        const frame = selectedActionValenceAt(context, token.sourceStart, token.sourceEnd)?.frame;
+        if (frame?.predicate.semanticClass === "repeat" && frame.args.some(arg =>
+            arg.role === AdviceArgumentRole.Time && arg.authoredPhrase && arg.quantity?.value && !arg.quantity.unit &&
+            arg.span?.start === token.sourceStart && arg.span.end === token.sourceEnd)) return [];
+      }
       // A complete counted Event supplies the period. The same
       // count cannot also introduce an implicit daily schedule.
       if (FREQUENCY_SIMPLE_WORDS[lower] !== undefined && context.tokens[start + 1] &&

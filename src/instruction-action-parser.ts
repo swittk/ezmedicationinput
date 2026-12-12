@@ -51,7 +51,7 @@ import { resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument, weekdayListLabels } from "./instruction-action-locale-adapter";
-import { clockDoseSlotLabels, clockIntervalLabels, joinLocalizedTokens, medicationDoseSlotNominalLabels, recurringEventLabels, registeredTimeArgument } from "./locale-realization";
+import { clockDoseSlotLabels, clockIntervalLabels, joinLocalizedTokens, medicationDoseSlotNominalLabels, occurrenceCountLabels, recurringEventLabels, registeredTimeArgument } from "./locale-realization";
 import {
   BODY_SITE_LOCATIVE_RELATION_ALIASES,
   BODY_SITE_LOCATIVE_RELATION_TOKEN_PARTS,
@@ -7919,6 +7919,32 @@ export function instructionActionLexicalCandidates(
             ? durationNominalAt(parts, index, end) : undefined;
           const cap = bare && !course && !count && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(lower)
             ? maximumConstituentAt(context, index) : undefined;
+          // An occurrence without a period counts repetitions. A following
+          // indication selects that Repeat, optionally with its own course.
+          // It neither qualifies the preceding dose nor supplies its count.
+          const occurrence = bare && !cap && !course && !count
+            ? countFrequencyNominalAt(context, index) : undefined;
+          if (occurrence?.schedule.count && occurrence.end < end) {
+            const stop = occurrence.end;
+            const indication = indicatedRepeatTimeEnd(parts, stop) ??
+              (repeatPurposeAt(parts, stop) || isAdviceConditionCue(key(parts[stop])) ? stop : undefined);
+            if (indication && indication < end) {
+              const selected = buildActionFrame(parts, start, indication, stop, sourceText, 0, 0,
+                options, prefix, undefined, undefined, elapsed, match, routeEndAt);
+              const args = selected?.frame.args;
+              if (selected && args && (stop === indication && !args.length ||
+                  args.length === 1 && repeatCourse(args[0]) && args[0].span?.start === parts[stop].sourceStart &&
+                  args[0].span.end === parts[indication - 1].sourceEnd)) {
+                const value = occurrence.schedule.count, i18n = occurrenceCountLabels(value);
+                args.unshift({ role: AdviceArgumentRole.Time, authoredPhrase: true, normalized: i18n.en, i18n,
+                  text: sourceFor(parts, index, stop, sourceText), span: rangeFor(parts, index, stop, 0),
+                  quantity: { value } });
+                completedValence = selected;
+                end = indication;
+                break;
+              }
+            }
+          }
           const after = count?.value ? count.end : course ? index + course.tokens.length
             : cap?.kind === "occurrence" && !cap.period ? index + cap.tokens.length : undefined;
           const boundary = after !== undefined && after < end ? closedCadenceNominalEnd(context, after) : undefined;

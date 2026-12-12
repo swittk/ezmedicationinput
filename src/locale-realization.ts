@@ -63,6 +63,16 @@ export function joinLocalizedTokens(locale: string | undefined, parts: Array<str
   return parts.filter((part): part is string => Boolean(part?.length)).join(separator);
 }
 
+/** An exact repetition count has no implied calendar period. */
+export function occurrenceCountLabels(count: number): Record<string, string> {
+  const labels: Record<string, string> = {};
+  const patterns: Record<string, Record<string, string>> = source.occurrenceCount;
+  const templates = patterns[count] ?? patterns.other;
+  for (const locale of Object.keys(templates))
+    labels[locale] = renderLocaleTemplate(templates[locale], { count: String(count) });
+  return labels;
+}
+
 /** A registered interval complement owns both of its boundaries. */
 export function clockIntervalLabels(start: string, end: string): Record<string, string> {
   const labels: Record<string, string> = {};
