@@ -3460,6 +3460,35 @@ function procedureDuration(
   return { role: AdviceArgumentRole.Duration, quantity, relation, span, text };
 }
 
+/** Only the actual selected date nominal can supply its authored range.
+ * Its optional ordered duration or clock remains a distinct operand.
+ * An explicit date coordinator belongs to this nominal when both selected
+ * event daughters flank it, not to a free-standing positive dose choice. */
+function selectedProcedureDate(
+  calendar: HpsgSynsem, schedule: HpsgScheduleFeature, duration?: TextRange, clock?: TextRange
+): TextRange | undefined {
+  const temporal = calendar.valence.temporal, events = schedule.calendarEvents;
+  const ranges = schedule.sourceRanges, marker = calendar.cont.coordinationMarker;
+  if (!ranges?.length || !(schedule.boundsStart || schedule.boundsEnd || events?.length) ||
+      !Object.keys(schedule).every(key => schedule[key as keyof HpsgScheduleFeature] === undefined ||
+        key === "sourceRanges" || key === "boundsStart" || key === "boundsEnd" || key === "calendarEvents" ||
+        key === "attachmentClass" || clock && key === "timeOfDay" ||
+        duration && (key === "duration" || key === "durationMax" || key === "durationUnit")) ||
+      temporal && !Object.keys(temporal).every(key => temporal[key as keyof typeof temporal] === undefined ||
+        duration && key === "durations" || clock && key === "clocks" ||
+        key === "recurrenceRanges" && events?.length && temporal.recurrenceRanges?.length === 1 &&
+          temporal.recurrenceRanges[0].start === ranges[0].start && temporal.recurrenceRanges[0].end === ranges[0].end))
+    return undefined;
+  const nominal = clock ? ranges.filter(range => range.start !== clock.start || range.end !== clock.end) : ranges;
+  if (!marker && completeProcedureTimeRanges(nominal, duration)) return nominal[0];
+  if (nominal.length !== 2 || duration || clock || nominal[0].end > nominal[1].start) return undefined;
+  const link = marker?.sourceRange;
+  if (marker ? marker.implicit || !link || events?.length !== 2 ||
+        nominal[0].end > link.start || link.end > nominal[1].start :
+      !schedule.boundsStart || !schedule.boundsEnd || events?.length) return undefined;
+  return { start: nominal[0].start, end: nominal[1].end };
+}
+
 /** An adjacent complete calendar phrase fills its selected Action's Time.
  * Medication withholding retains its target operation; an ordinary procedure
  * owns the same authored constituent without conditioning another Dose. */
@@ -3519,7 +3548,7 @@ function selectedActionCalendarDaughters(
         frame.span.end === targetSign.tokens[targetSign.tokens.length - 2]?.sourceEnd) &&
       frame.args.some(isCadenceArgument) && target.valence.instructionDirectives?.some(d =>
         d.frame === frame && !d.dependent && d.activityForm !== "nonfinite")) : undefined;
-    // A weekday and its own exact clock restrict the same occurrences.
+    // A calendar and its own exact clock restrict the same occurrences.
     // Their calendar must close before either is made a dose selector.
     const clock = edge && temporal?.clocks?.length === 1 ? temporal.clocks[0] : undefined;
     const anchored = clock && !clock.owner && !clock.relation && clock.arguments?.length &&
@@ -3529,28 +3558,47 @@ function selectedActionCalendarDaughters(
         clock.sourceRange.start <= point.span.start && point.span.end <= clock.sourceRange.end) &&
       schedule?.sourceRanges?.some(range => range.start === clock.sourceRange.start && range.end === clock.sourceRange.end) &&
       Object.keys(schedule).every(key => key === "sourceRanges" || key === "dayOfWeek" ||
-        key === "attachmentClass" || key === "timeOfDay")
+        key === "attachmentClass" || key === "timeOfDay" || key === "calendarEvents" ||
+        key === "boundsStart" || key === "boundsEnd")
       ? clock : undefined;
+    const dated = edge && schedule && !constraints?.length
+      ? selectedProcedureDate(calendar, schedule, duration, anchored?.sourceRange) : undefined;
+    const point = anchored && !calendar.cont.coordinationMarker && !constraints?.length &&
+      !schedule?.calendarEvents?.length && !schedule?.boundsStart && !schedule?.boundsEnd &&
+      schedule?.sourceRanges?.length === 1 ? anchored.sourceRange : undefined;
+    // Two selected alternatives name a single Time complement. Keep
+    // their actual link and never project it as a pair of scheduled times.
+    const join = calendar.cont.coordinationMarker;
+    const link = join?.coordination === "disjunction" && !join.implicit && join.sourceRange;
+    const operands = edge && link && schedule?.sourceRanges?.length === 2 &&
+      Object.keys(schedule).every(key => key === "sourceRanges" || key === "attachmentClass" ||
+        (weekdays ? key === "dayOfWeek" : key === "timeOfDay"))
+      ? weekdays && !temporal?.clocks?.length ? constraints :
+        !constraints?.length && temporal?.clocks?.every(clock => !clock.owner && !clock.relation)
+          ? temporal.clocks : undefined
+      : undefined;
+    const alternatives = link && operands?.length === 2 &&
+      operands[0].sourceRange.end <= link.start && link.end <= operands[1].sourceRange.start &&
+      operands.every((part, i) => {
+        const nominal = schedule!.sourceRanges![i];
+        return part.sourceRange.start <= nominal.start && part.sourceRange.end === nominal.end;
+      }) ? { start: operands[0].sourceRange.start, end: operands[1].sourceRange.end } : undefined;
     const restricted = edge && targetSign.span.end === calendarSign.span.start && schedule &&
       !calendar.cont.eventSelections?.length && !adjunct && !calendar.cont.guard &&
       !calendar.valence.instructionCondition && !calendar.valence.instructionConditionAntecedents?.length &&
-      !calendar.cont.coordinationMarker && !calendar.cont.instructionRelationMarkers?.length &&
-      (weekdays && (anchored && constraints!.every(day => day.sourceRange.end <= anchored.sourceRange.start) ||
-       Object.keys(schedule).every(key =>
-        key === "sourceRanges" || key === "dayOfWeek" || key === "attachmentClass")) ||
-       !constraints?.length && (!temporal || duration && Object.keys(temporal).every(key =>
-          key === "durations" || temporal[key as keyof typeof temporal] === undefined)) &&
-        completeProcedureTimeRanges(schedule.sourceRanges, duration) &&
-        (schedule.boundsStart || schedule.boundsEnd || schedule.calendarEvents?.length) &&
-        Object.keys(schedule).every(key => schedule[key as keyof HpsgScheduleFeature] === undefined ||
-          key === "sourceRanges" || key === "boundsStart" || key === "boundsEnd" || key === "calendarEvents" ||
-          duration && (key === "attachmentClass" || key === "duration" || key === "durationMax" || key === "durationUnit")))
+      !calendar.cont.instructionRelationMarkers?.length &&
+      (dated || point || alternatives || !calendar.cont.coordinationMarker && weekdays &&
+        (anchored && constraints!.every(day => day.sourceRange.end <= anchored.sourceRange.start) ||
+         temporal?.weeklySelectorFrequency && constraints!.length === 1 && constraints![0].value === schedule ||
+         Object.keys(schedule).every(key =>
+           key === "sourceRanges" || key === "dayOfWeek" || key === "attachmentClass")))
       ? edge : undefined;
     if (anchored && edge && !weekdays && !calendar.head.method && !calendar.head.dose &&
         !calendar.valence.instructionActions?.length && !adjunct && targetSign.span.end === calendarSign.span.start &&
         target.valence.temporal?.constraints?.some(day => day.owner === edge &&
           day.selectedScope === "procedure" && day.sourceRange.end === edge.span.end)) return null;
-    const timeRange = recurrence ?? elapsed?.sourceRange ?? (restricted && !weekdays ? schedule?.sourceRanges?.[0] : undefined);
+    const timeRange = recurrence ?? elapsed?.sourceRange ??
+      (restricted ? dated ?? point ?? alternatives : undefined);
     if ((!weekdays && !activityDay && !timeRange) ||
         calendar.head.method || calendar.head.dose || calendar.valence.instructionActions?.length ||
         calendar.valence.site || calendar.valence.prn || calendar.cont.condition ||
@@ -3639,7 +3687,9 @@ function selectedActionCalendarDaughters(
       if (!guard && !indicated && !independent && (!member || member.requiresNegation) && action.polarity !== AdvicePolarity.Negate && !modalRepeat(action) ||
           (guard?.sourceEnd ?? action.span.end) !== targetSign.tokens[targetSign.tokens.length - 1]?.sourceEnd ||
           !tokens.every(token => timeRange.start <= token.sourceStart && token.sourceEnd <= timeRange.end ||
-            duration && duration.start <= token.sourceStart && token.sourceEnd <= duration.end)) return undefined;
+            duration && duration.start <= token.sourceStart && token.sourceEnd <= duration.end ||
+            anchored && anchored.sourceRange.start <= token.sourceStart &&
+              token.sourceEnd <= anchored.sourceRange.end)) return undefined;
       // The selected adjacent head takes this recurrence before any
       // earlier prescription can collect it.
       if (!localHead) return null;
@@ -3663,7 +3713,7 @@ function selectedActionCalendarDaughters(
     // relation. A day-domain daughter owns its complete governor and predicate
     // extent, so its Time keeps that authored text without a second recognizer.
     let calendarStart = Infinity, calendarEnd = -Infinity, nominalStart = Infinity, nominalEnd = -Infinity;
-    if (weekdays) {
+    if (weekdays && !alternatives) {
       for (const constraint of constraints!) {
         calendarStart = Math.min(calendarStart, constraint.sourceRange.start);
         calendarEnd = Math.max(calendarEnd, constraint.sourceRange.end);
@@ -3685,7 +3735,7 @@ function selectedActionCalendarDaughters(
     // The calendar operands can compose around an already selected Time:
     // Monday OR [Wednesday, Hold ...]. Their OR belongs to that one nominal,
     // not to two Actions or to a conjunction of executable exclusions.
-    if (weekdays && member && calendarMarker?.coordination === "disjunction" &&
+    if (weekdays && !alternatives && member && calendarMarker?.coordination === "disjunction" &&
         calendarMarker.sourceRange && !target.cont.coordinationMarker) {
       const boundary = calendarMarker.sourceRange;
       const owned = target.valence.temporal?.constraints;
@@ -3721,7 +3771,7 @@ function selectedActionCalendarDaughters(
     if (existing.some(argument => argument.span!.start < span.start || span.end < argument.span!.end)) return undefined;
     // A registered day constituent owns its whole governor; preserve that
     // complete Time phrase rather than add another point-time preposition.
-    let argument = existing[0];
+    let argument = point ? anchored!.arguments![0] : existing[0];
     if (elapsed && measure) {
       const nominal = { start: calendarSign.tokens[1].sourceStart, end: span.end };
       argument = { role: AdviceArgumentRole.Duration, span: nominal, relation: elapsed.relation,
@@ -3738,7 +3788,10 @@ function selectedActionCalendarDaughters(
         : { role: AdviceArgumentRole.Time, span, text,
             ...(weekdays ? { relation: AdviceRelation.On } : { authoredPhrase: true as const }) };
     }
-    if (restricted && anchored) calendarEnd = anchored.sourceRange.end;
+    if (restricted && anchored) {
+      calendarStart = Math.min(calendarStart, anchored.sourceRange.start);
+      calendarEnd = Math.max(calendarEnd, anchored.sourceRange.end);
+    }
     const source = { start: Math.min(action.span.start, calendarStart), end: Math.max(action.span.end, calendarEnd) };
     let selectedSourceText = context.sourceText?.(source.start, source.end);
     if (selectedSourceText === undefined || selectedSourceText === null) {
@@ -3755,7 +3808,11 @@ function selectedActionCalendarDaughters(
     }
     let args = choice ? action.args.map(value => value === choice!.previous ? choice!.argument : value)
       : existing.length ? action.args : [...action.args, argument];
-    if (restricted && anchored) args = args.concat(anchored.arguments!);
+    if (restricted && anchored) {
+      const points = anchored.arguments!;
+      args = point ? action.args.concat(points) : anchored.sourceRange.end <= span.start
+        ? action.args.concat(points, argument) : args.concat(points);
+    }
     if (timeRange && duration && schedule) {
       const text = context.sourceText?.(duration.start, duration.end) ??
         tokens.filter(t => duration.start <= t.sourceStart && t.sourceEnd <= duration.end).map(t => t.original).join(" ");
@@ -3803,7 +3860,7 @@ function selectedActionCalendarDaughters(
     // The recurrence alone cannot select a dose. Once the selected
     // withholding head also owns a weekday, retain its measured selector
     // for the ordinary calendar recipient agreement.
-    const measured = restricted && weekdays && target.valence.instructionWithholding?.find(value =>
+    const measured = restricted && weekdays && !alternatives && target.valence.instructionWithholding?.find(value =>
       selectedActionOrigin(value.frame) === selectedActionOrigin(frame) &&
       value.target.dose && (!value.requiresNegation || value.targetComplete));
     const bound = (modal || elapsed && guard) && target.head.dose?.actionBinding;
@@ -3852,6 +3909,7 @@ function selectedActionCalendarDaughters(
         }) } },
       calendar: timeRange || restricted && !measured
         ? { ...calendar, head: { ...calendar.head, schedule: undefined },
+          ...((dated || alternatives) && calendarMarker ? { cont: { ...content, coordinationMarker: undefined } } : {}),
           valence: { ...calendar.valence, temporal: undefined, ...(elapsed ? { relativeInterval: undefined } : {}) } }
         : weekdays
         ? { ...calendar, cont: choice ? { ...content, coordinationMarker: undefined } : content,
@@ -8061,7 +8119,8 @@ function independentScheduleDaughters(left: HpsgSynsem, right: HpsgSynsem): bool
 
 function signedCalendarOperands(left: HpsgSynsem, right: HpsgSynsem): boolean {
   const schedule = right.head.schedule;
-  return Boolean((schedule?.boundsStart || schedule?.boundsEnd || schedule?.calendarEvents?.length) &&
+  return Boolean((schedule?.boundsStart || schedule?.boundsEnd || schedule?.calendarEvents?.length ||
+      right.valence.temporal?.clocks?.length) &&
     left.valence.instructionActions?.some(frame => frame.polarity === AdvicePolarity.Negate));
 }
 
@@ -9276,7 +9335,10 @@ function finalizeCombinedSynsem(
       for (const frame of retained) {
         const prohibited = frame.polarity === AdvicePolarity.Negate &&
           (frame.args.some(isCadenceArgument) || prior &&
-           synsem.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
+           synsem.valence.instructionDirectives?.some(d =>
+             (d.explicit || synsem.head.dose?.attachmentClass === "procedure" &&
+               synsem.head.dose.actionBinding?.frame === frame &&
+               frame.args.indexOf(synsem.head.dose.actionBinding.argument) >= 0) && !d.dependent &&
              selectedActionOccurrences(retained).current(d.frame) === frame));
         if (!prohibited && !(prior && frame.args.length === 1 && prior.end <= frame.span.start &&
             opaqueApplication(frame, context.options))) continue;
