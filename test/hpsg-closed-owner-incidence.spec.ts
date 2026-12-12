@@ -1,0 +1,46 @@
+import { expect, it } from "vitest";
+import { parseSig } from "../src";
+import { closedOwnerIncidence, signedPrefixSpanFrontier } from "../src/hpsg/signed-dependency-domain";
+
+it("distinguishes repeated views from two independently selected owners", () => {
+  const a = {}, b = {}, unrelated = {};
+  type Member = { owner: object; nested?: boolean };
+  const incidence = closedOwnerIncidence<Member, { origin: object }, object>(
+    new Set([a, b]), member => member.origin, member => member.owner, member => !!member.nested
+  );
+  expect(incidence.admits(undefined, [{ origin: a }, { origin: a }, { origin: unrelated }])).toBe(true);
+  expect(incidence.admits(undefined, [{ origin: a }, { origin: b }])).toBe(false);
+  expect(incidence.admits({ owner: a, nested: true }, [{ origin: a }])).toBe(false);
+  expect(incidence.admits({ owner: unrelated, nested: true }, [{ origin: unrelated }])).toBe(true);
+  expect(incidence.covers([{ owner: a }, { owner: a }, { owner: unrelated }])).toBe(false);
+  expect(incidence.covers([{ owner: a }, { owner: b, nested: true }])).toBe(false);
+  expect(incidence.covers([{ owner: a }, { owner: b }])).toBe(true);
+});
+
+it("retains every signed application, authored flat branches, and independent support times", () => {
+  const input = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; rub to form foam; clean external intimate area; then rinse with clean water after use and apply to the wound and apply to the scalp and apply to the arm and apply to the face and apply to the lips or apply to the hand or apply to the cheek or apply to the back after use; use in the morning in the evening. Do not douche the vagina";
+  const parsed = parseSig(input, { locale: "en" });
+  const members = parsed.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+  const selected = members.filter(member => member.choice);
+  expect(selected).toHaveLength(8);
+  expect(new Set(selected.map(member => member.choice!.groupId)).size).toBe(1);
+  expect(new Set(selected.slice(0, 5).map(member => member.choice!.branchId)).size).toBe(1);
+  expect(new Set(selected.map(member => member.choice!.branchId)).size).toBe(4);
+  expect(selected.every(member => !member.choice?.nested)).toBe(true);
+  const timed = members.filter(member => member.schedule?.recurrence?.anchors?.length);
+  expect(timed).toHaveLength(1);
+  expect(timed[0].choice).toBeUndefined();
+  expect(timed[0].schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
+  expect(parsed.longText).toContain("Do not douche the vagina");
+});
+
+it("requires two complete independent ports for an interior restriction", () => {
+  const spans = [{ start: 3, end: 4 }, { start: 5, end: 7 }, { start: 8, end: 9 }];
+  const admits = signedPrefixSpanFrontier(12, 3, 10, spans)!;
+  expect(admits(3, 12)).toBe(true); // anchored prefix
+  expect(admits(4, 8)).toBe(true); // one complete port
+  expect(admits(4, 9)).toBe(false); // two complete interior ports
+  expect(admits(6, 9)).toBe(true); // first source is only partly contained
+  expect(admits(10, 12)).toBe(true); // external observer
+  expect(signedPrefixSpanFrontier(12, 3, 10, [...spans, { start: 6, end: 9 }])).toBeUndefined();
+});
