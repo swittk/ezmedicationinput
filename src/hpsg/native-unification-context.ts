@@ -34,16 +34,23 @@ export function nativeGrammarCallbacks(): boolean {
     !hasRegisteredMedicationSurfaceCallbacks();
 }
 
-/** Action, Concept, Site and Route dictionaries declare lexical daughters.
- * None can stand in for the actual source, valence or owner tests.
- * Resolution and suggestion callbacks retain the original call order. */
+/** Declarative dictionaries supply vocabulary to the lexical rules.
+ * The actual daughters still determine construction, scope and ownership.
+ * Other options may run resolvers or change interpretation outside those
+ * daughters. Keep their unrestricted evaluation, including lookup order. */
 export function nativeDependencyOptions(context: HpsgClauseContext): boolean {
   let vocabulary = false;
   for (const key in context.options) {
-    if (key === "locale") continue;
-    if (key !== "instructionActionMap" && key !== "instructionConceptMap" && key !== "siteCodeMap" &&
-        key !== "routeMap") return false;
-    vocabulary = true;
+    switch (key) {
+      case "locale": break;
+      case "instructionActionMap": case "instructionConceptMap":
+      case "siteCodeMap": case "routeMap": case "unitMap":
+      case "symptomMap": case "prnReasonMap":
+      case "freqMap": case "whenMap":
+        vocabulary = true;
+        break;
+      default: return false;
+    }
   }
   return !vocabulary || canPlanNativeUnification(context.deps);
 }
