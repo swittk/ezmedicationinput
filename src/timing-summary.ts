@@ -18,41 +18,28 @@ export function dailyClockConflict(member: CanonicalAdministration | undefined):
   return undefined;
 }
 
-/** For PRN these positions are opportunities within the daily allowance. */
-export function excessDailyPositions(member: CanonicalAdministration): "clocks" | "events" | undefined {
+function excessDailyPositions(member: CanonicalAdministration): "clocks" | "events" | undefined {
   const timing = member.schedule, repeat = timing?.recurrence;
-  if (!repeat?.frequency || repeat.period !== 1 || repeat.periodUnit !== "d" ||
+  if (!repeat?.frequency || (repeat.clocks?.length ?? 0) + (repeat.anchors?.length ?? 0) <= repeat.frequency ||
+      repeat.period !== 1 || repeat.periodUnit !== "d" ||
       repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
       repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
       timing?.explicitEvents?.length) return undefined;
-  const positions = (repeat.clocks?.length ?? 0) + (repeat.anchors?.length ?? 0);
-  // A generic meal expands to clinic opportunities alongside independent
-  // anchors or clocks. Its cardinality is unknown until clock resolution.
-  // One generic meal on its own already uses the daily meal selector.
-  if (member.asNeeded && positions > 1 && repeat.anchors?.some(anchor =>
-      anchor === EventTiming.Meal || anchor === EventTiming["Before Meal"] ||
-      anchor === EventTiming["After Meal"])) return "events";
-  if (positions <= repeat.frequency) return undefined;
-  // For PRN the ceiling governs admissions, not the clock list. The
-  // resolver still joins a qualifying clock and event before charging it.
-  const mixed = member.asNeeded && repeat.clocks?.length && repeat.anchors?.length;
-  let clockCount = 0;
-  if (repeat.clocks && (mixed || repeat.clocks.length > repeat.frequency)) {
+  if (repeat.clocks && repeat.clocks.length > repeat.frequency) {
     const times = new Set<string>();
     for (const time of repeat.clocks) {
       times.add(normalizeClock(time));
       if (times.size > repeat.frequency) return "clocks";
     }
-    if (mixed) clockCount = times.size;
   }
-  if (repeat.anchors && clockCount + repeat.anchors.length > repeat.frequency) {
+  if (repeat.anchors && repeat.anchors.length > repeat.frequency) {
     // Use the same daily positions as frequency inference. "With breakfast"
     // and "after breakfast" are distinct, while an unqualified AC is not
     // a fixed list of three independent meals.
     const events = new Set<EventTiming>();
     for (const anchor of repeat.anchors) {
       if (INFERABLE_DAILY_EVENT_TIMINGS.has(anchor)) events.add(anchor);
-      if (clockCount + events.size > repeat.frequency) return "events";
+      if (events.size > repeat.frequency) return "events";
     }
   }
   return undefined;

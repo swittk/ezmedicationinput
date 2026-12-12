@@ -4991,3 +4991,30 @@ describe("independent held-dose evidence and unresolved openings", () => {
     }
   });
 });
+
+describe("typed primary procedure limits across round shapes", () => {
+  it.each([
+    { tail: "once daily 15 minutes before 08:00", valid: ["07:45"], invalid: ["07:55"] },
+    { tail: "once daily 15 minutes after 08:00", valid: ["08:15"], invalid: ["08:05"] },
+    { tail: "twice daily 15 minutes before 08:00 and after 17:00", valid: ["07:45", "18:00"], invalid: ["07:55", "18:00"] }
+  ])("uses the selected lead for $tail", ({ tail, valid, invalid }) => {
+    for (const input of views(parseSig("Rinse 10 mL for 30 seconds " + tail))) {
+      for (const rounds of [valid, invalid]) {
+        const options = { ...query, limit: rounds.length, frequencyDefaults: { byCode: { QD: rounds, BID: rounds },
+          byFrequency: { ["freq:" + rounds.length + "/d"]: rounds } } };
+        const supply = () => calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Day });
+        if (rounds === valid) {
+          const due = valid.map(clock => "2027-01-01T" + clock + ":00+00:00");
+          expect(nextDueDoses(input, options)).toEqual(due);
+          expect(nextDueDosesDetailed(input, options).map(d => d.time)).toEqual(due);
+          expect(supply()).toMatchObject({ totalUnits: 10 * valid.length, unit: "mL" });
+        } else {
+          const unresolved = expect.objectContaining({ code: "timing-required" });
+          expect(() => nextDueDoses(input, options)).toThrowError(unresolved);
+          expect(() => nextDueDosesDetailed(input, options)).toThrowError(unresolved);
+          expect(supply).toThrowError(unresolved);
+        }
+      }
+    }
+  });
+});

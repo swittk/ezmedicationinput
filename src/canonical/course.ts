@@ -17,6 +17,7 @@ import { codingSystemWithSnomedDefault } from "../snomed";
 import { AdviceArgumentRole, AdviceRelation } from "../types";
 import type {
   AdviceArgument,
+  AdviceClockLimit,
   BodySiteSpatialRelation,
   CanonicalClinicalAdjuncts,
   CanonicalSigClause,
@@ -39,19 +40,19 @@ import type {
 /** Only clocks tied to the primary procedure can restrict its daily rounds.
  * A relative clock on a separate instruction belongs to that instruction. */
 export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]):
-    { before?: string[]; after?: string[]; choices?: NonNullable<AdviceArgument["clockAlternatives"]>[] } | undefined {
+    { before?: AdviceClockLimit[]; after?: AdviceClockLimit[]; choices?: NonNullable<AdviceArgument["clockAlternatives"]>[] } | undefined {
   const primary = graph?.primaryOwnership?.administrationActionIndex;
   const action = primary !== undefined && graph?.actions[primary];
   if (!action) return undefined;
-  let before: string[] | undefined, after: string[] | undefined;
+  let before: AdviceClockLimit[] | undefined, after: AdviceClockLimit[] | undefined;
   let choices: NonNullable<AdviceArgument["clockAlternatives"]>[] | undefined;
   for (const arg of action.args) {
     if (arg.role !== AdviceArgumentRole.Time) continue;
     if (arg.clockAlternatives?.length) (choices ??= []).push(arg.clockAlternatives);
     if (!arg.normalized ||
         !/^\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/u.test(arg.normalized)) continue;
-    if (arg.relation === AdviceRelation.Before) (before ??= []).push(arg.normalized);
-    else if (arg.relation === AdviceRelation.After) (after ??= []).push(arg.normalized);
+    if (arg.relation === AdviceRelation.Before) (before ??= []).push({ relation: arg.relation, time: arg.normalized, quantity: arg.quantity });
+    else if (arg.relation === AdviceRelation.After) (after ??= []).push({ relation: arg.relation, time: arg.normalized, quantity: arg.quantity });
   }
   return before || after || choices ? { before, after, choices } : undefined;
 }
