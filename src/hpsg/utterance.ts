@@ -8123,14 +8123,11 @@ function composeUtteranceDaughters(
         refined = true;
       }
     }
-    if (completeSource && link?.kind === "coordination" && members.length) {
-      const previous = members[members.length - 1], site = previous.synsem.valence.site;
-      // A Route can head two timed Amounts without an overt Method. Wait
-      // for both conjuncts to close so a local Route or Site always wins.
-      const a = previous.synsem, b = current.synsem, route = a.head.route;
+    if (completeSource && (link?.kind === "coordination" || link?.kind === "alternative") && members.length) {
+      const a = members[members.length - 1].synsem, b = current.synsem;
       const left = a.head.dose, right = b.head.dose;
       // A bare hour may join before its meridiem adjoins. Check the
-      // completed daughters. A Clock in the same coordination cannot
+      // completed daughters. A Clock in the same timed list cannot
       // also supply an elliptical Amount, even before the preceding
       // administration lends its Method or unit.
       if (!link.condition && !link.phaseBoundary && right && !right.actionBinding &&
@@ -8141,12 +8138,23 @@ function composeUtteranceDaughters(
         if (event.bare && !event.owner && amount?.length === 1 && amount[0].start === current.sourceRange.start &&
             a.valence.temporal?.clocks?.some(clock => !clock.relation && clock.selectedScope === "administration" &&
               clock.sourceRange.end <= link.sourceRange.start)) {
-          const [hour, suffix] = memberSigns.get(current)!.tokens;
-          if (hour && suffix && hour.sourceStart === amount[0].start && hour.sourceEnd === amount[0].end &&
+          // A shared independent directive can also be present on the
+          // selected sign. The Amount identifies its own first token.
+          const tokens = memberSigns.get(current)!.tokens;
+          const first = tokens.findIndex(token => token.sourceStart === amount[0].start);
+          const hour = tokens[first], suffix = tokens[first + 1];
+          if (hour && suffix && hour.sourceEnd === amount[0].end &&
               suffix.sourceStart === event.sourceRange.start && suffix.sourceEnd === event.sourceRange.end &&
               parseClockToken(hour, suffix)?.tokens.length === 2) return undefined;
         }
       }
+    }
+    if (completeSource && link?.kind === "coordination" && members.length) {
+      const previous = members[members.length - 1], site = previous.synsem.valence.site;
+      // A Route can head two timed Amounts without an overt Method. Wait
+      // for both conjuncts to close so a local Route or Site always wins.
+      const a = previous.synsem, b = current.synsem, route = a.head.route;
+      const left = a.head.dose, right = b.head.dose;
       if (!a.head.method && !b.head.method && route?.code && route.sourceRange &&
           route.attachmentClass !== "procedure" && !b.valence.site &&
           (!b.head.route || site && b.head.route.code === route.code) &&
