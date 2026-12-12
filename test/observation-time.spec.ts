@@ -119,3 +119,24 @@ it("honors an explicit provider dose license", () => {
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(8);
   }
 });
+
+it.each(["2 blood tests", "a repeat blood test"])("assigns %s and its interval to the procedure", object => {
+  for (const dosage of views(lead + "then have " + object + " every 6 hours")) {
+    const first = importCanonicalCourse(dosage).stages[0].administrations[0];
+    const action = first.syntax?.instructionGraph?.actions[0];
+    expect(action?.args.map(arg => [arg.role, arg.text])).toEqual([
+      ["object", object], ["time", "every 6 hours"]
+    ]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+      .toContain("have " + object + " every 6 hours");
+  }
+});
+
+it("recognizes a complete measured tablet dose in the same complement position", () => {
+  for (const dosage of views("Have 2 tablets daily")) {
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(8);
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain("2 tablets");
+  }
+});
