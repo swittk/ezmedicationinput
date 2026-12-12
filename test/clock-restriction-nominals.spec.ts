@@ -74,3 +74,56 @@ describe("Selected medication and physical interval complements", () => {
     }
   });
 });
+
+describe("Direct clock restrictions on a standing dose", () => {
+  it.each([
+    "Take 1 tablet at 8 am and 9 pm. Do not take 8 pm to 10 pm.",
+    "Take 1 tablet at 8 am and 9 pm. Do not take 20:00 to 22:00.",
+    "Take 1 tablet at 8 am and 9 pm. Do not take between 8 pm and 10 pm.",
+    "Take 1 tablet at 8 am and 9 pm. Hold 20:00 to 22:00.",
+    "รับประทาน 1 เม็ด เวลา 08:00 และ 21:00. งดยาตั้งแต่ 20:00 ถึง 22:00",
+    "รับประทาน 1 เม็ด เวลา 08:00 และ 21:00. ห้ามรับประทานยา 20:00 ถึง 22:00",
+    "รับประทาน 1 เม็ด เวลา 08:00 และ 21:00. ห้ามรับประทานยาตั้งแต่ 20:00 ถึง 22:00",
+    "รับประทาน 1 เม็ด เวลา 08:00 และ 21:00. งดยาตั้งแต่ ๒๐:๐๐ ถึง ๒๒:๐๐",
+    "รับประทาน 1 เม็ด เวลา 08:00 และ 21:00. งดยาตั้งแต่เวลา 20:00 ถึง 22:00"
+  ])("retains both boundaries and isolates the conflicting evening dose in %s", source => {
+    for (const order of orders(source)) {
+      const actions = unresolved(order);
+      expect(actions).toHaveLength(1);
+      expect(actions[0].predicate.semanticClass).not.toBe("retain");
+      expect(actions[0].args).toEqual([expect.objectContaining({ role: "time", normalized: "20:00–22:00" })]);
+      const en = formatSig(order, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(order, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/8 pm.+10 pm|20:00.+22:00/);
+      expect(th).toMatch(/(?:งด|ห้าม).+20:00.+22:00/);
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 8 am and 9 pm. Do not take 8 pm to 10 pm on Friday.",
+    "Take 1 tablet at 8 am and 9 pm. Hold 8 pm to 10 pm on Friday.",
+    "รับประทาน 1 เม็ด เวลา 08:00 และ 21:00. ห้ามรับประทานยา 20:00 ถึง 22:00 วันศุกร์",
+    "รับประทาน 1 เม็ด เวลา 08:00 และ 21:00. งดยาตั้งแต่ 20:00 ถึง 22:00 วันศุกร์"
+  ])("keeps the interval scoped to Friday in %s", source => {
+    for (const order of orders(source)) {
+      const due = nextDueDoses(order, query);
+      expect(due).toContain("2027-01-08T08:00:00+00:00");
+      expect(due).not.toContain("2027-01-08T21:00:00+00:00");
+      expect(due).toContain("2027-01-09T21:00:00+00:00");
+      expect(calculateTotalUnits({ ...query, dosage: order })).toMatchObject({ totalUnits: 13, unit: "tab" });
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 8 am and 9 pm. Do not drive 20:00 to 22:00.",
+    "Take 1 tablet at 8 am and 9 pm. Hold the medication bottle 20:00 to 22:00.",
+    "Take 1 tablet at 8 am and 9 pm. Do not take 18:00 to 19:00.",
+    "รับประทาน 1 เม็ด เวลา 08:00 และ 21:00. งดยาตั้งแต่ 18:00 ถึง 19:00"
+  ])("preserves both daily slots outside a medication conflict in %s", source => {
+    for (const order of orders(source)) {
+      expect(nextDueDoses(order, query).slice(0, 2))
+        .toEqual(["2027-01-04T08:00:00+00:00", "2027-01-04T21:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...query, dosage: order })).toMatchObject({ totalUnits: 14, unit: "tab" });
+    }
+  });
+});
