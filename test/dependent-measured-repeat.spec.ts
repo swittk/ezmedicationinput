@@ -751,3 +751,90 @@ it("keeps an elapsed procedure object out of the immediate dose and the repeat q
       .toMatchObject({ totalUnits: 1, unit: "tab" });
   }
 });
+
+it.each([
+  { lead: "1 tablet now and", tail: "after 6 hours if needed", guard: "if" },
+  { lead: "1 tablet now and", tail: "after 6 hours when needed", guard: "when" },
+  { lead: "1 tablet now and", tail: "in 30 minutes if pain persists", guard: "if", minutes: true },
+  { lead: "1 tablet now and", tail: "after 6 hours if Koryl", guard: "if", unknown: true },
+  { lead: "1 tablet now and", tail: "after 6 hours up to 3 doses", count: 3 },
+  { lead: "1 tablet now and", tail: "in 30 minutes up to 2 doses", count: 2, minutes: true },
+  { lead: "1 tablet now and", tail: "after 6 hours maximum 3 doses per day", daily: true },
+  { lead: "1 tablet now and", tail: "after 6 hours if needed up to 3 doses", count: 3, guard: "if" },
+  { lead: "1 tablet now and", tail: "if needed after 6 hours up to 3 doses", count: 3, guard: "if" },
+  { lead: "Take 1 tablet now and", tail: "after 6 hours if needed up to 3 doses", count: 3, guard: "if" },
+  { lead: "Take 1 tablet now and", tail: "if needed after 6 hours up to 3 doses", count: 3, guard: "if" },
+  { lead: "1 tablet now then", tail: "after 6 hours up to 3 doses", count: 3, omitted: true },
+  { lead: "1 tablet now then", tail: "after 6 hours maximum 3 doses per day", daily: true, omitted: true },
+  { lead: "1 tablet now then", tail: "in 30 minutes up to 2 doses", count: 2, minutes: true, omitted: true }
+])("retains the unresolved elapsed follow-up for $lead ... $tail", ({ lead, tail, omitted, count, daily, minutes, guard, unknown }) => {
+  const verb = omitted ? "repeat" : "retake 2 tablets";
+  const retake = { ...registered.instructionActionMap.retake, acceptsAmount: true, definesDose: true };
+  for (const input of views(lead + " " + verb + " " + tail, omitted ? undefined : { instructionActionMap: { retake } })) {
+    const before = JSON.stringify(input), stages = importCanonicalCourse(input).stages;
+    expect(stages).toHaveLength(1);
+    expect(stages[0].administrations).toHaveLength(1);
+    const member = stages[0].administrations[0], graph = member.syntax?.instructionGraph;
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(member.delayMinutes).toBeUndefined();
+    expect(member.asNeeded).not.toBe(true);
+    expect(member.schedule?.recurrence?.countMax).toBe(count);
+    if (daily) expect(member.schedule?.recurrence?.occurrenceCap).toMatchObject({
+      max: 3, period: 1, periodUnit: FhirPeriodUnit.Day
+    });
+    expect(graph?.actions).toHaveLength(1);
+    const action = graph!.actions[0];
+    expect(action.predicate.semanticClass).toBe("repeat");
+    expect(action.args).toHaveLength(omitted ? 1 : 2);
+    if (!omitted) expect(action.args[0]).toMatchObject({ role: "amount", quantity: { value: 2, unit: "tab" } });
+    expect(action.args[omitted ? 0 : 1]).toMatchObject({
+      role: "duration", relation: minutes ? "in" : "after",
+      quantity: minutes ? { value: 30, unit: "min" } : { value: 6, unit: "h" }
+    });
+    if (guard) expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: guard, toActionIndex: 0 }));
+    if (unknown) {
+      const condition = graph?.relations?.find(a => a.kind === "if")?.condition;
+      if (!condition || "operator" in condition) throw new Error("Expected one authored predicate");
+      expect(condition.text).toBe("Koryl");
+      expect(condition.coding).toBeUndefined();
+    }
+    const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en.split(minutes ? "30 minutes" : "6 hours")).toHaveLength(2);
+    expect(th.split(minutes ? "30 นาที" : "6 ชั่วโมง")).toHaveLength(2);
+    expect(member.unresolvedFollowUpDose).toBe(true);
+    expect(nextDueDoses(input, query)).toEqual(immediate);
+    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    expect(JSON.stringify(input)).toBe(before);
+  }
+});
+
+it.each([
+  { source: "1 tablet now and repeat blood test after 6 hours if needed up to 3 doses" },
+  { source: "Take 1 tablet now and repeat blood test after 6 hours if needed up to 3 doses" },
+  { source: "1 tablet now then repeat blood test after 6 hours if needed up to 3 doses" },
+  { source: "1 tablet now, retake 2 tablets after 6 hours if needed up to 3 doses", custom: true },
+  { source: "1 tablet now and retake 2 tablets after 6 hours if needed up to 3 doses", custom: true }
+])("keeps an occurrence ceiling out of the procedure's conditional object in $source", ({ source, custom }) => {
+  const retake = { ...registered.instructionActionMap.retake, definesDose: false, acceptsAmount: false };
+  for (const input of views(source, custom ? { instructionActionMap: { retake } } : undefined)) {
+    const stages = importCanonicalCourse(input).stages;
+    expect(stages).toHaveLength(1);
+    expect(stages[0].administrations).toHaveLength(1);
+    const member = stages[0].administrations[0], graph = member.syntax?.instructionGraph;
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(member.schedule?.recurrence?.countMax).toBe(3);
+    expect(member.delayMinutes).toBeUndefined();
+    expect(member.asNeeded).not.toBe(true);
+    expect(graph?.actions[0].args).toMatchObject([
+      { role: "object", text: custom ? "2 tablets" : "blood test" },
+      { role: "duration", relation: "after", quantity: { value: 6, unit: "h" } }
+    ]);
+    expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+    expect(member.unresolvedFollowUpDose).not.toBe(true);
+    expect(nextDueDoses(input, query)).toEqual(immediate);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 1, unit: "tab" });
+  }
+});
