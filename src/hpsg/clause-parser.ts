@@ -404,11 +404,8 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   const candidates = prepareInstructionCandidates(context);
   // Only stock lexical dependencies are invariant during this chart. Caller
   // entries and registered readers must still receive every original query.
-  if (canPlanNativeUnification(context.deps)) {
-    let stock = true;
-    for (const key in context.options) if (key !== "locale") stock = false;
-    if (stock) context.clinicalCache.eventDaughters = { words: [] };
-  }
+  if (canPlanNativeUnification(context.deps) && nativeDependencyOptions(context, "stock"))
+    context.clinicalCache.eventDaughters = { words: [] };
   const base = candidates.governedElapsedNominals ? ELAPSED_GRAMMAR :
     candidates.hasDurationNominal ? DURATION_GRAMMAR : BASE_GRAMMAR;
   if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement &&

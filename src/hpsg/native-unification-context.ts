@@ -41,18 +41,21 @@ export function nativeGrammarCallbacks(): boolean {
  * Site and PRN lookups consume projected requests after chart selection.
  * Their original order, including async resolution, belongs to the coding
  * step. Calendar policies must use the original built-in resolvers.
- * Additional caller metadata has no reader in the grammar. */
-export function nativeDependencyOptions(context: HpsgClauseContext): boolean {
+ * The stock lexical cache needs the stronger condition that no caller
+ * vocabulary or settings are present. Additional metadata has no reader
+ * in either case. */
+export function nativeDependencyOptions(context: HpsgClauseContext, mode: "native" | "stock" = "native"): boolean {
   let configured = false;
   for (const field in context.options) {
     const key = field as keyof ParseOptions;
     switch (key) {
       case "locale": break;
       case "datePolicy":
-        if (!nativeDatePolicy(context.options.datePolicy)) return false;
+        if (mode === "stock" || !nativeDatePolicy(context.options.datePolicy)) return false;
         configured = true;
         break;
       case "i18n":
+        if (mode === "stock") return false;
         for (const field in context.options.i18n)
           if (field !== "locale" && field !== "inherit" && field !== "doseUnitLabels") return false;
         configured = true;
@@ -78,5 +81,5 @@ export function nativeDependencyOptions(context: HpsgClauseContext): boolean {
         break;
     }
   }
-  return !configured || canPlanNativeUnification(context.deps);
+  return !configured || mode !== "stock" && canPlanNativeUnification(context.deps);
 }
