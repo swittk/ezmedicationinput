@@ -3018,6 +3018,10 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       ? bare : undefined;
   let shared = calendar?.rejoin || coordinated || instruction || localSite ? bare : undefined;
   const transfer = procedure && indicatedTransfer(context, starts, procedure);
+  // An independent left member may itself contain selected directives.
+  // Reuse their argument boundaries and verify them up to the actual join.
+  const prefix = canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)
+    ? selectedDirectiveDomains(context, starts, end) : undefined;
   // A sequence marker can also express coordination. Do not
   // distribute a measured hold over an undosed procedure once
   // its own Site and every medication position are closed.
@@ -3135,7 +3139,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       left.span.start !== 0 || (left.span.end < end ? transfer.accepts(left, right) : transfer.provides(left)) :
       coordinated ? admitsProcedureJoin : undefined,
     unrestricted(start: number, stop: number): boolean {
-      return stop <= end && (!transfer || transfer.local(start, stop)) || start >= next && local(start, stop);
+      return stop <= end && (!prefix || prefix.unrestricted(start, stop)) && (!transfer || transfer.local(start, stop)) || start >= next && local(start, stop);
     },
     admits(start: number, stop: number): boolean {
       if (start >= next) return start === next && !calendar || local(start, stop);
@@ -3149,7 +3153,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
             context.tokens[stop - 1].sourceEnd === following.span.end))) return true;
       if (shared && prior && following && (start === prior.span.end && stop === next ||
           !start && (stop === boundary || context.tokens[stop - 1].sourceEnd === following.span.end))) return true;
-      return stop <= end && (!transfer || transfer.admits(start, stop)) || start === 0 && stop === next ||
+      return stop <= end && (!prefix || prefix.admits(start, stop)) && (!transfer || transfer.admits(start, stop)) || start === 0 && stop === next ||
         (start === 0 || start === end) && stop === context.limit;
     },
     owns(root: HpsgSign): boolean {
@@ -3169,6 +3173,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
         // administration. Its Action need not occur on the first row.
         // Follow only the native partition of this same Method, Amount
         // and ordered Time source. An independent neighbor cannot help.
+        if (prefix && !prefix.owns(root, join.to)) return false;
         if (choice && !ownsWeekdayChoice(u, join.to)) return false;
         let index = join.to;
         while (!choice) {
