@@ -424,14 +424,6 @@ export function instructionSiteRelation(
   return relation ? localizeAdviceRelation(relation, input.locale) ?? relation : undefined;
 }
 
-/** A measured partitive follows its own amount. Keep preposed objects in
- * their authored order when there is no such selection. */
-function amountPrecedesTheme(input: InstructionActionRealizationInput): boolean {
-  const amount = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.span;
-  const theme = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Theme)?.span;
-  return !!amount && !!theme && amount.end <= theme.start;
-}
-
 function siteRelationObject(input: InstructionActionRealizationInput): string | undefined {
   // The producer selects the first daughter of each role; a later companion
   // must not erase an earlier target with the same role. Theme is preselected.
@@ -1533,10 +1525,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     case "object-amount-material": {
       const object = siteRelationObject(c);
       const time = realizeTimeArgument(c);
-      const nominal = object && c.amount && amountPrecedesTheme(c)
-        ? " " + c.amount + " of " + object
-        : (object ? " " + object : "") + (c.amount ? " " + c.amount : "");
-      return c.label + nominal + renderEnglishAccompaniment(c, true) + (time ? " " + time : "");
+      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}${renderEnglishAccompaniment(c, true)}${time ? ` ${time}` : ""}`;
     }
     case "prime": {
       const object = c.theme ?? c.container;
@@ -1724,10 +1713,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "object-amount-material": {
       const object = siteRelationObject(c);
       const time = realizeTimeArgument(c);
-      const nominal = object && c.amount && amountPrecedesTheme(c)
-        ? " " + c.amount + " (" + object + ")"
-        : (object ?? "") + (c.amount ? " " + c.amount : "");
-      return c.label + nominal + renderThaiAccompaniment(c, true) + (time ?? "");
+      return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${renderThaiAccompaniment(c, true)}${time ?? ""}`;
     }
     case "prime": {
       const object = c.theme ?? c.container;

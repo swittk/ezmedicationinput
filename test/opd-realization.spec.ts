@@ -3964,9 +3964,16 @@ describe("review cbb current preview ownership", () => {
       const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" }).split("; ข้อความเดิม:")[0];
       expect(en).toContain("1 tablet"); expect(th).toContain("1 เม็ด");
       expect(en).toMatch(/Swallow (?:1 tablet )?whole/u);
-      expect(en).toContain(matching ? "Measure 1 tablet" : "Measure 100 mL");
-      expect(th).toContain(matching ? "ตวง 1 เม็ด" : "ตวง 100 มิลลิลิตร");
-      if (!matching) { expect(en).toContain("100 mL"); expect(th).toContain("100 มิลลิลิตร"); }
+      // The saved graph and a fresh parse now both own the measured
+      // material. A bare amount would lose the water in normalized output.
+      expect(en).toContain(matching ? "Measure 1 tablet" : "Measure water 100 mL");
+      expect(th).toContain(matching ? "ตวง 1 เม็ด" : "ตวงน้ำ 100 มิลลิลิตร");
+      if (!matching) {
+        expect(en.match(/water/giu)).toHaveLength(1);
+        expect(th.match(/น้ำ/gu)).toHaveLength(1);
+        expect(en.match(/100 mL/gu)).toHaveLength(1);
+        expect(th.match(/100 มิลลิลิตร/gu)).toHaveLength(1);
+      }
       expect(projected.fhir[0].text).toBe(source);
       expect(projected.fhir[0].extension).toContainEqual(note);
       expect(view).toEqual(before);
