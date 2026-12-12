@@ -102,7 +102,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  ownsProcedureWeekdays, positionAgreement, parallelGuardOwnership, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
+  ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -5602,6 +5602,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     }
     if (a.span.start === 0 && a.synsem.cont.utterance && b.synsem.cont.utterance &&
         a.consumedTokenIndices.length === a.span.end) {
+      if (linkedMeasuredTime(a, b)) return 1;
+      if (linkedMeasuredTime(b, a)) return -1;
       if (parallelGuardOwnership(a, b)) return 1;
       if (parallelGuardOwnership(b, a)) return -1;
     }

@@ -3953,6 +3953,45 @@ function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange): boolean {
     guard.targetStart <= amount.start && amount.end <= guard.targetEnd;
 }
 
+/** Prefer an actual link between two separately positioned commands
+ * over a reading that took its token into a list and projected a new
+ * boundary. Both readings must retain the same measured heads and Sites.
+ * A real alternative, a shared Method or two unmarked links stay open. */
+export function linkedMeasuredTime(sign: HpsgSign, rival: HpsgSign): boolean {
+  const group = sign.synsem.cont.utterance, other = rival.synsem.cont.utterance;
+  if (!group || !other || group.pending || other.pending || group.members.length < 2 ||
+      group.members.length !== other.members.length || group.links.length !== group.members.length - 1 ||
+      group.links.length !== other.links.length) return false;
+  let linked = false;
+  for (let i = 0; i < group.members.length; i++) {
+    const item = group.members[i], peer = other.members[i];
+    const bound = item.synsem.head.dose?.actionBinding, alternate = peer.synsem.head.dose?.actionBinding;
+    const method = item.synsem.head.method, site = item.synsem.valence.site?.coding;
+    if (item.choice || peer.choice || !bound || !alternate || bound.argument !== alternate.argument ||
+        bound.preparation || bound.administration || bound.nominal || !bound.argument.quantity ||
+        selectedActionOrigin(bound.frame) !== selectedActionOrigin(alternate.frame) ||
+        method?.headClass !== "administration" || !method.sourceRange || !selectedActionOwnsMethod(bound.frame, method) ||
+        !site?.code || !codingEquivalent(site, peer.synsem.valence.site?.coding)) return false;
+    if (!i) continue;
+    const link = group.links[i - 1], prior = other.links[i - 1];
+    if (link.from !== i - 1 || link.to !== i || prior.from !== link.from || prior.to !== i ||
+        !link.implicit || link.condition || link.kind !== "coordination" && link.kind !== "independent" ||
+        !prior.implicit || prior.condition || prior.kind !== "coordination" && prior.kind !== "independent") return false;
+    const range = link.sourceRange, old = prior.sourceRange;
+    if (range.start === old.start && range.end === old.end) continue;
+    const a = group.members[i - 1].synsem, time = a.head.schedule;
+    if (range.start >= range.end || codingEquivalent(a.valence.site?.coding, site) ||
+        !(time?.when?.length || time?.timeOfDay?.length || time?.frequency && time.period) ||
+        !time.sourceRanges?.length || !time.sourceRanges.every(r => r.end <= range.start) ||
+        !item.synsem.head.schedule?.sourceRanges?.length ||
+        !item.synsem.head.schedule.sourceRanges.every(r => r.start >= range.end && r.end <= method.sourceRange!.start) ||
+        !sign.tokens.some(t => t.sourceStart >= range.start && t.sourceEnd <= range.end) ||
+        rival.tokens.some(t => t.sourceStart >= old.start && t.sourceEnd <= old.end)) return false;
+    linked = true;
+  }
+  return linked;
+}
+
 /** Compare the same measured commands and the same comparisons.
  * A separate fronted predicate for each command is more specific than
  * a shared outer guard with the following predicate attached backwards.
