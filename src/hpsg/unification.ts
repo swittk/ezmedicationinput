@@ -2959,15 +2959,25 @@ function scopeSynsem(
       if (refined.some((action, index) => action !== actions[index]))
         target = publishSelectedActionOccurrences(target, target.head.method, refined);
     }
-    // A condition over the same measured head must retain that
-    // head's entire selected weekday restriction.
+    // A condition over the same withholding head retains its complete
+    // weekday restriction, including the selected position or quantifier.
     const calendar = target.cont.clinicalAdjunct?.conditionTarget;
     const selected = readings
       .map(member => {
         const owner = selectWithholdingTarget(member, condition!.frames);
-        return owner && calendar?.excludedWeekdays?.length && calendar.dose && owner.target.dose === calendar.dose &&
-          equalStructuredValues(calendar.sourceActionRanges, owner.target.sourceActionRanges)
-          ? { ...owner, target: calendar } : owner;
+        if (!owner || !calendar?.excludedWeekdays?.length || owner.target.dose !== calendar.dose ||
+            !equalStructuredValues(calendar.sourceActionRanges, owner.target.sourceActionRanges)) return owner;
+        if (!calendar.dose) {
+          // A preceding administration may own a separate calendar. Require
+          // the selected Hold's own single, complete weekday argument.
+          if (!target.valence.instructionActions) return owner;
+          const occurrences = selectedActionOccurrences(target.valence.instructionActions);
+          const frame = occurrences.current(owner.frame);
+          if (!frame || !selectedActionWeekdayTime(frame, target.valence.temporal?.constraints, occurrences)) return owner;
+          const { excludedWeekdays, excludedDates, ...selector } = calendar;
+          if (!equalStructuredValues(selector, owner.target)) return owner;
+        }
+        return { ...owner, target: calendar };
       })
       .filter((value): value is HpsgInstructionWithholdingDaughter => Boolean(value));
     if (selected.length) {

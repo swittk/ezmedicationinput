@@ -7582,16 +7582,23 @@ function requireResolvedOccurrenceCount(dosage: CanonicalAdministration): void {
       "The authored occurrence count is unknown. Resolve that count before scheduling or calculating supply; " +
       "the recurrence and original count annotation remain retained.");
 }
-/** A named position on a selected weekday can refer to a clinic
- * clock. Inferred defaults are not an allocation by the caller. */
+/** A whole weekday applies to every actual occurrence on that day.
+ * A named position needs a unique clinic clock supplied by the caller. */
+type TargetPosition = string | { readonly wholeWeekday: true };
+const WHOLE_WEEKDAY: TargetPosition = { wholeWeekday: true };
 function weekdayTargetClock(
   one: CanonicalAdministration, options: Pick<NextDueDoseOptions, "timeZone" | "config" | "frequencyDefaults">
-): string | undefined {
+): TargetPosition | undefined {
   const target = one.conditionTarget, timing = one.schedule, repeat = timing?.recurrence;
-  if (!target?.excludedWeekdays?.length || target.condition || target.members || target.dose || target.site ||
-      target.quantifier || target.durationBounded || target.hasUnconsumedSource || target.excludedDates?.length ||
-      target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined ||
-      !(target.clockRanges?.length === 1 || target.timeOfDay?.length === 1)) return;
+  if (!target?.excludedWeekdays?.length || target.members || target.dose || target.site ||
+      target.durationBounded || target.hasUnconsumedSource || target.excludedDates?.length ||
+      target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined) return;
+  if (target.condition && !target.clockRanges?.length && !target.timeOfDay?.length && !target.when?.length &&
+      (!target.quantifier || target.quantifier === "both" && repeat?.frequency === 2 &&
+        repeat.frequencyMax === undefined && repeat.period === 1 && repeat.periodMax === undefined &&
+        repeat.periodUnit === "d" && !timing?.explicitEvents?.length && !(one.targetCount && one.targetCount > 1)))
+    return WHOLE_WEEKDAY;
+  if (target.quantifier || !(target.clockRanges?.length === 1 || target.timeOfDay?.length === 1)) return;
   const zone = options.timeZone ?? options.config?.timeZone;
   if (!zone || !timing || !repeat?.frequency || repeat.period !== 1 || repeat.periodUnit !== "d" ||
       repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
@@ -7609,9 +7616,9 @@ function weekdayTargetClock(
  * is supplied only at execution. Its local time can select an already
  * scheduled occurrence, never create a new opportunity. A partial amount
  * or a second selector still needs the original allocation decision. */
-function measuredTargetClock(one: CanonicalAdministration, options: NextDueDoseOptions): string | undefined {
+function measuredTargetClock(one: CanonicalAdministration, options: NextDueDoseOptions): TargetPosition | undefined {
   const target = one.conditionTarget, dose = target?.dose, repeat = one.schedule?.recurrence;
-  if (target?.excludedWeekdays?.length && !target.condition) return weekdayTargetClock(one, options);
+  if (target?.excludedWeekdays?.length) return weekdayTargetClock(one, options);
   if (!options.evaluateCondition || !target?.condition || target.when?.length !== 1 ||
       target.site || target.quantifier || target.members || target.timeOfDay || target.clockRanges ||
       target.durationBounded || target.hasUnconsumedSource || target.excludedDates || target.excludedWeekdays ||
@@ -7635,16 +7642,17 @@ function measuredTargetClock(one: CanonicalAdministration, options: NextDueDoseO
 }
 
 function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDoseOptions,
-  at: string, clock: string | undefined, supply: boolean): boolean {
+  at: string, clock: TargetPosition | undefined, supply: boolean): boolean {
   if (clock) {
     const zone = options.timeZone ?? options.config?.timeZone;
     if (!zone) throw new Error("A timeZone is required for conditional Event scheduling");
     const local = new Date(at);
-    if (inferredLocalClock(local, zone) !== clock) return true;
+    if (typeof clock === "string" && inferredLocalClock(local, zone) !== clock) return true;
     const target = one.conditionTarget!;
-    if (!target.condition && target.excludedWeekdays?.length) {
+    if (target.excludedWeekdays?.length) {
       const weekday = getLocalWeekday(local, zone);
-      return !target.excludedWeekdays.some(day => day === weekday);
+      if (!target.excludedWeekdays.some(day => day === weekday)) return true;
+      if (!target.condition) return false;
     }
     return conditionAllowsAdministration(target.condition, options, at);
   }
@@ -10475,11 +10483,18 @@ function calculateTotalUnitsSingle(
       parseActivityTimingExtensions(dosage.schedule.recurrence)?.length
   );
   const conditional = getDosageCondition(dosage);
+  // An unevaluated restriction at one position makes the supply an
+  // upper bound, without making every position conditional.
+  const selectedDays = dosage.conditionAllocationUnresolved && dosage.conditionTarget?.condition &&
+    dosage.conditionTarget.excludedWeekdays;
+  const days = dosage.schedule?.recurrence?.dayOfWeek;
+  const unevaluated = !options.evaluateCondition && (!!conditional || !!selectedDays && selectedDays.length > 0 &&
+    (!days?.length || days.some(day => selectedDays.indexOf(day) >= 0)));
   const excludedDates = getDosageExcludedDates(dosage);
   const excludedWeekdays = getDosageExcludedWeekdays(dosage);
   const useMaximalPlan =
     !!dosage.asNeeded ||
-    (!!conditional && !options.evaluateCondition) ||
+    unevaluated ||
     maximalTiming.countMaximum ||
     maximalTiming.frequencyMaximum ||
     maximalTiming.periodMinimum ||
@@ -10796,7 +10811,7 @@ function calculateTotalUnitsSingle(
         ? "source-certified calendar-day conditions were evaluated per eligible day without assigning administration times"
         : "conditional use remains a capacity ceiling because administration times are unspecified"
     );
-  else if (conditional && !options.evaluateCondition)
+  else if (unevaluated)
     maximumExplanations.push(
       "every scheduled clinical condition was assumed true; supply an evaluateCondition callback to calculate a patient-specific conditional schedule"
     );

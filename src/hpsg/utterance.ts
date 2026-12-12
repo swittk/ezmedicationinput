@@ -5573,15 +5573,16 @@ function eventCalendarTargetMatches(
               event.timing?.anchors?.some(anchor => target.when!.indexOf(anchor.event) >= 0))))) return false;
   }
   if (target.site && (!site || !selectsAnatomicalSite(target.site, site))) return false;
+  // A conditional weekday is not an unconditional exclusion, nor
+  // may its predicate apply to administrations on other weekdays.
+  if (adjunct?.cont.clinicalAdjunct?.condition && target.excludedWeekdays?.length &&
+      (!schedule?.dayOfWeek?.length ||
+       !schedule.dayOfWeek.every(day => target.excludedWeekdays!.indexOf(day) >= 0))) return false;
   if (target.dose && dose) {
     // A weekday exclusion with its own recurrence must select both
     // the measured amount and the actual recipient's cadence.
     if (adjunct && target.excludedWeekdays?.length) {
       const clinical = adjunct.cont.clinicalAdjunct;
-      // A conditional weekday is not an unconditional exclusion, nor
-      // may its predicate apply to administrations on other weekdays.
-      if (clinical?.condition && (!schedule?.dayOfWeek?.length ||
-          !schedule.dayOfWeek.every(day => target.excludedWeekdays!.indexOf(day) >= 0))) return false;
       const owner = adjunct.valence.instructionWithholding?.find(value =>
         value.target.dose === target.dose && !value.adviceOnly)?.frame ??
         clinical?.withholding?.frames.find(frame => target.sourceActionRanges?.some(range =>
@@ -5610,7 +5611,8 @@ function eventCalendarTargetMatches(
     !target.excludedWeekdays?.length && !target.excludedDates?.length &&
     !target.timeOfDay?.length && !target.clockRanges?.length && !target.when?.length &&
     target.offset === undefined && target.offsetMin === undefined && target.offsetMax === undefined);
-  if (target.quantifier === "both") return pair;
+  if (target.quantifier === "both") return pair ||
+    !!adjunct?.cont.clinicalAdjunct?.condition && deferredWeekdayTarget(member, target);
   if (target.timeOfDay?.length) return Boolean(schedule.timeOfDay?.length &&
     schedule.timeOfDay.every(clock => targetSelectsClock(target, clock)));
   const clockRange = target.clockRanges?.length && schedule.timeOfDay?.length;
@@ -11690,7 +11692,8 @@ function extend(
     ? measuredManipulationRecipient(adjunct, value.members, domainStart, domainEnd) : undefined;
   // The actual weekday and position can select one measured recipient
   // inside the choice. Only that branch owns the complete warning.
-  const selectedDay = targets === eventTargets && targets?.length === 1 && targets[0];
+  const selectedDay = eventTargets?.length === 1 && targets?.length === 1 &&
+    targets[0] === eventTargets[0] && targets[0];
   const choice = value.members[edge].choice;
   let deferredPosition = false;
   if (choice && !choice.nested && selectedDay && selectedDay.excludedWeekdays?.length &&
@@ -11709,8 +11712,10 @@ function extend(
       if (match !== undefined) { match = undefined; break; }
       match = i;
     }
-    if (match !== undefined && (distribute || deferredPosition)) measuredOwner = match;
-    else deferredPosition = false;
+    if (match !== undefined && (distribute || deferredPosition || conditionalTargets)) {
+      measuredOwner = match;
+      if (conditionalTargets) deferredPosition = true;
+    } else deferredPosition = false;
   }
   if (measuredOwner !== undefined) domainStart = domainEnd = measuredOwner;
   let targetHasBoth = false;
@@ -11830,7 +11835,7 @@ function extend(
     if ((anatomical || targets) && index !== edge && !selectedTargets?.length && !shareManner &&
         !deferredPosition && !(choice && selectedDay && members[index].choice?.groupId === choice.groupId &&
           deferredWeekdayTarget(members[index], selectedDay))) continue;
-    const unresolved = index === edge && Boolean(unresolvedTargets?.length);
+    const unresolved = index === (measuredOwner ?? edge) && Boolean(unresolvedTargets?.length);
     if (unresolved) {
       const merged = selectedTargets ? selectedTargets.slice() : [];
       for (let u = 0; u < unresolvedTargets!.length; u++) {
