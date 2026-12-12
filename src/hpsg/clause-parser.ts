@@ -1767,13 +1767,21 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
   // possible governor. An unselected Event nominal needs a head on
   // the left, which cannot cross an independent sequence boundary.
   let amount: HpsgSign | undefined, site: HpsgSign | undefined;
+  let form: HpsgSign | undefined, route: HpsgSign | undefined;
   for (let start = end - 1; start >= 0; start--) {
     let method: HpsgSign | undefined;
     for (const { sign } of starts[start] ?? []) {
       if (!sign || sign.warnings?.length || sign.span.end > end) return;
       const { head, valence, cont, nonlocal } = sign.synsem;
-      if (head.route && (!head.method?.sourceRange || !equalStructuredValues(head.route.sourceRange, head.method.sourceRange)) ||
-          valence.prn || valence.instructionCondition ||
+      if (head.route && (!head.method?.sourceRange || !equalStructuredValues(head.route.sourceRange, head.method.sourceRange))) {
+        if (head.method || !head.route.sourceRange || head.route.sourceRange.start !== sign.tokens[0].sourceStart ||
+            head.route.sourceRange.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+            head.route.attachmentClass === "procedure" || head.route.sourceRanges) return;
+        if (sign.type === "phrase-sign" && head.route.productFormKey && !form) form = sign;
+        else if (sign.type === "route-sign" && !head.route.productFormKey && !route) route = sign;
+        else return;
+      }
+      if (valence.prn || valence.instructionCondition ||
           valence.instructionReferences || cont.condition || cont.guard || cont.clinicalAdjunct ||
           cont.instructionRelationMarkers?.length || nonlocal?.scopeRequirements?.length) return;
       if (head.dose) {
@@ -1806,10 +1814,22 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
     // A measured or located Method first has to consume that local
     // argument. Never close the Amount, Site or any competing entrance
     // to it. Only the following Time interval has this outside owner.
+    // A Route can be a homograph of the product form inside the
+    // Amount, or an overt complement immediately after it. A Site
+    // inside that complement remains available to the local chart.
+    if (route || form) {
+      const code = method.synsem.head.route?.code;
+      if (!amount || !code ||
+          form && (form.span.start <= amount.span.start || form.span.end !== amount.span.end ||
+            form.synsem.head.route?.code !== code) ||
+          route && (route.span.start !== amount.span.end || route.synsem.head.route?.code !== code)) return;
+      if (route && site && site.span.start > route.span.start && site.span.end <= route.span.end) site = undefined;
+    }
     if (amount && site) return;
     const local = amount ?? site;
     if (local && local.span.start !== method.span.end) return;
-    const first = local?.span.end ?? method.span.end;
+    const first = route?.span.end ?? local?.span.end ?? method.span.end;
+    let routed = false;
     let timed = false, bound = !local;
     for (const arg of frame.args) {
       const span = arg.span;
@@ -1817,6 +1837,17 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
       if (arg.role === AdviceArgumentRole.Time) {
         if (span.start < context.tokens[first].sourceStart) return;
         timed = true;
+      } else if (route && amount && !routed && arg.role === AdviceArgumentRole.Object) {
+        // A provisional Object must be exhausted by the actual
+        // Amount and Route. An intervening qualifier keeps it open.
+        const measure = amount.synsem.head.dose!.actionBinding!.argument;
+        const range = route.synsem.head.route!.sourceRange!;
+        if (span.start !== measure.span?.start || span.end !== range.end ||
+            !measure.quantity || arg.quantity && !equalStructuredValues(arg.quantity, measure.quantity) ||
+            arg.authoredPhrase || arg.sourceId || arg.sourceExtensions?.length ||
+            hasAdviceArgumentFacts({ ...arg, quantity: undefined }) ||
+            context.state.input.slice(measure.span.end, range.start).trim()) return;
+        routed = true;
       } else if (!bound && amount && arg.role === AdviceArgumentRole.Amount) {
         const binding = amount.synsem.head.dose!.actionBinding!;
         if (binding.frame !== frame || binding.argument !== arg || binding.preparation || binding.administration ||
@@ -1833,7 +1864,7 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
         bound = true;
       } else return;
     }
-    if (!bound || !timed) return;
+    if (!bound || !timed || route && !routed) return;
     for (const { sign } of starts[start] ?? []) {
       if (sign !== method && (sign?.type !== "event-nominal-sign" || sign.span.end !== method.span.end)) return;
     }
@@ -1859,7 +1890,7 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
     // Time nominal. Keep its ordinary chart entrances intact. Only the
     // complete measured extent below can use that independent boundary.
     const competing = coordinator || entrance?.synsem.cont.coordinationMarker;
-    if (!competing && canPlanNativeUnification(context.deps)) {
+    if (!form && !route && !competing && canPlanNativeUnification(context.deps)) {
       const bounds = context.clinicalCache.argumentSuccessors ??= new Map();
       for (let i = first; i < end; i++) bounds.set(i, origin);
     }
@@ -1868,9 +1899,10 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
     if (!owner || owner !== selectedActionOrigin(frame)) return;
     const known = context.clinicalCache.measuredEntrance;
     if (known === undefined)
-      context.clinicalCache.measuredEntrance = { link: entrance, owner, following: origin, boundary: end };
+      context.clinicalCache.measuredEntrance = { link: entrance, owner, following: origin,
+        boundary: end, route: route ?? form };
     else if (known && (known.link !== entrance || known.owner !== owner || known.following !== origin ||
-        known.boundary !== end)) context.clinicalCache.measuredEntrance = null;
+        known.boundary !== end || known.route !== (route ?? form))) context.clinicalCache.measuredEntrance = null;
     return;
   }
 }
@@ -2594,6 +2626,9 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
   let next = first, entrance = first;
   let prefix = 0, selected = 0, uncovered = false, rejoin = false;
   const inside = new Map<number, number>();
+  // Repeated positions need the original alternatives for coalescing
+  // occurrences before resolving the independent Route reading.
+  const distinct = context.clinicalCache.measuredEntrance?.route ? new Set<string>() : undefined;
   for (const arg of owner.args) {
     if (arg.role !== AdviceArgumentRole.Time) continue;
     if (!arg.span || next >= boundary) return;
@@ -2619,6 +2654,8 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
       const when = events[0].timing?.schedule.when;
       if (when?.length !== 1) target = undefined;
       else {
+        if (distinct?.has(when[0])) return;
+        distinct?.add(when[0]);
         if (prefix > 1) rejoin = true;
         if (target.indexOf(when[0]) >= 0) selected++;
         else {
@@ -2738,8 +2775,10 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // fragment cannot take that Action before meeting its own governor.
   // Permit both transports of the delimiter and every local reading.
   const successors = context.clinicalCache.argumentSuccessors;
-  const first = amount.span.end;
   const selected = extent?.link === link && extent.owner === owner ? extent : undefined;
+  const route = selected?.route;
+  const explicit = route?.type === "route-sign" ? route : undefined;
+  const first = explicit?.span.end ?? amount.span.end;
   const outside = selected?.following ?? successors?.get(first);
   let boundary = selected?.boundary ?? first;
   if (!selected && outside && successors && outside !== owner) {
@@ -2749,12 +2788,12 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   }
   const following = boundary > first ? outside : undefined;
   if (!procedure && !following) return;
-  // Registered providers retain the unrestricted chart. A connector
-  // that can also coordinate the two Actions needs the same signed
-  // Event evidence to resolve the final recipient in either chart.
+  // Registered providers retain the unrestricted chart. A competing
+  // Route or coordinator still needs the same selected Event evidence
+  // when ranking the finished roots in either chart.
   const coordinating = following?.predicate.semanticClass === "withhold-administration" &&
     link.synsem.cont.coordinationMarker?.coordination === "conjunction";
-  const times = following && (coordinating || canPlanNativeUnification(context.deps)) &&
+  const times = following && (coordinating || route || canPlanNativeUnification(context.deps)) &&
     measuredEventComplements(context, starts, owner, first, boundary, following);
   const days = times && times.end < boundary ? measuredWeekdayComplement(starts, times.end, boundary) : undefined;
   const calendar = times && days ? times : undefined;
@@ -2764,7 +2803,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // Withholding a selected part of a coordinated Event needs
   // its own weekday. A delimiter already attached to the measured
   // phrase would close it before its Time positions can separate.
-  const partial = calendar?.partial && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)
+  const partial = calendar?.partial && (route || canPlanNativeUnification(context.deps)) && nativeDependencyOptions(context)
     ? calendar.partial : undefined;
   const ending = final && terminal ? terminal.span.start : context.limit;
   const last = partial && starts[ending - 1];
@@ -2778,6 +2817,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     time.span?.start === day.tokens[0].sourceStart && time.span.end === following.span.end &&
     time.span.end === day.tokens[day.tokens.length - 1].sourceEnd && held?.length === 1 &&
     days.indexOf(held[0]) >= 0 ? { day: held[0], days, ...partial } : undefined;
+  if (route && !restriction) return;
   function local(start: number, stop: number) {
     if (restriction && start < boundary && stop === restriction.end) return false;
     // The measured head can take the whole ordered Event, including
@@ -2940,7 +2980,10 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // distribute a measured hold over an undosed procedure once
   // its own Site and every medication position are closed.
   function admitsProcedureJoin(left: HpsgSign, right: HpsgSign): boolean {
-    if (left.span.start || left.span.end !== end || right.span.end !== context.limit) return true;
+    // A marked administration may already have received the Hold
+    // before its terminal delimiter. It has the same measured owner.
+    if (left.span.start || left.span.end !== end || right.span.end !== context.limit &&
+        !(route && final && right.span.end === terminal.span.start)) return true;
     const v = left.synsem.valence, action = v.instructionActions?.[0], group = right.synsem.cont.utterance;
     if (!action || selectedActionOrigin(action) !== bare || v.site?.actionOwner !== action ||
         left.synsem.head.dose || left.synsem.head.schedule || !group?.members.length) return true;
@@ -2961,6 +3004,9 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     for (const row of rows) {
       const b = row.synsem;
       if (b.head.dose?.actionBinding?.argument !== argument) continue;
+      if (route && b.head.route?.code !== route.synsem.head.route?.code) return false;
+      if (explicit && !b.head.route?.sourceRanges?.some(range =>
+          equalStructuredValues(range, explicit.synsem.head.route?.sourceRange))) return false;
       const when = b.head.schedule?.when, days = b.head.schedule?.dayOfWeek;
       if (!when?.length || !days?.length || row.choice || row.allowance) return false;
       for (const day of restriction.days) if (day !== restriction.day && days.indexOf(day) < 0) return false;
@@ -3014,6 +3060,11 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     },
     admits(start: number, stop: number): boolean {
       if (start >= next) return start === next && !calendar || local(start, stop);
+      // The marked Method may select the entire measured Event or
+      // its separate Time positions, with or without the final stop.
+      if (route && calendar && following && start === end &&
+          (stop === first || stop === calendar.end || stop === boundary ||
+            context.tokens[stop - 1].sourceEnd === following.span.end)) return true;
       if (complete && calendar && following && (start === end && stop === first || !start &&
           (stop === first || stop === calendar.end || stop === boundary ||
             context.tokens[stop - 1].sourceEnd === following.span.end))) return true;
@@ -4777,7 +4828,14 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (proof) return { compareRoots: proof.compareRoots };
       if (context.clinicalCache.measuredEntrance) {
         const measured = independentMeasuredMember(context, starts);
-        if (measured) return { compareRoots: (a, b) => Number(measured.owns(a)) - Number(measured.owns(b)) };
+        const routed = !!context.clinicalCache.measuredEntrance.route;
+        if (measured) return { compareRoots(a, b) {
+          const first = measured.owns(a), second = measured.owns(b);
+          // With the full chart, several complete Route readings can
+          // still differ on whether a local procedure was duplicated.
+          return first && second && routed && measured.compareRoots
+            ? measured.compareRoots(a, b) : Number(first) - Number(second);
+        } };
       }
       return;
     }

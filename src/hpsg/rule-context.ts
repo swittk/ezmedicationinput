@@ -173,6 +173,8 @@ export interface HpsgClauseContext {
     /** A unique measured Method whose complete timed argument extent
      * excludes a following independent governor. Null denotes competition. */
     measuredEntrance?: {
+      /** A product form or overt Route whose Method agrees with the measured Action. */
+      route?: HpsgSign;
       link: HpsgSign;
       owner: AdviceFrame;
       following: AdviceFrame;
