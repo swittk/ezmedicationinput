@@ -380,7 +380,7 @@ export function medicationInstructionActionSemanticComponentsForArgs(
     const selected = normalizeActionSurface(head);
     for (const rule of definition.aliasSemanticComponents) {
       if (rule.aliases.indexOf(selected) < 0) continue;
-      (fixed ??= []).push({ ...rule.component, coding: cloneCoding(rule.component.coding)! });
+      (fixed ??= []).push(rule.component);
     }
   }
   if (!definition.contextualSemanticComponents?.length) return fixed;
@@ -455,7 +455,7 @@ function normalizeDefinition(sourceDefinition: ActionSource): MedicationInstruct
     contextualSemanticComponents: cloneContextualSemanticComponents(sourceDefinition.contextualSemanticComponents),
     aliasSemanticComponents: sourceDefinition.aliasSemanticComponents?.map(rule => ({
       aliases: rule.aliases.map(normalizeActionSurface),
-      component: { ...rule.component, coding: cloneCoding(rule.component.coding)! }
+      component: rule.component
     })),
     administrationMethod: cloneCoding(sourceDefinition.administrationMethod),
     verbRouteHint: sourceDefinition.verbRouteHint,
@@ -513,7 +513,7 @@ function normalizeCustomDefinition(
     contextualSemanticComponents: cloneContextualSemanticComponents(input.contextualSemanticComponents),
     aliasSemanticComponents: input.aliasSemanticComponents?.map(rule => ({
       aliases: rule.aliases.map(normalizeActionSurface),
-      component: { ...rule.component, coding: cloneCoding(rule.component.coding)! }
+      component: rule.component
     })),
     administrationMethod: cloneCoding(input.administrationMethod),
     verbRouteHint: input.verbRouteHint,
