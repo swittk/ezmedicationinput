@@ -18,7 +18,7 @@ import { LexKind, type LexToken } from '../lexer/token-types';
 import { EVENT_TIMING_TOKENS } from '../maps';
 import { uncodedLateralSiteHead } from '../body-site-target';
 import { maximumCountLeadAt, maximumDosePerPeriodAt, medicationAmountAt, parseClockToken } from '../hpsg/rule-context';
-import { explicitDoseLexicalEnd, phaseAdjustmentAt } from '../hpsg/rules/core-rules';
+import { contextualDoseLexicalEnd, explicitDoseLexicalEnd, phaseAdjustmentAt } from '../hpsg/rules/core-rules';
 import { unownedDoseLexicalEnd, isPreparedMedicationUse } from '../hpsg/procedural-context';
 import {
   ordinalWeekStageSequence, followingCourseDurationHeaderAt, eventOffsetQuantityAt,
@@ -1077,10 +1077,17 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     // Two complete site-specific doses own their own targets. A Site list
     // composed across them would apply the last amount to both recipients.
     if (summary.hasDose && coordination.end < windowEnd && coordination.start > windowStart) {
-      const right = evidence.probe(site.end, windowEnd);
-      if (right.complete && right.hasDose && right.hasTargets) {
-        const left = evidence.probe(windowStart, site.start);
-        if (left.complete && left.hasDose && left.hasTargets) continue;
+      // A lone amount following the whole list is shared. Only open the
+      // two daughter charts when the prefix can supply its own dose.
+      let prefix = clauseBoundarySites[index - 1]?.rightIndex ?? 0;
+      while (prefix < site.tokenIndex && tokens[prefix].sourceStart < coordination.start &&
+          contextualDoseLexicalEnd(tokens, prefix, options, site.tokenIndex) === undefined) prefix++;
+      if (prefix < site.tokenIndex && tokens[prefix].sourceStart < coordination.start) {
+        const right = evidence.probe(site.end, windowEnd);
+        if (right.complete && right.hasDose && right.hasTargets) {
+          const left = evidence.probe(windowStart, site.start);
+          if (left.complete && left.hasDose && left.hasTargets) continue;
+        }
       }
     }
     const key = `${coordination.start}:${coordination.end}`;
