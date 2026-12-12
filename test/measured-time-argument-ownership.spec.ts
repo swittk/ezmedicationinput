@@ -62,3 +62,30 @@ it("propagates a registered detector failure on a later lookup of a clock-qualif
   catch (cause) { error = cause; }
   expect(error).toBe(failure);
 }, 30000);
+
+it("keeps the next measured instruction outside an abutting weekday condition", () => {
+  const source = "Take 1 tablet at bedtime and in the morning on Mondays and Thursdays " +
+    "hold the morning dose on Monday if dizzy; take 2 tablets on Friday.";
+  const p = parseSig(source, { locale: "en" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  const from = "2027-01-04T00:00:00Z";
+  for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(input));
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows.map(r => r.schedule?.recurrence?.dayOfWeek)).toEqual([["mon", "thu"], ["mon", "thu"], ["fri"]]);
+    expect(rows.map(r => r.conditionTarget?.excludedWeekdays)).toEqual([undefined, ["mon"], undefined]);
+    for (const dizzy of [false, true]) {
+      const evaluateCondition: MedicationConditionEvaluator = c => evaluateMedicationCondition(c, { dizzy });
+      const options = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day,
+        eventClock: { MORN: "07:15", HS: "22:00" }, limit: 12, evaluateCondition };
+      const due = nextDueDosesDetailed(dosage, options).filter(d => d.time < "2027-01-11");
+      expect(due.map(d => d.time.slice(8, 16))).toEqual([
+        ...(dizzy ? [] : ["04T07:15"]), "04T22:00", "07T07:15", "07T22:00", "08T00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...options }).totalUnits).toBe(dizzy ? 5 : 6);
+    }
+  }
+}, 30000);
