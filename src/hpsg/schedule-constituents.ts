@@ -69,6 +69,7 @@ interface Position {
 }
 const positionHeads = new Set(["schedule"]);
 const positionValues = new Set(["dayOfWeek", "timeOfDay", "when", "sourceRanges"]);
+const positionSchedules = new Set([...positionValues, "attachmentClass"]);
 const positionContent = new Set(["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections"]);
 const positionValence = new Set(["temporal"]);
 const positionTemporal = new Set(["clocks", "constraints", "eventAnchors"]);
@@ -76,13 +77,13 @@ const positionNonlocal = new Set(["scopeRequirements"]);
 
 function argument(sign: HpsgSign): Position | undefined {
   if (sign.type !== "schedule-sign" && sign.type !== "event-complement-phrase" &&
-      sign.type !== "connector-sign") return undefined;
+      sign.type !== "connector-sign" && sign.type !== "head-marker-phrase") return undefined;
   const { head, valence, cont, nonlocal } = sign.synsem;
   const t = valence.temporal, s = head.schedule, m = cont.coordinationMarker;
   if (!only(head, positionHeads) || !only(valence, positionValence) ||
       !only(cont, positionContent) || nonlocal && (!only(nonlocal, positionNonlocal) ||
         nonlocal.scopeRequirements?.length) || cont.clauseKind && cont.clauseKind !== "administration" ||
-      t && !only(t, positionTemporal) || s && !only(s, positionValues) ||
+      t && !only(t, positionTemporal) || s && !only(s, sign.type === "head-marker-phrase" ? positionSchedules : positionValues) ||
       m && (m.implicit || !m.sourceRange || m.coordination !== "conjunction")) return undefined;
   const used = sign.consumedTokenIndices;
   if (used.length !== sign.span.end - sign.span.start || !used.length || !Number.isSafeInteger(sign.score)) return undefined;
@@ -91,17 +92,19 @@ function argument(sign: HpsgSign): Position | undefined {
   if (sign.type === "connector-sign") {
     if (s || t || cont.eventSelections || cont.eventSyntax) return undefined;
   } else {
-    if (m || !s || s.sourceRanges?.length !== 1 || !t ||
-        Number(!!d) + Number(!!c) + Number(!!e) !== 1 ||
+    const calendar = sign.type === "head-marker-phrase";
+    const time = c ?? e, fields = Number(!!d) + Number(!!time);
+    if (m || !s || !fields || s.sourceRanges?.length !== fields || !t || c && e ||
+        (calendar ? !d || s.attachmentClass === "procedure" : fields !== 1) ||
         (s.dayOfWeek?.length ?? 0) !== Number(!!d) ||
         (s.timeOfDay?.length ?? 0) !== Number(!!c) ||
         (s.when?.length ?? 0) !== Number(!!e)) return undefined;
     if (d && (t.constraints!.length !== 1 || d.owner || d.argument || d.selectedScope ||
         d.value.dayOfWeek?.length !== 1 || d.value.dayOfWeek[0] !== s.dayOfWeek![0] ||
         !only(d.value, positionValues))) return undefined;
-    if (c && (t.clocks!.length !== 1 || c.owner || c.relation || c.selectedScope ||
+    if (c && (t.clocks!.length !== 1 || c.owner || c.relation || c.selectedScope && (!calendar || c.selectedScope === "procedure") ||
         c.values.length !== 1 || c.values[0] !== s.timeOfDay![0])) return undefined;
-    if (e && (t.eventAnchors!.length !== 1 || e.owner || e.administration || e.selectedScope ||
+    if (e && (t.eventAnchors!.length !== 1 || e.owner || e.administration || e.selectedScope && (!calendar || e.selectedScope === "procedure") ||
         e.event !== s.when![0])) return undefined;
     if (cont.eventSelections || cont.eventSyntax) {
       const x = cont.eventSelections?.[0];
@@ -112,11 +115,25 @@ function argument(sign: HpsgSign): Position | undefined {
           x.timing.anchors[0].event !== e.event || x.timing.schedule.activityTiming?.length ||
           x.daughters.some(v => v.nominal.action)) return undefined;
     }
-    const source = (d ?? c ?? e)!.sourceRange;
-    if (source.start !== s.sourceRanges[0].start || source.end !== s.sourceRanges[0].end) return undefined;
+    // A selected Calendar is an indivisible argument. Its governor
+    // belongs to the Day extent while the nominal keeps its own source.
+    if (d && time && d.sourceRange.start < time.sourceRange.end && time.sourceRange.start < d.sourceRange.end)
+      return undefined;
+    let matchedDay = false, matchedTime = false;
+    for (const range of s.sourceRanges) {
+      if (time && time.sourceRange.start === range.start && time.sourceRange.end === range.end) {
+        matchedTime = true;
+        continue;
+      }
+      if (!d || d.sourceRange.end !== range.end || d.sourceRange.start > range.start ||
+          d.sourceRange.start < range.start && !calendar) return undefined;
+      matchedDay = true;
+    }
+    if (!!d !== matchedDay || !!time !== matchedTime) return undefined;
   }
-  const source = m?.sourceRange ?? s?.sourceRanges?.[0];
-  return { start: source?.start ?? Infinity, end: source?.end ?? -1,
+  const source = m?.sourceRange ?? (c ?? e)?.sourceRange ?? d?.sourceRange;
+  return { start: Math.min(source?.start ?? Infinity, d?.sourceRange.start ?? Infinity),
+    end: Math.max(source?.end ?? -1, d?.sourceRange.end ?? -1),
     day: !!d, clock: !!c, event: !!e, marker: !!m, days: false, clocks: false };
 }
 
