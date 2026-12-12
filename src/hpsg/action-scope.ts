@@ -2,7 +2,7 @@ import { closedCadenceNominalEnd } from "./rules/timing-rules";
 import { isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
-import { isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
+import { getMedicationInstructionConcept, isMedicationDosageFormConcept, isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
 import { hasTokenWordClass, TokenWordClass } from "../lexer/meaning";
 import { clinicalDurationAt, normalizeTokenLower, sequenceConnectorEnd, guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope, isFollowUpAction } from "./action-directives";
@@ -572,6 +572,16 @@ export function selectedReviewOnlyFollowUp(
     // Its quantity cannot discharge a full supply calculation, nor
     // does it independently license a second administration.
     const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
+    // A coded head inside a single qualified reference establishes
+    // a dosage obligation, never the identity of the whole Object.
+    const object = action.args[0], parts = object?.components;
+    if (prior && prior.end <= action.span.start && action.args.length === 1 &&
+        object.role === AdviceArgumentRole.Object && !object.coding && !object.relation &&
+        parts?.length === 2 && parts[0].role === "head" && parts[1].role === "qualifier" &&
+        !parts[1].coding && parts[0].coding?.code) {
+      const head = getMedicationInstructionConcept(parts[0].coding.code, parts[0].coding.system);
+      if (head && (head.code === "medication-dose" || isMedicationDosageFormConcept(head.code))) return true;
+    }
     const embedded = prior && prior.end <= action.span.start &&
       (selectedProcedureAmount(action) || selectedRepeatObjectMeasure(action));
     // A measured relative Event qualifies the follow-up, never the

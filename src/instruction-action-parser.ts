@@ -20,7 +20,7 @@ import {
 import { BODY_SITE_SOURCE_LEAD_PREFIXES, stripBodySiteSourceLead } from "./body-site-context-terminology";
 import { dottedDoseUnitAt, lexInput } from "./lexer/lex";
 import { LexKind } from "./lexer/token-types";
-import { getPrimarySiteMeaningCandidate, hasEventTimingMeaning, hasRouteMeaning } from "./lexer/meaning";
+import { type AnnotatedLexToken, getPrimarySiteMeaningCandidate, hasEventTimingMeaning, hasRouteMeaning } from "./lexer/meaning";
 import { enforceHouseholdUnitPolicy, normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
@@ -3104,6 +3104,26 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         (c.amount?.quantity?.unit || c.options?.instructionConceptMap))) {
     const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
     object = { ...object, span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) };
+  }
+  // A reference followed by an unfinished quantified nominal
+  // still selects its medication head. Keep the complete Object
+  // uncoded and its qualification intact for review.
+  if (object && c.definition.semanticClass === "repeat" && !c.definition.definesDose &&
+      !c.definition.argumentParserConfig?.directObjectRole && !c.definition.argumentParserConfig?.directObjectCategory &&
+      !selectedDoseSlot && !c.amount?.quantity && !object.relation && !object.components?.length &&
+      c.polarity !== AdvicePolarity.Negate && unresolvedObjectArgument(object)) {
+    for (let split = argumentStart + 1; split < objectEnd; split++) {
+      if (!EVERY_INTERVAL_TOKENS.has(key(parts[split]))) continue;
+      const head = argumentFromParts(parts, argumentStart, split, input, undefined, options);
+      if (head?.coding && repeatMedicationReference(head) &&
+          repeatPositionTail(parts, split, objectEnd, input, options) !== undefined) {
+        object = { ...object, components: [
+          { role: "head", text: head.text, coding: head.coding },
+          { role: "qualifier", text: sourceFor(parts, split, objectEnd, input) }
+        ] };
+      }
+      break;
+    }
   }
   // The typed Amount already owns its exact source phrase and span. A second
   // untyped copy must not turn a recognized qualified quantity into opaque text.
@@ -8345,6 +8365,27 @@ export function instructionActionLexicalCandidates(
       const nominal = cadenceBoundaryNominalAt({ tokens: parts, options }, index);
       if (!nominal) continue;
       const cadenceEnd = nominal.end;
+      // A quantified Event can itself be a frequency. A shorter
+      // calendar reading must not split off the rest of the direct
+      // nominal or a governed adjunct of that same Repeat. A separate
+      // course, however, can still bound an independent schedule.
+      if (definition.semanticClass === "repeat" &&
+          index > argumentStart && cadenceEnd < end && nominal.schedule.when?.length === 1 &&
+          !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+          !durationNominalAt(parts, cadenceEnd, end)) {
+        const time = recurringEventAt(parts, index, end, sourceText, 0, options, true);
+        // An administration head can close before its independent
+        // cadence when a typed adjunct follows. Only an open nominal
+        // requires the longer Object on that reading.
+        const next: AnnotatedLexToken = parts[cadenceEnd];
+        if (time?.end === cadenceEnd && time.args[0].normalized === nominal.schedule.when[0] &&
+            (!definition.definesDose || next.kind === LexKind.Word && !next.canonical && !next.annotations &&
+              !actionArgumentRelation(key(next)) && !isExplicitPrnClauseLead(parts, cadenceEnd) &&
+              !terminalMannerArgument(parts, cadenceEnd, cadenceEnd + 1, sourceText, 0, options))) {
+          index = cadenceEnd - 1;
+          continue;
+        }
+      }
       // A cadence may intervene before the quantified medium of a
       // preparation. Admit the complete frame beside the shorter head
       // only when its own valence licenses the entire measured nominal.
