@@ -2602,6 +2602,14 @@ function localInstructionObjectAt(parts: Lexeme[], start: number, end: number, o
   return reference?.role === AdviceArgumentRole.Object && reference.localInstructionObject === true;
 }
 
+/** A numeral preceding an overt noun is a potential procedure
+ * count. A selected medication unit, including a provider unit,
+ * retains its own Amount reading instead. */
+function countedProcedureObject(parts: Lexeme[], start: number, end: number, options?: ParseOptions): boolean {
+  return end > start + 1 && parts[start].kind === LexKind.Number &&
+    !medicationAmountAt({ tokens: parts, options, limit: end }, start)?.unit;
+}
+
 function resolveDefaultDirectObjectTimeOrSlot(
   c: ActionArgumentParseContext,
   index: number,
@@ -2669,12 +2677,6 @@ function resolveDefaultDirectObjectTimeOrSlot(
   const quantifier = repeat && weeklyWeekdayFromSurface(key(parts[index])) ? index : index - 1;
   if ((!referenceTime || quantifier === index) && quantifier > argumentStart &&
       (quantifier === index || EVERY_INTERVAL_TOKENS.has(key(parts[quantifier])))) {
-    // A configured Object can itself begin with the quantifier.
-    // Its last word cannot independently fill a weekday Time slot.
-    if (repeat && options?.instructionConceptMap && timeEnd === c.segmentEnd &&
-        isExplicitPrnClauseLead(parts, timeEnd) &&
-        registeredArgumentEnd(parts, quantifier, timeEnd, input, options, AdviceArgumentRole.Object) === timeEnd)
-      return { matched: true, objectEnd, selectedMeasuredDoseSlot: false };
     // A clock governor can terminate the direct object search.
     // Its entire selected clock still qualifies the preceding Event.
     const clocks = repeat && timeEnd === c.relIndex && CLOCK_LEAD_TOKENS.has(key(parts[timeEnd]))
@@ -2687,7 +2689,11 @@ function resolveDefaultDirectObjectTimeOrSlot(
     const manner = measured && measured.end < offset + parts[quantifier - 1].sourceEnd
       ? terminalMannerArgument(parts, argumentStart, quantifier, input, offset, options) : undefined;
     const boundary = manner?.start ?? quantifier;
-    if (measured && boundary > argumentStart && measured.end === offset + parts[boundary - 1].sourceEnd ||
+    // A direct count of an unmeasured procedural Object cannot
+    // supply a Dose. Its quantified Event stays a complete Time
+    // even in the absence of an explicit indication.
+    const counted = repeat && countedProcedureObject(parts, argumentStart, quantifier, options);
+    if (counted || measured && boundary > argumentStart && measured.end === offset + parts[boundary - 1].sourceEnd ||
         repeat && end <= c.segmentEnd &&
           (isExplicitPrnClauseLead(parts, end) || indicatedRepeatTimeEnd(parts, end) ||
             end === c.relIndex && end < c.segmentEnd && isExplicitPrnClauseLead(parts, c.segmentEnd) ||
@@ -2982,6 +2988,27 @@ function appendDefaultRelationArguments(
 const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relation, relIndex,
     relationTargetEnd, conditionalTail, duration, separableParticleIndex } = c;
+  // An Object registered under a quantified name may itself
+  // contain a clock governor. The whole qualified nominal is
+  // unresolved, so none of its internal positions may be scheduled.
+  if (options?.instructionConceptMap && c.definition.semanticClass === "repeat" &&
+      !c.definition.definesDose && c.polarity !== AdvicePolarity.Negate) {
+    for (let i = argumentStart + 1; i < segmentEnd; i++) {
+      if (EVERY_INTERVAL_TOKENS.has(key(parts[i])) || weeklyWeekdayFromSurface(key(parts[i]))) {
+        const registered = registeredArgumentEnd(parts, i, segmentEnd, input, options, AdviceArgumentRole.Object);
+        if (registered <= i) break;
+        const boundary = durationNominalAt(parts, registered, segmentEnd)?.span.end ?? registered;
+        if (boundary === segmentEnd || isExplicitPrnClauseLead(parts, boundary)) {
+          const object = argumentFromParts(parts, argumentStart, segmentEnd, input, undefined, options);
+          if (object && unresolvedObjectArgument(object))
+            return { args: [{ ...object, span: rangeFor(parts, argumentStart, segmentEnd, offset) }],
+              ownsFrameRelation: true, tailRelationIndex: -1 };
+        }
+        break;
+      }
+      if (actionArgumentRelation(key(parts[i]))) break;
+    }
+  }
   const qualifiedSite = qualifiedSiteArgumentFromParts(
     parts, argumentStart, segmentEnd, input, options, relIndex
   );
@@ -7567,13 +7594,22 @@ export function instructionActionLexicalCandidates(
         // direct Object. An unregistered suffix still belongs to the Object.
         if (index > argumentStart && !definition.definesDose && !prefix?.modality &&
             prefix?.polarity !== AdvicePolarity.Negate && (EVERY_INTERVAL_TOKENS.has(lower) || weeklyWeekdayFromSurface(lower))) {
+          if (options?.instructionConceptMap) {
+            const registered = registeredArgumentEnd(parts, index, end, sourceText, options, AdviceArgumentRole.Object);
+            if (registered > index) {
+              index = registered - 1;
+              continue;
+            }
+          }
           const time = recurringEventAt(parts, index, end, sourceText, 0, options, true);
-          // A registered reason can select its own FOR after a
-          // complete position. Courses retain their own governor.
+          // A registered reason or a purpose of a counted
+          // procedure can select its own FOR after a complete
+          // position. Courses retain their own governor.
           if (time && time.end + 1 < end && PRN_STANDALONE_REASON_LEADS.has(key(parts[time.end])) &&
               !durationNominalAt(parts, time.end) &&
-              resolveSymptomDefinition(canonicalTokenRange(parts, time.end + 1, end),
-                options?.prnReasonMap, options?.symptomMap)) {
+              (resolveSymptomDefinition(canonicalTokenRange(parts, time.end + 1, end),
+                options?.prnReasonMap, options?.symptomMap) ||
+                countedProcedureObject(parts, argumentStart, index, options))) {
             end = time.end;
             break;
           }

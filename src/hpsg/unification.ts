@@ -10107,7 +10107,11 @@ function finalizeCombinedSynsem(
   if (retained?.length && synsem.head.dose && !synsem.head.dose.actionBinding) {
     const range = synsem.valence.temporal?.doseRanges?.[0];
     if (range) for (const frame of retained) {
-      const object = directRepeatNominal(frame)?.span;
+      // A temporal complement can discharge the provisional
+      // Object. Its bare count is still part of that same lexical
+      // daughter and cannot inherit the preceding medication unit.
+      const object = directRepeatNominal(frame)?.span ?? (!synsem.head.dose.unit &&
+        frame.predicate.semanticClass === "repeat" ? directRepeatNominal(selectedActionOrigin(frame))?.span : undefined);
       if (!object) continue;
       if (object.start <= range.start && range.end <= object.end &&
           (frame.args.some(isCadenceArgument) ||
