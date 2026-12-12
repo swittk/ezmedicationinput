@@ -775,16 +775,39 @@ function retainsMeasuredPreparation(direct: HpsgSign, fragmented: HpsgSign): boo
   // in the competing split. Neither procedure supplies another dose.
   if (!prepared.preparation) {
     const { head, valence } = prep, target = administration.head;
-    if (!head.method?.supportVerb || !head.schedule || head.dose?.defaulted || head.dose?.attachmentClass === "procedure" ||
+    // A measured support or application can license a sequence of
+    // procedures. In a competing coordination a local Activity may
+    // project as a schedule. Require its exact owner in the single
+    // program and the implicit connector on the same two Actions.
+    const method = target.method, application = administration.valence.site?.actionOwner;
+    if (!method || !application || !selectedActionOwnsMethod(application, method)) return false;
+    const at = actions.indexOf(application), transfer = actions[at - 1];
+    const continuation = method.procedureHead && link.kind === "coordination" && link.implicit &&
+      !link.phaseBoundary && complete.valence.site?.actionOwner === application &&
+      complete.valence.instructionCoordinations?.some(edge => edge.implicit && edge.coordination === "conjunction" &&
+        edge.left === actions[left.length - 1] && edge.right === actions[left.length] &&
+        edge.sourceRange.start === link.sourceRange.start && edge.sourceRange.end === link.sourceRange.end);
+    if (!head.method || !head.method.supportVerb && !(continuation && head.method.applicationVerb) ||
+        !head.schedule || head.dose?.defaulted || head.dose?.attachmentClass === "procedure" ||
         !prepared.argument.quantity || !selectedActionOwnsMethod(prepared.frame, head.method) ||
-        complete.head.dose !== head.dose || complete.head.method !== head.method || complete.head.route !== head.route ||
-        !target.method?.applicationVerb || target.method.doseReference || target.dose || target.schedule || target.route ||
-        valence.prn || administration.valence.prn || valence.relativeInterval || administration.valence.relativeInterval ||
+        complete.head.dose !== head.dose || complete.head.method !== head.method ||
+        method.doseReference || target.dose || valence.prn || administration.valence.prn ||
+        valence.relativeInterval || administration.valence.relativeInterval) return false;
+    if (continuation) {
+      const timing = target.schedule, route = complete.head.route;
+      if (!transfer || at < left.length || !method.usesSiteRoute || head.route ||
+          !target.route || !route || route.code !== target.route.code || route.attachmentClass !== "procedure" ||
+          !equalStructuredValues(route.sourceRange, target.route.sourceRange) ||
+          !equalStructuredValues(route.sourceRange, method.sourceRange) ||
+          !timing?.activityTiming?.length || timing.sourceRanges?.length !== timing.activityTiming.length ||
+          !timing.sourceRanges.every(r => retainsLocalActivity(complete, r))) return false;
+      for (const key in timing) if (key !== "activityTiming" && key !== "sourceRanges" &&
+          key !== "attachmentClass" && timing[key as keyof typeof timing] !== undefined) return false;
+    } else if (application !== actions[actions.length - 1] || !method.applicationVerb ||
+        target.schedule || target.route || complete.head.route !== head.route ||
         link.kind !== "sequence" && !(link.kind === "independent" && link.implicit)) return false;
-    const application = right[right.length - 1], transfer = actions[actions.length - 2];
-    if (administration.valence.site?.actionOwner !== application || !selectedActionOwnsMethod(application, target.method) ||
-        application.args.length !== 1 || application.args[0].role !== AdviceArgumentRole.Site || !application.args[0].span ||
-        !transfer.args.some(arg => arg.role === AdviceArgumentRole.Destination && arg.span) ||
+    if (!transfer || application.args.length !== 1 || application.args[0].role !== AdviceArgumentRole.Site ||
+        !application.args[0].span || !transfer.args.some(arg => arg.role === AdviceArgumentRole.Destination && arg.span) ||
         valence.site && valence.site.actionOwner !== left[left.length - 1] &&
           !(valence.site.destination && transfer.args.indexOf(valence.site.destination) >= 0)) return false;
     for (const member of [prep, administration, complete])
