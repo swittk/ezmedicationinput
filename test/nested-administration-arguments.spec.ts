@@ -59,3 +59,36 @@ it("keeps each weekday list within its own dosage and time alternative", () => {
     }
   }
 });
+
+it("inherits the morning amount on an alternative day before the next independently measured option", () => {
+  const source = "Take 1 tablet every morning on Monday or Friday or 2 tablets every evening on Tuesday and Thursday " +
+    "or 1 tablet at bedtime on Wednesday for 2 weeks";
+  const start = "2027-01-04T00:00:00Z";
+  for (const { members, dosage } of choices(source)) {
+    expect(members.map(m => [m.amounts?.[0].quantity?.value, m.schedule?.recurrence?.anchors,
+      m.schedule?.recurrence?.dayOfWeek, m.schedule?.recurrence?.courseLength?.value])).toEqual([
+      [1, ["MORN"], ["mon"], 2], [1, ["MORN"], ["fri"], 2],
+      [2, ["EVE"], ["tue", "thu"], 2], [1, ["HS"], ["wed"], 2]
+    ]);
+    for (const [i, m] of members.entries()) {
+      const query = {
+        from: start, orderedAt: start, timeZone: "UTC", limit: 12,
+        eventClock: { MORN: "08:00", HS: "21:00", EVE: "18:00" },
+        alternativeChoices: { [m.choice!.groupId]: m.choice!.branchId }
+      };
+      expect(nextDueDoses(dosage, query)).toHaveLength(i === 2 ? 4 : 2);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 14, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(i === 2 ? 8 : 2);
+    }
+  }
+});
+
+it("keeps an independently signed site marker on the local application", () => {
+  const p = parseSig("Apply to the wound after use or apply to the scalp before use or apply to the arm at bedtime; Do not swallow");
+  expect(p.meta.canonical.clauses[0].instructionGraph?.connectorSpans).toContainEqual({ start: 6, end: 8, text: "to" });
+  const members = p.meta.canonical.course!.stages[0].administrations;
+  expect(members.map(m => [m.target?.text, m.schedule?.recurrence?.activityTiming?.[0].relation,
+    m.schedule?.recurrence?.anchors])).toEqual([
+    ["wound", "after", undefined], ["scalp", "before", undefined], ["arm", undefined, ["HS"]]
+  ]);
+});
