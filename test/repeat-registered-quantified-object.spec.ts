@@ -255,3 +255,60 @@ it("keeps a separate measured schedule when the registered repeat defines its ow
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(17);
   }
 });
+
+it.each([
+  [lead + "repeat ", "twice", "", "PRN", 2],
+  [lead + "repeat ", "2 times", "", "for pain", 2],
+  [lead + "repeat ", "twice", "", "for pain", 2],
+  [lead + "repeat ", "once", "", "as needed", 1],
+  [lead + "repeat ", "3 times", "", "as needed", 3],
+  [lead + "repeat ", "two times", "for 3 days ", "PRN", 2],
+  [lead + "repeat ", "twice", "for 3 days ", "PRN", 2],
+  [lead + "retake ", "twice", "", "PRN", 2],
+  [lead + "retake ", "2 times", "", "PRN", 2],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "2 ครั้ง", "", "PRN", 2],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "สองครั้ง", "", "PRN", 2],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "2 ครั้ง", "เป็นเวลา 3 วัน ", "PRN", 2]
+] as const)("counts only the indicated repetitions in %s%s %s%s", (start, count, course, reason, value) => {
+  const source = start + count + " " + course + reason;
+  const options = start === lead + "retake " ? { instructionActionMap: { retake } } : undefined;
+  for (const dosage of views(source, options)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    const recurrence = row.schedule?.recurrence;
+    expect(recurrence?.anchors).toEqual(["IMD"]);
+    expect(recurrence?.frequency).toBeUndefined();
+    expect(recurrence?.period).toBeUndefined();
+    expect(recurrence?.count).toBeUndefined();
+    expect(recurrence?.countMax).toBeUndefined();
+    expect(recurrence?.courseLength).toBeUndefined();
+    const args = row.syntax!.instructionGraph!.actions[0].args;
+    expect(args).toHaveLength(course ? 3 : 2);
+    expect(args[0]).toMatchObject({ role: "time", text: count, authoredPhrase: true, quantity: { value } });
+    expect(args[0].quantity?.unit).toBeUndefined();
+    if (course) expect(args[1]).toMatchObject({ role: "duration", text: course.trim(), quantity: { value: 3, unit: "d" } });
+    expect(args[args.length - 1]).toMatchObject({ role: "manner", text: reason, asNeeded: true });
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en).toContain(value === 1 ? "once" : value === 2 ? "twice" : "3 times");
+    expect(th).toContain(value + " ครั้ง");
+  }
+});
+
+it("preserves a registered procedure whose entire name reads as an occurrence and indication", () => {
+  const name = "twice PRN";
+  const options = { instructionConceptMap: {
+    [name]: { role: AdviceArgumentRole.Object, code: "check", display: "special check" }
+  } };
+  for (const dosage of views(lead + "repeat " + name, options)) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.syntax!.instructionGraph!.actions[0].args).toMatchObject([{ role: "object", text: name }]);
+    expect(row.asNeeded).toBeFalsy();
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+  }
+});
