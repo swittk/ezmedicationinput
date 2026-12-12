@@ -5648,6 +5648,51 @@ function nativePhraseGrammar(context: HpsgClauseContext, grammar: HpsgGrammar<Hp
     canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
 }
 
+/** A measured preparation and its successive nominal operations share
+ * a material argument up to an overt phase change. Seek a complete
+ * realization with the selected preparation before allowing a suffix
+ * of those operations to become the next phase's independent member.
+ * The ordinary chart keeps all internal splits and all lexical owners. */
+function preparationPhase(context: HpsgClauseContext, starts: LexicalBoundaries, sign: HpsgSign) {
+  const binding = sign.synsem.head.dose?.actionBinding;
+  if (!binding?.preparation || binding.administration || !binding.argument.quantity ||
+      binding.frame.polarity || binding.frame.modality || sign.synsem.valence.instructionCondition ||
+      binding.frame.span.start !== context.tokens[sign.span.start].sourceStart ||
+      binding.frame.span.end !== context.tokens[sign.span.end - 1].sourceEnd) return;
+  const owner = selectedActionOrigin(binding.frame);
+  const steps: AdviceFrame[] = [owner];
+  let end = sign.span.end;
+  while (end < context.limit) {
+    const link = starts[end]?.find(({ sign }) => sign?.type === "connector-sign" &&
+      sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+      sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then)?.sign;
+    if (!link) return;
+    const next = independentSuccessor(starts, link, true, true);
+    if (!next || next.modality || next.polarity || next.force !== AdviceForce.Sequence ||
+        !frameActionDefinition(next, context.options)?.procedural) return;
+    if (!link.synsem.cont.instructionRelationMarkers![0].implicit) {
+      if (steps.length === 1 || alignedSequenceLink(starts, end) !== link) return;
+      return { start: sign.span.start, end, following: link.span.end, steps, next: selectedActionOrigin(next) };
+    }
+    const marker = link.synsem.cont.coordinationMarker;
+    if (marker && !marker.implicit ||
+        starts[end]?.some(({ sign }) => sign !== link &&
+          (sign?.type !== "event-coordinator-sign" || sign.span.end !== link.span.end)) ||
+        !next.args.length ||
+        next.args.some(arg => !arg.span || arg.role === AdviceArgumentRole.Time ||
+          arg.role === AdviceArgumentRole.Duration || arg.role === AdviceArgumentRole.Manner)) return;
+    const start = link.span.end;
+    end = start;
+    while (end < context.limit && context.tokens[end].sourceEnd <= next.span.end) end++;
+    if (end <= start || context.tokens[end - 1].sourceEnd !== next.span.end) return;
+    for (const { sign: reading } of starts[start] ?? []) {
+      if (!reading || reading.span.end > end || reading.synsem.head.dose || reading.synsem.head.schedule ||
+          reading.synsem.head.method?.headClass === "administration") return;
+    }
+    steps.push(selectedActionOrigin(next));
+  }
+}
+
 /** Project the incident Action required by each temporal Activity.
  * The complete Event and its selected owner remain distinct daughters.
  * A connector can mark that owner before its arguments have closed.
@@ -5835,7 +5880,43 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       guardedCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ?? scheduledProcedureRoot(context, starts, UNIFY_ADJACENT);
   },
   incidentDomains: activityDomains,
-  rankGoal: recipientScopeGoal,
+  rankGoal(candidates, starts, ends, limit, context) {
+    const goal = recipientScopeGoal(candidates, starts, ends, limit);
+    if (!goal) return;
+    // The ranked reading requires a single preparation outside the
+    // recipient choice. A timing-only sequence has no such requirement.
+    for (const { sign } of candidates) {
+      if (!sign?.synsem.head.dose?.actionBinding?.preparation) continue;
+      const phase = preparationPhase(context, starts, sign);
+      if (!phase) continue;
+      const { start, end, following, steps, next } = phase;
+      // Distinct preparations can introduce competing material owners.
+      for (const { sign: other } of candidates) {
+        const binding = other?.synsem.head.dose?.actionBinding;
+        if (binding?.preparation && selectedActionOrigin(binding.frame) !== steps[0]) return goal;
+      }
+      return {
+        supports: goal.supports,
+        // Either side can license the transition marker. Keep both
+        // bracketings up to that edge, including the chosen proof.
+        admits: (low: number, high: number) => low <= start || low >= end || high <= following,
+        owns(root: HpsgSign) {
+          if (!goal.owns(root)) return false;
+          const preparation = root.synsem.cont.utterance!.members[0].synsem;
+          const binding = preparation.head.dose?.actionBinding;
+          if (!binding || selectedActionOrigin(binding.frame) !== steps[0]) return false;
+          let index = 0;
+          for (const action of preparation.valence.instructionActions ?? []) {
+            const origin = selectedActionOrigin(action);
+            if (origin === steps[index]) index++;
+            if (origin === next && index === steps.length) return true;
+          }
+          return false;
+        }
+      };
+    }
+    return goal;
+  },
   independentMembers(context, starts) {
     const indicated = context.clinicalCache.indicationSuccessor;
     if (indicated?.procedure || context.clinicalCache.measuredEntrance && canPlanNativeUnification(context.deps)) {

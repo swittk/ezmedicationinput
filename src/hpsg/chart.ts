@@ -90,8 +90,9 @@ export interface HpsgLexicalClosure<TContext> {
   /** Necessary daughter capacity for a grammar-ranked root. Retry the
    * original competition when no complete preferred witness survives. */
   rankGoal?(candidates: readonly LiveDaughter[], starts: readonly (readonly LiveDaughter[] | undefined)[],
-    ends: readonly (readonly LiveDaughter[] | undefined)[], limit: number):
-    { supports(sign: HpsgSign): boolean; owns(root: HpsgSign): boolean } | undefined;
+    ends: readonly (readonly LiveDaughter[] | undefined)[], limit: number, context: TContext):
+    { supports(sign: HpsgSign): boolean; owns(root: HpsgSign): boolean;
+      admits?(start: number, end: number): boolean } | undefined;
   /** Whether a lexical ending supports speculative whole-root constraints. */
   closedEnding?(entries: readonly LiveDaughter[]): boolean;
   /** Restrict retained construction results to the native grammar and
@@ -2332,7 +2333,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     lexicalClosure?.retainsDeductions?.(context, grammar);
   let incident = nativeScope ? lexicalClosure?.incidentDomains?.(context, byStart) : undefined;
   const goal = nativeScope && argumentsToBind
-    ? lexicalClosure?.rankGoal?.(argumentsToBind, byStart, byEnd, limit) : undefined;
+    ? lexicalClosure?.rankGoal?.(argumentsToBind, byStart, byEnd, limit, context) : undefined;
   let provisionalFloor = lexicalDomains?.provisional ? agenda.length : undefined;
   if (lexicalDomains?.provisional) for (const sign of lexicalDomains.provisional.signs) enqueue(sign);
   const makeAcceptance = (): HpsgMotherAcceptance => {
@@ -2503,7 +2504,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   if (goal) {
     ranked = {
       ...originalDomains,
-      admits: originalDomains ? originalDomains.admits : () => true,
+      admits: goal.admits && originalDomains
+        ? (a, b) => goal.admits!(a, b) && originalDomains.admits(a, b)
+        : goal.admits ?? originalDomains?.admits ?? (() => true),
       admitsDaughters: (left, right, inventory) => goal.supports(left) && goal.supports(right) &&
         originalDomains?.admitsDaughters?.(left, right, inventory) !== false,
       owns: root => goal.owns(root) && originalDomains?.owns(root) !== false,
