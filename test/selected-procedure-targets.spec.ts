@@ -114,12 +114,14 @@ it.each([
 });
 
 it.each([
-  ["and", "or", [0, 0, 1]],
-  ["or", "and", [0, 1, 1]],
-  ["or", "or", [0, 1, 2]]
-] as const)("keeps the selected branch endpoints across %s then %s", (first, second, grouping) => {
-  const source = "Pour 2 mL into the palm; wash the hands " + first + " wash the face " +
-    second + " apply to the wound; use in the morning.";
+  ["and", "or", "; ", [0, 0, 1]],
+  ["or", "and", "; ", [0, 1, 1]],
+  ["or", "or", "; ", [0, 1, 2]],
+  ["and", "or", ", ", [0, 0, 1]],
+  ["or", "and", " ", [0, 1, 1]]
+] as const)("keeps the selected branch endpoints across %s then %s with %j", (first, second, separator, grouping) => {
+  const source = ["Pour 2 mL into the palm", "wash the hands " + first + " wash the face " +
+    second + " apply to the wound", "use in the morning."].join(separator);
   const parsed = parseSig(source, { locale: "en" });
   const from = "2027-01-04T00:00:00Z";
   const query = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day,
