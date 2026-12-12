@@ -3645,7 +3645,8 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
     const effect = "May cause drowsiness", guard = "If affected", drive = "do not drive or operate machinery";
     const sourceText = effect + ". " + guard + ", " + drive;
     const start = sourceText.indexOf(guard);
-    for (const timed of [true, false]) {
+    for (const trigger of ["time", "plain", "measurement"]) {
+      const timed = trigger === "time";
       const graph: CanonicalInstructionGraph = { sourceLocale: "en", sourceText, actions: [{
         force: AdviceForce.Warning, modality: AdviceModality.May, polarity: AdvicePolarity.Affirm,
         predicate: { lemma: "cause", semanticClass: "effect" },
@@ -3658,7 +3659,9 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
         sourceText: drive, span: { start: sourceText.indexOf(drive), end: sourceText.length }
       }], relations: [{ kind: AdviceRelation.If, toActionIndex: 1, text: guard,
         span: { start, end: start + guard.length },
-        condition: { role: AdviceArgumentRole.Condition, text: "affected" },
+        condition: { role: AdviceArgumentRole.Condition, text: "affected",
+          measurement: trigger === "measurement" ? { kind: "measurement", name: "sbp", operation: "lt",
+            value: 90, unit: "mmHg", text: "SBP < 90 mmHg" } : undefined },
         conditionTiming: timed ? { role: AdviceArgumentRole.Time, relation: AdviceRelation.After,
           text: "breakfast", normalized: "CM", i18n: { en: "breakfast", th: "อาหารเช้า" } } : undefined }] };
       const row = { ...morning, additionalInstruction: [{ coding: [{ system: SNOMED, code: "418954008" }] }], extension: [buildInstructionGraphExtension(graph)!] };
@@ -3679,6 +3682,12 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
         expect(thai.split("ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักร")).toHaveLength(2);
         expect(thai.match(/มีอาการ/gu)).toHaveLength(1);
         expect(thai.split("หลังอาหารเช้า")).toHaveLength(timed ? 2 : 1);
+        if (trigger === "measurement") {
+          for (const label of [english, thai]) {
+            expect(label.match(/90/g)).toHaveLength(1);
+            expect(label).toMatch(/(?:<|less than|ต่ำกว่า|น้อยกว่า)\s*90/iu);
+          }
+        }
         if (timed) {
           expect(english).toContain("if affected after breakfast");
           expect(thai).toContain("มีอาการหลังอาหารเช้า");

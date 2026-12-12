@@ -130,6 +130,16 @@ function treatmentPosition(quantity: CanonicalMeasure): RegimenPosition | undefi
     ? { unit: "mo", value: unit === "a" ? value * 12 : value } : undefined;
 }
 
+/** An admission cutoff cannot establish the end of an ongoing dose.
+ * Only an absent or explicitly zero duration proves a point administration. */
+function mayExtendPastAdmission(member: CanonicalAdministration | undefined): boolean {
+  const recurrence = member?.schedule?.recurrence;
+  return !!recurrence && (!!recurrence.occurrenceDurationComparator ||
+    recurrence.occurrenceDurationMax !== undefined || !!recurrence.occurrenceDurationRange ||
+    (recurrence.occurrenceDuration === undefined
+      ? recurrence.occurrenceDurationUnit !== undefined : recurrence.occurrenceDuration !== 0));
+}
+
 /** Find gaps in the union of all typed course windows, not between adjacent rows.
  * An open-ended or unresolved parallel stage cannot license a global withholding instruction.
  * @param windows Resolved same-origin windows for every nonempty step.
@@ -245,18 +255,11 @@ function formatCourseRepetition(course: CanonicalCourse, words: CourseLanguage):
   const active = recurrence?.courseLength;
   const cycleDays = exact && !course.cycleCountUnresolved ? exactCourseDays(cycle) : undefined;
   const activeDays = active ? exactCourseDays(active) : undefined;
-  const occurrenceUnit = recurrence?.occurrenceDurationUnit;
-  const occurrenceScale = occurrenceUnit === "s" ? 1 / 86400 : occurrenceUnit === "min" ? 1 / 1440 :
-    occurrenceUnit === "h" ? 1 / 24 : occurrenceUnit === "d" ? 1 : occurrenceUnit === "wk" ? 7 : undefined;
-  const occurrenceDays = recurrence?.occurrenceDuration === undefined ? occurrenceUnit ? undefined : 0 :
-    occurrenceScale === undefined ? undefined : recurrence.occurrenceDuration * occurrenceScale;
   // Daily starts use the execution caller's clock, not the cycle origin.
   // An occurrence with elapsed duration cannot prove a medication-free tail
   // from start-count bounds alone.
   const pause = cycleDays !== undefined && activeDays !== undefined &&
-    occurrenceDays === 0 &&
-    !recurrence?.occurrenceDurationComparator &&
-    recurrence?.occurrenceDurationMax === undefined && !recurrence?.occurrenceDurationRange &&
+    !mayExtendPastAdmission(member) &&
     activeDays > 0 && cycleDays > activeDays &&
     (course.cycleCount === undefined || course.cycleCount > 1) &&
     stage && !stage.start && !stage.end && stage.count === undefined && !stage.countUnresolved &&
@@ -923,7 +926,8 @@ function previewCourseWindows(
       // event can move into the preceding cycle's tail.
       const absoluteLead = course.cycleInterval &&
         members.some(member => (absoluteEventCycleDisplacement(member) ?? 0) < 0);
-      activeWindows.push({ start: repetitionResolved && !absoluteLead ? start : undefined, end: activeEnd });
+      activeWindows.push({ start: repetitionResolved && !absoluteLead ? start : undefined,
+        end: members.some(mayExtendPastAdmission) ? undefined : activeEnd });
     }
   }
   return { windows, activeWindows, hasTimedStages, gapAnchor, mixedGapOrigins };

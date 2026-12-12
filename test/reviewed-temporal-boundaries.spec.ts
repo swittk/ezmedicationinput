@@ -5018,3 +5018,32 @@ describe("typed primary procedure limits across round shapes", () => {
     }
   });
 });
+
+describe("cycle pauses after accepted administrations", () => {
+  it.each([46, 0])("separates stage cutoff from a %s-hour administration", hours => {
+    const member = (branchId: string, value: number, unit: string, duration: number) => ({
+      kind: "administration" as const, amounts: [{ quantity: { value, unit } }],
+      choice: { groupId: "plan", branchId: "A", nested: { groupId: "branch", branchId } },
+      schedule: { recurrence: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, clocks: ["09:00:00"],
+        ...(duration ? { occurrenceDuration: duration, occurrenceDurationUnit: FhirPeriodUnit.Hour } : {}) } }
+    });
+    const day = (value: number) => ({ anchor: "treatment-day-start" as const, displacement: { value, unit: "d" } });
+    const course: CanonicalCourse = { kind: "course", cycleInterval: { value: 14, unit: "d" }, cycleCount: 2, stages: [
+      { start: day(0), end: day(1), administrations: [member("infusion", 500, "mL", hours)] },
+      { start: day(1), end: day(2), administrations: [member("oral", 1, "tab", 0)] }
+    ] };
+    const text = formatSig(course, "long", { locale: "en", realizationMode: "normalized" });
+    expect(text).toContain("500 mL once daily at 9:00 am");
+    expect(text).toContain("1 tablet once daily at 9:00 am");
+    if (hours) {
+      expect(text).toContain("over 46 hours");
+      // The oral branch still has its own valid day 3–14 break.
+      expect(text).not.toContain("No doses on days 2–14");
+      expect(text.match(/No doses on days 3–14/g)).toHaveLength(1);
+      expect(text).toContain("(2): No doses on days 3–14");
+    } else {
+      expect(text).toContain("No doses on days 2–14");
+      expect(text).toContain("No doses on days 3–14");
+    }
+  });
+});

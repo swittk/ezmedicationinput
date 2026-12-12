@@ -5081,9 +5081,10 @@ function realizeInstructionGraphInternal(
           let start = sourceFrame.span.start, end = sourceFrame.span.end;
           for (const relation of graph.relations ?? []) if (relation.fromActionIndex === undefined &&
               localizedOwner.actionIndices.indexOf(relation.toActionIndex) >= 0) {
-            // The template proved the guarded action, not a separate Time.
-            // Attach it to its own clause even when other warnings follow.
-            if (relation.conditionTiming || relation.condition && instructionConditionHasAspect(relation.condition)) {
+            // The stock label covers the action. Independent qualifiers
+            // still have to appear on the clause that owns the guard.
+            if (relation.conditionTiming || relation.condition &&
+                (instructionConditionHasAspect(relation.condition) || instructionConditionHasMeasurement(relation.condition))) {
               const slot = localizedStockGuardClause(localizedOwner.instruction.coding!, locale, text, relation.kind);
               if (!slot) continue;
               const clause = slot.clauses[slot.index];
