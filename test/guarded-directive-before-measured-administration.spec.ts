@@ -108,6 +108,35 @@ it.each(["If pulse < 60", "If dizzy"])("resolves the exact event of a quantified
   }
 });
 
+it.each([
+  { warning: "1 g", dose: "1000 mg", units: 1000, held: true },
+  { warning: "500 mg", dose: "0.5 g", units: 0.5, held: true },
+  { warning: "1 g", dose: "500 mg", units: 500, held: false },
+  { warning: "1 mg", dose: "1 tablet", units: 1, held: undefined }
+])("compares the authored bedtime warning $warning with $dose", ({ warning, dose, units, held }) => {
+  const source = "If pulse < 60, do not take " + warning + " at bedtime and if SBP > 160, take " + dose + " at 22:00";
+  const parsed = parseSig(source, { locale: "en" });
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    for (const pulse of [59, 60]) {
+      const options = {
+        orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+        eventClock: { HS: "22:00" }, durationValue: 1, durationUnit: FhirPeriodUnit.Day, limit: 1,
+        evaluateCondition: (c: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(c, { pulse, sbp: 161 })
+      };
+      const supply = () => calculateTotalUnits({ ...options, dosage: input });
+      if (pulse < 60 && held === undefined) {
+        // The instruction supplies no conversion from tablet count to mass.
+        expect(supply).toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+        continue;
+      }
+      const stopped = pulse < 60 && held;
+      expect(nextDueDoses(input, options)).toHaveLength(stopped ? 0 : 1);
+      expect(supply().totalUnits).toBe(stopped ? 0 : units);
+    }
+  }
+});
+
 it.each(["If pulse < 60", "If dizzy"])("keeps the disjoint two-tablet administration executable under %s", lead => {
   const source = lead + ", do not take 1 tablet at bedtime and if SBP > 160, take 2 tablets at bedtime";
   const parsed = parseSig(source, { locale: "en" });
