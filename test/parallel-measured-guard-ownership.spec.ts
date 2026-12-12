@@ -205,3 +205,34 @@ it("retains the choice of measured dose when only the first alternative names th
     }
   }
 });
+
+it.each([
+  ["en", "If SBP < 90, take 1 tablet every morning and 2 tablets at noon and 4 tablets every evening If pulse < 60, take 3 tablets at bedtime"],
+  ["th", "ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ดทุกเช้าและ 2 เม็ดตอนเที่ยงและ 4 เม็ดทุกเย็น ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 3 เม็ดก่อนนอน"]
+])("binds one Method to all three measured positions before another comparison in %s", (locale, source) => {
+  const stock = views(source, locale);
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  let observed;
+  try {
+    registerInstructionActionLocaleAdapter({ ...adapter, render(...args) { return adapter.render(...args); } });
+    observed = views(source, locale);
+  } finally {
+    registerInstructionActionLocaleAdapter(adapter);
+  }
+  for (const dosage of [...stock, ...observed]) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(r => r.predicate)).toMatchObject([
+      { name: "sbp", value: 90 }, { name: "sbp", value: 90 }, { name: "sbp", value: 90 },
+      { name: locale === "th" ? "ชีพจร" : "pulse", value: 60 }
+    ]);
+    expect(rows.map(r => r.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["NOON"], ["EVE"], ["HS"]]);
+    expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual([1, 2, 4, 3]);
+    const eventClock = { ...query.eventClock, NOON: "12:00", HS: "22:00" };
+    for (const [sbp, rate] of [[89, 59], [89, 60], [90, 59], [90, 60]]) {
+      const evaluateCondition = (p: MedicationCondition) => p.kind === "measurement" &&
+        (p.name === "sbp" ? sbp : rate) < p.value;
+      expect(calculateTotalUnits({ ...query, dosage, evaluateCondition, eventClock }).totalUnits)
+        .toBe((sbp < 90 ? 7 : 0) + (rate < 60 ? 3 : 0));
+    }
+  }
+}, 30000);
