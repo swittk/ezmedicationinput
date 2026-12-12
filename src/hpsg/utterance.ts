@@ -30,7 +30,7 @@ import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmou
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -176,16 +176,16 @@ function indicatedRepeatOperand(s: HpsgSynsem, action: AdviceFrame, end: number)
       action.span.end <= range.start && range.end <= end));
 }
 
-/** A complete PRN Repeat can supply a choice branch with an open
- * reference. Its own Time and optional occurrence maximum are not
- * an invitation to inherit an alternative's Dose or calendar. */
-function prnRepeatOperand(sign: HpsgSign, allowGuard = true): boolean {
+/** A guarded Repeat or one with an independently timed Object can
+ * supply a choice branch. Neither inherits the other branch's Dose
+ * or calendar. */
+function repeatChoiceOperand(sign: HpsgSign, allowGuard = true): boolean {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
   if (actions?.length !== 1 || head.dose || cont.utterance) return false;
   const frame = actions[0];
   if (frame.polarity === AdvicePolarity.Negate || frame.predicate.semanticClass !== "repeat") return false;
   let end = frame.span.end;
-  if (cont.condition || !selectedPrnRepeatTime(frame)) {
+  if (cont.condition || !selectedPrnRepeatTime(frame) && !timedNominalRepeat(frame)) {
     const guard = allowGuard && postposedRepeatGuard(sign.synsem, frame);
     if (!guard) return false;
     end = Math.max(end, guard.sourceEnd);
@@ -198,11 +198,11 @@ function prnRepeatOperand(sign: HpsgSign, allowGuard = true): boolean {
 }
 
 function instructionAlternativeOperand(sign: HpsgSign): boolean {
-  return prnRepeatOperand(sign) || !!durationProcedure(sign.synsem) && closed(sign);
+  return repeatChoiceOperand(sign) || !!durationProcedure(sign.synsem) && closed(sign);
 }
 function leadingInstructionAlternative(sign: HpsgSign, link: HpsgUtterance["pending"]): boolean {
   if (link?.kind !== "alternative" || link.condition || link.implicit || sign.span.start !== 0) return false;
-  return !sign.synsem.head.schedule && prnRepeatOperand(sign, false) ||
+  return !sign.synsem.head.schedule && repeatChoiceOperand(sign, false) ||
     (!!durationProcedure(sign.synsem) || sign.synsem.head.dose?.attachmentClass === "procedure" &&
       independentlyScheduledPreparation(sign.synsem, true)) && closed(sign);
 }
@@ -7631,7 +7631,10 @@ function composeUtteranceDaughters(
         const steps = prior.synsem.valence.instructionActions;
         const last = steps?.[steps.length - 1];
         const indicated = last && indicatedRepeatOperand(prior.synsem, last, link.sourceRange.start);
-        const recurring = last && (pendingRepeatCadence(prior.synsem, last, link.sourceRange.start) ||
+        // A completed recurrence and an open Time slot have the same
+        // coordination domain. The antecedent stays outside this OR.
+        const recurring = last && (timedNominalRepeat(last) && last.span.end <= link.sourceRange.start ||
+          pendingRepeatCadence(prior.synsem, last, link.sourceRange.start) ||
           measuredPrnRepeatCadence(prior.synsem, last, link.sourceRange.start));
         // The initial dose can be a separate member of this branch.
         // Repeat can remain on it while its direct nominal combines
@@ -7664,7 +7667,9 @@ function composeUtteranceDaughters(
         if (last && steps && prior.synsem.head.dose?.unit &&
             (indicated || recurring || elapsedRepeatHead(last) || guarded && guarded.sourceEnd <= link.sourceRange.start)) {
           const amount = !owner && !prior.synsem.head.method && prior.synsem.valence.temporal?.doseRanges?.[0];
-          if (prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
+          if ((prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate ||
+               timedNominalRepeat(last) && prior.synsem.valence.temporal?.recurrenceRanges?.some(range =>
+                 range.end <= last.span.start)) &&
               (amount && amount.end <= last.span.start ||
                governed?.coordination === "conjunction" ||
                prior.synsem.cont.instructionRelations?.some(edge => edge.to.action &&
@@ -7736,7 +7741,8 @@ function composeUtteranceDaughters(
             prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate && prior.synsem.head.dose?.unit) {
           const other = local.valence.instructionActions[1], edge = selectedActionLink(local, action, other);
           if (edge?.coordination === "disjunction" && !edge.implicit &&
-              pendingRepeatCadence(local, action, edge.sourceRange.start) && procedureOperand(local, other) &&
+              (pendingRepeatCadence(local, action, edge.sourceRange.start) ||
+               timedNominalRepeat(action)) && procedureOperand(local, other) &&
               immediateBeforeRepeat(prior.synsem, local, action, edge.sourceRange.start)) return undefined;
           const site = local.valence.site?.actionOwner;
           const guarded = link.kind === "coordination" && link.implicit && !prior.synsem.head.method &&
@@ -10015,12 +10021,13 @@ function join(
     // A comparative limit after a postposed predicate can carry a
     // provisional Dose. That nominal cannot itself be the consequent
     // of the guard on the preceding elapsed procedure.
-    if (actions?.length === 1 && elapsedRepeatHead(actions[0]) &&
+    if (actions?.length === 1 && (elapsedRepeatHead(actions[0]) || timedNominalRepeat(actions[0])) &&
         immediateMeasuredAntecedent(prior.synsem) && next.synsem.valence.instructionConditionAntecedents?.some(guard =>
           guard.prnReading && !guard.frames.length && actions[0].span.end <= guard.sourceStart &&
           guard.sourceEnd <= guard.targetStart && next.synsem.valence.temporal?.doseRanges?.some(range =>
             range.start === guard.targetStart && range.end === guard.targetEnd))) return undefined;
-    if (actions?.length === 1 && (connective.implicit && unmeasuredRepeat(actions[0]) ||
+    if (actions?.length === 1 && (timedNominalRepeat(actions[0]) ||
+        connective.implicit && unmeasuredRepeat(actions[0]) ||
         selectedPrnRepeatTime(actions[0]) || connective.kind === "alternative" && !connective.implicit &&
         !connective.condition && immediateMeasuredAntecedent(prior.synsem) &&
         postposedRepeatGuard(next.synsem, actions[0]))) return undefined;
@@ -10337,7 +10344,7 @@ function join(
   const prnEllipsis = connective.kind === "sequence" && prnSequenceFragment(memberSigns.get(successor)!);
   const additionEllipsis = connective.kind === "sequence" && additionSequenceFragment(memberSigns.get(successor)!);
   const repeatChoice = connective.kind === "alternative" && !connective.implicit && !condition &&
-    immediateMeasuredAntecedent(predecessor.synsem) && prnRepeatOperand(memberSigns.get(successor)!);
+    immediateMeasuredAntecedent(predecessor.synsem) && repeatChoiceOperand(memberSigns.get(successor)!);
   // The branch supplies an Action, not a second administration head.
   // Its direct nominal can still fill the Amount slot of that Repeat.
   if (repeatChoice) {
@@ -10853,10 +10860,11 @@ function postposedAdjunctHasLocalTiming(
         elapsedRepeatHead(prior.synsem.valence.instructionActions[0])) &&
       measuredAdministrationOwner(adjacent.synsem)) return true;
   if (successorOwnsCourse(prior.synsem, adjacent.synsem, adjunct.synsem)) return true;
-  // A trailing delay or occurrence maximum belongs to the
-  // Repeat branch, even if its predicate has already closed.
-  if (prior.choice && adjacent.choice && (selectedOccurrenceCount(adjunct) || adjunct.synsem.valence.relativeInterval) &&
-      immediateMeasuredAntecedent(prior.synsem) && prnRepeatOperand(memberSigns.get(adjacent)!)) return true;
+  // The Repeat branch owns its trailing predicate, delay and
+  // occurrence maximum, including after its cadence has closed.
+  if (prior.choice && adjacent.choice && (selectedOccurrenceCount(adjunct) || adjunct.synsem.valence.relativeInterval ||
+      adjunct.synsem.valence.prn?.enabled || adjunct.synsem.valence.instructionCondition?.prnReading) &&
+      immediateMeasuredAntecedent(prior.synsem) && repeatChoiceOperand(memberSigns.get(adjacent)!)) return true;
   const predicate = adjunct.synsem.valence.instructionCondition;
   // An indication may be selected directly or by a conditional daughter.
   // Its own time adjunct cannot reopen a preceding independent cadence.

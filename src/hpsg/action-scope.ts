@@ -470,6 +470,20 @@ export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem, nat
   return result;
 }
 
+/** An affirmative Repeat selecting a distinct direct Object. A
+ * medication reference can instead depend on a prior administration. */
+export function nominalRepeat(action: AdviceFrame): boolean {
+  const object = action.args[0];
+  return action.predicate.semanticClass === "repeat" && action.force === AdviceForce.Sequence &&
+    action.polarity !== AdvicePolarity.Negate && !action.modality &&
+    object?.role === AdviceArgumentRole.Object && !object.relation && !!object.span &&
+    !repeatMedicationReference(object);
+}
+
+export function timedNominalRepeat(action: AdviceFrame): boolean {
+  return nominalRepeat(action) && action.args.some(isCadenceArgument);
+}
+
 /** A lexical measure proves uncertainty only while it is still
  * contained in the Object of this selected Repeat occurrence. */
 export function selectedRepeatObjectMeasure(action: AdviceFrame): TextRange | undefined {
@@ -543,6 +557,9 @@ export function selectedReviewOnlyFollowUp(
     // does it independently license a second administration.
     const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
     const embedded = prior && prior.end <= action.span.start && selectedRepeatObjectMeasure(action);
+    // Selecting a recurrence on the product resolves its Time, but
+    // cannot license the embedded measure for the prior prescription.
+    if (embedded && timedNominalRepeat(action)) return true;
     const possibleAmount = !!embedded && (action.args.length === 1 || !!cadence || !!prnTime ||
       action.args.length === 2 && (isElapsedRepeatReference(action.args[1]) || guarded && isRepeatTime(action.args[1])));
     if (possibleAmount && (prnTime || modal && action.args.length === 1 ||
