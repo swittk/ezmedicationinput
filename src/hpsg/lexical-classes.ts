@@ -1437,6 +1437,43 @@ export function clockRangeAt<T extends LexToken>(
   return { left, right, end: seam + 1 + right.tokens.length };
 }
 
+/** The registered circumposition and both Clock daughters form one
+ * restriction. A bare coordination has no such governor. */
+export function framedClockRangeAt<T extends LexToken>(
+  tokens: readonly T[], start: number, limit = tokens.length
+) {
+  if (start >= limit) return;
+  const head = normalizeTokenLower(tokens[start]);
+  if (!source.clockWindowFrames.some(frame => frame[0] === head)) return;
+  const at = start + 1 + (start + 1 < limit && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(tokens[start + 1])) ? 1 : 0);
+  const left = parseClockAt(tokens, at, limit);
+  if (!left) return;
+  const seam = at + left.tokens.length;
+  if (seam >= limit || !source.clockWindowFrames.some(frame =>
+      frame[0] === head && frame[1] === normalizeTokenLower(tokens[seam]))) return;
+  const right = parseClockAt(tokens, seam + 1, limit);
+  if (right) return { left, right, end: seam + 1 + right.tokens.length };
+}
+
+/** Adjacent interval before or after the nominal head. Its lexical identity
+ * is checked by the selecting instruction, never inferred from a number. */
+export function doseIntervalPositionAt<T extends LexToken>(
+  tokens: readonly T[], first: number, limit: number
+) {
+  if (first + 3 >= limit) return;
+  const point = parseClockAt(tokens, first, limit);
+  if (point) {
+    const interval = clockRangeAt(tokens, first, limit, undefined, point);
+    if (interval && interval.end < limit)
+      return { interval, at: first, head: interval.end, end: interval.end + 1 };
+    return;
+  }
+  const after = first + 1;
+  const at = after + (CLOCK_LEAD_TOKENS.has(normalizeTokenLower(tokens[after])) ? 1 : 0);
+  const interval = framedClockRangeAt(tokens, at, limit) ?? clockRangeAt(tokens, at, limit);
+  if (interval) return { interval, at, head: first, end: interval.end };
+}
+
 export const BODY_SITE_SPATIAL_HEADS = setOf(source.bodySiteSpatialHeads);
 export const BODY_SITE_PARTITIVE_HEAD_LEMMAS: Readonly<Record<string, string>> = source.bodySitePartitiveHeadLemmas;
 export const BODY_SITE_ATTRIBUTIVE_LATERALITY = new Map<string, string>(objectEntries(source.bodySiteAttributiveLaterality));

@@ -528,6 +528,8 @@ export interface HpsgInstructionWithholdingDaughter {
   adviceOnly?: true;
   /** A positive lexical head supplies only a possible medication target. */
   requiresNegation?: true;
+  /** Selected interval argument remains a position after recipient binding. */
+  clockWindowRange?: TextRange;
   /** Exact intrinsic target tokens must be selected at the governing mother. */
   targetSource?: readonly TextRange[];
   targetComplete?: true;

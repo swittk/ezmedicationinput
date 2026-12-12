@@ -5561,14 +5561,19 @@ export function statedWindowClocks(
 ): string[] | undefined {
   const window = target.clockWindow, { dose, schedule } = member.head;
   if (window ? window.start === window.end || !!target.timeOfDay : target.timeOfDay?.length !== 1) return;
+  const site = member.valence.site;
+  if (target.site && (!window || !target.site.coding?.code || !site?.coding?.code ||
+      !sameCoding(target.site.coding, site.coding) || target.site.spatialRelation || site.spatialRelation ||
+      site.coordination || site.restrictions?.length)) return;
   if (target.members ||
-      target.clockRanges || target.when || target.site || target.quantifier || target.hasUnconsumedSource ||
+      target.clockRanges || target.when || target.quantifier || target.hasUnconsumedSource ||
       !dose || dose.defaulted || dose.attachmentClass === "procedure" || !schedule?.timeOfDay?.length ||
       schedule.when?.length || schedule.activityTiming?.length || schedule.clockWindow ||
       schedule.eventWindow || schedule.eventAlternatives?.length ||
       target.dose && sameScalarTargetDose(target.dose, dose) !== true) return;
   const binding = dose.actionBinding, owner = binding && selectedActionOrigin(binding.administration ?? binding.frame);
-  if (!owner || !schedule.timeOfDay.every(time => member.valence.temporal?.clocks?.some(clock =>
+  if (!owner || target.site && (!site?.actionOwner || selectedActionOrigin(site.actionOwner) !== owner) ||
+      !schedule.timeOfDay.every(time => member.valence.temporal?.clocks?.some(clock =>
       clock.selectedScope === "administration" && clock.owner && selectedActionOrigin(clock.owner) === owner &&
       clock.values.indexOf(time) >= 0 && clock.arguments?.some(argument =>
         argument.role === AdviceArgumentRole.Time && argument.normalized === time)))) return;
@@ -9893,10 +9898,30 @@ function finalizeCombinedSynsem(
       }
     }
   }
+  const temporal = synsem.valence.temporal;
+  // A withholding argument owns its entire clock position. A bare
+  // numeral inside that same selected argument has no second license
+  // as an elliptical Dose, irrespective of the order of composition.
+  if (synsem.valence.instructionWithholding && temporal?.doseRanges && synsem.head.dose &&
+      !synsem.head.dose.unit && !synsem.head.dose.actionBinding && !synsem.head.dose.defaulted &&
+      synsem.head.dose.attachmentClass !== "procedure") {
+    for (const member of synsem.valence.instructionWithholding) {
+      if (member.requiresNegation || !synsem.valence.instructionActions?.some(action =>
+          selectedActionOrigin(member.frame) === selectedActionOrigin(action))) continue;
+      for (const arg of member.frame.args) {
+        const span = arg.span;
+        if (!span || !(arg.role === AdviceArgumentRole.Time && member.target.clockWindow ||
+            arg.role === AdviceArgumentRole.Object && arg.conceptId === "medication-dose")) continue;
+        for (const range of temporal.doseRanges) {
+          if (span.start <= range.start && range.end <= span.end &&
+              (span.start !== range.start || span.end !== range.end)) return undefined;
+        }
+      }
+    }
+  }
   // A preposed procedure cannot select a Clock across its own
   // Before/After complement. Require the selected anonymous Amount
   // endpoint and the same Action owner, not just surface word order.
-  const temporal = synsem.valence.temporal;
   if (hasRelationWork && temporal?.clocks?.length && temporal.doseRanges?.length === 1 &&
       synsem.head.dose && !synsem.head.dose.actionBinding && !synsem.head.dose.defaulted &&
       synsem.head.dose.attachmentClass !== "procedure") {

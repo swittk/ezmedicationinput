@@ -5537,8 +5537,24 @@ function bindWindowRecipient(value: HpsgUtterance, adjunct: HpsgSign): HpsgSign 
     return complete.length === prior.length ? scope : { ...scope,
       condition: { ...scope.condition, boundWithholdingActions: complete.length ? complete : undefined } };
   });
-  const synsem = { ...adjunct.synsem, cont: { ...adjunct.synsem.cont, scopedAdministrations,
-    clinicalAdjunct: { ...clinical!, conditionTarget: target } } };
+  // The selected calendar and its lexical withholding daughter share
+  // one target. Recomposition must not attach the unbound interval as
+  // a second target alongside its selected administration positions.
+  const valence = adjunct.synsem.valence;
+  const instructionWithholding = valence.instructionWithholding?.map(daughter => {
+    const interval = daughter.target.clockWindow;
+    if (!interval || interval.start !== clockWindow.start || interval.end !== clockWindow.end ||
+        interval.endInclusive !== clockWindow.endInclusive ||
+        !target.sourceActionRanges?.some(range => range.start === daughter.frame.span.start &&
+          range.end === daughter.frame.span.end)) return daughter;
+    const { clockWindow: original, ...bound } = daughter.target;
+    if (times?.length) bound.timeOfDay = times;
+    else bound.hasUnconsumedSource = true;
+    return { ...daughter, target: bound };
+  });
+  const synsem = { ...adjunct.synsem, valence: { ...valence, instructionWithholding },
+    cont: { ...adjunct.synsem.cont, scopedAdministrations,
+      clinicalAdjunct: { ...clinical!, conditionTarget: target } } };
   return { ...adjunct, synsem,
     fs: { ...adjunct.fs, features: { ...adjunct.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
 }
@@ -6568,13 +6584,18 @@ function eventCalendarTargetMatches(
     // the measured amount and the actual recipient's cadence.
     if (adjunct && target.excludedWeekdays?.length) {
       const clinical = adjunct.cont.clinicalAdjunct;
-      const owner = adjunct.valence.instructionWithholding?.find(value =>
-        value.target.dose === target.dose && !value.adviceOnly)?.frame ??
+      const selected = adjunct.valence.instructionWithholding?.find(value =>
+        value.target.dose === target.dose && !value.adviceOnly);
+      const window = selected?.clockWindowRange;
+      const owner = selected?.frame ??
         clinical?.withholding?.frames.find(frame => target.sourceActionRanges?.some(range =>
           range.start === frame.span.start && range.end === frame.span.end));
       // A complete recurring Event selected the position below. The
       // same Time argument does not also require an independent GTS code.
+      // A bounded clock phrase and the weekday are both restrictions,
+      // even when the authored Time includes its own temporal governor.
       const cadence = owner?.args.find(arg => isCadenceArgument(arg) &&
+        !(window && arg.span?.start === window.start && arg.span.end === window.end) &&
         !(arg.authoredPhrase && !arg.coding && !arg.quantity && arg.normalized &&
           target.when && target.when.some(event => event === arg.normalized)));
       if (cadence) {

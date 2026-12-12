@@ -7,11 +7,11 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
-import { CALENDAR_EXCLUSION_TOKENS, CLOCK_LEAD_TOKENS, clockRangeAt, parseClockAt } from "../lexical-classes";
+import { CALENDAR_EXCLUSION_TOKENS, CLOCK_LEAD_TOKENS, clockRangeAt, doseIntervalPositionAt, framedClockRangeAt, parseClockAt } from "../lexical-classes";
 import { registeredActivityDayAt } from "./instruction-rules";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { frameActionDefinition, parseQuantityArgument } from "../../instruction-graph";
-import { resolveBodySiteLexeme } from "../../body-site-grammar";
+import { lookupBodySiteDefinition, resolveBodySiteLexeme } from "../../body-site-grammar";
 import { AdviceArgumentRole, AdviceFrame, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, MedicationCondition, ParseOptions } from "../../types";
 import {
   findMedicationDateListSpans,
@@ -29,7 +29,7 @@ import {
 import { actionArgumentSpan, prepareInstructionCandidates } from "../procedural-context";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
-import { EVENT_TIMING_TOKENS } from "../../maps";
+import { EVENT_TIMING_TOKENS, normalizeBodySiteKey } from "../../maps";
 import { isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { coordinatedWeekdayTimeAt, weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
 import { eventOffsetMinutes, eventOffsetQuantityAt, eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
@@ -656,7 +656,8 @@ function doseTargetEventFamily(event: EventTiming): readonly EventTiming[] {
 /** Resolve the nominal target inside a withholding action. Event words here
  * qualify the dose noun; they are not additional administration occurrences. */
 function withholdingDoseTarget(
-  context: HpsgClauseContext, frame: AdviceFrame
+  context: HpsgClauseContext, frame: AdviceFrame,
+  selection: Pick<HpsgInstructionWithholdingDaughter, "clockWindowRange">
 ): NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> {
   const target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> = {};
   let selectors: typeof target[] = [];
@@ -721,6 +722,41 @@ function withholdingDoseTarget(
     if (start < 0) continue;
     let end = start;
     while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
+    if (span.permitsClockWindow && !span.allowsSite && !target.clockWindow && !target.timeOfDay && !selectors.length) {
+      const interval = framedClockRangeAt(context.tokens, start, end);
+      if (interval?.end === end) {
+        selection.clockWindowRange = { start: span.start, end: span.end };
+        target.clockWindow = { start: interval.left.value, end: interval.right.value, endInclusive: true };
+        continue;
+      }
+    }
+    // A selected single dose head and its complete interval exhaust
+    // this nominal. Only a competing registered anatomy can require
+    // another Site analysis of one of its interior phrases.
+    if (span.permitsClockWindow && span.allowsSite && !target.clockWindow &&
+        !target.timeOfDay && !selectors.length) {
+      const first = start + (INSTRUCTION_NOMINAL_ARTICLES.has(words[start]) ? 1 : 0);
+      const position = doseIntervalPositionAt(context.tokens, first, end);
+      if (position?.end === end && (DOSE_TARGET_SLOT_HEADS.has(words[position.head]) ||
+          resolveMedicationInstructionConcept(words[position.head], context.options)?.code === "medication-dose")) {
+        let competingSite = false;
+        const sites = context.options?.siteCodeMap;
+        if (sites) for (let left = start; left < end && !competingSite; left++) {
+          for (let right = end; right > left; right--) {
+            const text = context.state.input.slice(context.tokens[left].sourceStart, context.tokens[right - 1].sourceEnd);
+            if (lookupBodySiteDefinition(sites, normalizeBodySiteKey(text))) {
+              competingSite = true;
+              break;
+            }
+          }
+        }
+        if (!competingSite) {
+          const { left, right } = position.interval;
+          target.clockWindow = { start: left.value, end: right.value, endInclusive: true };
+          continue;
+        }
+      }
+    }
     // A physical unit establishes quantity, while the generic dose-slot noun
     // does not turn a recognized dotted clock into a numeric dose count.
     const amountAt = (index: number) => {
@@ -949,7 +985,9 @@ export function selectedWithholdingDaughter(
   const candidate = preserveSelectedActionOrigin(frame, { ...selected,
     polarity: frame.polarity, predicate: { ...selected.predicate } });
   if (!pendingNegation) refineMedicationInstructionWithholdingSense(candidate, definition);
-  return { frame: candidate, target: withholdingDoseTarget(context, selected),
+  const selection: Pick<HpsgInstructionWithholdingDaughter, "clockWindowRange"> = {};
+  const target = withholdingDoseTarget(context, selected, selection);
+  return { frame: candidate, target, ...selection,
     ...(targetScope === "calendar-advice" ? { calendarAdviceOnly: true as const }
       : targetScope === "advice" ? { adviceOnly: true as const } : {}),
     ...(pendingNegation ? { requiresNegation: true as const,

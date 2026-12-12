@@ -50,7 +50,7 @@ import { resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument, weekdayListLabels } from "./instruction-action-locale-adapter";
-import { clockDoseSlotLabels, joinLocalizedTokens, medicationDoseSlotNominalLabels, recurringEventLabels, registeredTimeArgument } from "./locale-realization";
+import { clockDoseSlotLabels, clockIntervalLabels, joinLocalizedTokens, medicationDoseSlotNominalLabels, recurringEventLabels, registeredTimeArgument } from "./locale-realization";
 import {
   BODY_SITE_LOCATIVE_RELATION_ALIASES,
   BODY_SITE_LOCATIVE_RELATION_TOKEN_PARTS,
@@ -66,7 +66,7 @@ import {
   LIST_SEPARATORS,
   INSTRUCTION_LEADING_SEPARATORS,
   coordinationConnectorKind,
-  parseClockAt, clockRangeAt,
+  parseClockAt, clockRangeAt, doseIntervalPositionAt, framedClockRangeAt,
   isClockListSeparator,
   CLOCK_LEAD_TOKENS,
   DURATION_LEAD_TOKENS,
@@ -3071,7 +3071,8 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const localDurationStart = terminalDurationStart(duration, parts, objectEnd, offset);
   let selectedDoseSlot: MedicationDoseSlotEventSelection | undefined;
   let selectedMeasuredDoseSlot = false;
-  for (let index = argumentStart; index < objectEnd; index += 1) {
+  const intervalObject = c.boundedDose?.end === objectEnd ? c.boundedDose.object : undefined;
+  for (let index = argumentStart; !intervalObject && index < objectEnd; index += 1) {
     const clock = parts[index].kind === LexKind.Number ? parseClockAt(parts, index) : undefined;
     // A registered multi-token clock is one lexical Time daughter. Its suffix
     // cannot alone take the preceding clock hour as part of the opaque Object.
@@ -3091,7 +3092,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       break;
     }
   }
-  let object = argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options,
+  let object = intervalObject ?? argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options,
     c.definition.argumentParserConfig?.directObjectRole);
   // A complete registered nominal retains its whole span. A head licensing
   // an independent Duration can instead close an unresolved object before
@@ -3535,15 +3536,39 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
  * either side. Its internal link does not govern another argument. */
 function boundedClockDoseNominal(
   parts: Lexeme[], start: number, limit: number, input: string, offset: number, options?: ParseOptions
-): { end: number; object: AdviceArgument } | undefined {
+): { end: number; object: AdviceArgument; site?: AdviceArgument; time?: AdviceArgument } | undefined {
   if (start >= limit) return;
   const first = start + (INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[start])) ? 1 : 0);
   if (first + 3 >= limit) return;
-  const point = parseClockAt(parts, first, limit);
-  const left = point && clockRangeAt(parts, first, limit, undefined, point);
+  // A complete measured medication nominal may take its own interval.
+  // The measurement and bounded Time are distinct immediate complements.
+  const measured = medicationAmountAt({ tokens: parts, options, limit }, start);
+  const window = measured?.unit && !measured.range && framedClockRangeAt(parts, measured.end, limit);
+  if (window && measured) {
+    const end = window.end;
+    const amount = parseQuantityArgument(parts, start, measured.end, input, offset, options);
+    if (!amount?.quantity?.unit || amount.span?.start !== parts[start].sourceStart + offset ||
+        amount.span.end !== parts[measured.end - 1].sourceEnd + offset) return;
+    if (options?.instructionConceptMap &&
+        (resolveMedicationInstructionConcept(sourceFor(parts, start, end, input), options) ||
+         resolveMedicationInstructionConcept(sourceFor(parts, measured.end, end, input), options))) return;
+    const label = (clock: typeof window.left) => clock.secondsSpecified ? clock.value : clock.value.slice(0, 5);
+    const i18n = clockIntervalLabels(label(window.left), label(window.right));
+    // A measured tablet/capsule has both unit morphology and a lexical
+    // dosage-form head. A physical unit or a provider nominal is not one.
+    const form = resolveMedicationInstructionConcept(parts[measured.end - 1].lower, options);
+    const object = form?.role === AdviceArgumentRole.Object && isMedicationDosageFormConcept(form.code)
+      ? { ...amount, conceptId: form.code } : amount;
+    return { end, object, time: { role: AdviceArgumentRole.Time, authoredPhrase: true,
+      normalized: label(window.left) + "–" + label(window.right),
+      text: sourceFor(parts, measured.end, end, input), i18n, span: rangeFor(parts, measured.end, end, offset) } };
+  }
+  let position = doseIntervalPositionAt(parts, first, limit);
+  let site: AdviceArgument | undefined;
+  const point = !position && parseClockAt(parts, first, limit);
   // A time after the named dose may be a further boundary of the hold.
   // It is not safe to treat it as a new amount or as a two-clock list.
-  if (point && !left) {
+  if (point) {
     const head = first + point.tokens.length;
     if (head + 2 >= limit || !RANGE_CONNECTORS.has(key(parts[head + 1])) ||
         resolveMedicationInstructionConcept(key(parts[head]), options)?.code !== "medication-dose") return;
@@ -3554,13 +3579,25 @@ function boundedClockDoseNominal(
     return { end, object: argumentFromParts(parts, start, end, input, AdviceArgumentRole.Object, options) ??
       { role: AdviceArgumentRole.Object, text } };
   }
-  const head = left?.end ?? first;
-  if (head >= limit) return;
-  const after = head + 1;
-  const at = after + (after < limit && CLOCK_LEAD_TOKENS.has(key(parts[after])) ? 1 : 0);
-  const interval = left ?? clockRangeAt(parts, at, limit);
-  if (!interval) return;
-  const end = left ? after : interval.end;
+  if (!position) {
+    // A registered anatomical complement can modify the same dose head.
+    // It must exhaust the intervening nominal and retain its own span.
+    for (let index = first + 1; index + 3 < limit; index++) {
+      if (!DOSE_TARGET_SLOT_HEADS.has(key(parts[index])) &&
+          resolveMedicationInstructionConcept(key(parts[index]), options)?.code !== "medication-dose") continue;
+      const candidate = doseIntervalPositionAt(parts, index, limit);
+      if (!candidate || candidate.head !== index) continue;
+      const text = sourceFor(parts, first, index, input);
+      site = argumentFromResolvedSite(resolveInstructionSite(text, options), text);
+      if (site?.coding?.code) {
+        site.span = rangeFor(parts, first, index, offset);
+        position = candidate;
+      }
+      break;
+    }
+    if (!position) return;
+  }
+  const { head, at, interval, end } = position;
   const text = sourceFor(parts, start, end, input), span = rangeFor(parts, start, end, offset);
   const supplied = (from: number, to: number) => options?.instructionConceptMap &&
     (resolveMedicationInstructionConcept(sourceFor(parts, from, to, input), options) ??
@@ -3572,13 +3609,15 @@ function boundedClockDoseNominal(
   const noun = key(parts[head]), concept = resolveMedicationInstructionConcept(noun, options);
   if (!DOSE_TARGET_SLOT_HEADS.has(noun) && concept?.code !== "medication-dose" &&
       resolveMedicationInstructionConcept(noun)?.code !== "medication-dose") return;
-  if (exact || concept && concept.code !== "medication-dose" || supplied(left ? first : at, interval.end)) {
+  if (exact || concept && concept.code !== "medication-dose" || supplied(at, interval.end)) {
     return { end, object: { role: AdviceArgumentRole.Object, text, span } };
   }
   const label = (clock: typeof interval.left) => clock.secondsSpecified ? clock.value : clock.value.slice(0, 5);
   const i18n = clockDoseSlotLabels(label(interval.left) + "–" + label(interval.right));
-  return { end, object: { role: AdviceArgumentRole.Object, conceptId: "medication-dose", text,
-    normalized: i18n.en, i18n, span } };
+  const begin = site ? head : start;
+  return { end, site, object: { role: AdviceArgumentRole.Object, conceptId: "medication-dose",
+    text: site ? sourceFor(parts, begin, end, input) : text,
+    normalized: i18n.en, i18n, span: site ? rangeFor(parts, begin, end, offset) : span } };
 }
 
 function clockDoseNominal(
@@ -5437,7 +5476,9 @@ function buildActionFrame(
   const selectedDoseSlot: { time?: DoseSlotTimeCandidate } | undefined =
     isMedicationWithholdingHeadCandidate(definition, polarity === AdvicePolarity.Negate) ||
       definition.semanticClass === "repeat" && polarity !== AdvicePolarity.Negate ? {} : undefined;
-  const boundedDose = definition.argumentParserConfig?.medicationConditionEffect
+  const boundedDose = definition.argumentParserConfig?.medicationConditionEffect ||
+    polarity === AdvicePolarity.Negate && selectedDoseSlot && definition.semanticClass === "administration" &&
+      (!definition.argumentParser || definition.argumentParser === "default")
     ? boundedClockDoseNominal(parts, argumentStart, argumentLimit, input, offset, options) : undefined;
   const relationStart = definition.semanticClass === "repeat"
     ? registeredArgumentEnd(parts, argumentStart, argumentLimit, input, options, AdviceArgumentRole.Object)
@@ -5518,7 +5559,7 @@ function buildActionFrame(
   }
   // Unit meaning can depend on the full typed action context (a measured
   // topical line and its destination), while its numeric head stays local.
-  const amount = definition.acceptsAmount
+  const amount = definition.acceptsAmount && !boundedDose?.time
     ? parseQuantityArgument(parts, argumentStart, semanticEnd, input, offset, options, amountEnd)
     : undefined;
 
@@ -5535,6 +5576,10 @@ function buildActionFrame(
     separableParticleIndex: actionMatch.separableParticleIndex
   });
   const args = parsed.args;
+  if (boundedDose && args.indexOf(boundedDose.object) >= 0) {
+    pushArgument(args, boundedDose.site);
+    pushArgument(args, boundedDose.time);
+  }
   // A modal Repeat can select an Amount without an interval. A
   // nonmodal guarded Repeat needs the selected elapsed complement.
   // Only a complete, unresolved direct nominal can fill this slot.

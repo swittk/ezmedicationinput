@@ -52,6 +52,8 @@ export function medicationInstructionActionTypedWithholdingTarget(
   if (!effect) return false;
   let medication = false;
   for (const argument of args) {
+    if (!argument.relation && argument.role === AdviceArgumentRole.Amount && argument.quantity &&
+        isMedicationDosageFormConcept(argument.conceptId)) medication = true;
     if (argument.relation || argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme)
       continue;
     if (argument.conceptId === "medication-dose" || argument.conceptId === "product" ||

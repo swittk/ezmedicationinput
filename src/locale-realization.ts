@@ -63,6 +63,15 @@ export function joinLocalizedTokens(locale: string | undefined, parts: Array<str
   return parts.filter((part): part is string => Boolean(part?.length)).join(separator);
 }
 
+/** A registered interval complement owns both of its boundaries. */
+export function clockIntervalLabels(start: string, end: string): Record<string, string> {
+  const labels: Record<string, string> = {};
+  const templates: Record<string, string> = source.clockInterval;
+  for (const locale of Object.keys(templates))
+    labels[locale] = renderLocaleTemplate(templates[locale], { start, end });
+  return labels;
+}
+
 /** A lexical clock qualifies this dose head without changing the head's code. */
 export function clockDoseSlotLabels(clock: string): Record<string, string> {
   const labels: Record<string, string> = {};
