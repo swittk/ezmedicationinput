@@ -2268,8 +2268,21 @@ function scopedInstruction(
     }
     return !owned;
   });
+  // An Event can refine an Action in parallel with its withholding
+  // reading. Its complete sibling row stays independent when it
+  // carries the very same arguments from that lexical occurrence.
+  const bound = condition.boundWithholdingActions;
+  let retained = false;
+  if (bound?.length) for (let i = 0; i < targetInstructions.length; i++) {
+    const row = targetInstructions[i], frame = row.frames?.[0];
+    if (row.frames?.length !== 1 || !frame || row.attachment !== undefined || row.evidence !== undefined || row.coding || row.i18n ||
+        row.text !== frame.sourceText || !bound.some(action =>
+          selectedActionOrigin(action) === selectedActionOrigin(frame) && equalStructuredValues(action, frame))) continue;
+    retained = true;
+    targetInstructions[i] = { ...row, ...withholdingOccurrence(frame) };
+  }
   if (!condition.safety && !hasOwnedInstruction) {
-    if (!localRows && !timedRows) return target.valence.instructions;
+    if (!localRows && !timedRows && !retained) return target.valence.instructions;
     return targetInstructions.length ? targetInstructions : undefined;
   }
   return mergeInstructions(
@@ -4977,6 +4990,14 @@ function applyDividedDoseAndSchedule(
   return { dose, schedule };
 }
 
+function withholdingOccurrence(frame: AdviceFrame, attachment: HpsgInstructionFeature["attachment"] = "independent"):
+  Pick<HpsgInstructionFeature, "attachment" | "evidence"> {
+  return { attachment, evidence: [{
+    rule: "hpsg.cx.medication-withholding", lexicalCategory: "instruction",
+    spans: [{ ...frame.span, text: frame.sourceText }]
+  }] };
+}
+
 function applySelectedWithholdingUpdate(
   selectedWithholding: readonly AdviceFrame[],
   instructionActions: HpsgSynsem["valence"]["instructionActions"],
@@ -5006,10 +5027,7 @@ function applySelectedWithholdingUpdate(
       row.text === row.frames[0].sourceText && row.text === currentFrames[0].sourceText;
     if (frames || completeSelectedRow) (selectedRows ??= rows.slice())[index] = {
       ...row, frames: currentFrames,
-      ...(completeSelectedRow ? { attachment: row.attachment ?? "independent", evidence: [{
-        rule: "hpsg.cx.medication-withholding", lexicalCategory: "instruction",
-        spans: [{ ...currentFrames[0].span, text: currentFrames[0].sourceText }]
-      }] } : {})
+      ...(completeSelectedRow ? withholdingOccurrence(currentFrames[0], row.attachment) : {})
     };
   }
   if (selectedRows) instructions = selectedRows;
@@ -5017,9 +5035,7 @@ function applySelectedWithholdingUpdate(
     if (!instructions?.some(instruction => instruction.frames?.some(selected =>
         selectedOccurrences.current(selected) === frame))) {
       instructions = mergeInstructions(instructions, [{
-        text: frame.sourceText, frames: [frame], attachment: "independent",
-        evidence: [{ rule: "hpsg.cx.medication-withholding", lexicalCategory: "instruction",
-          spans: [{ ...frame.span, text: frame.sourceText }] }]
+        text: frame.sourceText, frames: [frame], ...withholdingOccurrence(frame)
       }]);
     }
   }
