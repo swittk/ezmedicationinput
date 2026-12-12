@@ -287,6 +287,7 @@ interface LocalePhrase {
   parts: readonly string[];
   canonical: string;
   unitDenominator?: true;
+  explicitFrequency?: true;
 }
 
 interface UnitTerminologySource {
@@ -410,7 +411,7 @@ const THAI_PHRASES: readonly LocalePhrase[] = [
   { parts: ["น้ำ", "สะอาด"], canonical: "clean-water" },
   { parts: ["เล็ก", "น้อย"], canonical: "small" },
   { parts: ["รับ", "ประทาน"], canonical: "take" },
-  { parts: ["วัน", "ละ", "ครั้ง"], canonical: "daily" },
+  { parts: ["วัน", "ละ", "ครั้ง"], canonical: "daily", explicitFrequency: true },
   { parts: ["ทำความ", "สะอาด"], canonical: "clean" },
   { parts: ["ทุก", "สัปดาห์"], canonical: "weekly" },
   { parts: ["ทุก", "เดือน"], canonical: "monthly" },
@@ -767,6 +768,7 @@ function mergePhrase(
     phrase.canonical
   );
   if (phrase.unitDenominator) token.unitDenominator = true;
+  if (phrase.explicitFrequency) token.explicitFrequency = true;
   return token;
 }
 

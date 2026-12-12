@@ -2381,7 +2381,7 @@ function inheritCalendarClockEllipses(
     const schedule = recipient.schedule;
     const hasLocalClock = Boolean(schedule && (
       schedule.timeOfDay?.length || schedule.when?.length || schedule.activityTiming?.length ||
-      schedule.clockWindow || schedule.eventWindow || schedule.calendarEvents?.length ||
+      schedule.eventAlternatives?.length || schedule.clockWindow || schedule.eventWindow || schedule.calendarEvents?.length ||
       schedule.offset !== undefined || schedule.offsetMin !== undefined || schedule.offsetMax !== undefined ||
       schedule.administrationOffsetMinutes !== undefined || schedule.timingCode ||
       (schedule.frequency ?? 0) > 1 || (schedule.frequencyMax ?? 0) > 1 ||

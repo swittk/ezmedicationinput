@@ -145,6 +145,84 @@ describe("selected temporal boundaries and independent clock ownership", () => {
     }
   });
 
+  it("does not give Tuesday's breakfast alternatives an extra Monday clock", () => {
+    const source = "Take 1 tablet at 8 am on Mondays and 2 tablets on Tuesdays";
+    const parsed = parseSig(source + " 30 minutes before or 1 hour after breakfast");
+    const start = "2027-01-04T00:00:00Z";
+    const opts = { orderedAt: start, from: start, timeZone: "UTC", limit: 3, eventClock: { CM: "08:00" } };
+    for (const input of views(parsed)) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(3);
+      const options = members.filter(member => member.choice);
+      expect(options).toHaveLength(2);
+      for (const [index, clock] of ["07:30", "09:00"].entries()) {
+        const choice = options[index].choice!;
+        const selection = { ...opts, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDosesDetailed(input, selection).map(dose =>
+          [dose.time.slice(5, 16), dose.administration.amounts?.[0].quantity?.value])).toEqual([
+          ["01-04T08:00", 1], ["01-05T" + clock, 2], ["01-11T08:00", 1]
+        ]);
+        expect(calculateTotalUnits({ ...selection, dosage: input, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(3);
+      }
+    }
+    expect(nextDueDoses(parseSig(source).fhir, opts)[1].slice(5, 16)).toBe("01-05T08:00");
+  });
+
+  it.each(["take it at 8 PM or drive", "take the 8 PM dose or drive", "drive or take it at 8 PM"])(
+    "applies only the targeted hold inside one shared prohibition — %s", actions => {
+      const parsed = parseSig("Take 1 tablet at 8 AM and 8 PM. If dizzy, do not " + actions + ".");
+      for (const input of views(parsed)) {
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/do not drive/iu);
+        const blocked = { ...query, limit: 2, evaluateCondition: () => false };
+        expect(nextDueDoses(input, blocked).map(time => time.slice(8, 16))).toEqual(["01T08:00", "02T08:00"]);
+        expect(calculateTotalUnits({ ...blocked, dosage: input, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(1);
+        expect(nextDueDoses(input, { ...blocked, evaluateCondition: () => true }).map(time => time.slice(8, 16)))
+          .toEqual(["01T08:00", "01T20:00"]);
+      }
+    }
+  );
+
+  it("keeps a real choice between skipping and calling independent of a shared prohibition", () => {
+    const parsed = parseSig("Take 1 tablet at 8 AM and 8 PM. If dizzy, skip the 8 PM dose or call the clinic.");
+    for (const input of views(parsed))
+      expect(nextDueDoses(input, { ...query, limit: 2, evaluateCondition: () => false }).map(time => time.slice(8, 16)))
+        .toEqual(["01T08:00", "01T20:00"]);
+  });
+
+  it("distinguishes the clock list of a daily interval from an explicit count in both languages", () => {
+    for (const [source, expected] of [
+      ["Take 1 tablet every day at 08:00/20:00", ["08:00", "20:00"]],
+      ["Take 1 tablet every day at 08:00, 12:00, and 20:00", ["08:00", "12:00", "20:00"]],
+      ["กิน 1 เม็ด ทุก วัน เวลา 08:00 และ 20:00", ["08:00", "20:00"]]
+    ] as const) {
+      const parsed = parseSig(source);
+      for (const input of views(parsed)) {
+        expect(nextDueDoses(input, { ...query, limit: expected.length }).map(time => time.slice(11, 16))).toEqual(expected);
+        expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(expected.length);
+      }
+    }
+    const conflict = "frequency-clock-count-conflict";
+    for (const source of ["กิน 1 เม็ด วัน ละ ครั้ง เวลา 08:00 และ 20:00", "กิน 1 เม็ด วันละครั้ง เวลา 08:00 และ 20:00",
+      "Take 1 tablet once daily at 08:00/20:00", "1 drop OD once daily at 08:00 and 20:00 x1wk then qid; 1 drop OS qid x1mo then bid"]) {
+      const parsed = parseSig(source);
+      expect(parsed.warnings.filter(w => w.includes(conflict))).toHaveLength(1);
+      expect(lintSig(source).items.some(i => i.issues.some(issue => issue.message.includes(conflict)))).toBe(true);
+      expect(parsed.fhir[0].timing?.repeat).toMatchObject({ frequency: 1, timeOfDay: ["08:00:00", "20:00:00"] });
+      for (const input of views(parsed))
+        expect(() => nextDueDoses(input, query)).toThrowError(expect.objectContaining({ code: conflict }));
+    }
+  });
+
+  it("separates the breakfast time from milk under repeated With", () => {
+    const args = (tail: string) => parseSig("Sprinkle the granules with milk and with " + tail)
+      .meta.canonical.clauses[0].instructionGraph!.actions[0].args;
+    expect(args("breakfast").slice(1)).toMatchObject([
+      { role: "substance", conceptId: "milk", relation: "with" },
+      { role: "time", text: "breakfast", normalized: "CM", relation: "with" }
+    ]);
+    expect(args("water").slice(1)).toMatchObject([{ role: "substance", text: "milk and with water" }]);
+  });
+
   it("keeps a stated daily count and refuses to schedule more distinct clocks", () => {
     for (const source of ["Instill 1 drop right eye once daily at 08:00 and 20:00",
       "Take 1 tablet twice daily at 08:00, 12:00 and 20:00"]) {

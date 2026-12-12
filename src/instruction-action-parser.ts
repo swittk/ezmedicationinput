@@ -2458,11 +2458,18 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           const kind = coordinationConnectorKind(key(parts[materialEnd - 1]));
           if (kind === "unknown") break;
           const nextRelation = actionArgumentRelation(key(parts[materialEnd]));
-          if (kind === "conjunction" && relationHasGrammarFeature(nextRelation, "timeComplement") &&
-              !relationHasSemanticClass(nextRelation, "locative") &&
-              !relationHasSemanticClass(nextRelation, "accompaniment")) {
-            separateGovernor = materialEnd + 1 < segmentEnd;
-            break;
+          if (kind === "conjunction" && relationHasGrammarFeature(nextRelation, "timeComplement")) {
+            // A repeated With may introduce a meal instead of another
+            // vehicle. Reuse the complete Time daughter before grouping
+            // material members under their shared relation.
+            const timeOnly = !relationHasSemanticClass(nextRelation, "locative") &&
+              !relationHasSemanticClass(nextRelation, "accompaniment");
+            const following = timeOnly ? -1 : relationIndex(parts, materialEnd + 1, segmentEnd, options);
+            if (timeOnly || timeArgumentsFromParts(parts, materialEnd + 1, segmentEnd, input, offset,
+                nextRelation, following >= 0 ? following : segmentEnd, options, false, true)?.length) {
+              separateGovernor = materialEnd + 1 < segmentEnd;
+              break;
+            }
           }
           if (!relationHasSemanticClass(nextRelation, "locative") &&
               !relationHasSemanticClass(nextRelation, "accompaniment")) break;
@@ -5321,6 +5328,28 @@ function withinActionDirectiveScope(
   return true;
 }
 
+/** Keep a complete medication reference available to the conditional
+ * target binder. A clock alone cannot turn an unknown object into a dose. */
+function boundedWithholdingObject(
+  parts: Lexeme[], start: number, end: number, frame: AdviceFrame,
+  definition: ActionDefinition | undefined, input: string, options?: ParseOptions
+): boolean {
+  if (!isMedicationWithholdingHeadCandidate(definition, frame.polarity === AdvicePolarity.Negate)) return false;
+  const words = parts.slice(start, end).map(key);
+  if (isMedicationDoseSlotNominal(words, options)) return true;
+  const clockStart = INSTRUCTION_NOMINAL_ARTICLES.has(words[0]) ? start + 1 : start;
+  const clock = parseClockAt(parts, clockStart, end);
+  if (clock && clockStart + clock.tokens.length < end &&
+      medicationDoseSlotNominalEnd(words.slice(clockStart - start + clock.tokens.length), options, false) ===
+        end - clockStart - clock.tokens.length) return true;
+  // The pronoun is a reference only alongside a selected Time. The existing
+  // guard still verifies that it actually selects an authored dose slot.
+  return frame.args.some(arg => arg.role === AdviceArgumentRole.Time && !!arg.normalized) &&
+    frame.args.every(arg => arg.relation || !unresolvedObjectArgument(arg) ||
+      arg.text === parts[start]?.original && medicationConditionLexicalFeatures(options?.locale ?? inferMedicationLocale(input))
+        .medicationTargetReferences?.has(words[0]));
+}
+
 /** A selected local complement distinguishes an independent command from a
  * bare/shared medication daughter; coordination consumes it after parsing. */
 function actionHasIndependentComplement(frame: AdviceFrame, definition?: ActionDefinition): boolean {
@@ -6160,8 +6189,7 @@ export function parseInstructionActionProgram(
           frame.args.some(argument => !argument.relation && unresolvedObjectArgument(argument)) &&
           // A complete selected dose-slot nominal has source proof even when
           // its authored surface has no independent concept coding.
-          !(startingMatch?.definition.argumentParserConfig?.medicationConditionEffect &&
-            isMedicationDoseSlotNominal(parts.slice(argumentStart, end).map(key), options)) &&
+          !boundedWithholdingObject(parts, argumentStart, end, frame, startingMatch?.definition, sourceText, options) &&
           !prefixedActionAt(parts, followingAction, options) && actionMatchAt(parts, followingAction, options) &&
           withinActionDirectiveScope(parts, frame.span.end, baseOffset + parts[followingAction].sourceStart, baseOffset)) {
         const firstFrame = prefixed ? frames.length : sharedNegativeActionGroupStart(frames) ?? frames.length;

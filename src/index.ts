@@ -2103,7 +2103,13 @@ function buildParseResult(
     }
   }
 
-  const clockConflict = dailyClockConflict(administration);
+  // Parallel members normally skip standalone lowering. Only a possible
+  // count conflict needs its native schedule here, using the same rules
+  // as lint and execution (including PRN and explicit-event exemptions).
+  const timing = clause.schedule;
+  const clockConflict = dailyClockConflict(administration ?? (timing?.frequency &&
+    (timing.timeOfDay?.length ?? 0) > timing.frequency
+    ? administrationFromClause(clause, longText, sequence, state.relativePhaseStart, !customLong) : undefined));
   return {
     fhir,
     shortText,

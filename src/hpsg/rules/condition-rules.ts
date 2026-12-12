@@ -17,7 +17,7 @@ import {
 } from "../../date-interpretation";
 import { resolveMedicationInstructionAction, medicationInstructionActionTypedWithholdingTarget, refineMedicationInstructionWithholdingSense } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
-import { closedInstructionPredicate, guardHasMeasurement, parseMedicationGuard, scopeMedicationGuardSign, type ParsedMedicationGuard } from "../constructions";
+import { closedInstructionPredicate, sharedNegativeActionGroupStart, guardHasMeasurement, parseMedicationGuard, scopeMedicationGuardSign, type ParsedMedicationGuard } from "../constructions";
 import {
   relationHasGrammarFeature,
   relationHasSemanticClass,
@@ -868,7 +868,10 @@ function withholdingAdjunct(
   for (let i = 1; i < scope.frames.length; i++) {
     const left = scope.frames[i - 1], right = scope.frames[i];
     if ((selectedFrames.indexOf(left) >= 0 || selectedFrames.indexOf(right) >= 0) &&
-        instructionActionsAreAlternatives(context, left.span.end, right.span.start))
+        instructionActionsAreAlternatives(context, left.span.end, right.span.start) &&
+        // An OR inside a shared prohibition forbids both actions. Independent
+        // alternatives (skip the dose or call) do not require withholding.
+        (sharedNegativeActionGroupStart(scope.frames, i) ?? i) === i)
       return undefined;
   }
   // All selected targets share this already closed conditional daughter.

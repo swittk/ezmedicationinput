@@ -1418,7 +1418,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         lexicalSign({
           type: "schedule-sign",
           rule: "hpsg.lex.schedule.wordFrequency",
-          scheduleDefault: wordFrequency.frequency === 1 && wordFrequency.periodUnit === FhirPeriodUnit.Day
+          scheduleDefault: !token.explicitFrequency && wordFrequency.frequency === 1 && wordFrequency.periodUnit === FhirPeriodUnit.Day
             ? "daily-frequency" : undefined,
           tokens: [token],
           synsem: {
@@ -3965,7 +3965,6 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
 
     const timeOfDay: string[] = [];
-    let conjunctive = true;
     let pendingSeparator: Token | undefined;
     while (cursor < context.limit) {
       const token = context.tokens[cursor];
@@ -4000,12 +3999,9 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       // A separator belongs to the list only with its next complete clock.
       // Keep an Oxford comma before AND outside the preceding clock daughter.
-      if (pendingSeparator) {
-        consumed.push(pendingSeparator);
-        // Only between two complete clocks is a comma itself additive.
-        if (pendingSeparator.original !== "," &&
-            coordinationConnectorKind(normalizeTokenLower(pendingSeparator)) !== "conjunction") conjunctive = false;
-      }
+      // Each separator admitted by isClockListSeparator is additive
+      // between two complete clocks, including the compact list form.
+      if (pendingSeparator) consumed.push(pendingSeparator);
       consumed.push(...parsed.tokens);
       timeOfDay.push(parsed.value);
       cursor += parsed.tokens.length;
@@ -4035,7 +4031,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       },
       score: 10 + timeOfDay.length
     });
-    if (conjunctive && timeOfDay.length > 1) sign.evidence[0].conjunctivePositionCount = timeOfDay.length;
+    if (timeOfDay.length > 1) sign.evidence[0].conjunctivePositionCount = timeOfDay.length;
     return [sign];
   });
 }
