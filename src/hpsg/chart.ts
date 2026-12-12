@@ -2049,6 +2049,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }[]>();
 
   let paths: ReturnType<typeof completeSpanPaths> | undefined;
+  let excludedEnd: number[] | undefined;
   let domains: ReturnType<NonNullable<HpsgLexicalClosure<TContext>["directiveDomains"]>>;
   let verifiedDomains: typeof domains;
   let outside: Map<HpsgPhraseRule<TContext>, (left: HpsgSign, right: HpsgSign) => boolean> | undefined;
@@ -2322,6 +2323,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           domains.admitsDaughters?.(left, right, byStart) === false) ||
         paths && !rule.selectedDaughters && (!paths.prefix[left.span.start] || !paths.suffix[right.span.end]) ||
         rule.outside && outside?.get(rule)?.(left, right) === false) {
+      // A pure exterior pass can also certify unrestricted intervals.
+      // Record the earliest skipped end at each start before unifying.
+      if (!domains && !paths && outside) {
+        const start = left.span.start, end = right.span.end;
+        const prior = excludedEnd?.[start];
+        if (prior === undefined || end < prior) (excludedEnd ??= [])[start] = end;
+      }
       resume ??= { turn: agendaCursor - 1, length: turnStart };
       return;
     }
@@ -2480,14 +2488,23 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       // selected daughter. Its owner and the whole requested interval
       // must lie in a single unrestricted domain, including the gap.
       let external = staged ? !requestsConnected : requestedDaughters.size !== 0;
-      if (external && !staged && sections?.unrestricted && undo) {
+      if (external && !staged && undo && (sections ? sections.unrestricted : excludedEnd)) {
         external = false;
         boundaries: for (const [start, requests] of requestedDaughters) {
           for (const request of requests) {
             const head = request.owner.sign;
-            if (!head || !sections.unrestricted(Math.min(head.span.start, start), Math.max(head.span.end, request.end))) {
-              external = true;
-              break boundaries;
+            if (!head) { external = true; break boundaries; }
+            const lo = Math.min(head.span.start, start), hi = Math.max(head.span.end, request.end);
+            if (sections?.unrestricted) {
+              if (!sections.unrestricted(lo, hi)) { external = true; break boundaries; }
+              continue;
+            }
+            // No omitted pair anywhere inside the request, including
+            // its head and gap, means all their ordinary deductions ran.
+            // Require this for every request and still check the root.
+            for (let i = lo; i < hi; i++) {
+              const omitted = excludedEnd![i];
+              if (omitted !== undefined && omitted <= hi) { external = true; break boundaries; }
             }
           }
         }
