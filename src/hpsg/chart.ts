@@ -512,7 +512,7 @@ function preservesWholeActionProgram(direct: HpsgSign, fragmented: HpsgSign): bo
 /** Only the complete independent constructor contributes these member terms.
  * Each term has to reach every bound at once. Incomparable or tied daughters
  * leave the unrestricted complete-root comparison in charge. */
-function uniqueIndependentMaximum(readings: HpsgSign[]): HpsgSign | undefined {
+export function uniqueIndependentMaximum(readings: HpsgSign[]): HpsgSign | undefined {
   let owned = 0, features = 0, score = -Infinity, evidence = Infinity;
   const ranks = readings.map(sign => {
     const ranges = ownedClinicalSourceRanges(sign);

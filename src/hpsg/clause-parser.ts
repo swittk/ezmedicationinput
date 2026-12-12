@@ -3375,8 +3375,13 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         !guard.clinicalGuard && !(guard.clinicalCondition?.kind === "state" && guard.clinicalCondition.finding) ||
         !canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
     const cover = rows();
-    if (cover) return guardedCourseRoot(context, cover.complete, UNIFY_ADJACENT, UTTERANCE_RULE) ??
-      guardedMemberDomains(context, cover.starts, UTTERANCE_RULE);
+    if (!cover) return;
+    const root = guardedCourseRoot(context, cover.complete, UNIFY_ADJACENT, UTTERANCE_RULE);
+    if (root) return root;
+    const domains = guardedMemberDomains(context, cover.starts, UTTERANCE_RULE);
+    if (!domains) return;
+    const product = domains.lexicalProduct?.(UNIFY_ADJACENT);
+    return product && domains.owns(product) ? product : domains;
   },
   lexicalRoot(context, starts) {
     if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;

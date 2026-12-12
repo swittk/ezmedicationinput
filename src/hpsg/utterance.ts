@@ -7,7 +7,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
-import { ownedClinicalSourceRanges, sourceLength } from "./chart";
+import { ownedClinicalSourceRanges, sourceLength, uniqueIndependentMaximum } from "./chart";
 import { generalEventOperandClosed } from "./constructions";
 import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
@@ -13333,6 +13333,40 @@ function closedGuardEvent(starts: GuardLexicon, start: number, end: number): boo
   return complete;
 }
 
+/** The Event head consumes its complete complement. Each independently
+ * signed nominal must have its own complete phrase, and a bare calendar
+ * fragment must occur in one of those same daughters. */
+function guardedEventReadings(starts: GuardLexicon, start: number, end: number) {
+  let head: HpsgSign | undefined;
+  const phrases: HpsgSign[] = [];
+  for (const { sign } of starts[start] ?? []) {
+    if (!sign || sign.warnings?.length) return;
+    if (sign.type === "event-head-sign" && !head) head = sign;
+    else if (sign.type === "event-complement-phrase" && sign.span.end === end &&
+        sign.consumedTokenIndices.length === end - start) phrases.push(sign);
+    else return;
+  }
+  if (!head || head.span.end >= end || !phrases.length) return;
+  const at = head.span.end;
+  for (const phrase of phrases) {
+    const event = phrase.synsem.cont.eventSelections?.[0], daughter = event?.daughters[0];
+    if (!event || !daughter || event.daughters.length !== 1 || daughter.nominal.start !== at ||
+        daughter.nominal.end !== end || daughter.quantity || daughter.unresolved || daughter.recurring ||
+        event.owner || event.alternativeDaughters || event.condition || event.administration) return;
+  }
+  for (let i = start + 1; i < end; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign || i !== at || sign.span.end !== end || sign.warnings?.length) return;
+    const syntax = sign.synsem.cont.eventSyntax;
+    if (syntax?.kind === "nominal" && phrases.some(phrase => {
+      const selected = phrase.synsem.cont.eventSelections![0].daughters[0].nominal;
+      return selected === syntax.nominal;
+    })) continue;
+    if (!bareEventFragment(sign) || !phrases.some(phrase =>
+        phrase.synsem.cont.eventSelections![0].daughters[0].nominal.event?.timing === sign.synsem.head.schedule!.when![0])) return;
+  }
+  return phrases;
+}
+
 /** A mandatory predicate and a separately authored measured Action on each
  * side of an independent connector delimit local grammar charts. Alternative
  * lexical routes, events and predicate readings still compete inside each
@@ -13505,38 +13539,86 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       tokens[arm.start - 1].sourceEnd <= tokens[arm.start].sourceStart));
   if (!choices && indications && !grounded) return;
   let certifiedIndications: HpsgSign | undefined;
+  function assembleProduct(inventory: GuardLexicon, uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined) {
+    const chosen: HpsgSign[] = [];
+    for (const arm of members) {
+      const alternatives: HpsgSign[] = [];
+      for (const { sign } of inventory[arm.start] ?? []) {
+        if (!sign || sign.span.end !== arm.end) continue;
+        const item = member(sign);
+        if (sign.synsem.cont.utterance || item.synsem !== sign.synsem ||
+            item.sourceRange.start !== tokens[arm.start].sourceStart || item.sourceRange.end !== tokens[arm.end - 1].sourceEnd ||
+            sign.consumedTokenIndices.length !== arm.end - arm.start || !groundedGuardMember(item) ||
+            utterance(sign).adjuncts) return;
+        alternatives.push(sign);
+      }
+      const witness = uniqueMaximum(alternatives);
+      if (!witness) return;
+      chosen.push(witness);
+    }
+    let root = chosen[0];
+    for (let i = 1; i < chosen.length; i++) {
+      const link = soleGuardLeaf(starts, members[i].start - 1)!;
+      const tail = utteranceRule.combine(context, link, chosen[i]);
+      const joined = tail && utteranceRule.combine(context, root, tail);
+      if (!joined) return;
+      root = joined;
+    }
+    const result = root.synsem.cont.utterance;
+    if (!result || result.members.length !== chosen.length ||
+        !result.members.every((item, i) => item.synsem === chosen[i].synsem)) return;
+    if (indications) certifiedIndications = root;
+    return root;
+  }
   return {
+    // The bound head and explicit Route precede every competing Event.
+    // Share their construction, then send *all* licensed Event readings
+    // to the same independent-member comparison as chart-built signs.
+    lexicalProduct: grounded && !indications ? (adjacent: HpsgPhraseRule<HpsgClauseContext>) => {
+      const operands: { route: HpsgSign; events: HpsgSign[]; delimiter?: HpsgSign }[] = [];
+      for (const arm of members) {
+        const route = soleGuardLeaf(starts, arm.amount.span.end);
+        if (arm.guards.length !== 1 || !route || scalarFields(route) !== ScalarField.Route ||
+            route.synsem.head.route?.attachmentClass || route.span.end >= arm.end) return;
+        const events = guardedEventReadings(starts, route.span.end, arm.end);
+        if (!events) return;
+        let delimiter: HpsgSign | undefined;
+        if (arm.guards[0].span.end < arm.head.span.start) {
+          const row = starts[arm.guards[0].span.end];
+          if (!row) return;
+          delimiter = row.find(x => x.sign?.type === "connector-sign")?.sign;
+          if (!delimiter || delimiter.span.end !== arm.head.span.start ||
+              !delimiter.synsem.cont.coordinationMarker?.implicit ||
+              row.some(x => x.sign !== delimiter && x.sign?.type !== "event-coordinator-sign")) return;
+        }
+        operands.push({ route, events, delimiter });
+      }
+      const inventory: { sign: HpsgSign }[][] = [];
+      for (let i = 0; i < members.length; i++) {
+        const arm = members[i], { route, events, delimiter } = operands[i];
+        let predicate = arm.guards[0];
+        if (delimiter) {
+          const marked = adjacent.combine(context, predicate, delimiter);
+          if (!marked) return;
+          predicate = marked;
+        }
+        const measured = adjacent.combine(context, arm.head, arm.amount);
+        const target = measured && adjacent.combine(context, measured, route);
+        if (!target) return;
+        const candidates: { sign: HpsgSign }[] = [];
+        for (const event of events) {
+          const bound = adjacent.combine(context, target, event);
+          const local = bound && adjacent.combine(context, predicate, bound);
+          if (!local) return;
+          candidates.push({ sign: local });
+        }
+        inventory[arm.start] = candidates;
+      }
+      return assembleProduct(inventory, uniqueIndependentMaximum);
+    } : undefined,
     completeProduct: grounded ? (inventory: GuardLexicon, uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined) => {
       grounded = false;
-      const chosen: HpsgSign[] = [];
-      for (const arm of members) {
-        const alternatives: HpsgSign[] = [];
-        for (const { sign } of inventory[arm.start] ?? []) {
-          if (!sign || sign.span.end !== arm.end) continue;
-          const item = member(sign);
-          if (sign.synsem.cont.utterance || item.synsem !== sign.synsem ||
-              item.sourceRange.start !== tokens[arm.start].sourceStart || item.sourceRange.end !== tokens[arm.end - 1].sourceEnd ||
-              sign.consumedTokenIndices.length !== arm.end - arm.start || !groundedGuardMember(item) ||
-              utterance(sign).adjuncts) return;
-          alternatives.push(sign);
-        }
-        const witness = uniqueMaximum(alternatives);
-        if (!witness) return;
-        chosen.push(witness);
-      }
-      let root = chosen[0];
-      for (let i = 1; i < chosen.length; i++) {
-        const link = soleGuardLeaf(starts, members[i].start - 1)!;
-        const tail = utteranceRule.combine(context, link, chosen[i]);
-        const joined = tail && utteranceRule.combine(context, root, tail);
-        if (!joined) return;
-        root = joined;
-      }
-      const result = root.synsem.cont.utterance;
-      if (!result || result.members.length !== chosen.length ||
-          !result.members.every((item, i) => item.synsem === chosen[i].synsem)) return;
-      if (indications) certifiedIndications = root;
-      return root;
+      return assembleProduct(inventory, uniqueMaximum);
     } : undefined,
     admits(start: number, end: number): boolean {
       const bound = localEnd[start];
