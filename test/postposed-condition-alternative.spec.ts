@@ -53,3 +53,50 @@ it("preserves conjunction when the call is an additional instruction", () => {
     expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("หรือ");
   }
 });
+
+it.each([
+  { tail: "repeat if pain persists every 6 hours or call the clinic" },
+  { tail: "repeat the dose if pain persists every 6 hours or call the clinic" },
+  { tail: "repeat 1 tablet if pain persists every 6 hours or call the clinic", amount: true },
+  { tail: "repeat 1 tablet every 6 hours if needed or repeat in 4 hours", amount: true, needed: true },
+  { tail: "repeat 1 tablet every 6 hours if needed and call the clinic", amount: true, needed: true, both: true },
+  { tail: "กินซ้ำ 1 เม็ด ถ้าปวด ทุก 6 ชั่วโมง หรือโทรหาแพทย์", amount: true, thai: true }
+])("keeps the cadence before another action on its own repeat in $tail", ({ tail, amount, needed, both, thai }) => {
+  for (const view of views((thai ? "กิน 1 เม็ดทันที, " : "Take 1 tablet now, ") + tail)) {
+    const course = importCanonicalCourse(view);
+    expect(course.stages.map(s => s.administrations.length)).toEqual([1]);
+    const m = course.stages[0].administrations[0], graph = m.syntax?.instructionGraph;
+    expect(m.asNeeded).not.toBe(true);
+    expect(m.unresolvedFollowUpDose).toBe(true);
+    expect(graph?.actions).toHaveLength(2);
+    const firstAction = graph!.actions[0];
+    expect(firstAction.predicate.semanticClass).toBe("repeat");
+    if (amount) expect(firstAction.args[0]).toMatchObject({ role: "amount", quantity: { value: 1, unit: "tab" } });
+    expect(firstAction.args.find(a => a.role === "time")).toMatchObject({ coding: { code: "Q6H" } });
+    expect(graph?.relations?.find(r => r.kind === "if")).toMatchObject({
+      toActionIndex: 0, condition: needed ? { conceptId: "needed" } : { coding: { code: "22253000" } }
+    });
+    expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: both ? "conjunction" : "disjunction",
+      actionEndpoints: expect.objectContaining({ leftActionIndex: 0, rightActionIndex: 1 })
+    }));
+    const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en.split(" or ")).toHaveLength(both ? 1 : 2);
+    expect(th.split("หรือ")).toHaveLength(both ? 1 : 2);
+    expect(nextDueDoses(view, query)).toEqual(first);
+    expect(() => calculateTotalUnits({ dosage: view, ...query }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("keeps the time of a lab procedure off the preceding immediate prescription", () => {
+  for (const view of views("Take 1 tablet now, repeat blood test if pain persists every 6 hours or call the clinic")) {
+    const m = importCanonicalCourse(view).stages[0].administrations[0];
+    expect(m.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+      { role: "object", text: "blood test" }, { role: "time", coding: { code: "Q6H" } }
+    ]);
+    expect(nextDueDoses(view, query)).toEqual(first);
+    expect(calculateTotalUnits({ dosage: view, ...query }).totalUnits).toBe(1);
+  }
+});
