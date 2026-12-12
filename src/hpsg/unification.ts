@@ -417,6 +417,7 @@ function mergeInstructions(
   const leftLength = left?.length ?? 0;
   const rightLength = right?.length ?? 0;
   if (!leftLength && !rightLength) return undefined;
+  if (leftLength + rightLength === 1) return leftLength ? left : right;
   const result: HpsgInstructionFeature[] = [];
   for (let index = 0; index < leftLength + rightLength; index++) {
     const instruction = index < leftLength ? left![index] : right![index - leftLength];
@@ -623,15 +624,11 @@ function mergeDose(
 function appendUnique<T>(left: T[] | undefined, right: T[] | undefined): T[] | undefined {
   if (!left?.length && !right?.length) return undefined;
   const result: T[] = [];
-  for (const item of left ?? []) {
-    if (result.indexOf(item) === -1) {
-      result.push(item);
-    }
+  if (left) for (let i = 0; i < left.length; i++) {
+    if (result.indexOf(left[i]) < 0) result.push(left[i]);
   }
-  for (const item of right ?? []) {
-    if (result.indexOf(item) === -1) {
-      result.push(item);
-    }
+  if (right) for (let i = 0; i < right.length; i++) {
+    if (result.indexOf(right[i]) < 0) result.push(right[i]);
   }
   return result.length ? result : undefined;
 }
@@ -1643,24 +1640,29 @@ function scheduleRefinementSynsems(
   right: HpsgSign,
   context: HpsgUnificationContext
 ): { left: HpsgSynsem; right: HpsgSynsem; refined: boolean; qualifiedDaypartTokens?: number[] } {
-  const nextDayRight = nextDayClockAdjunctSynsem(left, right, context);
-  if (nextDayRight) {
-    const qualified = fixedClockEventAdjunctSynsem(left, right, context, nextDayRight);
-    return { left: left.synsem, right: qualified?.synsem ?? nextDayRight, refined: true,
-      qualifiedDaypartTokens: qualified?.qualifiedDaypartTokens };
+  // Both refinements require a clock on one daughter and a typed event
+  // on the other. Preserve next-day precedence in either direction.
+  const ls = left.synsem.head.schedule, rs = right.synsem.head.schedule;
+  if (ls?.timeOfDay?.length && rs?.when?.length || rs?.timeOfDay?.length && ls?.when?.length) {
+    const nextDayRight = nextDayClockAdjunctSynsem(left, right, context);
+    if (nextDayRight) {
+      const qualified = fixedClockEventAdjunctSynsem(left, right, context, nextDayRight);
+      return { left: left.synsem, right: qualified?.synsem ?? nextDayRight, refined: true,
+        qualifiedDaypartTokens: qualified?.qualifiedDaypartTokens };
+    }
+    const nextDayLeft = nextDayClockAdjunctSynsem(right, left, context);
+    if (nextDayLeft) {
+      const qualified = fixedClockEventAdjunctSynsem(right, left, context, nextDayLeft);
+      return { left: qualified?.synsem ?? nextDayLeft, right: right.synsem, refined: true,
+        qualifiedDaypartTokens: qualified?.qualifiedDaypartTokens };
+    }
+    const qualifiedRight = fixedClockEventAdjunctSynsem(left, right, context);
+    if (qualifiedRight) return { left: left.synsem, right: qualifiedRight.synsem, refined: true,
+      qualifiedDaypartTokens: qualifiedRight.qualifiedDaypartTokens };
+    const qualifiedLeft = fixedClockEventAdjunctSynsem(right, left, context);
+    if (qualifiedLeft) return { left: qualifiedLeft.synsem, right: right.synsem, refined: true,
+      qualifiedDaypartTokens: qualifiedLeft.qualifiedDaypartTokens };
   }
-  const nextDayLeft = nextDayClockAdjunctSynsem(right, left, context);
-  if (nextDayLeft) {
-    const qualified = fixedClockEventAdjunctSynsem(right, left, context, nextDayLeft);
-    return { left: qualified?.synsem ?? nextDayLeft, right: right.synsem, refined: true,
-      qualifiedDaypartTokens: qualified?.qualifiedDaypartTokens };
-  }
-  const qualifiedRight = fixedClockEventAdjunctSynsem(left, right, context);
-  if (qualifiedRight) return { left: left.synsem, right: qualifiedRight.synsem, refined: true,
-    qualifiedDaypartTokens: qualifiedRight.qualifiedDaypartTokens };
-  const qualifiedLeft = fixedClockEventAdjunctSynsem(right, left, context);
-  if (qualifiedLeft) return { left: qualifiedLeft.synsem, right: right.synsem, refined: true,
-    qualifiedDaypartTokens: qualifiedLeft.qualifiedDaypartTokens };
   const refinedLeft = daypartEventAdjunctSynsem(left, right, context) ?? refinedDefaultCadenceSynsem(left, right);
   if (refinedLeft) return { left: refinedLeft, right: right.synsem, refined: true };
   const refinedRight = daypartEventAdjunctSynsem(right, left, context) ?? refinedDefaultCadenceSynsem(right, left);
@@ -1714,6 +1716,15 @@ function bindDailyPositions(
   return { ...mother, head: { ...mother.head, schedule: dividedFrequency(schedule, positions) } };
 }
 
+// Direct comparison avoids hashing short lexical constituents. For long
+// phrases a Set keeps the union linear, with the same first-occurrence order.
+function consumedTokenUnion(left: number[], right: number[]): number[] {
+  if (left.length + right.length <= 24) return appendUnique(left, right) ?? [];
+  const seen = new Set(left);
+  for (let i = 0; i < right.length; i++) seen.add(right[i]);
+  return Array.from(seen);
+}
+
 export function combineSigns(
   left: HpsgSign,
   right: HpsgSign,
@@ -1742,11 +1753,10 @@ export function combineSigns(
     (selectedConstruction.motherType === "site-coordination-phrase" ? 6 : 1);
   // Some conditional daughters consume a later alternative marker outside
   // their span. Preserve the exact union rank even for adjacent sign spans.
-  const consumed = new Set(left.consumedTokenIndices);
-  for (const index of right.consumedTokenIndices) consumed.add(index);
+  const tokenIndices = consumedTokenUnion(left.consumedTokenIndices, right.consumedTokenIndices);
   if (acceptMother && !acceptMother(selectedConstruction.motherType,
       Math.min(left.span.start, right.span.start), Math.max(left.span.end, right.span.end), synsem,
-      consumed.size, score,
+      tokenIndices.length, score,
       left.evidence.length + right.evidence.length + 1 +
         (refinement.qualifiedDaypartTokens ? 1 : 0))) return undefined;
   const fs = combineSignFeatureStructures(
@@ -1765,7 +1775,6 @@ export function combineSigns(
   if (!fs) {
     return undefined;
   }
-  const tokenIndices = Array.from(consumed);
   const evidence = left.evidence.concat(right.evidence);
   if (refinement.qualifiedDaypartTokens) {
     evidence.push({ rule: FIXED_CLOCK_DAYPART_QUALIFICATION_RULE,

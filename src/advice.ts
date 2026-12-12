@@ -1047,7 +1047,8 @@ function matchesAdviceMatcher(
 ): boolean {
   if ("allOf" in matcher) {
     const initialLength = supporting?.length ?? 0;
-    for (const item of matcher.allOf) {
+    for (let i = 0; i < matcher.allOf.length; i++) {
+      const item = matcher.allOf[i];
       // Direct frame daughters are selected together below, retaining the
       // exact shared-reference witness rather than all independent matches.
       if (matcher.sharedReferent && "frame" in item) continue;
@@ -1067,7 +1068,8 @@ function matchesAdviceMatcher(
     return true;
   }
   if ("anyOf" in matcher) {
-    for (const item of matcher.anyOf) {
+    for (let i = 0; i < matcher.anyOf.length; i++) {
+      const item = matcher.anyOf[i];
       if (matchesAdviceMatcher(frames, normalizedText, item, supporting, locale)) return true;
     }
     return false;
@@ -1078,7 +1080,8 @@ function matchesAdviceMatcher(
   }
   if ("frame" in matcher || "argConcept" in matcher) {
     let found = false;
-    for (const frame of frames) {
+    for (let i = 0; i < frames.length; i++) {
+      const frame = frames[i];
       if ("frame" in matcher ? frameMatches(frame, matcher.frame) : frameHasArgConcept(frame, matcher.argConcept)) {
         if (!supporting) return true;
         supporting.push(frame);
@@ -1087,10 +1090,7 @@ function matchesAdviceMatcher(
     }
     return found;
   }
-  for (const value of matcher.normalizedTexts) {
-    if (normalizedText === value) return true;
-  }
-  return false;
+  return matcher.normalizedTexts.indexOf(normalizedText) >= 0;
 }
 
 function adviceMatcherRequiresComposedFrames(matcher: AdviceMatcher): boolean {

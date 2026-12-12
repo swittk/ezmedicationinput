@@ -309,11 +309,6 @@ function semanticFeatureCount(sign: HpsgSign): number {
   return count;
 }
 
-function signsOverlapTokens(left: HpsgSign, right: HpsgSign): boolean {
-  const leftTokens = new Set(left.consumedTokenIndices);
-  return right.consumedTokenIndices.some((index) => leftTokens.has(index));
-}
-
 function buildCompatibleSemanticCover(
   context: HpsgClauseContext,
   signs: HpsgSign[],
@@ -331,10 +326,21 @@ function buildCompatibleSemanticCover(
       return right.score - left.score;
     });
 
-  for (const candidate of candidates) {
-    if (signsOverlapTokens(cover, candidate)) continue;
-    const combined = combineSigns(cover, candidate, context.deps, "hpsg.cover.unify-gap");
-    if (combined) cover = combined;
+  if (candidates.length) {
+    // The cover only grows by union. Keep its membership once, including
+    // tokens consumed outside a daughter's surface span.
+    const covered = new Set(cover.consumedTokenIndices);
+    for (let i = 0; i < candidates.length; i++) {
+      const candidate = candidates[i];
+      const indices = candidate.consumedTokenIndices;
+      let j = 0;
+      while (j < indices.length && !covered.has(indices[j])) j++;
+      if (j < indices.length) continue;
+      const combined = combineSigns(cover, candidate, context.deps, "hpsg.cover.unify-gap");
+      if (!combined) continue;
+      cover = combined;
+      for (j = 0; j < indices.length; j++) covered.add(indices[j]);
+    }
   }
   return standaloneProhibitionCadence(context, cover);
 }

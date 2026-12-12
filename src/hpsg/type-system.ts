@@ -179,35 +179,51 @@ export function validateFeatureStructure(
   path = "$",
   visited = new Set<HpsgFeatureNode>()
 ): HpsgFeatureValidationIssue[] {
-  if (value.kind === "atom") {
-    return typeSystem.hasType(value.type)
-      ? []
-      : [{ path, message: `Unknown atom type ${value.type}.` }];
-  }
-  if (visited.has(value)) return [];
-  visited.add(value);
-  const definition = typeSystem.definition(value.type);
-  if (!definition) return [{ path, message: `Unknown feature-structure type ${value.type}.` }];
-  const appropriate = typeSystem.appropriateFeatures(value.type);
   const issues: HpsgFeatureValidationIssue[] = [];
-  for (const feature of Object.keys(value.features)) {
+  collectFeatureIssues(value, typeSystem, path, visited, issues);
+  return issues;
+}
+
+// Accumulate diagnostics in traversal order. A valid child contributes
+// nothing, so it need not allocate and spread its own empty issue list.
+function collectFeatureIssues(
+  value: HpsgFeatureValue,
+  typeSystem: HpsgTypeSystem,
+  path: string,
+  visited: Set<HpsgFeatureNode>,
+  issues: HpsgFeatureValidationIssue[]
+): void {
+  if (value.kind === "atom") {
+    if (!typeSystem.hasType(value.type)) issues.push({ path, message: `Unknown atom type ${value.type}.` });
+    return;
+  }
+  if (visited.has(value)) return;
+  visited.add(value);
+  if (!typeSystem.definition(value.type)) {
+    issues.push({ path, message: `Unknown feature-structure type ${value.type}.` });
+    return;
+  }
+  const appropriate = typeSystem.appropriateFeatures(value.type);
+  for (const feature in value.features) {
+    if (!Object.prototype.hasOwnProperty.call(value.features, feature)) continue;
     const spec = appropriate[feature];
+    const childPath = `${path}.${feature}`;
     if (!spec) {
-      issues.push({ path: `${path}.${feature}`, message: `Feature ${feature} is not appropriate for type ${value.type}.` });
+      issues.push({ path: childPath, message: `Feature ${feature} is not appropriate for type ${value.type}.` });
       continue;
     }
     const child = value.features[feature];
     if (!typeSystem.isSubtype(child.type, spec.valueType)) {
-      issues.push({ path: `${path}.${feature}`, message: `Feature ${feature} expects ${spec.valueType}, got ${child.type}.` });
+      issues.push({ path: childPath, message: `Feature ${feature} expects ${spec.valueType}, got ${child.type}.` });
     }
-    issues.push(...validateFeatureStructure(child, typeSystem, `${path}.${feature}`, visited));
+    collectFeatureIssues(child, typeSystem, childPath, visited, issues);
   }
-  for (const feature of Object.keys(appropriate)) {
-    if (appropriate[feature].required && value.features[feature] === undefined) {
+  for (const feature in appropriate) {
+    if (Object.prototype.hasOwnProperty.call(appropriate, feature) &&
+        appropriate[feature].required && value.features[feature] === undefined) {
       issues.push({ path, message: `Required feature ${feature} is missing from type ${value.type}.` });
     }
   }
-  return issues;
 }
 
 export function unifyFeatureStructures(
@@ -247,9 +263,15 @@ export function unifyFeatureStructures(
     if (memoized) return memoized;
     const result = featureNode(unifiedType);
     if (byRight) byRight.set(b, result);
-    else pairMemo.set(a, new Map([[b, result]]));
-    const keys = new Set([...Object.keys(a.features), ...Object.keys(b.features)]);
-    for (const key of Array.from(keys)) {
+    else {
+      const row = new Map<HpsgFeatureNode, HpsgFeatureNode>();
+      row.set(b, result);
+      pairMemo.set(a, row);
+    }
+    // Visit common and left-only features first, then right-only features.
+    // This preserves the union's order without building a Set and three arrays.
+    for (const key in a.features) {
+      if (!Object.prototype.hasOwnProperty.call(a.features, key)) continue;
       const av = a.features[key];
       const bv = b.features[key];
       if (av && bv) {
@@ -258,6 +280,12 @@ export function unifyFeatureStructures(
         result.features[key] = merged;
       } else if (av) result.features[key] = cloneValue(av);
       else if (bv) result.features[key] = cloneValue(bv);
+    }
+    for (const key in b.features) {
+      if (!Object.prototype.hasOwnProperty.call(b.features, key) ||
+          Object.prototype.hasOwnProperty.call(a.features, key)) continue;
+      const bv = b.features[key];
+      if (bv) result.features[key] = cloneValue(bv);
     }
     return result;
   };
