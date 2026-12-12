@@ -30,7 +30,7 @@ import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, Canon
 import { matchesCadenceArgument } from "../../locale-realization";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, TIMING_CODE_HOURLY_PERIODS, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
 import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, companionMethodWording, registeredMethodManner, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, remainingEventCadence, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, displayedTimingQualifier, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
-import { argumentEventTiming, injectionSiteConveysRoute, primaryDoseAmountOwner } from "../../instruction-graph-ownership";
+import { actionMatchesCanonicalMethod, argumentEventTiming, injectionSiteConveysRoute, primaryDoseAmountOwner, siteArgumentCoveredByClause } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
   [RouteCode["Oral route"]]: "PO",
@@ -1390,7 +1390,17 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   }
   const wording = explicitDosePart ? undefined :
     medicationInstructionActionLocaleRealizerConfig(methodDefinition?.realizerConfig, locale);
-  const directSiteObject = Boolean(wording?.directSiteObject);
+  let directSiteObject = Boolean(wording?.directSiteObject);
+  // The material is already expressed in the preparation. A procedure
+  // taking the Site itself as its object keeps it beside the verb.
+  if (!directSiteObject && preparationSuppliesDose && clause.site &&
+      methodDefinition?.realizer === "site-relation" && !methodDefinition.applicationVerb) {
+    const graph = clause.instructionGraph;
+    const index = graph?.primaryOwnership?.administrationActionIndex;
+    const action = index === undefined ? undefined : graph?.actions[index];
+    if (action && actionMatchesCanonicalMethod(action, clause))
+      directSiteObject = action.args.some(arg => !arg.relation && siteArgumentCoveredByClause(arg, clause));
+  }
   const dosePart = explicitDosePart ?? (
     integratedThinLayer ? "a thin layer" :
     (roundTrip || !preparationSuppliesDose) && !directSiteObject &&
