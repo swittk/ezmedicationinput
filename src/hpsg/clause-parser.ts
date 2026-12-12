@@ -1,7 +1,8 @@
+import type { HpsgUtterance } from "./utterance-model";
 import { scheduleDaughterRelation } from "./schedule-relation";
 import { signedLocalIndicationAlternative } from "../instruction-action-parser";
 import { equalSynsemMeaning } from "./native-relation-admission";
-import { signedDependencyPrefixDomain } from "./signed-dependency-domain";
+import { closedOwnerIncidence, signedDependencyPrefixDomain, signedPrefixSpanFrontier } from "./signed-dependency-domain";
 import { selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
 import { measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalDaughterDomains, coordinatedDaughterDomains } from "./clinical-daughter-domains";
@@ -5568,6 +5569,42 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         entrances.set(link.span.start, link);
         bodies.add(link.span.end);
       }
+      // A closed typed port records its own selected local Action, not
+      // merely an occurrence of the Action in another recipient's payload.
+      const originPorts = support && latestChoiceEnd !== undefined ? new Set<AdviceFrame>() : undefined;
+      if (originPorts) for (const { frame } of inventory) {
+        const selected = selectedActionOrigin(frame);
+        const act = nominal(selected);
+        if (act?.role === first.role && act.relation === first.relation &&
+            selected.span.start >= a.span.start && selected.span.end <= tokens[support!.first].sourceStart)
+          originPorts.add(selected);
+      }
+      const incidence = originPorts && originPorts.size >= 2
+        ? closedOwnerIncidence<HpsgUtterance["members"][number], AdviceFrame, AdviceFrame>(originPorts,
+            selectedActionOrigin,
+            member => {
+              const owner = member.synsem.valence.site?.actionOwner;
+              return owner && selectedActionOrigin(owner);
+            },
+            // Native branch extension may preserve or add a choice
+            // layer; it cannot delete a selected recipient's nesting.
+            member => Boolean(member.choice?.nested))
+        : undefined;
+      function projectsSignedPorts(synsem: HpsgSynsem): boolean {
+        if (!incidence) return true;
+        const members = synsem.cont.utterance?.members;
+        if (!members) return incidence.admits(undefined, synsem.valence.instructionActions);
+        for (const member of members)
+          if (!incidence.admits(member, member.synsem.valence.instructionActions)) return false;
+        return true;
+      }
+      const extents: { start: number; end: number }[] = [];
+      if (incidence) for (const owner of originPorts!) {
+        const extent = tokenSpanForSource(context, owner.span);
+        if (!extent) { extents.length = 0; break; }
+        extents.push(extent);
+      }
+      const nativePortSpan = support && signedPrefixSpanFrontier(limit, connector.span.end, support.first, extents);
       function choiceSupport(synsem: HpsgSynsem, withSupport: boolean): boolean {
         const body = synsem.cont.utterance;
         if (!body) return true;
@@ -5584,9 +5621,10 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       }
       return {
         secondStart: right.start, after: right.end,
-        admits: (start: number, end: number) => !support?.overlapsUnclosed(start, end),
+        admits: (start: number, end: number) => nativePortSpan?.(start, end) !== false && !support?.overlapsUnclosed(start, end),
         admitsMother(type: HpsgSign["type"], start: number, end: number, synsem: HpsgSynsem) {
           if (!support) return true;
+          if (!projectsSignedPorts(synsem)) return false;
           if (!start && choiceEnd !== undefined && end >= choiceEnd && end < support.first &&
               type === "utterance-phrase") return recipientScope({ synsem }) && coordinatedPreparation({ synsem }, true) === 1;
           const closedChoiceExtent = latestChoiceEnd !== undefined && end >= latestChoiceEnd && end < support.first;
@@ -5639,7 +5677,8 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         owns(root: HpsgSign) {
           // The established clinical comparator gives this maximum only
           // when the independently timed support remains its own member.
-          return recipientScope(root) && coordinatedPreparation(root, true) === 2;
+          if (!recipientScope(root) || coordinatedPreparation(root, true) !== 2) return false;
+          return !incidence || incidence.covers(root.synsem.cont.utterance!.members);
         }
       };
     }
