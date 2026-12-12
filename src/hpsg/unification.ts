@@ -20,6 +20,7 @@ import { guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrat
 import { bareEventTime, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, bindSelectedRelativeClockDaughters, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
+import { timedAccompaniment } from "./event-constituents";
 import { selectPreparedApplicationSite, selectedProcedureAmount, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
@@ -6336,15 +6337,20 @@ export function unifySynsem(
     ? composeInstructionManners(left.valence.instructionManners, right.valence.instructionManners, instructionActions, method)
     : undefined;
   const leftEvents = left.cont.eventSelections, rightEvents = right.cont.eventSelections;
-  // An adjacent bare meal continues the open WITHOUT list. It cannot
-  // become a positive schedule by coordinating with an independent Time.
   if (leftEvents?.length && rightEvents?.length) {
-    const negative = leftEvents[leftEvents.length - 1];
+    const prior = leftEvents[leftEvents.length - 1];
     const next = rightEvents[0], nominal = next.daughters[0];
-    if (negative.representation === "instruction" && next.representation === "schedule" &&
+    if (dose?.attachmentClass !== "procedure" && method?.headClass !== "procedure" &&
+        !(left.head.dose && right.head.dose) && (!instructionActions || instructionActions.length <= 1) &&
+        prior.representation === "schedule" && next.representation === "schedule" &&
+        (prior.timing?.schedule.when?.[0] === EventTiming.Meal && timedAccompaniment(prior, next) ||
+         next.timing?.schedule.when?.[0] === EventTiming.Meal && timedAccompaniment(next, prior))) return undefined;
+    // An adjacent bare meal continues the open WITHOUT list. It cannot
+    // become a positive schedule by coordinating with an independent Time.
+    if (prior.representation === "instruction" && next.representation === "schedule" &&
         next.daughters.length > 1 && nominal?.bare && !nominal.relation && nominal.nominal.event &&
         MEAL_TIMING_BY_RELATION.get("with")?.has(nominal.nominal.event.timing) &&
-        negative.end + 1 === nominal.start && negative.daughters.every(d => d.relation === "without"))
+        prior.end + 1 === nominal.start && prior.daughters.every(d => d.relation === "without"))
       return undefined;
   }
   let eventSelections = leftEvents?.length && rightEvents?.length

@@ -35,7 +35,7 @@ import { preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjunct
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { clockPositionChoice, coordinatedClockHead, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
-import { sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
+import { timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedNextDayEventCount, selectedRelativePhaseInterval } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
@@ -11235,7 +11235,8 @@ function join(
     const amount = doseSource(memberSigns.get(next)!);
     const owned = amount && selectedDoseAccompaniment(prior.synsem, amount);
     if (owned?.representation === "instruction" && owned.daughters[0].nominal.kind === "substance" &&
-        !owned.daughters[0].nominal.argument?.span) {
+        !owned.daughters[0].nominal.argument?.span &&
+        !prior.synsem.cont.eventSelections?.some(event => timedAccompaniment(owned, event))) {
       const binding = administered.actionBinding, lexical = selectedActionPredecessor(binding.frame);
       if (lexical && lexical.force === AdviceForce.Sequence && lexical.polarity !== AdvicePolarity.Negate &&
           !lexical.modality && lexical.args.indexOf(binding.argument) >= 0) {

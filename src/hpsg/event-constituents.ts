@@ -1807,6 +1807,26 @@ function sharedMealRelation(daughter: HpsgEventComplement) {
     return daughter.relation;
 }
 
+function recurringDaypart(daughter: HpsgEventComplement): boolean {
+  return !!daughter.recurring && daypartNominal(daughter) && !daughter.quantity;
+}
+
+/** A generic With meal can also be a substance accompanying a timed
+ * administration. Its adjacent named Time already supplies the occurrence.
+ * Keep the recurring daypart construction and explicit lists independent. */
+export function timedAccompaniment(meal: HpsgEventSelection, other: HpsgEventSelection): boolean {
+  if (meal.kind !== "complement" || meal.daughters.length !== 1 || other.representation !== "schedule" ||
+      meal.end !== other.start && other.end !== meal.start || !other.timing?.schedule.when?.length ||
+      meal.owner && other.owner && selectedActionOrigin(meal.owner) !== selectedActionOrigin(other.owner) ||
+      other.end === meal.start && other.daughters.length === 1 && recurringDaypart(other.daughters[0])) return false;
+  const part = meal.daughters[0];
+  return part.relation === "with" && !part.quantity && !part.recurring && !part.cadence &&
+    part.nominal.argument?.role === AdviceArgumentRole.Substance && !part.nominal.argument.quantity &&
+    !part.nominal.action && !part.nominal.administrationRange &&
+    other.daughters.every(d => d.nominal.kind === "event" && d.nominal.event &&
+      d.nominal.event.timing !== EventTiming.Meal && !d.quantity && !d.nominal.action);
+}
+
 /** Two adjacent selections on one measured conjunct must not
  * publish separate doses for a daypart and its own meal relation. */
 export function sharedDaypartMeal(events: readonly HpsgEventSelection[]): boolean {
@@ -1817,7 +1837,7 @@ export function sharedDaypartMeal(events: readonly HpsgEventSelection[]): boolea
       event.daughters.length !== 1 || meal.daughters.length !== 1 ||
       event.end !== meal.start || event.coordination || meal.coordination) return false;
   const daypart = event.daughters[0], relation = meal.daughters[0];
-  return !!daypart.recurring && daypartNominal(daypart) && !daypart.quantity &&
+  return recurringDaypart(daypart) &&
     !relation.quantity && !relation.recurring && !relation.cadence && !!sharedMealRelation(relation);
 }
 
