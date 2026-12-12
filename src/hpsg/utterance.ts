@@ -11979,10 +11979,16 @@ function join(
   if (a.pending) return undefined;
   // A separator within a single completed preparation has no
   // independent administration to exclude from a following choice.
-  const siteChoice = !connective.condition && !connective.implicit && (connective.kind === "alternative" ||
-    connective.kind === "coordination" && !!a.members[0]?.synsem.head.dose?.actionBinding?.preparation) &&
-    a.members.length === 1 && !a.links.length && b.members.length === 1 &&
-    measuredSiteChoice(a.members[0], b.members[0]);
+  // A further timed Site can select the same measured head. License
+  // ellipsis from the adjacent occurrence only while every branch still
+  // owns the same Amount and the same application, with its local Site.
+  const siteDonor = a.members[a.members.length - 1];
+  const siteChoice = !connective.condition && !connective.implicit && b.members.length === 1 &&
+    (connective.kind === "alternative" || connective.kind === "coordination" &&
+      !!siteDonor.synsem.head.dose?.actionBinding?.preparation) &&
+    (a.members.length === 1 && !a.links.length ||
+      connective.kind === "alternative" && singleAdministrationChoice(a, "application")) &&
+    measuredSiteChoice(siteDonor, b.members[0]);
   if (connective.kind === "alternative" && !connective.condition && a.kind === "independent" && !siteChoice &&
       (connective.implicit || a.members.length !== 1 || a.links.length || b.members.length !== 1 ||
        !preparedApplicationTime(a.members[0].synsem, b.members[0].synsem) &&
@@ -12228,7 +12234,7 @@ function join(
   // measured preparation and selected consumer. Keep the alternative
   // marker and its branch-local time, as for an excluded weekday.
   const calendarBinding = predecessor.synsem.head.dose?.actionBinding;
-  const weekdayPair = eventEllipsis && (siteChoice && predecessor === a.members[0] && successor === b.members[0] ||
+  const weekdayPair = eventEllipsis && (siteChoice && predecessor === siteDonor && successor === b.members[0] ||
     timeAlternative && !connective.implicit && preparedApplicationTime(predecessor.synsem, successor.synsem) ||
     (connective.kind === "coordination" ||
     timeAlternative && (predecessor.synsem.cont.clinicalAdjunct?.excludedWeekdays?.length ||
@@ -12716,10 +12722,14 @@ function preparationForChoice(sign: HpsgSign, value: HpsgUtterance): boolean {
 
 /** Timing alternatives can share an external instruction only when
  * they select one authored administration and the same actual Amount. */
-function singleAdministrationChoice(value: HpsgUtterance, kind: "weekday" | "independent"): boolean {
+function singleAdministrationChoice(value: HpsgUtterance, kind: "weekday" | "independent" | "application"): boolean {
+  const application = kind === "application";
+  if (application && (value.kind !== "alternative" || value.links.length !== value.members.length - 1 ||
+      value.links.some((link, i) => link.from !== i || link.to !== i + 1 ||
+        link.kind !== "alternative" || link.implicit || link.condition || link.phaseBoundary))) return false;
   const first = value.members[0], choice = first.choice;
   const donor = first.synsem.head.dose?.actionBinding;
-  if (!choice || choice.nested || !donor || donor.preparation) return false;
+  if (!choice || choice.nested || !donor || donor.preparation && !application) return false;
   const origin = selectedActionOrigin(donor.administration ?? donor.frame);
   if (kind === "independent" && (origin.polarity || origin.predicate.semanticClass !== "administration" ||
       !independentlyScheduledRecipient(first.synsem))) return false;
@@ -12727,10 +12737,13 @@ function singleAdministrationChoice(value: HpsgUtterance, kind: "weekday" | "ind
   for (const member of value.members) {
     const s = member.synsem, binding = s.head.dose?.actionBinding;
     if (member.phase !== first.phase || member.allowance || member.choice?.groupId !== choice.groupId ||
-        member.choice.nested || !binding || binding.preparation || binding.argument !== donor.argument ||
+        member.choice.nested || !binding || binding.preparation !== donor.preparation || binding.argument !== donor.argument ||
         selectedActionOrigin(binding.administration ?? binding.frame) !== origin ||
         !s.head.method || !selectedActionOwnsMethod(origin, s.head.method)) return false;
-    if (kind === "weekday" ? !s.head.schedule?.dayOfWeek?.length || s.valence.site || s.valence.prn ||
+    if (application) {
+      if (!s.head.method.applicationVerb || s.valence.site?.actionOwner !== (binding.administration ?? binding.frame) ||
+          !hasRecurringTiming(s.head.schedule)) return false;
+    } else if (kind === "weekday" ? !s.head.schedule?.dayOfWeek?.length || s.valence.site || s.valence.prn ||
         s.valence.instructionCondition || s.cont.condition || s.cont.guard : !hasAnchors(s.head.schedule)) return false;
     if (member.choice.branchId !== choice.branchId) other = true;
   }
