@@ -1,7 +1,8 @@
 import { hasProcedureSpan, procedureRun, selectedLocalSite } from "./procedure-spans";
 import { closedAdjunctDependencies } from "./adjunct-dependencies";
 import { hasAdviceArgumentFacts } from "../advice";
-import { canPlanNativeUnification, nativeDependencyOptions, nativeGrammarCallbacks } from "./native-unification-context";
+import { providerReads, providerRevision } from "../native-callbacks";
+import { isNativeUnificationContext, canPlanNativeUnification, nativeDependencyOptions, nativeGrammarCallbacks } from "./native-unification-context";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer/meaning";
@@ -4062,58 +4063,58 @@ function linkedCalendarScope(value: HpsgUtterance, adjunct: HpsgSign): HpsgUtter
   return actions?.[actions.length - 1] === last ? scope : undefined;
 }
 
-interface ScopedDaughterResult {
+interface SelectedDaughter {
+  operation: "scope" | "marker" | "reference";
   flags: number;
-  targets: readonly SelectedCalendarTarget[] | undefined;
+  revision: number;
   sign: HpsgSign | undefined;
 }
-type ScopedDaughterPairs = WeakMap<HpsgSign, WeakMap<HpsgSign, ScopedDaughterResult[]>>;
-const scopedDaughterPairs = new WeakMap<HpsgClauseContext, ScopedDaughterPairs>();
 
-function exactScopeTargets(left: readonly SelectedCalendarTarget[] | undefined,
-  right: readonly SelectedCalendarTarget[] | undefined): boolean {
-  if (left === right) return true;
-  if (!left || !right || left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false;
-  return true;
+type DaughterIndex = WeakMap<HpsgSign, WeakMap<HpsgSign, SelectedDaughter[]>>;
+const selectedDaughters = new WeakMap<HpsgClauseContext, DaughterIndex>();
+
+/** Multiple parents can request the same local deduction. Its complete
+ * inputs are the two immutable signs in this context and the selection
+ * flags. Keep registration, parent choice and admission outside. A
+ * provider lookup, even one that declines, keeps the deduction local. */
+function selectedDaughter(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
+  operation: SelectedDaughter["operation"], flags: number, compose: () => HpsgSign | undefined
+): HpsgSign | undefined {
+  if (!isNativeUnificationContext(context.deps) || !nativeDependencyOptions(context)) return compose();
+  let heads = selectedDaughters.get(context);
+  if (!heads) selectedDaughters.set(context, heads = new WeakMap());
+  let index = heads.get(left);
+  if (!index) heads.set(left, index = new WeakMap());
+  const selections = index.get(right);
+  const revision = providerRevision;
+  if (selections) for (let i = 0; i < selections.length; i++) {
+    const entry = selections[i];
+    if (entry.operation === operation && entry.flags === flags && entry.revision === revision) return entry.sign;
+  }
+  const reads = providerReads;
+  const sign = compose();
+  if (reads === providerReads && revision === providerRevision) {
+    const entry = { operation, flags, revision, sign };
+    if (selections) selections.push(entry);
+    else index.set(right, [entry]);
+  }
+  return sign;
 }
 
-/** The same immutable daughters and selected target identities denote the same
- * scope constraint even when reached from multiple outer utterance readings.
- * Do not compare only source spans or fall back to matching target text. */
 function composeSharedAdjunct(
   head: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext, headSide: "left" | "right" = "left",
   eventTargets?: readonly SelectedCalendarTarget[], unresolved = false, incompatible = false,
   linkedCalendar = false, inherited = false, requiredHead?: "administration"
 ): HpsgSign | undefined {
-  // Memoize the selected schedule's closed scope operation. A target,
-  // guard or new authored instruction forms a dependency of its own,
-  // not the shared Schedule projection.
-  // A positive scope result is a local shared subderivation when its
-  // selected two exact source daughters and flags agree. Keep the
-  // outer registration, continuation and evidence in the caller.
-  if (requiredHead || eventTargets || adjunct.synsem.cont.clinicalAdjunct ||
-      !canPlanNativeUnification(context.deps) ||
-      !adjunct.synsem.head.schedule && !nativeDependencyOptions(context)) {
+  // Explicit targets add a third source dependency.
+  if (eventTargets || adjunct.synsem.cont.clinicalAdjunct)
     return composeAdjunct(head, adjunct, context, headSide, eventTargets, unresolved, incompatible,
       linkedCalendar, inherited, requiredHead);
-  }
-  let heads = scopedDaughterPairs.get(context);
-  if (!heads) scopedDaughterPairs.set(context, heads = new WeakMap());
-  let adjuncts = heads.get(head);
-  if (!adjuncts) heads.set(head, adjuncts = new WeakMap());
-  let selections = adjuncts.get(adjunct);
   const flags = Number(headSide === "right") | Number(unresolved) << 1 | Number(incompatible) << 2 |
-    Number(linkedCalendar) << 3 | Number(inherited) << 4;
-  if (selections) for (let i = 0; i < selections.length; i++) {
-    const selected = selections[i];
-    if (selected.flags === flags && exactScopeTargets(eventTargets, selected.targets)) return selected.sign;
-  }
-  const sign = composeAdjunct(head, adjunct, context, headSide, eventTargets, unresolved, incompatible,
-    linkedCalendar, inherited);
-  if (selections) selections.push({ flags, targets: eventTargets, sign });
-  else adjuncts.set(adjunct, [{ flags, targets: eventTargets, sign }]);
-  return sign;
+    Number(linkedCalendar) << 3 | Number(inherited) << 4 | Number(!!requiredHead) << 5;
+  return selectedDaughter(context, head, adjunct, "scope", flags, () =>
+    composeAdjunct(head, adjunct, context, headSide, eventTargets, unresolved, incompatible,
+      linkedCalendar, inherited, requiredHead));
 }
 
 function composeAdjunct(
@@ -6480,33 +6481,6 @@ function fuseRepeatedQualifierMembers(
   return result;
 }
 
-/** The marker combines with its own complement before it sees the
- * antecedent. Different antecedents must still select their individual
- * reference or preparation. Share only the actual immutable daughter,
- * with its complete evidence, in this one parser context. */
-interface MarkedComplement {
-  connector: HpsgSign;
-  independent: boolean;
-  sign?: HpsgSign;
-}
-const markedComplements = new WeakMap<HpsgClauseContext, WeakMap<HpsgSign, MarkedComplement>>();
-
-function markedComplement(context: HpsgClauseContext, connector: HpsgSign,
-  second: HpsgSign, independent: boolean): HpsgSign | undefined {
-  let index: WeakMap<HpsgSign, MarkedComplement> | undefined;
-  if (canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)) {
-    index = markedComplements.get(context);
-    if (!index) markedComplements.set(context, index = new WeakMap());
-    const prior = index.get(second);
-    if (prior && prior.connector === connector && prior.independent === independent) return prior.sign;
-  }
-  const value = unifySynsem(connector.synsem, second.synsem, context.deps);
-  const sign = value && clauseMother(connector, second, value,
-    independent ? "hpsg.cx.utterance.marked-preparation-administration" : "hpsg.cx.utterance.marked-reference-action");
-  if (index) index.set(second, { connector, independent, sign });
-  return sign;
-}
-
 /** The actual reference Time makes its measured action a continuation of the
  * preceding instruction program. The existing reference binder selects its
  * primary administration; no follow-up date or second regimen is invented. */
@@ -6567,12 +6541,20 @@ function fuseReferencedMembers(
   const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
       independentPreparation && (!closed(first) || !closed(second))) return undefined;
-  const marked = markedComplement(context, connector, second, independentPreparation);
-  const selected = marked && combineSigns(first, marked, context.deps,
-    independentPreparation ? "hpsg.cx.utterance.preparation-administration" : "hpsg.cx.utterance.referenced-action",
-    undefined, undefined, undefined,
-    preparation && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)
-      ? "preparation-use" : undefined);
+  // The marker selects its complement before an antecedent is known.
+  // The second step also depends on the actual antecedent and its demand.
+  const marked = selectedDaughter(context, connector, second, "marker", Number(independentPreparation), () => {
+    const value = unifySynsem(connector.synsem, second.synsem, context.deps);
+    return value && clauseMother(connector, second, value, independentPreparation
+      ? "hpsg.cx.utterance.marked-preparation-administration" : "hpsg.cx.utterance.marked-reference-action");
+  });
+  if (!marked) return undefined;
+  const required = preparation && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)
+    ? "preparation-use" : undefined;
+  const selected = selectedDaughter(context, first, marked, "reference",
+    Number(independentPreparation) | Number(!!required) << 1, () => combineSigns(first, marked, context.deps,
+      independentPreparation ? "hpsg.cx.utterance.preparation-administration" : "hpsg.cx.utterance.referenced-action",
+      undefined, undefined, undefined, required));
   const primary = selected?.synsem.head.dose?.actionBinding;
   if (!selected || !closed(selected)) return undefined;
   if (independentPreparation) {
@@ -10368,7 +10350,7 @@ function applyExtendPreparedCourse(
     if (l.from === edge - 1 && l.to === edge) { link = l; break; }
   }
   if (!link || link.phaseBoundary || !sharedAdjunct(adjunct, value, last.phase)) return { value, preparedCourse: false };
-  const completedCourseEdge = composeAdjunct(memberSigns.get(last)!, adjunct, context, headSide);
+  const completedCourseEdge = composeSharedAdjunct(memberSigns.get(last)!, adjunct, context, headSide);
   if (!completedCourseEdge || !closed(completedCourseEdge)) return undefined;
   const adjRange = sourceRange(adjunct);
   const completed: HpsgUtteranceMember = Object.assign(

@@ -1,4 +1,4 @@
-import { nativeCallbackFieldsMatch } from "./native-callbacks";
+import { changeProvider, nativeCallbackFieldsMatch, readProvider } from "./native-callbacks";
 import { stockLetterClass } from "./unicode-patterns";
 import { thaiNegatedModalityPrefix } from "./instruction-action-locale-adapter";
 import meaningVocabulary from "./lexer/meaning-terminology.json";
@@ -110,6 +110,7 @@ export function adviceLocaleAdapterRevision(): number {
 }
 
 export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void {
+  changeProvider();
   const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
   // Recognition capabilities survive an adapter that only replaces wording.
   const previous = ADAPTERS.get(locale);
@@ -185,6 +186,7 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
 }
 
 export function getAdviceLocaleAdapter(locale: string): AdviceLocaleAdapter {
+  if (registeredCallbackLocales.size) readProvider();
   const key = baseLanguageTag(locale) ?? locale.toLowerCase();
   return ADAPTERS.get(key) ?? ADAPTERS.get("en")!;
 }

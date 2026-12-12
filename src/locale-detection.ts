@@ -1,3 +1,4 @@
+import { changeProvider, readProvider } from "./native-callbacks";
 import { baseLanguageTag } from "./localization";
 
 export interface MedicationLocaleDetector {
@@ -17,6 +18,7 @@ export function hasRegisteredLocaleDetectors(): boolean { return registeredCallb
 const DETECTOR_INDEX = new Map<string, { position: number; priority: number }>();
 
 export function registerMedicationLocaleDetector(detector: MedicationLocaleDetector): void {
+  changeProvider();
   const locale = baseLanguageTag(detector.locale) ?? detector.locale.toLowerCase();
   const normalized: MedicationLocaleDetector = Object.assign({}, detector);
   normalized.locale = locale;
@@ -43,12 +45,14 @@ export function registerMedicationLocaleDetector(detector: MedicationLocaleDetec
 }
 
 export function shouldJoinAdjacentSourceTokens(left: string, right: string): boolean {
+  if (registeredCallbackLocales.size) readProvider();
   return DETECTORS.some(
     (detector) => detector.joinsAdjacentSourceTokens === true && detector.test(left) && detector.test(right)
   );
 }
 
 function matchingMedicationLocaleDetector(text: string): MedicationLocaleDetector | undefined {
+  if (registeredCallbackLocales.size) readProvider();
   for (const detector of DETECTORS) if (detector.test(text)) return detector;
   return undefined;
 }

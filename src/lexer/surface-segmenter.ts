@@ -1,3 +1,4 @@
+import { changeProvider, readProvider } from "../native-callbacks";
 export interface MedicationSurfaceSegment {
   segment: string;
   index: number;
@@ -39,6 +40,7 @@ export function setMedicationScriptBoundaries(packs: Iterable<{ scriptBoundary?:
 }
 
 export function registerMedicationSurfaceSegmenter(segmenter: MedicationSurfaceSegmenter): void {
+  changeProvider();
   // Stateless script tests can safely reuse the registered expression.
   // Only /g or /y must lose their mutation-prone lastIndex behavior.
   const normalized: MedicationSurfaceSegmenter = Object.assign({}, segmenter);
@@ -52,6 +54,7 @@ export function registerMedicationSurfaceSegmenter(segmenter: MedicationSurfaceS
 }
 
 export function listMedicationSurfaceSegmenters(): Readonly<MedicationSurfaceSegmenter>[] {
+  if (registeredCallbackLocales.size) readProvider();
   // The list is a registry snapshot; its entries are immutable-by-contract
   // providers. Recopying every provider object adds no clinical meaning.
   return SEGMENTERS.slice();
@@ -89,6 +92,7 @@ export function registerIntlMedicationSurfaceSegmenter(locale: string, script: R
 }
 
 function segmenterForChar(char: string): MedicationSurfaceSegmenter | undefined {
+  if (registeredCallbackLocales.size) readProvider();
   return SEGMENTERS.find((segmenter) => segmenter.script.test(char));
 }
 

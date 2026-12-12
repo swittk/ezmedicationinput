@@ -1,6 +1,6 @@
 import { SNOMED_SYSTEM } from "./snomed";
 import { isElapsedRepeatReference, isReciprocalManner } from "./instruction-concept-terminology";
-import { nativeCallbackFieldsMatch } from "./native-callbacks";
+import { changeProvider, nativeCallbackFieldsMatch, readProvider } from "./native-callbacks";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import { EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind,
   eventRelativeTimeAt, mapIntervalUnit, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
@@ -290,6 +290,7 @@ export function hasRegisteredMaterialQualifier(): boolean {
 }
 
 export function registerInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
+  changeProvider();
   const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
   // Wording replacements retain omitted optional language capabilities.
   ADAPTERS.set(locale, { ...ADAPTERS.get(locale), ...adapter, locale });
@@ -315,10 +316,12 @@ export function instructionActionLocaleAdapterRevision(): number {
 }
 
 export function registeredInstructionActionLocaleAdapters(): IterableIterator<InstructionActionLocaleAdapter> {
+  if (registeredCallbackLocales.size || registeredMaterialQualifiers.size) readProvider();
   return ADAPTERS.values();
 }
 
 export function getInstructionActionLocaleAdapter(locale: string): InstructionActionLocaleAdapter {
+  if (registeredCallbackLocales.size || registeredMaterialQualifiers.size) readProvider();
   // Standard calls already carry a normalized language key. Avoid regex/tag
   // normalization when the registered locale is an exact match; region and
   // mixed-case fallback semantics remain unchanged for other callers.

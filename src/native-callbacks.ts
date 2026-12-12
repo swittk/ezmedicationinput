@@ -9,3 +9,13 @@ export function nativeCallbackFieldsMatch(actual: object, native: object): boole
     if (typeof left[key] === "function" && left[key] !== right[key]) return false;
   return true;
 }
+
+/** A synchronous deduction may share a result only if it never obtained
+ * a registered callable. Count lookups, including nested ones, without
+ * invoking a provider or recording its arguments. Registration invalidates
+ * all earlier receipts, including replacement during a reentrant parse. */
+export let providerReads = 0;
+export let providerRevision = 0;
+
+export function readProvider(): void { providerReads++; }
+export function changeProvider(): void { providerRevision++; }

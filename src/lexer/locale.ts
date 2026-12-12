@@ -1,4 +1,4 @@
-import { nativeCallbackFieldsMatch } from "../native-callbacks";
+import { changeProvider, nativeCallbackFieldsMatch, readProvider } from "../native-callbacks";
 import { compileMedicationDateLexicon, type MedicationDateLexicon, type MedicationDateLexicalFeatures } from "../date-interpretation";
 import { baseLanguageTag, localizedConfig } from "../localization";
 import { inferMedicationLocale } from "../locale-detection";
@@ -53,6 +53,7 @@ export function hasRegisteredMedicationLexerCallbacks(): boolean { return regist
 
 
 export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePack): void {
+  changeProvider();
   const locale = baseLanguageTag(pack.locale) ?? pack.locale.toLowerCase();
   const previous = LOCALE_PACKS.get(locale);
   const joinedMethodAuxiliaries = "joinedMethodAuxiliaries" in pack
@@ -106,6 +107,7 @@ export function medicationLexerLocalePackRevision(): number {
 }
 
 export function getMedicationLexerLocalePack(locale: string): MedicationLexerLocalePack | undefined {
+  if (registeredCallbackLocales.size) readProvider();
   return LOCALE_PACKS.get(baseLanguageTag(locale) ?? locale.toLowerCase());
 }
 
