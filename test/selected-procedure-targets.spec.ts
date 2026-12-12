@@ -112,3 +112,37 @@ it.each([
     expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(required);
   }
 });
+
+it.each([
+  ["and", "or", [0, 0, 1]],
+  ["or", "and", [0, 1, 1]],
+  ["or", "or", [0, 1, 2]]
+] as const)("keeps the selected branch endpoints across %s then %s", (first, second, grouping) => {
+  const source = "Pour 2 mL into the palm; wash the hands " + first + " wash the face " +
+    second + " apply to the wound; use in the morning.";
+  const parsed = parseSig(source, { locale: "en" });
+  const from = "2027-01-04T00:00:00Z";
+  const query = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day,
+    eventClock: { MORN: "08:00" }, limit: 2 };
+  for (const dosage of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext)), toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const course = importCanonicalCourse(dosage);
+    const members = course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(5);
+    expect(members[0].choice).toBeUndefined();
+    expect(members[4].choice).toBeUndefined();
+    const branches = members.slice(1, 4).map(member => member.choice!);
+    expect(branches[0].groupId).toBeTruthy();
+    expect(branches.every(branch => branch.groupId === branches[0].groupId)).toBe(true);
+    const ordered = [...new Set(branches.map(branch => branch.branchId))];
+    expect(branches.map(branch => ordered.indexOf(branch.branchId))).toEqual(grouping);
+    const rows = projectCanonicalCourse(course).fhir;
+    expect(rows.map(row => row.site?.text)).toEqual([undefined, "hands", "face", "wound", undefined]);
+    expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(rows.slice(1).some(row => row.doseAndRate?.length)).toBe(false);
+    expect(rows[4].timing?.repeat?.when).toEqual(["MORN"]);
+    const required = expect.objectContaining({ code: "alternative-choice-required" });
+    expect(() => nextDueDoses(dosage, query)).toThrowError(required);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(required);
+  }
+});
