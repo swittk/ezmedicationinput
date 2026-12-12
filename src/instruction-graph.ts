@@ -33,7 +33,10 @@ import { findSymptomDefinitionByCoding, readDefaultSymptomDefinition, resolveSym
 import { baseLanguageTag, localeKeys, localizedValue, type CourseLanguage } from "./localization";
 import { withoutBodySiteNominalArticles } from "./body-site-grammar";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
-import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary } from "./medication-condition";
+import {
+  conditionNegationPrefixLength, conditionSourceLexemes, medicationConditionAtomLexeme,
+  medicationConditionLexicalFeatures, medicationGuardClauseBoundary
+} from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
   translatedQuantity,
@@ -2599,7 +2602,7 @@ export function canonicalWithholdingOccurrence(
     if (selectedMedicationTarget && relation.targetBindingComplete !== true) return false;
     if (!relation.span || !relation.text || !relationHasGrammarFeature(relation.kind, "conditionScope") ||
         relationHasSemanticClass(relation.kind, "concessive")) return false;
-    return primaryConditionOwnsRelation(currentCondition, relation, relation.kind !== AdviceRelation.Unless);
+    return primaryConditionOwnsRelation(currentCondition, relation, relation.kind !== AdviceRelation.Unless, graph.sourceLocale);
   })) return incoming;
   // Complete weekday daughters share an exclusion only with equivalent relations.
   // No text, object, dose or site is reinterpreted as a calendar/medication target.
@@ -2672,8 +2675,39 @@ function selectedConditionCoversBody(
   condition: CanonicalInstructionCondition, body: string, sourceLocale?: string
 ): boolean {
   const selected = normalizedInstructionSurface(condition.text ?? "");
+  if ("operator" in condition) {
+    // A group can repeat the entire edge label even when its observations
+    // account for only part of that label. Check the actual selected leaves.
+    if (!selected || selected !== normalizedInstructionSurface(body) || !condition.operands.length) return false;
+    const { operator, operands, span } = condition;
+    if (operator === "not") {
+      const prefix = conditionNegationPrefixLength(body, medicationConditionLexicalFeatures(sourceLocale));
+      return prefix !== undefined && selectedConditionCoversBody(operands[0], body.slice(prefix), sourceLocale);
+    }
+    if (span && span.end - span.start === body.length && operands.every(child => child.span)) {
+      const connector = operator === "any" ? "disjunction" : "conjunction";
+      let end = 0;
+      for (const child of operands) {
+        const start = child.span!.start - span.start, stop = child.span!.end - span.start;
+        const gap = body.slice(end, start);
+        if (start < end || stop <= start || stop > body.length ||
+            (normalizedInstructionSurface(gap) && (!end || coordinationConnectorKind(gap) !== connector)) ||
+            !selectedConditionCoversBody(child, body.slice(start, stop), sourceLocale)) return false;
+        end = stop;
+      }
+      return !normalizedInstructionSurface(body.slice(end));
+    }
+    // Spanless imports still have the ordered operands and registered
+    // connective lexemes. These check coverage only, never the choice of tree.
+    const terms = conditionSourceLexemes(body, 0, body.length, medicationConditionLexicalFeatures(sourceLocale));
+    return terms.length === operands.length * 2 - 1 && operands.every((child, index) => {
+      const term = terms[2 * index];
+      return !term.operator && (!index || terms[2 * index - 1].operator === operator) &&
+        selectedConditionCoversBody(child, body.slice(term.start, term.end), sourceLocale);
+    });
+  }
   if (normalizedInstructionSurface(body) === selected) return true;
-  if ("operator" in condition || !condition.aspect || !sourceLocale) return false;
+  if (!condition.aspect || !sourceLocale) return false;
   const adapter = getInstructionActionLocaleAdapter(sourceLocale);
   const predicate = condition.aspect === "persists" ? adapter.parseConditionPersistence(body).body
     : adapter.parseConditionWorsening?.(body);
@@ -2750,7 +2784,7 @@ function explicitHoldRelation(
 /** Equal selected trees prove the shared predicate, not coverage of an
  * independently authored qualifier on its complete relation. */
 function primaryConditionOwnsRelation(
-  condition: MedicationCondition, relation: CanonicalInstructionRelation, negative: boolean
+  condition: MedicationCondition, relation: CanonicalInstructionRelation, negative: boolean, sourceLocale?: string
 ): boolean {
   const selected = relation.condition;
   if (relation.conditionTiming) return false;
@@ -2763,7 +2797,7 @@ function primaryConditionOwnsRelation(
       equalStructuredValues(condition.condition.wording, selected) &&
       selectedConditionCoversRelationSource(relation));
   if (selected && "operator" in selected && samePrimaryConditionOccurrence(condition, selected, negative))
-    return selectedConditionCoversRelationSource(relation);
+    return selectedConditionCoversRelationSource(relation, sourceLocale);
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
   return Boolean(body && primaryConditionOwnsSource(condition, normalizedInstructionSurface(body), negative, false, selected));
 }
@@ -5092,7 +5126,7 @@ function realizeInstructionGraphInternal(
     const currentCondition = options?.omitCanonicalAdministration?.clinicalAdjuncts?.condition;
     if (currentCondition && relation.toActionIndex === coveredPrimaryAction &&
         relationHasSemanticClass(relation.kind, "conditional")) {
-      if (primaryConditionOwnsRelation(currentCondition, relation, relation.kind === AdviceRelation.Unless)) {
+      if (primaryConditionOwnsRelation(currentCondition, relation, relation.kind === AdviceRelation.Unless, graph.sourceLocale)) {
         if (relation.span) coveredRanges?.push(relation.span);
         coveredConditions?.add(relation);
         continue;
