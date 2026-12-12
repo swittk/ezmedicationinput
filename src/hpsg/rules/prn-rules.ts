@@ -952,8 +952,8 @@ function prnBoundAt(context: HpsgClauseContext, start: number, lower: string): b
 /** A complete PRN can precede a bare course duration. Its measure
  * is not the indication unless selected as part of a registered
  * reason. The timing grammar still decides the actual attachment. */
-function durationAfterNeed(context: HpsgClauseContext, start: number): boolean {
-  const duration = durationNominalAt(context.tokens, start, context.limit);
+function durationAfterNeed(context: HpsgClauseContext, start: number,
+  duration = durationNominalAt(context.tokens, start, context.limit)): boolean {
   if (!duration || duration.synsem.head.schedule?.duration === undefined) return false;
   for (const token of duration.tokens) if (context.state.consumed.has(token.index)) return false;
   // Leave an open nominal continuation available to the indication.
@@ -1417,6 +1417,17 @@ function conditionalPrnDaughter(context: HpsgClauseContext, sign: HpsgSign): Hps
     clinicalGuard: selected.clinicalGuard, prnReading: prn,
     prnExpression: selected.sign.synsem.cont.guard?.instructionExpression ?? selected.sign.synsem.cont.guard?.expression
   };
+  // A closed need predicate may stand between a selected action and
+  // its duration. Keep the exact duration daughter as evidence. This
+  // does not move a medication course or split an open indication.
+  if ("conceptId" in selected.predicate && selected.predicate.conceptId === "needed" &&
+      sign.span.end < context.limit) {
+    const duration = durationNominalAt(context.tokens, sign.span.end, context.limit);
+    if (duration && durationAfterNeed(context, sign.span.end, duration) &&
+        selectedPrnReasonEnd(context, sign.tokens.filter(token => token.sourceStart >= markerEnd),
+          sign.span.end, true) === undefined)
+      daughter.followingCourse = duration.synsem.valence.temporal?.durations?.[0].sourceRange;
+  }
   const synsem = { head: {}, valence: { instructionCondition: daughter }, cont: {} };
   const fs = combineSignFeatureStructures(marker.fs, selected.sign.fs, "medication-guard-phrase", "left", synsem);
   if (!fs) return sign;

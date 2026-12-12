@@ -3407,9 +3407,13 @@ function selectedGuardedAdjunct(target: HpsgSynsem): HpsgSynsem {
   if (guards?.length !== 1 || actions?.length !== 1 || target.cont.scopedAdministrations?.length !== 1) return target;
   const guard = guards[0], frame = actions[0];
   if (!guard.alternative && guard.prnReading && guard.frames.length === 1 &&
-      guard.targetStart < guard.sourceStart && guard.sourceEnd <= guard.targetEnd &&
-      guard.targetEnd === guard.frames[0].span.end && selectedActionPredecessor(frame) === guard.frames[0] &&
-      frame.args.some(isCadenceArgument)) return extendActionCondition(target, guard, frame);
+      guard.targetStart < guard.sourceStart && guard.sourceEnd <= frame.span.end &&
+      guard.targetEnd === guard.frames[0].span.end && frame.args.some(isCadenceArgument)) {
+    const prior = selectedActionPredecessor(frame);
+    if (prior && prior.span.end === guard.targetEnd &&
+        selectedActionOccurrences([prior]).current(guard.frames[0]) === prior)
+      return extendActionCondition(target, guard, frame);
+  }
   return target;
 }
 

@@ -499,9 +499,20 @@ export function selectedActionAdjunctDaughters(
     const timed = duration && !prn && !references?.length && !cadences && !clocks && !constraints?.length &&
       !target.head.schedule && target.valence.instructionActions?.length === 1 &&
       !adjunct.valence.instructionActions?.length ? target.valence.instructionActions[0] : undefined;
-    const eventCourse = timed?.predicate.semanticClass === "repeat" && timed.force === AdviceForce.Sequence &&
-      !timed.modality && !timed.polarity && timed.args.some(isCadenceArgument) &&
-      timed.args.some(isLocalRepeatEvent) ? timed : undefined;
+    // A closed indication can intervene between the cadence and its
+    // course. Only the very Repeat selected by that condition may
+    // take a duration across it. Observed states keep their own span.
+    const repeat = timed?.predicate.semanticClass === "repeat" && timed.force === AdviceForce.Sequence &&
+      !timed.modality && !timed.polarity && timed.args.some(isCadenceArgument) ? timed : undefined;
+    const guard = repeat && target.cont.scopedAdministrations?.length === 1 &&
+      target.valence.instructionConditionAntecedents?.length === 1 ? target.valence.instructionConditionAntecedents[0] : undefined;
+    const need = repeat && guard && guard.prnReading && !guard.alternative &&
+      duration && guard.followingCourse?.start === duration.sourceRange.start &&
+      guard.followingCourse.end === duration.sourceRange.end &&
+      guard.frames.length === 1 && guard.targetStart === repeat.span.start && guard.targetEnd === repeat.span.end &&
+      guard.targetEnd <= guard.sourceStart &&
+      selectedActionOccurrences([repeat]).current(guard.frames[0]) === repeat ? guard : undefined;
+    const eventCourse = repeat && (need || repeat.args.some(isLocalRepeatEvent)) ? repeat : undefined;
     const localCourse = courseClaim && procedure && indication?.span &&
       procedure.args.indexOf(indication) >= 0 && courseClaim.selectedScope === "procedure" &&
       courseClaim.argument && procedure.args.indexOf(courseClaim.argument) >= 0 &&
@@ -509,7 +520,7 @@ export function selectedActionAdjunctDaughters(
        courseClaim.sourceRange.end === procedure.span.end && indication.span.end <= courseClaim.sourceRange.start) &&
       courseClaim.value.period !== undefined && courseClaim.value.periodUnit !== undefined ? procedure : eventCourse;
     const bound = (references?.length || localCourse) && duration?.kind === "duration" && !duration.selectedScope && !duration.followsCourse &&
-      !duration.phaseOrigin && !duration.treatmentOrigin && duration.relation === AdviceRelation.For &&
+      !duration.phaseOrigin && !duration.treatmentOrigin && (duration.relation === AdviceRelation.For || need && !duration.relation) &&
       schedule?.duration !== undefined && schedule.durationUnit !== undefined &&
       (!schedule.durationMaxUnit || schedule.durationMaxUnit === schedule.durationUnit)
       ? duration : undefined;
@@ -539,7 +550,7 @@ export function selectedActionAdjunctDaughters(
         ? { range: { low: schedule.duration!, high: schedule.durationMax }, unit: schedule.durationUnit }
         : { value: schedule.duration, unit: schedule.durationUnit };
       if (schedule.durationComparator) quantity.comparator = schedule.durationComparator;
-      arguments_.push({ role: AdviceArgumentRole.Duration, relation: bound.relation, quantity,
+      arguments_.push({ role: AdviceArgumentRole.Duration, relation: bound.relation ?? AdviceRelation.For, quantity,
         text: sourceText(span.start, span.end), span });
     }
     arguments_.sort((a, b) => (a.span?.start ?? 0) - (b.span?.start ?? 0));
@@ -615,7 +626,7 @@ export function selectedActionAdjunctDaughters(
           argument.role === AdviceArgumentRole.Manner && argument.span && argument.span.end <= boundary.start));
       if (!ownsCadence && !ownsPrn) return undefined;
     }
-    let end = owner.span.end;
+    let end = bound && need && owner === repeat ? need.sourceEnd : owner.span.end;
     for (const argument of arguments_) {
       if (!argument.span || argument.span.start < end || sourceText(end, argument.span.start).trim())
         return undefined;

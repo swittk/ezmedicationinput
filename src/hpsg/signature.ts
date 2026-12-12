@@ -495,6 +495,8 @@ export interface HpsgInstructionConditionDaughter {
   symptomOnset?: true;
   /** Intrinsic PRN lookup reading; the actual target mother licenses execution. */
   prnReading?: HpsgPrnFeature;
+  /** A complete duration outside this need predicate, pending an actual course owner. */
+  followingCourse?: TextRange;
   /** Lexical form of the selected indication, including coordinated nominal ellipsis. */
   prnExpression?: HpsgGuardExpression;
   /** An authored alternative marker awaits one already closed antecedent daughter. */
