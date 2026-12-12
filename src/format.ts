@@ -16,7 +16,6 @@ import { getMedicationInstructionAction, resolveMedicationInstructionActionForMe
 import { localizedValue, quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept, instructionConceptDefinitionForWording, normalizeConceptSurface, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { appendCycleDays, medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "./medication-condition";
-import { hasStockNamedCycleFrames } from "./advice-locale-adapter";
 import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition } from "./instruction-graph";
 import { primaryDoseAmountOwner, quantityCoveredByDose } from "./instruction-graph-ownership";
 
@@ -839,7 +838,6 @@ function uncoveredNamedCycleSource(
   let rest = source.replace(/[.。]$/u, "").trim();
   if (rest === rendered.replace(/[.。]$/u, "").trim()) return undefined;
   const lexicon = medicationConditionLexicalFeatures(locale).calendar.cycle;
-  if (!hasStockNamedCycleFrames(lexicon)) return source;
   const definition = cycle.dayOneSourceText?.trim();
   let ordinal = false, cap = false, dayOne = false, repeated = false;
   while (rest) {
@@ -864,7 +862,7 @@ function uncoveredNamedCycleSource(
     if (!consumed && !ordinal && (cycle.days.length || cycle.startDay !== undefined)) {
       const match = new RegExp("^(?:" + lexicon.frame + ")", "iu").exec(rest);
       const selected = match && lexicon.identifyNamedCycle?.(match[0]);
-      if (!match || !selected || resolveMedicationInstructionConcept(selected.conceptId) !== named ||
+      if (!match?.[2] || !selected || resolveMedicationInstructionConcept(selected.conceptId) !== named ||
           match[3] !== undefined && Number(match[3]) !== cycle.periodDays) return source;
       const days: number[] = [];
       if (appendCycleDays(days, match[2], lexicon.dayPart && new RegExp(lexicon.dayPart, "giu")) ||

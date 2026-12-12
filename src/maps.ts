@@ -136,7 +136,7 @@ export function retainedRouteQualification(
     if (!display) {
       if (translated) return { text: selected, translated: true };
       fallback ??= { text: phrase };
-    } else if (selected === undefined || translated) {
+    } else {
       // A selected technique can accompany the route when the locale
       // independently realizes that stock route. Otherwise the concept
       // retains priority unless the source also establishes a qualification.
@@ -167,6 +167,7 @@ export function routeDisplayForFormat(
   if (code) {
     const retained = retainedRouteQualification(route.coding, code, locale, route.text, hasNativeRouteWording);
     if (retained) return { codingDisplay: retained.text };
+    if (route.text && !stockRouteLabel(code, route.text)) return route.text;
     if (translated !== undefined) return translated;
     if (route.text !== undefined) return route.text;
     const codingDisplay = routeCodingTranslation(coding, locale);

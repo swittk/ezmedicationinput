@@ -1343,7 +1343,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const schedule = scheduleOf(clause);
   const routeDisplay = matchRouteDisplay(clause.route?.text, clause.route?.code, true, clause.route?.codingDisplay);
   const grammar = resolveRouteGrammar(clause, routeDisplay?.code);
-  const baseVerb = resolveMethodVerb(clause, grammar, resolvedMethod, locale);
+  const baseVerb = resolveMethodVerb(clause, grammar, resolvedMethod,
+    clause.method ? resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n) : locale);
   const verb = applyEnglishAdministrationModality(baseVerb, clause);
   const preparationSuppliesDose = instructionGraphPreparationOwnsDose(clause, options);
   const explicitDosePart = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);

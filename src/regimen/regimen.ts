@@ -321,10 +321,23 @@ function setContinuationBoundaries(
   clause: CanonicalSigClause, target: CanonicalSigClause, targetStart: number, clauseStart: number
 ): void {
   const prior = clause.clinicalAdjuncts;
+  // Donor evidence remains inspectable, but its original clause no longer
+  // states the boundaries of a continued administration.
+  if (prior?.courseStart || prior?.courseEnd || target.clinicalAdjuncts?.courseStart ||
+      target.clinicalAdjuncts?.courseEnd) clause.sourceProjectionVerified = false;
   if (prior?.courseStart) delete prior.courseStart;
   if (prior?.courseEnd) delete prior.courseEnd;
-  if (prior?.evidence?.some(isCourseBoundaryEvidence))
+  if (prior?.evidence?.some(isCourseBoundaryEvidence)) {
+    clause.sourceProjectionVerified = false;
     prior.evidence = prior.evidence.filter(item => !isCourseBoundaryEvidence(item));
+    // An unresolved relative end also has a readable instruction. Remove
+    // that selected occurrence only, preserving unrelated directions.
+    if (clause.additionalInstructions?.length) {
+      clause.additionalInstructions = clause.additionalInstructions.filter(instruction =>
+        !instruction.evidence?.some(item => item.clinicalKind === "course-boundary"));
+      if (!clause.additionalInstructions.length) delete clause.additionalInstructions;
+    }
+  }
 
   const current = target.clinicalAdjuncts;
   if (current?.courseStart)
@@ -332,6 +345,7 @@ function setContinuationBoundaries(
   if (current?.courseEnd)
     (clause.clinicalAdjuncts ??= {}).courseEnd = current.courseEnd;
   for (const item of current?.evidence ?? []) if (isCourseBoundaryEvidence(item)) {
+    clause.sourceProjectionVerified = false;
     const adjuncts: NonNullable<CanonicalSigClause["clinicalAdjuncts"]> = clause.clinicalAdjuncts ??= {};
     appendEvidence(adjuncts.evidence ??= [], shiftEvidence(item, targetStart, clauseStart));
   }

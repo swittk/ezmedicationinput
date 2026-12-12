@@ -62,7 +62,9 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   if (suppliedTranslation(locale, value._text, i18n ?? value.i18n, text ? sourceLocale : undefined)) {
     if (kind !== "route" || !value._text) return false;
     const label = routeDisplayForFormat(value, routeCodeFromCodings(value.coding), locale, hasNativeRouteWording);
-    if (!label || typeof label === "string") return false;
+    if (!label || typeof label === "string" && (label !== value.text ||
+        label === getPrimitiveTranslation(value._text, locale) || compatibleLocale(getPrimitiveLanguage(value._text) ?? sourceLocale, locale)))
+      return false;
   }
   const coding = (selectedCoding ?? (kind === "site" ? selectPreferredSiteCoding(value)
     : kind === "method" ? selectMedicationInstructionMethodCoding(value.coding)
@@ -600,6 +602,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
         locale, "concept", undefined, sourceLocale)) return true;
   }
   const repeat = a.schedule?.recurrence;
+  if (untranslatedCourseUnit(repeat?.startOffset, locale) || untranslatedCourseUnit(repeat?.endOffset, locale)) return true;
   const length = repeat?.courseLength ?? a.anchoredLength?.quantity;
   const range = repeat?.courseLengthRange ?? a.anchoredLength?.range;
   if (untranslatedCourseUnit(length ?? range?.low, locale) || untranslatedCourseUnit(range?.high, locale)) return true;

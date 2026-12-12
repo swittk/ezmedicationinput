@@ -2262,6 +2262,29 @@ describe("FULL6282200340 measured wording and selected clinical arguments", () =
     expect(graph).toStrictEqual(original);
   }
 
+  it("uses a registered named-cycle recognizer to distinguish covered days from extra wording", () => {
+    const source = "on days 2-4 of the menstrual cycle";
+    const course = parseSig("Take 1 tablet daily " + source + ".").meta.canonical.course!;
+    const prior = review628220.getAdviceLocaleAdapter("en"), features = prior.medicationConditions!;
+    const cycle = features.calendar.cycle;
+    const calls: string[] = [];
+    try {
+      review628220.registerAdviceLocaleAdapter({ ...prior, medicationConditions: { ...features, calendar: {
+        ...features.calendar, cycle: { ...cycle, identifyNamedCycle(value) {
+          calls.push(value);
+          return cycle.identifyNamedCycle!(value);
+        } }
+      } } });
+      const render = () => formatSig(course, "long", { locale: "en", realizationMode: "normalized" });
+      expect(render().toLowerCase().split("menstrual cycle")).toHaveLength(2);
+      expect(calls).toContain(source);
+      course.stages[0].administrations[0].cycleDays!.sourceText = source + " only while bleeding";
+      expect(render()).toContain("only while bleeding");
+    } finally {
+      review628220.registerAdviceLocaleAdapter(prior);
+    }
+  });
+
   it("I09 retains the measured lead before a supplied meal or clock with a weekday list", () => {
     for (const [anchor, label, expected] of [
       ["CM", "breakfast every Monday and Thursday", "15 minutes before breakfast every Monday and Thursday"],

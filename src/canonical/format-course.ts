@@ -21,10 +21,7 @@ import { codingSystemWithSnomedDefault } from "../snomed";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
 import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
-import { AdviceForce, AdviceRelation, EventTiming } from "../types";
-import { getAdviceRelationSurfaceForms } from "../relation-terminology";
-import { shouldJoinAdjacentSourceTokens } from "../locale-detection";
-import { isSentenceBoundaryChar } from "../lexer/surface";
+import { AdviceForce, EventTiming } from "../types";
 import { cloneStructuredValue, equalStructuredValues } from "../stable-structure";
 import { instructionGraphAdviceAssociation } from "../instruction-graph";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
@@ -1041,30 +1038,9 @@ function retainsUnverifiedMemberText(
     !(graph?.coverage?.complete && graph.sourceText === text);
 }
 
-/** A fresh unverified direction retained in the preview still needs
- * localization, including a qualifier within the same sentence. */
+/** The audit uses the same source-agreement evidence as the preview. */
 export function hasSeparateMemberDirections(a: CanonicalAdministration, graph: CanonicalSigClause["instructionGraph"]): boolean {
-  if (!a.text || !retainsUnverifiedMemberText(a, graph, a.text)) return false;
-  const text = a.text.trim().toLowerCase();
-  for (let i = 1; i + 1 < text.length; i++) {
-    if ((text[i] === ";" || text[i] === "\n" || isSentenceBoundaryChar(text, i)) &&
-        /[^\s.;!?]/u.test(text.slice(i + 1))) return true;
-  }
-  // An accompaniment can qualify the dose within its own sentence.
-  // Look only for registered boundaries. Do not reinterpret the narrative.
-  for (const relation of [AdviceRelation.With, AdviceRelation.Without]) {
-    for (const surface of getAdviceRelationSurfaceForms(relation)) {
-      const lead = surface.toLowerCase();
-      if (!lead) continue;
-      for (let at = text.indexOf(lead); at >= 0; at = text.indexOf(lead, at + lead.length)) {
-        const end = at + lead.length;
-        if (at && !/[\s,;(]/u.test(text[at - 1]) && !shouldJoinAdjacentSourceTokens(text.slice(0, at), lead)) continue;
-        const tail = text.slice(end);
-        if (/[^\s.;!?]/u.test(tail) && (/^[\s,(]/u.test(tail) || shouldJoinAdjacentSourceTokens(lead, tail))) return true;
-      }
-    }
-  }
-  return false;
+  return !!a.text?.trim() && retainsUnverifiedMemberText(a, graph, a.text);
 }
 
 /** Additional preview coverage is deliberately independent of source
@@ -1186,6 +1162,8 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
     }
     source ??= coding.display?.trim() || coding.code;
   }
+  // A shared primary role qualifies the entire dose/rate pair.
+  if (roleAlreadyCovered && (amount.quantity || amount.range) && kind !== "dose") return ordinary;
   const text = translated ?? source;
   return text ? words.amountRoleLabel(kind, undefined, text) : ordinary;
 }
@@ -1268,9 +1246,10 @@ export function stockTimingConcept(coding: FhirCoding, text?: string): boolean {
 /** Wording beside a timing code is independent of the executable cadence.
  * Retain an otherwise untranslated qualification even on a stock scalar. */
 export function independentTimingDisplay(
-  coding: FhirCoding | undefined, locale: string, concept: { text?: string; _text?: FhirR6PrimitiveElement }
+  coding: FhirCoding | undefined, locale: string,
+  concept: { text?: string; _text?: FhirR6PrimitiveElement; coding?: readonly FhirCoding[] }
 ): { text: string; retained?: boolean; scalarDisplay?: boolean } | undefined {
-  if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept._text) ||
+  if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept._text || (concept.coding?.length ?? 0) > 1) ||
       !isPreviewTimingCoding(coding)) return undefined;
   // A spelled-out stock cadence, like an abbreviation, cannot cover
   // an independent restriction. An authored concept still takes priority.
@@ -1288,7 +1267,15 @@ export function independentTimingDisplay(
   // A scalar may spell out the same compact interval as the code.
   // Its expansion belongs to the cadence renderer unless known to differ.
   if (label && stockTimingLabel(coding, label) === false) return { text: label, scalarDisplay: true };
-  const source = firstTranslationContent(coding._display, independent);
+  // Other Codings of this concept can supply wording without choosing a
+  // different executable cadence. Compare all labels with that same cadence.
+  let source = firstTranslationContent(coding._display, independent);
+  if (concept.coding && concept.coding.length > 1) for (const other of concept.coding) {
+    if (other === coding) continue;
+    const wording = getPrimitiveTranslation(other._display, locale) ?? localizedValue(other.i18n, locale);
+    if (wording && independent(wording)) return { text: wording };
+    source ??= firstTranslationContent(other._display, independent);
+  }
   return source ? { text: source, retained: true } : undefined;
 }
 
@@ -1421,9 +1408,10 @@ function formatCanonicalBaseNative(
   const orderedRole = primaryRole?.coding?.find(coding => standardAmountRoleCode(coding) === "ordered");
   // A rendered rate or expression already carries its companion-only label.
   // Ordered Codings still need the independent wording in primary directions.
+  const roleOnPair = primaryRateLabelled && (primaryAmount?.quantity || primaryAmount?.range);
   const selectedRoleText = primaryRateLabelled && !orderedRole
     ? undefined : suppliedAmountRoleWording(primaryRole, env.locale);
-  const primaryRoleText = orderedRole
+  const primaryRoleText = roleOnPair ? undefined : orderedRole
     ? independentAmountRoleText(primaryRole, orderedRole, selectedRoleText) : selectedRoleText;
   if (primaryRoleText) ranges.push(primaryRoleText);
   // Target count is independent of quantity scope. Labelled discrete amounts
@@ -2141,6 +2129,7 @@ function formatCourseStages(
             }
           }
           let primaryRateLabelled = false;
+          let sharedAmountLabel: string | undefined;
           for (let amountIndex = 0; amountIndex < (component.amounts?.length ?? 0); amountIndex++) {
             const amount = component.amounts![amountIndex];
             const beforeRate = expressions.length;
@@ -2197,7 +2186,14 @@ function formatCourseStages(
             if (amount.rateExpression)
               expressions.push(amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered, true) +
                 unevaluatedExpressionText(amount.rateExpression, "rate", words, environment.locale));
-            if (roleAlreadyCovered && expressions.length > beforeRate) primaryRateLabelled = true;
+            if (roleAlreadyCovered && expressions.length > beforeRate) {
+              primaryRateLabelled = true;
+              if (amount.role && (amount.quantity || amount.range)) {
+                const selected = suppliedAmountRoleWording(amount.role, environment.locale);
+                const ordered = amount.role.coding?.find(coding => standardAmountRoleCode(coding) === "ordered");
+                sharedAmountLabel = ordered ? independentAmountRoleText(amount.role, ordered, selected) : selected;
+              }
+            }
           }
           if (component.carrierVolume) {
             const carrier = component.carrierVolume, unit = measureUnitTranslation(carrier, environment.locale) ?? carrier.unit ?? carrier.code;
@@ -2236,6 +2232,7 @@ function formatCourseStages(
           );
           if (instructionView && instructionDisplay?.rendered) sharedInstructions!.push(instructionView);
           let body = joinGeneratedClauses([recognized, ...expressions].filter(Boolean));
+          if (sharedAmountLabel) body = sharedAmountLabel + " (" + body + ")";
           if (deferredDirections?.text)
             body = words.withAuthoredDirections(body.replace(/\.\s*$/u, ""), deferredDirections.text);
           let memberTiming = component.phasePredecessors?.length && !component.phaseStart && !origin

@@ -1326,6 +1326,10 @@ describe("FULL6293349824 local occurrence and endpoint ownership", () => {
       const source = "Take 1 tablet every 6 hours " + first + ", then add 1 tablet at bedtime" +
         (last ? " " + last : "");
       const parsed = parseSig(source, options);
+      for (const key of ["shortText", "longText"] as const) {
+        expect(parsed.items[0][key]).toContain(first);
+        expect(parsed.items[1][key]).not.toContain(first);
+      }
       for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)),
         fresh(parsed.fhirNext)]) {
         const before = structuredClone(input);

@@ -350,13 +350,6 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
   };
 })();
 
-/** Coverage can use the stock day grammar without invoking a custom lexical callback. */
-export function hasStockNamedCycleFrames(cycle: MedicationConditionLexicalFeatures["calendar"]["cycle"]): boolean {
-  const stock = STOCK_MEDICATION_CONDITIONS.calendar.cycle;
-  return cycle.identifyNamedCycle === stock.identifyNamedCycle && cycle.frame === stock.frame &&
-    cycle.dayPart === stock.dayPart && cycle.treatmentMaximum?.frame === stock.treatmentMaximum?.frame;
-}
-
 const EN_MODALITY: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "May",
   [AdviceModality.Can]: "Can",
