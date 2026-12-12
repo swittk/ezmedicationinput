@@ -15,7 +15,7 @@ function checkEyes(link: string) {
   const text = ["Instill 1 drop in the right eye every morning", "instill 2 drops in the left eye at bedtime",
     "instill 1 drop in both eyes at noon"].join(" " + link + " ") + ". Hold the morning dose on Tuesday.";
   for (const members of rows(text)) {
-    expect(members.map(m => [m.amounts?.[0].quantity.value, m.amounts?.[0].quantity.unit, m.target?.text,
+    expect(members.map(m => [m.amounts?.[0]?.quantity?.value, m.amounts?.[0]?.quantity?.unit, m.target?.text,
       m.schedule?.recurrence?.anchors, m.excludedWeekdays ?? []])).toEqual([
       [1, "drop", "right eye", ["MORN"], ["tue"]],
       [2, "drop", "left eye", ["HS"], []],
@@ -23,6 +23,9 @@ function checkEyes(link: string) {
     ]);
     expect(members[0].schedule?.recurrence?.dayOfWeek).toEqual(["mon", "wed", "thu", "fri", "sat", "sun"]);
     expect(members.slice(1).every(m => !m.schedule?.recurrence?.dayOfWeek?.length)).toBe(true);
+    expect(members.map(m => m.additionalInstructions?.map(a => a.text) ?? [])).toEqual([
+      ["Hold the morning dose on Tuesday"], [], []
+    ]);
     if (link === "or") {
       expect(members.every(m => m.choice?.groupId && m.choice.groupId === members[0].choice?.groupId)).toBe(true);
       expect(new Set(members.map(m => m.choice?.branchId)).size).toBe(3);
@@ -60,7 +63,7 @@ it("binds the indication to its own scheduled application", () => {
 it("keeps two separately indicated amounts outside the fixed noon and morning administrations", () => {
   for (const members of rows("Take 1 tablet every morning and 2 tablets at bedtime as needed and " +
       "1 tablet at noon and 1 tablet every evening as needed")) {
-    expect(members.map(m => [m.amounts?.[0].quantity.value, !!m.asNeeded, m.schedule?.recurrence?.anchors])).toEqual([
+    expect(members.map(m => [m.amounts?.[0]?.quantity?.value, !!m.asNeeded, m.schedule?.recurrence?.anchors])).toEqual([
       [1, false, ["MORN"]], [2, true, ["HS"]], [1, false, ["NOON"]], [1, true, ["EVE"]]
     ]);
   }
@@ -69,7 +72,7 @@ it("keeps two separately indicated amounts outside the fixed noon and morning ad
 it.each([" or ", " and ", ", ", " "])("closes a measured Time at its own bound before %j", link => {
   const source = ["1 drop OD q2h x7d", "1 drop OS QID x1mo", "2 drops OU HS x3d", "1 drop OD BID x2d"].join(link);
   for (const members of rows(source)) {
-    expect(members.map(m => [m.target?.text, m.amounts?.[0].quantity.value, m.schedule?.recurrence?.frequency,
+    expect(members.map(m => [m.target?.text, m.amounts?.[0]?.quantity?.value, m.schedule?.recurrence?.frequency,
       m.schedule?.recurrence?.anchors, m.schedule?.recurrence?.courseLength?.value])).toEqual([
       ["right eye", 1, undefined, undefined, 7], ["left eye", 1, 4, undefined, 1],
       ["both eyes", 2, undefined, ["HS"], 3], ["right eye", 1, 2, undefined, 2]
@@ -83,7 +86,7 @@ it.each([" or ", " and ", ", ", " "])("closes a measured Time at its own bound b
 it("closes a measured indication before an adjacent measured command", () => {
   for (const members of rows("Take 1 tablet every 6 hours as needed for pain " +
       "take 2 tablets at bedtime as needed for pain take 1 tablet every morning")) {
-    expect(members.map(m => [m.amounts?.[0].quantity.value, !!m.asNeeded, m.schedule?.recurrence?.anchors]))
+    expect(members.map(m => [m.amounts?.[0]?.quantity?.value, !!m.asNeeded, m.schedule?.recurrence?.anchors]))
       .toEqual([[1, true, undefined], [2, true, ["HS"]], [1, false, ["MORN"]]]);
     expect(members[0].schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
   }
@@ -91,7 +94,7 @@ it("closes a measured indication before an adjacent measured command", () => {
 
 it("keeps a new measured site's own frequency free of another site's bedtime", () => {
   for (const members of rows("Apply 2 mL to the scalp at bedtime for 2 weeks then apply 1 mL to the arm once daily for 3 days")) {
-    expect(members.map(m => [m.amounts?.[0].quantity.value, m.target?.text, m.schedule?.recurrence?.frequency,
+    expect(members.map(m => [m.amounts?.[0]?.quantity?.value, m.target?.text, m.schedule?.recurrence?.frequency,
       m.schedule?.recurrence?.anchors, m.schedule?.recurrence?.courseLength?.value])).toEqual([
       [2, "scalp", undefined, ["HS"], 2], [1, "arm", 1, undefined, 3]
     ]);
@@ -103,7 +106,7 @@ it("preserves separate dose spans including the fractional last quantity in a ta
     "take 1 tablet every morning for 5 days", "take half a tablet daily for 1 week"];
   const parsed = parseSig(parts.join(" then "), { locale: "en" });
   for (const members of rows(parts.join(" then "))) {
-    expect(members.map(m => [m.amounts?.[0].quantity.value, m.amounts?.[0].quantity.unit,
+    expect(members.map(m => [m.amounts?.[0]?.quantity?.value, m.amounts?.[0]?.quantity?.unit,
       m.schedule?.recurrence?.courseLength?.value])).toEqual([[3, "tab", 3], [2, "tab", 3], [1, "tab", 5], [0.5, "tab", 1]]);
   }
   expect(parsed.meta.canonical.course!.stages.map(stage => stage.administrations[0].syntax?.rawText)).toEqual(parts);
