@@ -1019,6 +1019,16 @@ export function scopeSelectedSite(
       if (site.coding?.code && argument.coding?.code === site.coding.code &&
           argument.coding.system === site.coding.system)
         site = Object.assign({}, site, { actionOwner: destination.owner });
+      // A transfer can govern an entire locative phrase. The selected
+      // nominal excludes its own preposition, while the Destination
+      // includes it. Require that exact inner governor and nothing else.
+      else if (site.coding?.code && !argument.coding && site.source === "text" &&
+          site.locativeGovernor && !site.treatmentLocus && !site.spatialRelation && !site.coordination &&
+          !site.restrictions?.length && site.lookupRequest && !site.lookupRequest.isProbe &&
+          argument.span.start < site.range.start && relationHasSemanticClass(argument.relation, "locative") &&
+          resolveActionRelationSurface(site.lookupRequest.inputText.slice(argument.span.start, site.range.start).trim()) ===
+            site.locativeGovernor)
+        site = Object.assign({}, site, { actionOwner: destination.owner });
       else if (!site.coding && !argument.coding && relationHasSemanticClass(argument.relation, "locative"))
         provisional = argument;
     }
