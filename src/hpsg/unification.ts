@@ -3978,7 +3978,7 @@ function selectedActionCalendarDaughters(
     // action whose cadence is about to select a point restriction.
     const head = target.valence.instructionActions?.[0];
     const pointGuard = temporal?.clocks?.length || eventPoint ? postposedActionCondition(target, false, true,
-      head?.predicate.semanticClass === "observe" && independentProcedureNominal(head, context.options, true)
+      head && procedureObjectHead(head) && independentProcedureNominal(head, context.options, true)
         ? head : undefined) : undefined;
     const preposed = calendarSign.span.end === targetSign.span.start && !constraints?.length &&
       !calendar.cont.instructionRelations?.length && schedule?.sourceRanges?.length === temporal?.clocks?.length &&
@@ -4067,10 +4067,10 @@ function selectedActionCalendarDaughters(
     const localObject = elapsed && timedObject || point && restricted && restricted.predicate.semanticClass === "repeat" && restricted ||
       nominal && localRepeatNominal(nominal, targetSign, context) && nominal;
     const independent = timeRange && !member && (localObject ||
-      point && restricted && restricted.predicate.semanticClass === "observe" && restricted ||
+      point && restricted && procedureObjectHead(restricted) && restricted ||
       independentNominalDirective(target, context.options));
     const guard = point && pointGuard || (timeRange ? postposedActionCondition(target, !!elapsed, false,
-      independent && independent.predicate.semanticClass === "observe" ? independent : undefined) : undefined);
+      independent && procedureObjectHead(independent) ? independent : undefined) : undefined);
     if (restricted) {
       if (member && selectedActionOrigin(member.frame) !== selectedActionOrigin(restricted)) return undefined;
       action = restricted;
@@ -4292,7 +4292,7 @@ function selectedActionCalendarDaughters(
     // The Event restricts the cadence in either surface order. Keep
     // its governor and any selected offset together on the Event.
     const event = recurrence && (localObject ? action.args.find(repeatCadenceAdjunct) :
-      independent && action.predicate.semanticClass === "observe" && action.args.find(isLocalRepeatEvent));
+      independent && procedureObjectHead(action) && action.args.find(isLocalRepeatEvent));
     if (event && localObject) {
       const nominal = repeatCadenceNominal(action)!;
       args = [nominal, argument];
@@ -8794,7 +8794,7 @@ function independentScheduleDaughters(left: HpsgSynsem, right: HpsgSynsem): bool
 function timedProcedurePoint(frame: AdviceFrame, target: HpsgSynsem): boolean {
   if (timedNominalRepeat(frame)) return true;
   if (!frame.args.some(isCadenceArgument)) return false;
-  if (frame.predicate.semanticClass === "observe")
+  if (procedureObjectHead(frame))
     return selectedActionAttachment(frame, target.head.dose, target.head.method) === "procedure";
   return frame.predicate.semanticClass === "repeat" &&
     !!(selectedPrnRepeatTime(frame) || postposedActionCondition(target, false, true));
@@ -8827,7 +8827,8 @@ function hasActionAdjunctOperands(left: HpsgSynsem, right: HpsgSynsem): boolean 
   const a = left.valence, b = right.valence;
   return Boolean(a.prn || b.prn || a.temporal?.constraints?.length || b.temporal?.constraints?.length ||
     a.instructionActions?.length && (b.temporal?.independentCadence || b.temporal?.durations?.length &&
-      a.instructionActions[0].predicate.semanticClass === "repeat") ||
+      (a.instructionActions[0].predicate.semanticClass === "repeat" ||
+        procedureObjectHead(a.instructionActions[0]))) ||
     a.instructionReferences?.length && (b.temporal?.recurrenceRanges?.length || b.temporal?.durations?.length || b.temporal?.clocks?.length) ||
     b.instructionReferences?.length && (a.temporal?.recurrenceRanges?.length || a.temporal?.durations?.length || a.temporal?.clocks?.length));
 }
@@ -10139,11 +10140,11 @@ function finalizeCombinedSynsem(
     // The same obligation holds on both forms of explicit boundary.
     // The cadence before the marker belongs to the completed procedure.
     if (retained.length > 1 && (temporal?.recurrenceRanges?.length || temporal?.durations?.length ||
-        temporal?.clocks?.length && retained.some(f => f.predicate.semanticClass === "observe"))) {
+        temporal?.clocks?.length && retained.some(procedureObjectHead))) {
       const pending = (frame: AdviceFrame, end: number, boundCadence: boolean | AdviceArgument | undefined) => {
         const start = frame.span.end;
         return temporal.recurrenceRanges?.some(range => start <= range.start && range.end <= end) ||
-          boundCadence && frame.predicate.semanticClass === "observe" &&
+          boundCadence && procedureObjectHead(frame) &&
           temporal.clocks?.some(clock => !clock.owner && !clock.relation &&
             start <= clock.sourceRange.start && clock.sourceRange.end <= end) ||
           boundCadence && temporal.durations?.some(duration => !duration.selectedScope &&

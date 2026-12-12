@@ -3499,7 +3499,10 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     localTime = { ...localTime, span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) };
   }
   if (localTime?.role === AdviceArgumentRole.Time &&
-      weekdayNominalAt({ tokens: parts, options, limit: targetEnd }, relIndex + 1)?.end === targetEnd) {
+      (weekdayNominalAt({ tokens: parts, options, limit: targetEnd }, relIndex + 1)?.end === targetEnd ||
+        c.definition.semanticClass === "activity" && c.definition.procedural &&
+          clockArgumentFromParts(parts, relIndex + 1, targetEnd, input)?.normalized === localTime.normalized &&
+          localTime.normalized !== undefined)) {
     localTime.span = rangeFor(parts, relIndex + 1, targetEnd, offset);
   }
   // The typed local daughter owns its governor even when its registered role
@@ -3538,6 +3541,22 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     if (times?.length && times.every(argument => argument.role === AdviceArgumentRole.Time)) {
       localTimes = times;
       objectEnd = timeStart;
+    }
+  }
+  // A procedure with a direct Object can take a quantified Event
+  // and its own clock. Preserve complete registered object names.
+  if (c.definition.procedural && c.definition.semanticClass === "activity" &&
+      !c.conditionalTail && (!localTime || localTime.role === AdviceArgumentRole.Time)) {
+    const end = durationIndex ?? segmentEnd;
+    for (let i = argumentStart + 1; i < objectEnd; i++) {
+      if (!EVERY_INTERVAL_TOKENS.has(key(parts[i]))) continue;
+      const times = recurringEventTime(parts, i, end, input, offset, options);
+      if (!times || resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, objectEnd), options) ||
+          resolveMedicationInstructionConcept(sourceFor(parts, argumentStart, end, input), options)) continue;
+      objectEnd = i;
+      localTime = undefined;
+      localTimes = times;
+      break;
     }
   }
   // A measured delay after the recipient or the object of an activity
@@ -7265,6 +7284,23 @@ export function instructionActionLexicalCandidates(
     let cadenceBoundary: number | undefined;
     let repeatNeed: number | undefined, repeatIntervalEnd: number | undefined;
     if (!wholeNominal) for (let index = objectEnd; index < end; index++) {
+      // A complete activity with a selected point or course can take
+      // an adjacent indication. Its lexical span ends before that Manner.
+      if (definition.procedural && definition.semanticClass === "activity" &&
+          index > argumentStart && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+          !PRN_STANDALONE_REASON_LEADS.has(key(parts[index])) && isExplicitPrnClauseLead(parts, index)) {
+        const complete = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
+          options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+        const args = complete?.frame.args;
+        if (args?.[0]?.role === AdviceArgumentRole.Object &&
+            args.some(arg => arg.span?.end === parts[index - 1].sourceEnd &&
+              (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration &&
+                arg.quantity && arg.relation === AdviceRelation.For))) {
+          completedValence = complete;
+          end = index;
+          break;
+        }
+      }
       // An explicit PRN and an elapsed complement select distinct
       // arguments of Repeat, in either order. The full registered
       // nominal retains lexical priority over an internal lead.

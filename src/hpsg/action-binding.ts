@@ -577,9 +577,15 @@ export function selectedActionAdjunctDaughters(
       guard.frames.length === 1 && guard.targetStart === repeat.span.start && guard.targetEnd === repeat.span.end &&
       guard.targetEnd <= guard.sourceStart &&
       selectedActionOccurrences([repeat]).current(guard.frames[0]) === repeat ? guard : undefined;
+    // An activity can have a complete Object, cadence and clock before
+    // the following course arrives. No medication can own that bound.
+    const scheduledObject = timed?.predicate.semanticClass === "activity" &&
+      timed.force === AdviceForce.Sequence && !timed.modality && !timed.polarity &&
+      !target.head.method && !target.head.dose && timed.args[0]?.role === AdviceArgumentRole.Object &&
+      timed.args.some(isCadenceArgument) && timed.args.some(isLocalRepeatEvent) ? timed : undefined;
     const eventCourse = repeat && (activity ||
       (need || selectedPrnRepeatTime(repeat)) && repeat.args.some(isIndicatedRepeatEvent) ||
-      repeat.args.some(isCadenceArgument) && (need || repeat.args.some(isLocalRepeatEvent))) ? repeat : undefined;
+      repeat.args.some(isCadenceArgument) && (need || repeat.args.some(isLocalRepeatEvent))) ? repeat : scheduledObject;
     const localCourse = courseClaim && procedure && indication?.span &&
       procedure.args.indexOf(indication) >= 0 && courseClaim.selectedScope === "procedure" &&
       courseClaim.argument && procedure.args.indexOf(courseClaim.argument) >= 0 &&
@@ -4607,7 +4613,14 @@ export function bindSelectedActionEvents(
       (boundReading.arguments?.length === 1 && repeatCadenceAdjunct(boundReading.arguments[0]) &&
         bound.args.indexOf(boundReading.arguments[0]) >= 0 || measuredRepeatActivity(bound, boundReading)) &&
       selectedPrnRepeatTime(bound);
-    if (localTime || boundMaterialComplement(bound, reading)) {
+    // A quantified Event already selected on this procedure is a
+    // Time argument. Its local row cannot also direct the prescription.
+    const point = boundReading.arguments?.length === 1 && boundReading.arguments[0];
+    const localPoint = point && point.authoredPhrase && point.role === AdviceArgumentRole.Time &&
+      bound.predicate.semanticClass === "activity" && bound.args[0]?.role === AdviceArgumentRole.Object &&
+      bound.args.indexOf(point) >= 0 && selectedLocalEventInstruction(boundReading) &&
+      !event.instruction?.coding && !event.instruction?.i18n;
+    if (localTime || localPoint || boundMaterialComplement(bound, reading)) {
       if (event.instruction) rows = removeSelectedInstruction(rows, event.instruction);
       const completed = completeBoundEvent(bound, boundReading, false);
       if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed, changes);
