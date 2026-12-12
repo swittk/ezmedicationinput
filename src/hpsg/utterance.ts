@@ -21,7 +21,7 @@ import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { argumentEventTiming, codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, disjointBodySiteSelections, doseUnitUsesTargetScope, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
-import { normalizeBodySiteKey } from "../maps";
+import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "../maps";
 import { eventChoiceBranch, eventChoiceGroup, memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode } from "../types";
@@ -4126,8 +4126,24 @@ export function parallelGuardOwnership(local: HpsgSign, other: HpsgSign): boolea
   return displaced;
 }
 
+/** A registered, text-selected anatomical site can be a complete
+ * recipient even when its entry carries no code. Keep the original
+ * nominal and its source range. A pending lookup or a destination
+ * cannot establish an independent boundary. */
+function timedSiteNominal(site: NonNullable<HpsgSynsem["valence"]["site"]>): string | undefined {
+  const request = site.lookupRequest, span = site.range;
+  if (site.source !== "text" || !span || !site.routeHint || !site.text || site.destination ||
+      site.spatialRelation || site.restrictions?.length || site.lateralComplementRequired ||
+      !request || request.isProbe || request.nominalModifiers?.length ||
+      request.range?.start !== span.start || request.range.end !== span.end ||
+      normalizeBodySiteKey(request.text) !== request.canonical) return;
+  const entry = DEFAULT_BODY_SITE_SNOMED[request.canonical];
+  if (entry?.text === site.text && entry.routeHint === site.routeHint &&
+      (site.coding?.code || !entry.coding && !site.coding)) return entry.text;
+}
+
 /** A complete administration can select either its own measured
- * Amount or a coded Site together with its own Time. A shared Method, a nominal
+ * Amount or an identified Site together with its own Time. A shared Method, a nominal
  * Site or a Time borrowed from an adjacent command is insufficient. */
 function independentlyTimedRecipient(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
@@ -4141,7 +4157,7 @@ function independentlyTimedRecipient(sign: HpsgSign): boolean {
   const { head: verb, frame } = selected.heads[0];
   const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
   if (site) {
-    if (!site.coding?.code || !site.range || site.coordination || site.lateralComplement ||
+    if (!site.coding?.code && !timedSiteNominal(site) || !site.range || site.coordination || site.lateralComplement ||
         site.locationOnly || site.attachmentClass === "procedure" ||
         site.range.start < verb.end || site.range.end > end) return false;
   } else {
@@ -4182,8 +4198,11 @@ function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
         !equalStructuredValues(a.schedule!.timeOfDay, b.schedule!.timeOfDay) ||
         !equalStructuredValues(a.schedule!.dayOfWeek, b.schedule!.dayOfWeek);
     }
-    const leftSite = first.synsem.valence.site!.coding!, rightSite = second.synsem.valence.site!.coding!;
-    return leftSite.system !== rightSite.system || leftSite.code !== rightSite.code;
+    const leftSite = first.synsem.valence.site, rightSite = second.synsem.valence.site;
+    if (leftSite.coding?.code && rightSite.coding?.code)
+      return leftSite.coding.system !== rightSite.coding.system || leftSite.coding.code !== rightSite.coding.code;
+    const x = timedSiteNominal(leftSite), y = timedSiteNominal(rightSite);
+    return x !== undefined && y !== undefined && x !== y;
   }
   if (from.end > to.start) return false;
   const followUp = immediateMeasuredAntecedent(first.synsem) && qualifiedMeasuredDirective(second);
