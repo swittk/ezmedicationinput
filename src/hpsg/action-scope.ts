@@ -1629,9 +1629,29 @@ export function scopeDirectEventSchedule(
   return !when.length && !other ? undefined : Object.assign({}, schedule, { when: when.length ? when : undefined });
 }
 
+/** A fronted guard can select one conjoined procedure and administration.
+ * Their actual connector and Amount binding keep the dose on its own head. */
+export function preparedAdministrationConjunction(target: HpsgSynsem, frames: readonly AdviceFrame[]): boolean {
+  if (frames.length !== 2 || target.valence.instructionActions?.length !== 2 ||
+      target.cont.scopedAdministrations?.length ||
+      target.valence.instructionCoordinations?.length !== 1) return false;
+  const [preparation, administration] = frames;
+  const edge = target.valence.instructionCoordinations[0], binding = target.head.dose?.actionBinding;
+  return !!binding && !binding.preparation && !edge.implicit && edge.coordination === "conjunction" &&
+    edge.left === preparation && edge.right === administration &&
+    preparation.span.end <= edge.sourceRange.start && edge.sourceRange.end <= administration.span.start &&
+    preparation.predicate.semanticClass === "prepare" && preparation.force === AdviceForce.Sequence &&
+    !preparation.polarity && !preparation.modality && !preparation.args.some(argument => argument.quantity) &&
+    administration === (binding.administration ?? binding.frame) && !administration.polarity && !administration.modality &&
+    administration.args.indexOf(binding.argument) >= 0 &&
+    !!target.head.method && selectedActionOwnsMethod(administration, target.head.method);
+}
+
 /** The actual complete head determines whether this predicate is a dose guard
  * or an instruction condition. A reference Time keeps its measured follow-up local. */
-export function conditionTargetIsAdministration(target: HpsgSynsem, frames: readonly AdviceFrame[]): boolean {
+export function conditionTargetIsAdministration(
+  target: HpsgSynsem, frames: readonly AdviceFrame[], preposed = false
+): boolean {
   if (frames.some(frame => frame.polarity === AdvicePolarity.Negate ||
       frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||
       target.valence.instructionReferences?.some(reference =>
@@ -1640,7 +1660,8 @@ export function conditionTargetIsAdministration(target: HpsgSynsem, frames: read
   const method = target.head.method, schedule = target.head.schedule;
   if (binding?.preparation && !binding.administration && binding.frame.predicate.semanticClass === "prepare") return false;
   if (dose && dose.attachmentClass !== "procedure" && (binding ? frames.length > 0 && frames.every(frame =>
-      selectedActionOrigin(frame) === selectedActionOrigin(binding.administration ?? binding.frame))
+      selectedActionOrigin(frame) === selectedActionOrigin(binding.administration ?? binding.frame)) ||
+      preposed && !target.valence.instructionConditionAntecedents?.length && preparedAdministrationConjunction(target, frames)
     : !frames.length || method?.headClass !== "procedure" && Boolean(method &&
       frames.some(frame => selectedActionOwnsMethod(frame, method))))) return true;
   // A selected administration schedule can be a conditional daughter before
@@ -1997,11 +2018,12 @@ export function selectedInstructionCondition(
     return undefined;
   // One selected amount has one administration owner. A separately composed
   // procedure cannot make that amount part of its own postfix condition.
-  if (binding && frames.some(frame => selectedActionOrigin(frame) !==
+  const administration = !opaqueTarget && conditionTargetIsAdministration(
+    targetSign.synsem, frames, daughter.sourceEnd <= first.sourceStart);
+  if (binding && !administration && frames.some(frame => selectedActionOrigin(frame) !==
       selectedActionOrigin(binding.administration ?? binding.frame) &&
       !targetSign.synsem.valence.instructionReferences?.some(reference =>
         selectedActionOrigin(reference.frame) === selectedActionOrigin(frame)))) return undefined;
-  const administration = !opaqueTarget && conditionTargetIsAdministration(targetSign.synsem, frames);
   const prn = targetSign.synsem.valence.prn;
   if (!administration && prn?.sourceRange && !prn.conditional && frames.length &&
       frames.every(frame => prn.sourceRange!.end <= frame.span.start)) return undefined;

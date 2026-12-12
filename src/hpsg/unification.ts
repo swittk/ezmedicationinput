@@ -16,7 +16,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { selectedActionLink, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
+import { selectedActionLink, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, preparedAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { endsInImmediateDoseGuard, ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationBeforeCadence, selectedPrnRepeatTime, intrinsicActionDirective, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -2667,6 +2667,13 @@ function scopeSynsem(
       condition.targetEnd <= predicateDaughter.sourceStart && !target.valence.prn &&
       condition.frames.length === 1 && measuredRepeat(target, options) === condition.frames[0])
     predicateDaughter = { ...predicateDaughter, clinicalGuard: true };
+  // An explicit PRN reason on the administration occupies that slot.
+  // A fronted state guards the selected conjunction independently.
+  if (predicateDaughter?.prnReading?.conditional && !predicateDaughter.clinicalGuard &&
+      predicateDaughter.relation === AdviceRelation.If && predicateDaughter.clinicalCondition &&
+      condition.sourceEnd <= condition.targetStart && target.valence.prn?.reasons?.length &&
+      !target.valence.prn.conditional && preparedAdministrationConjunction(target, condition.frames))
+    predicateDaughter = { ...predicateDaughter, clinicalGuard: true };
   // A postfix guard selects the immediately governed Repeat, not
   // an earlier independent measured directive in the same chart.
   if (predicateDaughter?.prnReading?.conditional && condition.frames.length > 1 &&
@@ -2716,7 +2723,8 @@ function scopeSynsem(
       instructionConditionAntecedents: conditionAntecedents },
     cont: { ...target.cont, scopeClosed: true }
   };
-  const administrationTarget = conditionTargetIsAdministration(target, condition.frames);
+  const administrationTarget = conditionTargetIsAdministration(
+    target, condition.frames, condition.sourceEnd <= condition.targetStart);
   // A registered imperative prefix can also be an administration
   // verb. A fronted condition selecting a procedure cannot consume
   // the prefix as an independent Method without its own recipient.
@@ -4715,6 +4723,13 @@ function unifyClinicalAdjunctsAndCoordination(
   eventAnchors: NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"],
   eventSelections: HpsgSynsem["cont"]["eventSelections"]
 ): UnifiedAdjunctState | undefined {
+  // Join the administration's own PRN before closing a fronted condition
+  // over both actions. Closing in the other order would merge their reasons
+  // as alternatives even though there is no disjunction between them.
+  if (left.valence.prn?.reasons?.length && right.valence.prn?.reasons?.length && !right.valence.prn.conditional &&
+      left.valence.instructionConditionAntecedents?.some(guard => !guard.clinicalGuard &&
+        guard.prnReading?.conditional && guard.sourceEnd <= guard.targetStart &&
+        preparedAdministrationConjunction(left, guard.frames))) return undefined;
   let prn = mergePrn(left.valence.prn, right.valence.prn);
   if (prn === undefined && left.valence.prn && right.valence.prn) {
     return undefined;
@@ -8564,7 +8579,8 @@ function finalizeCombinedSynsem(
   synsem = completed;
   const scopedGuardEvidence = Boolean(selectedConstruction.construction.operation === "scope" &&
     nonHead.synsem.valence.instructionCondition?.clinicalGuard &&
-    conditionTargetIsAdministration(target.synsem, nonHead.synsem.cont.condition?.frames ?? []));
+    conditionTargetIsAdministration(target.synsem, nonHead.synsem.cont.condition?.frames ?? [],
+      nonHead.span.end <= target.span.start));
   const opaqueCondition = selectedConstruction.construction.operation === "scope" &&
     nonHead.synsem.valence.instructionCondition && !nonHead.synsem.cont.condition?.frames.length &&
     selectedOpaqueConditionTarget(target) ? nonHead.synsem.cont.condition : undefined;
