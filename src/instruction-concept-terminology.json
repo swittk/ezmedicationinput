@@ -1084,6 +1084,14 @@
       ]
     },
     {
+      "code": "until-combined",
+      "role": "manner",
+      "display": "until combined",
+      "i18n": { "th": "ให้เข้ากัน" },
+      "aliases": ["until combined", "ให้เข้ากัน"],
+      "localeAliases": { "th": ["ให้ เข้า กัน", "ให้ เข้ากัน"] }
+    },
+    {
       "code": "together",
       "role": "manner",
       "display": "together",

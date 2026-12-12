@@ -3211,8 +3211,9 @@ function opaqueApplication(frame: AdviceFrame, options?: ParseOptions): boolean 
     !hasAdviceArgumentFacts(object) && !!frameActionDefinition(frame, options)?.applicationVerb;
 }
 
-// A container activity does not require the container to be repeated.
-// Preserve separate amount-bearing and administration head licenses.
+// An unmeasured preparation can be complete with its own Manner.
+// A head that also accepts an Amount stays open while bare. A dose
+// or administration license still requires the independent owner proof.
 function independentPreparation(frame: AdviceFrame, options?: ParseOptions, withTime = false): boolean {
   if (frame.force !== AdviceForce.Sequence || frame.modality || frame.polarity ||
       frame.predicate.semanticClass !== "prepare" ||
@@ -3221,9 +3222,9 @@ function independentPreparation(frame: AdviceFrame, options?: ParseOptions, with
     return false;
   if (frame.args.some(arg => arg.role === AdviceArgumentRole.Container)) return true;
   const definition = frameActionDefinition(frame, options);
-  return definition?.argumentParser === "container-activity" && !!definition.procedural &&
-    !definition.acceptsAmount && !definition.definesDose && !definition.administrationMethod &&
-    !definition.primaryAdministrationHead;
+  return !!definition?.procedural && !definition.definesDose && !definition.administrationMethod &&
+    !definition.primaryAdministrationHead && (!definition.acceptsAmount ||
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Manner));
 }
 
 function independentNominalDirective(value: HpsgSynsem, options?: ParseOptions): AdviceFrame | undefined {
@@ -8649,11 +8650,16 @@ function finalizeCombinedSynsem(
   // Action first. A preceding prescription keeps its own source ranges.
   if (synsem.head.schedule && retained?.length && !synsem.cont.condition && !synsem.cont.guard) {
     const owner = retained[retained.length - 1], temporal = synsem.valence.temporal;
-    // A connector closes a modal or guarded Repeat or a container
-    // preparation. Its local Time cannot transfer to another dose.
-    if (retained.length > 1 && (temporal?.recurrenceRanges?.length || temporal?.durations?.length) &&
-        synsem.valence.instructionCoordinations?.length) {
-      for (const edge of synsem.valence.instructionCoordinations) {
+    // The same obligation holds on both forms of explicit boundary.
+    // The cadence before the marker belongs to the completed procedure.
+    if (retained.length > 1 && (temporal?.recurrenceRanges?.length || temporal?.durations?.length)) {
+      const pending = (frame: AdviceFrame, end: number, boundCadence: boolean | AdviceArgument | undefined) => {
+        const start = frame.span.end;
+        return temporal.recurrenceRanges?.some(range => start <= range.start && range.end <= end) ||
+          boundCadence && temporal.durations?.some(duration => !duration.selectedScope &&
+            start <= duration.sourceRange.start && duration.sourceRange.end <= end);
+      };
+      for (const edge of synsem.valence.instructionCoordinations ?? []) {
         if (edge.implicit) continue;
         const preparation = independentPreparation(edge.left, context.options, true);
         if (!preparation && !modalRepeat(edge.left) && !(edge.left.predicate.semanticClass === "repeat" &&
@@ -8661,11 +8667,16 @@ function finalizeCombinedSynsem(
               guard.sourceEnd <= edge.sourceRange.start && guard.sourceStart >= edge.left.span.start &&
               (guard.frames.length === 1 && selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(edge.left) ||
                 !guard.frames.length && edge.left.args[0]?.span?.start === guard.targetStart)))) continue;
-        const start = edge.left.span.end, end = edge.sourceRange.start;
-        if (temporal.recurrenceRanges?.some(range => start <= range.start && range.end <= end) ||
-            (preparation ? edge.left.args.some(isCadenceArgument) : modalRepeatCadence(edge.left)) &&
-            temporal.durations?.some(duration => !duration.selectedScope &&
-              start <= duration.sourceRange.start && duration.sourceRange.end <= end)) return undefined;
+        if (pending(edge.left, edge.sourceRange.start,
+            preparation ? edge.left.args.some(isCadenceArgument) : modalRepeatCadence(edge.left))) return undefined;
+      }
+      const count = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
+      for (let i = 0; i < count; i++) {
+        const edge = relationView ? relationView.relationAtSlot(i) : synsem.cont.instructionRelations![i];
+        if (!edge || edge.implicit || edge.kind !== AdviceRelation.Then || !edge.to.action) continue;
+        const prior = edge.from.action;
+        if (prior && independentPreparation(prior, context.options, true) &&
+            pending(prior, edge.sourceRange.start, prior.args.some(isCadenceArgument))) return undefined;
       }
     }
     const withholding = synsem.valence.instructionWithholding?.some(member =>

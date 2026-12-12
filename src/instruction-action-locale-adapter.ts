@@ -1710,6 +1710,11 @@ function renderDurationActivity(c: InstructionActionRealizationInput): string | 
   return c.time && !c.timeRelation ? joinLocalizedTokens(c.locale, [text, realizeTimeArgument(c)]) : text;
 }
 
+function mannerFollowsVehicle(c: InstructionActionRealizationInput, vehicle?: AdviceArgument): boolean {
+  const manner = c.manner && vehicle?.span && c.frame.args.find(arg => arg.role === AdviceArgumentRole.Manner);
+  return !!(manner && manner.span && vehicle?.span && vehicle.span.end <= manner.span.start);
+}
+
 /** Keep a selected cadence before its own following duration. Other
  * elapsed-action and point-time readings keep their local word order. */
 function cadenceBeforeDuration(input: InstructionActionRealizationInput & SelectedTimeInput): boolean {
@@ -1809,7 +1814,11 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
         const relation = localizeAdviceRelation(arg.relation!, c.locale) ?? arg.relation;
         if (amount || text) companionsText += ` ${relation} ${amount ?? ""}${amount && text ? " " : ""}${text ?? ""}`;
       }
-      return `${c.label}${themeText}${c.manner ? " " + c.manner : ""}${substance || substanceAmount ? ` ${materialRelation} ${amountText}${substance ?? ""}` : ""}${companionsText}${time ? ` ${time}` : ""}`;
+      const modifier = c.manner ? " " + c.manner : "";
+      const vehicle = substance || substanceAmount ? ` ${materialRelation} ${amountText}${substance ?? ""}` : "";
+      const tail = mannerFollowsVehicle(c, substanceArg) ? vehicle + modifier : modifier + vehicle;
+      const duration = cadenceBeforeDuration(c) ? " " + realizeDurationArgument(c, "for ") : "";
+      return c.label + themeText + tail + companionsText + (time ? " " + time : "") + duration;
     }
     case "site-relation": {
       const object = siteRelationObject(c);
@@ -1999,7 +2008,10 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
         if (amount || text) companionsText += `${relation}${text ?? ""}${text && amount ? " " : ""}${amount ?? ""}`;
       }
       const direct = primaryAmount && !theme && !substanceText ? thaiAsciiSeparated(themeText) : themeText;
-      return `${c.label}${direct}${thaiAsciiSeparated(c.manner)}${substanceText}${companionsText}${time ?? ""}`;
+      const modifier = thaiAsciiSeparated(c.manner);
+      const tail = mannerFollowsVehicle(c, substanceArg) ? substanceText + modifier : modifier + substanceText;
+      const duration = cadenceBeforeDuration(c) ? " " + realizeDurationArgument(c, "เป็นเวลา ") : "";
+      return c.label + direct + tail + companionsText + (time ?? "") + duration;
     }
     case "site-relation": {
       const object = siteRelationObject(c);

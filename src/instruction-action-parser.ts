@@ -3933,9 +3933,30 @@ function mixSubstanceArguments(c: ActionArgumentParseContext): ParsedActionArgum
     : measuredVehicle ? argumentStart : absolutePrimary;
   const completeSuffix = secondary?.role === AdviceArgumentRole.Amount && secondaryIndex > absolutePrimary &&
     secondaryIndex + 1 === semanticArgumentBounds(parts, originalSubstanceStart, materialEnd).endExclusive;
-  const substanceEnd = completeSuffix ? secondaryIndex : materialEnd;
+  let substanceEnd = completeSuffix ? secondaryIndex : materialEnd;
   let substance = quantifiedEntityArgument(
     parts, originalSubstanceStart, substanceEnd, input, offset, AdviceArgumentRole.Substance, options);
+  // Keep the registered vehicle intact. Only a complete nominal followed
+  // by its own lexical Manner licenses distinct, non-overlapping spans.
+  // A postnominal measurement can finish the vehicle before the modifier.
+  let finalManner: AdviceArgument | undefined;
+  if (!completeSuffix && absolutePrimary + 1 < substanceEnd && !substance?.components?.length) {
+    const tail = terminalMannerArgument(parts, absolutePrimary + 1, substanceEnd, input, offset, options);
+    if (tail?.argument.conceptId) {
+      const quantity = substance?.quantity && parseQuantityArgument(
+        parts, originalSubstanceStart, substanceEnd, input, offset, options);
+      if (!substance?.conceptId && !substance?.coding?.code ||
+          quantity?.span?.end === offset + parts[tail.start - 1].sourceEnd) {
+        const vehicle = quantifiedEntityArgument(parts, originalSubstanceStart, tail.start,
+          input, offset, AdviceArgumentRole.Substance, options, undefined, quantity);
+        if (vehicle?.conceptId || vehicle?.coding?.code) {
+          substance = vehicle;
+          substanceEnd = tail.start;
+          finalManner = tail.argument;
+        }
+      }
+    }
+  }
   // A selected measured nominal already owns its quantity and needs no lookup.
   const prefix = substance?.quantity ? undefined : qualitativeAmountPrefix(
     parts, materialStart, absolutePrimary, materialEnd, input, offset, definition, options);
@@ -3989,6 +4010,7 @@ function mixSubstanceArguments(c: ActionArgumentParseContext): ParsedActionArgum
   } else pushArgument(args, substance);
 
   pushArgument(args, secondary);
+  pushArgument(args, finalManner);
   if (precedingLocations) for (const location of precedingLocations) pushArgument(args, location);
   const parsed = finishMixArguments(c, args, materialTailIndex, materialTailEnd, materialTailRelation, temporalTail, nominalTail);
   if (measuredVehicle) parsed.ownsAmount = true;
@@ -4984,7 +5006,11 @@ function buildActionFrame(
   // the relation already selected for the head's first complement.
   const independentlyGovernedTimes = args.length > 1 && args.every(arg => arg.role === AdviceArgumentRole.Time) &&
     args.some(arg => arg.relation) && args.some(arg => !arg.relation);
-  const frameRelation = coordinatedActivities || independentlyGovernedTimes ||
+  // A complete manner lexeme can include a relation word. Its first
+  // word cannot separately govern an independent Time on this head.
+  const directManner = relIndex === argumentStart && args.length === 1 &&
+    args[0].role === AdviceArgumentRole.Manner && args[0].conceptId && !args[0].relation;
+  const frameRelation = coordinatedActivities || independentlyGovernedTimes || directManner ||
     parsed.ownsFrameRelation || parsed.tailRelationIndex === relIndex ? undefined
     : relation ?? secondaryActivityRelation;
   if (definition.argumentParser === "preposed-duration" &&
