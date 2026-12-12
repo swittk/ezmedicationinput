@@ -3887,6 +3887,111 @@ function resolvedLocatedObject(context: HpsgClauseContext, starts: LexicalBounda
  * administration. In particular a Site, Container or Manner can be a local
  * procedure complement. A provisional Object on a measured medication must
  * survive intact or have all its source accounted for by the selected dose. */
+/** Experiment: isolate a proved interface between two actual local
+ * argument owners. The speculative chart can retain both lexical
+ * interpretations; on missing ownership the original chart reopens. */
+function separateOvertArgumentOwners(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const inventory = prepareInstructionCandidates(context).actions;
+  if (inventory.length < 2) return;
+  const { tokens, limit } = context;
+  const nominal = (frame: AdviceFrame) => {
+    if (frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence) return;
+    let port: AdviceFrame["args"][number] | undefined;
+    for (const arg of frame.args) {
+      if (arg.role !== AdviceArgumentRole.Site && arg.role !== AdviceArgumentRole.Destination &&
+          arg.role !== AdviceArgumentRole.Object) continue;
+      if (!arg.span || !arg.relation || !(arg.coding?.code || arg.conceptId) || port) return;
+      port = arg;
+    }
+    return port?.span ? port : undefined;
+  };
+  for (let i = 1; i < inventory.length; i++) {
+    const a = selectedActionOrigin(inventory[i - 1].frame), b = selectedActionOrigin(inventory[i].frame);
+    const first = nominal(a), second = nominal(b);
+    if (a === b || !first?.span || !second?.span || first.role !== second.role ||
+        first.relation !== second.relation || a.span.end >= b.span.start ||
+        equalStructuredValues(first.coding, second.coding) && first.conceptId === second.conceptId) continue;
+    const left = tokenSpanForSource(context, a.span), right = tokenSpanForSource(context, b.span);
+    if (!left || !right || !left.start || right.start >= limit || left.end >= right.start) continue;
+    const marker = starts[left.end]?.find(({ sign }) => sign?.type === "connector-sign" &&
+      sign.span.end === right.start &&
+      (sign.synsem.cont.coordinationMarker?.coordination === "conjunction" ||
+       sign.synsem.cont.coordinationMarker?.coordination === "disjunction") &&
+      !sign.synsem.cont.coordinationMarker.implicit)?.sign;
+    if (!marker || selectedActionOrigin(independentSuccessor(starts, marker, true) ?? a) !== b) continue;
+    // Crossing lexical coverage is a genuine observer: it can bind the
+    // boundary as an internal argument rather than this conjunction.
+    let crossing = false;
+    for (let start = left.start; start < marker.span.start && !crossing; start++) {
+      for (const { sign } of starts[start] ?? []) {
+        if (sign?.span.end && sign.span.end > marker.span.start) { crossing = true; break; }
+      }
+    }
+    if (crossing) continue;
+    const cut = marker.span.start, body = marker.span.end;
+    const alternative = marker.synsem.cont.coordinationMarker?.coordination === "disjunction";
+    let closureStart = left.start;
+    // An earlier explicit conjunction may be a real observer of the
+    // later conjunction or disjunction. Track its actual contributing
+    // head across selected local arguments in either case.
+    const priorLink = starts[left.start - 1]?.find(({ sign }) => sign?.type === "connector-sign" &&
+      sign.span.end === left.start && sign.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+      !sign.synsem.cont.coordinationMarker.implicit)?.sign;
+    if (priorLink) for (let j = i - 2; j >= 0; j--) {
+      const owner = selectedActionOrigin(inventory[j].frame);
+      if (owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality) break;
+      if (!owner.args.length || !owner.args.some(arg => arg.span)) continue;
+      const actual = tokenSpanForSource(context, owner.span);
+      if (!actual || actual.end > priorLink.span.start) break;
+      let reach = actual.end;
+      for (let pos = reach; pos < priorLink.span.start && pos <= reach; pos++) {
+        for (const { sign } of starts[pos] ?? []) {
+          if (sign?.synsem.cont.eventSyntax?.kind === "phrase" &&
+              sign.span.end <= priorLink.span.start && sign.span.end > reach) reach = sign.span.end;
+        }
+      }
+      if (reach === priorLink.span.start) closureStart = actual.start;
+      break;
+    }
+    const matches = (live: AdviceFrame | undefined, original: AdviceFrame, argument: AdviceFrame["args"][number]) =>
+      !!live && selectedActionOrigin(live) === original &&
+      live.args.some(candidate => candidate.role === argument.role && candidate.relation === argument.relation &&
+        candidate.span?.start === argument.span?.start && candidate.span?.end === argument.span?.end &&
+        equalStructuredValues(candidate.coding, argument.coding) && candidate.conceptId === argument.conceptId);
+    return {
+      admits(start: number, end: number) {
+        // The producer for the whole source can connect the two native
+        // subcharts. An interior interval cannot repeatedly clone the
+        // same conjunction with different untouched prefixes.
+        // The first real owner can still form the complete compound:
+        // a postposed dependent may observe both recipients together.
+        return !start || start >= closureStart || end <= body;
+      },
+      owns(root: HpsgSign) {
+        const value = root.synsem.cont.utterance;
+        if (!value || value.pending || value.members.some(m => m.allowance || m.choice?.nested ||
+          !alternative && m.choice)) return false;
+        let aMember = -1, bMember = -1;
+        for (let j = 0; j < value.members.length; j++) {
+          const frames = value.members[j].synsem.valence.instructionActions;
+          if (frames?.some(frame => matches(frame, a, first))) aMember = j;
+          if (frames?.some(frame => matches(frame, b, second))) bMember = j;
+        }
+        if (aMember < 0 || bMember <= aMember || !value.links.some(l => l.from === aMember && l.to === bMember &&
+          l.kind === (alternative ? "alternative" : "coordination") && !l.implicit && !l.condition &&
+          l.sourceRange.start === tokens[cut].sourceStart && l.sourceRange.end === tokens[body - 1].sourceEnd)) return false;
+        if (!alternative) return true;
+        const firstChoice = value.members[aMember].choice, secondChoice = value.members[bMember].choice;
+        if (!firstChoice || !secondChoice || firstChoice.groupId !== secondChoice.groupId ||
+            firstChoice.branchId === secondChoice.branchId) return false;
+        // The two linked native choices are separate. A third or correlated
+        // branch is still an outside observer and needs the complete chart.
+        return value.members.every((member, index) => !member.choice || index === aMember || index === bMember);
+      }
+    };
+  }
+}
+
 function procedureBeforeAdministration(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const actions = prepareInstructionCandidates(context).actions;
   if (actions.length < 2) return;
@@ -4188,6 +4293,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (sequence) return sequence;
       const selectedActivities = completeSelectedActivityCover(context, starts, UTTERANCE_RULE);
       if (selectedActivities) return selectedActivities;
+      const owners = separateOvertArgumentOwners(context, starts);
+      if (owners) return owners;
       const terminal = terminalProcedureAfterDose(context, starts);
       if (terminal) return terminal;
       const terminalQualifier = selectedTerminalQualifiers(context, starts);
