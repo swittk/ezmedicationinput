@@ -2,7 +2,7 @@
  * and the existing grammar renderer, never FHIR rows or persistence markers.
  * Display stays separate from executable interpretation: unknown expressions
  * and boundaries remain visible without inventing values or event dates. */
-import { AdviceForce, AdviceRelation } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdviceRelation } from "../types";
 import type { FormatBatchOptions, FormatOptions, FhirCoding, FhirR6PrimitiveElement, MedicationCondition, FhirDayOfWeek, CanonicalSigClause, CanonicalDoseExpr, CanonicalScheduleExpr } from "../types";
 import type {
   CanonicalCourse,
@@ -1229,6 +1229,33 @@ export function componentTranslation(member: CanonicalAdministration, locale: st
   return getPrimitiveTranslation(member.provenance?.data._text as FhirR6PrimitiveElement | undefined, locale);
 }
 
+/** The member end note already renders this exact Until complement,
+ * including the disjunction. Only the normalized display copy can omit
+ * that occurrence. Leave independent, edited and unresolved owners intact. */
+function withEndResultCovered(clause: CanonicalSigClause, boundary: CanonicalBoundary): CanonicalSigClause {
+  const graph = clause.instructionGraph, owner = graph?.primaryOwnership, dose = owner?.dose;
+  if (boundary.anchor !== "unresolved" || !boundary.description || !clause.schedule?.duration ||
+      !graph || graph.actions.length !== 1 || graph.relations?.length || owner?.administrationActionIndex !== 0 ||
+      dose?.actionIndex !== 0 || dose.preparation || owner.unresolvedFollowUpDose) return clause;
+  const action = graph.actions[0];
+  if (action.polarity || action.modality || action.args[dose.argumentIndex]?.role !== AdviceArgumentRole.Amount)
+    return clause;
+  const index = action.args.findIndex(arg => arg.role === AdviceArgumentRole.Result &&
+    arg.relation === AdviceRelation.Until && arg.span?.end === action.span.end);
+  if (index < 0) return clause;
+  const result = action.args[index], end = action.span.end, start = end - boundary.description.length;
+  if (!result.span || graph.sourceText.slice(start, end) !== boundary.description ||
+      graph.sourceText.slice(result.span.start, end) !== result.text ||
+      !graph.connectorSpans?.some(link => link.coordination === "disjunction" &&
+        link.start === start && link.end <= result.span!.start)) return clause;
+  const args = action.args.slice();
+  args.splice(index, 1);
+  const relation = action.relation === AdviceRelation.Until ? undefined : action.relation;
+  const argumentIndex = dose.argumentIndex > index ? dose.argumentIndex - 1 : dose.argumentIndex;
+  return { ...clause, instructionGraph: { ...graph, actions: [{ ...action, relation, args }],
+    primaryOwnership: { ...owner, dose: { ...dose, argumentIndex } } } };
+}
+
 function formatCanonicalBaseNative(
   a: CanonicalAdministration,
   style: "short" | "long",
@@ -2093,11 +2120,15 @@ export function formatCanonicalCourse(
             const { count: _count, countMax: _countMax, ...recurrence } = display.schedule.recurrence;
             display = { ...display, schedule: { ...display.schedule, recurrence } };
           }
+          let displayClause = display === component ? clause : undefined;
+          if (displayClause && component.phaseEnd && style === "long" && !customFormatter &&
+              options?.realizationMode !== "roundtrip" && !options?.i18n)
+            displayClause = withEndResultCovered(displayClause, component.phaseEnd);
           const recognized = formatCanonicalBaseNative(
             display,
             style,
             hasOffsets ? { ...options, includeTimesPerDaySummary: false } : options,
-            display === component ? clause : undefined,
+            displayClause,
             environment,
             component,
             authored,
