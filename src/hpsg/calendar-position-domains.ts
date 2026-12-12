@@ -1,5 +1,6 @@
 import type { EventTiming, TextRange } from "../types";
 import { selectedActionOrigin } from "./action-binding";
+import { positionAgreement } from "./utterance";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgPhraseRule, HpsgSign } from "./signature";
 
@@ -15,12 +16,35 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
       head.synsem.head.method.doseReference || head.synsem.head.method.procedureHead ||
       head.synsem.valence.instructionActions?.length !== 1) return;
   const action = head.synsem.valence.instructionActions[0];
-  const amount = starts[head.span.end]?.length === 1 ? starts[head.span.end]![0].sign : undefined;
+  // Ask for the sole measured argument, not a sole lexical reading.
+  // A modifier entirely inside the Amount may still project by the
+  // ordinary rules. All readings remain in the first member.
+  const entrance = starts[head.span.end];
+  if (!entrance) return;
+  let amount: HpsgSign | undefined;
+  for (const { sign } of entrance) {
+    if (!sign || sign.type !== "dose-sign") continue;
+    if (amount) return;
+    amount = sign;
+  }
   const dose = amount?.synsem.head.dose;
   if (!amount || amount.type !== "dose-sign" || action.polarity || action.modality || !dose?.unit ||
       dose.value === undefined || dose.range || dose.comparator || dose.defaulted ||
       !dose.actionBinding || dose.actionBinding.preparation ||
       selectedActionOrigin(dose.actionBinding.frame) !== selectedActionOrigin(action)) return;
+  if (entrance.length > 1) {
+    // Preserve the full staged rank relation when the lexical
+    // selector itself competes with interior constituents.
+    if (utterance) return;
+    // An interior Amount with its own selected predicate is an
+    // independent lexical entrance, even at identical numeric values.
+    for (let j = amount.span.start + 1; j < amount.span.end; j++)
+      if (starts[j]?.some(({ sign }) => sign?.synsem.head.dose?.actionBinding)) return;
+    for (const { sign } of entrance) if (sign !== amount &&
+        (sign?.type !== "event-modifier-sign" || sign.span.end >= amount.span.end ||
+          sign.synsem.cont.eventSyntax?.kind !== "modifier" || sign.synsem.valence.instructionActions ||
+          sign.synsem.nonlocal || sign.warnings?.length)) return;
+  }
   for (let i = 1; i < limit; i++) if (tokens[i - 1].sourceEnd > tokens[i].sourceStart) return;
   const members: { end: number; day: string; when?: EventTiming; clock?: string; timeRange: TextRange; dayRange: TextRange; link?: HpsgSign }[] = [];
   const daysSeen = new Set<string>();
@@ -84,6 +108,21 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
     low = link.span.end;
   }
   if (members.length < 2 || members[members.length - 1].link) return;
+  if (entrance.length > 1) {
+    // If adjacent positions can share a schedule, they must compete
+    // as a single head as well as independently measured members.
+    const projection = (m: typeof members[number]) => ({
+      day: m.day, time: m.when ?? m.clock, event: m.when,
+      firstDay: m.dayRange.start, lastDay: m.dayRange.start,
+      firstTime: m.timeRange.start, lastTime: m.timeRange.start
+    });
+    let previous = projection(members[0]);
+    for (let i = 1; i < members.length; i++) {
+      const current = projection(members[i]);
+      if (!positionAgreement.incompatible(previous, current)) return;
+      previous = current;
+    }
+  }
   // A competing lexical observer or additional Amount keeps the ordinary
   // chart. This check includes signs at interior positions, not just paths.
   for (let i = amount.span.end; i < limit; i++) for (const { sign } of starts[i] ?? []) {
@@ -156,6 +195,8 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
       const u = root.synsem.cont.utterance;
       if (u?.kind !== kind || u.pending || u.members.length !== members.length || u.links.length !== members.length - 1)
         return false;
+      if (entrance.length > 1 &&
+          u.members[0].synsem.head.dose?.actionBinding?.argument !== dose.actionBinding!.argument) return false;
       const group = u.members[0].choice?.groupId, branches = kind === "alternative" ? new Set<string>() : undefined;
       for (let i = 0; i < members.length; i++) {
         const m = members[i], member = u.members[i], { head, valence } = member.synsem, schedule = head.schedule;
