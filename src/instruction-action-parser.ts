@@ -7374,6 +7374,7 @@ export function instructionActionLexicalCandidates(
     let preparedMedium: AdviceArgument | undefined;
     let terminalMethodManner: AdviceArgument | undefined;
     let completedValence: ReturnType<typeof buildActionFrame>;
+    let indicatedAmount: { complete: NonNullable<typeof completedValence>; end: number } | undefined;
     let alternativeResultEnd: number | undefined;
     let measuredRepeat: ReturnType<typeof buildActionFrame>;
     let measuredReference: AdviceArgument | undefined;
@@ -7408,6 +7409,13 @@ export function instructionActionLexicalCandidates(
         const complete = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
           options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
         const args = complete?.frame.args;
+        // A selected Amount can end immediately before an indication.
+        // Keep the longer nominal in competition until its provider has
+        // resolved all arguments, including a possible qualified Object.
+        if (!indicatedAmount && complete && definition.definesDose && args?.[0]?.role === AdviceArgumentRole.Amount &&
+            args[0].quantity?.unit && args.some(arg => arg.span?.end === parts[index - 1].sourceEnd &&
+              (arg === args[0] || arg.role === AdviceArgumentRole.Time)))
+          indicatedAmount = { complete, end: index };
         if (args?.[0]?.role === AdviceArgumentRole.Object &&
             args.some(arg => arg.span?.end === parts[index - 1].sourceEnd &&
               (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration &&
@@ -8461,8 +8469,14 @@ export function instructionActionLexicalCandidates(
       // The coordinator and its nominal never become this head's direct Object.
       end = argumentStart;
     }
-    const built = completedValence ?? buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
+    let built = completedValence ?? buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
       options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+    if (indicatedAmount && !completedValence && indicatedAmount.end < end &&
+        !built?.frame.args.some(arg => arg.role !== AdviceArgumentRole.Amount &&
+          hasAdviceArgumentFacts(arg.role === AdviceArgumentRole.Time ? { ...arg, relation: undefined } : arg))) {
+      built = indicatedAmount.complete;
+      end = indicatedAmount.end;
+    }
     if (!built) continue;
     if (referenceCadence && measuredReference && built.frame.args.indexOf(measuredReference) >= 0)
       built.frame.args.push(referenceCadence);
