@@ -97,7 +97,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  positionAgreement, guardedMemberDomains, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, sameProcedureSite, selectUtteranceDefaults, utterancePhraseRule
+  positionAgreement, guardedMemberDomains, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -2898,10 +2898,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // A competing Route still needs at least one actual Time
   // selected by the Hold. A wholly unmatched target keeps its
   // independent form and route alternatives.
-  // A bare preparation can still be shared by every branch of a
-  // routed Action. Only a local procedure with its own cadence and
-  // indication establishes a separate left member at this boundary.
-  if (route && !restriction?.count && !(choice && indicated)) return;
+  if (route && !restriction?.count && !choice) return;
   // Both a form's route and an authored Route can accompany every
   // member of the selected partition. An explicit Route must also
   // keep its own source on each actual administration.
@@ -3101,7 +3098,12 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // Reuse their argument boundaries and verify them up to the actual join.
   const prefix = canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)
     ? selectedDirectiveDomains(context, starts, end) : undefined;
-  if (choice && route && !procedure && !prefix) return;
+  const fronted = choice && !prefix && !procedure && step && step.span.start === context.tokens[0].sourceStart &&
+    step.span.end === (indicated ? context.tokens[indicated.start - 1]?.sourceEnd : context.tokens[end - 1].sourceEnd) &&
+    untimedProcedureStep(step) ? selectedActionOrigin(step) : undefined;
+  // A procedure with its own cadence can close independently.
+  // An untimed step must travel with the one shared dose instead.
+  if (choice && route && !fronted && (!indicated || !procedure && !prefix)) return;
   // A sequence marker can also express coordination. Do not
   // distribute a measured hold over an undosed procedure once
   // its own Site and every medication position are closed.
@@ -3174,7 +3176,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   function ownsWeekdayChoice(u: NonNullable<HpsgSynsem["cont"]["utterance"]>, from: number): boolean {
     if (!choice || !following || !choicePositions?.length) return false;
     const rows = u.members, initial = rows[from], group = initial.choice?.groupId;
-    if (!group || initial.sourceRange.start !== source) return false;
+    if (!group || initial.sourceRange.start !== (from ? source : fronted?.span.start)) return false;
     const branches = new Set<string>();
     let day = -1, held = false;
     let position = 0;
@@ -3185,6 +3187,15 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
           selectedActionOrigin(binding.administration ?? binding.frame) !== owner ||
           b.valence.prn || !b.head.method || !selectedActionOwnsMethod(owner, b.head.method) ||
           !ownsRoute(b) || !ownsTimes(row, row.synsem)) return false;
+      if (!from) {
+        const actions = b.valence.instructionActions, prior = actions?.[0], recipient = actions?.[1];
+        if (!prior || !recipient || !untimedProcedureStep(prior) || selectedActionOrigin(prior) !== fronted ||
+            b.valence.site?.actionOwner !== prior || selectedActionOrigin(recipient) !== owner ||
+            prior.span.end !== context.tokens[end - 1].sourceEnd ||
+            !b.cont.instructionRelations?.some(r => r.kind === AdviceRelation.Then && r.implicit &&
+              r.from.action === prior && r.to.action === recipient &&
+              r.sourceRange.start === edge.start && r.sourceRange.end === edge.end)) return false;
+      }
       const changed = index === from || row.choice.branchId !== rows[index - 1].choice?.branchId;
       if (changed) {
         if (branches.has(row.choice.branchId) || day >= 0 && position !== choicePositions.length) return false;
@@ -3205,6 +3216,10 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     }
     return held && position === choicePositions.length && branches.size === choice.days.length;
   }
+  function sharedPreparation(sign: HpsgSign): boolean {
+    const u = sign.synsem.cont.utterance;
+    return !!u && !u.pending && !u.mealPattern && !!u.members[0]?.choice && ownsWeekdayChoice(u, 0);
+  }
   function localInstruction(sign: HpsgSign): boolean {
     const u = sign.synsem.cont.utterance;
     return !!u && !u.pending && !u.mealPattern &&
@@ -3212,7 +3227,8 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   }
   return {
     rankedPartition: !!restriction,
-    compareRoots: localSite || joinedSite ? (a: HpsgSign, b: HpsgSign) =>
+    compareRoots: fronted ? (a: HpsgSign, b: HpsgSign) =>
+      Number(sharedPreparation(a)) - Number(sharedPreparation(b)) : localSite || joinedSite ? (a: HpsgSign, b: HpsgSign) =>
       Number(localInstruction(a)) - Number(localInstruction(b)) : undefined,
     broaden(rejected: HpsgSign): boolean {
       const group = rejected.synsem.cont.utterance;
@@ -3262,6 +3278,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       const u = root.synsem.cont.utterance;
       if (!u || u.pending || u.mealPattern || transfer && !transfer.provides(root) ||
           !assignedHold(u.members)) return false;
+      if (fronted) return ownsWeekdayChoice(u, 0);
       for (const join of u.links) {
         if (join.kind !== "independent" || !join.implicit || join.condition ||
             join.sourceRange.start !== edge.start || join.sourceRange.end !== edge.end ||

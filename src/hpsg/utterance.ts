@@ -28,7 +28,7 @@ import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAd
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
-import { selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
+import { ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
@@ -10833,6 +10833,45 @@ function extendsSharedEventChoice(sign: HpsgSign, phrase: HpsgUtterance, phase: 
         (link.kind !== "coordination" || link.phaseBoundary)) return false;
   return true;
 }
+/** A fronted procedure can qualify an entire measured choice. The
+ * choice must repeat one actual Action and Amount. Its own local
+ * Site and optional Manner stay with the
+ * procedure. A timed or separately measured head remains independent. */
+export function untimedProcedureStep(step: AdviceFrame): boolean {
+  const site = step.args[0];
+  return step.force === AdviceForce.Sequence && !step.polarity && !step.modality &&
+    step.predicate.semanticClass !== "administration" && site?.role === AdviceArgumentRole.Site &&
+    !site.relation && !!site.span && site.span.end === selectedActionOrigin(step).span.end &&
+    !!(site.conceptId || site.coding?.code) && (step.args.length === 1 && site.span.end === step.span.end ||
+      step.args.length === 2 && step.args[1].role === AdviceArgumentRole.Manner &&
+      step.args[1].span?.end === step.span.end && ownsProcedureIndication(step, step.args[1]));
+}
+
+function preparationForChoice(sign: HpsgSign, value: HpsgUtterance): boolean {
+  const first = value.members[0], choice = first.choice;
+  if (!choice || choice.nested || value.pending || value.mealPattern || sign.span.start || sign.warnings?.length) return false;
+  const { head, valence: v, cont, nonlocal } = sign.synsem, steps = v.instructionActions, markers = cont.instructionRelationMarkers;
+  if (head.dose || head.schedule || head.route || v.prn || v.instructionCondition || v.instructionReferences ||
+      cont.condition || cont.guard || nonlocal?.scopeRequirements?.length ||
+      steps?.length !== 1 || markers?.length !== 1 || !markers[0].implicit || markers[0].kind !== AdviceRelation.Then ||
+      v.site?.actionOwner !== steps[0] || !untimedProcedureStep(steps[0]) ||
+      steps[0].span.end > markers[0].sourceRange.start || markers[0].sourceRange.end > first.sourceRange.start) return false;
+  const donor = first.synsem.head.dose?.actionBinding;
+  if (!donor || donor.preparation) return false;
+  const origin = selectedActionOrigin(donor.administration ?? donor.frame);
+  let other = false;
+  for (const member of value.members) {
+    const s = member.synsem, binding = s.head.dose?.actionBinding;
+    if (member.phase !== first.phase || member.allowance || member.choice?.groupId !== choice.groupId ||
+        member.choice.nested || !binding || binding.preparation || binding.argument !== donor.argument ||
+        selectedActionOrigin(binding.administration ?? binding.frame) !== origin ||
+        !s.head.method || !selectedActionOwnsMethod(origin, s.head.method) || !s.head.schedule?.dayOfWeek?.length ||
+        s.valence.site || s.valence.prn || s.valence.instructionCondition || s.cont.condition || s.cont.guard) return false;
+    if (member.choice.branchId !== choice.branchId) other = true;
+  }
+  return other;
+}
+
 function sharedAdjunct(sign: HpsgSign, phrase: HpsgUtterance, phase: number): boolean {
   const s = sign.synsem;
   if (s.head.schedule?.timingReference === "previous-weekday-complement") return false;
@@ -11699,7 +11738,8 @@ function extend(
   const continuation = headSide === "left" && anatomical ? linkedCalendarScope(value, adjunct) : undefined;
   const distinctEvent = event?.timing && edge > 0 && !anatomical && !targets &&
     separateRecipientEvent(value.members[edge - 1], value.members[edge], event, adjunct);
-  const distribute = !!continuation || patternHead || patternRoute || Boolean(mealRelation) || course ||
+  const preparation = headSide === "right" && !!value.members[0].choice && preparationForChoice(adjunct, value);
+  const distribute = preparation || !!continuation || patternHead || patternRoute || Boolean(mealRelation) || course ||
     !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase);
   // The pending conjunct retains its actual Clock while the shared head and
   // any later cadence are still outside this daughter.
@@ -11710,7 +11750,7 @@ function extend(
   // Keep the selected withholding daughter until its whole recipient
   // domain is known. An unmatched nominal Amount can still be proved
   // incompatible at closure without discarding the warning.
-  const entirePhrase = guarded && !!conditional || cadence || !!continuation || adjunct.type === "utterance-adjunct-phrase" ||
+  const entirePhrase = preparation || guarded && !!conditional || cadence || !!continuation || adjunct.type === "utterance-adjunct-phrase" ||
     headSide === "right" && Boolean(adjunct.synsem.valence.instructionCondition?.predicate);
   // A preposed calendar modifier belongs to its actual adjacent Amount.
   // Shared Times can retain that owner; a new authored Amount opens a new scope.
