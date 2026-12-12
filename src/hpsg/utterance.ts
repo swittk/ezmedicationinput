@@ -4374,6 +4374,66 @@ function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
     guard.targetStart <= amount.start && amount.end <= guard.targetEnd;
 }
 
+/** An elided Method may leave an Object or Time on the first Action
+ * spanning several following recipients. Once every Amount, link and
+ * Event is selected, discharge only fully covered provisional arguments.
+ * Retain the first Action's own selected Time and Amount. */
+function selectMeasuredSeries(members: HpsgUtteranceMember[], links: HpsgUtteranceLink[], context: HpsgClauseContext) {
+  const first = members[0], s = first.synsem, binding = s.head.dose?.actionBinding, owner = binding?.frame;
+  if (!owner || first.choice || !s.head.dose?.unit || !binding?.argument.span || binding.administration || binding.preparation ||
+      owner.span.end <= members[1].sourceRange.end || owner.span.end !== members[members.length - 1].sourceRange.end ||
+      owner.polarity || owner.modality || s.valence.instructionActions?.length !== 1 ||
+      s.valence.instructionActions[0] !== owner || owner.args.indexOf(binding.argument) < 0 ||
+      s.head.method?.headClass !== "administration" || !selectedActionOwnsMethod(owner, s.head.method) ||
+      s.cont.eventSelections?.length !== 1 || links.length !== members.length - 1) return;
+  const local = s.cont.eventSelections[0], ownTime = local.timing?.arguments;
+  if (!local.owner || selectedActionOrigin(local.owner) !== selectedActionOrigin(owner) ||
+      local.representation !== "schedule" || !ownTime?.length || local.source.end !== first.sourceRange.end ||
+      binding.argument.span.end > local.source.start) return;
+  const ranges: TextRange[] = [binding.argument.span, local.source];
+  const times: AdviceArgument[] = [];
+  for (let i = 1; i < members.length; i++) {
+    const item = members[i], link = links[i - 1], sign = memberSigns.get(item);
+    if (!sign || sign.synsem !== item.synsem || item.daughters || item.allowance) return;
+    const m = item.synsem, amount = doseSource(sign);
+    if (link.kind !== "coordination" || link.condition || link.implicit || link.from !== i - 1 || link.to !== i ||
+        m.valence.instructionActions?.length || m.head.dose?.actionBinding || !amount ||
+        m.head.dose?.unit !== s.head.dose?.unit || m.head.dose?.defaulted || m.valence.prn ||
+        amount.start !== item.sourceRange.start || amount.start < link.sourceRange.end ||
+        members[i - 1].sourceRange.end > link.sourceRange.start || item.choice || item.phase !== first.phase) return;
+    ranges.push(link.sourceRange, amount);
+    const event = m.cont.eventSelections?.[0];
+    if (event?.representation === "schedule" && event.timing && !event.owner &&
+        event.source.start >= amount.end && event.source.end === item.sourceRange.end) {
+      ranges.push(event.source);
+      for (const time of event.timing.arguments) times.push(time);
+    } else {
+      const anchor = m.valence.temporal?.eventAnchors?.[0];
+      if (!anchor?.bare || anchor.owner || anchor.selectedScope !== "administration" ||
+          anchor.sourceRange.start < amount.end || anchor.sourceRange.end !== item.sourceRange.end) return;
+      ranges.push(anchor.sourceRange);
+    }
+  }
+  const omitted: AdviceArgument[] = [];
+  for (const arg of owner.args) {
+    if (arg === binding.argument) continue;
+    const span = arg.span;
+    if (!span || span.start < links[0].sourceRange.end || arg.quantity || span.end > owner.span.end) return;
+    if (arg.role === AdviceArgumentRole.Time) {
+      if (!times.some(time => equalStructuredValues(time, arg))) return;
+    } else if (arg.role !== AdviceArgumentRole.Object || !unannotatedCoordinatedArgument(arg) ||
+        !times.some(time => time.span?.start === span.start && time.relation === arg.relation)) return;
+    omitted.push(arg);
+  }
+  if (!omitted.length || !coordinatedTokensCovered(context.tokens, [], [],
+      { start: binding.argument.span.start, end: owner.span.end }, ranges)) return;
+  const base = selectActionArguments(owner, omitted);
+  const span = { start: owner.span.start, end: local.source.end };
+  const frame = preserveSelectedActionOrigin(base, { ...base, args: base.args.concat(ownTime), span,
+    relation: ownTime[0].relation, sourceText: context.state.input.slice(span.start, span.end) });
+  members[0] = changedMember(first, publishSelectedAdministrationAction(s, s.head.method, frame, [frame]));
+}
+
 /** A fronted measurement can select a whole series of independently
  * timed Amounts. Require the same signed antecedent on each, including
  * an elided Method whose own measured target has no Action frame. */
@@ -12688,6 +12748,8 @@ function join(
       adjuncts.push(selected);
     }
   }
+  if (members.length > 2 && connective.kind === "coordination" && !adjuncts.length)
+    selectMeasuredSeries(members, links, context);
   if (alternativeScope) adjuncts.push(alternativeScope);
   return adjuncts.length ? { kind: connective.kind, members, links, adjuncts } : { kind: connective.kind, members, links };
 }
