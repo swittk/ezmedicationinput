@@ -4530,6 +4530,14 @@ export function bindSelectedActionEvents(
     ...(changes.length ? { changes } : {}) };
 }
 
+/** The selected Time covers this entire domain of governed clocks. */
+export function selectedRelativeClockChoice(argument: AdviceArgument, clocks: readonly HpsgClockDaughter[]): boolean {
+  return argument.role === AdviceArgumentRole.Time && !!argument.clockAlternatives?.length &&
+    clocks.length > 1 && argument.span?.start === clocks[0].sourceRange.start &&
+    argument.span.end === clocks[clocks.length - 1].sourceRange.end &&
+    clocks.every(item => item.relation === AdviceRelation.Before || item.relation === AdviceRelation.After);
+}
+
 /** One selected Time must retain both Clock arguments and the particular
  * connective between them. A shared head by itself is not an OR owner. */
 export function ownsClockAlternative(

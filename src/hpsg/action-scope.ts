@@ -13,7 +13,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { selectedRelativeClockChoice, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A refinement keeps the coordination selected by its lexical heads. */
@@ -915,7 +915,8 @@ function relativeClockChoice(
     else if (part.clockAlternatives && part.span && part.span.start <= range.start && range.end <= part.span.end) {
       if (range.end === part.span.end) cursor++;
     } else return;
-    const limit = { relation: clock.relation, time: clock.values[0] } as const;
+    const quantity = clock.arguments[0].quantity;
+    const limit = { relation: clock.relation, time: clock.values[0], ...(quantity ? { quantity } : {}) } as const;
     if (i) {
       const previous = clocks[i - 1].sourceRange;
       const between = (r: TextRange) => previous.end <= r.start && r.end <= range.start;
@@ -975,10 +976,23 @@ export function bindSelectedRelativeClockDaughters(
     for (const argument of clock.arguments ?? []) {
       const span = argument.span;
       if (argument.role !== AdviceArgumentRole.Time || argument.relation !== clock.relation ||
-          !span || span.start < clock.sourceRange.start || span.end > clock.sourceRange.end ||
-          args.some(value => value.span && value.span.start < span.end && span.start < value.span.end)) continue;
-      if (args === owner.args) args = args.slice();
-      args.push(argument);
+          !span || span.start < clock.sourceRange.start || span.end > clock.sourceRange.end) continue;
+      const index = args.findIndex(value => value.span && value.span.start < span.end && span.start < value.span.end);
+      if (index >= 0) {
+        // A lexical Action may already carry the point at the right edge
+        // of the selected measure. The whole Time discharges that same slot.
+        const point = args[index];
+        if (!argument.quantity || point.quantity || point.clockAlternatives || point.relationAlternatives ||
+            point.role !== argument.role || point.relation !== argument.relation || !point.normalized ||
+            point.normalized !== argument.normalized || point.span!.end !== span.end || point.span!.start <= span.start ||
+            args.some((other, j) => j !== index && other.span && other.span.start < span.end && span.start < other.span.end))
+          continue;
+        if (args === owner.args) args = args.slice();
+        args[index] = argument;
+      } else {
+        if (args === owner.args) args = args.slice();
+        args.push(argument);
+      }
       end = Math.max(end, clock.sourceRange.end);
     }
     if (args === owner.args) continue;
@@ -1038,10 +1052,7 @@ export function selectClockDaughters(
     const relative = (clock.relation === "before" || clock.relation === "after") &&
       (selected.argument?.role === AdviceArgumentRole.Time &&
         (selected.argument.relation === clock.relation ||
-          selected.argument.clockAlternatives?.length &&
-          selected.argument.span?.start === clocks[0].sourceRange.start &&
-          selected.argument.span.end === clocks[clocks.length - 1].sourceRange.end &&
-          clocks.every(item => item.relation === "before" || item.relation === "after")) ||
+          selectedRelativeClockChoice(selected.argument, clocks)) ||
        !owner && dose && clock.arguments?.some(value =>
          value.role === AdviceArgumentRole.Time && value.relation === clock.relation));
     const selectedScope = targetOwner || relative ? "procedure" : selected.attachmentClass;

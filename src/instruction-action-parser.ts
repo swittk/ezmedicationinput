@@ -3678,7 +3678,7 @@ function trailingTimeArgument(
       if (relationHasGrammarFeature(governor, "activityFallback")) relativeStart = clocks?.relativeStart;
     }
     const time = timeArgumentFromParts(parts, index, end, input, true, options, true, governor);
-    if (time) return { start: index, coordinatedClock: index === relativeStart && isClockTimeArgument(time),
+    if (time) return { start: index, coordinatedClock: relativeStart !== undefined && index >= relativeStart && isClockTimeArgument(time),
       argument: time.quantity
       ? { ...time, span: rangeFor(parts, index, end, offset) } : time };
   }
@@ -3688,12 +3688,19 @@ function trailingTimeArgument(
 const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let time = trailingTimeArgument(c.parts, c.argumentStart, c.segmentEnd, c.input, c.options, c.relIndex, c.relation, c.offset);
   let completeMeasuredTime = false;
+  let clockStart = time?.coordinatedClock && !c.amount && c.relIndex > c.argumentStart ? c.relIndex : undefined;
   let elapsed: AdviceArgument | undefined;
   if (time && !time.argument.quantity && c.duration?.span) {
     const measuredRelationIndex = partIndexAfterAbsoluteSourceEnd(c.parts, c.duration.span.end, c.offset);
     const relationToken = measuredRelationIndex === undefined ? undefined : c.parts[measuredRelationIndex];
     const measuredRelation = relationToken ? actionArgumentRelation(key(relationToken)) : undefined;
     const start = partIndexForAbsoluteSourceStart(c.parts, c.duration.span.start, c.offset);
+    // A measure immediately before the first Clock governor stays outside
+    // the lexical Object. The selected Clock phrase owns its displacement.
+    if (clockStart !== undefined && measuredRelationIndex === clockStart &&
+        c.duration.quantity && !c.duration.relation && start !== undefined && start > c.argumentStart) {
+      clockStart = start;
+    } else if (start === undefined || clockStart !== undefined && start <= clockStart) clockStart = undefined;
     const event = timeArgumentFromParts(c.parts, time.start, c.segmentEnd, c.input, true, c.options);
     if (measuredRelationIndex !== undefined && measuredRelationIndex < time.start &&
         (measuredRelation === AdviceRelation.Before || measuredRelation === AdviceRelation.After) &&
@@ -3738,14 +3745,13 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     c.parts.slice(c.relIndex + 1, time.start).every(part => EVENT_ARTICLE_TOKENS.has(key(part)));
   // Independently governed Clock daughters close on the selected Action.
   // Their connector and governors cannot be absorbed by its direct Object.
-  const pending = time?.coordinatedClock && c.relIndex > c.argumentStart && !c.duration && !c.amount;
   const objectEnd = Math.min(c.separableParticleIndex ?? c.segmentEnd,
-    timeRelation || terminalDuration || pending ? c.relIndex : time?.start ?? c.segmentEnd);
+    clockStart ?? (timeRelation || terminalDuration ? c.relIndex : time?.start ?? c.segmentEnd));
   const object = objectEnd > c.argumentStart
     ? argumentFromParts(c.parts, c.argumentStart, objectEnd, c.input, AdviceArgumentRole.Object, c.options)
     : undefined;
-  if (pending && object)
-    return { args: [object], semanticEnd: c.relIndex, ownsFrameRelation: true, tailRelationIndex: -1 };
+  if (clockStart !== undefined && object)
+    return { args: [object], semanticEnd: objectEnd, ownsFrameRelation: true, tailRelationIndex: -1 };
   // The selected Amount owns this whole nominal. Keep complete registered
   // objects and any additional target wording; only its untyped copy is empty.
   const amountOnly = object?.role === AdviceArgumentRole.Object && !object.conceptId &&
@@ -6302,8 +6308,15 @@ function referenceClocksAt(
   }
   // The list reached another relative governor instead of a bare
   // Clock. Preserve its argument slot for the existing suffix reader.
-  const relativeStart = args && governedTimeEnd !== undefined && next > end && next < governedTimeEnd &&
-    resolveActionRelationSurfaceByGrammarFeature(key(parts[next]), "activityFallback") ? next + 1 : undefined;
+  let relativeStart: number | undefined;
+  if (args && governedTimeEnd !== undefined && next > end && next < governedTimeEnd) {
+    const offsetMeasure = durationArgumentAt(parts, next, governedTimeEnd, input, offset);
+    const governor = offsetMeasure?.span && !offsetMeasure.relation
+      ? partIndexAfterAbsoluteSourceEnd(parts, offsetMeasure.span.end, offset) : next;
+    if (governor !== undefined && governor < governedTimeEnd &&
+        resolveActionRelationSurfaceByGrammarFeature(key(parts[governor]), "activityFallback"))
+      relativeStart = governor + 1;
+  }
   return args && { args, end, extent, alternative, relativeStart };
 }
 

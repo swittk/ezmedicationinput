@@ -2,7 +2,7 @@ import { measurementTextTranslation } from "./instruction-graph-fhir";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
 import { STARTS_LETTER_OR_NUMBER, ENDS_LETTER_OR_NUMBER } from "./unicode-patterns";
 import type { HpsgSynsem, HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
-import { ownsProcedureIndication, selectsCompleteSite, preserveSelectedActionOrigin, selectedActionOccurrences, selectedActionOrigin, selectedOpaqueCoordination } from "./hpsg/action-binding";
+import { selectedRelativeClockChoice, ownsProcedureIndication, selectsCompleteSite, preserveSelectedActionOrigin, selectedActionOccurrences, selectedActionOrigin, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { authoredWarningOccurrence } from "./instruction-occurrence";
 import { equalStructuredValues } from "./stable-structure";
@@ -994,10 +994,12 @@ export function buildInstructionGraph(
   // It has no exact scheduled time that could carry its meaning.
   const clockOwner = selectedPrimaryAction && selection.clocks?.length
     ? program.frames[fullInputFrames.indexOf(selectedPrimaryAction)] : undefined;
-  const relativeClock = clockOwner && selection.clocks?.some(clock => clock.owner === clockOwner &&
+  const clocks = selection.clocks;
+  const relativeClock = clockOwner && clocks?.some(clock => clock.owner === clockOwner &&
     clock.selectedScope === "procedure" && (clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After) &&
     clock.arguments?.some(argument => argument.role === AdviceArgumentRole.Time && argument.relation === clock.relation &&
-      clockOwner.args.some(value => value.span && argument.span && value.span.start === argument.span.start &&
+      clockOwner.args.some(value => selectedRelativeClockChoice(value, clocks) ||
+        value.span && argument.span && value.span.start === argument.span.start &&
         value.role === AdviceArgumentRole.Time && value.relation === argument.relation &&
         (value.span.end > argument.span.end || value.span.end === argument.span.end &&
           sameAdviceArgumentMeaning(value, argument)))));

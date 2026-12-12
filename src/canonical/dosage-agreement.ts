@@ -547,7 +547,14 @@ function sameClockAlternatives(
   left: AdviceArgument["clockAlternatives"], right: AdviceArgument["clockAlternatives"], state?: ComparisonState
 ): boolean {
   if (left === right) return true;
-  const key = (limit: NonNullable<typeof left>[number]) => limit.relation + limit.time;
+  // Share the comparison's quantity equivalence within these windows. The
+  // same clock with a different displacement denotes a different limit.
+  const limits: NonNullable<typeof left> = [];
+  const key = (limit: NonNullable<typeof left>[number]) => {
+    const index = limits.findIndex(other => other.relation === limit.relation && other.time === limit.time &&
+      other.quantity?.comparator === limit.quantity?.comparator && sameArgumentQuantity(other.quantity, limit.quantity));
+    return String(index < 0 ? limits.push(limit) - 1 : index);
+  };
   const window = (option: NonNullable<typeof left>[number]) => {
     if (!option.and?.length) return key(option);
     const bounds = [key(option), ...option.and.map(key)];

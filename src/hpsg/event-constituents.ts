@@ -979,7 +979,8 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
 
 function eventMother(context: HpsgClauseContext, acceptMother: HpsgMotherAcceptance | undefined,
   left: HpsgSign, right: HpsgSign,
-  type: HpsgType, syntax: HpsgEventSyntax | { kind: "meal-qualifier"; nominal: HpsgEventNominal },
+  type: HpsgType, syntax: HpsgEventSyntax | { kind: "meal-qualifier"; nominal: HpsgEventNominal } |
+    { kind: "measured-clock"; clock: HpsgClockDaughter },
   headSide: "left" | "right" = "left"): HpsgSign | undefined {
   // A material accompaniment has no temporal offset slot. Its nominal
   // may still own a quantity, and a separate Duration can govern the course.
@@ -1014,7 +1015,13 @@ function eventMother(context: HpsgClauseContext, acceptMother: HpsgMotherAccepta
         daughters.some(daughter => daughter.quantity?.minutes !== first?.minutes ||
           daughter.quantity?.bound !== first?.bound)) return undefined;
   }
-  const synsem: HpsgSynsem = syntax.kind === "meal-qualifier" ? {
+  const synsem: HpsgSynsem = syntax.kind === "measured-clock" ? {
+    ...right.synsem,
+    // A displaced limit contributes its selected clock valence, never
+    // the unshifted clock as a free administration point or shared cadence.
+    head: {},
+    valence: { ...right.synsem.valence, temporal: { ...right.synsem.valence.temporal, clocks: [syntax.clock] } }
+  } : syntax.kind === "meal-qualifier" ? {
     head: left.synsem.head, cont: { ...left.synsem.cont, eventSyntax: undefined },
     valence: { ...left.synsem.valence, instructions: [{ attachment: "administration",
       text: source(context, syntax.nominal.start, syntax.nominal.end) }] }
@@ -2238,6 +2245,9 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
   daughterKeys: [
     { left: ordinaryEventDaughter, right: ordinaryEventDaughter },
     { left: ordinaryEventDaughter, right: implicitEventDaughter },
+    { left: sign => sign.synsem.cont.eventSyntax?.kind === "measure",
+      right: sign => sign.type === "schedule-sign" && !sign.construction &&
+        !!sign.synsem.valence.temporal?.clocks?.[0].relation },
     { left: sign => {
         const value = sign.synsem.cont.eventSyntax;
         return value?.kind === "clock-reference" && !value.link;
@@ -2263,6 +2273,24 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     if (l.kind === "phrase" && l.selection.representation === "condition" ||
         r?.kind === "phrase" && r.selection.representation === "condition") return undefined;
     if (!r) {
+      // A displacement selects an independently governed lexical Clock.
+      // Complete that one daughter before the normal coordination and Action
+      // ownership rules consume it. A range cannot supply a scalar offset.
+      if (l.kind === "measure" && right.type === "schedule-sign" && !right.construction) {
+        const clocks = right.synsem.valence.temporal?.clocks;
+        const clock = clocks?.length === 1 && clocks[0];
+        if (!clock || clock.owner || clock.selectedScope || clock.arguments?.length !== 1 ||
+            clock.values.length !== 1 || l.quantity.ranged || !licensesTrailingEventOffset(l.quantity) ||
+            clock.relation !== AdviceRelation.Before && clock.relation !== AdviceRelation.After) return undefined;
+        const span = sourceRange(context, left.span.start, right.span.end);
+        const { value, unit, bound } = l.quantity;
+        const comparator = l.quantity.comparator ?? (bound === "minimum" ? ">=" : bound === "maximum" ? "<=" : undefined);
+        const argument: AdviceArgument = { ...clock.arguments[0], span, authoredPhrase: true,
+          text: source(context, left.span.start, right.span.end),
+          quantity: { value, unit, ...(comparator ? { comparator } : {}) } };
+        return eventMother(context, acceptMother, left, right, "event-complement-phrase",
+          { kind: "measured-clock", clock: { ...clock, sourceRange: span, arguments: [argument] } }, "right");
+      }
       if (!implicitEventDaughter(right)) return undefined;
       const rs = right.synsem;
       if (rs.valence.site?.range && !rs.head.method && !rs.head.dose && !rs.head.schedule) {

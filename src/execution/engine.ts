@@ -1506,6 +1506,18 @@ function clockBoundary(time: string): string {
 
 function matchesBoundary(time: string, limit: AdviceClockLimit): boolean {
   const boundary = clockBoundary(limit.time);
+  // A measured displacement cannot be weakened to the whole open
+  // interval. Only a configured round at the actual offset can match.
+  if (limit.quantity) {
+    const { value, range, comparator } = limit.quantity;
+    const unit = getQuantityDurationUnit(limit.quantity);
+    const scale = unit && INFUSION_TIME_SECONDS[unit];
+    if (!scale || value === undefined || !Number.isFinite(value) || value < 0 || range || comparator) return false;
+    const target = parseClockParts(boundary), actual = parseClockParts(time);
+    const delta = ((actual.hour - target.hour) * 3600 + (actual.minute - target.minute) * 60 +
+      actual.second - target.second) * 1000 + actual.milliseconds - target.milliseconds;
+    return delta === (limit.relation === "before" ? -1 : 1) * value * scale * 1000;
+  }
   return limit.relation === "before" ? time < boundary : time > boundary;
 }
 
@@ -1517,12 +1529,12 @@ function matchesWindow(time: string, option: AdviceClockLimit & { and?: AdviceCl
 
 /** Each repeated limit with the same relation belongs to one chronological
  * round. A single limit with that relation applies to all rounds. */
-function orderedLimits(limits: string[] | undefined, count: number): string[] | undefined {
+function orderedLimits(limits: AdviceClockLimit[] | undefined, count: number): AdviceClockLimit[] | undefined {
   if (!limits) return;
   if (limits.length !== 1 && limits.length !== count) incompatibleRounds();
   // primaryRoundLimits built these arrays for this request.
-  for (let i = 0; i < limits.length; i++) limits[i] = clockBoundary(limits[i]);
-  return limits.sort();
+  for (const limit of limits) limit.time = clockBoundary(limit.time);
+  return limits.sort((a, b) => a.time < b.time ? -1 : a.time > b.time ? 1 : 0);
 }
 
 function checkAdministrationRounds(dosage: CanonicalAdministration, clocks: readonly string[]): void {
@@ -1533,11 +1545,11 @@ function checkAdministrationRounds(dosage: CanonicalAdministration, clocks: read
   const after = orderedLimits(limits.after, clocks.length);
   // Disjoint early and late limits cannot both describe the same round.
   // Overlapping limits describe a shared window for every round.
-  const paired = clocks.length === 2 && before?.length === 1 && after?.length === 1 && before[0] <= after[0];
+  const paired = clocks.length === 2 && before?.length === 1 && after?.length === 1 && before[0].time <= after[0].time;
   for (let i = 0; i < clocks.length; i++) {
     const time = clocks[i];
-    if (before && (!paired || i === 0) && time >= before[before.length === 1 ? 0 : i]) incompatibleRounds();
-    if (after && (!paired || i === 1) && time <= after[after.length === 1 ? 0 : i]) incompatibleRounds();
+    if (before && (!paired || i === 0) && !matchesBoundary(time, before[before.length === 1 ? 0 : i])) incompatibleRounds();
+    if (after && (!paired || i === 1) && !matchesBoundary(time, after[after.length === 1 ? 0 : i])) incompatibleRounds();
     if (limits.choices) for (const options of limits.choices) {
       let admitted = false;
       for (const option of options) {
@@ -1551,8 +1563,9 @@ function checkAdministrationRounds(dosage: CanonicalAdministration, clocks: read
 /** One owner for fallback clocks and daily-versus-period frequency routing.
  * Enumeration, historical counts and supply retain their own window loops. */
 function resolveFrequencyCadence(
-  timing: CanonicalTiming, effectiveRepeat: CanonicalRecurrence, config: NextDueDoseConfig,
-  coding = executionTimingCoding(timing), capture = false, dosage?: CanonicalAdministration
+  dosage: CanonicalAdministration, timing: CanonicalTiming, effectiveRepeat: CanonicalRecurrence,
+  config: NextDueDoseConfig, coding = executionTimingCoding(timing), capture = false,
+  waking?: { wakeClock: string; sleepClock: string }
 ): { origins?: ClockOrigins; clocks: string[]; anchors?: CanonicalRecurrence["anchors"]; daily: boolean; configured: boolean } {
   let configuredClocks = false;
   let eventEntries: ExpandedTime[] | undefined;
@@ -1669,22 +1682,29 @@ function resolveFrequencyCadence(
     }
     result.origins = origins;
   }
-  if (dosage && result.daily) checkAdministrationRounds(dosage, result.clocks);
+  if (waking) {
+    const { wakeClock, sleepClock } = waking;
+    result.clocks = result.clocks.filter(clock => sleepClock < wakeClock
+      ? clock >= wakeClock || clock < sleepClock : clock >= wakeClock && clock < sleepClock);
+    if (!result.clocks.length) result.clocks.push(wakeClock);
+  }
+  if (result.daily || waking) checkAdministrationRounds(dosage, result.clocks);
   return result;
 }
 /** Resolve execution cadence without changing the authored recurrence:
  * an omitted daily frequency means once; QOD uses alternate-day institution
  * clocks, while hourly codes and intervals retain elapsed spacing. */
 function executionRecurrence(
-  timing: CanonicalTiming | undefined, config: NextDueDoseConfig, origins?: ResolvedClockOrigins
+  dosage: CanonicalAdministration, config: NextDueDoseConfig, origins?: ResolvedClockOrigins
 ): CanonicalRecurrence | undefined {
+  const timing = dosage.schedule;
   let repeat = timing?.recurrence;
   if (repeat?.frequencyUnresolved && repeat.frequency === undefined && repeat.frequencyMax === undefined &&
       !repeat.clocks?.length && !repeat.anchors?.length &&
       !repeat.activityTiming?.length && !timing?.explicitEvents?.length) {
     const coding = executionTimingCoding(timing!);
     if (!isRegisteredTimingCoding(coding) &&
-        !resolveFrequencyCadence(timing!, repeat, config, coding).clocks.length)
+        !resolveFrequencyCadence(dosage, timing!, repeat, config, coding).clocks.length)
       throw new MedicationQuantityCalculationError("frequency-unresolved",
         "The authored administration frequency is unknown. Resolve that frequency or supply an independent cadence before execution; the original annotation remains retained.");
   }
@@ -1707,7 +1727,7 @@ function executionRecurrence(
       // Only the execution copy receives ordinary daily clinic clocks. The
       // authored interval, occurrence allowance and course bounds stay intact.
       const daily: CanonicalRecurrence = { frequency: repeat.frequency, period: 1, periodUnit: DurationUnit.Day };
-      const resolved = resolveFrequencyCadence({ recurrence: daily }, daily, config, undefined, !!origins);
+      const resolved = resolveFrequencyCadence(dosage, { recurrence: daily }, daily, config, undefined, !!origins);
       if (origins) origins.derived = resolved.origins;
       repeat = { ...repeat, clocks: resolved.clocks };
     }
@@ -1718,7 +1738,7 @@ function executionRecurrence(
   const meaning = isRegisteredTimingCoding(coding) ? timingCodeMeaning(coding) : undefined;
   const descriptor = meaning ? timingPreviewDescriptor(meaning) : undefined;
   if (descriptor?.when?.length && descriptor.frequency === undefined && descriptor.period === undefined) {
-    const resolved = resolveFrequencyCadence(timing, repeat, config, coding, !!origins);
+    const resolved = resolveFrequencyCadence(dosage, timing, repeat, config, coding, !!origins);
     if (origins && !resolved.anchors) origins.derived = resolved.origins;
     // An event anchor retains its signed day shift at the existing expansion
     // owner; clinic-selected clocks still have ordinary clock precedence.
@@ -1727,7 +1747,7 @@ function executionRecurrence(
   if (descriptor && isStandardTimingCoding(coding) && descriptor.period === repeat.period &&
       descriptor.periodUnit === repeat.periodUnit && repeat.frequency === (descriptor.frequency ?? 1) &&
       (repeat.periodUnit === DurationUnit.Week || repeat.periodUnit === DurationUnit.Month)) {
-    const resolved = resolveFrequencyCadence(timing, repeat, config, coding, !!origins);
+    const resolved = resolveFrequencyCadence(dosage, timing, repeat, config, coding, !!origins);
     if (resolved.clocks.length) {
       if (origins) origins.derived = resolved.origins;
       return { ...repeat, clocks: resolved.clocks };
@@ -1742,7 +1762,7 @@ function executionRecurrence(
     // Count-restricted SIG shorthand keeps the same alternate-day clinic grid
     // without claiming an unrestricted standard identity on the prescription.
     const cadence = { ...repeat, frequency: 1, period: 2, periodUnit: DurationUnit.Day };
-    const resolved = resolveFrequencyCadence(timing, cadence, config, coding, !!origins);
+    const resolved = resolveFrequencyCadence(dosage, timing, cadence, config, coding, !!origins);
     if (origins) origins.derived = resolved.origins;
     return { ...cadence, clocks: resolved.clocks };
   }
@@ -1777,8 +1797,13 @@ function licensedDailyRangeRecurrence(
 }
 /** Standard codes must agree with one another and overlap a complete repeat.
  * A disjoint frequency/period range cannot make contradictory facts executable. */
-function requireConsistentTimingCode({ schedule: timing }: CanonicalAdministration): void {
+function requireConsistentTimingCode({ schedule: timing, syntax }: CanonicalAdministration): void {
   const repeat = timing?.recurrence;
+  // Elapsed stepping has no daily round allocation to check against
+  // a selected clock window. Do not silently run through its excluded hours.
+  if (syntax?.instructionGraph && repeat && usesIntervalCadence(repeat) &&
+      !timing?.explicitEvents?.length && !repeat.clocks?.length && !repeat.anchors?.length &&
+      primaryRoundLimits(syntax.instructionGraph)?.choices?.length) incompatibleRounds();
   const codings = timing?.code?.coding;
   if (!codings?.length) return;
   let cadence: number | undefined;
@@ -6671,7 +6696,7 @@ function independentPreludePointProjection(
   let usesOriginClock = true;
   for (const member of members) {
     const dosage = member.administration;
-    const cadence = executionRecurrence(dosage.schedule, config);
+    const cadence = executionRecurrence(dosage, config);
     // Only a common, resolved cadence can position this accepted point.
     // Absolute events and independently anchored members keep their owner.
     if (!member.completionPoint || member.recurrenceOrigin.getTime() !== start.getTime() ||
@@ -7388,6 +7413,7 @@ function isWakingHoursInterval(repeat: CanonicalRecurrence | undefined): boolean
 /** Execute WAKE as the daily recurrence origin and HS as the exclusive end of
  * the caller's configured waking window. Absent clocks are never guessed. */
 function generateWakingHoursIntervalSeries<T extends Occurrence = string>(
+  dosage: CanonicalAdministration,
   timing: CanonicalTiming,
   repeat: CanonicalRecurrence,
   config: NextDueDoseConfig,
@@ -7428,10 +7454,8 @@ function generateWakingHoursIntervalSeries<T extends Occurrence = string>(
   // An explicit daily frequency retains its institution clocks when the typed
   // event window admits them. An omitted frequency remains window-origin owned.
   const dailyClocks = window && !clockWindow && repeat.frequency === 1 && !usesIntervalCadence(repeat)
-    ? resolveFrequencyCadence(timing, repeat, config).clocks.filter(clock =>
-        overnight ? clock >= wakeClock || clock < sleepClock : clock >= wakeClock && clock < sleepClock)
+    ? resolveFrequencyCadence(dosage, timing, repeat, config, undefined, false, { wakeClock, sleepClock }).clocks
     : undefined;
-  if (dailyClocks && !dailyClocks.length) dailyClocks.push(wakeClock);
   const eveningIndex = overnight && dailyClocks ? dailyClocks.findIndex(clock => clock >= wakeClock) : 0;
   const firstDailyClock = eveningIndex > 0 ? eveningIndex : 0;
   const firstWindowDay = overnight && orderedAt
@@ -7633,7 +7657,7 @@ function weekdayTargetClock(
       repeat.periodMax !== undefined && repeat.periodMax !== 1 ||
       repeat.anchors?.length || repeat.clocks?.length || timing.explicitEvents?.length ||
       getAdministrationOffsetMinutes(one) !== undefined) unresolvedConditionAllocation(one);
-  const grid = resolveFrequencyCadence(timing, repeat, resolveExecutionConfig(options, zone));
+  const grid = resolveFrequencyCadence(one, timing, repeat, resolveExecutionConfig(options, zone));
   if (!grid.configured || grid.clocks.length !== repeat.frequency) unresolvedConditionAllocation(one);
   const matching = grid.clocks.filter(clock => targetSelectsClock(target, clock));
   if (matching.length !== 1) unresolvedConditionAllocation(one);
@@ -7892,7 +7916,7 @@ function nextDueDosesSingle(
   const config = resolveExecutionConfig(options, timeZone);
   const timing: CanonicalTiming | undefined = dosage.schedule;
   const clockOrigins: ResolvedClockOrigins | undefined = detail ? {} : undefined;
-  const repeat = executionRecurrence(timing, config, clockOrigins);
+  const repeat = executionRecurrence(dosage, config, clockOrigins);
   const clockOrigin = (options as PhaseCountOptions).clockOrigin;
   const calendarEligibility = (options as PhaseCountOptions).calendarEligibility;
   const boundsPeriod = validateRepeatBoundsPeriod(repeat, timeZone);
@@ -8001,6 +8025,7 @@ function nextDueDosesSingle(
   const calendarDays = resolveCalendarDaySelection(repeat, clockOrigin ?? baseTime, timeZone);
   const structuralOpening = (options as PhaseCountOptions).eligibleFrom;
   const wakingHours = generateWakingHoursIntervalSeries(
+    dosage,
     timing,
     repeat,
     config,
@@ -8136,7 +8161,7 @@ function nextDueDosesSingle(
     // Pure frequency schedules (e.g., BID/TID) rely on institution clocks that
     // clinicians expect. These can be overridden via configuration when
     // facilities use bespoke medication rounds.
-    const { clocks, daily, configured, origins } = resolveFrequencyCadence(timing, repeat, config, undefined, !!detail, dosage);
+    const { clocks, daily, configured, origins } = resolveFrequencyCadence(dosage, timing, repeat, config, undefined, !!detail);
     const emit: FrequencyOccurrence<Occurrence> | undefined = origins?.size
       ? (iso, entry) => withOccurrenceOrigin(iso, typeof entry === "string" ? origins.get(entry) : undefined)
       : undefined;
@@ -8270,7 +8295,7 @@ function derivePriorCountFromHistory(
     count += 1;
     return true;
   };
-  const waking = generateWakingHoursIntervalSeries(timing, repeat, config, orderedAt,
+  const waking = generateWakingHoursIntervalSeries(dosage, timing, repeat, config, orderedAt,
     orderedAt, from, timeZone, normalizedCount ?? 100000, dayFilter,
     enforceDayFilter, calendarDays, { clockOrigin, calendarEligibility });
   if (waking) return waking.length;
@@ -8375,7 +8400,7 @@ function derivePriorCountFromHistory(
     return generated.length;
   }
   if (repeat.frequency && repeat.period && repeat.periodUnit) {
-    const { clocks, daily, configured } = resolveFrequencyCadence(timing, repeat, config, undefined, false, dosage);
+    const { clocks, daily, configured } = resolveFrequencyCadence(dosage, timing, repeat, config, undefined, false);
     if (!daily) {
       const generated = generateFrequencyPerPeriodSeries(
           orderedAt,
@@ -9299,7 +9324,7 @@ function countScheduleEvents(
   clockReview?: PhaseCountOptions["clockReview"]
 ): number {
   const timing = dosage.schedule;
-  const repeat = executionRecurrence(timing, config);
+  const repeat = executionRecurrence(dosage, config);
   if (!timing || !repeat)
     throw new MedicationQuantityCalculationError("timing-required",
       "The dosage has no executable frequency or dosing time for supply calculation.");
@@ -9456,7 +9481,7 @@ function countScheduleEvents(
     return count;
   }
   if (repeat.frequency && repeat.period && repeat.periodUnit) {
-    const { clocks, daily, configured } = resolveFrequencyCadence(timing, repeat, config, undefined, false, dosage);
+    const { clocks, daily, configured } = resolveFrequencyCadence(dosage, timing, repeat, config, undefined, false);
     if (!daily) {
       const generated = generateFrequencyPerPeriodSeries(
         baseTime,
@@ -11351,7 +11376,7 @@ function requireResolvedSuccessorSupplyWindow(
     for (const member of latest.administrations) {
       const current = administrationAtResolvedOrigin(member.administration, member.recurrenceOrigin);
       const timing = current.schedule;
-      const repeat = executionRecurrence(timing, resolveExecutionConfig(options, zone));
+      const repeat = executionRecurrence(current, resolveExecutionConfig(options, zone));
       if (!repeat || !usesIntervalCadence(repeat) || repeat.clocks?.length ||
           repeat.anchors?.length || timing?.explicitEvents?.length) continue;
       const end = minDate(queryEnd, cycleOwnedAdministrationEnd(latest, member, eventCycleEnd));
@@ -12329,7 +12354,7 @@ function successorIntervalStart(
     !isWakingHoursInterval(repeat) &&
     !dosage.schedule?.explicitEvents?.length
   ) {
-    const cadence = executionRecurrence(dosage.schedule, resolveExecutionConfig(options ?? {}, zone)) ?? repeat;
+    const cadence = executionRecurrence(dosage, resolveExecutionConfig(options ?? {}, zone)) ?? repeat;
     // A matching elapsed code owns spacing, not an independent clock anchor.
     // Resolved daily/event clocks keep their existing origin instead.
     if (!cadence.clocks?.length && !cadence.anchors?.length && usesIntervalCadence(cadence)) {

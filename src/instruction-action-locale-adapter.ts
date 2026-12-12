@@ -1286,6 +1286,7 @@ function clockChoiceWording(arg: AdviceArgument, locale: string): string {
   const words: string[] = [];
   const addBound = (bound: NonNullable<AdviceArgument["clockAlternatives"]>[number]) => {
     const time = bound.time.length === 8 && bound.time.endsWith(":00") ? bound.time.slice(0, 5) : bound.time;
+    if (bound.quantity) words.push(translatedQuantity(bound.quantity, locale));
     words.push(localizeAdviceRelation(bound.relation, locale, "temporal") ?? bound.relation, time);
   };
   for (const option of arg.clockAlternatives) {

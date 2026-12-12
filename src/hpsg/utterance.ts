@@ -345,8 +345,12 @@ function clockAlternativeEvent(
 }
 function clockFragment(sign: HpsgSign): boolean {
   const s = sign.synsem;
+  // A governed clock constrains a Time. It cannot supply a bare
+  // administration position for an elided dose on the other side of OR.
   return !s.head.method && !s.head.dose && !s.valence.site &&
-    !s.valence.instructionActions?.length && Boolean(s.head.schedule?.timeOfDay?.length) && closed(sign);
+    !s.valence.instructionActions?.length && Boolean(s.head.schedule?.timeOfDay?.length) &&
+    !s.valence.temporal?.clocks?.some(clock =>
+      clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After) && closed(sign);
 }
 /** This is an open coordination body, not a closed administration. Its
  * provisional lexical head is outside the Amount and its own Time and
@@ -11289,9 +11293,16 @@ function postposedAdjunctHasLocalTiming(
       qualifiedMeasuredDirective(memberSigns.get(adjacent)!)) return true;
   if (priorRecurrence && (localPrn && last.end <= prn.sourceRange!.start ||
       localEvent && last.end <= attachedPrn.sourceRange!.start)) return true;
-  if (!clinicalPredicate) return false;
   const priorClock = priorTemporal?.clocks?.some(clock => clock.selectedScope !== "procedure" &&
     first.end <= clock.sourceRange.start && clock.sourceRange.end <= last.start);
+  // A directional Time owned by a distinct measured administration
+  // closes its local indication just as an independent recurrence does.
+  if (localPrn && priorClock && last.end <= localPrn.start && head.method &&
+      adjacentTemporal?.clocks?.some(clock => clock.owner && clock.selectedScope === "procedure" &&
+        selectedActionOwnsMethod(clock.owner, head.method!) && last.end <= clock.sourceRange.start &&
+        clock.sourceRange.end <= localPrn.start && clock.arguments?.some(arg =>
+          arg.quantity && clock.owner!.args.indexOf(arg) >= 0))) return true;
+  if (!clinicalPredicate) return false;
   const adjacentRecurrence = adjacentTemporal?.recurrenceRanges?.some(range =>
     last.end <= range.start && range.end <= predicate!.sourceStart);
   const adjacentClock = adjacentTemporal?.clocks?.some(clock => clock.selectedScope !== "procedure" &&

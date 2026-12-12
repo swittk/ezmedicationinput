@@ -1235,6 +1235,8 @@ export interface InstructionActionSemanticComponent {
 }
 
 export interface AdviceClockLimit {
+  /** A displacement belongs to this clock only, including within a window. */
+  quantity?: AdviceArgument["quantity"];
   relation: AdviceRelation.Before | AdviceRelation.After;
   time: string;
   source?: FhirExtension;

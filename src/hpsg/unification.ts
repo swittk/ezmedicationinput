@@ -1010,6 +1010,12 @@ function closesSelectedTemporalCoordination(
   if (!range || !alternative && marker.coordination !== "conjunction" ||
       left.cont.coordinationMarker && right.cont.coordinationMarker) return false;
   if (alternative && (!a?.clocks?.length || !b?.clocks?.length || events?.length)) return false;
+  // A list of actual administration points and a list of governed
+  // clock limits have different valence, even before selecting a head.
+  if (clocks && clocks.length > 1 &&
+      clocks.some(clock => clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After) &&
+      clocks.some(clock => clock.relation !== AdviceRelation.Before && clock.relation !== AdviceRelation.After))
+    return false;
   // A comma alone permits a measured Activity to qualify one exact
   // administration time. It does not supply an omitted second dose.
   if (marker.implicit && !alternative && eventSelections?.length === 1 &&

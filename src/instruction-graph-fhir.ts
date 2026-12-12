@@ -176,47 +176,7 @@ function clockLimitExtension(limit: AdviceClockLimit): FhirExtension {
   return { ...limit.source, url, valueTime: limit.time };
 }
 
-function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
-  const nested: FhirExtension[] = [];
-  add(nested, valueCode("role", argument.role));
-  const sourceRelation = addRelation(nested, "relation", argument.relation, argument.sourceRelationCoding);
-  for (const relation of argument.relationAlternatives ?? [])
-    add(nested, valueCode("relationAlternative", relation));
-  add(nested, valueString("text", argument.text || undefined));
-  add(nested, valueBoolean("authoredPhrase", argument.authoredPhrase));
-  if (argument.role === AdviceArgumentRole.Manner) add(nested, valueBoolean("asNeeded", argument.asNeeded));
-  add(nested, valueString("normalized", argument.normalized));
-  if (argument.clockAlternatives) for (const option of argument.clockAlternatives) {
-    const first = clockLimitExtension(option);
-    if (!option.and?.length && !option.windowId && !option.windowExtensions) nested.push(first);
-    else {
-      const extension = [first];
-      for (const limit of option.and ?? []) extension.push(clockLimitExtension(limit));
-      if (option.windowExtensions) extension.push(...option.windowExtensions);
-      const field: FhirExtension = { url: "clockWindowOption", extension };
-      if (option.windowId) field.id = option.windowId;
-      nested.push(field);
-    }
-  }
-  add(nested, valueString("conceptId", argument.conceptId));
-  add(nested, valueInteger("administrationTargetCount", argument.administrationTargetCount));
-  add(nested, valueCoding("coding", argument.coding));
-  for (const coding of argument.codings ?? []) {
-    nested.push({ url: "argumentCoding", valueCoding: wireCoding(coding) });
-  }
-  for (const component of argument.components ?? []) {
-    const parts: FhirExtension[] = [
-      { url: "role", valueCode: component.role },
-      { url: "text", valueString: component.text }
-    ];
-    add(parts, valueCoding("coding", component.coding));
-    addFieldSources(parts, component.sourceExtensions);
-    nested.push({ ...(component.sourceId ? { id: component.sourceId } : {}), url: "component", extension: parts });
-  }
-  if (argument.span) {
-    add(nested, valueInteger("spanStart", argument.span.start));
-    add(nested, valueInteger("spanEnd", argument.span.end));
-  }
+function appendArgumentQuantity(nested: FhirExtension[], argument: Pick<AdviceArgument, "quantity">): void {
   if (argument.quantity) {
     const quantity: FhirExtension[] = [];
     let displacedFields: FhirExtension[] | undefined;
@@ -279,6 +239,54 @@ function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
     }
     nested.push({ url: "quantity", extension: quantity });
   }
+}
+
+function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
+  const nested: FhirExtension[] = [];
+  add(nested, valueCode("role", argument.role));
+  const sourceRelation = addRelation(nested, "relation", argument.relation, argument.sourceRelationCoding);
+  for (const relation of argument.relationAlternatives ?? [])
+    add(nested, valueCode("relationAlternative", relation));
+  add(nested, valueString("text", argument.text || undefined));
+  add(nested, valueBoolean("authoredPhrase", argument.authoredPhrase));
+  if (argument.role === AdviceArgumentRole.Manner) add(nested, valueBoolean("asNeeded", argument.asNeeded));
+  add(nested, valueString("normalized", argument.normalized));
+  if (argument.clockAlternatives) for (const option of argument.clockAlternatives) {
+    const first = clockLimitExtension(option);
+    if (!option.quantity && !option.and?.length && !option.windowId && !option.windowExtensions) nested.push(first);
+    else {
+      const extension = [first];
+      if (option.quantity) appendArgumentQuantity(extension, option);
+      for (const limit of option.and ?? []) {
+        extension.push(clockLimitExtension(limit));
+        if (limit.quantity) appendArgumentQuantity(extension, limit);
+      }
+      if (option.windowExtensions) extension.push(...option.windowExtensions);
+      const field: FhirExtension = { url: "clockWindowOption", extension };
+      if (option.windowId) field.id = option.windowId;
+      nested.push(field);
+    }
+  }
+  add(nested, valueString("conceptId", argument.conceptId));
+  add(nested, valueInteger("administrationTargetCount", argument.administrationTargetCount));
+  add(nested, valueCoding("coding", argument.coding));
+  for (const coding of argument.codings ?? []) {
+    nested.push({ url: "argumentCoding", valueCoding: wireCoding(coding) });
+  }
+  for (const component of argument.components ?? []) {
+    const parts: FhirExtension[] = [
+      { url: "role", valueCode: component.role },
+      { url: "text", valueString: component.text }
+    ];
+    add(parts, valueCoding("coding", component.coding));
+    addFieldSources(parts, component.sourceExtensions);
+    nested.push({ ...(component.sourceId ? { id: component.sourceId } : {}), url: "component", extension: parts });
+  }
+  if (argument.span) {
+    add(nested, valueInteger("spanStart", argument.span.start));
+    add(nested, valueInteger("spanEnd", argument.span.end));
+  }
+  if (argument.quantity) appendArgumentQuantity(nested, argument);
   for (const locale of Object.keys(argument.i18n ?? {})) {
     const translated = argument.i18n?.[locale];
     if (!translated) continue;
@@ -600,6 +608,50 @@ function parseClockLimit(entry: FhirExtension): AdviceClockLimit | undefined {
   return limit;
 }
 
+function parseArgumentQuantity(quantity:FhirExtension):AdviceArgument["quantity"] {
+  let value:FhirExtension|undefined,low:FhirExtension|undefined,high:FhirExtension|undefined,unit:FhirExtension|undefined;
+  let comparatorExtensions:FhirR6Extension[]|undefined;
+  const quantityFields = quantity.extension;
+  if (quantityFields) for (let quantityIndex = 0; quantityIndex < quantityFields.length; quantityIndex++) {
+    const field = quantityFields[quantityIndex];
+    switch(field.url){
+    case "value":if(!value)value=field;break;case "low":if(!low)low=field;break;
+    case "high":if(!high)high=field;break;case "unit":if(!unit)unit=field;break;
+    default:
+      // The quantity decoder owns operators; unfamiliar annotations remain
+      // retained data beside them and must survive a graph rebuild.
+      (comparatorExtensions??=[]).push(field);break;
+    }
+  }
+  const amount=value?.valueDecimal,lower=low?.valueDecimal,upper=high?.valueDecimal,units=unit?.valueString;
+  const valueMetadata=quantityFieldMetadata(value,"valueDecimal"),lowMetadata=quantityFieldMetadata(low,"valueDecimal"),
+    highMetadata=quantityFieldMetadata(high,"valueDecimal"),unitMetadata=quantityFieldMetadata(unit,"valueString");
+  let fieldMetadata: NonNullable<AdviceArgument["quantity"]>["fieldMetadata"];
+  if (valueMetadata || lowMetadata || highMetadata || unitMetadata) {
+    fieldMetadata = {};
+    if (valueMetadata) fieldMetadata.value = valueMetadata;
+    if (lowMetadata) fieldMetadata.low = lowMetadata;
+    if (highMetadata) fieldMetadata.high = highMetadata;
+    if (unitMetadata) fieldMetadata.unit = unitMetadata;
+  }
+  const current=comparatorExtensions?quantityFromWire({extension:comparatorExtensions}):undefined;
+  const comparator=current?.comparator,comparatorElement=current?._comparator;
+  comparatorExtensions=current?.extension;
+  if (amount !== undefined || lower !== undefined || upper !== undefined || units !== undefined ||
+      comparator !== undefined || comparatorElement || comparatorExtensions?.length || fieldMetadata) {
+    const parsed: NonNullable<AdviceArgument["quantity"]> = {
+      value: amount,
+      range: lower !== undefined || upper !== undefined ? { low: lower, high: upper } : undefined,
+      unit: units
+    };
+    if (comparator) parsed.comparator = comparator;
+    if (comparatorElement) parsed.comparatorElement = comparatorElement;
+    if (comparatorExtensions) parsed.comparatorExtensions = comparatorExtensions;
+    if (fieldMetadata) parsed.fieldMetadata = fieldMetadata;
+    return parsed;
+  }
+}
+
 function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefined {
   let role:FhirExtension|undefined,text:FhirExtension|undefined,relation:FhirExtension|undefined,
     relationCoding:FhirExtension|undefined,normalized:FhirExtension|undefined,concept:FhirExtension|undefined,
@@ -698,8 +750,17 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
       let option: NonNullable<AdviceArgument["clockAlternatives"]>[number] | undefined;
       if (entry.url === "clockWindowOption") {
         let sources: FhirExtension[] | undefined;
+        let selected: AdviceClockLimit | undefined;
         for (const part of entry.extension ?? []) {
-          const limit = parseClockLimit(part);
+          if (selected && part.url === "quantity") {
+            const quantity = parseArgumentQuantity(part);
+            if (quantity) {
+              selected.quantity = quantity;
+              selected = undefined;
+              continue;
+            }
+          }
+          const limit = selected = parseClockLimit(part);
           if (!limit) (sources ??= []).push(part);
           else if (!option) option = limit;
           else (option.and ??= []).push(limit);
@@ -770,47 +831,8 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
   if(spanStart?.valueInteger!==undefined&&spanEnd?.valueInteger!==undefined)
     result.span={start:spanStart.valueInteger,end:spanEnd.valueInteger};
   if(quantity){
-    let value:FhirExtension|undefined,low:FhirExtension|undefined,high:FhirExtension|undefined,unit:FhirExtension|undefined;
-    let comparatorExtensions:FhirR6Extension[]|undefined;
-    const quantityFields = quantity.extension;
-    if (quantityFields) for (let quantityIndex = 0; quantityIndex < quantityFields.length; quantityIndex++) {
-      const field = quantityFields[quantityIndex];
-      switch(field.url){
-      case "value":if(!value)value=field;break;case "low":if(!low)low=field;break;
-      case "high":if(!high)high=field;break;case "unit":if(!unit)unit=field;break;
-      default:
-        // The quantity decoder owns operators; unfamiliar annotations remain
-        // retained data beside them and must survive a graph rebuild.
-        (comparatorExtensions??=[]).push(field);break;
-      }
-    }
-    const amount=value?.valueDecimal,lower=low?.valueDecimal,upper=high?.valueDecimal,units=unit?.valueString;
-    const valueMetadata=quantityFieldMetadata(value,"valueDecimal"),lowMetadata=quantityFieldMetadata(low,"valueDecimal"),
-      highMetadata=quantityFieldMetadata(high,"valueDecimal"),unitMetadata=quantityFieldMetadata(unit,"valueString");
-    let fieldMetadata: NonNullable<AdviceArgument["quantity"]>["fieldMetadata"];
-    if (valueMetadata || lowMetadata || highMetadata || unitMetadata) {
-      fieldMetadata = {};
-      if (valueMetadata) fieldMetadata.value = valueMetadata;
-      if (lowMetadata) fieldMetadata.low = lowMetadata;
-      if (highMetadata) fieldMetadata.high = highMetadata;
-      if (unitMetadata) fieldMetadata.unit = unitMetadata;
-    }
-    const current=comparatorExtensions?quantityFromWire({extension:comparatorExtensions}):undefined;
-    const comparator=current?.comparator,comparatorElement=current?._comparator;
-    comparatorExtensions=current?.extension;
-    if (amount !== undefined || lower !== undefined || upper !== undefined || units !== undefined ||
-        comparator !== undefined || comparatorElement || comparatorExtensions?.length || fieldMetadata) {
-      const parsed: NonNullable<AdviceArgument["quantity"]> = {
-        value: amount,
-        range: lower !== undefined || upper !== undefined ? { low: lower, high: upper } : undefined,
-        unit: units
-      };
-      if (comparator) parsed.comparator = comparator;
-      if (comparatorElement) parsed.comparatorElement = comparatorElement;
-      if (comparatorExtensions) parsed.comparatorExtensions = comparatorExtensions;
-      if (fieldMetadata) parsed.fieldMetadata = fieldMetadata;
-      result.quantity = parsed;
-    }
+    const parsed = parseArgumentQuantity(quantity);
+    if (parsed) result.quantity = parsed;
   }
   if(i18n)result.i18n=i18n;
   return result;
