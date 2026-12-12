@@ -19,7 +19,7 @@ import { guardedFollowUp, guardedPrnConjunct, hasPostfixGuard, mayLinkImplicitDi
 import { bareEventTime, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, bindSelectedRelativeClockDaughters, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { selectPreparedApplicationSite, selectedProcedureAmount, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { selectPreparedApplicationSite, selectedProcedureAmount, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, closedPreparationConsumerConflict, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -2708,7 +2708,7 @@ function dependentRepeatAmount(
       if (action.predicate.semanticClass !== "repeat" || range.end > action.span.start ||
           action.args.length && action.args[0].role !== AdviceArgumentRole.Object &&
           action.args[0].role !== AdviceArgumentRole.Amount &&
-          !(isIndicatedRepeatEvent(action.args[0]) && selectedProcedureAmount(action)))
+          !(repeatCadenceAdjunct(action.args[0]) && selectedProcedureAmount(action)))
         continue;
       // The measured Immediate antecedent cannot take a recurrence
       // beyond a second nominal. The Repeat must first discharge
@@ -2744,9 +2744,10 @@ function dependentRepeatAmount(
               context.sourceText?.(event.source.end, indication.start).trim() === "")) return undefined;
         time ??= activity;
       }
-      if (time) {
+      if (time || selectedPrnRepeatMaterial(action)) {
         const target = action.span.start >= right.tokens[0].sourceStart ? right : left;
-        const selected = selectedRepeatAmount(action, target, context, time);
+        const selected = time ? selectedRepeatAmount(action, target, context, time) :
+          directRepeatAmount(action, target, context);
         if (selected) return publishSelectedActionOccurrences(synsem, synsem.head.method,
           actions.map(value => value === action ? selected : value));
       }
@@ -8307,7 +8308,7 @@ function completeSelectedProcedureCoordination(
     first.args.length === 1 && (first.args[0].role === AdviceArgumentRole.Amount && first.args[0].quantity?.unit ||
       repeatMedicationReference(first.args[0]) || nominalRepeat(first)) && first;
   const timed = coordinated || scopes?.length === 1 && guardedRepeatTime(scopes[0]) ||
-    first && (selectedPrnRepeatTime(first) || timedNominalRepeat(first)) && first;
+    first && (selectedPrnRepeatTime(first) || selectedPrnRepeatMaterial(first) || timedNominalRepeat(first)) && first;
   const frame = timed || guardedNominal || (actions?.length === 1 ? first : undefined);
   const site = frame?.args.length === 1 ? frame.args[0] : undefined;
   const binding = dose.actionBinding, owner = binding && (binding.administration ?? binding.frame);

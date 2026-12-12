@@ -1,7 +1,7 @@
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { localAsNeededLabels } from "../locale-realization";
 import { defaultSymptomTextTranslations } from "../symptom-terminology";
-import { repeatCadenceAdjunct, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, selectedCadenceTimeArgument } from "./cadence-argument";
+import { repeatAccompaniment, repeatCadenceAdjunct, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, selectedCadenceTimeArgument } from "./cadence-argument";
 import { equalStructuredValues } from "../stable-structure";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
@@ -135,7 +135,8 @@ export function selectedProcedureAmount(frame: AdviceFrame): AdviceArgument | un
   // points before its own Amount. Stop at the first other role.
   let index = 0;
   while (index < frame.args.length && (frame.args[index].role === AdviceArgumentRole.Time ||
-      isIndicatedRepeatEvent(frame.args[index]))) index++;
+      isIndicatedRepeatEvent(frame.args[index]) ||
+      frame.predicate.semanticClass === "repeat" && repeatAccompaniment(frame.args[index]))) index++;
   // The point can already have closed with a local course.
   if (index && frame.predicate.semanticClass === "repeat" && eventCourseAt(frame, index)) index++;
   const amount = frame.args[index];
@@ -411,7 +412,7 @@ export function repeatIndicationWithCadence(
       // indication on the same procedure.
       action.span.end <= span.start && action.args.some(isIndicatedRepeatEvent) &&
         action.args.some((arg, i) => arg.span?.end === action.span.end && eventCourseAt(action, i)) ||
-      action.args.some(arg => (isElapsedRepeatReference(arg) || isIndicatedRepeatEvent(arg)) &&
+      action.args.some(arg => (isElapsedRepeatReference(arg) || repeatCadenceAdjunct(arg)) &&
         arg.span?.end === action.span.end && action.span.end <= span.start) ||
       temporal?.independentCadence && temporal.recurrenceRanges?.some(time =>
         span.end <= time.start || antecedent.head.schedule?.when?.[0] === EventTiming.Immediate &&
@@ -438,6 +439,20 @@ export function measuredRepeatActivity(action: AdviceFrame, event: HpsgEventSele
     (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After));
   if (measure && action.args.indexOf(measure) >= 0) return event.arguments.find(arg =>
     arg.role === AdviceArgumentRole.Activity && arg.relation === measure.relation && action.args.indexOf(arg) >= 0);
+}
+
+/** A locally indicated Repeat can select a Substance in addition
+ * to its nominal. It remains a material argument, never a Time. */
+export function selectedPrnRepeatMaterial(action: AdviceFrame): AdviceArgument | undefined {
+  if (action.predicate.semanticClass !== "repeat" || action.args.length !== 3 ||
+      action.force !== AdviceForce.Sequence || action.polarity === AdvicePolarity.Negate || action.modality) return;
+  const [first, second, manner] = action.args;
+  if (bindings.get(action)?.localPrn !== manner || !manner.span) return;
+  const material = repeatAccompaniment(second) ? second : repeatAccompaniment(first) ? first : undefined;
+  const nominal = material === second ? first : selectedProcedureAmount(action);
+  if (material?.span && nominal?.span && (nominal.role === AdviceArgumentRole.Amount ||
+      nominal.role === AdviceArgumentRole.Object) && nominal.span.end <= material.span.start &&
+      material.span.end <= manner.span.start && manner.span.end === action.span.end) return material;
 }
 
 /** A local indication and a Time selected by the very same Repeat.
@@ -4728,7 +4743,7 @@ export function bindSelectedActionEvents(
       !event.instruction.coding && !event.instruction.i18n &&
       (boundReading.arguments?.length === 1 && repeatCadenceAdjunct(boundReading.arguments[0]) &&
         bound.args.indexOf(boundReading.arguments[0]) >= 0 || measuredRepeatActivity(bound, boundReading)) &&
-      selectedPrnRepeatTime(bound);
+      (selectedPrnRepeatTime(bound) || selectedPrnRepeatMaterial(bound));
     // A quantified Event already selected on this procedure is a
     // Time argument. Its local row cannot also direct the prescription.
     const point = boundReading.arguments?.length === 1 && boundReading.arguments[0];

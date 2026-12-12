@@ -26,7 +26,7 @@ import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { cadenceTimeArgument, isIndicatedRepeatEvent, isLocalRepeatEvent } from "./hpsg/cadence-argument";
+import { cadenceTimeArgument, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment } from "./hpsg/cadence-argument";
 import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
@@ -7464,16 +7464,17 @@ export function instructionActionLexicalCandidates(
             end = index;
             break;
           }
-          // A selected clock or event closes the same valence as
-          // an elapsed interval. Its following PRN is a separate
-          // daughter, outside the point and the direct nominal.
+          // A selected clock, Event or WITH Substance can close
+          // the complement before its own indication. A Substance
+          // must accompany a single non-dosing direct nominal.
           if (index > argumentStart && (!definition.definesDose || measured?.unit) &&
               !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
             const complete = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
               options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
             const args = complete?.frame.args;
-            if (args && args.length >= 2 && args.some(arg => isIndicatedRepeatEvent(arg) &&
-                arg.span?.end === parts[index - 1].sourceEnd) &&
+            if (args && args.length >= 2 && args.some(arg => arg.span?.end === parts[index - 1].sourceEnd &&
+                (isIndicatedRepeatEvent(arg) || args.length === 2 &&
+                  !definition.definesDose && repeatAccompaniment(arg))) &&
                 args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Amount ||
                   repeatMedicationReference(arg))) {
               completedValence = complete;

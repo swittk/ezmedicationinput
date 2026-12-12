@@ -31,7 +31,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { widerResultValence } from "./procedural-context";
-import { preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
+import { preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { clockPositionChoice, coordinatedClockHead, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
@@ -8716,7 +8716,8 @@ function composeUtteranceDaughters(
             const method = local.head.method?.sourceRange;
             if ((!method || method.end <= first.span.start) && range && nominal &&
                 range.start === nominal.start && range.end === nominal.end &&
-                (selectedPrnRepeatTime(first) || repeatIndicationWithCadence(local, first, prior.synsem) ||
+                (selectedPrnRepeatTime(first) || selectedPrnRepeatMaterial(first) ||
+                 repeatIndicationWithCadence(local, first, prior.synsem) ||
                  // A measured Activity can still be an unowned schedule
                  // daughter. The same Object cannot also head its Dose.
                  local.cont.eventSelections?.some(event => event.owner === first ? measuredRepeatActivity(first, event) :
@@ -11016,7 +11017,8 @@ function join(
             range.start === guard.targetStart && range.end === guard.targetEnd))) return undefined;
     if (actions?.length === 1 && (timedNominalRepeat(actions[0]) ||
         connective.implicit && unmeasuredRepeat(actions[0]) ||
-        selectedPrnRepeatTime(actions[0]) || connective.kind === "alternative" && !connective.implicit &&
+        selectedPrnRepeatTime(actions[0]) || selectedPrnRepeatMaterial(actions[0]) ||
+        connective.kind === "alternative" && !connective.implicit &&
         !connective.condition && immediateMeasuredAntecedent(prior.synsem) &&
         postposedRepeatGuard(next.synsem, actions[0]))) return undefined;
     if (!actions?.length && !next.synsem.head.schedule && implicitCoordinationDelimiter(connectiveSigns.get(connective))) {
