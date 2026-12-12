@@ -12232,6 +12232,8 @@ function positionUnion(a: WeekdayPosition, b: WeekdayPosition): WeekdayPosition 
  * no selecting head these terms cannot discharge an open marker or move
  * a temporal daughter into procedural scope. */
 interface LocalPosition extends WeekdayPosition {
+  following?: HpsgSign;
+  timeEnd?: number;
   event?: EventTiming | true;
   marker?: TextRange;
 }
@@ -12285,7 +12287,17 @@ export const positionAgreement = {
       if (!event || event === true || typeof clock !== "string") return false;
       const range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
       if (range ? clockHourInRange(Number(clock.slice(0, 2)), range)
-          : event !== EventTiming.Noon && event !== EventTiming["Before Sleep"]) return false;
+          : event !== EventTiming.Noon && event !== EventTiming["Before Sleep"]) {
+        // A fixed Clock can refine a matching daypart only across a
+        // compatible gap. The ordinary daughters concatenate their tokens.
+        // An explicit intervening conjunction therefore survives in the
+        // bridge tested by fixedClockEventAdjunctSynsem in either order.
+        const join = a.following, marker = join?.synsem.cont.coordinationMarker;
+        if (!range || !marker || marker.implicit || marker.coordination !== "conjunction" ||
+            a.timeEnd === undefined || !join?.tokens.some(t =>
+              a.timeEnd! <= t.sourceStart && t.sourceEnd <= b.firstTime &&
+              coordinationConnectorKind(t.canonical ?? t.lower) === "conjunction")) return false;
+      }
       for (const values of MEAL_TIMING_BY_RELATION.values())
         for (const timing of values.values()) if (timing === event) return false;
     }
