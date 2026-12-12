@@ -13370,6 +13370,30 @@ function extend(
       }
     } else deferredPosition = false;
   }
+  // A named weekday hold can select a single administration even when
+  // the administrations recur without an explicit weekday list. Require
+  // distinct measured positions throughout the same coordination. An
+  // open timetable, an unmatched target or two matches retain the
+  // ordinary shared warning and its source.
+  if (measuredOwner === undefined && selectedDay && singleAction && !conditionalTargets &&
+      headSide === "left" && distribute && entirePhrase && domainEnd > domainStart &&
+      selectedDay.excludedWeekdays?.length && selectedDay.when?.length && singleClockTargetDomain(selectedDay) &&
+      !selectedDay.dose && !selectedDay.site && !selectedDay.quantifier && !selectedDay.hasUnconsumedSource &&
+      !selectedDay.excludedDates?.length && !selectedDay.durationBounded && !value.pending) {
+    let match: number | undefined;
+    for (let i = domainStart; i <= domainEnd; i++) {
+      const item = value.members[i], head = item.synsem.head;
+      const time = head.schedule;
+      if (item.phase !== phase || item.choice?.groupId !== choice?.groupId || item.choice?.nested ||
+          item.allowance || !head.dose || !time || time.dayOfWeek?.length || time.duration ||
+          (time.when?.length ?? 0) + (time.timeOfDay?.length ?? 0) !== 1 ||
+          i > domainStart && !separateMeasuredAmounts(value.members[i - 1], item)) { match = undefined; break; }
+      if (!eventCalendarTargetMatches(selectedDay, item, false, adjunct.synsem)) continue;
+      if (match !== undefined) { match = undefined; break; }
+      match = i;
+    }
+    if (match !== undefined) measuredOwner = match;
+  }
   if (earlier !== undefined && measuredOwner === undefined) {
     measuredOwner = earlier;
     deferredPosition = true;
