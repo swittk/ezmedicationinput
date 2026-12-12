@@ -1,3 +1,4 @@
+import { nativeDatePolicy } from "../date-interpretation";
 import type { HpsgClauseContext } from "./rule-context";
 import { hasRegisteredMedicationLexerCallbacks } from "../lexer/locale";
 import { hasRegisteredMedicationSurfaceCallbacks } from "../lexer/surface-segmenter";
@@ -38,13 +39,22 @@ export function nativeGrammarCallbacks(): boolean {
  * Schedule defaults and display preferences do not introduce callbacks.
  * Site and PRN lookups consume projected requests after chart selection.
  * Their original order, including async resolution, belongs to the coding
- * step. Lexical providers, date policies and unknown options retain
- * unrestricted evaluation. */
+ * step. Calendar policies must use the original built-in resolvers.
+ * Lexical providers and unknown options retain unrestricted evaluation. */
 export function nativeDependencyOptions(context: HpsgClauseContext): boolean {
   let configured = false;
   for (const key in context.options) {
     switch (key) {
       case "locale": break;
+      case "datePolicy":
+        if (!nativeDatePolicy(context.options.datePolicy)) return false;
+        configured = true;
+        break;
+      case "i18n":
+        for (const field in context.options.i18n)
+          if (field !== "locale" && field !== "inherit" && field !== "doseUnitLabels") return false;
+        configured = true;
+        break;
       case "instructionActionMap": case "instructionConceptMap":
       case "siteCodeMap": case "routeMap": case "unitMap":
       case "symptomMap": case "prnReasonMap":
