@@ -4730,12 +4730,16 @@ function realizeInstructionGraphInternal(
   let temporalBeforePrimary: Set<number> | undefined;
   if (sourceLanguage !== targetLanguage) for (const relation of graph.relations ?? []) {
     if (temporalOrder?.primaryRelations?.has(relation)) continue;
-    if (relation.fromActionIndex === undefined && relation.text && relation.toActionIndex !== undefined &&
-        relationHasGrammarFeature(relation.kind, "conditionScope") &&
-        typeof localizeConditionRelationText(relation, sourceLocale, locale) !== "string" &&
-        graph.actions[relation.toActionIndex]?.polarity !== AdvicePolarity.Negate &&
-        graph.actions[relation.toActionIndex]?.polaritySource !== "shared" &&
-        prefersAuthoredAction(graph.actions[relation.toActionIndex], locale))
+    if (relation.fromActionIndex !== undefined || !relation.text || relation.toActionIndex === undefined ||
+        !relationHasGrammarFeature(relation.kind, "conditionScope")) continue;
+    const target = graph.actions[relation.toActionIndex];
+    const eligible = target?.polarity !== AdvicePolarity.Negate && target?.polaritySource !== "shared";
+    // A prohibition or shared polarity cannot switch to source wording.
+    // Leave its measured comparison for emission, while keeping the plain
+    // condition providers in their original selection order.
+    if (!eligible && relation.condition && instructionConditionHasMeasurement(relation.condition)) continue;
+    if (typeof localizeConditionRelationText(relation, sourceLocale, locale) !== "string" &&
+        eligible && prefersAuthoredAction(target, locale))
       (sourceScopedActions ??= new Set()).add(relation.toActionIndex);
   }
   const inRequestedPosition = (start: number, end: number, actionIndex?: number): boolean => {
