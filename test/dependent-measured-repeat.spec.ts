@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 const from = "2027-01-01T00:00:00Z";
 const query = { from, orderedAt: from, timeZone: "UTC", limit: 4 };
@@ -625,5 +625,52 @@ it.each(["", "Take 1 tablet as needed for pain now, "])("bounds the independentl
     expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: lead ? 7 : 6, unit: "tab", quantityKind: "maximum" });
     if (!lead) expect(nextDueDoses(input, query)).toEqual([]);
+  }
+});
+
+it.each([
+  { wording: "every 6 hours if needed", en: "every 6 hours", th: "ทุก 6 ชั่วโมง", period: 6, units: 16 },
+  { wording: "every 4 hours if pain persists", en: "every 4 hours", th: "ทุก 4 ชั่วโมง", period: 4, units: 24 },
+  { wording: "twice daily if needed", en: "twice daily", th: "วันละ 2 ครั้ง", daily: 2, units: 8 },
+  { wording: "daily if pain persists", en: "once daily", th: "วันละครั้ง", daily: 1, units: 4 },
+  { wording: "ทุก 6 ชั่วโมง if needed", en: "every 6 hours", th: "ทุก 6 ชั่วโมง", period: 6, units: 16 }
+])("gives a registered standalone administration one cadence in $wording", ({ wording, en, th, period, daily, units }) => {
+  for (const input of views("retake 2 tablets " + wording, registered)) {
+    const course = importCanonicalCourse(input), m = course.stages[0].administrations[0];
+    expect(m.asNeeded).toBe(true);
+    expect(m.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+      { role: "amount", quantity: { value: 2, unit: "tab" } }
+    ]);
+    expect(m.schedule?.recurrence).toMatchObject(daily ? { frequency: daily, period: 1, periodUnit: "d" }
+      : { period, periodUnit: "h" });
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).split(en)).toHaveLength(2);
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }).split(th)).toHaveLength(2);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: units, unit: "tab", quantityKind: "maximum" });
+  }
+});
+
+it.each([true, false])("uses the registered repeat's dose contract when definesDose is %s", definesDose => {
+  const retake = { ...registered.instructionActionMap.retake, definesDose };
+  const source = "Take 1 tablet now, retake 2 tablets every 6 hours if needed";
+  for (const input of views(source, { instructionActionMap: { retake } })) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    const due = nextDueDosesDetailed(input, { ...query, limit: 3 });
+    expect(members).toHaveLength(definesDose ? 2 : 1);
+    expect(members[0].asNeeded).not.toBe(true);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })
+      .split("every 6 hours")).toHaveLength(2);
+    const total = () => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day });
+    if (definesDose) {
+      expect(members[1].asNeeded).toBe(true);
+      expect(due.map(item => [item.time, item.asNeeded])).toEqual([
+        [immediate[0], false], [immediate[0], true], ["2027-01-01T06:00:00+00:00", true]
+      ]);
+      expect(total()).toMatchObject({ totalUnits: 17, unit: "tab", quantityKind: "maximum" });
+    } else {
+      expect(members[0].unresolvedFollowUpDose).toBe(true);
+      expect(due.map(item => [item.time, item.asNeeded])).toEqual([[immediate[0], false]]);
+      expect(total).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
   }
 });
