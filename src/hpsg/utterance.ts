@@ -9553,7 +9553,7 @@ function previousTimeReplacement(
 
 /** A complete measured consequent with its own predicate and selected Event
  * has no open argument that another independent administration can supply. */
-function groundedGuardMember(item: HpsgUtteranceMember): boolean {
+function groundedGuardMember(item: HpsgUtteranceMember, elapsed?: AdviceArgument): boolean {
   const s = item.synsem, { head, valence, cont } = s;
   const guard = valence.instructionConditionAntecedents?.[0], action = valence.instructionActions?.[0];
   if (!guard || valence.instructionConditionAntecedents!.length !== 1 || !action ||
@@ -9571,21 +9571,42 @@ function groundedGuardMember(item: HpsgUtteranceMember): boolean {
       !onlyDefinedFields(cont.clinicalAdjunct, ["condition", "localRanges", "evidence"]) ||
       !onlyDefinedFields(valence, ["temporal", "prn", "instructionActions", "instructionDirectives", "instructionAmounts",
         "instructionConditionAntecedents", "instructionWithholding", "instructions"]) ||
-      !onlyDefinedFields(valence.temporal, ["doseRanges", "eventAnchors"]) ||
+      !onlyDefinedFields(valence.temporal, elapsed ? ["doseRanges", "eventAnchors", "durations"] :
+        ["doseRanges", "eventAnchors"]) ||
       !onlyDefinedFields(head, ["method", "route", "dose", "schedule"]) ||
       !onlyDefinedFields(head.dose, ["unit", "value", "range", "comparator", "actionBinding"]) ||
-      !onlyDefinedFields(head.schedule, ["when", "sourceRanges", "attachmentClass"]) ||
+      !onlyDefinedFields(head.schedule, elapsed ? ["when", "sourceRanges", "attachmentClass", "duration", "durationUnit"] :
+        ["when", "sourceRanges", "attachmentClass"]) ||
       s.nonlocal?.scopeRequirements?.length || head.method?.headClass !== "administration" ||
       head.method.doseReference || head.method.procedureHead || head.method.requiresPreparation ||
       action.predicate.semanticClass !== "administration" || action.modality || action.polarity ||
       !selectedActionOwnsMethod(action, head.method)) return false;
   const binding = head.dose?.actionBinding, event = cont.eventSelections?.[0];
+  if (elapsed) {
+    const duration = valence.temporal?.durations?.[0], range = duration?.sourceRange;
+    if (!elapsed.span || !elapsed.quantity || elapsed.role !== AdviceArgumentRole.Duration ||
+        action.args.indexOf(elapsed) < 0 || elapsed.span.end !== guard.targetEnd ||
+        !event || event.source.end > elapsed.span.start || event.representation !== "schedule" ||
+        head.schedule?.when?.length !== 1) return false;
+    if (duration || head.schedule.duration !== undefined || head.schedule.durationUnit !== undefined) {
+      if (!range || valence.temporal?.durations?.length !== 1 || duration?.kind !== "duration" ||
+          elapsed.span.start !== range.start || elapsed.span.end !== range.end ||
+          head.schedule.duration !== elapsed.quantity.value || head.schedule.durationUnit !== elapsed.quantity.unit)
+        return false;
+    }
+  }
   if (!binding || binding.frame !== action || binding.preparation || binding.administration ||
       action.args.indexOf(binding.argument) < 0 || !event || cont.eventSelections!.length !== 1 ||
       !binding.argument.span || binding.argument.span.end > event.source.start ||
       action.args.some(arg => !arg.span || arg.span.start < guard.targetStart || arg.span.end > guard.targetEnd ||
-        arg !== binding.argument && (event.arguments?.indexOf(arg) ?? -1) < 0 && (event.timing?.arguments.indexOf(arg) ?? -1) < 0 &&
-        !(guard.prnReading && arg.role === AdviceArgumentRole.Time && !arg.quantity &&
+        arg !== binding.argument && arg !== elapsed && (event.arguments?.indexOf(arg) ?? -1) < 0 && (event.timing?.arguments.indexOf(arg) ?? -1) < 0 &&
+        // An elapsed complement retains the lexical Time on the Action,
+        // even when the selected Event enriches that very nominal with a code.
+        !((guard.prnReading || elapsed && event.representation === "schedule" &&
+            event.timing?.anchors?.length === 1 && event.timing.arguments.length === 1 &&
+            arg.normalized && event.timing.anchors[0].nominalEvent === arg.normalized &&
+            event.timing.anchors[0].event === head.schedule?.when?.[0]) &&
+          arg.role === AdviceArgumentRole.Time && !arg.quantity &&
           event.timing?.arguments.some(selected => selected.role === arg.role && selected.relation === arg.relation &&
             selected.span?.start === arg.span!.start && selected.span.end === arg.span!.end))) ||
       valence.instructionAmounts?.some(a => a.dose !== head.dose) ||
@@ -9593,7 +9614,7 @@ function groundedGuardMember(item: HpsgUtteranceMember): boolean {
       valence.instructionWithholding?.some(d => !d.requiresNegation) ||
       valence.instructions?.some(row => row !== event.instruction) ||
       event.owner !== action || event.kind !== "complement" || event.daughters.length !== 1 ||
-      event.source.end !== guard.targetEnd || event.representation !== "schedule" && event.representation !== "instruction" ||
+      !elapsed && event.source.end !== guard.targetEnd || event.representation !== "schedule" && event.representation !== "instruction" ||
       event.condition || event.alternativeDaughters || event.initialActivity) return false;
   const nominal = event.daughters[0].nominal;
   return (nominal.kind === "event" || nominal.kind === "substance") &&
@@ -13677,7 +13698,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   if (starts[0]?.[0].sign?.type !== "medication-guard-phrase" || context.clinicalCache.procedureSpans?.pending?.length) return;
   const { tokens, limit } = context;
   const members: { start: number; end: number; head: HpsgSign; amount: HpsgSign; guards: HpsgSign[];
-    choice?: HpsgSign }[] = [];
+    choice?: HpsgSign; elapsed?: HpsgSign }[] = [];
   let choices = 0, overlapping = false;
   let start = 0;
   while (start < limit) {
@@ -13747,7 +13768,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     if (amount?.type !== "dose-sign" || !binding || binding.preparation ||
         selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action)) return;
     let end = amount.span.end, furthest = 0;
-    let choice: HpsgSign | undefined;
+    let choice: HpsgSign | undefined, elapsed: HpsgSign | undefined;
     while (end < limit) {
       const link = soleGuardLeaf(starts, end);
       if (link && marker(link)?.kind === "independent") break;
@@ -13798,6 +13819,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
               duration.span?.start !== tokens[index].sourceStart ||
               duration.span.end !== tokens[sign.span.end - 1].sourceEnd ||
               action.args.indexOf(duration) < 0) return;
+          if (sign.span.end === end) elapsed = sign;
           continue;
         }
         if (index >= amount.span.end && (!onlyDefinedFields(h, ["route", "schedule"]) ||
@@ -13819,7 +13841,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     }
     if (furthest > tokens[end - 1].sourceEnd) return;
     if (choice) choices++;
-    members.push({ start, end, head, amount, guards, choice });
+    members.push({ start, end, head, amount, guards, choice, elapsed });
     if (end === limit) break;
     start = soleGuardLeaf(starts, end)!.span.end;
     if (start === limit) return;
@@ -13850,6 +13872,24 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     (!arm.start || tokens[arm.start - 2].sourceEnd <= tokens[arm.start - 1].sourceStart &&
       tokens[arm.start - 1].sourceEnd <= tokens[arm.start].sourceStart));
   if (!choices && indications && !grounded) return;
+  // A terminal nominal and Schedule compete within their actual member.
+  // A local maximum is sufficient only after every complete alternative
+  // proves the same closed Action, Event and bound. Otherwise the chart
+  // resumes the unrestricted joins with all competing readings intact.
+  const bounded = !grounded && !choices && !indications && members.every(arm => {
+    const nominal = arm.elapsed, duration = nominal?.synsem.valence.nominalArgument;
+    if (!nominal || !duration?.quantity?.unit || duration.quantity.value === undefined ||
+        duration.quantity.range || duration.quantity.comparator || nominal.span.start <= arm.amount.span.end ||
+        !closedGuardEvent(starts, arm.amount.span.end, nominal.span.start)) return false;
+    const row = starts[nominal.span.start];
+    if (row?.length !== 2) return false;
+    const other = row[0].sign === nominal ? row[1].sign : row[0].sign;
+    if (other?.type !== "schedule-sign" || other.span.end !== arm.end ||
+        other.synsem.head.schedule?.duration !== duration.quantity.value ||
+        other.synsem.head.schedule.durationUnit !== duration.quantity.unit) return false;
+    for (let i = nominal.span.start + 1; i < arm.end; i++) if (starts[i]?.length) return false;
+    return true;
+  });
   let certifiedIndications: HpsgSign | undefined;
   function assembleProduct(inventory: GuardLexicon, uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined) {
     const chosen: HpsgSign[] = [];
@@ -13860,11 +13900,28 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
         const item = member(sign);
         if (sign.synsem.cont.utterance || item.synsem !== sign.synsem ||
             item.sourceRange.start !== tokens[arm.start].sourceStart || item.sourceRange.end !== tokens[arm.end - 1].sourceEnd ||
-            sign.consumedTokenIndices.length !== arm.end - arm.start || !groundedGuardMember(item) ||
+            sign.consumedTokenIndices.length !== arm.end - arm.start ||
+            !groundedGuardMember(item, bounded ? arm.elapsed!.synsem.valence.nominalArgument : undefined) ||
             utterance(sign).adjuncts) return;
         alternatives.push(sign);
       }
-      const witness = uniqueMaximum(alternatives);
+      let witness: HpsgSign | undefined;
+      if (bounded) {
+        // Both closed readings keep the same head, amount, predicate,
+        // Event and elapsed nominal. Only a Schedule may also project
+        // that bound. Ownership precedes score and adds across disjoint
+        // complete members. If no unique bound wins, resume all joins.
+        let bestWidth = -1;
+        for (const sign of alternatives) {
+          const ranges = ownedClinicalSourceRanges(sign);
+          for (const range of ranges) if (range.start < tokens[arm.start].sourceStart ||
+              range.end > tokens[arm.end - 1].sourceEnd) return;
+          const width = sourceLength(ranges, sign.tokens);
+          if (width === bestWidth) witness = undefined;
+          if (width > bestWidth) { witness = sign; bestWidth = width; }
+        }
+        if (witness?.synsem.head.schedule?.duration === undefined) return;
+      } else witness = uniqueMaximum(alternatives);
       if (!witness) return;
       chosen.push(witness);
     }
@@ -13886,14 +13943,30 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     // The bound head and explicit Route precede every competing Event.
     // Share their construction, then send *all* licensed Event readings
     // to the same independent-member comparison as chart-built signs.
-    lexicalProduct: grounded && !indications ? (adjacent: HpsgPhraseRule<HpsgClauseContext>) => {
-      const operands: { route: HpsgSign; events: HpsgSign[]; delimiter?: HpsgSign }[] = [];
+    lexicalProduct: (grounded || bounded) && !indications ? (adjacent: HpsgPhraseRule<HpsgClauseContext>,
+      durationRule: HpsgPhraseRule<HpsgClauseContext>) => {
+      const operands: { route?: HpsgSign; events: HpsgSign[]; delimiter?: HpsgSign; schedule?: HpsgSign }[] = [];
       for (const arm of members) {
-        const route = soleGuardLeaf(starts, arm.amount.span.end);
-        if (arm.guards.length !== 1 || !route || scalarFields(route) !== ScalarField.Route ||
-            route.synsem.head.route?.attachmentClass || route.span.end >= arm.end) return;
-        const events = guardedEventReadings(starts, route.span.end, arm.end);
+        if (arm.guards.length !== 1) return;
+        const route = bounded ? undefined : soleGuardLeaf(starts, arm.amount.span.end);
+        if (!bounded && (!route || scalarFields(route) !== ScalarField.Route ||
+            route.synsem.head.route?.attachmentClass || route.span.end >= arm.end)) return;
+        const events = guardedEventReadings(starts, route ? route.span.end : arm.amount.span.end,
+          bounded ? arm.elapsed!.span.start : arm.end);
         if (!events) return;
+        let schedule: HpsgSign | undefined;
+        if (bounded) {
+          const nominal = arm.elapsed!, duration = nominal.synsem.valence.nominalArgument!;
+          const action = arm.head.synsem.valence.instructionActions![0], binding = arm.amount.synsem.head.dose!.actionBinding!;
+          if (events.length !== 1 || events[0].synsem.cont.eventSelections![0].daughters[0].nominal.kind !== "event" ||
+              binding.frame !== action || binding.administration || binding.preparation ||
+              action.args.length !== 3 || action.args.indexOf(binding.argument) < 0 ||
+              action.args.some(arg => arg !== duration && arg !== binding.argument &&
+                (arg.quantity || !eventNominalArgument(arg, events[0].synsem.cont.eventSelections![0], context)))) return;
+          const row = starts[nominal.span.start]!;
+          schedule = row[0].sign === nominal ? row[1].sign : row[0].sign;
+          if (!schedule || schedule.warnings?.length || nominal.warnings?.length) return;
+        }
         let delimiter: HpsgSign | undefined;
         if (arm.guards[0].span.end < arm.head.span.start) {
           const row = starts[arm.guards[0].span.end];
@@ -13903,11 +13976,11 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
               !delimiter.synsem.cont.coordinationMarker?.implicit ||
               row.some(x => x.sign !== delimiter && x.sign?.type !== "event-coordinator-sign")) return;
         }
-        operands.push({ route, events, delimiter });
+        operands.push({ route, events, delimiter, schedule });
       }
       const inventory: { sign: HpsgSign }[][] = [];
       for (let i = 0; i < members.length; i++) {
-        const arm = members[i], { route, events, delimiter } = operands[i];
+        const arm = members[i], { route, events, delimiter, schedule } = operands[i];
         let predicate = arm.guards[0];
         if (delimiter) {
           const marked = adjacent.combine(context, predicate, delimiter);
@@ -13915,12 +13988,22 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
           predicate = marked;
         }
         const measured = adjacent.combine(context, arm.head, arm.amount);
-        const target = measured && adjacent.combine(context, measured, route);
+        const target = measured && route ? adjacent.combine(context, measured, route) : measured;
         if (!target) return;
         const candidates: { sign: HpsgSign }[] = [];
         for (const event of events) {
           const bound = adjacent.combine(context, target, event);
-          const local = bound && adjacent.combine(context, predicate, bound);
+          if (!bound) return;
+          // The elapsed complement and the Schedule share the same signed
+          // measured Event. Their different native productions both compete.
+          if (schedule) {
+            const elapsed = durationRule.combine(context, bound, arm.elapsed!);
+            const nominal = elapsed && adjacent.combine(context, predicate, elapsed);
+            if (!nominal) return;
+            candidates.push({ sign: nominal });
+          }
+          const body = schedule ? adjacent.combine(context, bound, schedule) : bound;
+          const local = body && adjacent.combine(context, predicate, body);
           if (!local) return;
           candidates.push({ sign: local });
         }

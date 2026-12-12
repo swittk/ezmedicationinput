@@ -3476,7 +3476,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (root) return root;
     const domains = guardedMemberDomains(context, cover.starts, UTTERANCE_RULE);
     if (!domains) return;
-    const product = domains.lexicalProduct?.(UNIFY_ADJACENT);
+    const product = domains.lexicalProduct?.(UNIFY_ADJACENT, PROCEDURE_DURATION_RULE);
     return product && domains.owns(product) ? product : domains;
   },
   lexicalRoot(context, starts) {
