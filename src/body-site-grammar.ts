@@ -23,7 +23,7 @@ import {
 import type { BodySiteLocativeRelation } from "./relation-terminology";
 import {
   BODY_SITE_ADJECTIVE_SUFFIXES,
-  EVENT_ARTICLE_TOKENS,
+  EVENT_ARTICLE_TOKENS, SITE_FILLERS,
   BODY_SITE_SPATIAL_HEADS, BODY_SITE_PARTITIVE_HEAD_LEMMAS, BODY_SITE_ATTRIBUTIVE_LATERALITY,
   BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N,
@@ -648,11 +648,11 @@ function normalizeSiteDisplayText(
 
 /** Articles belong to a nominal constituent, including a spatial target.
  * Callers retain exact whole matches and require recognized remainder meaning. */
-export function withoutBodySiteNominalArticles(text: string): string {
+export function withoutBodySiteNominalArticles(text: string, determiners = EVENT_ARTICLE_TOKENS): string {
   let nominal = text.trim();
   for (;;) {
     const boundary = nominal.indexOf(" ");
-    if (boundary < 0 || !EVENT_ARTICLE_TOKENS.has(normalizeBodySiteKey(nominal.slice(0, boundary)))) break;
+    if (boundary < 0 || !determiners.has(normalizeBodySiteKey(nominal.slice(0, boundary)))) break;
     nominal = nominal.slice(boundary + 1).trim();
   }
   return nominal;
@@ -1205,7 +1205,10 @@ export function resolveBodySiteLexeme(
     DEFAULT_BODY_SITE_SNOMED[canonical] ??
     coordinatedLateralityDefinition(lookupCanonical, customSiteMap);
   if (!directDefinition) {
-    const nominal = withoutBodySiteNominalArticles(trimmed);
+    // A determiner can introduce an anatomical noun even when the
+    // selected argument is a transfer destination. Exact phrases win
+    // above, and an opaque remainder cannot supply an anatomical code.
+    const nominal = withoutBodySiteNominalArticles(trimmed, SITE_FILLERS);
     if (nominal !== trimmed) {
       const resolved = resolveBodySiteLexeme(nominal, customSiteMap, context);
       if (resolved?.coding || resolved?.definition || resolved?.spatialRelation?.targetCoding?.code) return {
