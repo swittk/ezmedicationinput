@@ -21,7 +21,7 @@ import { inferMedicationLocale } from "../locale-detection";
 import { completesProceduralIndication, parseHpsgChart, type HpsgLexicalClosure } from "./chart";
 import { canPlanNativeUnification, isNativeUnificationContext, nativeDependencyOptions } from "./native-unification-context";
 import { frameActionDefinition } from "../instruction-graph-ownership";
-import { admittedActivity, eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
+import { admittedActivity, needsLeftEventGovernor, eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
 import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
@@ -3528,7 +3528,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const opening = measuredOpening(context, starts);
     if (opening) {
       context.clinicalCache.measuredOpening = opening;
-      context.clinicalCache.selectedProcedureRuns = { selected: new Map(), measuredOpening: true };
+      context.clinicalCache.selectedProcedureRuns = { selected: new Map(), preserveHead: true };
     }
     // Only a single source indication can qualify. Check its alternatives
     // at most once, even on a sequence containing several PRNs.
@@ -3692,17 +3692,23 @@ function leftDependentProcedure(context: HpsgClauseContext, left: HpsgSign): boo
  * graph positions. Argument extents are authored source offsets. */
 function requiredArgumentEnds(
   byStart: readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[], limit: number
-): number[] {
+) {
   // A lexical rule can offer a later head before its preceding daughter.
   // Visit positions in source order, including all live closure results.
   const ends: number[] = [0];
+  let firstHead: number | undefined, separateHeads = false;
   for (let start = 0; start < limit; start++) {
     const previous = ends[start], entries = byStart[start];
     if (previous === undefined || !entries) continue;
     for (const { sign } of entries) {
       if (!sign) continue;
+      // An open argument cannot witness a complete prefix without its
+      // selector. Keep every lexical sign for native constituent formation.
+      if (start === 0 && needsLeftEventGovernor(sign.synsem.cont.eventSyntax)) continue;
       let required = previous;
-      for (const { frame } of selectedDirectiveClosure(sign).heads) {
+      for (const { frame, head } of selectedDirectiveClosure(sign).heads) {
+        if (firstHead === undefined) firstHead = head.start;
+        else if (firstHead !== head.start) separateHeads = true;
         for (const { span } of frame.args) {
           if (span && span.end > required) required = span.end;
         }
@@ -3711,7 +3717,7 @@ function requiredArgumentEnds(
       if (ends[end] === undefined || required < ends[end]) ends[end] = required;
     }
   }
-  return ends;
+  return { ends, separateHeads };
 }
 
 function independentHeadBeyond(sign: HpsgSign, required: number): boolean {
@@ -6136,7 +6142,7 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   outside(context, byStart) {
     if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps) ||
         !nativeDependencyOptions(context)) return;
-    const ends = requiredArgumentEnds(byStart, context.limit);
+    const { ends, separateHeads } = requiredArgumentEnds(byStart, context.limit);
     // Every closed analysis in a contiguous chart has a lexical
     // path on both exterior sides of each daughter. The forward pass
     // has already marked reachable starts, including zero valence.
@@ -6200,9 +6206,14 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
     const closing = outsideBindings(context, byStart, true);
     const activity = !guard && selectedProcedureActivities(context, byStart);
     const transfer = !!closing && !!context.clinicalCache.preparationDestinations;
-    if (!context.clinicalCache.measuredOpening && (local || guard || transfer)) context.clinicalCache.selectedProcedureRuns = {
-      selected: new Map(), terminalSites: !guard && transfer
-    };
+    // Use the same ordered daughter proof wherever distinct lexical
+    // heads can meet. A changed selection is an indivisible new operand.
+    // Nonlocal guards and transfers keep their original obligations.
+    if (!context.clinicalCache.measuredOpening && (separateHeads || local || guard || transfer))
+      context.clinicalCache.selectedProcedureRuns = {
+        selected: new Map(), terminalSites: !guard && transfer,
+        preserveHead: !(local || guard || transfer)
+      };
     const interior = !guard && procedureInteriors(context, byStart);
     if (interior) context.clinicalCache.procedureInterior = interior;
     const cadence = !guard && scheduledSuccessor(context, byStart);

@@ -127,7 +127,8 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
   const first = limit && directiveOrigin(starts[0], tokens[0].sourceStart, true);
   if (!first) return;
   let previous = first, through = 0, sourceEnd = 0, activityGovernor = false;
-  let coordinated: Map<AdviceFrame, AdviceFrame[]> | undefined, coordinatedCount = 0;
+  let localHeads: Map<AdviceFrame, AdviceFrame[]> | undefined, localCount = 0;
+  let sharedTime = false;
   let terminalDelimiter = -1, requiredThrough = 0;
   let localDurations: Map<AdviceFrame, AdviceArgument> | undefined;
   let members: Member[] | undefined, unmarked = false, markedOnly = true, negative = false;
@@ -143,14 +144,24 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
         (!linkEnds?.[i] || marked)) {
       const origin = directiveOrigin(entries, tokens[i].sourceStart, marked && !activityGovernor);
       if (origin && origin !== previous) {
-        // A left-adjacent Time can still be a fronted argument of the
-        // new directive. A shared Action origin cannot certify its scope.
-        if (!marked && temporalEnd === i) return;
-        (members ??= [{ start: 0, origin: first }]).push({
-          start: i, delimiter: marked ? linkStart : undefined, origin
-        });
+        // A Time between two overt heads can select either one. Keep
+        // the entire interval in one domain with both attachments live.
+        // A later independently governed directive can still close it.
         if (!marked) unmarked = true;
-        previous = origin;
+        if (marked || temporalEnd !== i) {
+          (members ??= [{ start: 0, origin: first }]).push({
+            start: i, delimiter: marked ? linkStart : undefined, origin
+          });
+          previous = origin;
+        } else {
+          if (members || requireDelimited) return;
+          sharedTime = true;
+          frontOpen = false;
+          const locals = localHeads?.get(previous);
+          if (locals) locals.push(origin);
+          else (localHeads ??= new Map()).set(previous, [origin]);
+          localCount++;
+        }
       } else if (marked) markedOnly = false;
     } else if (marked) markedOnly = false;
     let sequence = false, other = false, conjunction = false, otherLink = false;
@@ -231,7 +242,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
     // Keep both conjuncts in one native chart domain. Only complete
     // procedural heads of the same lexical class can certify this member.
     if (conjunction) {
-      const locals = coordinated?.get(previous);
+      const locals = localHeads?.get(previous);
       const left = locals?.[locals.length - 1] ?? previous;
       const right = !otherLink && !crossed && !negative && i > 0 && i + 1 < limit &&
         left.span.end === tokens[i - 1].sourceEnd && sourceEnd <= tokens[i].sourceStart
@@ -240,8 +251,8 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
           !left.predicate.semanticClass || left.predicate.semanticClass !== right.predicate.semanticClass) markedOnly = false;
       else {
         if (locals) locals.push(right);
-        else (coordinated ??= new Map()).set(previous, [right]);
-        coordinatedCount++;
+        else (localHeads ??= new Map()).set(previous, [right]);
+        localCount++;
       }
     }
     if (sequence && i + 1 === limit && !other && !crossed && markedOnly) {
@@ -289,6 +300,10 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
   const selected = members;
   return {
     admits(start: number, end: number): boolean {
+      // A shared Time has no unique selector until the actual heads
+      // compose. Keep every prefix including later adjuncts, separators
+      // and terminal phases. Require both selected heads in owns().
+      if (sharedTime && start === 0) return true;
       // A complete unmarked series projects from its first head. Keep both
       // orders for any member still exposing an incident connective.
       if (boundary[start] && boundary[end] && (start === 0 || domains[start] < 0 || domains[end - 1] < 0)) return true;
@@ -298,7 +313,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
     },
     owns(root: HpsgSign): boolean {
       const actions = directiveActions(root);
-      if (!actions || actions.length < selected.length || !unmarked && actions.length !== selected.length + coordinatedCount) return false;
+      if (!actions || actions.length < selected.length || !unmarked && actions.length !== selected.length + localCount) return false;
       // Each agreed head opens its own member. Other locally selected
       // actions can occur inside a bare member or its unrestricted tail.
       let cursor = 0;
@@ -307,7 +322,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
         const start = tokens[member.start].sourceStart;
         if (!action || selectedActionOrigin(action) !== member.origin || action.span.start !== start) return false;
         const end = next ? tokens[next.delimiter ?? next.start].sourceStart : tokens[limit - 1].sourceEnd;
-        const locals = coordinated?.get(member.origin);
+        const locals = localHeads?.get(member.origin);
         const duration = localDurations?.get(member.origin);
         if (duration && (root.synsem.head.schedule?.relativeAdministrationInterval ||
             action.args.indexOf(duration) < 0)) return false;

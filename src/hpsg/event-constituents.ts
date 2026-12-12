@@ -1078,6 +1078,16 @@ function asComplements(value: HpsgEventSyntax): readonly HpsgEventComplement[] |
   return undefined;
 }
 
+/** A bare nominal can supply a left boundary only if it can be
+ * selected without a preceding governor. Internal Site, product and
+ * material complements still project the nominal. A coordinated tail
+ * must accept its first daughter under the same native head equation.
+ * A timed nominal also has the independent daypart and offset rules. */
+export function needsLeftEventGovernor(value: HpsgEventSyntax | undefined): boolean {
+  return value?.kind === "nominal" && !value.nominal.event &&
+    !acceptsNominal(asComplements(value)![0], value.nominal);
+}
+
 /** The actual noun and complement daughters retain one complete Activity.
  * Their codes describe constituents, never an invented code for the whole. */
 function completedActivityNominal(context: HpsgClauseContext, nominal: HpsgEventNominal,

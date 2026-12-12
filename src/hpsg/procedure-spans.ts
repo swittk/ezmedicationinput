@@ -608,17 +608,18 @@ export interface SelectedProcedureRuns {
   accept?: HpsgMotherAcceptance;
   selected: Map<HpsgSign, SelectedRun | null>;
   terminalSites?: boolean;
-  measuredOpening?: boolean;
+  /** A new Method, Amount or timing owner makes a new constituent. */
+  preserveHead?: boolean;
   markers?: Map<HpsgCoordinationMarkerFeature, GuardOperands>;
   links?: Map<HpsgCoordinationMarkerFeature | HpsgInstructionRelationMarker, HpsgSign>;
   endpoints?: Map<AdviceFrame, HpsgSign[]>;
 }
 
 function closedRunMember(sign: HpsgSign, table: SelectedProcedureRuns): boolean {
-  const { terminalSites, measuredOpening } = table;
+  const { terminalSites, preserveHead } = table;
   // A measured source can carry activity timing through its own
   // selected Action. Never treat a free timing row as a closed step.
-  const measured = measuredOpening || terminalSites;
+  const measured = preserveHead || terminalSites;
   const { head, valence, cont, nonlocal } = sign.synsem;
   const scoped = cont.scopeClosed && cont.scopedAdministrations?.length &&
     valence.instructionConditionAntecedents?.length && !valence.instructionCondition;
@@ -678,7 +679,7 @@ function closedRunMember(sign: HpsgSign, table: SelectedProcedureRuns): boolean 
         relation++;
         // An implicit Then and an implicit conjunction can select
         // the very same two directive occurrences at one boundary.
-        if (measuredOpening && link.implicit && link.kind === AdviceRelation.Then && pair?.implicit &&
+        if (preserveHead && link.implicit && link.kind === AdviceRelation.Then && pair?.implicit &&
             pair.coordination === "conjunction" && pair.left === prior && pair.right === action &&
             pair.sourceRange.start === action.span.start && pair.sourceRange.end === action.span.start)
           coordination++;
@@ -700,7 +701,7 @@ function closedRunMember(sign: HpsgSign, table: SelectedProcedureRuns): boolean 
   if (relation !== (cont.instructionRelations?.length ?? 0) ||
       coordination !== (valence.instructionCoordinations?.length ?? 0)) return false;
   for (const event of cont.eventSelections ?? []) {
-    if (measuredOpening && event.timing && event.administration && event.owner &&
+    if (preserveHead && event.timing && event.administration && event.owner &&
         event.owner === head.dose?.actionBinding?.frame && actions.indexOf(event.owner) >= 0) continue;
     if (scoped && event.timing && !event.owner) continue;
     if (!measured && !scoped && event.timing || !event.owner ||
@@ -908,7 +909,7 @@ export function recordSelectedProcedure(table: SelectedProcedureRuns,
       !unchangedMembers(m.cont.scopedAdministrations, l.cont.scopedAdministrations, r.cont.scopedAdministrations) ||
       !unchangedMembers(m.valence.instructionConditionAntecedents, l.valence.instructionConditionAntecedents,
         r.valence.instructionConditionAntecedents))) return;
-  if (table.measuredOpening && (r.head.dose || l.head.dose !== m.head.dose ||
+  if (table.preserveHead && (r.head.dose || l.head.dose !== m.head.dose ||
       l.head.method && m.head.method !== l.head.method || l.head.schedule && m.head.schedule !== l.head.schedule)) return;
   if (l.valence.site && r.valence.site || m.valence.site !== (l.valence.site ?? r.valence.site) ||
       !unchangedMembers(m.valence.instructionActions, l.valence.instructionActions, r.valence.instructionActions) ||
