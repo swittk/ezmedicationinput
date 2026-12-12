@@ -76,3 +76,33 @@ it("attaches a direct procedure once when the form is singular", () => {
     }
   }
 });
+
+it("keeps an explicit hold outside the scheduled days without losing a dose", () => {
+  const start = "2027-01-04T00:00:00Z";
+  const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 12,
+    eventClock: { MORN: "08:00", NOON: "12:00", HS: "22:00" }, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  for (const [prefix, amount] of [["Wash your hands. Take 1 tablet", 1], ["Wash hands, take 2 tablets orally", 2]] as const) {
+    const p = parseSig(prefix + " at bedtime and at noon and in the morning on Tuesdays and Thursdays, hold the morning dose on Friday.",
+      { locale: "en" });
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+      const dosage = JSON.parse(JSON.stringify(input));
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows).toHaveLength(2);
+      expect(rows.map(r => r.excludedWeekdays)).toEqual([undefined, ["fri"]]);
+      for (const row of rows) {
+        expect(row.target).toBeUndefined();
+        expect(row.amounts?.[0].quantity).toMatchObject({ value: amount, unit: "tab" });
+      }
+      const actions = rows[1].syntax?.instructionGraph?.actions;
+      expect(actions?.find(a => a.predicate.lemma === "hold")?.args).toMatchObject([
+        { role: "object", text: "the morning dose" }, { role: "time", text: "Friday" }
+      ]);
+      const week = nextDueDosesDetailed(dosage, query).filter(d => d.time < "2027-01-11");
+      expect(week.map(d => d.time.slice(8, 16))).toEqual([
+        "05T08:00", "05T12:00", "05T22:00", "07T08:00", "07T12:00", "07T22:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...query })).toMatchObject({ totalUnits: 6 * amount, unit: "tab" });
+    }
+  }
+});
