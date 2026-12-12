@@ -2343,6 +2343,7 @@
         }
       },
       "methodRouteOverride": "45890007",
+      "realizerConfig": { "locales": { "en": { "implicitMedicationObject": true } } },
       "applicationVerb": true,
       "argumentParser": "object-time",
       "realizer": "object-time"

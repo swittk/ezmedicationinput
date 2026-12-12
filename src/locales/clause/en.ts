@@ -1385,15 +1385,13 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const authored = localizedValue(instruction.i18n, adviceLocale) ?? instruction.text ?? coding.display;
     if (definition && isStockAdditionalInstructionWording(authored, definition)) integratedThinLayer = instruction;
   }
-  const directSiteObject = Boolean(
-    !explicitDosePart && medicationInstructionActionLocaleRealizerConfig(
-      methodDefinition?.realizerConfig,
-      locale
-    )?.directSiteObject
-  );
+  const wording = explicitDosePart ? undefined :
+    medicationInstructionActionLocaleRealizerConfig(methodDefinition?.realizerConfig, locale);
+  const directSiteObject = Boolean(wording?.directSiteObject);
   const dosePart = explicitDosePart ?? (
     integratedThinLayer ? "a thin layer" :
-    (roundTrip || !preparationSuppliesDose) && !directSiteObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
+    (roundTrip || !preparationSuppliesDose) && !directSiteObject &&
+      !wording?.implicitMedicationObject && shouldUseGenericMedicationObject(clause) ? "the medication" : undefined
   );
   const renderedSite = formatSite(clause, grammar, directSiteObject, words, options?.i18n?.locale ?? options?.locale ?? locale,
     Boolean(explicitDosePart) && usesExplicitPairedSiteWording(options));
