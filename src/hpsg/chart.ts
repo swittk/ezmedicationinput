@@ -34,6 +34,9 @@ interface LiveDaughter {
 }
 
 interface LocalChartDomains {
+  /** A signed prefix before an overt marker with no possible right
+   * operand. The original chart still owns every lexical ending. */
+  fragmentEnd?: number;
   /** Lexical variants offered only under a complete ownership proof. */
   provisional?: { signs: readonly HpsgSign[]; discard(): void };
   /** On failed ownership a grammar may release one further local
@@ -2308,8 +2311,18 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       if (product && closedRoot(product, limit) && sections.owns(product)) return { best: product };
       const selection = sections && undo && !external ? selectBest(sections) : undefined;
       const winner = selection?.best;
+      // A fragment must cover every source token up to its open
+      // constituent. Any closed rival beyond it needs full competition.
+      const end = sections?.fragmentEnd ?? limit;
+      if (winner && end < limit) {
+        for (let at = end + 1; at <= limit && !external; at++) {
+          for (const entry of byEnd[at] ?? []) {
+            if (entry.sign && !openSelection(entry.sign)) { external = true; break; }
+          }
+        }
+      }
       if (undo && (staged && !sections || external || (sections
-          ? !winner || !closedRoot(winner, limit) || !sections.owns(winner)
+          ? !winner || !closedRoot(winner, end) || !sections.owns(winner)
           : !hasClosedRoot(byStart[0], limit)))) {
         // An early weaker derivation can license a daughter use before
         // replacement. Replaying only the skipped pairs would lose it.

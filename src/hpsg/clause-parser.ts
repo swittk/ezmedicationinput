@@ -5474,7 +5474,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     }
     if (starts[0]?.[0]?.sign?.type === "medication-guard-phrase") {
       if (canPlanNativeUnification(context.deps) && nativeDependencyOptions(context))
-        return guardedMemberDomains(context, starts, UTTERANCE_RULE) ?? conditionalDirectives(context, starts);
+        return guardedMemberDomains(context, starts, UTTERANCE_RULE) ?? conditionalDirectives(context, starts) ??
+          admittedMeasuredMembers(context, starts, UTTERANCE_RULE, SELECTED_AMOUNT_DAUGHTER_RULE, true);
       return admittedMeasuredMembers(context, starts, UTTERANCE_RULE, SELECTED_AMOUNT_DAUGHTER_RULE);
     }
   },

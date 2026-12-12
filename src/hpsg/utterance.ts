@@ -14883,12 +14883,40 @@ function closedMeasurementDaughter(sign: HpsgSign, interior: boolean): boolean {
   return true;
 }
 
+/** A final overt disjunction without a right operand stays open. An
+ * immediately following open temporal relation also needs a complement.
+ * Competing lexical heads, implicit punctuation and selected results
+ * are not such an ending. All of these signs remain in the agenda. */
+function unfilledAlternative(starts: GuardLexicon, limit: number): number | undefined {
+  let end = limit;
+  const final = starts[end - 1];
+  if (final?.length && final.every(({ sign }) => sign?.type === "connector-sign" &&
+      sign.span.end === end && hasOpenInstructionRelation(sign.synsem))) end--;
+  const row = starts[end - 1];
+  if (!row?.length) return;
+  let alternative = false;
+  for (const { sign } of row) {
+    if (!sign || sign.span.end !== end) return;
+    const syntax = sign.synsem.cont.eventSyntax;
+    if (sign.type === "event-coordinator-sign" && syntax?.kind === "connector" &&
+        syntax.coordination === "disjunction") continue;
+    const edge = sign.synsem.cont.coordinationMarker;
+    if (sign.type !== "connector-sign" || edge?.coordination !== "disjunction" ||
+        edge.implicit || sign.synsem.valence.instructionCondition) return;
+    alternative = true;
+  }
+  if (alternative) return end - 1;
+}
+
 /** Reuse the measured-member proof after the original lexer has issued
  * every provider request. Project reachable terminals only for the proof.
  * All lexical signs remain in the agenda, including the opaque prefix
  * ending inside a comparison unit and all locally competing readings. */
 export function admittedMeasuredMembers(context: HpsgClauseContext, starts: GuardLexicon,
-  utteranceRule: HpsgPhraseRule<HpsgClauseContext>, amountRule: HpsgPhraseRule<HpsgClauseContext>) {
+  utteranceRule: HpsgPhraseRule<HpsgClauseContext>, amountRule: HpsgPhraseRule<HpsgClauseContext>,
+  requireOpen = false) {
+  const fragmentEnd = unfilledAlternative(starts, context.limit);
+  if (requireOpen && !fragmentEnd) return;
   if (!isNativeUnificationContext(context.deps) || !nativeDependencyOptions(context, "stock") ||
       !nativeNonActionCallbacks()) return;
   const { limit } = context;
@@ -14906,6 +14934,7 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
       if (sign.span.start !== at || end <= at || end > limit ||
           sign.type === "method-sign" && amountRule.selectedDaughters!(context, sign).length ||
           !closedMeasurementDaughter(sign, !prefix[at] && end <= selectedEnd)) return;
+      if (fragmentEnd && at < fragmentEnd && end > fragmentEnd) return;
       if (!prefix[at]) continue;
       const condition = sign.synsem.valence.instructionCondition;
       if (condition && !condition.clinicalGuard) {
@@ -14922,7 +14951,7 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
       prefix[end] = 1;
     }
   }
-  if (prefix[limit]) return guardedMemberDomains(context, rows, utteranceRule);
+  if (prefix[limit]) return guardedMemberDomains(context, rows, utteranceRule, fragmentEnd);
 }
 
 /** A mandatory predicate and a separately authored measured Action on each
@@ -14930,9 +14959,10 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
  * lexical routes, events and predicate readings still compete inside each
  * member. Every complete candidate uses the original binary productions. */
 export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLexicon,
-  utteranceRule: HpsgPhraseRule<HpsgClauseContext>) {
+  utteranceRule: HpsgPhraseRule<HpsgClauseContext>, fragmentEnd?: number) {
   if (starts[0]?.[0].sign?.type !== "medication-guard-phrase" || context.clinicalCache.procedureSpans?.pending?.length) return;
-  const { tokens, limit } = context;
+  const { tokens } = context;
+  const limit = fragmentEnd ?? context.limit;
   const members: { start: number; end: number; head: HpsgSign; amount: HpsgSign; guards: HpsgSign[];
     priorEnd: number; choice?: HpsgSign; elapsed?: HpsgSign; bound?: HpsgSign }[] = [];
   let choices = 0, overlapping = false, measuredDirectives = 0, implicit = false;
@@ -15221,7 +15251,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     if (start === limit) return;
   }
   if (members.length < 2 || overlapping && !choices && measuredDirectives !== members.length) return;
-  if (implicit && (choices || members.some(arm => {
+  if ((implicit || fragmentEnd) && (choices || members.some(arm => {
     const action = arm.head.synsem.valence.instructionActions![0];
     return !arm.bound && !arm.elapsed || action.span.end !== tokens[arm.end - 1].sourceEnd ||
       arm.guards.some(g => g.synsem.valence.instructionCondition?.clinicalCondition?.kind !== "measurement");
@@ -15429,7 +15459,9 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       grounded = false;
       return assembleProduct(inventory, uniqueMaximum);
     } : undefined,
+    fragmentEnd,
     admits(start: number, end: number): boolean {
+      if (end > limit) return true;
       const bound = localEnd[start];
       // The selected fronted guard takes its fully measured consequent.
       // Preserve every local complement of the explicit Action.
