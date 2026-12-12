@@ -1168,7 +1168,7 @@ function absorbsGuardedRate(context: HpsgClauseContext, state: HpsgSign, reading
  * otherwise opaque prefix ending inside that unit cannot turn its
  * denominator into the head of a separate imperative. A predicate
  * licensed in its own right still competes at its own boundary. */
-function splitsMeasurementUnit(context: HpsgClauseContext, sign: HpsgSign, readings: HpsgSign[]): boolean {
+export function splitsMeasurementUnit(context: HpsgClauseContext, sign: HpsgSign, readings: readonly HpsgSign[]): boolean {
   const part = sign.synsem.valence.instructionCondition;
   const state = part?.clinicalCondition;
   if (!part?.predicate?.span || part.clinicalGuard || part.prnReading || part.predicateTiming ||
@@ -1182,8 +1182,7 @@ function splitsMeasurementUnit(context: HpsgClauseContext, sign: HpsgSign, readi
         whole.predicate?.span?.start !== part.predicate.span.start ||
         whole.predicate.span.end !== whole.sourceEnd || whole.sourceEnd <= part.sourceEnd) continue;
     const unitStart = whole.sourceEnd - measurement.unit.length;
-    if (unitStart < part.sourceEnd && context.state.input.slice(unitStart, whole.sourceEnd) === measurement.unit &&
-        canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)) return true;
+    if (unitStart < part.sourceEnd && context.state.input.slice(unitStart, whole.sourceEnd) === measurement.unit) return true;
   }
   return false;
 }
@@ -1197,7 +1196,7 @@ export function conditionLexicalRule(
     const intrinsic = alternative ? [alternative] : intrinsicConditionCandidatesAt(context, start);
     const primary = intrinsic.length ? intrinsic.filter(sign =>
       (intrinsic.length < 2 || !absorbsGuardedRate(context, sign, intrinsic) &&
-        !splitsMeasurementUnit(context, sign, intrinsic)) &&
+        !(splitsMeasurementUnit(context, sign, intrinsic) && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context))) &&
       !absorbsIndicationAndPredicate(context, sign)) : intrinsic;
     const next = nextLexicalRule?.match(context, start);
     // Clinical guards are already among the intrinsic candidates. The only

@@ -102,7 +102,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  ownsProcedureWeekdays, positionAgreement, parallelGuardOwnership, guardedMemberDomains, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
+  ownsProcedureWeekdays, positionAgreement, parallelGuardOwnership, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -5409,8 +5409,11 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const preface = procedureBeforeAdministration(context, starts);
       if (preface) return preface;
     }
-    if (starts[0]?.[0].sign?.type === "medication-guard-phrase" && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context))
-      return guardedMemberDomains(context, starts, UTTERANCE_RULE) ?? conditionalDirectives(context, starts);
+    if (starts[0]?.[0]?.sign?.type === "medication-guard-phrase") {
+      if (canPlanNativeUnification(context.deps) && nativeDependencyOptions(context))
+        return guardedMemberDomains(context, starts, UTTERANCE_RULE) ?? conditionalDirectives(context, starts);
+      return admittedMeasuredMembers(context, starts, UTTERANCE_RULE, SELECTED_AMOUNT_DAUGHTER_RULE);
+    }
   },
   directiveDomains(context, starts) {
     if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps) ||
@@ -5552,6 +5555,13 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           agreement: signs.some(d => d.synsem.head.schedule?.dayOfWeek?.length) ? positionAgreement : undefined };
       }
     }
+  },
+  closedEnding(entries) {
+    // An overt, open linker still needs a following daughter, but a
+    // delimiter may close to its left. Keep every overlapping ending.
+    for (const { sign } of entries) if (sign && (sign.type !== "connector-sign" ||
+        sign.synsem.cont.coordinationMarker?.implicit || !hasOpenConstituentValence(sign))) return true;
+    return false;
   },
   adjacentSpans(context, grammar) {
     // Ordinary and staged mothers span their adjacent daughters. Only
@@ -8533,22 +8543,6 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
     // path on both exterior sides of each daughter. The forward pass
     // has already marked reachable starts, including zero valence.
     if (ends[context.limit] === undefined) return;
-    // The exterior obligations below are useful only for closed roots.
-    // Require at least one reachable lexical ending other than a still
-    // open relation or coordinator. Consult every reading, including
-    // multi-token signs. Otherwise start in unrestricted agenda order.
-    let terminal = false;
-    for (let i = context.limit - 1; i >= 0 && !terminal; i--) {
-      const entries = byStart[i];
-      if (ends[i] === undefined || !entries) continue;
-      for (const { sign } of entries) {
-        if (!sign || sign.span.end !== context.limit ||
-            sign.type === "connector-sign" && hasOpenConstituentValence(sign)) continue;
-        terminal = true;
-        break;
-      }
-    }
-    if (!terminal) return;
     // An external selector can still govern a coordinated argument.
     // A condition may follow the coordination, and a timed Activity
     // can take the next head as a second nominal under the same Time.

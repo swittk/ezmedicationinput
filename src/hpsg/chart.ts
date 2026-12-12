@@ -77,6 +77,8 @@ export interface HpsgLexicalClosure<TContext> {
     LocalChartDomains | undefined;
   /** Closed members whose native competition can finish before the utterance joins. */
   independentMembers?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): LocalChartDomains | undefined;
+  /** Whether a lexical ending supports speculative whole-root constraints. */
+  closedEnding?(entries: readonly LiveDaughter[]): boolean;
   /** Certify concatenation in the absence of gaps and lexical requests. */
   adjacentSpans?(context: TContext, grammar: HpsgGrammar<TContext>): boolean;
   /** A single-valued feature whose distinct local values cannot combine. */
@@ -2215,7 +2217,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // boundaries must connect even before the first feature equation.
   // Keep every lexical entry live for selection and local binding. A
   // connected independent-member chart must also validate its signed root.
-  if ((recordingOrder || independent) && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size &&
+  const contiguous = projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size;
+  const exterior = contiguous && (!lexicalClosure?.closedEnding || lexicalClosure.closedEnding(byEnd[limit] ?? []));
+  if ((recordingOrder || independent) && contiguous &&
       lexicalClosure?.adjacentSpans?.(context, grammar) && signs.every(sign =>
         !sign.selectedScheduleDaughters?.length && Number.isInteger(sign.span.start) &&
         Number.isInteger(sign.span.end) && sign.span.start >= 0 && sign.span.start < sign.span.end &&
@@ -2228,12 +2232,16 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     if (feature) for (const view of daughterRetrievals) {
       if (view.rule === feature.rule) view.exclusive = { carries: feature.carries, agreement, byStart: [], byEnd: [] };
     }
-    const cover = completeSpanPaths(limit, byStart, byEnd, entry => entry.sign?.span);
-    if (cover.prefix[limit] && (cover.prefix.indexOf(0) >= 0 || cover.suffix.indexOf(0) >= 0)) paths = cover;
+    // Exclusive features constrain daughters even in a fragment. A signed
+    // local domain can still need paths to validate its own requests.
+    if (domains || exterior) {
+      const cover = completeSpanPaths(limit, byStart, byEnd, entry => entry.sign?.span);
+      if (cover.prefix[limit] && (cover.prefix.indexOf(0) >= 0 || cover.suffix.indexOf(0) >= 0)) paths = cover;
+    }
   }
 
   // Non-staged local resolution can also use the grammar's argument proof.
-  if (resolve && projectRootRanks) for (const rule of adjacentRules) {
+  if (resolve && exterior) for (const rule of adjacentRules) {
     const accepts = rule.outside?.(context, byStart);
     if (accepts) (outside ??= new Map()).set(rule, accepts);
   }

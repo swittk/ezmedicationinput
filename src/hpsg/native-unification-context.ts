@@ -31,7 +31,14 @@ export function canPlanNativeUnification(context: HpsgUnificationContext): boole
 /** Shared by early lexical selection and deduction. An additional lexical
  * probe may invoke detector, qualifier or realization callbacks. */
 export function nativeGrammarCallbacks(): boolean {
-  return !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks() &&
+  return !hasRegisteredInstructionActionCallbacks() && nativeNonActionCallbacks();
+}
+
+/** An Action adapter still owns every lexical receipt. A later consumer
+ * may use this narrower inventory only if its entire deduction has no
+ * further Action wording, material or interpretation requests. */
+export function nativeNonActionCallbacks(): boolean {
+  return !hasRegisteredAdviceCallbacks() &&
     !hasRegisteredMaterialQualifier() && !hasRegisteredLocaleDetectors() && !hasRegisteredMedicationLexerCallbacks() &&
     !hasRegisteredMedicationSurfaceCallbacks();
 }

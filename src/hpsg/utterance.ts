@@ -2,7 +2,8 @@ import { hasProcedureSpan, procedureRun, selectedLocalSite } from "./procedure-s
 import { closedAdjunctDependencies } from "./adjunct-dependencies";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { providerReads, providerRevision } from "../native-callbacks";
-import { isNativeUnificationContext, canPlanNativeUnification, nativeDependencyOptions, nativeGrammarCallbacks } from "./native-unification-context";
+import { isNativeUnificationContext, canPlanNativeUnification, nativeDependencyOptions, nativeGrammarCallbacks, nativeNonActionCallbacks } from "./native-unification-context";
+import { splitsMeasurementUnit } from "./rules/condition-rules";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer/meaning";
@@ -14786,6 +14787,109 @@ function retainsGuardedTime(sign: HpsgSign, inventory: GuardLexicon): boolean {
         s.head.schedule.when?.[0] === head.schedule?.when?.[0] && guardedTimeWidth(other) > owned) return false;
   }
   return true;
+}
+
+/** A positive selected administration and a plain nominal do not ask
+ * an Action provider to rewrite an instruction. Opaque and coordinated
+ * objects, scoped directives and verbal Activities stay in the full chart. */
+function closedMeasurementFrame(frame: AdviceFrame): boolean {
+  if (frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality ||
+      frame.predicate.semanticClass !== "administration" && frame.predicate.semanticClass !== "device") return false;
+  for (const arg of frame.args) {
+    if (arg.asNeeded || arg.relationAlternatives || arg.clockAlternatives || arg.medicationReferenceI18n ||
+        arg.role !== AdviceArgumentRole.Amount && arg.role !== AdviceArgumentRole.Time &&
+        arg.role !== AdviceArgumentRole.Duration && arg.role !== AdviceArgumentRole.Object &&
+        arg.role !== AdviceArgumentRole.Result || arg.relation && arg.relation !== AdviceRelation.Until &&
+        arg.relation !== AdviceRelation.For) return false;
+  }
+  return true;
+}
+
+function closedMeasurementDaughter(sign: HpsgSign, interior: boolean): boolean {
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  if (sign.selectedScheduleDaughters?.length || nonlocal?.scopeRequirements?.length ||
+      !onlyDefinedFields(valence, ["instructionCondition", "instructions", "instructionActions",
+        "instructionDirectives", "instructionWithholding", "site", "temporal", "nominalArgument"]) ||
+      !onlyDefinedFields(cont, ["clauseKind", "eventSyntax", "eventSelections", "coordinationMarker",
+        "instructionRelationMarkers"])) return false;
+  if (head.method && (head.method.headClass !== "administration" || head.method.doseReference ||
+      head.method.procedureHead || head.method.requiresPreparation)) return false;
+  const binding = head.dose?.actionBinding;
+  if (binding && (binding.preparation || binding.administration || !closedMeasurementFrame(binding.frame))) return false;
+  for (const action of valence.instructionActions ?? []) if (!closedMeasurementFrame(action)) return false;
+  for (const directive of valence.instructionDirectives ?? [])
+    if (!onlyDefinedFields(directive, ["head", "frame", "activityForm", "explicit"]) ||
+        !closedMeasurementFrame(directive.frame)) return false;
+  for (const row of valence.instructions ?? []) {
+    // Wording is rebound through the actual Action on the row. A
+    // lexical label without a frame has no such request, even when
+    // it carries terminology alongside a selected Result reading.
+    if (!row.frames?.length) continue;
+    if (row.coding || row.frames.length !== 1 || !closedMeasurementFrame(row.frames[0])) return false;
+  }
+  const syntax = cont.eventSyntax;
+  if (syntax?.kind === "head") {
+    // A locative preposition internal to a signed comparison is not
+    // a directional offset or a Material governor. Its local readings
+    // still enter the ordinary chart.
+    for (const h of syntax.heads) if (h.relation || h.quantity ||
+        h.nominalRelation && (!interior || h.nominalRelation !== AdviceRelation.On) ||
+        h.argumentRelation && (!interior || h.argumentRelation !== AdviceRelation.On)) return false;
+  } else if (syntax?.kind === "nominal") {
+    const n = syntax.nominal;
+    if (n.action || n.actionSynsem || n.temporalActivity || n.adjuncts || n.locations) return false;
+    if (n.kind !== "event" && !(interior && n.kind === "opaque" && n.argument?.role === AdviceArgumentRole.Object &&
+        !n.argument.relation && !n.argument.relationAlternatives)) return false;
+  } else if (syntax && syntax.kind !== "modifier" && syntax.kind !== "connector" &&
+      syntax.kind !== "phrase" && syntax.kind !== "measure") return false;
+  for (const event of cont.eventSelections ?? []) {
+    if (event.representation !== "schedule" || event.owner || event.condition || event.instruction) return false;
+    for (const d of event.daughters)
+      if (d.relation || d.nominal.kind !== "event" || d.nominal.action || d.nominal.actionSynsem) return false;
+  }
+  return true;
+}
+
+/** Reuse the measured-member proof after the original lexer has issued
+ * every provider request. Project reachable terminals only for the proof.
+ * All lexical signs remain in the agenda, including the opaque prefix
+ * ending inside a comparison unit and all locally competing readings. */
+export function admittedMeasuredMembers(context: HpsgClauseContext, starts: GuardLexicon,
+  utteranceRule: HpsgPhraseRule<HpsgClauseContext>, amountRule: HpsgPhraseRule<HpsgClauseContext>) {
+  if (!isNativeUnificationContext(context.deps) || !nativeDependencyOptions(context, "stock") ||
+      !nativeNonActionCallbacks()) return;
+  const { limit } = context;
+  const prefix = new Uint8Array(limit + 1);
+  const rows: ({ sign: HpsgSign }[] | undefined)[] = [];
+  prefix[0] = 1;
+  let selectedEnd = 0;
+  for (let at = 0; at < limit; at++) {
+    const entries = starts[at];
+    if (!entries?.length) continue;
+    let guards: HpsgSign[] | undefined;
+    for (const { sign } of entries) {
+      if (!sign) continue;
+      const end = sign.span.end;
+      if (sign.span.start !== at || end <= at || end > limit ||
+          sign.type === "method-sign" && amountRule.selectedDaughters!(context, sign).length ||
+          !closedMeasurementDaughter(sign, !prefix[at] && end <= selectedEnd)) return;
+      if (!prefix[at]) continue;
+      const condition = sign.synsem.valence.instructionCondition;
+      if (condition && !condition.clinicalGuard) {
+        if (!guards) {
+          guards = [];
+          for (const entry of entries) if (entry.sign?.type === "medication-guard-phrase") guards.push(entry.sign);
+        }
+        if (splitsMeasurementUnit(context, sign, guards)) continue;
+        return;
+      }
+      if (condition && condition.clinicalCondition?.kind !== "measurement") return;
+      if (condition || sign.synsem.head.dose?.actionBinding) selectedEnd = Math.max(selectedEnd, end);
+      (rows[at] ??= []).push({ sign });
+      prefix[end] = 1;
+    }
+  }
+  if (prefix[limit]) return guardedMemberDomains(context, rows, utteranceRule);
 }
 
 /** A mandatory predicate and a separately authored measured Action on each
