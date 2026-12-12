@@ -671,7 +671,7 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
     const argument = daughter.nominal.argument!;
     const relation = daughter.relation as AdviceRelation | undefined ?? daughter.nominalRelation ?? daughter.argumentRelation ?? argument.relation;
     const span = sourceRange(context, daughter.nominal.start, daughter.nominal.end);
-    if (daughter.argumentRelation && argument.relation === relation &&
+    if (argument.relation === relation &&
         argument.span?.start === span.start && argument.span.end === span.end) return [argument];
     return [{ ...argument, relation, span }];
   }

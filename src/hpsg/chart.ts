@@ -564,13 +564,13 @@ function retainsMeasuredPreparation(direct: HpsgSign, fragmented: HpsgSign): boo
   const prep = first.synsem, administration = second.synsem, complete = direct.synsem;
   const prepared = prep.head.dose?.actionBinding, given = administration.head.dose?.actionBinding;
   if (!prepared?.preparation || prepared.administration || prep.head.method || prep.head.route ||
-      prep.valence.site || prep.valence.prn || prep.valence.instructionCondition || prep.valence.relativeInterval ||
+      prep.valence.site || prep.valence.instructionCondition ||
       prep.cont.guard || prep.cont.condition || prep.cont.clinicalAdjunct || prep.cont.scopedAdministrations?.length ||
       first.choice || second.choice || first.allowance || second.allowance || link.condition ||
       link.kind === "alternative" || complete.cont.utterance && complete.cont.utterance.members.length !== 1 ||
       !given || given.preparation || complete.head.dose?.actionBinding?.argument !== given.argument ||
       !complete.head.method || !selectedActionOwnsMethod(given.frame, complete.head.method) ||
-      complete.head.schedule !== administration.head.schedule || complete.valence.site !== administration.valence.site ||
+      complete.valence.site !== administration.valence.site ||
       complete.valence.prn !== administration.valence.prn || complete.valence.relativeInterval !== administration.valence.relativeInterval ||
       complete.cont.guard !== administration.cont.guard || complete.cont.condition !== administration.cont.condition ||
       complete.cont.clinicalAdjunct !== administration.cont.clinicalAdjunct) return false;
@@ -582,8 +582,23 @@ function retainsMeasuredPreparation(direct: HpsgSign, fragmented: HpsgSign): boo
     if (selectedActionOrigin(actual) !== selectedActionOrigin(original) ||
         !original.args.every(argument => actual.args.indexOf(argument) >= 0)) return false;
   }
+  // A fragmented course can distribute its one trailing adjunct to both
+  // members. Its source must actually follow the consuming head, and the
+  // unfragmented alternative must retain the very same selected daughter.
+  const receiverEnd = administration.head.method?.sourceRange?.end;
+  const indication = prep.valence.prn, interval = prep.valence.relativeInterval;
+  if (indication && (indication !== administration.valence.prn || receiverEnd === undefined ||
+      !indication.sourceRange || indication.sourceRange.start < receiverEnd)) return false;
+  if (interval && (interval !== administration.valence.relativeInterval || receiverEnd === undefined ||
+      interval.sourceRange.start < receiverEnd)) return false;
+  if (complete.head.schedule !== administration.head.schedule &&
+      (!administration.valence.relativeInterval || !equalStructuredValues(complete.head.schedule, administration.head.schedule))) return false;
   const timing = prep.head.schedule;
   if (!timing) return true;
+  if (interval && timing.sourceRanges?.length === 1 &&
+      timing.sourceRanges[0].start === interval.sourceRange.start && timing.sourceRanges[0].end === interval.sourceRange.end &&
+      Object.keys(timing).every(key => key === "administrationOffsetMinutes" || key === "relativeAdministrationInterval" ||
+        key === "sourceRanges")) return true;
   // A free Activity can compete with the same source explicitly selected
   // by the preparation. Independent cadences, clocks and bounds stay open.
   if (timing.activityTiming?.length !== 1 || timing.sourceRanges?.length !== 1 ||
