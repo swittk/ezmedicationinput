@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 function views(source: string) {
   const result = parseSig(source);
@@ -307,6 +307,62 @@ it.each([
         totalUnits: choice ? value : value * 2, unit, quantityKind: "maximum"
       });
       if (!choice) break;
+    }
+  }
+});
+
+it.each([
+  ["Dissolve 1 tablet in water, then drink", 1, "tab", "dissolve"],
+  ["Dissolve 2 tablets in water and drink", 2, "tab", "dissolve"],
+  ["Mix 1 packet with 10 mL of water, then drink", 1, "packet", "mix"]
+] as const)("retains both the preparation and the selected consumer in %s", (lead, value, unit, action) => {
+  const source = lead + " in the morning or at bedtime on Tuesdays and Thursdays, hold the morning dose on Tuesday.";
+  const from = "2027-01-04T00:00:00Z";
+  const week = { from, orderedAt: from, timeZone: "UTC", eventClock: { MORN: "08:00", HS: "22:00" },
+    durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  for (const view of views(source)) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const members = [];
+    for (const stage of importCanonicalCourse(dosage).stages) members.push(...stage.administrations);
+    expect(members).toHaveLength(2);
+    expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+    expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+    expect(() => calculateTotalUnits({ ...week, dosage }))
+      .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    for (const [index, member] of members.entries()) {
+      expect(member.amounts?.[0].quantity).toMatchObject({ unit, value });
+      const graph = member.syntax!.instructionGraph!;
+      expect(graph.actions.slice(0, 2).map(a => a.predicate.lemma)).toEqual([action, "drink"]);
+      expect(graph.primaryOwnership).toMatchObject({ dose: { actionIndex: 0 }, administrationActionIndex: 1 });
+      const branch = member.choice!;
+      const query = { ...week, alternativeChoices: { [branch.groupId]: branch.branchId } };
+      expect(nextDueDoses(dosage, { ...query, limit: 1 })).toEqual([
+        index ? "2027-01-05T22:00:00+00:00" : "2027-01-07T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: value * (index + 1), unit });
+    }
+  }
+});
+
+it("applies a conditional hold to only its selected branch of a prepared drink", () => {
+  const source = "Dissolve 2 tablets in water then drink in the morning or at bedtime, hold the morning dose if pulse < 60.";
+  const from = "2027-01-04T00:00:00Z";
+  const week = { from, orderedAt: from, timeZone: "UTC", eventClock: { MORN: "08:00", HS: "22:00" },
+    durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  for (const view of views(source)) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const members = [];
+    for (const stage of importCanonicalCourse(dosage).stages) members.push(...stage.administrations);
+    expect(members).toHaveLength(2);
+    for (const [index, member] of members.entries()) for (const pulse of [50, 60]) {
+      const branch = member.choice!;
+      const evaluateCondition = (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+        evaluateMedicationCondition(condition, { pulse });
+      const query = { ...week, alternativeChoices: { [branch.groupId]: branch.branchId }, evaluateCondition };
+      const held = !index && pulse < 60;
+      expect(nextDueDoses(dosage, { ...query, limit: 1 })).toEqual(held ? [] :
+        [index ? "2027-01-04T22:00:00+00:00" : "2027-01-04T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(held ? 0 : 14);
     }
   }
 });
