@@ -104,6 +104,9 @@ for (const phrases of [DECLARATIVE_LOCALE_PHRASES, THAI_PHRASES]) {
  * supply the lexical cuts that a general word breaker omits. */
 function lexicalThaiSegmenter(): (text: string, run?: string, offset?: number) => MedicationSurfaceSegment[] {
   const words = new Set(KNOWN_THAI_DOMAIN_TERMS);
+  // An anatomical opening can start the object of a verb. This word
+  // licenses a lexical boundary only, without assigning a site or code.
+  words.add("รู");
   const phrases = new Map<string, readonly string[]>();
   // Use the same declared constituents as the downstream grammar.
   // A directive can mix a canonical code with a surface complement.
