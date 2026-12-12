@@ -138,6 +138,7 @@ export const THAI_COURSE: CourseLanguage = {
 
 /** Native clause timing wording; shared formatting supplies resolved clock shifts. */
 export const THAI_CLAUSE_TIMING = {
+  repeatInterval: (count: number, period: string) => (count === 1 ? "" : count + " ครั้ง ") + "ทุก " + period,
   sharedAdministration: (body: string, total?: string) => `ตารางให้ยาที่ใช้ข้อจำกัดร่วมกัน${total ? " และ" + total + "รวมทั้งชุด" : ""}: ${body}`,
   clockWindow: (start: string, end: string, inclusive: boolean) =>
     `เฉพาะช่วงเวลา ${start}–${end}${inclusive ? "" : " (ไม่รวมเวลาสิ้นสุด)"}`,

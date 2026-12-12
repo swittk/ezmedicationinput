@@ -130,7 +130,14 @@ export function preserveClockLabel(
   schedule: CanonicalScheduleExpr | undefined, coding: TimingCodingIdentity | undefined,
   text: string | undefined
 ): void {
-  if (coding && coding.system !== SIG_TIMING_SHORTHAND_SYSTEM) return;
+  if (coding && coding.system !== SIG_TIMING_SHORTHAND_SYSTEM) {
+    // Retain the code identity before its display form loses the system.
+    // For example, standard AM contributes a cadence as well as an anchor.
+    if (schedule && coding.code && isStandardTimingCoding(coding) &&
+        conflictingDailyCadence(coding.code, schedule, true))
+      schedule.independentCadenceConflict = coding.code;
+    return;
+  }
   const label = coding ? coding.code : text;
   if (label === undefined || !schedule) return;
   if (!coding && schedule.frequency === 1 && !schedule.calendarEvents?.length &&
@@ -174,13 +181,24 @@ export function matchesDailyCodeCadence(
   return !!seconds && daily * repeat.period! * seconds === repeat.frequency! * 86400;
 }
 
+// Exact hourly intervals contribute a rate for consistency checks only.
+// They cannot select a clock map on behalf of a daily abbreviation.
+export function timingCodeFrequency(value: string, includeIntervals: boolean): number | undefined {
+  const code = value.toUpperCase();
+  const daily = TIMING_CODE_DAILY_FREQUENCIES[code];
+  if (daily !== undefined || !includeIntervals) return daily;
+  const hours = TIMING_CODE_HOURLY_PERIODS[code];
+  return hours === undefined ? undefined : 24 / hours;
+}
+
 /** Two independently specified exact cadences can be proven disjoint
  * without resolving clinical clocks, calendar months or variable bounds. */
 export function conflictingDailyCadence(
   code: string | undefined,
-  repeat: Pick<CanonicalRecurrence, "frequency" | "period" | "periodUnit" | "frequencyMax" | "periodMax">
+  repeat: Pick<CanonicalRecurrence, "frequency" | "period" | "periodUnit" | "frequencyMax" | "periodMax">,
+  includeIntervals = false
 ): boolean {
-  const daily = code && TIMING_CODE_DAILY_FREQUENCIES[code.toUpperCase()];
+  const daily = code && timingCodeFrequency(code, includeIntervals);
   return Boolean(daily && repeat.frequency && repeat.frequency > 0 && Number.isFinite(repeat.frequency) &&
     repeat.period && repeat.period > 0 && Number.isFinite(repeat.period) && repeat.periodUnit &&
     FIXED_TIMING_PERIOD_SECONDS[repeat.periodUnit] && repeat.frequencyMax === undefined &&

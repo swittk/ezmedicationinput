@@ -739,7 +739,7 @@ declare module "../types" {
     /** Grammar-owned continuing onset, distinct from one dated occurrence. */
     openEndedStart?: true;
     /** The selected Time contains an independently stated, conflicting cadence. */
-    independentCadenceConflict?: true;
+    independentCadenceConflict?: string;
   }
 }
 

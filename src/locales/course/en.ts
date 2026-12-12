@@ -145,6 +145,8 @@ export const ENGLISH_COURSE: CourseLanguage = {
 
 /** Native clause timing wording; shared formatting supplies resolved clock shifts. */
 export const ENGLISH_CLAUSE_TIMING = {
+  repeatInterval: (count: number, period: string, compact: string, style: "short" | "long") =>
+    style === "short" ? count + "x/" + compact : (count === 1 ? "" : count + " times ") + "every " + period,
   sharedAdministration: (body: string, total?: string) => `Schedule sharing its limits${total ? " and a total of " + total : ""}: ${body}`,
   clockWindow: (start: string, end: string, inclusive: boolean) =>
     `only between ${start} and ${end}${inclusive ? "" : " (end excluded)"}`,

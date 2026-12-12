@@ -1,4 +1,4 @@
-import { preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor,
+import { preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor, timingCodeFrequency,
   isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset } from "../timing-summary";
 /** Version-neutral medication execution kernel. All interchange decoding
  * happens in adapters/canonical-course. Calendar, count, phase and supply
@@ -1479,11 +1479,7 @@ function isStandardTimingCoding(coding: TimingCoding | undefined): boolean {
  * consistency checks, never to turn elapsed intervals into daily clocks. */
 function standardTimingCodeFrequency(coding: TimingCoding | undefined, includeIntervals = false): number | undefined {
   if (!isStandardTimingCoding(coding)) return undefined;
-  const code = coding!.code!.toUpperCase();
-  const daily = TIMING_CODE_DAILY_FREQUENCIES[code];
-  if (daily !== undefined || !includeIntervals) return daily;
-  const hours = TIMING_CODE_HOURLY_PERIODS[code];
-  return hours === undefined ? undefined : 24 / hours;
+  return timingCodeFrequency(coding!.code!, includeIntervals);
 }
 /** Missing event clocks can defer to a complete cadence; an explicit clock
  * list remains authoritative even when none of its entries can be realized. */

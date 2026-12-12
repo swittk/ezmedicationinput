@@ -23,7 +23,7 @@ import { instructionGraphPreparationOwnsDose, primaryDoseAmountOwner, quantityCo
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
 import { AdviceArgumentRole, type AdviceFrame, type CanonicalAdditionalInstructionExpr, AdvicePolarity, CanonicalScheduleExpr, CanonicalSigClause, EventTiming, FhirPeriodUnit, type MedicationCondition, type FhirDayOfWeek } from "./types";
-import { dailyClockCountConflict, conflictingDailyCadence, intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
+import { dailyClockCountConflict, intervalTimingPreviewDescriptor, isCompactIntervalTimingCode, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS, FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, dailyCodeFitsRecurrenceRange, isExactTreatmentDayCadence, timingPreviewDescriptor, type TimingSummaryOptions } from "./timing-summary";
 
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 import { usesExplicitPairedSiteWording } from "./body-site-target";
@@ -1003,15 +1003,18 @@ export function formatNativeCanonicalClause(
   }
   const words = resolveCourseLanguage(localization?.locale, undefined, localization);
   // Preserve the clocks, anchors and eligible weekdays separately from a
-  // proven conflict between the numeric recurrence and its daily code.
+  // proven conflict between the numeric recurrence and its coded rate.
   // The original label supplies wording only.
   const timing = clause.schedule;
-  if (timing?.timingCode && timing.frequency && timing.period && timing.periodUnit &&
-      !timing.calendarEvents?.length &&
-      conflictingDailyCadence(timing.timingCode, timing) && !timingPreviewDescriptor(timing.timingCode)?.when?.length) {
+  if (timing?.independentCadenceConflict && timing.frequency && timing.period && timing.periodUnit &&
+      !timing.calendarEvents?.length) {
+    const code = timing.independentCadenceConflict;
     const period = timing.period + " " + (words.timeUnit(timing.periodUnit, timing.period) ?? timing.periodUnit);
-    const wording = [timing.timingCode, words.administrations(String(timing.frequency), period)];
-    if (timing.timingText && timing.timingText !== timing.timingCode) wording.push(timing.timingText);
+    const recurrence = timing.period === 1
+      ? words.administrations(String(timing.frequency), period)
+      : native.timing.repeatInterval(timing.frequency, period, timing.period + timing.periodUnit, style);
+    const wording = [code, recurrence];
+    if (timing.timingText && timing.timingText !== code) wording.push(timing.timingText);
     const note = words.reviewTiming(wording.join(", "));
     administrationTimingNote = administrationTimingNote ? administrationTimingNote + "; " + note : note;
     clause = { ...clause, schedule: { ...timing,

@@ -794,7 +794,7 @@ export function projectHpsgSignToState(
     const temporal = sign.synsem.valence.temporal;
     if (temporal?.recurrenceRanges?.length === 2 && conflictingDailyCadence(schedule.timingCode, schedule)) {
       const [start, end] = temporal.recurrenceRanges;
-      state.primaryClause.schedule!.independentCadenceConflict = true;
+      state.primaryClause.schedule!.independentCadenceConflict = schedule.timingCode;
       state.primaryClause.schedule!.timingText = state.input.slice(start.start, end.end);
       state.warnings.push("Unresolved schedule: conflicting administration frequencies. Confirm the intended frequency.");
     }
