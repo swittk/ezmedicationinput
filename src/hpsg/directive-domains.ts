@@ -906,7 +906,12 @@ function directivePositions(context: HpsgClauseContext, starts: Daughters,
     }
   }
   if (first === undefined || days < 2) return;
-  const positions = calendarPositions(context, starts, calendar ?? first, true, true, undefined, calendar !== undefined);
+  // The selected directive domain also proves a measured administration
+  // in every branch. Equal clock values do not merge disjoint weekday
+  // choices. Conjunction still admits a shared schedule.
+  const positions = calendarPositions(context, starts, calendar ?? first, {
+    requireDisjoint: true, allowExtension: true, administration: true, sharedGovernor: calendar !== undefined
+  });
   if (positions && (positions.indication?.span.end ?? positions.members[positions.members.length - 1].end) === end) return positions;
 }
 

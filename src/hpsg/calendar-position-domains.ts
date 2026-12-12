@@ -52,8 +52,10 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
           sign.synsem.nonlocal || sign.warnings?.length)) return;
   }
   for (let i = 1; i < limit; i++) if (tokens[i - 1].sourceEnd > tokens[i].sourceStart) return;
-  const positions = calendarPositions(context, starts, amount.span.end, entrance.length > 1, !utterance,
-    utterance ? undefined : dose);
+  const positions = calendarPositions(context, starts, amount.span.end, {
+    requireDisjoint: entrance.length > 1, allowExtension: !utterance,
+    administration: !utterance && dose.actionBinding.frame.predicate.semanticClass === "administration"
+  });
   if (!positions) return;
   const { members, extension, final, alternative } = positions;
   const domainEnd = new Int32Array(limit), boundary = new Uint8Array(limit + 1);
@@ -129,7 +131,9 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
  * head supplying their Amount. A shared directive still needs the same
  * calendar agreement and connective proof as a bare measured Method. */
 export function calendarPositions(context: HpsgClauseContext, starts: Daughters, start: number,
-  requireDisjoint: boolean, allowExtension: boolean, measured?: HpsgDoseFeature, sharedGovernor = false) {
+  { requireDisjoint, allowExtension, administration, sharedGovernor }: {
+    requireDisjoint: boolean; allowExtension: boolean; administration: boolean; sharedGovernor?: boolean;
+  }) {
   const { tokens, limit } = context;
   const members: { end: number; day: string; when?: EventTiming; clock?: string; timeRange: TextRange; dayRange: TextRange; link?: HpsgSign }[] = [];
   const daysSeen = new Set<string>();
@@ -217,7 +221,6 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
   // Clock can close inside a procedure's selected Time but not between
   // administration positions. The staged measured head must witness a
   // distinct choice for every argument even when Times coincide.
-  const administration = measured?.actionBinding?.frame.predicate.semanticClass === "administration";
   const alternative = administration && connective === "disjunction";
   if (!alternative && (requireDisjoint || extension)) {
     // If adjacent positions can share a schedule, they must compete
