@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  AdvicePolarity, calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses,
+  AdvicePolarity, calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses,
   parseSig, projectCanonicalCourse, toFhirR5Dosages
 } from "../src/index";
 
@@ -141,6 +141,68 @@ it.each([
     expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 2, unit: "mL" });
     expect(rows.slice(1).some(row => row.doseAndRate?.length)).toBe(false);
     expect(rows[4].timing?.repeat?.when).toEqual(["MORN"]);
+    const required = expect.objectContaining({ code: "alternative-choice-required" });
+    expect(() => nextDueDoses(dosage, query)).toThrowError(required);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(required);
+  }
+});
+
+const longPreparation = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
+  "rub to form foam; clean external intimate area; then rinse with clean water after use and ";
+
+it.each([
+  ["apply to the wound or wash the face", "wound", "face", false],
+  ["apply to the wound or wash the face", "wound", "face", true],
+  ["apply to the scalp or apply to the wound", "scalp", "wound", true],
+  ["apply to the wound or apply to the scalp", "wound", "scalp", false],
+  ["wash the face or wash the hands", "face", "hands", false]
+] as const)("keeps the alternatives %s in order (%s, %s), extended course %s", (body, first, second, extended) => {
+  const source = extended ? longPreparation + body +
+    " after use; use in the morning in the evening. Do not douche the vagina" :
+    "Pour 2 mL into the palm; " + body + "; use in the morning.";
+  const times = extended ? ["MORN", "EVE"] : ["MORN"];
+  const parsed = parseSig(source, { locale: "en" });
+  const from = "2027-01-04T00:00:00Z";
+  const query = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day,
+    eventClock: { MORN: "08:00", EVE: "18:00" }, limit: 3 };
+  for (const dosage of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext)), toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const course = importCanonicalCourse(dosage);
+    const members = course.stages.flatMap(s => s.administrations);
+    expect(members).toHaveLength(4);
+    const [prep, left, right, support] = members;
+    expect(prep.choice).toBeUndefined();
+    expect(support.choice).toBeUndefined();
+    expect(left.choice?.groupId).toBeTruthy();
+    expect(right.choice?.groupId).toBe(left.choice?.groupId);
+    expect(right.choice?.branchId).not.toBe(left.choice?.branchId);
+    const graph = prep.syntax!.instructionGraph!;
+    expect(graph.primaryOwnership?.dose?.preparation).toBe("amount");
+    expect(graph.actions[graph.primaryOwnership!.dose!.actionIndex].args).toContainEqual(
+      expect.objectContaining({ role: "destination", text: "the palm" }));
+    const rows = projectCanonicalCourse(course).fhir;
+    // A procedure with an Activity has an instruction Site. It must
+    // not be promoted to a second primary medication Site.
+    const local = extended && second === "face";
+    if (local) {
+      const en = formatSig(dosage, "short", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(dosage, "short", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/wound or wash the face after use/i);
+      expect(th).toContain("แผล หรือ ล้างใบหน้าหลังใช้");
+    }
+    expect(rows.map(row => row.site?.text)).toEqual([undefined, first, local ? undefined : second, undefined]);
+    if (local) expect(right.syntax?.instructionGraph?.actions).toMatchObject([{
+      predicate: { lemma: "wash" },
+      args: [{ role: "site", text: "the face" }, { role: "activity", relation: "after", text: "use" }]
+    }]);
+    expect(rows[0].doseAndRate?.[0]).toMatchObject(extended ? {
+      doseRange: { low: { value: 1 }, high: { value: 2 } }
+    } : { doseQuantity: { value: 2, unit: "mL" } });
+    expect(rows.slice(1).some(row => row.doseAndRate?.length)).toBe(false);
+    expect(rows[3].timing?.repeat?.when).toEqual(times);
+    if (extended) expect(support.syntax?.instructionGraph?.actions).toMatchObject([
+      { predicate: { lemma: "douche" }, polarity: AdvicePolarity.Negate }
+    ]);
     const required = expect.objectContaining({ code: "alternative-choice-required" });
     expect(() => nextDueDoses(dosage, query)).toThrowError(required);
     expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(required);
