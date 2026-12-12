@@ -805,7 +805,10 @@ export function selectedCycleDayOneWording(
   const display = event?.display?.trim() || firstTranslationContent(event?._display,
     text => !instructionConceptDefinitionForWording(text, event));
   const displayDefinition = instructionConceptDefinitionForWording(display, event);
-  const translated = suppliedTranslation ?? (displayDefinition ? localizedValue(displayDefinition.i18n, locale) : undefined);
+  const onlyOnset = display && !displayDefinition && suppliedTranslation &&
+    instructionConceptDefinitionForWording(suppliedTranslation, event);
+  const translated = onlyOnset ? undefined
+    : suppliedTranslation ?? (displayDefinition ? localizedValue(displayDefinition.i18n, locale) : undefined);
   const label = translated ?? (displayDefinition ? displayDefinition.display : display);
   const sourceText = cycle.dayOneSourceText?.trim();
   const definitionText = label && words.cycleDayOneDefinition?.(label);
@@ -885,8 +888,8 @@ function uncoveredNamedCycleSource(
     }
     if (consumed && ordinal && /^[,;，]/u.test(rest.slice(consumed))) {
       const tail = rest.slice(consumed + 1).trim();
-      if (!cap && cycle.maxTreatmentDays !== undefined && tail) {
-        // Only the typed cap may consume text past the ordinal separator.
+      if (tail && (!cap && cycle.maxTreatmentDays !== undefined || !repeated && cycle.cycles !== undefined)) {
+        // A separated maximum or repeat still has to agree with the typed count.
         rest = source = tail;
         continue;
       }

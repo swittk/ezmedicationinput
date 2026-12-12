@@ -1,6 +1,6 @@
 import { inferMedicationLocale } from "./locale-detection";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters } from "./instruction-action-locale-adapter";
-import { localizedValue } from "./localization";
+import { baseLanguageTag, localizedValue } from "./localization";
 import type { Token } from "./parser-state";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { matchAdviceSiteCoordination } from "./advice-locale-adapter";
@@ -1085,17 +1085,22 @@ export function formBodySiteRestriction(
  * @param restriction Typed site-local relative clause.
  * @param locale Registered output locale.
  */
-export function realizeBodySiteRestriction(restriction: BodySiteRestriction, locale: string): string | undefined {
+export function realizeBodySiteRestriction(
+  restriction: BodySiteRestriction, locale: string, requireLocalized = false
+): string | undefined {
   const predicate = restriction.predicate;
   const lexical = predicate.lemma ? SITE_RESTRICTION_PREDICATES_BY_LEMMA.get(predicate.lemma) : undefined;
   const symptom = predicate.lemma ? resolveSymptomDefinition(predicate.lemma) : undefined;
   const relation = getBodySiteRelationRealization(restriction.relation, locale)?.surface ?? restriction.relation;
-  return getInstructionActionLocaleAdapter(locale).bodySiteRestriction?.({
+  const label = getInstructionActionLocaleAdapter(locale).bodySiteRestriction?.({
     restriction, relation,
     predicateTranslation: localizedValue(lexical?.i18n, locale),
     conditionTranslation: localizedValue(symptom?.conditionI18n, locale),
     symptomTranslation: localizedValue(symptom?.i18n, locale)
   });
+  if (requireLocalized && label && (label === restriction.sourceText.trim() || label === relation + " " + predicate.text) &&
+      inferMedicationLocale(predicate.text) !== baseLanguageTag(locale)) return undefined;
+  return label;
 }
 
 function resolveQualifiedBodySite(

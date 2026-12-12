@@ -98,10 +98,10 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const registered = key ? DEFAULT_ROUTE_SYNONYMS[key] : undefined;
     const codedRoute = routeCodeFromCodings(value.coding);
     const route = codedRoute ?? registered?.code;
-    if (!text && firstTranslationContent(value._text, content => !codedRoute || !stockRouteLabel(codedRoute, content)))
+    if (!text && firstTranslationContent(value._text, content => !route || !stockRouteLabel(route, content)))
       return true;
     // Check the complete selected route wording before the native-code exit.
-    const retained = retainedRouteQualification(value.coding, codedRoute, locale, text, hasNativeRouteWording);
+    const retained = retainedRouteQualification(value.coding, route, locale, text, hasNativeRouteWording);
     if (retained) return !retained.translated && !compatibleLocale(getPrimitiveLanguage(retained.scalar), locale);
     complete = Boolean(route && (!label ||
       registered && registered.text === ROUTE_TEXT[registered.code] ||
@@ -509,7 +509,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   if (untranslatedWording(a.route, locale, "route", undefined, sourceLocale) ||
       untranslatedWording(a.method, locale, "method", undefined, sourceLocale) ||
       untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, sourceLocale) ||
-      syntax?.site?.restrictions?.some(restriction => !realizeBodySiteRestriction(restriction, locale)) ||
+      syntax?.site?.restrictions?.some(restriction => !realizeBodySiteRestriction(restriction, locale, true)) ||
       a.siteSpatialRelation && untranslatedSpatialTarget(a.siteSpatialRelation, locale, sourceLocale) ||
       a.carrierMaterial && untranslatedWording({ text: a.carrierMaterial }, locale, "concept", undefined, sourceLocale) ||
       untranslatedVerbatimMeasure(a.carrierVolume, locale) ||
@@ -604,7 +604,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     if (selected?.retained) return true;
     // A stock translation is not a translation of the qualified scalar
     // that the formatter retained instead.
-    if (selected?.scalarDisplay && !compatibleLocale(getPrimitiveLanguage(coding?._display) ?? sourceLocale, locale))
+    if (selected?.scalarText && !compatibleLocale(getPrimitiveLanguage(timing._text) ?? sourceLocale, locale) ||
+        selected?.scalarDisplay && !compatibleLocale(getPrimitiveLanguage(coding?._display) ?? sourceLocale, locale))
       return true;
     const stock = coding && isPreviewTimingCoding(coding) && stockTimingConcept(coding, timing.text);
     if (!selected && !stock && untranslatedWording({ ...timing, coding: coding ? [coding] : undefined },

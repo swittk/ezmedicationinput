@@ -129,7 +129,7 @@ export function retainedRouteQualification(
       fallback ??= { text: display, scalar: coding._display };
       continue;
     }
-    const phrase = firstTranslationContent(coding._display, independent);
+    const phrase = firstTranslationContent(coding._display, independent) ?? (translated ? selected : undefined);
     if (!phrase) continue;
     // A generic scalar can have a qualified primitive companion, such as
     // the existing IV line. It cannot displace a separate technique.
@@ -162,8 +162,17 @@ export function routeDisplayForFormat(
 ): string | { codingDisplay: string } | undefined {
   if (!route) return undefined;
   const translated = route._text && getPrimitiveTranslation(route._text, locale);
-  if (translated !== undefined && (!code || !stockRouteLabel(code, translated))) return translated;
   const coding = routeCodingForDisplay(route.coding, locale);
+  // A clinic identifier supplies no standard code. An exact display match
+  // still identifies generic wording for this route, without recoding it.
+  const labelCode = code ?? (coding?.display
+    ? DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(coding.display)]?.code : undefined);
+  if (translated !== undefined && (!labelCode || !stockRouteLabel(labelCode, translated))) return translated;
+  if (!code && labelCode && translated !== undefined) {
+    const retained = retainedRouteQualification(route.coding, labelCode, locale, route.text, hasNativeRouteWording);
+    if (retained) return { codingDisplay: retained.translated ? retained.text : translated + " (" + retained.text + ")" };
+    if (!route.text || stockRouteLabel(labelCode, route.text)) return translated;
+  }
   if (code) {
     const retained = retainedRouteQualification(route.coding, code, locale, route.text, hasNativeRouteWording);
     if (retained) return { codingDisplay: retained.text };

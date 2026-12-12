@@ -186,8 +186,13 @@ function formatCourseTimeQuantity(
   comparator: string | null = getQuantityComparator(quantity) ?? null
 ): string {
   const unit = getQuantityDurationUnit(quantity);
-  const label = (unit ? words.timeUnit(unit, quantity.value) : undefined) ??
-    (locale ? measureUnitTranslation(quantity, locale) : undefined) ?? quantity.unit ?? quantity.code ?? "";
+  const selected = locale ? measureUnitTranslation(quantity, locale) : undefined;
+  const stock = unit ? words.timeUnit(unit, quantity.value) : undefined;
+  // A qualified translation may name the same unit (e.g. elapsed hours).
+  // An unrelated duration label cannot redefine a known period unit.
+  const label = selected && (!stock || selected === stock ||
+    selected.split(/\s+/u).some(word => word === stock || getQuantityDurationUnit({ unit: word }) === unit))
+    ? selected : stock ?? quantity.unit ?? quantity.code ?? "";
   return `${comparator ?? ""}${quantity.value ?? ""} ${label}`.trim();
 }
 function formatRecurrencePeriod(
@@ -1278,7 +1283,7 @@ export function stockTimingConcept(coding: FhirCoding, text?: string): boolean {
 export function independentTimingDisplay(
   coding: FhirCoding | undefined, locale: string,
   concept: { text?: string; _text?: FhirR6PrimitiveElement; coding?: readonly FhirCoding[] }
-): { text: string; retained?: boolean; scalarDisplay?: boolean } | undefined {
+): { text: string; retained?: boolean; scalarDisplay?: boolean; scalarText?: boolean } | undefined {
   if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept._text || (concept.coding?.length ?? 0) > 1) ||
       !isPreviewTimingCoding(coding)) return undefined;
   // A spelled-out stock cadence, like an abbreviation, cannot cover
@@ -1288,7 +1293,8 @@ export function independentTimingDisplay(
   if (concept._text?.extension?.length) {
     const translated = getPrimitiveTranslation(concept._text, locale);
     if (translated && independent(translated)) return { text: translated };
-    if (concept.text && independent(concept.text)) return undefined;
+    if (concept.text && independent(concept.text))
+      return translated ? { text: concept.text, scalarText: true } : undefined;
     source = firstTranslationContent(concept._text, independent);
   } else if (!stockTimingConcept(coding, concept.text)) return undefined;
   const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
