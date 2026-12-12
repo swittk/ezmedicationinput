@@ -4,7 +4,7 @@ import {
   AdviceArgumentRole, AdviceForce, AdviceRelation, FhirPeriodUnit,
   buildInstructionGraphExtension, calculateTotalUnits, formatSig, importCanonicalCourse,
   nextDueDoses, parseSig, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages,
-  type CanonicalInstructionGraph, type FhirDosage
+  EventTiming, nextDueDosesDetailed, type CanonicalCourse, type CanonicalInstructionGraph, type FhirDosage
 } from "../src/index";
 
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -393,5 +393,111 @@ describe("FULL621755 complete measured and secondary Until arguments", () => {
       expect(input).toStrictEqual(before);
     }
     expect(parsed).toStrictEqual(saved);
+  });
+});
+
+describe("Counted visits across partial months", () => {
+  type Member = CanonicalCourse["stages"][number]["administrations"][number];
+  const day = FhirPeriodUnit.Day;
+  const daily = { period: 1, periodUnit: day, frequency: 1 };
+  const amount = (value: number): Member => ({
+    kind: "administration", amounts: [{ quantity: { value, unit: "tab" } }]
+  });
+  const forms = (course: CanonicalCourse) => {
+    const p = projectCanonicalCourse(course);
+    return [course, fresh(p.fhir), fresh(p.fhirNext)];
+  };
+  const appointment = (partial: string, cap?: "count" | "countMax"): CanonicalCourse => ({
+    kind: "course", stages: [
+      { administrations: [{ ...amount(1), schedule: { recurrence: { ...daily, count: 2, clocks: ["08:30:00"],
+        courseLength: { value: 1, unit: "d", comparator: "~" } } } }] },
+      { administrations: [{ ...amount(2), schedule: {
+        recurrence: { anchors: [EventTiming.Breakfast], ...(cap ? { [cap]: 1 } : {}) },
+        explicitEvents: [partial, "2027-02-04T09:00:00Z"]
+      } }] },
+      { start: { anchor: "previous-phase-next-day" }, administrations: [{ ...amount(6),
+        schedule: { recurrence: { ...daily, count: 1, clocks: ["11:00:00"] } } }] }
+    ]
+  });
+  const visit = { ...query, eventClock: { CM: "08:00" }, orderedAt: "2027-01-31T00:00:00Z", from: "2027-02-04T00:00:00Z" };
+
+  it.each(["count", "countMax"] as const)("keeps a dated February visit before March with %s", cap => {
+    for (const input of forms(appointment("2027-03", cap))) {
+      const expected = ["2027-02-04T09:00:00+00:00", "2027-02-05T11:00:00+00:00"];
+      expect(nextDueDoses(input, visit)).toEqual(expected);
+      expect(nextDueDosesDetailed(input, visit).map(x => x.time)).toEqual(expected);
+      expect(calculateTotalUnits({ ...visit, dosage: input, durationValue: 1, durationUnit: day }).totalUnits).toBe(2);
+    }
+    for (const input of forms(appointment("2027-02", cap))) {
+      expect(nextDueDoses(input, visit)).toEqual([]);
+      expect(nextDueDosesDetailed(input, visit)).toEqual([]);
+    }
+  });
+
+  it("carries uncertainty past the independent appointment only where a later dose could occur", () => {
+    for (const input of forms(appointment("2027-02"))) {
+      const supply = (from: string) => calculateTotalUnits({ ...visit, dosage: input, from, durationValue: 1, durationUnit: FhirPeriodUnit.Hour });
+      expect(nextDueDoses(input, visit)).toEqual(["2027-02-04T09:00:00+00:00"]);
+      expect(supply("2027-02-04T08:30:00Z").totalUnits).toBe(2);
+      expect(() => supply("2027-02-05T10:30:00Z")).toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+      expect(supply("2027-02-05T14:00:00Z").totalUnits).toBe(0);
+    }
+  });
+});
+
+describe("Counted transitions and independent tracks", () => {
+  type Member = CanonicalCourse["stages"][number]["administrations"][number];
+  const day = FhirPeriodUnit.Day;
+  const daily = { period: 1, periodUnit: day, frequency: 1 };
+  const amount = (value: number, sourceMember: number): Member => ({
+    kind: "administration", sourceMember, amounts: [{ quantity: { value, unit: "tab" } }]
+  });
+  const start = { ...query, orderedAt: "2027-01-02T00:00:00Z", eventClock: { CM: "08:00", PCM: "08:00" } };
+  const induction: Member = { ...amount(1, 0), schedule: { recurrence: {
+    ...daily, count: 2, clocks: ["08:00:00"], courseLength: { value: 12, unit: "h", comparator: "~" }
+  } } };
+  const next: CanonicalCourse["stages"][number] = { start: { anchor: "previous-phase-next-day" }, administrations: [
+    { ...amount(2, 2), schedule: { recurrence: { ...daily, count: 1, clocks: ["13:30:00"] } } }
+  ] };
+  const forms = (course: CanonicalCourse) => {
+    const p = projectCanonicalCourse(course);
+    return [course, fresh(p.fhir), fresh(p.fhirNext)];
+  };
+
+  it("rules out a next-day start only during the opening day", () => {
+    for (const dosage of forms({ kind: "course", stages: [{ administrations: [induction] }, next] })) {
+      const supply = (from: string) => calculateTotalUnits({ dosage, ...start, from, durationValue: 1, durationUnit: FhirPeriodUnit.Hour });
+      expect(supply("2027-01-02T13:00:00Z").totalUnits).toBe(0);
+      expect(() => supply("2027-01-03T13:00:00Z")).toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+    }
+  });
+  for (const field of ["count", "countMax"] as const) it("retains a prior precise appointment before an offset range with " + field, () => {
+    const appointment: Member = { ...amount(2, 1), schedule: { explicitEvents: ["2027-01-04T09:00:00Z", "2027-01-05"],
+      recurrence: { anchors: [EventTiming["After Breakfast"]], offsetMin: 30, offsetMax: 60, [field]: 2 } } };
+    for (const dosage of forms({ kind: "course", stages: [{ administrations: [induction] }, { administrations: [appointment] }] })) {
+      const visit = { ...start, from: "2027-01-04T00:00:00Z" };
+      const expected = ["2027-01-04T09:00:00+00:00"];
+      expect(nextDueDoses(dosage, visit)).toEqual(expected);
+      expect(nextDueDosesDetailed(dosage, visit).map(dose => dose.time)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage, ...visit, durationValue: 1, durationUnit: day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(() => calculateTotalUnits({ dosage, ...visit, from: "2027-01-05T00:00:00Z", durationValue: 1, durationUnit: day }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+  it("counts an independent noon course beside an unresolved induction", () => {
+    const noon = { ...amount(1, 1), schedule: { recurrence: { ...daily, clocks: ["12:00:00"], courseLength: { value: 1, unit: "d" } } } };
+    for (const dosage of forms({ kind: "course", trackCycles: [{ members: [1], interval: { value: 1, unit: "d" }, count: 3 }],
+      stages: [{ administrations: [induction, noon] }, next] })) {
+      const options = { ...start, from: "2027-01-03T00:00:00Z" };
+      const expected = ["2027-01-03T12:00:00+00:00", "2027-01-04T12:00:00+00:00"];
+      expect(nextDueDoses(dosage, options)).toEqual(expected);
+      expect(nextDueDosesDetailed(dosage, options).map(dose => dose.time)).toEqual(expected);
+      const total = calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: day });
+      expect(total).toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(total.explanation).toMatch(/not counted/i);
+      expect(() => calculateTotalUnits({ dosage, ...options, from: "2027-01-05T00:00:00Z", durationValue: 1, durationUnit: day }))
+        .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+    }
   });
 });
