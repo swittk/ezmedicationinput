@@ -224,7 +224,12 @@ function terminalApplication(s: HpsgSynsem, receiver: import("../types").AdviceF
  * Require the actual lexical head inside the selected Site argument. */
 function selectedTreatmentNominal(site: HpsgSynsem["valence"]["site"], arg: import("../types").AdviceArgument): boolean {
   const range = site?.range, span = arg.span, request = site?.lookupRequest;
-  return !!site?.treatmentLocus && site.source === "text" && !site.coding && !site.spatialRelation &&
+  // A direct recipient may name a condition without an anatomical code.
+  // Its lexical route and selected locative argument license the Site
+  // even when it cannot supply an implicit treatment locus to another head.
+  return !!site && !!(site.treatmentLocus || site.routeHint && !site.locationOnly &&
+    site.attachmentClass === "administration" && site.actionOwner &&
+    site.actionOwner.args.indexOf(arg) >= 0) && site.source === "text" && !site.coding && !site.spatialRelation &&
     !!arg.conceptId && arg.conceptId === site.text && arg.normalized === site.text &&
     !!site.locativeGovernor && site.actionOwner?.relation === site.locativeGovernor &&
     (arg.administrationTargetCount ?? 1) === (site.administrationTargetCount ?? 1) &&
