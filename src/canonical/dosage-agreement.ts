@@ -438,7 +438,8 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
               comparisonPath(state, path, "wording.measurement"))) return false;
         let first = a.finding ?? (a.wording?.coding?.code ? a.wording.coding : a.wording?.codings?.find(entry => entry.code));
         let second = b.finding ?? (b.wording?.coding?.code ? b.wording.coding : b.wording?.codings?.find(entry => entry.code));
-        if (a.wording?.codings?.length || b.wording?.codings?.length) {
+        if (a.wording?.codings?.length || b.wording?.codings?.length ||
+            (a.finding || b.finding) && (a.wording?.coding?.code || b.wording?.coding?.code)) {
           const findings = (value: typeof a) => {
             const codes: string[] = [];
             if (value.finding?.code) codes.push(codedIdentity(value.finding));

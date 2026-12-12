@@ -2475,7 +2475,7 @@ describe("FULL6282200340 measured wording and selected clinical arguments", () =
 
   it("recognizes an equivalent Thai pressure comparison without changing its stored unit", () => {
     const th = "ความดันตัวบนสูงกว่า 100 มม.ปรอท";
-    for (const unit of ["mmHg", "mm[Hg]"]) {
+    for (const unit of ["mmHg", "mm[Hg]", "MMHG", "mm[hg]"]) {
       checkGraph({ sourceLocale: "en", sourceText: "", actions: [{
         force: F.Instruction, predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
         sourceText: "", span: { start: 0, end: 0 }, args: [{ role: A.Object, text: "the clinic" }]

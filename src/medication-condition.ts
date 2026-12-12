@@ -90,17 +90,33 @@ export function medicationConditionLexicalFeatures(locale?: string): MedicationC
     getAdviceLocaleAdapter("en").medicationConditions!;
 }
 
+const MEASUREMENT_UNIT_ALIASES = new Map<string, string>(
+  Object.keys(lexicalSource.measurementUnitAliases).map(name =>
+    [name.toLowerCase(), (lexicalSource.measurementUnitAliases as Record<string, string>)[name]])
+);
+
 /** Preserve authored unit spelling on the wire. Compare localized unit
  * labels only where the stock vocabulary supplies an equivalent symbol. */
 export function measurementUnitIdentity(unit: string | undefined): string | undefined {
-  const aliases: Readonly<Record<string, string>> = lexicalSource.measurementUnitAliases;
-  return unit && Object.prototype.hasOwnProperty.call(aliases, unit) ? aliases[unit] : unit;
+  return unit ? MEASUREMENT_UNIT_ALIASES.get(unit.toLowerCase()) ?? unit : unit;
 }
 
 const MEASUREMENT_NAME_ALIASES = new Map<string, string>(
   Object.keys(lexicalSource.measurementNameAliases).map(name =>
     [name, (lexicalSource.measurementNameAliases as Record<string, string>)[name]])
 );
+/** Resolve only registered names. Unknown observation keys retain their spelling. */
+function registeredMeasurementName(name: string): string | undefined {
+  const key = name.toLowerCase();
+  return MEASUREMENT_NAME_ALIASES.get(key) ?? (MEASUREMENT_OBSERVATION_ALIASES.has(key) ? key : undefined);
+}
+
+export function isMeasurementName(label: string, name: string): boolean {
+  const key = label.trim().toLowerCase();
+  return key === name.toLowerCase() ||
+    (MEASUREMENT_NAME_ALIASES.get(key) ?? key) === registeredMeasurementName(name);
+}
+
 const MEASUREMENT_OBSERVATION_ALIASES = new Map<string, string[]>();
 MEASUREMENT_NAME_ALIASES.forEach((name, alias) => {
   const aliases = MEASUREMENT_OBSERVATION_ALIASES.get(name);
@@ -307,8 +323,12 @@ export function evaluateMedicationCondition(
       // Keep exact caller values authoritative. Only an absent canonical key
       // falls back to that measurement's registered source names.
       if (value === undefined) {
-        const aliases = MEASUREMENT_OBSERVATION_ALIASES.get(condition.name);
-        if (aliases) for (const alias of aliases) {
+        const key = registeredMeasurementName(condition.name);
+        if (key === undefined) return undefined;
+        if (key !== condition.name) value = observed[key];
+        const aliases = MEASUREMENT_OBSERVATION_ALIASES.get(key);
+        if (value === undefined && aliases) for (const alias of aliases) {
+          if (alias === condition.name) continue;
           value = observed[alias];
           if (value !== undefined) break;
         }

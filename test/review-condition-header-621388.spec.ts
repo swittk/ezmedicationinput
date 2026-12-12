@@ -1,3 +1,4 @@
+import { buildConditionExtension, isModeledConditionExtension } from "../src/instruction-graph-fhir";
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdviceRelation, FhirPeriodUnit,
@@ -194,6 +195,37 @@ describe("complete typed conditions across fresh projections", () => {
     expect(compareDosages(extra, plain).status).toBe("indeterminate");
   });
 
+  it("keeps different lateralized wording codes under the same broad eye finding", () => {
+    const eye = (code: string) => fresh(projectCanonicalCourse(course({ ...state, name: "eye pain", text: "eye pain",
+      finding: { system: "urn:clinic", code: "eye-pain" },
+      wording: { role, text: "eye pain", coding: { system: "urn:clinic", code } }
+    })).fhirNext);
+    const left = eye("left-eye-pain"), right = eye("right-eye-pain");
+    expect(compareDosages(left, right).status).toBe("indeterminate");
+    expect(compareDosages(right, left, { policy: { unknownContent: "exact" } }).status).toBe("different");
+    expect(compareDosages(left, eye("left-eye-pain")).status).toBe("equivalent");
+  });
+
+  const pressure = { kind: "measurement", name: "SBP", operation: "lt", value: 90, unit: "mmHg",
+    text: "SBP < 90 mmHg" } as const;
+  it("resolves the registered observation only after the exact key", () => {
+    expect(evaluateMedicationCondition(pressure, { "systolic blood pressure": 85 })).toBe(true);
+    expect(evaluateMedicationCondition(pressure, { sbp: 94, "systolic blood pressure": 85 })).toBe(false);
+    expect(evaluateMedicationCondition(pressure, { SBP: 92, sbp: 85 })).toBe(false);
+    expect(evaluateMedicationCondition({ ...pressure, name: "Clinic" }, { clinic: 85 })).toBeUndefined();
+  });
+
+  it("distinguishes an omitted measurement display from an unmodeled child", () => {
+    const wire = buildConditionExtension({ role, text: "pressure", measurement: { ...pressure, text: "" } });
+    expect(isModeledConditionExtension(wire)).toBe(true);
+    const node = wire.extension!.find(field => field.url === "measurement")!;
+    node.id = "qualifier";
+    expect(isModeledConditionExtension(wire)).toBe(false);
+    delete node.id;
+    node.extension!.push({ url: "posture", valueString: "standing" });
+    expect(isModeledConditionExtension(wire)).toBe(false);
+  });
+
   function call(condition: NonNullable<CanonicalInstructionGraph["relations"]>[number]["condition"], text?: string) {
     const graph: CanonicalInstructionGraph = { sourceLocale: "en", sourceText: "", actions: [{
       force: AdviceForce.Instruction, predicate: { lemma: "call", semanticClass: "communication", display: "Call" },
@@ -225,6 +257,27 @@ describe("complete typed conditions across fresh projections", () => {
     }
     for (const input of call({ operator: "any", operands, text: body })) {
       expect(preview(input, "th")).toContain("เวียนศีรษะ หรือ คลื่นไส้");
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+    }
+  });
+
+  it("renders a translated pressure name with its live cutoff exactly once", () => {
+    const th = "ความดันโลหิตตัวบน";
+    for (const input of call({ role, text: pressure.text, measurement: pressure, i18n: { th } })) {
+      expect(preview(input, "th")).toContain(th + " < 90 mmHg");
+      expect(preview(input, "th").match(/90/g)).toHaveLength(1);
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+    }
+  });
+
+  it("uses a complete translated comparison even for a locally named unit", () => {
+    const text = "pain score > 7 points", th = "คะแนนความปวดมากกว่าเจ็ดคะแนน";
+    const _valueString = withPrimitiveTranslation(undefined, "th", th);
+    for (const input of call({ role, text: "", measurement: { kind: "measurement", name: "pain score",
+      operation: "gt", unit: "points", value: 7, text }, sourceExtensions: [{ url: "measurement",
+        extension: [{ url: "text", valueString: text, _valueString }] }] })) {
+      expect(preview(input, "th")).toContain(th);
+      expect(preview(input, "th")).not.toContain("points");
       expect(hasUntranslatedText(input, "th")).toBe(false);
     }
   });

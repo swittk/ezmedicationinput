@@ -29,7 +29,7 @@ import { resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import { conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity } from "./medication-condition";
+import { conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity, isMeasurementName } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
   instructionArgumentNeedsAuthoredDirections,
@@ -3263,11 +3263,15 @@ export function measurementConditionWordingCovered(
   const sameMeasurement = (value: typeof selected): boolean =>
     value.name === selected.name.toLowerCase() && value.operation === selected.operation &&
     value.value === selected.value && measurementUnitIdentity(value.unit) === measurementUnitIdentity(selected.unit);
+  // An observation label never states an operator or threshold. Its source
+  // can be a whole comparison even when the chosen translation is just a name.
+  if (isMeasurementName(supplied, selected.name)) return false;
+  if (supplied === realizeMedicationMeasurement(selected)) return true;
   const measurementSource = (displayedWording ?? selected.text)?.trim();
   if (!comparisonOnly && measurementSource && (displayedWording !== undefined || selectedConditionCoversMeasurementSource(condition))) {
     // The existing typed renderer also covers complete observation names and units
     // outside the registered grammar, without retaining extra authored wording.
-    if (measurementSource === realizeMedicationMeasurement(selected)) return true;
+    if (displayedWording === undefined && measurementSource === realizeMedicationMeasurement(selected)) return true;
     // A complete source may retain a trailing qualifier. Its leading comparison
     // still has to denote the selected measurement; a qualitative label cannot.
     const sourceLexicon = medicationConditionLexicalFeatures(inferMedicationLocale(measurementSource));
@@ -3312,7 +3316,8 @@ export function measurementConditionWordingCovered(
 export function translatedMeasurementCoversComparison(
   condition: Extract<CanonicalInstructionCondition, { text: string }>, locale: string, translated: string
 ): boolean {
-  const source = condition.measurement?.text;
+  if (!condition.measurement || isMeasurementName(translated, condition.measurement.name)) return false;
+  const source = condition.measurement.text;
   // A leading comparison with additional wording can have a translation
   // of just the observation and its qualifier. Require an exact comparison.
   return Boolean(source && measurementConditionWordingCovered(condition, inferMedicationLocale(source), source, true)) ||
@@ -3361,6 +3366,8 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
       return supplied && supplied !== translated
         ? joinLocalizedTokens(locale, [supplied, "(" + observation + ")"]) : observation;
     }
+    if (supplied && isMeasurementName(supplied, condition.measurement.name) && usesStockMeasurementComparison(adapter))
+      return supplied + measurementComparisonSuffix(condition.measurement);
     const measured = (supplied && selectedConditionCoversMeasurementSource(condition)
       ? adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized, false)
       : adapter.renderConditionMeasurement?.(condition.measurement, condition.normalized))?.trim() ||

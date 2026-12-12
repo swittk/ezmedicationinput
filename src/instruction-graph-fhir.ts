@@ -1246,8 +1246,14 @@ export function isModeledConditionExtension(extension: FhirExtension): boolean {
   const retained = (value: CanonicalInstructionCondition): boolean => {
     if ("operator" in value)
       return Boolean(value.sourceExtensions?.length || value.operands.some(retained));
-    if (value.sourceExtensions?.some(field =>
-        field.url !== "coding" && field.url !== "argumentCoding" || !modeledCoding(field))) return true;
+    if (value.sourceExtensions?.some(field => {
+      // The writer needs the original node to distinguish an absent text
+      // primitive from the inherited condition label. Verify its fields below.
+      if (field.url === "measurement" && value.measurement && field.extension?.every(child =>
+          child.url === "name" || child.url === "operation" || child.url === "value" || child.url === "unit"))
+        return false;
+      return field.url !== "coding" && field.url !== "argumentCoding" || !modeledCoding(field);
+    })) return true;
     return Boolean(value.components?.some(part => part.sourceExtensions?.some(field =>
         field.url !== "coding" || !modeledCoding(field))) ||
       value.quantity?.fieldMetadata || value.quantity?.comparatorElement ||
