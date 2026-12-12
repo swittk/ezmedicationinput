@@ -1294,11 +1294,77 @@ export function preparationDayChoice(s: HpsgSynsem) {
   return { link, days, split };
 }
 
+interface PreparationExtent {
+  ownsAmount: boolean;
+  unconditionalEnd: number;
+  plainConsumerEnd: number;
+}
+
+const preparationExtents = new WeakMap<readonly AdviceFrame[], WeakMap<AdviceFrame, PreparationExtent>>();
+
+/** Index necessary interval obligations of one actual prepared Amount. A
+ * pair-dependent local or reciprocal role remains available where declared.
+ * This describes the existing selection rule, not a new grammar fast path. */
+function preparationExtent(actions: readonly AdviceFrame[], preparation: AdviceFrame): PreparationExtent {
+  let byPreparation = preparationExtents.get(actions);
+  if (!byPreparation) preparationExtents.set(actions, byPreparation = new WeakMap());
+  const prior = byPreparation.get(preparation);
+  if (prior) return prior;
+  const result = { ownsAmount: false, unconditionalEnd: Infinity, plainConsumerEnd: Infinity };
+  for (const action of actions) {
+    const origin = selectedActionOrigin(action);
+    if (origin === preparation) { result.ownsAmount = true; continue; }
+    if (preparation.span.end > origin.span.start) continue;
+    if (action.polarity === AdvicePolarity.Negate || action.modality || action.args.some(argument => argument.quantity &&
+        (argument.role === AdviceArgumentRole.Amount || argument.role === AdviceArgumentRole.Theme ||
+         argument.role === AdviceArgumentRole.Object || argument.role === AdviceArgumentRole.Substance ||
+         argument.role === AdviceArgumentRole.Material))) {
+      if (origin.span.start < result.unconditionalEnd) result.unconditionalEnd = origin.span.start;
+    }
+    // Apply remains a possible resultative/reciprocal operand until the
+    // actual target and the method are known. A plain consumer offers no
+    // support head or treated-locus alias for another intervening class.
+    if (action.predicate.semanticClass !== "prepare" && action.predicate.semanticClass !== "apply" &&
+        origin.span.start < result.plainConsumerEnd) result.plainConsumerEnd = origin.span.start;
+  }
+  byPreparation.set(preparation, result);
+  return result;
+}
+
+/** A fully located Method may not use this prepared Amount when an
+ * intervening selected operand excludes its consumption. This rejects the
+ * singular Method–Amount reading, not independent utterance members.
+ * An open participant, local procedural Amount, opaque/condition scope,
+ * reference or a same-source time selector does not certify that conflict. */
+export function closedPreparationConsumerConflict(left: HpsgSynsem, right: HpsgSynsem): boolean {
+  const dose = left.head.dose, binding = dose?.actionBinding, method = right.head.method;
+  const actions = left.valence.instructionActions, site = right.valence.site, owner = site?.actionOwner;
+  if (!binding?.preparation || binding.administration || dose!.attachmentClass === "procedure" ||
+      left.head.method || right.head.dose || !method?.sourceRange || method.supportVerb ||
+      method.procedureHead || method.headClass !== "administration" || method.doseReference ||
+      !owner || !site?.coding?.code || site.treatmentLocus || !site.range ||
+      !actions?.length || (right.valence.instructionActions?.indexOf(owner) ?? -1) < 0 || !selectedActionOwnsMethod(owner, method) ||
+      owner.force !== AdviceForce.Sequence || owner.modality || owner.polarity ||
+      left.valence.instructionReferences?.length || right.valence.instructionReferences?.length ||
+      left.valence.opaqueInstruction || right.valence.opaqueInstruction ||
+      left.valence.instructionCondition || right.valence.instructionCondition ||
+      left.cont.scopedAdministrations?.length || right.cont.scopedAdministrations?.length ||
+      left.nonlocal?.scopeRequirements?.length || right.nonlocal?.scopeRequirements?.length) return false;
+  const source = selectedActionOrigin(owner);
+  const preparation = selectedActionOrigin(binding.frame);
+  if (preparation.span.end > source.span.start || !owner.args.some(argument =>
+    argument.role === AdviceArgumentRole.Site && argument.span &&
+    argument.span.start <= site.range!.start && argument.span.end === site.range!.end &&
+    argument.coding?.code === site.coding?.code && argument.coding?.system === site.coding?.system)) return false;
+  const extent = preparationExtent(actions, preparation);
+  return extent.ownsAmount && (extent.unconditionalEnd < owner.span.start || extent.plainConsumerEnd < owner.span.start);
+}
+
 /** The preparation/use mother selects its actual consumable nominal and
  * adjacent consuming head. Unknown gaps and another measured administration
  * cannot supply this complement. */
 export function preparationUseDaughters(
-  left: HpsgSign, right: HpsgSign, leftSynsem = left.synsem, rightSynsem = right.synsem
+  left: HpsgSign, right: HpsgSign, leftSynsem = left.synsem, rightSynsem = right.synsem, nativeExtent = false
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
   const dose = leftSynsem.head.dose, binding = dose?.actionBinding;
   const method = rightSynsem.head.method;
@@ -1311,6 +1377,15 @@ export function preparationUseDaughters(
     const origin = selectedActionOrigin(action);
     return origin.span.start <= method.sourceRange!.start && method.sourceRange!.end <= origin.span.end;
   });
+  if (nativeExtent && !binding.administration && leftSynsem.valence.instructionActions?.length) {
+    const extent = preparationExtent(leftSynsem.valence.instructionActions, preparation);
+    const locus = rightSynsem.valence.site;
+    const end = use?.span.start ?? Infinity;
+    const dynamicLocal = method?.supportVerb || method?.applicationVerb && locus?.treatmentLocus &&
+      locus.administrationOwner === use && locus.actionOwner?.force === AdviceForce.Sequence;
+    if (!extent.ownsAmount || extent.unconditionalEnd < end || !dynamicLocal && extent.plainConsumerEnd < end)
+      return undefined;
+  }
   // The direct object of a consuming head may refer to this prepared
   // material. Only the selected measured preparation supplies a referent.
   const reference = use?.predicate.semanticClass === "ingest" && !use.modality && !use.polarity &&
