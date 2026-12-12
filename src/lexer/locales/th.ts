@@ -39,7 +39,7 @@ import lexicalSource, {
   clockSuffixSequences as fixedLexicalClockSuffixSequences
 } from "../../hpsg/lexical-classes.json";
 import { LexKind, LexToken } from "../token-types";
-import { hasRegisteredMedicationSurfaceCallbacks, registerIntlMedicationSurfaceSegmenter, registerNativeMedicationSurfaceSegmenter, type MedicationSurfaceSegment } from "../surface-segmenter";
+import { hasRegisteredMedicationSurfaceCallbacks, intlMedicationWordSegmenter, registerNativeMedicationSurfaceSegmenter, type MedicationSurfaceSegment } from "../surface-segmenter";
 import { declaredDoseUnitAt, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt, parseClockAt,
   ACTION_SEQUENCE_MARKERS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS } from "../../hpsg/lexical-classes";
@@ -100,9 +100,8 @@ for (const phrases of [DECLARATIVE_LOCALE_PHRASES, THAI_PHRASES]) {
   }
 }
 
-/** Without a platform word breaker, split a complete known Thai phrase or a
- * uniquely segmentable string of registered words. Keep unknown and ambiguous
- * runs whole so their exact source remains available to the normal lexer. */
+/** A complete known phrase or a unique cover of registered words can
+ * supply the lexical cuts that a general word breaker omits. */
 function lexicalThaiSegmenter(): (text: string) => MedicationSurfaceSegment[] {
   const words = new Set(KNOWN_THAI_DOMAIN_TERMS);
   const phrases = new Map<string, readonly string[]>();
@@ -149,6 +148,12 @@ function lexicalThaiSegmenter(): (text: string) => MedicationSurfaceSegment[] {
     const next = new Int32Array(text.length + 1);
     next[text.length] = text.length + 1;
     for (let start = text.length - 1; start >= 0; start--) {
+      // A registered suffix already has a lexical owner. Its internal
+      // spellings do not create a competing cut before that suffix.
+      if (start && text.length - start <= maxLength && words.has(text.slice(start))) {
+        next[start] = text.length;
+        continue;
+      }
       const endLimit = Math.min(text.length, start + maxLength);
       for (let end = start + 1; end <= endLimit; end++) {
         if (!next[end] || !words.has(text.slice(start, end))) continue;
@@ -164,13 +169,45 @@ function lexicalThaiSegmenter(): (text: string) => MedicationSurfaceSegment[] {
   };
 }
 
-const thaiScript = /[\u0E00-\u0E7F]/u;
-if (typeof Intl !== "undefined" && (Intl as { Segmenter?: unknown }).Segmenter) {
-  registerIntlMedicationSurfaceSegmenter("th", thaiScript);
-} else {
-  const segment = lexicalThaiSegmenter();
-  registerNativeMedicationSurfaceSegmenter({ locale: "th", script: thaiScript, segment });
+/** The platform can return a whole unrecognized compound or fragment
+ * a single registered word. Resolve only complete lexical covers. Keep
+ * all other platform boundaries and use absolute offsets within the run. */
+export function thaiWordSegmenter(platform?: (text: string) => Iterable<MedicationSurfaceSegment>) {
+  if (!platform) return lexicalThaiSegmenter();
+  let lexical: ReturnType<typeof lexicalThaiSegmenter> | undefined;
+  return (text: string): Iterable<MedicationSurfaceSegment> => {
+    const original = platform(text);
+    if (text.length < 2) return original;
+    const parts: MedicationSurfaceSegment[] = [];
+    let changed = false;
+    for (const part of original) {
+      if (part.segment.length > 1 && !KNOWN_THAI_DOMAIN_TERMS.has(part.segment)) {
+        const split = (lexical ??= lexicalThaiSegmenter())(part.segment);
+        if (split.length > 1) {
+          // A partition into arbitrary fragments is not sufficient
+          // evidence to split a noun. Require an actual predicate or
+          // an enumeration of independently registered event times.
+          const first = canonicalLocaleLexeme(split[0].segment);
+          if (first && getMedicationInstructionAction(first) ||
+              split.every(p => EVENT_TIMING_TOKENS[canonicalLocaleLexeme(p.segment) ?? p.segment])) {
+            for (const piece of split) parts.push({ segment: piece.segment, index: part.index + piece.index });
+            changed = true;
+            continue;
+          }
+        }
+      }
+      parts.push(part);
+    }
+    if (parts.length > 1 && KNOWN_THAI_DOMAIN_TERMS.has(text) &&
+        parts.every(part => !KNOWN_THAI_DOMAIN_TERMS.has(part.segment))) return [{ segment: text, index: 0 }];
+    // Keep the platform's original Segments object on an unchanged run.
+    return changed ? parts : original;
+  };
 }
+
+registerNativeMedicationSurfaceSegmenter({
+  locale: "th", script: /[\u0E00-\u0E7F]/u, segment: thaiWordSegmenter(intlMedicationWordSegmenter("th"))
+});
 
 const THAI_UNTIL_RELATION_SUFFIXES = Object.keys(THAI_LEXEME_ALIASES)
   .filter(surface => resolveActionRelationSurface(THAI_LEXEME_ALIASES[surface]) === "until")

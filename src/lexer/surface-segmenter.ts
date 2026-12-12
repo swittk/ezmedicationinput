@@ -77,7 +77,8 @@ type IntlWordSegmenterConstructor = new (
  * ICU service. Constructor identity also handles runtime polyfill replacement. */
 let intlConstructor:IntlWordSegmenterConstructor|undefined;
 const intlSegmenters=new Map<string,IntlWordSegmenter>();
-export function registerIntlMedicationSurfaceSegmenter(locale: string, script: RegExp): void {
+export function intlMedicationWordSegmenter(locale: string): MedicationSurfaceSegmenter["segment"] | undefined {
+  if (typeof Intl === "undefined") return;
   const Segmenter = (Intl as unknown as { Segmenter?: IntlWordSegmenterConstructor }).Segmenter;
   if (!Segmenter) return;
   try {
@@ -85,10 +86,15 @@ export function registerIntlMedicationSurfaceSegmenter(locale: string, script: R
     let segmenter=intlSegmenters.get(locale);
     if(!segmenter){segmenter=new Segmenter(locale,{granularity:"word"});intlSegmenters.set(locale,segmenter);}
     const resolved=segmenter;
-    registerNativeMedicationSurfaceSegmenter({locale,script,segment:(input)=>resolved.segment(input)});
+    return input => resolved.segment(input);
   } catch {
     // Locale segmentation is optional; lexical parsing still has a non-segmented fallback.
   }
+}
+
+export function registerIntlMedicationSurfaceSegmenter(locale: string, script: RegExp): void {
+  const segment = intlMedicationWordSegmenter(locale);
+  if (segment) registerNativeMedicationSurfaceSegmenter({ locale, script, segment });
 }
 
 function segmenterForChar(char: string): MedicationSurfaceSegmenter | undefined {
