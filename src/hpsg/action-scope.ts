@@ -795,7 +795,7 @@ export function scopeScheduleConstraints(
     Boolean(schedule.sourceRanges?.length);
   if (!schedule.dayOfWeek?.length && schedule.count === undefined &&
       schedule.countMax === undefined && schedule.occurrenceCap === undefined &&
-      schedule.maxDosePerPeriod === undefined && !sourceCadence) return schedule;
+      schedule.maxDosePerPeriod === undefined && !sourceCadence && !schedule.clockWindow) return schedule;
   const local = constraints.filter(value => value.selectedScope === "procedure");
   if (!local.length) return schedule;
   const admitted = constraints.filter(value => value.selectedScope !== "procedure");
@@ -832,7 +832,7 @@ export function scopeScheduleConstraints(
     selected.periodMax = undefined;
     selected.periodUnit = undefined;
   }
-  for (const field of ["count", "countMax", "occurrenceCap", "maxDosePerPeriod"] as const) {
+  for (const field of ["count", "countMax", "occurrenceCap", "maxDosePerPeriod", "clockWindow"] as const) {
     const value = schedule[field];
     if (value !== undefined && local.some(member => equalStructuredValues(member.value[field], value)) &&
         !admitted.some(member => equalStructuredValues(member.value[field], value))) {

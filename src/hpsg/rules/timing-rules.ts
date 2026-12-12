@@ -73,7 +73,7 @@ import {
   doseRangeNumberAt,
   DURATION_LEAD_TOKENS,
   DURATION_ARGUMENT_LEAD_TOKENS,
-  parseClockAt,
+  parseClockAt, clockRangeAt,
   NEXT_DAY_MODIFIERS,
   NEXT_DAY_HEADS,
   NEXT_DAY_PREPOSITIONS,
@@ -2954,6 +2954,19 @@ function clockListSign(
   return sign;
 }
 
+function clockWindowSign(tokens: Token[], left: { value: string; tokens: Token[] }, right: { value: string; tokens: Token[] }) {
+  const clockWindow = { start: left.value, end: right.value, endInclusive: true };
+  const sourceRange = rangeFromTokens(tokens)!;
+  return lexicalSign({
+    type: "schedule-sign", rule: "hpsg.lex.schedule.clockWindow", tokens,
+    synsem: {
+      head: { schedule: { clockWindow } },
+      valence: { temporal: { constraints: [{ sourceRange, value: { clockWindow } }] } },
+      cont: { clauseKind: "administration" }
+    }, score: 26 + left.tokens.length + right.tokens.length
+  });
+}
+
 export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.timeOfDay", (context, start) => {
     const windowHead = context.tokens[start];
@@ -2969,14 +2982,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (!context.tokens[seam] || normalizeTokenLower(context.tokens[seam]) !== join) continue;
       const right = context.tokens[seam + 1] && parseClockToken(context.tokens[seam + 1], context.tokens[seam + 2]);
       if (!right || seam + 1 + right.tokens.length > context.limit) continue;
-      return [lexicalSign({
-        type: "schedule-sign", rule: "hpsg.lex.schedule.clockWindow",
-        tokens: context.tokens.slice(start, seam + 1 + right.tokens.length),
-        synsem: {
-          head: { schedule: { clockWindow: { start: left.value, end: right.value, endInclusive: true } } },
-          valence: {}, cont: { clauseKind: "administration" }
-        }, score: 26 + left.tokens.length + right.tokens.length
-      })];
+      return [clockWindowSign(context.tokens.slice(start, seam + 1 + right.tokens.length), left, right)];
     }
     let cursor = start;
     const consumed: Token[] = [];
@@ -3019,6 +3025,14 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       const parsed = parseClockAt(context.tokens, cursor, context.limit, context.state.consumed);
       if (!parsed) {
         break;
+      }
+      // Keep the independent point daughter live alongside a complete
+      // governed interval. Neither endpoint can come from another dose.
+      if (cursor === start + 1 && CLOCK_LEAD_TOKENS.has(leadLower)) {
+        const range = clockRangeAt(context.tokens, cursor, context.limit, context.state.consumed, parsed);
+        if (range && range.right.tokens.every(part => !context.clinicalCache.quantityTokenIndices?.has(part.index) &&
+            !context.clinicalCache.unlicensedRateTokenIndices?.has(part.index) && !context.state.consumed.has(part.index)))
+          (prefixes ??= []).push(clockWindowSign(context.tokens.slice(start, range.end), range.left, range.right));
       }
       // A bare decimal followed by its own dose unit begins another
       // Amount, even beside a clock list. A local clock lead, suffix

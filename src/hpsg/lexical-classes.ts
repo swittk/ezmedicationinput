@@ -1409,6 +1409,34 @@ export function parseClockAt<T extends LexToken>(
   return clock;
 }
 
+// The head and optional meridiem can precede any declared clock suffix.
+// Bound the lexical search by the actual grammar, then require exact extent.
+const maximumClockWidth = 2 + Math.max(0, ...source.clockSuffixSequences.map(parts => parts.length));
+export function clockOperandEndsAt(tokens: readonly LexToken[], end: number, consumed: ReadonlySet<number>): boolean {
+  const first = Math.max(0, end - maximumClockWidth);
+  for (let start = end - 1; start >= first; start--) {
+    const clock = parseClockAt(tokens, start, end, consumed);
+    if (clock && start + clock.tokens.length === end &&
+        clock.tokens.every(token => !consumed.has(token.index))) return true;
+  }
+  return false;
+}
+
+/** The same two complete clock nominals bound a regimen interval or
+ * a procedural Time. A slash, AND or OR is not a range connector. */
+export function clockRangeAt<T extends LexToken>(
+  tokens: readonly T[], start: number, limit = tokens.length, consumed?: ReadonlySet<number>,
+  left = parseClockAt(tokens, start, limit, consumed)
+) {
+  if (!left) return;
+  const seam = start + left.tokens.length;
+  if (seam >= limit || consumed?.has(tokens[seam].index) ||
+      !RANGE_CONNECTORS.has(normalizeTokenLower(tokens[seam]))) return;
+  const right = parseClockAt(tokens, seam + 1, limit, consumed);
+  if (!right) return;
+  return { left, right, end: seam + 1 + right.tokens.length };
+}
+
 export const BODY_SITE_SPATIAL_HEADS = setOf(source.bodySiteSpatialHeads);
 export const BODY_SITE_PARTITIVE_HEAD_LEMMAS: Readonly<Record<string, string>> = source.bodySitePartitiveHeadLemmas;
 export const BODY_SITE_ATTRIBUTIVE_LATERALITY = new Map<string, string>(objectEntries(source.bodySiteAttributiveLaterality));

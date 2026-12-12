@@ -1,6 +1,6 @@
 import { countedStrengthPresentation, presentationWithStrength } from "./product-strength";
 import { nativeGrammarCallbacks } from "../native-unification-context";
-import { parseClockAt, EVERY_INTERVAL_TOKENS_DATA } from "../lexical-classes";
+import { parseClockAt, clockOperandEndsAt, EVERY_INTERVAL_TOKENS_DATA } from "../lexical-classes";
 import { selectedRegimenEventNominal } from "../event-constituents";
 import { equalStructuredValues } from "../../stable-structure";
 import { mealPatternValues, mealPatternSign } from "../meal-pattern";
@@ -2370,14 +2370,20 @@ for (const surface of ACTION_COORDINATION_CONNECTORS) {
   else COORDINATION_PHRASES_BY_FIRST.set(parts[0], [entry]);
 }
 
-/** An en or em dash separates the next measured administration after
- * a completed Clock. An unresolved nominal blocks inheritance. A bare number cannot license
- * this connector or supply evidence of the omitted medication unit. */
+/** A completed Clock and a new measured administration can flank a
+ * range connector. The hour alone does not supply a medication unit.
+ * An independently headed Amount keeps its own Method. */
 export function measuredClockSeparator(context: HpsgClauseContext, index: number): boolean {
-  if (index <= 0 || !/^[–—]$/u.test(context.tokens[index].original) ||
-      (!medicationAmountAt(context, index + 1)?.unit && unresolvedTimedMeasureEnd(context, index + 1) === undefined)) return false;
-  return parseClockAt(context.tokens, index - 1, index)?.tokens.length === 1 ||
-    index > 1 && parseClockAt(context.tokens, index - 2, index)?.tokens.length === 2;
+  const { tokens, limit } = context;
+  if (index <= 0 || index + 1 >= limit) return false;
+  const connector = normalizeTokenLower(tokens[index]);
+  if (CONNECTORS.has(connector) || !RANGE_CONNECTORS.has(connector) ||
+      !clockOperandEndsAt(tokens, index, context.state.consumed)) return false;
+  if (medicationAmountAt(context, index + 1)?.unit ||
+      unresolvedTimedMeasureEnd(context, index + 1) !== undefined) return true;
+  const head = actionMatchAt(tokens, index + 1, context.options, true, undefined, false, false, limit);
+  return !!head && !!head.definition.administrationMethod?.code &&
+    !!medicationAmountAt(context, index + 1 + head.length)?.unit;
 }
 
 export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {

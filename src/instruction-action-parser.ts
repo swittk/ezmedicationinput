@@ -65,7 +65,7 @@ import {
   ACTION_COORDINATION_CONNECTORS, ACTION_DISCOURSE_CONNECTORS,
   LIST_SEPARATORS,
   coordinationConnectorKind,
-  parseClockAt,
+  parseClockAt, clockRangeAt,
   isClockListSeparator,
   CLOCK_LEAD_TOKENS,
   DURATION_LEAD_TOKENS,
@@ -1148,6 +1148,16 @@ function timeArgumentsFromParts(
   offset: number, relation: AdviceRelation | undefined, singleEnd = endExclusive, options?: ParseOptions,
   nominalComplement = false, complete = false
 ): AdviceArgument[] | undefined {
+  // The endpoint of a complete clock interval is not an independent
+  // destination or the Amount of an elided positive administration.
+  if (relation === AdviceRelation.On && start > 0 && CLOCK_LEAD_TOKENS.has(key(parts[start - 1]))) {
+    const window = clockRangeAt(parts, start, endExclusive);
+    if (window && (!options?.instructionConceptMap ||
+        !resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, window.end), options))) {
+      return [{ role: AdviceArgumentRole.Time, authoredPhrase: true, span: rangeFor(parts, start - 1, window.end, offset),
+        text: trimSemanticText(sourceFor(parts, start - 1, window.end, input)) }];
+    }
+  }
   // Two coordinated governors can share one complete registered event.
   if (relationHasGrammarFeature(relation, "activityFallback") &&
       coordinationConnectorKind(key(parts[start])) === "conjunction") {
