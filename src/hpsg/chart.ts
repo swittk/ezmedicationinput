@@ -51,6 +51,10 @@ interface LocalChartDomains {
 type LexicalCover = readonly (readonly { sign: HpsgSign }[] | undefined)[];
 
 export interface HpsgLexicalClosure<TContext> {
+  /** A partial parse cannot consume part of a selected lexical dependency
+   * as an independent clinical argument. Full readings still compete. */
+  fragmentDomain?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]):
+    (sign: HpsgSign) => boolean;
   compareOwnedRoots?(context: TContext, candidate: HpsgSign, incumbent: HpsgSign): number;
   completedNativeRoot?(context: TContext): ((root: HpsgSign) => boolean) | undefined;
   stagedDirectiveDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]):
@@ -2024,15 +2028,27 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       }
       return isBetterSign(candidate, incumbent, ownedSource, options.preferWholeActionProgram === true);
     };
+    function selectFragment(result: HpsgChartParseResult): HpsgChartParseResult {
+      if (!lexicalClosure?.fragmentDomain || !result.best || closedRoot(result.best, limit)) return result;
+      const accepts = lexicalClosure.fragmentDomain(context, byStart);
+      if (accepts(result.best)) return result;
+      // A staged forest has already been exhausted for an incomplete root.
+      // Retain its original order, including events and unresolved readings.
+      let fragment: HpsgSign | undefined;
+      for (const sign of result.signs) if (prefer(sign, fragment) && accepts(sign)) fragment = sign;
+      result.best = fragment;
+      return result;
+    }
     if (!stagedRules.size) {
       for (const sign of signs) if (prefer(sign, best)) best = sign;
-      return { signs, best };
+      return selectFragment({ signs, best });
     }
     const closes = options.bestOnly && projectRootRanks ? lexicalClosure?.completedNativeRoot?.(context) : undefined;
     if (closes) {
       for (const sign of signs) if (prefer(sign, best)) best = sign;
       if (best && closedRoot(best, limit) && closes(best)) return { signs, best };
     }
-    return selectStagedBest(context, grammar, stagedRules, signs, limit, orders, ownedSource, projectRootRanks, prefer, sections);
+    return selectFragment(selectStagedBest(context, grammar, stagedRules, signs, limit, orders,
+      ownedSource, projectRootRanks, prefer, sections));
   }
 }

@@ -855,6 +855,54 @@ function ownsProcedureFragment(owner: HpsgSign, part: HpsgSign): boolean {
 
 type LexicalBoundaries = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
+/** A compulsory fronted measurement scopes the first command. A fresh
+ * signed command past a sentence boundary can still stand independently.
+ * A coordinating comma within the same guard is not such a boundary. */
+function measuredConsequentBoundary(context: HpsgClauseContext, starts: LexicalBoundaries): number {
+  const end = frontedGuardEnd(starts);
+  if (!end || !starts[0]?.some(({ sign }) => sign?.span.end === end &&
+      sign.synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement")) return 0;
+  for (let pos = end; pos < context.limit; pos++) {
+    for (const { sign } of starts[pos] ?? []) {
+      if (sign?.type !== "connector-sign" || sign.synsem.cont.coordinationMarker) continue;
+      const link = sign.synsem.cont.instructionRelationMarkers;
+      if (link?.length !== 1 || link[0].kind !== AdviceRelation.Then) continue;
+      for (const { sign: next } of starts[sign.span.end] ?? [])
+        if (next?.type === "medication-guard-phrase" || next?.type === "method-sign" &&
+            next.synsem.valence.instructionActions?.length) return sign.span.end;
+    }
+  }
+  return context.limit;
+}
+
+/** An incomplete administration cannot introduce an unbound scalar Dose
+ * by cutting the value out of a signed predicate or a quantity with a
+ * time unit. Check the actual number occurrence, never just its value.
+ * A shared unit in an utterance may be inherited. Only an overt unit
+ * or another independently selected argument licenses that reading. */
+function borrowedMeasure(context: HpsgClauseContext, s: HpsgSynsem, starts: LexicalBoundaries): boolean {
+  const dose = s.head.dose, ranges = s.valence.temporal?.doseRanges;
+  if (!dose || dose.value === undefined || dose.actionBinding || ranges?.length !== 1) return false;
+  const range = ranges[0], at = tokenSpanForSource(context, range);
+  if (!at || at.end !== at.start + 1 || context.tokens[at.start].kind !== LexKind.Number ||
+      context.tokens[at.start].value !== dose.value) return false;
+  for (const { sign } of starts[at.start] ?? []) {
+    if (sign?.type !== "schedule-sign" || sign.span.end <= at.end || sign.warnings?.length) continue;
+    const duration = sign.synsem.valence.temporal?.durations, schedule = sign.synsem.head.schedule;
+    if (schedule?.duration === dose.value && schedule.durationUnit && duration?.length === 1 &&
+        duration[0].kind === "duration" && duration[0].sourceRange.start === range.start &&
+        duration[0].sourceRange.end > range.end) return true;
+  }
+  for (let start = 0; start < at.start; start++) for (const { sign } of starts[start] ?? []) {
+    if (sign?.type !== "medication-guard-phrase" || sign.span.end < at.end || sign.warnings?.length) continue;
+    const guard = sign.synsem.valence.instructionCondition, measure = guard?.clinicalCondition;
+    if (guard?.clinicalGuard && measure?.kind === "measurement" && measure.value === dose.value &&
+        guard.predicate?.span && guard.predicate.span.start <= range.start && range.end <= guard.predicate.span.end)
+      return true;
+  }
+  return false;
+}
+
 function closedProcedureAt(context: HpsgClauseContext, starts: LexicalBoundaries, start: number): HpsgSign | undefined {
   const entries = starts[start];
   if (!entries) return;
@@ -3976,6 +4024,17 @@ function joinsPreparatoryConjunction(direct: HpsgSign, fragmented: HpsgSign): bo
 }
 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
+  fragmentDomain(context, starts) {
+    const limit = measuredConsequentBoundary(context, starts);
+    return sign => {
+      // The consequent cannot be detached from its required predicate.
+      if (sign.span.start > 0 && sign.span.start < limit) return false;
+      const members = sign.synsem.cont.utterance?.members;
+      if (!members) return !borrowedMeasure(context, sign.synsem, starts);
+      for (const member of members) if (borrowedMeasure(context, member.synsem, starts)) return false;
+      return true;
+    };
+  },
   compareOwnedRoots(context, a, b) {
     if (context.clinicalCache.explicitConjunction && a.span.start === 0 && a.span.end === context.limit &&
         a.consumedTokenIndices.length === context.limit) {
