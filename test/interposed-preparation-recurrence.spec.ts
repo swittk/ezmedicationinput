@@ -58,3 +58,32 @@ it("preserves an independent measured application following a daily tablet", () 
     expect(stages.map(s => s.administrations[0].schedule?.recurrence?.frequency)).toEqual([1, 2]);
   }
 });
+
+it("retains the alternating interval across both prepared event choices", () => {
+  const source = "Shake well. Pour 2 mL into the palm every other day, then apply to the wound " +
+    "in the morning or at bedtime, hold the morning dose on Tuesday.";
+  for (const dosage of views(source)) {
+    const members = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(members).toHaveLength(2);
+    expect(members.map(m => m.excludedWeekdays)).toEqual([["tue"], undefined]);
+    for (const [i, row] of members.entries()) {
+      expect(row.schedule?.recurrence).toMatchObject({ period: 2, periodUnit: "d", anchors: [i ? "HS" : "MORN"] });
+      const choice = row.choice!;
+      const q = { ...week, dosage, alternativeChoices: { [choice.groupId]: choice.branchId } };
+      expect(calculateTotalUnits(q)).toMatchObject({ totalUnits: 8, unit: "mL" });
+      const time = i ? "22:00:00" : "08:00:00";
+      expect(nextDueDoses(dosage, { ...q, limit: 2 })).toEqual([
+        "2027-01-04T" + time + "+00:00", "2027-01-06T" + time + "+00:00"
+      ]);
+    }
+  }
+});
+
+it("retains the measured interval before a consuming action", () => {
+  for (const dosage of views("Dissolve 1 tablet in water every 8 hours, then drink.")) {
+    const members = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    expect(members[0].schedule?.recurrence).toMatchObject({ period: 8, periodUnit: "h" });
+    expect(calculateTotalUnits({ ...week, dosage })).toMatchObject({ totalUnits: 21, unit: "tab" });
+  }
+});
