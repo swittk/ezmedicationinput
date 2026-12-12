@@ -119,6 +119,7 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "วัน": "day",
   "สัปดาห์": "week",
   "เดือน": "month",
+  "ปี": "year",
 
   // dose units
   "มิลลิลิตร": "ml",
@@ -357,9 +358,11 @@ const THAI_PHRASES: readonly LocalePhrase[] = [
   { parts: ["วัน", "ละ", "ครั้ง"], canonical: "daily", countedFrequency: true },
   { parts: ["สัปดาห์", "ละ", "ครั้ง"], canonical: "weekly", countedFrequency: true },
   { parts: ["เดือน", "ละ", "ครั้ง"], canonical: "monthly", countedFrequency: true },
+  { parts: ["ปี", "ละ", "ครั้ง"], canonical: "yearly", countedFrequency: true },
   { parts: ["ทำความ", "สะอาด"], canonical: "clean" },
   { parts: ["ทุก", "สัปดาห์"], canonical: "weekly" },
   { parts: ["ทุก", "เดือน"], canonical: "monthly" },
+  { parts: ["ทุก", "ปี"], canonical: "yearly" },
   { parts: ["ทุก", "วัน"], canonical: "daily" },
   // Keep the distributive ละ with ต่อ + period, not as an orphan count token.
   { parts: ["ต่อ", "สัปดาห์", "ละ"], canonical: "weekly" },
@@ -374,6 +377,7 @@ const THAI_PHRASES: readonly LocalePhrase[] = [
   { parts: ["ชั่วโมง", "ละ"], canonical: "hourly" },
   { parts: ["สัปดาห์", "ละ"], canonical: "weekly" },
   { parts: ["เดือน", "ละ"], canonical: "monthly" },
+  { parts: ["ปี", "ละ"], canonical: "yearly" },
   { parts: ["วัน", "ละ"], canonical: "daily", unitDenominator: true }
 ];
 

@@ -1626,6 +1626,8 @@
     "daily": "Day",
     "weekly": "Week",
     "monthly": "Month",
+    "yearly": "Year",
+    "annually": "Year",
     "hourly": "Hour"
   },
   "daypartIntervalTokens": {
@@ -1655,6 +1657,8 @@
     "mo": "Month",
     "month": "Month",
     "months": "Month",
+    "year": "Year",
+    "years": "Year",
     "night": "Day",
     "nights": "Day"
   },

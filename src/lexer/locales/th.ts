@@ -869,7 +869,7 @@ function isClinicalNumericUnit(canonical: string | undefined): boolean {
   return Boolean(canonical && (
     DOSE_UNIT_CANONICALS.has(canonical.toLowerCase()) ||
     canonical === "times" || canonical === "second" || canonical === "minute" ||
-    canonical === "hour" || canonical === "day" || canonical === "week" || canonical === "month"
+    canonical === "hour" || canonical === "day" || canonical === "week" || canonical === "month" || canonical === "year"
   ));
 }
 

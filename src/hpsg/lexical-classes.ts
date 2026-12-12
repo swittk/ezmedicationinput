@@ -520,13 +520,15 @@ export function mapIntervalUnit(token: string):
   | FhirPeriodUnit.Day
   | FhirPeriodUnit.Week
   | FhirPeriodUnit.Month
+  | FhirPeriodUnit.Year
   | undefined {
   const unit = INTERVAL_UNITS.get(token);
   return unit === FhirPeriodUnit.Minute ||
     unit === FhirPeriodUnit.Hour ||
     unit === FhirPeriodUnit.Day ||
     unit === FhirPeriodUnit.Week ||
-    unit === FhirPeriodUnit.Month
+    unit === FhirPeriodUnit.Month ||
+    unit === FhirPeriodUnit.Year
     ? unit
     : undefined;
 }
