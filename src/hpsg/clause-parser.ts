@@ -385,26 +385,6 @@ const LEXICAL_RULES = [
 ];
 const BOUND_LEXICAL_RULES = LEXICAL_RULES.map(rule => withLexicalArguments(rule));
 
-function withConfiguredRouteOwnership(
-  grammar: HpsgGrammar<HpsgClauseContext>
-): HpsgGrammar<HpsgClauseContext> {
-  return {
-    ...grammar,
-    phraseRules: grammar.phraseRules.map(rule => rule.id !== UNIFY_ADJACENT.id ? rule : {
-      ...rule,
-      combine(context, left, right, acceptMother) {
-        // Two fragments of one configured route are not independently
-        // authored mentions. The lexical compound supplies its complete code
-        // and evidence regardless of which side has already taken a rate.
-        const routes = context.clinicalCache.routeLookahead;
-        if (routes && left.synsem.head.route && right.synsem.head.route &&
-            configuredRouteCoveringSplit(routes, left, right)) return undefined;
-        return rule.combine(context, left, right, acceptMother);
-      }
-    })
-  };
-}
-
 function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext> {
   // Only install clinical-adjunct constructions when lexical surface cues
   // occur. Ordinary BID/eye/route SIGs pay no extra sign/chart cost.
@@ -429,7 +409,7 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
     candidates.hasDurationNominal ? DURATION_GRAMMAR : BASE_GRAMMAR;
   if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement &&
       !context.options?.enableMealDashSyntax)
-    return context.options?.routeMap ? withConfiguredRouteOwnership(base) : base;
+    return base;
 
   const mealPattern = context.options?.enableMealDashSyntax;
   const lexicalRules = [hasMedicationGuardLead || mealPattern
@@ -441,8 +421,7 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
     const rule = LEXICAL_RULES[index];
     lexicalRules.push(BOUND_LEXICAL_RULES[index]);
   }
-  const grammar = { lexicalRules, phraseRules: base.phraseRules };
-  return context.options?.routeMap ? withConfiguredRouteOwnership(grammar) : grammar;
+  return { lexicalRules, phraseRules: base.phraseRules };
 }
 
 function hasUsefulAnalysis(sign: HpsgSign | undefined): sign is HpsgSign {
@@ -6653,6 +6632,13 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   },
   daughterKeys: [{ left: unifyAdjacentDaughter, right: unifyAdjacentDaughter }],
   combine(context, left, right, acceptMother) {
+    // A declared compound route owns its complete lexical span in every
+    // invocation of this production, including direct constituent joins.
+    // Retain independently scoped and genuinely competing readings.
+    if (left.synsem.head.route && right.synsem.head.route && context.options?.routeMap) {
+      const routes = context.clinicalCache.routeLookahead;
+      if (routes && configuredRouteCoveringSplit(routes, left, right)) return undefined;
+    }
     const cutPlan = experimentalCoordinationCuts.get(context);
     if (cutPlan && (left.span.start === 0 || left.span.start === cutPlan.membership.entry) && redundantSignedRightTransport(left, right, cutPlan.membership))
       return undefined;

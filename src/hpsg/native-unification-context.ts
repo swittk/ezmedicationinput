@@ -34,14 +34,15 @@ export function nativeGrammarCallbacks(): boolean {
     !hasRegisteredMedicationSurfaceCallbacks();
 }
 
-/** Action, Concept and Site dictionaries declare lexical daughters.
+/** Action, Concept, Site and Route dictionaries declare lexical daughters.
  * None can stand in for the actual source, valence or owner tests.
  * Resolution and suggestion callbacks retain the original call order. */
 export function nativeDependencyOptions(context: HpsgClauseContext): boolean {
   let vocabulary = false;
   for (const key in context.options) {
     if (key === "locale") continue;
-    if (key !== "instructionActionMap" && key !== "instructionConceptMap" && key !== "siteCodeMap") return false;
+    if (key !== "instructionActionMap" && key !== "instructionConceptMap" && key !== "siteCodeMap" &&
+        key !== "routeMap") return false;
     vocabulary = true;
   }
   return !vocabulary || canPlanNativeUnification(context.deps);
