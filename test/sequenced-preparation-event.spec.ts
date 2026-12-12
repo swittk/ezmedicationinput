@@ -1,0 +1,120 @@
+import { expect, it } from "vitest";
+import {
+  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
+} from "../src";
+
+const site = (text: string) => ({ text, coding: { system: "urn:example:body", code: text, display: text } });
+
+it.each([", ", " "])("keeps a procedural Activity in the preparation stage with separator %j", separator => {
+  const source = ["Pour 2 mL into the palm", "mix with water", "then wash the face before use"].join(separator) +
+    " and apply to the wound after use and apply to the scalp before use. Use in the morning.";
+  const parsed = parseSig(source, { locale: "en", siteCodeMap: {
+    wound: site("wound"), scalp: site("scalp"), face: site("face")
+  } });
+  const origin = "2027-01-04T00:00:00Z";
+  const q = { orderedAt: origin, from: origin, timeZone: "UTC", eventClock: { MORN: "08:00" }, limit: 4 };
+  for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const { stages } = importCanonicalCourse(input);
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows.map(row => row.target?.text)).toEqual([undefined, undefined, "wound", "scalp", undefined]);
+    expect(rows.map(row => row.amounts?.length ?? 0)).toEqual([1, 0, 0, 0, 0]);
+    const preparation = rows[0].syntax!.instructionGraph!;
+    const pour = preparation.actions[preparation.primaryOwnership!.dose!.actionIndex];
+    expect(pour.predicate.lemma).toBe("pour");
+    expect(pour.args.find(arg => arg.role === "amount")?.quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(pour.args.find(arg => arg.role === "destination")?.text).toContain("palm");
+    expect(preparation.actions[1].args.find(arg => arg.role === "substance")?.text).toBe("water");
+    const wash = rows[1].syntax!.instructionGraph!.actions[0];
+    expect(wash.predicate.lemma).toBe("wash");
+    expect(wash.args.find(arg => arg.role === "site")?.text).toContain("face");
+    expect(wash.args.find(arg => arg.role === "activity")).toMatchObject({ relation: "before", text: "use" });
+    expect(rows.slice(2, 4).map(r => r.schedule?.recurrence?.activityTiming?.map(t => t.relation)))
+      .toEqual([["after"], ["before"]]);
+    expect(rows[4].schedule?.recurrence?.anchors).toEqual(["MORN"]);
+    expect(nextDueDoses(input, q)).toEqual([4, 5, 6, 7].map(day => "2027-01-0" + day + "T08:00:00+00:00"));
+    expect(() => calculateTotalUnits({ ...q, dosage: input, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("keeps a shared wash outside either alternative and keeps the independent morning time", () => {
+  const parsed = parseSig("Pour 2 mL into the palm, mix with water, then wash the face before use " +
+    "and apply to the wound or apply to the scalp. Use in the morning.", {
+    locale: "en", siteCodeMap: { wound: site("wound"), scalp: site("scalp"), face: site("face") }
+  });
+  for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const { stages } = importCanonicalCourse(input);
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows.map(row => row.target?.text)).toEqual([undefined, undefined, "wound", "scalp", undefined]);
+    expect(rows.map(row => !!row.choice)).toEqual([false, false, true, true, false]);
+    expect(rows[1].syntax!.instructionGraph!.actions[0].predicate.lemma).toBe("wash");
+    expect(rows[2].choice!.groupId).toBe(rows[3].choice!.groupId);
+    expect(rows[2].choice!.branchId).not.toBe(rows[3].choice!.branchId);
+    for (const row of rows.slice(2, 4)) {
+      const { groupId, branchId } = row.choice!;
+      const origin = "2027-01-04T00:00:00Z";
+      expect(nextDueDoses(input, {
+        orderedAt: origin, from: origin, timeZone: "UTC", eventClock: { MORN: "08:00" },
+        alternativeChoices: { [groupId]: branchId }, limit: 2
+      })).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+    }
+  }
+});
+
+it.each([
+  ["daily for 3 days", "once daily", "วันละครั้ง"],
+  ["on Mondays", "on Mondays", "ทุกวันจันทร์"]
+])("keeps %s local to the wash without scheduling another dose", (time, en, th) => {
+  const parsed = parseSig("Pour 2 mL into the palm, mix with water, then wash the face before use " + time +
+    " and apply to the wound and apply to the scalp. Use in the morning.", {
+    locale: "en", siteCodeMap: { wound: site("wound"), scalp: site("scalp"), face: site("face") }
+  });
+  const origin = "2027-01-04T00:00:00Z";
+  for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const { stages } = importCanonicalCourse(input);
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    const wash = rows[1].syntax!.instructionGraph!.actions[0];
+    expect(wash.predicate.lemma).toBe("wash");
+    expect(wash.args.some(a => a.role === "time")).toBe(true);
+    if (time === "daily for 3 days") {
+      expect(wash.args.find(a => a.role === "duration")?.quantity).toMatchObject({ value: 3, unit: "d" });
+    }
+    expect(rows.slice(1, 4).every(row => !row.schedule?.recurrence)).toBe(true);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(en);
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(th);
+    expect(nextDueDoses(input, {
+      orderedAt: origin, from: origin, timeZone: "UTC", eventClock: { MORN: "08:00" }, limit: 4
+    })).toEqual([4, 5, 6, 7].map(day => "2027-01-0" + day + "T08:00:00+00:00"));
+  }
+});
+
+it("keeps a postposed delay on its procedure without starting a treatment stage", () => {
+  const parsed = parseSig("Pour 2 mL into the palm, mix with water, then wash the face after 30 minutes " +
+    "and apply to the wound and apply to the scalp. Use in the morning.", {
+    locale: "en", siteCodeMap: { wound: site("wound"), scalp: site("scalp"), face: site("face") }
+  });
+  const origin = "2027-01-04T00:00:00Z";
+  for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const { stages } = importCanonicalCourse(input);
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows.map(r => r.target?.text)).toEqual([undefined, undefined, "wound", "scalp", undefined]);
+    const wash = rows[1].syntax!.instructionGraph!.actions[0];
+    expect(wash.predicate.lemma).toBe("wash");
+    expect(wash.args.filter(arg => arg.role === "duration"))
+      .toMatchObject([{ relation: "after", quantity: { value: 30, unit: "min" } }]);
+    expect(rows[1].delayMinutes).toBeUndefined();
+    for (const locale of ["en", "th"])
+      expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).match(/30/g)).toHaveLength(1);
+    expect(nextDueDoses(input, {
+      from: origin, orderedAt: origin, timeZone: "UTC", eventClock: { MORN: "08:00" }, limit: 2
+    })).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+  }
+});
