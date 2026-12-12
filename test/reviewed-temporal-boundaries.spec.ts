@@ -7024,3 +7024,36 @@ describe("Guard translations, route codings and clock annotations", () => {
     expect(JSON.stringify(original)).toBe(saved);
   });
 });
+
+describe("Daily clock and event identity", () => {
+  it.each([
+    { clocks: ["08:00:00", "12:00:00"], configured: undefined, conflict: false },
+    { clocks: ["08:00:00", "20:00:00"], configured: undefined, conflict: true },
+    { clocks: ["08:00:00", "12:00:00"], configured: "13:00", conflict: true },
+    { clocks: ["08:00:00", "13:00:00"], configured: "13:00", conflict: false }
+  ])("compares a resolved noon event with $clocks under $configured", ({ clocks, configured, conflict }) => {
+    const r5 = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }], timing: { repeat: {
+      frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: clocks, when: [EventTiming.Noon]
+    } } };
+    const course = importCanonicalCourse(fresh(r5));
+    const options = { ...query, eventClock: configured ? { [EventTiming.Noon]: configured } : undefined };
+    for (const dosage of [course, fresh([r5]), fresh(projectCanonicalCourse(course).fhirNext)]) {
+      const supply = () => calculateTotalUnits({ dosage, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day });
+      const due = () => nextDueDoses(dosage, options);
+      const detailed = () => nextDueDosesDetailed(dosage, options).map(dose => dose.time);
+      if (conflict) {
+        const message = expect.objectContaining({ code: "frequency-clock-count-conflict" });
+        expect(supply).toThrow(message);
+        expect(due).toThrow(message);
+        expect(detailed).toThrow(message);
+      } else {
+        const expected: string[] = [];
+        for (const day of ["01", "02"]) for (const clock of clocks)
+          expected.push("2027-01-" + day + "T" + clock + "+00:00");
+        expect(due()).toEqual(expected);
+        expect(detailed()).toEqual(expected);
+        expect(supply()).toMatchObject({ totalUnits: 4, unit: "tab" });
+      }
+    }
+  });
+});

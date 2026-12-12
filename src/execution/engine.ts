@@ -1790,8 +1790,18 @@ function licensedDailyRangeRecurrence(
 }
 /** Standard codes must agree with one another and overlap a complete repeat.
  * A disjoint frequency/period range cannot make contradictory facts executable. */
-function requireConsistentTiming(member: CanonicalAdministration): void {
-  const conflict = dailyClockConflict(member);
+function requireConsistentTiming(member: CanonicalAdministration, options?: NextDueDoseOptions): void {
+  const recurrence = member.schedule?.recurrence;
+  let config: NextDueDoseConfig | undefined;
+  const conflict = dailyClockConflict(member, recurrence?.anchors?.length && recurrence.clocks?.length
+    ? anchor => {
+        config ??= resolveExecutionConfig(options ?? {}, options?.timeZone ?? "UTC");
+        const resolved = expandTiming(anchor, config, recurrence);
+        // Only an unshifted position on this same source day can cover
+        // a clock. Elapsed offsets can cross a daylight-saving change.
+        const entry = resolved[0];
+        return resolved.length === 1 && !entry.dayShift && !entry.elapsedOffsetMinutes ? entry.time : undefined;
+      } : undefined);
   if (conflict) throw new MedicationQuantityCalculationError("frequency-clock-count-conflict", conflict);
   const timing = member.schedule;
   const repeat = timing?.recurrence;
@@ -7185,7 +7195,7 @@ function scheduleDue(
     if (detail) detail.owners.set(execution, dueOwner(detail, one));
     return scheduleDue(execution, options, detail);
   }
-  requireConsistentTiming(one);
+  requireConsistentTiming(one, options);
   if (administrationRequiresCourseContext(one))
     return scheduleDue(courseFromCanonicalRows([one]), options, detail);
   // The same known-code cadence must own both count eligibility and clock
@@ -10397,7 +10407,7 @@ function calculateTotalUnitsSingle(
   unitResult?: SupplyUnitResult
 ): TotalUnitsResult {
   const { dosage: sourceDosage, roundToMultiple, context } = options;
-  requireConsistentTiming(sourceDosage);
+  requireConsistentTiming(sourceDosage, options);
   requireResolvedOccurrenceCount(sourceDosage);
   requireResolvedConditionAllocation(sourceDosage, options);
   requireResolvedCycleDays(sourceDosage);
@@ -12219,7 +12229,7 @@ function successorIntervalStart(
       !getDosageExcludedDates(dosage).length && !getDosageExcludedWeekdays(dosage).length &&
         !getTimingOccurrenceCap(repeat) && !isWakingHoursInterval(repeat) &&
         !clockAnchoredElapsedOrigin(repeat, nominalPredecessor, zone)) {
-      requireConsistentTiming(dosage);
+      requireConsistentTiming(dosage, options);
       const dayFilter = eventDays ?? new Set((repeat.dayOfWeek ?? []).map(day => day.toLowerCase()));
       const enforceDayFilter = dayFilter.size > 0;
       const config = eventConfig ?? resolveExecutionConfig(options ?? {}, zone);

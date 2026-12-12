@@ -8,11 +8,20 @@ import { getMedicationInstructionConcept } from "./instruction-concept-terminolo
 import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA, positionQualifiesClock } from "./hpsg/lexical-classes";
 import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
 
-/** Count distinct clocks and daily events separately. A clock can
- * qualify an event. A PRN ceiling or event list need not use every opportunity. */
-export function dailyClockConflict(member: CanonicalAdministration | undefined): string | undefined {
+type DailyEventClock = (anchor: EventTiming) => string | undefined;
+
+function civilClockPosition(time: string): number {
+  const clock = parseClockParts(normalizeClock(time));
+  return ((clock.hour * 60 + clock.minute) * 60 + clock.second) * 1000 + clock.milliseconds;
+}
+
+/** A clock may qualify an event or resolve to the same civil position.
+ * A PRN ceiling or event list need not use every opportunity. */
+export function dailyClockConflict(
+  member: CanonicalAdministration | undefined, resolveEvent?: DailyEventClock
+): string | undefined {
   if (!member || member.asNeeded) return undefined;
-  const excess = excessDailyPositions(member);
+  const excess = excessDailyPositions(member, resolveEvent);
   if (excess === "clocks")
     return "Unresolved schedule (frequency-clock-count-conflict). More distinct clocks than prescribed daily doses. Confirm the times or daily count before execution.";
   if (excess === "mixed")
@@ -22,7 +31,7 @@ export function dailyClockConflict(member: CanonicalAdministration | undefined):
   return undefined;
 }
 
-function excessDailyPositions(member: CanonicalAdministration): "clocks" | "events" | "mixed" | undefined {
+function excessDailyPositions(member: CanonicalAdministration, resolveEvent?: DailyEventClock): "clocks" | "events" | "mixed" | undefined {
   const timing = member.schedule, repeat = timing?.recurrence;
   if (!repeat?.frequency || (repeat.clocks?.length ?? 0) + (repeat.anchors?.length ?? 0) <= repeat.frequency ||
       repeat.period !== 1 || repeat.periodUnit !== "d" ||
@@ -32,16 +41,14 @@ function excessDailyPositions(member: CanonicalAdministration): "clocks" | "even
   const clocks = repeat.clocks, anchors = repeat.anchors;
   if (clocks?.length === 1 && anchors?.length === 1 && isUnshiftedSingleDailyPosition(repeat) &&
       hasDailyClockQualifier(member, anchors[0], clocks[0])) return undefined;
-  let positions = 0;
+  let times: Set<number> | undefined;
   if (clocks?.length) {
-    const times = new Set<number>();
+    times = new Set<number>();
     for (const time of clocks) {
       // Use the same civil clock precision as the occurrence constructor.
-      const clock = parseClockParts(normalizeClock(time));
-      times.add(((clock.hour * 60 + clock.minute) * 60 + clock.second) * 1000 + clock.milliseconds);
+      times.add(civilClockPosition(time));
       if (times.size > repeat.frequency) return "clocks";
     }
-    positions = times.size;
   }
   if (anchors?.length) {
     // A generic meal is not a fixed list of three independent events.
@@ -50,13 +57,21 @@ function excessDailyPositions(member: CanonicalAdministration): "clocks" | "even
       if (INFERABLE_DAILY_EVENT_TIMINGS.has(anchor)) events.add(anchor);
       if (events.size > repeat.frequency) return "events";
     }
-    if (positions + events.size > repeat.frequency) {
+    if (times && times.size + events.size > repeat.frequency) {
       // An unresolved event range is not a second exact daily position.
       // Keep independent clocks queryable until the range is resolved.
       if (repeat.offsetMin !== repeat.offsetMax) return undefined;
-      if (positions === 1 && events.size === 1 && clocks &&
-          isUnshiftedSingleDailyPosition(repeat) && positionQualifiesClock(anchors[0], clocks[0])) return undefined;
-      return "mixed";
+      // Resolve only potential collisions. A missing clinic clock is
+      // still an independent position unless it qualifies the sole clock.
+      let unplaced = 0;
+      for (const event of events) {
+        const time = resolveEvent ? resolveEvent(event) :
+          event === EventTiming.Noon && !repeat.offset ? "12:00:00" : undefined;
+        if (time !== undefined) times.add(civilClockPosition(time));
+        else if (!(times.size === 1 && events.size === 1 && clocks &&
+            isUnshiftedSingleDailyPosition(repeat) && positionQualifiesClock(event, clocks[0]))) unplaced++;
+      }
+      if (times.size + unplaced > repeat.frequency) return "mixed";
     }
   }
   return undefined;
