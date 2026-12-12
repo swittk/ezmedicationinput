@@ -65,3 +65,46 @@ it("keeps two separately indicated amounts outside the fixed noon and morning ad
     ]);
   }
 });
+
+it.each([" or ", " and ", ", ", " "])("closes a measured Time at its own bound before %j", link => {
+  const source = ["1 drop OD q2h x7d", "1 drop OS QID x1mo", "2 drops OU HS x3d", "1 drop OD BID x2d"].join(link);
+  for (const members of rows(source)) {
+    expect(members.map(m => [m.target?.text, m.amounts?.[0].quantity.value, m.schedule?.recurrence?.frequency,
+      m.schedule?.recurrence?.anchors, m.schedule?.recurrence?.courseLength?.value])).toEqual([
+      ["right eye", 1, undefined, undefined, 7], ["left eye", 1, 4, undefined, 1],
+      ["both eyes", 2, undefined, ["HS"], 3], ["right eye", 1, 2, undefined, 2]
+    ]);
+    expect(members[0].schedule?.recurrence).toMatchObject({ period: 2, periodUnit: "h" });
+    if (link === " or ") expect(new Set(members.map(m => m.choice?.branchId)).size).toBe(4);
+    else expect(members.every(m => !m.choice)).toBe(true);
+  }
+});
+
+it("closes a measured indication before an adjacent measured command", () => {
+  for (const members of rows("Take 1 tablet every 6 hours as needed for pain " +
+      "take 2 tablets at bedtime as needed for pain take 1 tablet every morning")) {
+    expect(members.map(m => [m.amounts?.[0].quantity.value, !!m.asNeeded, m.schedule?.recurrence?.anchors]))
+      .toEqual([[1, true, undefined], [2, true, ["HS"]], [1, false, ["MORN"]]]);
+    expect(members[0].schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
+  }
+});
+
+it("keeps a new measured site's own frequency free of another site's bedtime", () => {
+  for (const members of rows("Apply 2 mL to the scalp at bedtime for 2 weeks then apply 1 mL to the arm once daily for 3 days")) {
+    expect(members.map(m => [m.amounts?.[0].quantity.value, m.target?.text, m.schedule?.recurrence?.frequency,
+      m.schedule?.recurrence?.anchors, m.schedule?.recurrence?.courseLength?.value])).toEqual([
+      [2, "scalp", undefined, ["HS"], 2], [1, "arm", 1, undefined, 3]
+    ]);
+  }
+});
+
+it("preserves separate dose spans including the fractional last quantity in a taper", () => {
+  const parts = ["Take 3 tablets every morning for 3 days", "take 2 tablets every morning for 3 days",
+    "take 1 tablet every morning for 5 days", "take half a tablet daily for 1 week"];
+  const parsed = parseSig(parts.join(" then "), { locale: "en" });
+  for (const members of rows(parts.join(" then "))) {
+    expect(members.map(m => [m.amounts?.[0].quantity.value, m.amounts?.[0].quantity.unit,
+      m.schedule?.recurrence?.courseLength?.value])).toEqual([[3, "tab", 3], [2, "tab", 3], [1, "tab", 5], [0.5, "tab", 1]]);
+  }
+  expect(parsed.meta.canonical.course!.stages.map(stage => stage.administrations[0].syntax?.rawText)).toEqual(parts);
+});
