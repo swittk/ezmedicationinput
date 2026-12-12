@@ -36,8 +36,10 @@ export function nativeGrammarCallbacks(): boolean {
 
 /** Vocabulary and medication context supply the actual lexical daughters.
  * Schedule defaults and display preferences do not introduce callbacks.
- * Reserve unrestricted evaluation for providers, policies and unknown
- * options, including future extensions that may perform lookups. */
+ * Site and PRN lookups consume projected requests after chart selection.
+ * Their original order, including async resolution, belongs to the coding
+ * step. Lexical providers, date policies and unknown options retain
+ * unrestricted evaluation. */
 export function nativeDependencyOptions(context: HpsgClauseContext): boolean {
   let configured = false;
   for (const key in context.options) {
@@ -47,6 +49,10 @@ export function nativeDependencyOptions(context: HpsgClauseContext): boolean {
       case "siteCodeMap": case "routeMap": case "unitMap":
       case "symptomMap": case "prnReasonMap":
       case "freqMap": case "whenMap":
+      case "siteCodeSelections": case "prnReasonSelections":
+      case "siteCodeResolvers": case "siteCodeSuggestionResolvers":
+      case "prnReasonResolvers": case "prnReasonSuggestionResolvers":
+      case "bodySitePostcoordination": case "enableMealDashSyntax":
       case "context": case "eventClock": case "allowDiscouraged":
       case "assumeSingleDiscreteDose": case "allowHouseholdVolumeUnits":
       case "smartMealExpansion": case "smartMealExpansionScope": case "twoPerDayPair":
