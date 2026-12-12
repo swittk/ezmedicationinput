@@ -4308,12 +4308,21 @@ function composeSharedAdjunct(
   eventTargets?: readonly SelectedCalendarTarget[], unresolved = false, incompatible = false,
   linkedCalendar = false, inherited = false, requiredHead?: "administration"
 ): HpsgSign | undefined {
-  // Explicit targets add a third source dependency.
-  if (eventTargets || adjunct.synsem.cont.clinicalAdjunct)
-    return composeAdjunct(head, adjunct, context, headSide, eventTargets, unresolved, incompatible,
-      linkedCalendar, inherited, requiredHead);
+  // An explicit empty selection or the adjunct's exact own target adds
+  // no third operand. Keep those requests distinct from an implicit one.
+  // A partial selection, an unresolved copy or a target supplied by another
+  // occurrence still depends on that independent value.
+  let selection = 0;
+  if (eventTargets || adjunct.synsem.cont.clinicalAdjunct) {
+    const own = eventTargets && pendingConditionalTarget(adjunct.synsem)?.conditionTarget;
+    if (!eventTargets || !own || eventTargets.length &&
+        (eventTargets.length !== 1 || eventTargets[0] !== own))
+      return composeAdjunct(head, adjunct, context, headSide, eventTargets, unresolved, incompatible,
+        linkedCalendar, inherited, requiredHead);
+    selection = eventTargets.length ? 2 : 1;
+  }
   const flags = Number(headSide === "right") | Number(unresolved) << 1 | Number(incompatible) << 2 |
-    Number(linkedCalendar) << 3 | Number(inherited) << 4 | Number(!!requiredHead) << 5;
+    Number(linkedCalendar) << 3 | Number(inherited) << 4 | Number(!!requiredHead) << 5 | selection << 6;
   return selectedDaughter(context, head, adjunct, "scope", flags, () =>
     composeAdjunct(head, adjunct, context, headSide, eventTargets, unresolved, incompatible,
       linkedCalendar, inherited, requiredHead));
