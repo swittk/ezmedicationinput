@@ -14,13 +14,23 @@ function views(source: string) {
     JSON.parse(JSON.stringify(toFhirR5Dosages(p.fhir, p.course)))];
 }
 
-function checkCapsules(source: string, code: string) {
+function checkCapsules(source: string, prepared: boolean) {
   for (const v of views(source)) {
     const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
     const procedural = rows[rows.length - 3], capsules = rows.slice(-2);
     expect(procedural.asNeeded).toBe(true);
-    expect(procedural.syntax?.instructionGraph?.actions.map(a => a.predicate.lemma)).toEqual(["rub", "rinse"]);
-    expect(procedural.amounts?.length ?? 0).toBe(0);
+    expect(rows).toHaveLength(3);
+    const graph = procedural.syntax!.instructionGraph!;
+    expect(graph.actions.map(a => a.predicate.lemma)).toEqual(prepared
+      ? ["shake", "pour", "rub", "rinse"] : ["rub", "rinse"]);
+    if (prepared) {
+      expect(graph.primaryOwnership).toMatchObject({
+        dose: { actionIndex: 1, preparation: "amount" }, administrationActionIndex: 2
+      });
+      expect(procedural.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+      expect(graph.actions[1].args).toContainEqual(expect.objectContaining({ role: "destination", text: "the palm" }));
+      expect(graph.actions[2].args).toContainEqual(expect.objectContaining({ role: "site", text: "the scalp" }));
+    } else expect(procedural.amounts?.length ?? 0).toBe(0);
     expect(capsules.some(row => row.asNeeded)).toBe(false);
     expect(capsules.map(row => row.amounts?.[0]?.quantity)).toMatchObject([
       { value: 2, unit: "cap" }, { value: 2, unit: "cap" }
@@ -32,16 +42,24 @@ function checkCapsules(source: string, code: string) {
       "2027-01-05T22:00:00+00:00", "2027-01-07T08:00:00+00:00", "2027-01-07T22:00:00+00:00"
     ]);
     expect(required.slice(0, 3).map(point => point.administration.amounts?.[0]?.quantity?.value)).toEqual([2, 2, 2]);
-    expect(() => calculateTotalUnits({ ...query, dosage: v })).toThrowError(expect.objectContaining({ code }));
+    if (prepared) {
+      const optional = points.filter(point => point.asNeeded);
+      expect(optional).toHaveLength(7);
+      for (const point of optional)
+        expect(point.administration.amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "mL" });
+    }
+    expect(() => calculateTotalUnits({ ...query, dosage: v })).toThrowError(expect.objectContaining({
+      code: prepared ? "incompatible-dose-units" : "missing-dose"
+    }));
   }
 }
 
 it("keeps the ordered scalp rinse as needed and the subsequent capsule calendar fixed", () => {
-  checkCapsules("Shake well. Pour 2 mL into the palm. Rub into the scalp, then rinse the scalp once daily as needed. Take 2 capsules in the morning and at bedtime on Tuesdays and Thursdays, hold the morning dose on Tuesday.", "timing-required");
+  checkCapsules("Shake well. Pour 2 mL into the palm. Rub into the scalp, then rinse the scalp once daily as needed. Take 2 capsules in the morning and at bedtime on Tuesdays and Thursdays, hold the morning dose on Tuesday.", true);
 });
 
 it("excludes only Tuesday morning after an undosed procedure sequence", () => {
-  checkCapsules("Rub into the scalp, then rinse the scalp once daily as needed. Take 2 capsules in the morning and at bedtime on Tuesdays and Thursdays, hold the morning dose on Tuesday.", "missing-dose");
+  checkCapsules("Rub into the scalp, then rinse the scalp once daily as needed. Take 2 capsules in the morning and at bedtime on Tuesdays and Thursdays, hold the morning dose on Tuesday.", false);
 });
 
 it("retains a rightward shared indication on both administrations", () => {
