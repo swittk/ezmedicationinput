@@ -140,3 +140,67 @@ it("opens many late value demands from their reached entries without sweeping th
   for (let i = 0; i < large.offered.length; i++) expect(large.offered[i]).toBe("site-" + i);
   expect(large.reads).toBeLessThanOrEqual(5 * small.reads);
 });
+
+it("refines actual daughters before joining and preserves the order of surviving rules and alternatives", () => {
+  const tokens = tokenize("left right");
+  type Context = { tokens: typeof tokens };
+  const run = (width: number, indexed: boolean) => {
+    const calls: string[] = [];
+    let tested = 0, offers = 0, reads = 0, factories = 0;
+    const coordinates = new Map<ReturnType<typeof lexicalSign>, number>();
+    const members = [tokens[0], tokens[1]].map(token => {
+      const signs = [];
+      for (let i = 0; i < width; i++) {
+        const synsem = emptySynsem();
+        synsem.valence.site = { text: "region-" + i, source: "text" };
+        const sign = lexicalSign({ type: "site-sign", rule: "region", tokens: [token], synsem });
+        coordinates.set(sign, i);
+        signs.push(sign);
+      }
+      return signs;
+    });
+    const code = (s: ReturnType<typeof lexicalSign>) => {
+      const i = coordinates.get(s)!;
+      return i === width - 1 ? undefined : i % 3;
+    };
+    const side = (s: ReturnType<typeof lexicalSign>) => coordinates.get(s)! % 2;
+    const rule: HpsgPhraseRule<Context> = {
+      id: "region-compatible", left: "site-sign", right: "site-sign", daughterKeys: [{}, {}],
+      combine(_ctx, l, r) {
+        offers++;
+        if ((code(l) === undefined || code(r) === undefined || code(l) === code(r)) && side(l) !== side(r))
+          calls.push("match-" + coordinates.get(l) + "-" + coordinates.get(r));
+        return undefined;
+      }
+    };
+    if (indexed) rule.daughterRelation = () => {
+      factories++;
+      return [{
+        left(s) { reads++; return code(s); },
+        right(s) { reads++; return code(s); },
+        admits(a, b) { tested++; return a === b; }
+      }, {
+        left: side, right: side,
+        admits(a, b) { tested++; return a !== b; }
+      }];
+    };
+    parseHpsgChart({ tokens }, {
+      lexicalRules: [{ id: "region", type: "sign", match: (_ctx, i) => members[i] }],
+      phraseRules: [rule, {
+        id: "next-rule", left: "site-sign", right: "site-sign",
+        combine(_ctx, l, r) {
+          calls.push("next-" + coordinates.get(l) + "-" + coordinates.get(r));
+          return undefined;
+        }
+      }]
+    }, {});
+    return { calls, offers, reads, tested, factories };
+  };
+  const all = run(48, false), grouped = run(48, true);
+  expect(grouped.calls).toEqual(all.calls);
+  expect(all.offers).toBe(48 * 48);
+  expect(grouped.offers).toBe(all.calls.length - all.offers);
+  expect(grouped.factories).toBe(1);
+  expect(grouped.reads).toBeLessThanOrEqual(96);
+  expect(grouped.tested).toBeLessThan(all.offers);
+});
