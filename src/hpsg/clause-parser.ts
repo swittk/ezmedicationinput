@@ -1915,10 +1915,10 @@ function earliestArgumentEnd(context: HpsgClauseContext, starts: LexicalBoundari
       if (dose && dose.tokens[dose.tokens.length - 1].sourceEnd === next.span.end) {
         const boundary = dose.span.end;
         for (const { sign } of starts[boundary] ?? []) {
-          if (sign?.type === "schedule-sign" && completeCadence(sign, starts) &&
+          if (sign?.type === "schedule-sign" && completeCadence(sign, starts, true) &&
               (sign.span.end === context.limit || sign.span.end + 1 === context.limit &&
                 soleSequenceLink(starts[sign.span.end])?.synsem.cont.instructionRelationMarkers?.[0]?.implicit))
-            return { end, cadence: { origin: selectedActionOrigin(next), start: boundary } };
+            return { end, cadence: { origin: selectedActionOrigin(next), start: boundary, end: sign.span.end } };
         }
       }
       return { end };
@@ -6614,11 +6614,13 @@ function independentGuardedTarget(left: HpsgSign, right: HpsgSign, initial: bool
 /** A recurrence can close at source end or at its sole implicit
  * sequence boundary. No competing complete head, unresolved nominal
  * or longer lexical edge may use the same source. */
-function completeCadence(whole: HpsgSign, starts: LexicalBoundaries): boolean {
+function completeCadence(whole: HpsgSign, starts: LexicalBoundaries, allowInterval = false): boolean {
   const { start, end } = whole.span;
   const selected = whole.synsem.head.schedule, timing = whole.synsem.valence.temporal;
-  if (whole.warnings?.length || !selected?.frequency || !selected.period || !selected.periodUnit ||
-      !timing?.independentCadence || !timing.independentFrequency || timing.recurrenceRanges?.length !== 1)
+  const interval = allowInterval && !selected?.frequency && !timing?.independentFrequency;
+  if (whole.warnings?.length || !selected?.period || !selected.periodUnit ||
+      !timing?.independentCadence || !interval && (!selected.frequency || !timing.independentFrequency) ||
+      timing.recurrenceRanges?.length !== 1)
     return false;
   const range = timing.recurrenceRanges[0];
   if (range.start !== whole.tokens[0].sourceStart || range.end !== whole.tokens[whole.tokens.length - 1].sourceEnd)
@@ -6626,6 +6628,11 @@ function completeCadence(whole: HpsgSign, starts: LexicalBoundaries): boolean {
   for (let i = start; i < end; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign || sign === whole) continue;
     if (sign.warnings?.length || sign.span.end > end || i === start && sign.span.end === end) return false;
+    // A shorter temporal head with no lexical continuation at its
+    // right edge cannot provide a separate analysis of the interval.
+    if (interval && i === start && sign.span.end === start + 1 &&
+        (sign.type === "event-head-sign" || sign.type === "connector-sign") &&
+        !starts[sign.span.end]?.length) continue;
     if (sign.type === "schedule-sign" && sign.synsem.valence.temporal?.countCadences?.length === 1) continue;
     if (sign.type === "schedule-sign" && i === start && sign.synsem.valence.temporal?.independentFrequency &&
         sign.synsem.head.schedule?.frequency === selected.frequency) continue;
@@ -8978,7 +8985,8 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
     if (successor && right.synsem.valence.instructionActions?.length) {
       const extent = successor.extent;
       const pending = !extent || right.span.end < extent.end ? successor.origin :
-        right.span.end === extent.cadence?.start ? extent.cadence.origin : undefined;
+        extent.cadence && right.span.end >= extent.cadence.start && right.span.end < extent.cadence.end
+          ? extent.cadence.origin : undefined;
       if (pending) for (const head of selectedDirectiveClosure(right).heads)
         if (selectedActionOrigin(head.frame) === pending) return undefined;
     }

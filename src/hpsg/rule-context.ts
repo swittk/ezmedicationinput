@@ -945,5 +945,5 @@ export function nextDayOnsetAt(tokens: readonly Token[], start: number, limit: n
  * any, selecting the independent cadence beyond that boundary. */
 export interface ArgumentExtent {
   end: number;
-  cadence?: { origin: AdviceFrame; start: number };
+  cadence?: { origin: AdviceFrame; start: number; end: number };
 }
