@@ -78,3 +78,20 @@ it.each([
   }
   expect(parsed.longText).toContain("Do not douche the vagina");
 });
+
+it("closes the same signed preparation and site ports without a separate timing observer", () => {
+  const input = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; rub to form foam; clean external intimate area; then rinse with clean water after use and apply to the wound or apply to the scalp after use.";
+  const result = parseSig(input, { locale: "en" });
+  for (const encoded of [result.meta.canonical.course, result.fhir, result.fhirNext]) {
+    const decoded = importCanonicalCourse(JSON.parse(JSON.stringify(encoded)));
+    const members = decoded.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(3);
+    expect(members[0].choice).toBeUndefined();
+    expect(members[1].target?.text).toBe("wound");
+    expect(members[2].target?.text).toBe("scalp");
+    expect(members[1].choice?.groupId).toBeDefined();
+    expect(members[1].choice?.groupId).toBe(members[2].choice?.groupId);
+    expect(members[1].choice?.branchId).not.toBe(members[2].choice?.branchId);
+    expect(members[2].schedule?.recurrence?.activityTiming?.[0].relation).toBe("after");
+  }
+});
