@@ -1,6 +1,6 @@
 import { hasProcedureSpan, procedureRun, selectedLocalSite } from "./procedure-spans";
 import { closedAdjunctDependencies } from "./adjunct-dependencies";
-import { hasAdviceArgumentFacts } from "../advice";
+import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { providerReads, providerRevision } from "../native-callbacks";
 import { isNativeUnificationContext, canPlanNativeUnification, nativeDependencyOptions, nativeGrammarCallbacks } from "./native-unification-context";
 import { selectedUnitPeriod } from "./quantity-lexicon";
@@ -5291,8 +5291,12 @@ function completeNominalTarget(
       selected.durationBounded || selected.allocationUnresolved || selected.condition ||
       selected.excludedDates?.length || selected.excludedWeekdays?.length ||
       selected.offset !== undefined || selected.offsetMin !== undefined || selected.offsetMax !== undefined ||
-      selected.when?.length && !singleClockTargetDomain(selected) || !selected.sourceActionRanges?.length) return false;
+      !selected.sourceActionRanges?.length) return false;
   const dose = selected.dose;
+  // A single named Event can narrow a quantified dose. If that whole
+  // dose is incompatible, resolving the Event clock cannot make it match.
+  if (selected.when?.length && !singleClockTargetDomain(selected) &&
+      (target.members || !dose || selected.when.length !== 1 || selected.timeOfDay || selected.clockRanges)) return false;
   if (dose?.range || dose?.comparator || dose?.defaulted) return false;
   if (selected.site) {
     if (target.members || !selected.site.coding?.code || selected.timeOfDay?.length ||
@@ -9536,6 +9540,44 @@ function groundedGuardJoin(left: HpsgSign, right: HpsgSign, context: HpsgClauseC
     links: a.links.concat(edge, b.links.map(e => movedLink(e, e.from + offset, e.to + offset))) };
 }
 
+/** A saturated instruction has its own predicate and its own selected
+ * Action. It can coordinate with another independently guarded recipient
+ * without becoming an administration or supplying that recipient's Dose. */
+function guardedInstruction(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  if (head.dose || cont.utterance || !cont.scopeClosed ||
+      valence.instructionConditionAntecedents?.length !== 1 || valence.instructionActions?.length !== 1) return false;
+  const guard = valence.instructionConditionAntecedents[0], action = valence.instructionActions[0];
+  if (guard.alternative || guard.frames.length !== 1) return false;
+  const frame = guard.frames[0];
+  if (selectedActionOccurrences(valence.instructionActions).current(frame) !== action) {
+    // The Directive and its selected Event may independently refine the
+    // same head. Require both witnesses and the identical ordered arguments.
+    const directive = selectedDirectiveClosure(sign).heads;
+    const events = cont.eventSelections;
+    if (directive.length !== 1 || directive[0].frame !== frame || events?.length !== 1 ||
+        events[0].representation !== "instruction" || events[0].owner !== action ||
+        selectedActionOrigin(frame) !== selectedActionOrigin(action) ||
+        frame.span.start !== action.span.start || frame.span.end !== action.span.end ||
+        frame.predicate.lemma !== action.predicate.lemma || frame.args.length !== action.args.length ||
+        !frame.args.every((arg, i) => arg === action.args[i]) ||
+        !preservesAdviceFrameFacts(frame, action) || !preservesAdviceFrameFacts(action, frame)) return false;
+  }
+  return guard.sourceStart === sign.tokens[0].sourceStart && guard.sourceEnd <= guard.targetStart &&
+    guard.targetStart === action.span.start && action.span.end <= guard.targetEnd &&
+    guard.targetEnd === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    !!selectedConditionPredicateSign(guard) && closed(sign) && selectedDirectiveClosure(sign).closed;
+}
+
+function separatelyGuarded(left: HpsgSign, body: HpsgUtterance): boolean {
+  const edge = body.pending;
+  if (edge?.kind !== "coordination" || edge.implicit || edge.condition ||
+      !left.synsem.valence.instructionConditionAntecedents || !guardedInstruction(left)) return false;
+  const item = body.members[0], guard = item.synsem.valence.instructionConditionAntecedents?.[0];
+  return !!guard && guard.sourceStart === item.sourceRange.start && guard.targetEnd === item.sourceRange.end &&
+    edge.sourceRange.end <= guard.sourceStart && frontedPrimaryCondition(item.synsem, guard);
+}
+
 /** The current Amount owner must itself own the intervening With.
  * An overlapping Action or a different dose under the same head is insufficient. */
 function selectedDoseAccompaniment(prior: HpsgSynsem, nextAmount: TextRange): HpsgEventSelection | undefined {
@@ -10605,10 +10647,10 @@ function allowsFrontedPendingAdjunct(pending: NonNullable<HpsgUtterance["pending
 }
 
 function applyExtendPendingRight(
-  value: HpsgUtterance, adjunct: HpsgSign, context: HpsgClauseContext, cadence: boolean
+  value: HpsgUtterance, adjunct: HpsgSign, context: HpsgClauseContext, cadence: boolean, guarded: boolean
 ): HpsgUtterance | undefined {
   const pending = value.pending!, s = adjunct.synsem;
-  if (!allowsFrontedPendingAdjunct(pending, adjunct)) return undefined;
+  if (!guarded && !allowsFrontedPendingAdjunct(pending, adjunct)) return undefined;
   const frontedInstruction = pending.kind === "coordination" && pending.implicit === true &&
     (frontedAdministrationInstruction(adjunct) || initialIndication(adjunct) &&
       !!value.members[0].synsem.head.dose && value.members[0].synsem.head.dose.attachmentClass !== "procedure") &&
@@ -10618,7 +10660,7 @@ function applyExtendPendingRight(
   const frontedHold = pending.kind === "independent" && pending.implicit &&
     frontedWithholdingDirective(adjunct);
   const calendarWarning = frontedPendingCalendar(adjunct);
-  const frontedWarning = calendarWarning || pending.kind === "independent" &&
+  const frontedWarning = guarded || calendarWarning || pending.kind === "independent" &&
     (frontedHold || terminalInstruction(adjunct));
   // A fronted Course or relative interval owns its actual comma before
   // the selected administration. Neither delimiter introduces another phase.
@@ -10660,7 +10702,7 @@ function applyExtendPendingRight(
       connector.span.end !== target.span.start) return undefined;
   // A selected calendar already belongs to its own prohibition. Keep
   // the following recipient intact for the actual Amount agreement.
-  const synsem = frontedSchedule || frontedInstruction || frontedHold || calendarWarning
+  const synsem = guarded || frontedSchedule || frontedInstruction || frontedHold || calendarWarning
     ? target.synsem : unifySynsem(connector.synsem, target.synsem, context.deps);
   const marked = synsem && clauseMother(connector, target, synsem, frontedWarning
     ? "hpsg.cx.utterance.fronted-warning-delimiter" : frontedInstruction
@@ -11001,6 +11043,8 @@ function extend(
   // authored complements, including beside an administration with an omitted head.
   if (!closure.closed && !patternHead) return undefined;
   const cadence = headSide === "right" && !!value.pending && initialCadence(adjunct) && initialCadenceRecipients(value);
+  const guarded = headSide === "right" && !!value.pending && separatelyGuarded(adjunct, value);
+  const conjunction = guarded ? value.pending!.sourceRange : undefined;
   if (value.pending && headSide === "right") {
     // A measured medication target with a local Clock selects its own
     // withholding sense. Keep the Clock on that Action as advice.
@@ -11017,7 +11061,7 @@ function extend(
           fs: { ...adjunct.fs, features: { ...adjunct.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
       }
     }
-    const nextVal = applyExtendPendingRight(value, adjunct, context, cadence);
+    const nextVal = applyExtendPendingRight(value, adjunct, context, cadence, guarded);
     if (!nextVal) return undefined;
     value = nextVal;
   }
@@ -11172,7 +11216,10 @@ function extend(
     (hasScheduleKeys(adjunct.synsem.head.schedule, CADENCE) ||
       value.pending?.kind === "coordination" && Boolean(adjunct.synsem.head.schedule?.timeOfDay?.length &&
         adjunct.synsem.valence.temporal?.clocks?.length));
-  const entirePhrase = cadence || !!continuation || adjunct.type === "utterance-adjunct-phrase" ||
+  // Keep the selected withholding daughter until its whole recipient
+  // domain is known. An unmatched nominal Amount can still be proved
+  // incompatible at closure without discarding the warning.
+  const entirePhrase = guarded && !!conditional || cadence || !!continuation || adjunct.type === "utterance-adjunct-phrase" ||
     headSide === "right" && Boolean(adjunct.synsem.valence.instructionCondition?.predicate);
   // A preposed calendar modifier belongs to its actual adjacent Amount.
   // Shared Times can retain that owner; a new authored Amount opens a new scope.
@@ -11406,6 +11453,26 @@ function extend(
       : selected.synsem;
     if (distribute && index !== edge && scoped.cont.clinicalAdjunct) {
       scoped = addSharedClinicalAdjunctEvidence(scoped, value, index, edge, adjunct);
+    }
+    if (conjunction && index === edge) {
+      // The marker was consumed by the guarded recipient. Keep both
+      // selected endpoints so projection cannot introduce a sequence.
+      const actions = scoped.valence.instructionActions;
+      if (!actions?.length) return undefined;
+      const occurrences = selectedActionOccurrences(actions);
+      const warning = adjunct.synsem.valence.instructionConditionAntecedents![0];
+      const selectedWarning = scoped.valence.instructionConditionAntecedents?.find(condition =>
+        condition.predicate === warning.predicate && condition.sourceStart === warning.sourceStart &&
+        condition.targetStart === warning.targetStart && condition.targetEnd === warning.targetEnd &&
+        condition.frames.length === 1);
+      const left = selectedWarning && occurrences.current(selectedWarning.frames[0]);
+      const target = value.members[edge].synsem.valence.instructionConditionAntecedents![0];
+      const right = occurrences.current(target.frames[0]);
+      if (!left || !right || left === right) return undefined;
+      scoped = { ...scoped, valence: { ...scoped.valence, instructionCoordinations: [
+        ...(scoped.valence.instructionCoordinations ?? []),
+        { left, right, coordination: "conjunction", sourceRange: conjunction }
+      ] } };
     }
     const synsem = selectInheritedHeadAtAdjunction(value, index, scoped);
     if (headSide === "right" && synsem.head.method && synsem.head.schedule?.duration !== undefined &&
@@ -12777,7 +12844,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const general = rankFeatureLimit === 8 || rankFeatureLimit === 12 || rankFeatureLimit === 6 || rankFeatureLimit === 7;
     const rankMode = rankFeatureLimit === 4 || rankFeatureLimit === 5 || general ? rankFeatureLimit as 4 | 5 | 6 | 7 | 8 | 12 : undefined;
     const s = sign.synsem;
-    const frontedPendingRight = general && Boolean(
+    const guarded = !isAdministration && !connective && guardedInstruction(sign);
+    const frontedPendingRight = guarded || general && Boolean(
       frontedAdministrationInstruction(sign) || initialIndication(sign) || initialCadence(sign) ||
       scheduleAdjunct(sign) && (frontedTreatmentIndex(sign) || cycleDefinition(sign) ||
         frontedDuration(s) ||
@@ -12793,7 +12861,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || measuredActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
         (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ? 2 : 0) |
         (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) ? 4 : 0),
-      adjunct: !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
+      adjunct: guarded || !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
         (sign.type === "utterance-adjunct-phrase" || Boolean(pendingConditionalTarget(sign.synsem)) || generalEventOperandClosed(sign)),
       terminal: sign.type === "connector-sign" && Boolean(sign.synsem.cont.coordinationMarker?.implicit ||
         sign.synsem.cont.instructionRelationMarkers?.every(link => link.implicit)),
@@ -12897,7 +12965,9 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     // pending utterance has no outer conditional or calendar adjunct; its
     // only remaining route is that same fronted-adjunct construction.
     if (a && !b && right.pending && (!adjunctConstraints.frontedPendingRight ||
-        !allowsFrontedPendingAdjunct(right.pending, a) && canPlanNativeUnification(context.deps)))
+        !allowsFrontedPendingAdjunct(right.pending, a) &&
+        !(right.pending.kind === "coordination" && !right.pending.implicit && !right.pending.condition &&
+          guardedInstruction(a)) && canPlanNativeUnification(context.deps)))
       return undefined;
     const nextPending = !a ? left.pending : undefined;
     const nextOwner = !a ? left.pendingIdentity : undefined;

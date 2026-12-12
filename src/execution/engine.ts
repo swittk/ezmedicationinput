@@ -86,7 +86,7 @@ import type {
   TotalUnitsResult,
 } from "../types";
 import { arrayIncludes } from "../utils/array";
-import { convertValue, convertQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
+import { convertValue, convertQuantityValue, sameConvertedQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
 import { getDoseQuantityUnit } from "../maps";
 import { doseUnitUsesTargetScope } from "../body-site-target";
@@ -5952,11 +5952,12 @@ function chronologicalRepeatedEvents(
       // of this phase's actual history has drained.
       const eligibleOpportunity = event.at >= from.getTime() ||
         (!event.member.asNeeded && !(event.quota.shared ?? event.quota).hasActualHistory);
-      const conditionEligible = actual || !eligibleOpportunity || !event.quota.advance ||
+      let conditionEligible = actual || !eligibleOpportunity || !event.quota.advance ||
         conditionAllowsAdministration(getDosageCondition(event.member), options, event.iso);
-      if (quantityEstimation && event.member.conditionAllocationUnresolved &&
-          !actual && eligibleOpportunity && conditionEligible)
-        requireResolvedConditionAllocation(event.member, options, event.iso);
+      if (event.member.conditionAllocationUnresolved && !actual && eligibleOpportunity && conditionEligible &&
+          (event.quota.advance || quantityEstimation))
+        conditionEligible = targetAllowsOccurrence(event.member, options, event.iso,
+          measuredTargetClock(event.member, options), !!quantityEstimation);
       // Clock and Event projections of the same authored dose resolve
       // independently under their own guards. Only two eligible positions
       // of that same administration can designate one occurrence.
@@ -7087,13 +7088,14 @@ function scheduleDue(
   }
   if (hasUntimedSupplyCapacity(one)) return [];
   const guard = getDosageCondition(one);
+  const targetClock = one.conditionAllocationUnresolved ? measuredTargetClock(one, options) : undefined;
   const allocationUnresolved = requiresCompleteSupplyTiming(options) && one.conditionAllocationUnresolved;
   const exclusions = getDosageExcludedDates(one);
   // Small exclusion sets are common; avoid allocating a Set for one date.
   // Larger lists must not perform O(doses × excludedDates) array searches.
   const excludedDateSet = exclusions.length > 1 ? new Set(exclusions) : undefined;
   const excludedWeekdays = new Set<string>(getDosageExcludedWeekdays(one));
-  if (guard || allocationUnresolved || exclusions.length || excludedWeekdays.size) {
+  if (guard || targetClock || allocationUnresolved || exclusions.length || excludedWeekdays.size) {
     const limit = options?.limit ?? 10;
     if (!Number.isFinite(limit) || limit <= 0) return [];
     // A fully excluded week has no administration opportunities. This follows
@@ -7191,10 +7193,10 @@ function scheduleDue(
       let conditionEligibleTimes: Set<number> | undefined;
       const acceptsCondition = (at: string): boolean => {
         if (!conditionAllowsAdministration(guard, options, at, initial)) return false;
-        if (allocationUnresolved) requireResolvedConditionAllocation(one, options, at);
-        return true;
+        return !targetClock && !allocationUnresolved ||
+          targetAllowsOccurrence(one, options, at, targetClock, !!allocationUnresolved);
       };
-      const allowanceEligibility = guard && options.evaluateCondition || allocationUnresolved ? (date: Date): boolean => {
+      const allowanceEligibility = guard && options.evaluateCondition || targetClock || allocationUnresolved ? (date: Date): boolean => {
         if (eligibleDate && !eligibleDate(date) ||
             !acceptsCondition(formatZonedIso(date, timeZone))) return false;
         (conditionEligibleTimes ??= new Set()).add(date.getTime());
@@ -7503,6 +7505,46 @@ function requireResolvedOccurrenceCount(dosage: CanonicalAdministration): void {
       "The authored occurrence count is unknown. Resolve that count before scheduling or calculating supply; " +
       "the recurrence and original count annotation remain retained.");
 }
+/** A whole measured prohibition can name a single Event whose clock
+ * is supplied only at execution. Its local time can select an already
+ * scheduled occurrence, never create a new opportunity. A partial amount
+ * or a second selector still needs the original allocation decision. */
+function measuredTargetClock(one: CanonicalAdministration, options: NextDueDoseOptions): string | undefined {
+  const target = one.conditionTarget, dose = target?.dose, repeat = one.schedule?.recurrence;
+  if (!options.evaluateCondition || !target?.condition || target.when?.length !== 1 ||
+      target.site || target.quantifier || target.members || target.timeOfDay || target.clockRanges ||
+      target.durationBounded || target.hasUnconsumedSource || target.excludedDates || target.excludedWeekdays ||
+      target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined ||
+      !dose?.unit || dose.value === undefined || dose.range || dose.comparator || dose.defaulted || dose.allocation ||
+      one.amounts?.length !== 1 || one.targetCount || one.doseAllocation || one.siteReference ||
+      !repeat || !repeat.clocks?.length && !repeat.anchors?.length || one.schedule?.explicitEvents?.length ||
+      getAdministrationOffsetMinutes(one) !== undefined) return;
+  const amount = one.amounts[0], quantity = amount.quantity;
+  if (!quantity || quantity.comparator || quantity.value === undefined ||
+      amount.rate || amount.range || amount.expression || amount.rateRange || amount.rateRatio || amount.rateExpression)
+    return;
+  // Compare the complete dose using its clinical identity. An imported
+  // quantity can have a display label that disagrees with its coded unit.
+  const measure = dose.unitIdentity ? { unit: dose.unitIdentity } : dose;
+  const converted = convertQuantityValue(dose.value, measure, quantity);
+  if (!sameConvertedQuantityValue(converted, quantity.value, measure, quantity)) return;
+  const code = target.when[0];
+  const clock = options.eventClock?.[code] ?? options.config?.eventClock?.[code];
+  return clock ? normalizeClock(clock) : undefined;
+}
+
+function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDoseOptions,
+  at: string, clock: string | undefined, supply: boolean): boolean {
+  if (clock) {
+    const zone = options.timeZone ?? options.config?.timeZone;
+    if (!zone) throw new Error("A timeZone is required for conditional Event scheduling");
+    return inferredLocalClock(new Date(at), zone) !== clock ||
+      conditionAllowsAdministration(one.conditionTarget!.condition, options, at);
+  }
+  if (supply) requireResolvedConditionAllocation(one, options, at);
+  return true;
+}
+
 function unresolvedConditionAllocation(): never {
   throw new MedicationQuantityCalculationError("condition-allocation-unresolved",
     "The authored amount has no allocation to the conditionally selected target. " +

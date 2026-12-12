@@ -1001,16 +1001,20 @@ export function buildInstructionGraph(
         value.role === AdviceArgumentRole.Time && value.relation === argument.relation &&
         (value.span.end > argument.span.end || value.span.end === argument.span.end &&
           sameAdviceArgumentMeaning(value, argument)))));
-  // A measured PRN alternative is an endpoint of a selected connector.
+  // A measured PRN alternative or separately guarded administration
+  // can be an endpoint of a selected connector.
   // Retain that occurrence even when Method and Dose alone could express
   // the verb. The graph's normal endpoint codec then carries it across
   // native and wire views without reconstructing an edge from words.
-  const coordinatedPrimary = selectedPrimaryAction && clause.prn?.enabled &&
+  const coordinatedPrimary = selectedPrimaryAction && (clause.prn?.enabled || clause.clinicalAdjuncts?.condition) &&
     selection.coordinationValence?.instructionCoordinations?.some(edge => !edge.implicit &&
       (selectedActionOrigin(edge.right) === selectedActionOrigin(selectedPrimaryAction) ||
         selectedActionOrigin(edge.left) === selectedActionOrigin(selectedPrimaryAction)) &&
       selection.coordinationValence?.instructionConditionAntecedents?.some(condition =>
-        condition.prnReading?.conditional && condition.sourceEnd <= condition.targetStart &&
+        (clause.prn?.enabled && condition.prnReading?.conditional ||
+          condition.clinicalGuard && edge.coordination === "conjunction" && edge.sourceRange.end <= condition.sourceStart &&
+          selectedActionOrigin(edge.right) === selectedActionOrigin(selectedPrimaryAction)) &&
+        condition.sourceEnd <= condition.targetStart &&
         condition.frames.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(selectedPrimaryAction))));
   for (const frame of fullInputFrames) {
     if (semanticOwnershipRanges?.some((range) =>
