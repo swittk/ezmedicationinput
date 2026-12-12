@@ -2,6 +2,29 @@ import { describe, expect, it } from "vitest";
 import { importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse } from "../src/index";
 
 describe("procedural arguments and their source", () => {
+  it.each([
+    ["เขย่าขวดก่อนใช้, ตวงยา 5 มล. ด้วยไซริงค์, รับประทานวันละ 3 ครั้ง หลังอาหาร", 5, 5, 3],
+    ["ตวงยา 10 มล. ด้วยไซริงค์ รับประทานครั้งละ 5 มล. วันละ 2 ครั้ง", 10, 5, 2]
+  ] as const)("keeps the measured syringe amount and the administered dose in %s", (source, volume, dose, frequency) => {
+    const parsed = parseSig(source, { locale: "th" });
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+      const [row] = projectCanonicalCourse(course).fhir;
+      expect(course.stages[0].administrations).toHaveLength(1);
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: dose, unit: "mL" });
+      expect(row.route?.text).toBe("by mouth");
+      expect(row.timing?.repeat).toMatchObject({ frequency, period: 1, periodUnit: "d" });
+      if (frequency === 3) expect(row.timing?.repeat?.when).toEqual(["PC"]);
+      const actions = course.stages[0].administrations[0].syntax!.instructionGraph!.actions;
+      const measure = actions.find(action => action.predicate.lemma === "measure")!;
+      expect(measure.args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "amount", quantity: { value: volume, unit: "mL" } }),
+        expect.objectContaining({ role: "material", relation: "with", text: "ไซริงค์" })
+      ]));
+      for (const arg of measure.args) expect(source.slice(arg.span!.start, arg.span!.end)).toBe(arg.text);
+    }
+  });
+
   it("keeps the old and new patches on their own procedures and the cadence on the application", () => {
     const source = "Remove old patch, apply new patch to clean dry hairless skin twice weekly; rotate sites";
     const parsed = parseSig(source);
