@@ -3307,6 +3307,16 @@ export function measurementConditionWordingCovered(
     sameMeasurement(expression.value);
 }
 
+/** A translation of the measurement primitive covers exactly the source
+ * carried by that primitive, even when the numbers are spelled out. */
+export function translatedMeasurementCoversComparison(
+  condition: Extract<CanonicalInstructionCondition, { text: string }>, locale: string, translated: string
+): boolean {
+  const source = condition.measurement?.text;
+  return Boolean(source && measurementConditionWordingCovered(condition, locale, source)) ||
+    measurementConditionWordingCovered(condition, locale, translated);
+}
+
 /** The guard already owns its words. Add only the live comparison.
  * Preserve an installed renderer's own return, including an empty string. */
 function uncoveredGuardMeasurement(
@@ -3339,7 +3349,7 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
     const translated = measurementTextTranslation(condition, locale);
     if (translated) {
       let observation = translated;
-      if (!measurementConditionWordingCovered(condition, locale, translated)) {
+      if (!translatedMeasurementCoversComparison(condition, locale, translated)) {
         if (usesStockMeasurementComparison(adapter)) observation += measurementComparisonSuffix(condition.measurement);
         else {
           const comparison = uncoveredGuardMeasurement(adapter, condition.measurement, condition.normalized);
@@ -3403,13 +3413,43 @@ function conditionHasRequestedWording(condition: CanonicalInstructionCondition, 
 }
 
 
+/** Check each selected operand against its own part of the authored guard.
+ * A qualifier on one side of OR must not be credited to the other side. */
+function compoundGuardCoverage(
+  condition: Extract<CanonicalInstructionCondition, { operator: string }>, body: string, locale: string
+): { wording: boolean; aspects: boolean } {
+  const terms = conditionSourceLexemes(body, 0, body.length, medicationConditionLexicalFeatures(locale));
+  let wording = true, aspects = true;
+  if (terms.length !== condition.operands.length * 2 - 1 || condition.operator === "not")
+    return { wording: false, aspects: false };
+  for (let i = 0; i < condition.operands.length; i++) {
+    const child = condition.operands[i], term = terms[2 * i];
+    if ("operator" in child || term.operator || i && terms[2 * i - 1].operator !== condition.operator)
+      return { wording: false, aspects: false };
+    const part = body.slice(term.start, term.end);
+    if (!selectedConditionCoversBody(child, part, locale)) wording = false;
+    if (child.aspect && !conditionBodyHasAspect(part, child.aspect, locale)) aspects = false;
+  }
+  return { wording, aspects };
+}
+
+function retainedCompoundWording(relation: CanonicalInstructionRelation, locale: string): string | undefined {
+  const condition = relation.condition;
+  if (!condition || !("operator" in condition) || condition.operator === "not") return undefined;
+  const text = condition.text?.trim();
+  if (!text || compoundGuardCoverage(condition, text, locale).wording) return undefined;
+  return text;
+}
+
 /** A separately owned time does not authorize a partial predicate to replace
  * an authored qualifier. The realizer and wording audit share this decision. */
 export function instructionConditionRetainsAuthoredQualifier(
   relation: CanonicalInstructionRelation, sourceLocale: string
 ): boolean {
   const condition = relation.condition;
-  if (!relation.text || !condition) return false;
+  if (!condition) return false;
+  if (retainedCompoundWording(relation, sourceLocale)) return true;
+  if (!relation.text) return false;
   if (!relation.conditionTiming && !("operator" in condition)) {
     const body = conditionRelationBody(relation.text, relation.kind);
     return Boolean(body && !selectedConditionCoversBody(condition, body, sourceLocale));
@@ -3458,7 +3498,10 @@ function localizeConditionRelationText(
   selectedInlineBodyCoversTiming = true
 ): string | { authored: string } | undefined {
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
-  const text = selectedInlineBody === undefined ? trimSemanticText(relation.text ?? "")
+  const compound = selectedInlineBody === undefined && !relation.text && retainedCompoundWording(relation, sourceLocale);
+  const text = compound ? targetAdapter.joinConditionLead(
+    localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, compound)
+    : selectedInlineBody === undefined ? trimSemanticText(relation.text ?? "")
     : targetAdapter.joinConditionLead(localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, selectedInlineBody);
   if (!text && !relation.condition) return undefined;
   const targetLanguage = baseLanguageTag(targetLocale) ?? targetLocale.toLowerCase();
@@ -3481,7 +3524,7 @@ function localizeConditionRelationText(
   // label for the requested locale still belongs to the selected condition.
   if (text && (sourceLanguage === targetLanguage || sourceLanguage === targetAdapter.locale &&
       (!relation.condition || !conditionHasRequestedWording(relation.condition, targetLocale)) ||
-      instructionConditionRetainsAuthoredQualifier(relation, sourceLocale))) {
+      compound || instructionConditionRetainsAuthoredQualifier(relation, sourceLocale))) {
     const extra = separate ? realizeConditionTiming(separate, targetLocale) : undefined;
     const retained = extra ? joinLocalizedTokens(targetLocale, [text, extra]) : text;
     const condition = relation.condition;
@@ -3497,8 +3540,10 @@ function localizeConditionRelationText(
       }
     }
     if (selectedInlineBody === undefined && condition && "operator" in condition &&
-        instructionConditionHasMeasurement(condition)) {
-      const sourceBody = conditionRelationBody(text, relation.kind);
+        (instructionConditionHasMeasurement(condition) || instructionConditionHasAspect(condition))) {
+      const sourceBody = compound || conditionRelationBody(text, relation.kind);
+      if (sourceBody && !instructionConditionHasMeasurement(condition) &&
+          compoundGuardCoverage(condition, sourceBody, sourceLocale).aspects) return retained;
       const measured = realizeCodedCondition(condition, targetLocale);
       // This is the actual typed output, realized once. Literal equality alone
       // avoids repeating an identical selected sentence; it proves no synonymy.
@@ -3797,11 +3842,14 @@ function coveredConditionSupplement(
 ): string | null | undefined {
   const timing = relation.conditionTiming;
   const selected = relation.condition;
-  if (selected && !("operator" in selected) && selected.aspect && !selected.measurement &&
-      (!body || !conditionBodyHasAspect(body, selected.aspect, wordingLocale))) {
+  if (selected && ("operator" in selected
+      ? instructionConditionHasAspect(selected) && !instructionConditionHasMeasurement(selected) &&
+        (!body || !compoundGuardCoverage(selected, body, wordingLocale).aspects)
+      : selected.aspect && !selected.measurement && (!body || !conditionBodyHasAspect(body, selected.aspect, wordingLocale)))) {
     // Replay owns the supplied action. Its source span alone cannot cover
     // persistence or deterioration asserted independently on the finding.
-    const guard = localizeConditionRelationText({ ...relation, text: undefined }, sourceLocale, targetLocale);
+    const condition = "operator" in selected ? { ...selected, text: undefined } : selected;
+    const guard = localizeConditionRelationText({ ...relation, condition, text: undefined }, sourceLocale, targetLocale);
     if (typeof guard === "string" && guard) {
       // A complete guard can end in its Time rather than in the aspect verb.
       const expected = conditionRelationBody(guard, relation.kind);
@@ -3915,7 +3963,7 @@ function instructionGraphCondition(
     if (sourceCovered) {
       const measured = relation.condition && instructionConditionHasMeasurement(relation.condition);
       if (!measured && !relation.conditionTiming &&
-          (!relation.condition || "operator" in relation.condition || !relation.condition.aspect)) return undefined;
+          (!relation.condition || !instructionConditionHasAspect(relation.condition))) return undefined;
       const terminal = Boolean(relation.span && relation.span.end === target.span.end &&
         relation.span.start > target.span.start);
       const source = target.sourceText;
@@ -5150,7 +5198,7 @@ function realizeInstructionGraphInternal(
       // A source span alone cannot prove a comparison, named finding or
       // separate Time. Multi-action rows retain the targeted relation path.
       const needsGuard = measured || relation.conditionTiming || coded ||
-        condition && !("operator" in condition) && condition.aspect;
+        condition && instructionConditionHasAspect(condition);
       const directNode = needsGuard && directBinding.actionIndices.length === 1
         ? nodes.find(node => node.rowIndex === directBinding.rowIndex && node.actionIndex === relation.toActionIndex)
         : undefined;

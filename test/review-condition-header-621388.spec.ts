@@ -3,7 +3,7 @@ import {
   AdviceArgumentRole, AdviceForce, AdviceRelation, FhirPeriodUnit,
   buildInstructionGraphExtension, calculateTotalUnits, evaluateMedicationCondition,
   formatSig, hasUntranslatedText, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed,
-  parseSig, projectCanonicalCourse, toFhirR5Dosages,
+  parseSig, projectCanonicalCourse, toFhirR5Dosages, compareDosages, withPrimitiveTranslation,
   type CanonicalCourse, type CanonicalInstructionGraph, type FhirCoding, type FhirDosage
 } from "../src";
 
@@ -149,6 +149,99 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
   });
 });
 
+
+describe("complete typed conditions across fresh projections", () => {
+  const dizziness = { system: "http://snomed.info/sct", code: "404640003" };
+  const nausea = { ...dizziness, code: "422587007" };
+  const role = AdviceArgumentRole.Condition as const;
+  const name = "dizziness";
+  const state = { kind: "state", text: name, name, expected: true } as const;
+  type Predicate = Parameters<typeof evaluateMedicationCondition>[0];
+  const course = (predicate: Predicate): CanonicalCourse => ({ kind: "course", stages: [{ administrations: [{
+    kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }], predicate
+  }] }] });
+
+  it("uses the plural observation for chills with a shared persistence guard", () => {
+    for (const body of ["chills or fever persist", "chills persist or fever persists"]) {
+      const parsed = parseSig("Take 1 tablet daily only when " + body);
+      for (const input of views(parsed.meta.canonical.course!)) {
+        const options = { ...query, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } },
+          evaluateCondition: (condition: Predicate) =>
+            evaluateMedicationCondition(condition, { "chills persist": true, "fever persists": false }) };
+        expect(nextDueDoses(input, options)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      }
+    }
+  });
+
+  it("distinguishes the observation name from an additional posture qualifier", () => {
+    for (const text of [name, "dizziness while standing"]) for (const input of views(course({ ...state, text, finding: dizziness }))) {
+      expect(preview(input, "th")).toContain("เวียนศีรษะ");
+      if (text !== name) expect(preview(input, "th")).toContain(text);
+      expect(hasUntranslatedText(input, "th")).toBe(text !== name);
+    }
+  });
+
+  it("compares a single registered wording Coding identically on either carrier", () => {
+    const r6 = (value: Predicate) => fresh(projectCanonicalCourse(course(value)).fhirNext);
+    const plain = r6(state);
+    for (const coding of [{ coding: dizziness }, { codings: [dizziness] }, { codings: [dizziness, dizziness] }]) {
+      const coded = r6({ ...state, wording: { role, text: name, ...coding } });
+      expect(compareDosages(coded, plain).status).toBe("equivalent");
+      expect(compareDosages(plain, coded).status).toBe("equivalent");
+      expect(compareDosages(coded, plain, { policy: { unknownContent: "exact" } }).status).toBe("different");
+    }
+    const extra = r6({ ...state, wording: { role, text: name, codings: [dizziness, nausea] } });
+    expect(compareDosages(extra, plain).status).toBe("indeterminate");
+  });
+
+  function call(condition: NonNullable<CanonicalInstructionGraph["relations"]>[number]["condition"], text?: string) {
+    const graph: CanonicalInstructionGraph = { sourceLocale: "en", sourceText: "", actions: [{
+      force: AdviceForce.Instruction, predicate: { lemma: "call", semanticClass: "communication", display: "Call" },
+      sourceText: "", args: [], span: { start: 0, end: 0 }
+    }], relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text, condition }] };
+    return views(importCanonicalCourse([{ extension: [buildInstructionGraphExtension(graph)!] }]));
+  }
+
+  it("preserves the posture and separately typed persistence within one OR guard", () => {
+    const operands = [{ role, text: name, coding: dizziness, i18n: { th: "เวียนศีรษะ" }, aspect: "persists" as const },
+      { role, text: "nausea", coding: nausea, i18n: { th: "คลื่นไส้" } }];
+    const body = "if dizziness while standing or nausea";
+    for (const input of call({ operator: "any", operands }, body)) {
+      expect(preview(input, "th")).toContain("while standing");
+      expect(preview(input, "th")).toContain("ยังเวียนศีรษะ หรือ คลื่นไส้");
+      expect(preview(input, "en").match(/persists/g)).toHaveLength(1);
+    }
+    for (const input of call({ operator: "any", operands }, "if dizziness while standing persists or nausea"))
+      expect(preview(input, "en").match(/persists/g)).toHaveLength(1);
+  });
+
+  it("retains a dialysis qualifier supplied only by the OR node once", () => {
+    const operands = [{ role, text: name, coding: dizziness, i18n: { th: "เวียนศีรษะ" } },
+      { role, text: "nausea", coding: nausea, i18n: { th: "คลื่นไส้" } }];
+    const body = "dizziness or nausea", text = body + " after dialysis";
+    for (const label of [undefined, "if " + text]) for (const input of call({ operator: "any", operands, text }, label)) {
+      expect(preview(input, "th").match(/after dialysis/g)).toHaveLength(1);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    }
+    for (const input of call({ operator: "any", operands, text: body })) {
+      expect(preview(input, "th")).toContain("เวียนศีรษะ หรือ คลื่นไส้");
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+    }
+  });
+
+  it("recognizes a translated complete cutoff and still qualifies a translated observation name", () => {
+    for (const text of ["SBP", "SBP < 90 mmHg"]) {
+      const translated = "the top blood pressure number" + (text === "SBP" ? "" : " is below ninety millimeters of mercury");
+      const _valueString = withPrimitiveTranslation(undefined, "en-GB", translated);
+      for (const input of call({ role, text: "", measurement: { kind: "measurement", name: "sbp",
+        operation: "lt", unit: "mmHg", value: 90, text }, sourceExtensions: [{ url: "measurement",
+          extension: [{ url: "text", valueString: text, _valueString }] }] })) {
+        expect(preview(input, "en-GB")).toBe("Call if " + translated + (text === "SBP" ? " < 90 mmHg." : "."));
+        expect(hasUntranslatedText(input, "en-GB")).toBe(false);
+      }
+    }
+  });
+});
 
 describe("FULL621511 shared typed medication guard qualifiers", () => {
   it.each([

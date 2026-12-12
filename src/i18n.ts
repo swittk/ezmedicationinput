@@ -60,7 +60,7 @@ import {
   normalizeBodySiteKey, splitBodySiteLaterality,
   WORD_FREQUENCIES, ROUTE_TEXT, EVENT_TIMING_TOKENS
 } from "./maps";
-import { getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveMedicationConditionFinding } from "./prn";
+import { getPrnReasonTextFallbackI18n, getLocalizedCanonicalPrnReasonText, getPreferredCanonicalPrnReasonText, resolveLocatedPrnWording, resolveMedicationConditionFinding, retainedStateQualifier } from "./prn";
 import { findSymptomDefinitionByCoding, resolveSymptomDefinition } from "./symptom-terminology";
 import {
   ACTION_COORDINATION_CONNECTORS,
@@ -135,8 +135,11 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
       // Keep the complete source once when it already contains that nominal.
       if (retainedFinding && findingName && !name.toLowerCase().includes(findingName.toLowerCase()))
         name = words.withAuthoredDirections(findingName, name);
+      const qualifier = !wording && definition && retainedStateQualifier(condition.name, condition.text, finding, definition);
+      if (qualifier) name = qualifier.toLowerCase().includes(name.toLowerCase())
+        ? qualifier : words.withAuthoredDirections(name, qualifier);
       if (condition.expected) return name;
-      if (!wording && findingName !== undefined) {
+      if (!qualifier && !wording && findingName !== undefined) {
         const negative = words.negateConditionFinding?.(findingName, words);
         if (negative !== undefined) return negative;
       }

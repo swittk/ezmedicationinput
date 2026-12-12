@@ -452,9 +452,14 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
           if (a.finding?.code && after.indexOf(codedIdentity(a.finding)) < 0 ||
               b.finding?.code && before.indexOf(codedIdentity(b.finding)) < 0) return false;
           // Composition has no indeterminate result. Do not discard a different guard.
-          if (!sameSet(before, after)) return !state || state.policy.unknownContent === "exact"
-            ? false : uncertain(state, path, a, b, "uncompared-modifier");
-          if (!a.finding && !b.finding && before.length)
+          if (!sameSet(before, after)) {
+            // A single distinct Coding can use the registered-label proof
+            // below, whether carried on coding or repeated argumentCoding.
+            if (a.finding || b.finding || before.length && after.length ||
+                new Set(before.length ? before : after).size !== 1)
+              return !state || state.policy.unknownContent === "exact"
+                ? false : uncertain(state, path, a, b, "uncompared-modifier");
+          } else if (!a.finding && !b.finding && before.length)
             return sameSelectedStateWording(a, b, state, path);
           // Within equal sets an explicit representation can correspond to
           // any of the other side's codings, independent of array order.

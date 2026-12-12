@@ -21,7 +21,7 @@ import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "./instruction-action-terminology";
 import { getMedicationInstructionConcept, resolveMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
 import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "./symptom-terminology";
-import { prnReasonCodingCoversText, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveMedicationConditionFinding } from "./prn";
+import { prnReasonCodingCoversText, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveMedicationConditionFinding, retainedStateQualifier } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
@@ -29,7 +29,7 @@ import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, measurementConditionWordingCovered, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
+import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition
@@ -312,7 +312,8 @@ function untranslatedCondition(
     case "state": {
       if (condition.wording) return untranslatedGraphCondition(condition.wording, locale, sourceLocale);
       const definition = condition.finding && resolveMedicationConditionFinding(condition.name, condition.finding);
-      if (definition) return !registeredTranslation(locale, definition.conditionI18n ?? definition.i18n);
+      if (definition) return Boolean(retainedStateQualifier(condition.name, condition.text, condition.finding, definition)) ||
+        !registeredTranslation(locale, definition.conditionI18n ?? definition.i18n);
       // An uncoded observation name is emitted unchanged. Available translations
       // of a recognized symptom do not translate that independent label.
       const wording = resolveWholePrnSymptom(condition.name);
@@ -337,7 +338,7 @@ function untranslatedGraphCondition(condition: CanonicalInstructionCondition, lo
     const supplied = suppliedTranslation(locale, undefined, condition.i18n, sourceLocale);
     if (supplied && measurementConditionWordingCovered(condition, locale)) return false;
     const translated = measurementTextTranslation(condition, locale);
-    if (translated && measurementConditionWordingCovered(condition, locale, translated)) return false;
+    if (translated && translatedMeasurementCoversComparison(condition, locale, translated)) return false;
     const selectedName = Boolean(translated && usesStockMeasurementComparison(getInstructionActionLocaleAdapter(locale)));
     if (untranslatedCondition(condition.measurement, locale, sourceLocale, selectedName)) return true;
     if (translated || compatibleLocale(sourceLocale, locale)) return false;

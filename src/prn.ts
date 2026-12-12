@@ -363,6 +363,18 @@ export function resolveCompletePrnWording(
   return { symptom: located.symptom, site: located.site };
 }
 
+/** An observation key identifies a finding, but may omit a qualification
+ * supplied on the state itself. Only a complete alias covers that wording. */
+export function retainedStateQualifier(
+  name: string, text: string, coding: FhirCoding | undefined, definition: SymptomDefinition
+): string | undefined {
+  if (!text || text === name) return undefined;
+  const source = text.trim();
+  if (!source || source === name) return undefined;
+  const selected = resolveMedicationConditionFinding(source, coding);
+  return selected && selected.text === definition.text ? undefined : source;
+}
+
 /** A named state retains its complete registered meaning before coarse Coding.
  * Opaque names decline without invoking located wording or a provider. */
 export function resolveMedicationConditionFinding(
