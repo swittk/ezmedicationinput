@@ -558,6 +558,17 @@ function relationForSite(input: InstructionActionRealizationInput): AdviceRelati
     (() => { throw new Error("Missing declarative default site relation"); })();
 }
 
+/** A companion fills its own slot, even when it is the first Object. */
+function durationObject(c: InstructionActionRealizationInput): string | undefined {
+  if (c.site || c.container) return siteRelationObject(c);
+  if (!c.selectedObject && c.theme) {
+    const object = c.frame.args.find(arg => arg.role === AdviceArgumentRole.Theme) ??
+      c.frame.args.find(arg => arg.role === AdviceArgumentRole.Object);
+    if (relationHasSemanticClass(object?.relation, "accompaniment")) return;
+  }
+  return c.theme;
+}
+
 function siteRelationActivity(input: InstructionActionRealizationInput): string | undefined {
   if (!input.activity) return undefined;
   const activity = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Activity);
@@ -1939,7 +1950,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       return time ? `${qualified} ${time}` : qualified;
     }
     case "object-duration": {
-      const object = c.site || c.container ? siteRelationObject(c) : c.theme;
+      const object = durationObject(c);
       const time = realizeTimeArgument(c);
       return `${c.label}${object ? ` ${object}` : ""}${c.manner ? ` ${c.manner}` : ""}${renderEnglishAccompaniment(c)}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
     }
@@ -2138,7 +2149,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       return time ? `${qualified}${time}` : qualified;
     }
     case "object-duration": {
-      const object = c.site || c.container ? siteRelationObject(c) : c.theme;
+      const object = durationObject(c);
       const time = realizeTimeArgument(c);
       const delay = c.duration && c.frame.args.find(isElapsedRepeatReference);
       const duration = delay ? (localizeAdviceRelation(delay.relation!, c.locale, "duration") ?? delay.relation) +

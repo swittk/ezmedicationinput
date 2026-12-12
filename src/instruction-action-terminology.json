@@ -766,6 +766,17 @@
       "realizer": "relation-duration"
     },
     {
+      "code": "check",
+      "semanticClass": "observe",
+      "display": "Check",
+      "i18n": { "th": "ตรวจ" },
+      "aliases": ["check", "ตรวจ"],
+      "directiveOnlyAliases": ["check", "ตรวจ"],
+      "procedural": true,
+      "argumentParser": "object-duration",
+      "realizer": "object-duration"
+    },
+    {
       "code": "observe",
       "coding": {"system": "urn:ezmedicationinput:CodeSystem:medication-instruction-action", "code": "observe", "display": "Observe", "i18n": {"th": "สังเกตอาการ"}},
       "externalCodings": [{"system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C61256", "display": "Monitoring"}],

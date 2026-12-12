@@ -1041,13 +1041,18 @@ export function formatNativeCanonicalClause(
     ? { ...options, realizationMode: "normalized" as const }
     : options?.realizationMode === "roundtrip" && options.sitePlacement === undefined
       ? { ...options, sitePlacement: resolvedSitePlacement(options) } : options;
-  let rendered = style === "short"
+  // Dose abbreviations cannot express an independent monitoring
+  // instruction. Keep its selected object, guard and time together.
+  const monitoring = style === "short" && clause.instructionGraph?.actions.some(action =>
+    action.predicate.semanticClass === "observe" && action.args.some(arg =>
+      arg.role === "time" || arg.role === "activity" || arg.role === "object"));
+  let rendered = style === "short" && !monitoring
     ? native.short(clause, words, resolvedMethod,
       options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale, administrationTimingNote)
     : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections, localization?.locale, administrationTimingNote, displayedWarnings);
   // The abbreviated primary schedule cannot express a separate
   // follow-up schedule. Keep its selected indication and timing together.
-  if (style === "short" && clause.instructionGraph && timedRepeatFollowUp(clause.instructionGraph)) {
+  if (style === "short" && !monitoring && clause.instructionGraph && timedRepeatFollowUp(clause.instructionGraph)) {
     const locale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale;
     const followUp = realizeInstructionGraph(clause.instructionGraph, locale, {
       position: "post", omitCanonicalAdministration: clause, instructionActionMap: options?.instructionActionMap
