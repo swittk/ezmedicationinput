@@ -24,7 +24,7 @@ import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { inferMedicationLocale } from "../locale-detection";
 import { completesProceduralIndication, parseHpsgChart, type HpsgLexicalClosure } from "./chart";
 import { canPlanNativeUnification, isNativeUnificationContext, nativeDependencyOptions } from "./native-unification-context";
-import { frameActionDefinition } from "../instruction-graph-ownership";
+import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
 import { admittedActivity, isCalendarGovernor, needsLeftEventGovernor, eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
 import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
@@ -97,7 +97,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  positionAgreement, guardedMemberDomains, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
+  positionAgreement, guardedMemberDomains, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -2763,6 +2763,142 @@ function measuredWeekdayComplement(starts: LexicalBoundaries, start: number, end
   }
 }
 
+/** A completed application and a following procedure can each own
+ * a different patient Site. Keep the explicit sequence between them
+ * and allow the procedure to take its own complete calendar and
+ * withholding instruction. The final proof requires the original
+ * transfer, both selected owners and the signed target of the guard. */
+function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { tokens, limit } = context;
+  let end = limit;
+  const terminal = soleSequenceLink(starts[limit - 1]);
+  if (terminal?.synsem.cont.instructionRelationMarkers?.[0].implicit) end--;
+  // Work from the selected outer delimiter. Interior readings of a
+  // weekday or predicate remain available to their own head.
+  let boundary: HpsgSign | undefined;
+  for (let i = end - 1; i > 0; i--) {
+    const join = soleSequenceLink(starts[i]);
+    if (join && join.synsem.cont.instructionRelationMarkers?.[0].implicit) {
+      boundary = join;
+      break;
+    }
+  }
+  if (!boundary) return;
+  const cut = boundary.span.start, after = boundary.span.end;
+  const hold = starts[after]?.[0]?.sign?.synsem.valence.instructionWithholding?.[0]?.frame;
+  if (!hold || hold.polarity || hold.modality || hold.span.start !== tokens[after].sourceStart) return;
+  const origin = selectedActionOrigin(hold);
+  for (const { sign } of starts[after] ?? []) {
+    const w = sign?.synsem.valence.instructionWithholding;
+    if (!sign || sign.warnings?.length || w?.length !== 1 || selectedActionOrigin(w[0].frame) !== origin) return;
+  }
+  let guardStart = after + 1;
+  while (guardStart < end && tokens[guardStart - 1].sourceEnd < hold.span.end) guardStart++;
+  const guardSign = guardStart < end ? starts[guardStart]?.find(({ sign }) =>
+    sign?.span.end === end && sign.type === "medication-guard-phrase")?.sign : undefined;
+  const guard = guardSign?.synsem.valence.instructionCondition;
+  if (tokens[guardStart - 1].sourceEnd !== hold.span.end || guardStart < end &&
+      (!guard?.predicate || guard.sourceStart !== tokens[guardStart].sourceStart || guard.sourceEnd !== tokens[end - 1].sourceEnd)) return;
+  const time = hold.args[0];
+  if (time && (hold.args.length !== 1 || time.role !== AdviceArgumentRole.Time || time.relation !== AdviceRelation.On ||
+      time.span?.end !== hold.span.end) || !time && !guard) return;
+  const rule = time && starts[guardStart - 1]?.[0].sign, weekdays = rule?.synsem.head.schedule?.dayOfWeek;
+  if (time && (rule?.type !== "schedule-sign" || rule.span.end !== guardStart || weekdays?.length !== 1 ||
+      rule.tokens[0].sourceStart !== time.span?.start)) return;
+  let split = cut;
+  for (let i = cut - 1; i >= 0; i--) {
+    const local = starts[i]?.find(d => d.sign && completeIndication(d.sign))?.sign;
+    if (local) { split = local.span.end; break; }
+    if (starts[i]?.some(d => d.sign?.synsem.valence.instructionActions?.length)) break;
+  }
+  const days = split < cut ? measuredWeekdayComplement(starts, split, cut) : undefined;
+  if (split > cut || split < cut && !days) return;
+  const prefix = selectedDirectiveDomains(context, starts, split, true);
+  if (!prefix) return;
+  const { final, prior } = prefix;
+  // Distinct patient arguments close separate actions. A repeated
+  // Site can keep a common treatment and must retain both readings.
+  const left = prior.origin.args.find(a => a.role === AdviceArgumentRole.Site);
+  const right = final.origin.args.find(a => a.role === AdviceArgumentRole.Site);
+  if (!left?.relation || !right || right.relation || codingEquivalent(left.coding, right.coding) ||
+      !starts[prior.start]?.some(d => d.sign?.synsem.head.method?.applicationVerb)) return;
+  const seam = starts[prior.end]?.find(d => d.sign?.span.end === final.start &&
+    d.sign.synsem.cont.instructionRelationMarkers?.some(l => !l.implicit && l.kind === AdviceRelation.Then))?.sign;
+  if (!seam || !final.cadence || !starts[final.start]?.some(d => d.sign?.synsem.head.method?.procedureHead)) return;
+  const edge = boundary.synsem.cont.instructionRelationMarkers![0].sourceRange;
+  const day = weekdays?.[0];
+  const owns = (root: HpsgSign): boolean => {
+    const u = root.synsem.cont.utterance, link = u?.links[0];
+    if (!u || u.members.length !== 2 || u.pending || u.mealPattern || u.links.length !== 1 ||
+        !link?.phaseBoundary || link.kind !== "sequence" || link.implicit || link.condition ||
+        link.cadenceDonor !== undefined || link.recipientDomain || link.prnAmountEllipsis) return false;
+    if (link.sourceRange.start !== tokens[prior.end].sourceStart ||
+        link.sourceRange.end !== tokens[final.start - 1].sourceEnd) return false;
+    const a = u.members[0].synsem, b = u.members[1].synsem, binding = a.head.dose?.actionBinding;
+    const recipient = binding?.administration, local = b.valence.instructionActions;
+    const site = a.valence.site, target = b.valence.site;
+    if (!binding?.preparation || !recipient || !a.head.method?.applicationVerb ||
+        selectedActionOrigin(recipient) !== prior.origin || !selectedActionOwnsMethod(recipient, a.head.method) ||
+        site?.actionOwner !== recipient || a.valence.instructionActions?.[a.valence.instructionActions.length - 1] !== recipient ||
+        !site.coding?.code || !target?.coding?.code || codingEquivalent(site.coding, target.coding) ||
+        b.head.dose || !b.head.method?.procedureHead || local?.length !== 2 ||
+        target.actionOwner !== local[0] || !selectedActionOwnsMethod(local[0], b.head.method) ||
+        selectedActionOrigin(local[0]) !== final.origin || selectedActionOrigin(local[1]) !== origin ||
+        local[1].predicate.semanticClass !== "withhold-administration" || local[1].span.end !== hold.span.end ||
+        !prefix.owns(root, undefined, local[1])) return false;
+    const clinical = b.cont.clinicalAdjunct, signed = clinical?.conditionTarget;
+    if (signed?.sourceActionRanges?.length !== 1 || signed.sourceActionRanges[0].start !== origin.span.start ||
+        signed.sourceActionRanges[0].end !== origin.span.end || a.cont.clinicalAdjunct?.conditionTarget) return false;
+    if (day && (signed.excludedWeekdays?.length !== 1 || signed.excludedWeekdays[0] !== day ||
+        !b.cont.instructionRelations?.some(r => r.kind === AdviceRelation.Then && r.implicit &&
+          r.from.action === local[0] && r.to.action === local[1] &&
+          r.sourceRange.start === edge.start && r.sourceRange.end === edge.end))) return false;
+    if (guard) {
+      const w = clinical?.withholding;
+      if (!b.valence.instructionConditionAntecedents?.some(c => c.sourceStart === guard.sourceStart &&
+          c.sourceEnd === guard.sourceEnd && (w ? c.clinicalCondition === w.antecedent :
+            signed.allocationUnresolved && signed.condition)) ||
+          !signed.allocationUnresolved || !signed.condition || day && (w?.frames.length !== 1 || w.frames[0] !== local[1])) return false;
+    }
+    if (day && !guard) {
+      // The selected calendar rule can already have subtracted the
+      // held day. Verify the original positive daughters in that case.
+      if (clinical?.excludedWeekdays?.length !== 1 || clinical.excludedWeekdays[0] !== day) return false;
+      if (days && !days.every(d => b.valence.temporal?.constraints?.some(c =>
+          !c.owner && c.value.dayOfWeek && c.value.dayOfWeek.indexOf(d) >= 0))) return false;
+    } else {
+      const actual = b.head.schedule?.dayOfWeek;
+      if (days ? actual?.length !== days.length || days.some((d, i) => actual[i] !== d) : actual?.length)
+        return false;
+    }
+    return true;
+  };
+  return {
+    admits(start: number, stop: number) {
+      if (start >= cut) return true;
+      if (start >= split) return stop <= cut;
+      if (stop <= split) {
+        if (stop > final.start && start < final.start && prior.conjunction) return false;
+        if (stop > prior.end && start > 0 && start < prior.end && prior.conjunction) return false;
+        return prefix.admits(start, stop);
+      }
+      if (stop < cut) return false;
+      if (stop === cut) return start === final.start;
+      // Complete the restriction before combining across its
+      // boundary. Either local head can take a transported marker.
+      // A selected conjunction already fixes the application to
+      // its measured preparation, so they must travel together.
+      if (stop < end || stop > end && start) return false;
+      return !start || start === final.start || start === prior.end ||
+        !prior.conjunction && (start === prior.start || start === prefix.before);
+    },
+    unrestricted(start: number, stop: number) {
+      return start >= cut || start >= split && stop <= cut || stop <= split && prefix.unrestricted(start, stop);
+    },
+    compareRoots: (a: HpsgSign, b: HpsgSign) => Number(owns(a)) - Number(owns(b)),
+    owns
+  };
+}
 /** A bare connector at the same lexical extent cannot contribute
  * the On relation to a Calendar. Preserve every marked reading. */
 function emptyCalendarMarker(entries: LexicalBoundaries[number], end: number): HpsgSign | undefined {
@@ -4618,6 +4754,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (measured) return measured;
     }
     if (canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)) {
+      const restricted = context.clinicalCache.explicitPhaseSequence && procedureRestriction(context, starts);
+      if (restricted) return restricted;
       const phases = measuredPhaseDomains(context, starts, UTTERANCE_RULE);
       if (phases) return phases;
       const calendar = calendarPositionDomains(context, starts, UTTERANCE_RULE);

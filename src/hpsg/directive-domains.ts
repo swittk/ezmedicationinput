@@ -1046,7 +1046,7 @@ function retainsCadence(s: HpsgSynsem, point: HpsgSign, root: HpsgSign): boolean
  * Keep every internal analysis and every ordering of complete projections.
  * In particular the recipient of a preparation and the scope of an adjunct
  * are still resolved by the native cross-head productions. */
-export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Daughters, limit = context.limit) {
+export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Daughters, limit = context.limit, localProcedure = false) {
   const { tokens } = context, prefix = limit < context.limit;
   const selected: { start: number; end: number; origin: AdviceFrame; timed?: HpsgSign[];
     choice?: ReturnType<typeof selectedEventCoordination>; conjunction?: HpsgSign; cadence?: HpsgSign; indication?: HpsgSign }[] = [];
@@ -1127,7 +1127,7 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
   // Within an independent member, only the full cadence and its
   // indication close together. Keep ordinary whole-course calendar
   // positions and other freely attaching modifiers in competition.
-  if (selected.length < 2 || prefix && (calendar || !selected.some(m => m.indication))) return;
+  if (selected.length < 2 || prefix && (calendar || !localProcedure && !selected.some(m => m.indication))) return;
   const lo = new Int32Array(limit + 1), hi = new Int32Array(limit + 1);
   hi.fill(limit);
   const markers = new Map<HpsgSign, HpsgSign>();
@@ -1203,6 +1203,8 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     return start >= lo[end] && end <= hi[start];
   }
   return {
+    final: selected[selected.length - 1], prior: selected[selected.length - 2],
+    before: selected[selected.length - 3]?.end,
     admits,
     admitsDaughters: deferred ? (left: HpsgSign, right: HpsgSign) =>
       !deferred.has(left) && !deferred.has(right) : undefined,
@@ -1218,7 +1220,7 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       }
       return true;
     },
-    owns(root: HpsgSign, count?: number): boolean {
+    owns(root: HpsgSign, count?: number, postposed?: AdviceFrame): boolean {
       if (deferred) for (const bare of deferred)
         if (bare.type === "instruction-sign" && !reexpressedDirective(bare, starts)) return false;
       // A distributed calendar can repeat a predicate across members.
@@ -1248,6 +1250,7 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
         if (!actions?.length) return false;
         let prior = -1;
         for (const action of actions) {
+          if (action === postposed && cursor === selected.length) continue;
           const origin = selectedActionOrigin(action);
           let j = prior + 1;
           while (j <= cursor && j < selected.length && selected[j].origin !== origin) j++;

@@ -1933,7 +1933,7 @@ function makeMother(
   if (!saturated && left.span.start === 0 && right.span.end === context.limit) {
     value = closeWeekdayComplementReferences(value, context, consumedCount === context.limit);
     value = closeAlternativeCadence(value, context);
-    if (consumedCount === context.limit) value = closeAlternativeCalendar(value, context);
+    if (consumedCount === context.limit) value = closeAlternativeCalendar(closeProcedureCalendar(value), context);
     value = closeLabelledWeeks(value, context);
     value = closeRoutineEventTransitions(value);
     value = closeRelativeDayTransitions(value, context);
@@ -4542,6 +4542,41 @@ function selectCalendarTargets(
   return { ...selected, synsem,
     fs: { ...selected.fs, features: { ...selected.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
 }
+/** A dated, postposed withholding command can select a procedure
+ * with its own cadence even when that procedure has no quantity.
+ * Keep the antecedent on its authored days. A clause-wide condition
+ * would also affect every unmentioned occurrence. */
+function closeProcedureCalendar(value: HpsgUtterance): HpsgUtterance {
+  if (value.pending || value.members.length < 2) return value;
+  const index = value.members.length - 1, item = value.members[index], s = item.synsem;
+  const c = s.cont.clinicalAdjunct, t = c?.conditionTarget;
+  if (!t?.excludedWeekdays?.length || !c || c.excludedWeekdays || c.excludedDates || c.unresolved ||
+      c.calendarDayCondition || t.condition || t.allocationUnresolved || t.members || t.durationBounded ||
+      t.hasUnconsumedSource || t.excludedDates || t.site || t.dose || t.when || t.clockRanges ||
+      t.timeOfDay || t.quantifier || t.offset !== undefined || t.offsetMin !== undefined || t.offsetMax !== undefined ||
+      t.sourceActionRanges?.length !== 1 || s.head.dose || !s.head.method?.procedureHead ||
+      !s.head.schedule?.frequency || item.choice || item.allowance || s.valence.instructionActions?.length !== 2) return value;
+  const [action, hold] = s.valence.instructionActions, range = t.sourceActionRanges[0];
+  if (s.valence.site?.actionOwner !== action || !selectedActionOwnsMethod(action, s.head.method) ||
+      hold.predicate.semanticClass !== "withhold-administration" || hold.span.start !== range.start ||
+      hold.span.end !== range.end || !s.cont.instructionRelations?.some(r => r.kind === AdviceRelation.Then &&
+        r.implicit && r.from.action === action && r.to.action === hold) ||
+      !value.links.some(l => l.to === index && l.kind === "sequence" && l.phaseBoundary &&
+        !l.implicit && !l.condition && l.cadenceDonor === undefined && !l.recipientDomain)) return value;
+  const members = value.members.slice();
+  if (c.condition) {
+    if (c.withholding?.frames.length !== 1 || c.withholding.frames[0] !== hold) return value;
+    members[index] = changedMember(item, { ...s, cont: { ...s.cont, clinicalAdjunct: {
+      ...c, condition: undefined, conditionTarget: { ...t, condition: c.condition, allocationUnresolved: true }
+    } } });
+  } else {
+    const bound = selectCalendarTargets(memberSigns.get(item), [t]);
+    if (!bound) return value;
+    members[index] = changedMember(item, bound.synsem, bound);
+  }
+  return { ...value, members };
+}
+
 /** Retain an unslotted weekday position after all selected daughters
  * have closed. The supplied clinic timetable can identify that position.
  * A measured calendar target continues to use its actual Dose below. */
