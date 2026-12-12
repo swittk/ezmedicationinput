@@ -25,7 +25,7 @@ import {
 } from "./relation-terminology";
 import { baseLanguageTag, localizedValue, type CourseLanguage } from "./localization";
 import { getQuantityDurationUnit } from "./unit-lexicon";
-import { inferMedicationLocale } from "./locale-detection";
+import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { joinLocalizedTokens, localizedTimeArgument, localeRealizationProfile } from "./locale-realization";
 import { isAuthoredMeasuredTime, resolveMedicationInstructionConcept, getMedicationInstructionConcept, argumentFromConceptDefinition } from "./instruction-concept-terminology";
 import { ENGLISH_COURSE, ENGLISH_DAY_NAMES } from "./locales/course/en";
@@ -929,6 +929,14 @@ function selectedTimeAnchorEnd(
   return undefined;
 }
 
+/** An extension must include the entire shorter phrase at a word boundary. */
+export function extendsInstructionWording(longer: string, shorter: string): boolean {
+  if (!shorter || longer.length <= shorter.length ||
+      longer.slice(0, shorter.length).toLowerCase() !== shorter.toLowerCase()) return false;
+  const rest = longer.slice(shorter.length);
+  return /^[\s,;:()]/u.test(rest) || shouldJoinAdjacentSourceTokens(shorter, rest);
+}
+
 /** A translated point alone does not replace restrictions attached to a
  * measured source Time. Require the same measure, relation and exact point. */
 function qualifiedMeasuredSource(
@@ -936,7 +944,9 @@ function qualifiedMeasuredSource(
 ): string | undefined {
   if (!selected.quantity || !selected.normalized || !supplied || !selected.text || selected.text === supplied ||
       (relation !== AdviceRelation.Before && relation !== AdviceRelation.After)) return undefined;
-  const partialAnchor = suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity, relation) !== undefined;
+  const suppliedPoint = suppliedTimeAnchor(supplied, selected.normalized, locale, selected.quantity, relation);
+  const partialAnchor = suppliedPoint !== undefined;
+  if (suppliedPoint && extendsInstructionWording(suppliedPoint, selected.text.trim())) return undefined;
   if (!partialAnchor) {
     const label = suppliedTimeContext(supplied, locale);
     const measure = clinicalDurationAt(label, 0, true);

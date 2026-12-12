@@ -40,7 +40,7 @@ import {
   hasRelativeActivityRealization,
   realizeTimeArgument,
   stockProhibitionWording,
-  conditionWordingCoversTime,
+  conditionWordingCoversTime, extendsInstructionWording,
   selectedConditionTimeWording,
   realizeDurationArgument,
   realizeMedicationMeasurement, measurementComparisonSuffix, usesStockMeasurementComparison,
@@ -3547,7 +3547,11 @@ function localizeConditionRelationText(
   selectedInlineBodyCoversTiming = true
 ): string | { authored: string } | undefined {
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
-  const compound = selectedInlineBody === undefined && !relation.text && retainedCompoundWording(relation, sourceLocale);
+  // Prefer the complete node wording when the edge names just its prefix.
+  // Independently qualified edge text remains authoritative.
+  const node = selectedInlineBody === undefined && retainedCompoundWording(relation, sourceLocale);
+  const compound = node && (!relation.text ||
+    extendsInstructionWording(node, conditionRelationBody(relation.text, relation.kind) ?? "")) ? node : undefined;
   const text = compound ? targetAdapter.joinConditionLead(
     localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, compound)
     : selectedInlineBody === undefined ? trimSemanticText(relation.text ?? "")

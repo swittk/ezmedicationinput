@@ -1518,6 +1518,11 @@ describe("Incremental6286757495 registered script boundaries", () => {
       expect(interrupted).toHaveLength(1);
       expect(interrupted[0].text).toBe("ก1BID");
       expect(interrupted[0].segmenter).toBe(thai);
+      register628675Pack({ ...pack, scriptBoundary: /[A-Za-zÀ-ÖØ-öø-ÿ]/u });
+      expect(runs628675("compriméélargiก").map(run => [run.text, run.offset]))
+        .toEqual([["compriméélargi", 0], ["ก", 14]]);
+      expect(scan628675("1 comprimé").map(t => [t.original, t.start, t.end]))
+        .toEqual([["1", 0, 1], ["comprimé", 2, 10]]);
       register628675Pack({ ...pack, scriptBoundary: undefined });
       expect(runs628675("BIDμ").map(run => run.text)).toEqual(["BIDμ"]);
       register628675Pack({ ...english, scriptBoundary: undefined });

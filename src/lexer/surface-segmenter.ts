@@ -124,7 +124,11 @@ export function splitMedicationScriptRuns(value: string): Array<{
   for (let index = 1; index < value.length; index += 1) {
     const provider = segmenterForChar(value[index]);
     const current = scriptClass(value[index], provider);
-    if (previous && current && previous !== current) {
+    // Different first matches can still share a registered alphabet.
+    // A segmenter retains priority over a plain script boundary.
+    if (previous && current && previous !== current &&
+        (!(previous instanceof RegExp && current instanceof RegExp) ||
+          !SCRIPT_BOUNDARIES.some(rule => rule.test(value[index - 1]) && rule.test(value[index])))) {
       runs.push({ text: value.slice(start, index), offset: start, segmenter });
       start = index;
       segmenter = provider;

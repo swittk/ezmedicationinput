@@ -41,6 +41,25 @@ describe("FULL621388 measured Time and selected wording precedence", () => {
     }
   });
 
+  it("retains a selected measured anchor that adds a weekday to the complete source qualifier", () => {
+    for (const en of ["breakfast at home on Mondays", "breakfast", "breakfast at homestead"]) {
+      const frame: AdviceFrame = { force: AdviceForce.Sequence,
+        predicate: { lemma: "call", display: "Call", semanticClass: "counsel" },
+        span: { start: 0, end: 0 }, sourceText: "", args: [
+          { role: AdviceArgumentRole.Object, text: "the clinic", i18n: { en: "the clinic", th: "คลินิก" } },
+          { role: AdviceArgumentRole.Time, text: "breakfast at home", normalized: "CM",
+            relation: AdviceRelation.Before, quantity: { value: 15, unit: "min" }, i18n: { en } }
+        ] };
+      const row = { extension: [buildInstructionGraphExtension({ sourceText: "", sourceLocale: "en", actions: [frame] })!] };
+      for (const input of wireViews(row)) {
+        const expected = en.endsWith("Mondays") ? en : "breakfast at home";
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe("Call the clinic 15 minutes before " + expected + ".");
+        expect(nextDueDoses(input, query)).toEqual([]);
+      }
+    }
+  });
+
   it.each(["both eyes", "bilateral eyes"])("keeps a registered Thai nominal's complete English determiner: %s", english => {
     const source = "Apply to ตาคู่", options = { siteCodeMap: {
       "ตาคู่": { text: "ตาคู่", coding: { system: "http://snomed.info/sct", code: "40638003" },

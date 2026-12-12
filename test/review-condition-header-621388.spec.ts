@@ -372,13 +372,39 @@ describe("complete typed conditions across fresh projections", () => {
     const operands = [{ role, text: name, coding: dizziness, i18n: { th: "เวียนศีรษะ" } },
       { role, text: "nausea", coding: nausea, i18n: { th: "คลื่นไส้" } }];
     const body = "dizziness or nausea", text = body + " after dialysis";
-    for (const label of [undefined, "if " + text]) for (const input of call({ operator: "any", operands, text }, label)) {
+    for (const label of [undefined, "If " + body, "if " + text]) for (const input of call({ operator: "any", operands, text }, label)) {
+      expect(preview(input, "en").match(/after dialysis/g)).toHaveLength(1);
       expect(preview(input, "th").match(/after dialysis/g)).toHaveLength(1);
       expect(hasUntranslatedText(input, "th")).toBe(true);
     }
     for (const input of call({ operator: "any", operands, text: body })) {
       expect(preview(input, "th")).toContain("เวียนศีรษะ หรือ คลื่นไส้");
       expect(hasUntranslatedText(input, "th")).toBe(false);
+    }
+  });
+
+  it("retains the onset observation while finding the rash with its article or subject", () => {
+    for (const name of ["a rash develops", "you develop a rash", "a rash occurs"]) {
+      const parsed = parseSig("Take 1 tablet daily only when " + name);
+      for (const input of views(parsed.meta.canonical.course!)) {
+        const condition = importCanonicalCourse(input).stages[0].administrations[0].predicate!;
+        expect(condition).toMatchObject({ kind: "state", name, text: name,
+          finding: { system: "http://snomed.info/sct", code: "271807003" }, wording: { text: name } });
+        expect(evaluateMedicationCondition(condition, { rash: true, [name]: false })).toBe(false);
+        expect(evaluateMedicationCondition(condition, { rash: false, [name]: true })).toBe(true);
+        expect(preview(input, "en")).toContain(name);
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+      }
+    }
+  });
+
+  it("flags the retained Thai pressure abbreviation in English while allowing neutral units", () => {
+    for (const unit of ["มม.ปรอท", "mmHg", "mm[Hg]"]) {
+      const source = course({ ...pressure, unit, text: "SBP < 90 " + unit });
+      for (const input of views(source)) {
+        expect(preview(input, "en")).toContain("< 90 " + unit);
+        expect(hasUntranslatedText(input, "en")).toBe(unit === "มม.ปรอท");
+      }
     }
   });
 
