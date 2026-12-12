@@ -4536,8 +4536,12 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
       const member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(importCanonicalCourse(input).stages[0].administrations).toHaveLength(1);
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
-      expect(member.syntax!.instructionGraph!.actions[0].args.find(a => a.clockAlternatives)?.clockAlternatives)
-        .toMatchObject([{ time: "08:00:00", quantity: { value: 15, unit: "min" } }, { time: "17:00:00" }]);
+      const options = member.syntax!.instructionGraph!.actions[0].args.find(a => a.clockAlternatives)!.clockAlternatives!;
+      expect(options).toMatchObject([
+        { relation: AdviceRelation.Before, time: "08:00:00", quantity: { value: 15, unit: "min" } },
+        { relation: AdviceRelation.After, time: "17:00:00" }
+      ]);
+      expect(options[1].quantity).toBeUndefined();
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
       expect(member.syntax!.instructionGraph!.actions[0].args.find(a => a.role === AdviceArgumentRole.Duration)?.quantity)
         .toMatchObject({ value: 30, unit: "s" });
@@ -4559,7 +4563,38 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
     }
   });
 
-  it("checks a 15-minute lead within one alternative without constraining the other", () => {
+  it.each(["", "Outside clinic hours", "before 08:00 or after 20:00"])(
+    "states all live clock limits once beside the supplied time label %s", label => {
+      const text = "Call the clinic";
+      const graph: CanonicalInstructionGraph = {
+        sourceText: text, sourceLocale: "en",
+        actions: [{ force: AdviceForce.Sequence, predicate: { lemma: "call", display: "Call" },
+          sourceText: text, span: { start: 0, end: text.length },
+          args: [
+            { role: AdviceArgumentRole.Object, text: "the clinic" },
+            { role: AdviceArgumentRole.Time, text: label, clockAlternatives: [
+              { relation: AdviceRelation.Before, time: "08:00:00" },
+              { relation: AdviceRelation.After, time: "20:00:00" }
+            ] },
+            { role: AdviceArgumentRole.Time, text: "", clockAlternatives: [
+              { relation: AdviceRelation.After, time: "06:00:00",
+                and: [{ relation: AdviceRelation.Before, time: "22:00:00" }] }
+            ] }
+          ] }]
+      };
+      const row: FhirDosage = { extension: [buildInstructionGraphExtension(graph)!] };
+      for (const input of [row, ...forms(importCanonicalCourse([row]))]) {
+        const saved = fresh(input);
+        const display = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(display).toMatch(/before 08:00(?::00)? or after 20:00/i);
+        expect(display).toMatch(/after 06:00(?::00)? and before 22:00/i);
+        if (label === "Outside clinic hours") expect(display).toContain(label);
+        for (const hour of ["06", "08", "20", "22"]) expect(display.split(hour + ":00")).toHaveLength(2);
+        expect(fresh(input)).toEqual(saved);
+      }
+    });
+
+  it.each([false, true])("checks a 15-minute lead without constraining the other option (annotation=%s)", annotated => {
     const source = "Rinse 10 mL for 30 seconds twice daily 15 minutes before 08:00 or after 17:00";
     const lead = "15 minutes before 08:00 or after 17:00";
     const graph: CanonicalInstructionGraph = {
@@ -4578,11 +4613,22 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
       timing: { repeat: { ...daily, frequency: 2 } },
       extension: [buildInstructionGraphExtension(graph)!]
     };
+    const extra = { url: "urn:clinic:round-note", valueString: "First window" };
+    if (annotated) {
+      const action = row.extension![0].extension!.find(part => part.url === "action")!;
+      const argument = action.extension!.find(part => part.url === "argument")!;
+      const window = argument.extension!.find(part => part.url === "clockWindowOption")!;
+      window.extension!.splice(1, 0, extra);
+    }
     for (const input of forms(importCanonicalCourse([row]))) {
       const member = importCanonicalCourse(input).stages[0].administrations[0];
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
       expect(member.syntax!.instructionGraph!.actions[0].args.find(a => a.clockAlternatives)?.clockAlternatives)
         .toMatchObject([{ time: "08:00:00", quantity: { value: 15, unit: "min" } }, { time: "17:00:00" }]);
+      if (annotated) {
+        const limit = member.syntax!.instructionGraph!.actions[0].args.find(a => a.clockAlternatives)!.clockAlternatives![0];
+        expect(limit.windowExtensions).toEqual([extra]);
+      }
       for (const clock of ["07:45", "07:50", "07:55", "07:30"]) {
         const rounds = [clock, "18:00"];
         const options = { ...query, limit: 2, frequencyDefaults: { byCode: { BID: rounds }, byFrequency: { "freq:2/d": rounds } } };

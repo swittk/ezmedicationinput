@@ -107,6 +107,7 @@ import {
   key,
   parseInstructionActions,
   parseInstructionActionProgram,
+  suppliedClockWindows,
   SNOMED_SYSTEM,
   type ActionDefinition,
   type InstructionActionProgram,
@@ -2159,9 +2160,11 @@ function argumentTextFallback(arg: AdviceArgument): string {
 }
 
 export function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
-  // A fresh graph can supply a complete choice without a display label.
-  // Realize each limit using its own governor and optional measured lead.
-  if (arg.clockAlternatives?.length && !arg.text?.trim() && !localizedValue(arg.i18n, locale)) {
+  // A summary label does not establish coverage of the selected limits.
+  // Retain its wording and state each live window exactly once.
+  if (arg.clockAlternatives?.length) {
+    const label = localizedValue(arg.i18n, locale)?.trim() || arg.text?.trim();
+    if (label && equalStructuredValues(suppliedClockWindows(label), arg.clockAlternatives)) return label;
     const adapter = getInstructionActionLocaleAdapter(locale);
     const words = adapter.joinConditionOperands ? undefined : resolveCourseLanguage(locale);
     const choices: string[] = [];
@@ -2177,8 +2180,11 @@ export function translatedArgument(arg: AdviceArgument, locale: string, timeRela
       if (bounds.length) choices.push(bounds.length === 1 ? bounds[0] : words
         ? bounds.join(words.allSeparator) : adapter.joinConditionOperands!("all", bounds));
     }
-    if (choices.length) return choices.length === 1 ? choices[0] : words
-      ? choices.join(words.anySeparator) : adapter.joinConditionOperands!("any", choices);
+    if (choices.length) {
+      const limits = choices.length === 1 ? choices[0] : words
+        ? choices.join(words.anySeparator) : adapter.joinConditionOperands!("any", choices);
+      return label ? label + " (" + limits + ")" : limits;
+    }
   }
   // A comparator alone does not identify a numeric administration amount.
   // Keep the original source argument for review instead of displaying
@@ -2268,7 +2274,8 @@ export function translatedArgumentConcept(arg: AdviceArgument, locale: string): 
  * represented. Source eligibility and grammatical force stay with the caller. */
 function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
   const preferred = getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument);
-  return !!preferred && !frame.args.some(arg => arg.clockAlternatives?.length && !arg.text?.trim());
+  return !!preferred && !frame.args.some(arg => arg.clockAlternatives?.length &&
+    (!arg.text?.trim() || !equalStructuredValues(suppliedClockWindows(arg.text), arg.clockAlternatives)));
 }
 
 function actionLabel(
@@ -2527,6 +2534,7 @@ const ACTION_REALIZERS: Partial<Record<MedicationInstructionActionRealizer, Acti
 function sameTimeConstraint(left: AdviceArgument, right: AdviceArgument, inherited: AdviceRelation | undefined): boolean {
   return left.role === AdviceArgumentRole.Time &&
     (left.relation ?? inherited) === (right.relation ?? inherited) &&
+    equalStructuredValues(left.clockAlternatives, right.clockAlternatives) &&
     (left.normalized ?? left.conceptId ?? left.text) === (right.normalized ?? right.conceptId ?? right.text) &&
     sameArgumentQuantity(left, right);
 }
