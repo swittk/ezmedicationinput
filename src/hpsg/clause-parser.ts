@@ -6262,11 +6262,14 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
         tokens[first.on - 1].sourceEnd !== time.span.end) return;
     const positions = [first];
     let end = first.end;
+    const alternative = !!coordinationEnd(starts, end, "disjunction");
     for (;;) {
-      const at = coordinationEnd(starts, end);
+      const at = coordinationEnd(starts, end, alternative ? "disjunction" : "conjunction");
       if (!at) break;
       const next = position(at);
-      if (!next) return;
+      // In an alternative, a bare time may still coordinate below
+      // the shared Site. Only overt Site daughters force this level.
+      if (!next || alternative && !next.site) return;
       positions.push(next);
       end = next.end;
     }
@@ -6274,12 +6277,12 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
     // The same recipient and weekday license a shared set of times.
     // Distinct local calendars instead need the marked dependent
     // under the full left Action, with each local time still attached.
-    const separate = positions.some(p => p !== first && (p.site || p.day !== first.day));
+    const separate = alternative || positions.some(p => p !== first && (p.site || p.day !== first.day));
     const terminal = end + 1 === limit && soleSequenceLink(starts[end])?.synsem.cont.instructionRelationMarkers?.[0].implicit;
     return {
       end,
       admits(a: number, b: number) {
-        if (separate && terminal && a >= first.end && b > end) return false;
+        if (separate && !alternative && terminal && a >= first.end && b > end) return false;
         if (a > start && a < first.begin && b > first.begin ||
             a < start && a !== edge.end && b > start && b < first.begin ||
             a > first.begin && a < first.on && b > first.on ||
@@ -6304,8 +6307,17 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
         return !!right.synsem.cont.utterance?.pending && current?.argument === binding.argument &&
           !!current.administration && valence.site?.actionOwner === current.administration;
       },
-      owns(members: readonly { synsem: HpsgSynsem }[]) {
-        return positions.every(p => members.some(({ synsem: s }) => {
+      owns(members: readonly { synsem: HpsgSynsem }[], course?: HpsgSynsem["cont"]["utterance"]) {
+        // Every overt OR must join the actual occurrences in one
+        // choice. A shared cadence cannot witness two selected branches.
+        if (alternative) {
+          const rows = course?.members, group = rows?.[0]?.choice?.groupId;
+          if (!rows || !group || rows.length !== positions.length ||
+              rows.some(row => row.choice?.groupId !== group || row.choice.nested) ||
+              new Set(rows.map(row => row.choice!.branchId)).size !== rows.length) return false;
+        }
+        return positions.every((p, i) => members.some(({ synsem: s }, index) => {
+          if (alternative && i !== index) return false;
           const schedule = s.head.schedule;
           const current = s.head.dose?.actionBinding;
           if (current?.argument !== binding.argument || !current.administration ||
@@ -6345,7 +6357,7 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
     },
     owns(root: HpsgSign) {
       const members = root.synsem.cont.utterance?.members ?? [root];
-      if (timed && !timed.owns(members)) return false;
+      if (timed && !timed.owns(members, root.synsem.cont.utterance)) return false;
       // Demand the actual signed links within one program, including
       // their direction, source identity and both selected occurrences.
       if (prefix && !members.some(({ synsem }) => prefix.pairs.every(({ left, right, link }) => {
