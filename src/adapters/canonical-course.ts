@@ -2832,7 +2832,9 @@ export function unchangedR6SourceDisplay(
   options?: FormatOptions
 ): string | undefined {
   return raw.renderedInstruction && !raw.step?.length && !raw.repeatCycle &&
-    !raw.safety?.doseLimit?.length && !raw.safety?.ifExceeded &&
+    // A primitive companion can carry the entire safety response.
+    // Let the course renderer select any matching text with the header.
+    !raw.safety?.doseLimit?.length && !raw.safety?.ifExceeded && !raw.safety?._ifExceeded &&
     getCourseCycleCount(raw) === undefined && !getCourseTrackCycles(raw)?.length &&
     !raw.extension?.some(item => item.url === R6_DRAFT_STEPS_SOURCE_URL) &&
     options?.realizationMode !== "normalized"
