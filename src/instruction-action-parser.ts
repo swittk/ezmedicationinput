@@ -1944,23 +1944,46 @@ function repeatNumeral(parts: Lexeme[], start: number, end: number, options?: Pa
   return number && number.numericIndex + 1 === end ? number : undefined;
 }
 
+/** A dose-defining Repeat still requires an actual measure.
+ * A count before a separately governed complement has no unit. */
+function dependentRepeatPosition(
+  definition: ActionDefinition, parts: Lexeme[], start: number, end: number, options?: ParseOptions
+): boolean {
+  if (definition.semanticClass !== "repeat") return false;
+  if (!definition.definesDose) return true;
+  if (start + 1 >= end || !repeatNumeral(parts, start, start + 1, options)) return false;
+  const lead = key(parts[start + 1]);
+  return EVERY_INTERVAL_TOKENS.has(lead) || actionArgumentRelation(lead) === AdviceRelation.With;
+}
+
 /** A unit-bearing amount can modify an unknown nominal on either
  * side. The complete Object, not that embedded amount, is selected by
  * Repeat. Keep this ambiguity local to the licensing lexical daughter. */
 function possibleMeasuredRepeatObject(
   frame: AdviceFrame, parts: Lexeme[], start: number, input: string, options?: ParseOptions
 ): AdviceArgument | undefined {
-  // A unitless numeral can fill a separate nominal before an
-  // explicitly quantified Event. Its possible quantity keeps
+  // A unitless numeral can fill a separate nominal before a
+  // governed Event or companion. Its possible quantity keeps
   // supply open, without inheriting a unit or authorizing a Dose.
   if (frame.polarity === AdvicePolarity.Negate) return;
   const count = frame.args[0], event = frame.args[1];
   if (count?.role === AdviceArgumentRole.Object && count.span && !hasAdviceArgumentFacts(count) &&
-      event?.authoredPhrase && isLocalRepeatEvent(event) && count.span.start === parts[start]?.sourceStart) {
+      count.span.start === parts[start]?.sourceStart) {
     const stop = partIndexAfterAbsoluteSourceEnd(parts, count.span.end, 0, start);
-    const number = stop !== undefined && repeatNumeral(parts, start, stop, options);
-    if (number) return { role: AdviceArgumentRole.Amount, text: count.text,
-      span: count.span, quantity: { value: number.value } };
+    if (stop !== undefined && event && (event.authoredPhrase && isLocalRepeatEvent(event) || repeatAccompaniment(event))) {
+      const number = repeatNumeral(parts, start, stop, options);
+      if (number) return { role: AdviceArgumentRole.Amount, text: count.text,
+        span: count.span, quantity: { value: number.value } };
+    }
+    // An unresolved continuation of that same Event cannot make
+    // supply definite. An exact provider nominal still owns its count.
+    if (!event && stop !== undefined && start + 1 < stop && EVERY_INTERVAL_TOKENS.has(key(parts[start + 1]))) {
+      const number = repeatNumeral(parts, start, start + 1, options);
+      if (number && repeatPositionTail(parts, start + 1, stop, input, options) !== undefined &&
+          registeredArgumentEnd(parts, start + 1, stop, input, options, AdviceArgumentRole.Object) === start + 1)
+        return { role: AdviceArgumentRole.Amount, text: parts[start].original,
+          span: rangeFor(parts, start, start + 1, 0), quantity: { value: number.value } };
+    }
   }
   // A single Object can later receive a predicate or a modal time
   // daughter. Preserve its own measure before that scope is decided.
@@ -2704,7 +2727,7 @@ function resolveDefaultDirectObjectTimeOrSlot(
   // A measured administration can select a complete recurring Event.
   // Keep its quantifier with Time, outside the direct nominal and Amount.
   // Whole registered Objects and dose slots have already closed above.
-  const repeat = c.definition.semanticClass === "repeat" && !c.definition.definesDose;
+  const repeat = dependentRepeatPosition(c.definition, parts, argumentStart, c.segmentEnd, options);
   const quantifier = repeat && weeklyWeekdayFromSurface(key(parts[index])) ? index : index - 1;
   if ((!referenceTime || quantifier === index) && quantifier > argumentStart &&
       (quantifier === index || EVERY_INTERVAL_TOKENS.has(key(parts[quantifier])))) {
@@ -3023,8 +3046,8 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // An Object registered under a quantified name may itself
   // contain a clock governor. The whole qualified nominal is
   // unresolved, so none of its internal positions may be scheduled.
-  if (options?.instructionConceptMap && c.definition.semanticClass === "repeat" &&
-      !c.definition.definesDose && c.polarity !== AdvicePolarity.Negate) {
+  if (options?.instructionConceptMap && c.polarity !== AdvicePolarity.Negate &&
+      dependentRepeatPosition(c.definition, parts, argumentStart, segmentEnd, options)) {
     for (let i = argumentStart + 1; i < segmentEnd; i++) {
       if (EVERY_INTERVAL_TOKENS.has(key(parts[i])) || weeklyWeekdayFromSurface(key(parts[i]))) {
         const registered = registeredArgumentEnd(parts, i, segmentEnd, input, options, AdviceArgumentRole.Object);
@@ -5355,7 +5378,8 @@ function analyzeFrameRelations(
         if (!doseDefiningAccompaniment(definition, nominal)) amountEnd = Math.min(amountEnd, index);
         if (nominal) (laterAccompaniments ??= []).push(nominal);
         else if (directObjectValence) {
-          const companion = current === AdviceRelation.With && definition.semanticClass === "repeat" && !definition.definesDose
+          const companion = current === AdviceRelation.With &&
+            dependentRepeatPosition(definition, parts, argumentStart, semanticEnd, options)
             ? nominalAccompanimentArgument(parts, index + 1, complementEnd, input, offset, current, options, duration, true)
             : quantifiedEntityArgument(parts, index + 1, complementEnd, input, offset, AdviceArgumentRole.Substance, options);
           if (companion) {
@@ -7666,6 +7690,7 @@ export function instructionActionLexicalCandidates(
     const measured = !wholeNominal && leadingCoordination === "unknown" && doseStart < end &&
       (primary || definition.definesDose && definition.acceptsAmount)
       ? medicationAmountAt({ tokens: parts, options, limit: end }, doseStart) : undefined;
+    const dependentRepeat = dependentRepeatPosition(definition, parts, argumentStart, end, options);
     const primaryAmount = primary ? measured : undefined;
     const undosed = routeEndAt && !wholeNominal && primary && definition.administrationMethod &&
       !measured && argumentStart < end && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate;
@@ -7764,13 +7789,13 @@ export function instructionActionLexicalCandidates(
           // A selected clock, Event or WITH complement can
           // close before its own indication. The companion
           // belongs to the same non-dosing direct nominal.
-          if (index > argumentStart && (!definition.definesDose || measured?.unit) &&
+          if (index > argumentStart && (dependentRepeat || measured?.unit) &&
               !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
             const complete = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
               options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
             const args = complete?.frame.args;
             if (args && args.length >= 2 && args.some(arg => arg.span?.end === parts[index - 1].sourceEnd &&
-                (isIndicatedRepeatEvent(arg) || !definition.definesDose && repeatAccompaniment(arg) &&
+                (isIndicatedRepeatEvent(arg) || dependentRepeat && repeatAccompaniment(arg) &&
                   (args.length === 2 || args.some(time => isClockTimeArgument(time) ||
                     time.authoredPhrase && isLocalRepeatEvent(time))))) &&
                 args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Amount ||
@@ -7785,7 +7810,7 @@ export function instructionActionLexicalCandidates(
         // A complete quantified Event selects its own time nominal.
         // An explicit indication follows that constituent, outside the
         // direct Object. An unregistered suffix still belongs to the Object.
-        if (index > argumentStart && !definition.definesDose && !prefix?.modality &&
+        if (index > argumentStart && dependentRepeat && !prefix?.modality &&
             prefix?.polarity !== AdvicePolarity.Negate && (EVERY_INTERVAL_TOKENS.has(lower) || weeklyWeekdayFromSurface(lower))) {
           if (options?.instructionConceptMap) {
             const registered = registeredArgumentEnd(parts, index, end, sourceText, options, AdviceArgumentRole.Object);
@@ -8601,8 +8626,7 @@ export function instructionActionLexicalCandidates(
       // A numeral can precede a separately quantified Event or
       // a registered direct Object. Neither licenses taking that
       // same numeral as the frequency of a shorter nominal.
-      if (index === argumentStart && definition.semanticClass === "repeat" &&
-          !definition.definesDose && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+      if (index === argumentStart && dependentRepeat && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
           cadenceEnd > index + 1 && repeatNumeral(parts, index, index + 1, options) &&
           (nominal.eventStart !== undefined && EVERY_INTERVAL_TOKENS.has(key(parts[index + 1])) ||
            options?.instructionConceptMap &&
@@ -8624,7 +8648,7 @@ export function instructionActionLexicalCandidates(
         if (time && time.args[0].span?.end === parts[cadenceEnd - 1].sourceEnd &&
             (time.end === cadenceEnd || time.end < end && !durationNominalAt(parts, time.end, end)) &&
             time.args[0].normalized === nominal.schedule.when[0] &&
-            (!definition.definesDose || next.kind === LexKind.Word && !next.canonical && !next.annotations &&
+            (dependentRepeat || next.kind === LexKind.Word && !next.canonical && !next.annotations &&
               !actionArgumentRelation(key(next)) && !isExplicitPrnClauseLead(parts, cadenceEnd) &&
               !terminalMannerArgument(parts, cadenceEnd, cadenceEnd + 1, sourceText, 0, options))) {
           index = cadenceEnd - 1;
