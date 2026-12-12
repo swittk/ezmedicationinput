@@ -7556,8 +7556,13 @@ function closeSharedEventFrequency(value: HpsgUtterance, context: HpsgClauseCont
   for (let first = 0; first < value.members.length; first++) {
     const donor = value.members[first], group = donor.administrationGroup;
     if (!group || value.members[first + 1]?.administrationGroup !== group) continue;
-    let end = first + 2;
-    while (end < value.members.length && value.members[end].administrationGroup === group) end++;
+    // A shared Amount can govern several independently counted sets
+    // of positions. An authored recurrence starts its own set. A shared
+    // schedule carries the donor's evidence without selecting a new one.
+    let end = first + 1;
+    while (end < value.members.length && value.members[end].administrationGroup === group &&
+        !value.members[end].synsem.valence.temporal?.recurrenceRanges?.length) end++;
+    if (end === first + 1) continue;
     const positions = selectedDailyPositions(value.members, first, end, context);
     if (positions) {
       result ??= value.members.slice();
