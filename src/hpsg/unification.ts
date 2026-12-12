@@ -4240,22 +4240,31 @@ interface UnifiedScheduleState {
  * Its own Method spans the Dose and stays eligible for the interval. */
 function laterActionOwnsInterval(
   actions: readonly AdviceFrame[] | undefined, interval: NonNullable<HpsgSynsem["valence"]["relativeInterval"]>,
-  dose: HpsgDoseFeature, temporal: HpsgSynsem["valence"]["temporal"],
+  dose: HpsgDoseFeature | undefined, temporal: HpsgSynsem["valence"]["temporal"],
   measure: NonNullable<HpsgScheduleFeature["relativeAdministrationInterval"]>, method: HpsgSynsem["head"]["method"]
 ): boolean {
-  if (!actions?.length || dose.attachmentClass === "procedure") return false;
-  const amount = dose.actionBinding?.argument.span ??
-    (temporal?.doseRanges?.length === 1 ? temporal.doseRanges[0] : undefined);
-  if (!amount || amount.end > interval.sourceRange.start) return false;
+  if (!actions?.length || dose?.attachmentClass === "procedure") return false;
+  const amount = dose?.actionBinding?.argument.span ??
+    (dose && temporal?.doseRanges?.length === 1 ? temporal.doseRanges[0] : undefined);
+  // The selected Method can be a complete administration without a
+  // numeric dose. A later procedure still selects its own elapsed Time.
+  const recipient = amount ?? (!dose && method?.headClass === "administration" && method.sourceRange &&
+    actions.some(frame => selectedActionOwnsMethod(frame, method)) ? method.sourceRange : undefined);
+  if (!recipient || recipient.end > interval.sourceRange.start) return false;
   for (const action of actions) {
-    if (amount.end > action.span.start ||
+    if (recipient.end > action.span.start ||
         action.span.start >= interval.sourceRange.start || action.span.end < interval.sourceRange.end) continue;
     for (const arg of action.args) {
       if (arg.span?.end !== interval.sourceRange.end || arg.span.start < interval.sourceRange.start) continue;
-      if (isElapsedRepeatReference(arg) && arg.relation === interval.relation) return true;
+      if (isElapsedRepeatReference(arg) && arg.relation === interval.relation &&
+          (dose || selectedActionAttachment(action, dose, method, arg) === "procedure")) return true;
       // The local Duration can own just the measured daughter. The competing
       // interval includes its governor, but selects the same quantity.
-      if (interval.relation === AdviceRelation.In && arg.role === AdviceArgumentRole.Duration && !arg.relation &&
+      if (arg.role === AdviceArgumentRole.Duration && !arg.relation &&
+          (interval.relation === AdviceRelation.In || action.relation === interval.relation &&
+            action.args.some(other => other.relation === interval.relation &&
+              (other.role === AdviceArgumentRole.Time || other.role === AdviceArgumentRole.Activity) &&
+              other.span?.start === arg.span?.start && other.span?.end === arg.span?.end)) &&
           arg.quantity?.value === measure.value &&
           arg.quantity.unit === measure.unit && selectedActionAttachment(action, dose, method, arg) === "procedure") return true;
     }
@@ -4583,7 +4592,7 @@ function unifySelectedScheduleAndRelative(
     ? mergeStructuredFeature(left.valence.relativeInterval, right.valence.relativeInterval)
     : left.valence.relativeInterval ?? right.valence.relativeInterval;
   if (!interval && left.valence.relativeInterval && right.valence.relativeInterval) return undefined;
-  const localActionInterval = interval && dose && schedule?.relativeAdministrationInterval &&
+  const localActionInterval = interval && (dose || method) && schedule?.relativeAdministrationInterval &&
     laterActionOwnsInterval(instructionActions, interval, dose, temporalContext, schedule.relativeAdministrationInterval, method);
   if (localActionInterval && schedule) {
     schedule = { ...schedule };
