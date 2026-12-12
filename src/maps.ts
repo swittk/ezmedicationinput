@@ -1178,6 +1178,7 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
       definition: {
         coding: { code: "731973001", display: "Entire palm (region)" },
         text: "both palms",
+        i18n: { th: "ฝ่ามือทั้งสองข้าง" },
         routeHint: RouteCode["Topical route"]
       }
     },
