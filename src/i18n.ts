@@ -1589,8 +1589,10 @@ function buildRoutePhraseThai(
       } else if (normalized === "intranasal" || normalized === "nasal") {
         phrase = "ทางจมูก";
       } else if (!normalized?.includes("inhal")) {
-        // The fallback already renders the authored label in full.
-        return retained?.text ?? text;
+        // A qualification on a Coding does not replace its route.
+        if (retained?.kind === "qualified" && clause.route?.codingDisplay && clause.route.code)
+          phrase = ROUTE_TEXT[clause.route.code];
+        else return retained?.text ?? text;
       }
     }
   }
