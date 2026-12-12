@@ -1,3 +1,4 @@
+import { normalizeUnit } from "../unit-lexicon";
 import { SHORT_DECIMAL } from "../unicode-patterns";
 import { LexKind, type LexToken } from "../lexer/token-types";
 import type { Token } from "../parser-state";
@@ -1364,6 +1365,27 @@ export const BODY_SITE_SPATIAL_HEADS = setOf(source.bodySiteSpatialHeads);
 export const BODY_SITE_PARTITIVE_HEAD_LEMMAS: Readonly<Record<string, string>> = source.bodySitePartitiveHeadLemmas;
 export const BODY_SITE_ATTRIBUTIVE_LATERALITY = new Map<string, string>(objectEntries(source.bodySiteAttributiveLaterality));
 
+
+/** A declaration licenses its exact authored spelling, including contiguous
+ * words. Locale segmentation can ask about the first word as well. */
+export function declaredDoseUnitAt(
+  context: QuantityLexicalContext, start: number, includeSingle: boolean
+): { unit: string; end: number } | undefined {
+  const { tokens, options } = context;
+  const units = options?.unitMap;
+  if (!units || !quantityTokenAvailable(context, start)) return undefined;
+  let surface = "";
+  let declared: { unit: string; end: number } | undefined;
+  for (let end = start; quantityTokenAvailable(context, end); end++) {
+    const token = tokens[end];
+    if (token.kind !== LexKind.Word || end > start && tokens[end - 1].sourceEnd !== token.sourceStart) break;
+    surface += token.sourceText ?? token.original;
+    if (end === start && !includeSingle || !Object.prototype.hasOwnProperty.call(units, surface.toLowerCase())) continue;
+    const unit = normalizeUnit(surface, options);
+    if (unit) declared = { unit, end: end + 1 };
+  }
+  return declared;
+}
 
 export function quantityTokenAvailable(context: QuantityLexicalContext, index: number): boolean {
   const token = context.tokens[index];

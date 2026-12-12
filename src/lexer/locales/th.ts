@@ -32,7 +32,7 @@ import lexicalSource, {
 } from "../../hpsg/lexical-classes.json";
 import { LexKind, LexToken } from "../token-types";
 import { hasRegisteredMedicationSurfaceCallbacks, registerIntlMedicationSurfaceSegmenter, registerNativeMedicationSurfaceSegmenter, type MedicationSurfaceSegment } from "../surface-segmenter";
-import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt, parseClockAt,
+import { declaredDoseUnitAt, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt, parseClockAt,
   ACTION_SEQUENCE_MARKERS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS } from "../../hpsg/lexical-classes";
 
@@ -668,7 +668,7 @@ function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: str
 /** A leading numeral can leave a whole run outside script segmentation.
  * Reuse the native word boundaries only when the initial words realize
  * a clinical unit. Keep unknown runs and invalid fractions intact. */
-function segmentedQuantityAt(token: LexToken, input: string): LexToken[] | undefined {
+function segmentedQuantityAt(token: LexToken, input: string, options?: ParseOptions): LexToken[] | undefined {
   if (token.kind !== LexKind.Word || !/^[0-9.]/u.test(token.original)) return undefined;
   const number = /^(?:[0-9]+\/[0-9]+|[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?=[\u0E00-\u0E7F])/u.exec(token.original);
   if (!number || hasRegisteredMedicationSurfaceCallbacks()) return undefined;
@@ -677,12 +677,15 @@ function segmentedQuantityAt(token: LexToken, input: string): LexToken[] | undef
   const suffix = token.original.slice(number[0].length);
   if (isClinicalNumericUnit(canonicalLocaleLexeme(suffix) ?? normalizeUnit(suffix))) return undefined;
   const words = scanSurfaceTokens(suffix);
-  if (words.length < 2) return undefined;
+  if (words.length < 2 && !options?.unitMap) return undefined;
   const start = token.sourceStart + number[0].length;
   const pieces: LexToken[] = [];
   for (const word of words) pieces.push(fragmentToken(token, input, start + word.start, start + word.end));
-  const unit = knownDomainCompoundAt(pieces, 0, input)?.token ?? pieces[0];
-  if (!isClinicalNumericUnit(canonicalLocaleLexeme(unit.lower) ?? normalizeUnit(unit.lower))) return undefined;
+  if (!options?.unitMap || !declaredDoseUnitAt({ tokens: pieces, options }, 0, true)) {
+    if (pieces.length < 2) return undefined;
+    const unit = knownDomainCompoundAt(pieces, 0, input)?.token ?? pieces[0];
+    if (!isClinicalNumericUnit(canonicalLocaleLexeme(unit.lower) ?? normalizeUnit(unit.lower))) return undefined;
+  }
   const output = [fragmentToken(token, input, token.sourceStart, start, value)];
   for (let i = 0; i < pieces.length; i++) {
     const parts = splitThaiCompactNumericToken(pieces, i, input);
@@ -722,11 +725,11 @@ function attachedClockParts(tokens: readonly LexToken[], index: number, input: s
   return undefined;
 }
 
-function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string): LexToken[] {
+function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string, options?: ParseOptions): LexToken[] {
   const result: LexToken[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
-    const numericParts = attachedClockParts(tokens, index, input) ?? segmentedQuantityAt(token, input) ??
+    const numericParts = attachedClockParts(tokens, index, input) ?? segmentedQuantityAt(token, input, options) ??
       splitThaiCompactNumericToken(tokens, index, input);
     if (numericParts) {
       for (const part of numericParts) appendThaiQuantityToken(result, part, input);
@@ -1255,14 +1258,14 @@ function completeThaiDurationRange(tokens: LexToken[], start: number): void {
   connector.canonical = "and";
 }
 
-export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: string): LexToken[] {
+export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: string, options?: ParseOptions): LexToken[] {
   // Only numeric dates with adjoining digits and / or - can need the
   // structural numeric-date token split. Ordinary Thai SIGs skip the date
   // list scanner; English textual dates contain no numeric token cuts here.
   const dateBounded = /[0-9๐-๙][/-][0-9๐-๙]/u.test(input)
     ? splitTokensAtRecognizedThaiDateBoundaries(tokens, input, { locale: "th" })
     : tokens;
-  const prepared = splitThaiGrammarPrefixTokens(splitThaiQuantityTokens(dateBounded, input));
+  const prepared = splitThaiGrammarPrefixTokens(splitThaiQuantityTokens(dateBounded, input, options));
   const normalized: LexToken[] = [];
   let cursor = 0;
 

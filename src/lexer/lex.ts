@@ -1512,5 +1512,5 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
     index += 1;
   }
 
-  return completeNumericLexemes(applyLocaleLexicon(output, input, locale), input, options, hasCompactRange);
+  return completeNumericLexemes(applyLocaleLexicon(output, input, locale, options), input, options, hasCompactRange);
 }

@@ -1,3 +1,4 @@
+import type { ParseOptions } from "../types";
 import { changeProvider, nativeCallbackFieldsMatch, readProvider } from "../native-callbacks";
 import { compileMedicationDateLexicon, type MedicationDateLexicon, type MedicationDateLexicalFeatures } from "../date-interpretation";
 import { baseLanguageTag, localizedConfig } from "../localization";
@@ -46,7 +47,10 @@ export interface MedicationLexerLocalePack {
 const LOCALE_PACKS = new Map<string, MedicationLexerLocalePack>();
 const JOINED_METHOD_LOCALES = new Map<string, Set<string>>();
 let localePackRevision = 0;
-const NATIVE_PACKS = new Map<string, MedicationLexerLocalePack>();
+type NativeLocalePack = Omit<MedicationLexerLocalePack, "apply"> & {
+  apply(tokens: readonly LexToken[], input: string, options?: ParseOptions): LexToken[];
+};
+const NATIVE_PACKS = new Map<string, NativeLocalePack>();
 const registeredCallbackLocales = new Set<string>();
 
 export function hasRegisteredMedicationLexerCallbacks(): boolean { return registeredCallbackLocales.size !== 0; }
@@ -118,12 +122,17 @@ function cloneAndReindex(tokens: readonly LexToken[]): LexToken[] {
 export function applyLocaleLexicon(
   tokens: readonly LexToken[],
   input: string,
-  locale?: string
+  locale?: string,
+  options?: ParseOptions
 ): LexToken[] {
   const resolvedLocale = baseLanguageTag(locale) ?? inferMedicationLocale(input, "en");
   const pack = getMedicationLexerLocalePack(resolvedLocale) ?? getMedicationLexerLocalePack("en");
   if (!pack) return cloneAndReindex(tokens);
-  const applied = pack.apply(tokens, input);
+  // Keep external pack callbacks on their existing two-argument contract.
+  const native = options?.unitMap && NATIVE_PACKS.get(pack.locale);
+  const applied = native && native.apply === pack.apply
+    ? native.apply.call(pack, tokens, input, options)
+    : pack.apply(tokens, input);
   return pack.completeTokens && pack.completeTokens !== pack.apply
     ? pack.completeTokens(applied, input) : applied;
 }
