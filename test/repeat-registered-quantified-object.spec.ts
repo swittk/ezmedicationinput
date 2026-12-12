@@ -204,3 +204,54 @@ it.each([[true, true], [true, false], [false, false]])(
       else expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
     }
   });
+
+it.each([
+  [lead + "repeat ", "2 tablets", "twice every morning", "PRN", "amount", true],
+  [lead + "repeat ", "2 tablets", "2 times every morning", "PRN", "amount", true],
+  [lead + "repeat ", "2 tablets", "twice every morning", "for pain", "amount", true],
+  [lead + "repeat ", "2 tablets", "twice every morning", "for 3 days PRN", "amount", true],
+  [lead + "repeat ", "2 blood tests", "twice every morning", "PRN", "object", false],
+  [lead + "repeat ", "2", "twice every morning", "PRN", "object", true],
+  [lead + "retake ", "2 tablets", "twice every morning", "PRN", "amount", true],
+  [lead + "retake ", "2 tablets", "twice every night", "PRN", "object", false],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "2 เม็ด", "2 ครั้ง ทุกเช้า", "PRN", "amount", true]
+] as const)("keeps the count and event on the indicated action in %s%s %s %s", (start, object, time, tail, role, open) => {
+  const source = start + object + " " + time + " " + tail;
+  const options = start === lead + "retake " ? { instructionActionMap: {
+    retake: { ...retake, acceptsAmount: role === "amount" }
+  } } : undefined;
+  for (const dosage of views(source, options)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+    const args = row.syntax!.instructionGraph!.actions[0].args;
+    // A procedural provider binds its accepted Amount after Time.
+    const amountLast = options?.instructionActionMap.retake.acceptsAmount;
+    expect(args[amountLast ? 1 : 0]).toMatchObject({ role, text: object });
+    expect(args[amountLast ? 0 : 1]).toMatchObject({ role: "time", text: time, authoredPhrase: true });
+    if (tail === "for 3 days PRN") expect(args[2]).toMatchObject({ role: "duration", text: "for 3 days" });
+    expect(args[args.length - 1]).toMatchObject({ role: "manner", text: tail === "for pain" ? tail : "PRN" });
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    if (open) expect(() => calculateTotalUnits({ ...query, dosage }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    else expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+    const label = formatSig(dosage, "long", { locale: object === "2 เม็ด" ? "th" : "en", realizationMode: "normalized" });
+    expect(label.toLowerCase().split(time)).toHaveLength(2);
+  }
+});
+
+it("keeps a separate measured schedule when the registered repeat defines its own dose", () => {
+  const options = { instructionActionMap: { retake: { ...retake, definesDose: true } } };
+  for (const dosage of views(lead + "retake 2 tablets twice every morning PRN", options)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([2]);
+    expect(stages[0].administrations[0].asNeeded).toBeFalsy();
+    const repeat = stages[0].administrations[1];
+    expect(repeat.asNeeded).toBeTruthy();
+    expect(repeat.schedule?.recurrence).toMatchObject({ frequency: 2, anchors: ["MORN"] });
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(17);
+  }
+});
