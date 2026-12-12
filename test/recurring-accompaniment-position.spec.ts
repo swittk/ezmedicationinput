@@ -179,3 +179,27 @@ it("retains both weekday clocks and their shared hold under a forwarding Action 
     registerInstructionActionLocaleAdapter(original);
   }
 });
+
+it.each([
+  { base: first + " and " + second, warning: "Do not chew" },
+  { base: first + " and " + second, warning: "Do not crush" },
+  { base: first + " and " + second, warning: "Do not double the dose" },
+  { base: first + " and " + second, warning: "Do not take with alcohol" },
+  { base: "กิน 1 เม็ดทุกเช้าพร้อมอาหาร และ 2 เม็ดทุกเย็นหลังอาหารเย็น", warning: "ห้ามเคี้ยว" },
+  { base: "กิน 1 เม็ดทุกเช้าพร้อมอาหาร และ 2 เม็ดทุกเย็นหลังอาหารเย็น", warning: "ห้ามบด" }
+])("keeps the two local meals and the common warning $warning", ({ base, warning }) => {
+  const p = parseSig(base + " " + warning);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+    expect(rows.map(m => m.schedule?.recurrence?.anchors)).toEqual([["CM"], ["PCV"]]);
+    for (const row of rows) expect(row.additionalInstructions?.map(a => a.text)).toContain(warning);
+    const week = { ...query, limit: 16, durationValue: 7 };
+    expect(calculateTotalUnits({ ...week, dosage }).totalUnits).toBe(21);
+    const due = nextDueDosesDetailed(dosage, week).filter(d => d.time < "2027-01-11");
+    expect(due.map(d => d.time.slice(11, 16))).toEqual(Array.from({ length: 7 }, () => ["07:15", "19:45"]).flat());
+  }
+});
