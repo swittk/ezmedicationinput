@@ -92,3 +92,35 @@ it("keeps one morning and evening cleansing dose and the douching prohibition ac
     }
   }
 });
+
+it("keeps unknown words intact when their fragments lack a lexical governor", () => {
+  for (const text of ["อาจ", "น้ำตา", "น้ำยา", "ยาซอร์บิกซ์", "หยอดตากลมๆ"]) {
+    const parts = [{ segment: text, index: 0 }];
+    const split = thaiWordSegmenter(() => parts);
+    expect(split(text)).toBe(parts);
+  }
+});
+
+it("preserves both daily amounts when a platform joins a unit with a daypart", () => {
+  const parsed = parseWithWords("กินครึ่งเม็ดเช้า 1 เม็ดเย็น", ["กิน ครึ่ง เม็ด เช้า", "เม็ดเย็น"]);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const data of views(parsed)) {
+    const members = importCanonicalCourse(data).stages[0].administrations;
+    expect(members.map(m => m.amounts[0].quantity?.value)).toEqual([0.5, 1]);
+    expect(members.map(m => m.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["EVE"]]);
+    expect(calculateTotalUnits({ ...query, dosage: data }).totalUnits).toBe(10.5);
+  }
+});
+
+it("keeps the measured phase change and the side selected by the original eye instruction", () => {
+  const source = "หยอดตาขวา 1 หยด ทุก 2 ชั่วโมง 7 วัน แล้วลดเหลือวันละ 4 ครั้ง อีก 7 วัน";
+  const parsed = parseWithWords(source, ["หยอดตาขวา", "ทุก", "ชั่วโมง", "แล้ว ลดเหลือ วัน ละ", "อีก"]);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const data of views(parsed)) {
+    const stages = importCanonicalCourse(data).stages;
+    expect(stages).toHaveLength(2);
+    expect(stages[0].administrations[0].schedule?.recurrence?.period).toBe(2);
+    expect(stages[1].administrations[0].schedule?.recurrence?.frequency).toBe(4);
+    expect(calculateTotalUnits({ ...query, dosage: data, durationValue: 14 }).totalUnits).toBe(112);
+  }
+});
