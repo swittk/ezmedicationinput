@@ -137,6 +137,11 @@ export function selectedProcedureAmount(frame: AdviceFrame): AdviceArgument | un
   while (index < frame.args.length && (frame.args[index].role === AdviceArgumentRole.Time ||
       isIndicatedRepeatEvent(frame.args[index]) ||
       frame.predicate.semanticClass === "repeat" && repeatAccompaniment(frame.args[index]))) index++;
+  // A provider can also publish its local course before the
+  // Amount, even when the recurrence has yet to attach.
+  if (!index && frame.predicate.semanticClass === "repeat" && frame.args.length === 2 &&
+      repeatCourse(frame.args[0]) && frame.args[0].span && frame.args[1].span &&
+      frame.args[1].span.end <= frame.args[0].span.start) index++;
   // The point can already have closed with a local course.
   if (index && frame.predicate.semanticClass === "repeat" && eventCourseAt(frame, index)) {
     index++;

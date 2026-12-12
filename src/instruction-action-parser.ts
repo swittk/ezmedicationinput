@@ -7906,22 +7906,29 @@ export function instructionActionLexicalCandidates(
       // nominal retains lexical priority over an internal lead.
       if (definition.semanticClass === "repeat") {
         const lower = key(parts[index]);
-        // A bare Repeat can select a recurrence with its own limit. Close
-        // before both daughters only when the complete cadence follows.
-        if (index === argumentStart && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+        // An unguarded Repeat with an explicit measure can select the
+        // same scheduled course as a bare Repeat. An explicitly
+        // procedural Amount or Object keeps its own course instead.
+        const bare = index === argumentStart;
+        if ((bare || index > argumentStart && definition.acceptsAmount === undefined &&
+            !definition.definesDose && DURATION_LEAD_TOKENS.has(lower)) &&
+            !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
           const context = { tokens: parts, options, limit: end };
-          const count = markedCountNominalAt(context, index);
+          const count = bare ? markedCountNominalAt(context, index) : undefined;
           const course = !count && DURATION_LEAD_TOKENS.has(lower)
             ? durationNominalAt(parts, index, end) : undefined;
-          const cap = !course && !count && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(lower)
+          const cap = bare && !course && !count && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(lower)
             ? maximumConstituentAt(context, index) : undefined;
           const after = count?.value ? count.end : course ? index + course.tokens.length
             : cap?.kind === "occurrence" && !cap.period ? index + cap.tokens.length : undefined;
           const boundary = after !== undefined && after < end ? closedCadenceNominalEnd(context, after) : undefined;
           // Retain any local condition or remaining adjunct on Repeat.
           if (boundary !== undefined && (boundary === parts.length || sequenceConnectorEnd(parts, boundary) !== undefined)) {
-            end = index;
-            break;
+            const amount = !bare && medicationAmountAt({ tokens: parts, options, limit: index }, argumentStart);
+            if (bare || amount && amount.unit && amount.end === index) {
+              end = index;
+              break;
+            }
           }
         }
         const purpose = dependentRepeat && index > argumentStart && repeatPurposeAt(parts, index);

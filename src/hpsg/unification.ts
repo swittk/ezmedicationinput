@@ -3800,7 +3800,9 @@ function nominalRepeatTarget(value: HpsgSynsem): AdviceFrame | undefined {
 // measures that relation, leaving the recurrence slot available.
 function openObjectCadence(frame: AdviceFrame, target: HpsgSynsem): boolean {
   return frame.args.length === 1 || elapsedRepeatHead(frame) ||
-    frame.args.length === 2 && frame.args.some(repeatCadenceAdjunct) ||
+    // A course on the direct nominal bounds the recurrence in
+    // either order. Its duration does not fill the Time slot.
+    frame.args.length === 2 && (frame.args.some(repeatCadenceAdjunct) || frame.args.some(repeatCourse)) ||
     frame.args.length === 3 && (frame.args.some(isIndicatedRepeatEvent) && frame.args.some(repeatCourse) ||
       target.cont.eventSelections?.some(event =>
         event.owner === frame && measuredRepeatActivity(frame, event)) === true);
@@ -4473,7 +4475,8 @@ function selectedActionCalendarDaughters(
     // its governor and any selected offset together on the Event.
     const event = recurrence && (localObject ? action.args.find(repeatCadenceAdjunct) :
       independent && procedureObjectHead(action) && action.args.find(isLocalRepeatEvent));
-    if (event && localObject) {
+    if (localObject && recurrence && (event || action.args.some(repeatCourse))) {
+      if (duration && action.args.some(repeatCourse)) return;
       const nominal = repeatCadenceNominal(action)!;
       args = [nominal, argument];
       for (const arg of action.args) if (arg !== nominal) args.push(arg);
@@ -10514,6 +10517,10 @@ function finalizeCombinedSynsem(
       if (!object) continue;
       if (object.start <= range.start && range.end <= object.end &&
           (frame.args.some(isCadenceArgument) ||
+           // A course already selected by a procedural Object cannot
+           // be split from it to license an unbounded medication.
+           context.options?.instructionActionMap && frame.args.some(repeatCourse) &&
+             frameActionDefinition(frame, context.options)?.acceptsAmount === false ||
            !synsem.head.dose.unit && (range.start !== object.start || range.end !== object.end))) return undefined;
     }
   }
