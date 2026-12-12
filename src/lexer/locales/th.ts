@@ -1,3 +1,19 @@
+import instructionActionSource from "../../instruction-action-terminology.json";
+import {
+  THAI_LEXEME_ALIASES,
+  THAI_PHRASES,
+  DECLARATIVE_LOCALE_SUGGESTIONS,
+  THAI_GRAMMAR_PREFIXES,
+  DECLARATIVE_THAI_CANONICAL,
+  DECLARATIVE_LOCALE_CANONICAL,
+  DECLARATIVE_LOCALE_PHRASES,
+  KNOWN_THAI_DOMAIN_TERMS,
+  THAI_EVENT_NOMINAL_PREFIXES,
+  type LocalePhrase,
+  type DeclarativeTerminologySource,
+  DOSE_UNIT_CANONICALS
+} from "./th-lexical-tables";
+import { lookupThaiLocaleLexeme } from "./th-lexeme-lookup";
 import { scanSurfaceTokens, mergeLexicalSourceSpan as mergeSourceSpan } from "../surface";
 import { englishCompactClockLexeme, englishRelationPhraseAt } from "./en";
 import { findMedicationDateListSpans } from "../../date-interpretation";
@@ -5,7 +21,6 @@ import type { ParseOptions } from "../../types";
 import {
   DAY_OF_WEEK_TOKENS,
   DEFAULT_BODY_SITE_SNOMED,
-  DEFAULT_ROUTE_SYNONYMS,
   DEFAULT_UNIT_SYNONYMS,
   EVENT_TIMING_TOKENS,
   TIMING_ABBREVIATIONS
@@ -13,19 +28,12 @@ import {
 import { DEFAULT_SYMPTOM_DEFINITIONS } from "../../symptom-terminology";
 import { baseLanguageTag, localizedConfig } from "../../localization";
 import {
-  getRelationLocaleLexemeAliases,
-  getRelationLocalePhrases,
   getRelationLocaleSuggestionLexemes,
-  getRelationSplitPrefixes,
   relationHasGrammarFeature,
   resolveActionRelationSurface
 } from "../../relation-terminology";
-import unitTerminologySource from "../../unit-terminology.json";
 import { normalizeUnit } from "../../unit-lexicon";
-import instructionActionSource from "../../instruction-action-terminology.json";
 import { getMedicationInstructionAction } from "../../instruction-action-terminology";
-import instructionConceptSource from "../../instruction-concept-terminology.json";
-import adviceRulesSource from "../../advice-rules.json";
 import meaningTerminologySource from "../meaning-terminology.json";
 import lexicalSource, {
   clockSuffixSequences as fixedLexicalClockSuffixSequences
@@ -47,280 +55,14 @@ import { declaredDoseUnitAt, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseCompara
  * belong here. Unknown prose remains untouched and can still be preserved as
  * patient instructions.
  */
-const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
-  // administration / workflow
-  "เขย่า": "shake",
-  "เท": "pour",
-  "ผลิตภัณฑ์": "product",
-  "ขวด": "bottle",
-  "ใช้": "use",
-  "รับประทาน": "take",
-  "กิน": "take",
-  "ทา": "apply",
-  "หยอด": "instill",
-  "พ่น": "spray",
-  "สูด": "inhale",
-  "ฉีด": "inject",
-  "สอด": "insert",
-  "ผสม": "mix",
-  "ล้าง": "wash",
-  "ถู": "rub",
-  "ฝ่ามือ": "palm",
-  "ช่องคลอด": "vagina",
-
-  // grammar / relations
-  // This surface is both a locative lead and a complete site reference.
-  // Retain the lead key; the argument owner resolves its nominal use.
-  "บริเวณ": "บริเวณ",
-  "ทุก": "every",
-  "และ": "and",
-  "หรือ": "or",
-  // Bare Thai temporal linker maps to the already declared Until relation;
-  // relation semantics stay owned by the shared relation grammar.
-  "จน": "until",
-  "จนถึง": "until",
-  "นัดครั้งหน้า": "next-appointment",
-  "วันนัดครั้งหน้า": "next-appointment",
-  "นัดครั้งถัดไป": "next-appointment",
-  "วันนัดครั้งถัดไป": "next-appointment",
-  "บางๆ": "thinly",
-  "ห้าม": "avoid",
-  "ควร": "should",
-  "ต้อง": "must",
-  "ให้": "do",
-  "ปรึกษา": "consult",
-  "แพทย์": "doctor",
-  "ประมาณ": "about",
-  "สูงสุด": "maximum",
-  "ห้ามเกิน": "maximum",
-  "อีก": "additional",
-  "ปรับ": "adjust",
-  "ตาม": "depending",
-  "แปะ": "apply_patch",
-  "ตื่น": "awake",
-  "เฉพาะ": "only",
-  "เริ่ม": "start",
-  "จำเป็น": "needed",
-  "ออกกำลังกาย": "exercise",
-  "การออกกำลังกาย": "exercise",
-  "วันเว้นวัน": "qod",
-  "สัปดาห์ละครั้ง": "weekly",
-  "เดือนละครั้ง": "monthly",
-
-  // bounded medication quantities: retain the Thai surface/span while feeding
-  // the same canonical number-word entries used by the typed dose and cadence
-  // constructions for English
-  "ครึ่ง": "half",
-  "หนึ่ง": "one",
-  "สอง": "two",
-  "สาม": "three",
-  "สี่": "four",
-  "ห้า": "five",
-  "หก": "six",
-  "เจ็ด": "seven",
-  "แปด": "eight",
-  "เก้า": "nine",
-  "สิบ": "ten",
-  "สิบเอ็ด": "eleven",
-  "สิบสอง": "twelve",
-
-  // cadence / event timing
-  "ครั้ง": "times",
-  "จำนวน": "total",
-  "เช้า": "morning",
-  "เที่ยง": "noon",
-  "กลางวัน": "noon",
-  "บ่าย": "afternoon",
-  "เย็น": "evening",
-  "กลางคืน": "night",
-  "นอน": "sleep",
-  "อาหาร": "meal",
-  "อดอาหาร": "fasting",
-  "ขณะท้องว่าง": "empty stomach",
-  "ท้องว่าง": "empty stomach",
-  "น้ำ": "water",
-  "ฟอง": "foam",
-  "วินาที": "second",
-  "คืน": "night",
-  "ทันที": "immediate",
-  "นาที": "minute",
-  "ชั่วโมง": "hour",
-  "วัน": "day",
-  "สัปดาห์": "week",
-  "เดือน": "month",
-
-  // dose units
-  "มิลลิลิตร": "ml",
-  "มล": "ml",
-  "มล.": "ml",
-  "มิลลิกรัม": "mg",
-  "ไมโครกรัม": "mcg",
-  "กรัม": "g",
-  "เม็ด": "tab",
-  "แคปซูล": "cap",
-  "หยด": "drop",
-  "พัฟ": "puff"
-};
-
-const THAI_LEXEME_ALIASES: Record<string, string> = { ...NON_RELATION_THAI_LEXEME_ALIASES };
-for (const [surface, canonical] of getRelationLocaleLexemeAliases("th")) {
-  if (!/\s/u.test(surface)) THAI_LEXEME_ALIASES[surface] = canonical;
-  // The same registered Thai phrase can arrive joined or ICU-segmented.
-  // Its complete identity must precede any contained shorter relation.
-  else THAI_LEXEME_ALIASES[surface.replace(/\s+/gu, "")] ??= canonical;
-}
-
-interface DeclarativeTerminologySource {
-  actions?: Array<{
-    code?: string;
-    aliases?: string[];
-    localeAliases?: Record<string, string[]>;
-    i18n?: Record<string, string>;
-  }>;
-  concepts?: Array<{
-    code?: string;
-    role?: string;
-    aliases?: string[];
-    verbalAliases?: string[];
-    localeAliases?: Record<string, string[]>;
-    i18n?: Record<string, string>;
-  }>;
-}
-
-// Autocomplete reads only these two fixed fields. Keeping their original
-// aliases releases unrelated raw action/concept records after initialization.
-const DECLARATIVE_LOCALE_SUGGESTIONS = (function collectDeclarativeLocaleSuggestions(
-  actions: DeclarativeTerminologySource["actions"],
-  concepts: DeclarativeTerminologySource["concepts"]
-): Array<{ code: string | undefined; localeAliases: Record<string, string[]> }> {
-  const result: Array<{ code: string | undefined; localeAliases: Record<string, string[]> }> = [];
-  function append(entries: DeclarativeTerminologySource["actions"]): void {
-    for (const entry of entries ?? []) {
-      // localizedConfig returns undefined immediately for absent aliases.
-      if (entry.localeAliases) result.push({ code: entry.code, localeAliases: entry.localeAliases });
-    }
-  }
-  append(actions);
-  append(concepts);
-  return result;
-})(
-  (instructionActionSource as DeclarativeTerminologySource).actions,
-  (instructionConceptSource as DeclarativeTerminologySource).concepts
-);
-
-const THAI_GRAMMAR_PREFIXES = getRelationSplitPrefixes("th");
-const DECLARATIVE_THAI_CANONICAL: Record<string, string> = {};
-const DECLARATIVE_LOCALE_CANONICAL: Record<string, string> = {};
-const DECLARATIVE_LOCALE_PHRASES: LocalePhrase[] = [];
-function registerDeclarativeThaiAliases(
-  entries: Array<{ code?: string; role?: string; aliases?: string[]; verbalAliases?: string[]; i18n?: Record<string, string> }> | undefined
-): void {
-  for (const entry of entries ?? []) {
-    if (!entry.code) continue;
-    const candidates = entry.aliases ?? [];
-    for (const candidate of candidates) {
-      const normalized = candidate.trim().toLowerCase();
-      // A declared verbal form keeps its composable action and site tokens.
-      // The argument owner still resolves the complete Activity source span.
-      if ((entry.verbalAliases?.indexOf(normalized) ?? -1) >= 0) continue;
-      // A Time alias composed from a registered relation and another alias
-      // of the same concept keeps both lexical daughters. Direct concept
-      // resolution still accepts the complete registered surface.
-      if (entry.role === "time" && THAI_GRAMMAR_PREFIXES.some(prefix =>
-          normalized.startsWith(prefix) && candidates.indexOf(normalized.slice(prefix.length)) >= 0 &&
-          relationHasGrammarFeature(resolveActionRelationSurface(THAI_LEXEME_ALIASES[prefix]), "timeComplement"))) continue;
-      if (
-        normalized && /[\u0E00-\u0E7F]/.test(normalized) &&
-        DECLARATIVE_THAI_CANONICAL[normalized] === undefined
-      ) {
-        DECLARATIVE_THAI_CANONICAL[normalized] = entry.code;
-      }
-    }
-  }
-}
-registerDeclarativeThaiAliases((instructionActionSource as DeclarativeTerminologySource).actions);
-registerDeclarativeThaiAliases((instructionConceptSource as DeclarativeTerminologySource).concepts);
-function registerDeclarativeLocaleAliases(
-  entries: Array<{ code?: string; localeAliases?: Record<string, string[]> }> | undefined
-): void {
-  for (const entry of entries ?? []) {
-    if (!entry.code) continue;
-    for (const locale of Object.keys(entry.localeAliases ?? {})) {
-      for (const candidate of entry.localeAliases?.[locale] ?? []) {
-        const normalized = candidate.trim().toLowerCase();
-        if (!normalized) continue;
-        if (/\s/u.test(normalized)) {
-          const parts = normalized.split(/\s+/u).filter(Boolean);
-          if (parts.length > 1 && !DECLARATIVE_LOCALE_PHRASES.some((phrase) =>
-            phrase.canonical === entry.code && phrase.parts.join(" ") === parts.join(" ")
-          )) {
-            DECLARATIVE_LOCALE_PHRASES.push({ parts, canonical: entry.code });
-          }
-          continue;
-        }
-        if (DECLARATIVE_LOCALE_CANONICAL[normalized] === undefined) {
-          DECLARATIVE_LOCALE_CANONICAL[normalized] = entry.code;
-        }
-      }
-    }
-  }
-}
-registerDeclarativeLocaleAliases((instructionActionSource as DeclarativeTerminologySource).actions);
-registerDeclarativeLocaleAliases((instructionConceptSource as DeclarativeTerminologySource).concepts);
-// Registered spaced anatomy owns its complete nominal before a word count
-// can compete as an independent frequency constituent.
-registerDeclarativeLocaleAliases(Object.keys(DEFAULT_BODY_SITE_SNOMED)
-  .filter(surface => /[\u0E00-\u0E7F]/u.test(surface) && /\s/u.test(surface))
-  .map(surface => ({ code: surface, localeAliases: { th: [surface] } })));
-
-interface AdviceStyleLexiconSource {
-  rules?: Array<{
-    definition?: { thaiVerbSuffix?: string };
-    matcher?: { normalizedTexts?: string[] };
-  }>;
-}
-
-function registerDeclarativeAdviceStyleAliases(source: AdviceStyleLexiconSource): void {
-  const rules = source.rules ?? [];
-  for (const rule of rules) {
-    const suffix = rule.definition?.thaiVerbSuffix?.trim().toLowerCase();
-    if (!suffix) continue;
-    const canonical = rule.matcher?.normalizedTexts?.find((candidate) =>
-      /^[a-z][a-z-]*$/i.test(candidate.trim())
-    )?.trim().toLowerCase();
-    if (!canonical) continue;
-    DECLARATIVE_THAI_CANONICAL[suffix] = canonical;
-  }
-}
-registerDeclarativeAdviceStyleAliases(adviceRulesSource as AdviceStyleLexiconSource);
-
 const UNIT_DENOMINATOR_LEXEMES = new Set(lexicalSource.occurrenceCapPeriodPhrases
   .filter(definition => definition.unitDenominator && definition.parts.length === 1)
   .map(definition => definition.parts[0]));
 
 function canonicalLocaleLexeme(value: string): string | undefined {
-  return THAI_LEXEME_ALIASES[value] ?? DECLARATIVE_THAI_CANONICAL[value] ?? DECLARATIVE_LOCALE_CANONICAL[value];
+  return lookupThaiLocaleLexeme(value, THAI_LEXEME_ALIASES, DECLARATIVE_THAI_CANONICAL, DECLARATIVE_LOCALE_CANONICAL);
 }
 
-interface LocalePhrase {
-  parts: readonly string[];
-  canonical: string;
-  unitDenominator?: true;
-  countedFrequency?: true;
-}
-
-interface UnitTerminologySource {
-  terms?: Array<{ unit?: string; aliases?: string[]; parseAsDose?: boolean }>;
-}
-
-const DOSE_UNIT_CANONICALS = new Set(
-  ((unitTerminologySource as UnitTerminologySource).terms ?? [])
-    .filter((term) => term.parseAsDose !== false && term.unit)
-    .map((term) => term.unit!.toLowerCase())
-);
-
-const THAI_DAY_GROUP_TERMS = Object.keys(meaningTerminologySource.dayGroups)
-  .filter((term) => /[\u0E00-\u0E7F]/u.test(term));
 const THAI_DAY_RANGE_CONNECTORS = meaningTerminologySource.dayRangeConnectors
   .filter((connector) => /[\u0E00-\u0E7F]/u.test(connector))
   .sort((left, right) => right.length - left.length);
@@ -331,44 +73,6 @@ const THAI_DAY_RANGE_PATTERN = new RegExp(
   "u"
 );
 
-
-const KNOWN_THAI_DOMAIN_TERMS = new Set<string>();
-
-function registerKnownThaiTerms(values: Iterable<string>): void {
-  for (const value of values) {
-    const normalized = value.trim().toLowerCase();
-    if (normalized && /[\u0E00-\u0E7F]/.test(normalized) && !/\s/.test(normalized)) {
-      KNOWN_THAI_DOMAIN_TERMS.add(normalized);
-    }
-  }
-}
-
-for (const daySurface of Object.keys(DAY_OF_WEEK_TOKENS)) {
-  if (/[\u0E00-\u0E7F]/u.test(daySurface) && !daySurface.startsWith("วัน")) {
-    const prefixed = `วัน${daySurface}`;
-    if (DECLARATIVE_THAI_CANONICAL[prefixed] === undefined) {
-      DECLARATIVE_THAI_CANONICAL[prefixed] = daySurface;
-    }
-  }
-}
-
-registerKnownThaiTerms(Object.keys(THAI_LEXEME_ALIASES));
-registerKnownThaiTerms(Object.keys(DEFAULT_BODY_SITE_SNOMED));
-registerKnownThaiTerms(Object.keys(DEFAULT_SYMPTOM_DEFINITIONS));
-registerKnownThaiTerms(Object.keys(DEFAULT_ROUTE_SYNONYMS));
-registerKnownThaiTerms(Object.keys(DEFAULT_UNIT_SYNONYMS));
-registerKnownThaiTerms(Object.keys(DAY_OF_WEEK_TOKENS));
-registerKnownThaiTerms(Object.keys(EVENT_TIMING_TOKENS));
-registerKnownThaiTerms(Object.keys(TIMING_ABBREVIATIONS));
-registerKnownThaiTerms(THAI_DAY_GROUP_TERMS);
-for (const term of (unitTerminologySource as UnitTerminologySource).terms ?? []) {
-  registerKnownThaiTerms([term.unit ?? "", ...(term.aliases ?? [])]);
-}
-registerKnownThaiTerms(Object.keys(DECLARATIVE_THAI_CANONICAL));
-
-const THAI_EVENT_NOMINAL_PREFIXES = Array.from(KNOWN_THAI_DOMAIN_TERMS)
-  .filter(surface => EVENT_TIMING_TOKENS[canonicalLocaleLexeme(surface) ?? surface])
-  .sort((left, right) => right.length - left.length);
 
 function isKnownThaiDomainTerm(value: string): boolean {
   const normalized = value.toLowerCase();
@@ -382,75 +86,6 @@ function isKnownThaiDomainTerm(value: string): boolean {
     DAY_OF_WEEK_TOKENS[range[2]]
   );
 }
-
-const THAI_WEEKDAY_RECURRENCE_PHRASES: LocalePhrase[] = [];
-{
-  const seen = new Set<string>();
-  for (const daySurface of Object.keys(DAY_OF_WEEK_TOKENS)) {
-    if (!/[\u0E00-\u0E7F]/u.test(daySurface)) continue;
-    const bare = daySurface.startsWith("วัน") ? daySurface.slice(3) : daySurface;
-    if (!bare || seen.has(bare)) continue;
-    seen.add(bare);
-    const day = DAY_OF_WEEK_TOKENS[daySurface] ?? DAY_OF_WEEK_TOKENS[bare];
-    if (!day) continue;
-    THAI_WEEKDAY_RECURRENCE_PHRASES.push(
-      { parts: ["ทุก", `วัน${bare}`], canonical: `weekly-${day}` },
-      { parts: ["ทุก", "วัน", bare], canonical: `weekly-${day}` }
-    );
-  }
-}
-
-// Longest phrases first. ICU segments Thai compounds into linguistic words;
-// this layer recomposes medication-specific multiword lexemes where the grammar
-// benefits from a single canonical item.
-const THAI_PHRASES: readonly LocalePhrase[] = [
-  ...THAI_WEEKDAY_RECURRENCE_PHRASES,
-  ...getRelationLocalePhrases("th"),
-  { parts: ["ข้าง", "ซ้าย"], canonical: "left" },
-  { parts: ["ข้าง", "ขวา"], canonical: "right" },
-  { parts: ["วัน", "นัด", "ครั้ง", "ถัด", "ไป"], canonical: "next-appointment" },
-  { parts: ["นัด", "ครั้ง", "ถัด", "ไป"], canonical: "next-appointment" },
-  { parts: ["วัน", "นัด", "ครั้ง", "หน้า"], canonical: "next-appointment" },
-  { parts: ["นัด", "ครั้ง", "หน้า"], canonical: "next-appointment" },
-  { parts: ["หลัง", "ตื่น", "นอน"], canonical: "wake" },
-  { parts: ["ตื่น", "นอน"], canonical: "wake" },
-  { parts: ["ยา", "พ่น"], canonical: "inhaler" },
-  { parts: ["ยา", "เหน็บ", "ช่อง", "คลอด"], canonical: "pessary" },
-  { parts: ["ยา", "เหน็บ", "ช่องคลอด"], canonical: "pessary" },
-  { parts: ["ยา", "เหน็บ"], canonical: "suppository" },
-  { parts: ["แผ่น", "แปะ"], canonical: "patch" },
-  { parts: ["ใช้", "ครั้ง", "เดียว"], canonical: "once" },
-  { parts: ["ครั้ง", "เดียว"], canonical: "once" },
-  { parts: ["ครั้ง", "ละ"], canonical: "per-dose" },
-  { parts: ["ไม่", "ควร"], canonical: "should-not" },
-  { parts: ["กลาง", "วัน"], canonical: "noon" },
-  { parts: ["ให้", "แห้ง"], canonical: "dry" },
-  { parts: ["บริเวณ", "ภายนอก", "จุด", "ซ่อน", "เร้น"], canonical: "external-intimate-area" },
-  { parts: ["ให้", "เกิด", "ฟอง"], canonical: "foam-result" },
-  { parts: ["น้ำ", "สะอาด"], canonical: "clean-water" },
-  { parts: ["เล็ก", "น้อย"], canonical: "small" },
-  { parts: ["รับ", "ประทาน"], canonical: "take" },
-  { parts: ["วัน", "ละ", "ครั้ง"], canonical: "daily", countedFrequency: true },
-  { parts: ["ทำความ", "สะอาด"], canonical: "clean" },
-  { parts: ["ทุก", "สัปดาห์"], canonical: "weekly" },
-  { parts: ["ทุก", "เดือน"], canonical: "monthly" },
-  { parts: ["ทุก", "วัน"], canonical: "daily" },
-  // Keep the distributive ละ with ต่อ + period, not as an orphan count token.
-  { parts: ["ต่อ", "สัปดาห์", "ละ"], canonical: "weekly" },
-  { parts: ["ต่อ", "เดือน", "ละ"], canonical: "monthly" },
-  { parts: ["ต่อ", "วัน", "ละ"], canonical: "daily", unitDenominator: true },
-  { parts: ["ต่อ", "ชั่วโมง", "ละ"], canonical: "hourly", unitDenominator: true },
-  { parts: ["ต่อ", "สัปดาห์"], canonical: "weekly" },
-  { parts: ["ต่อ", "เดือน"], canonical: "monthly" },
-  { parts: ["ต่อ", "วัน"], canonical: "daily", unitDenominator: true },
-  { parts: ["ต่อ", "ชั่วโมง"], canonical: "hourly", unitDenominator: true },
-  { parts: ["สวน", "ล้าง"], canonical: "douche" },
-  { parts: ["ชั่วโมง", "ละ"], canonical: "hourly" },
-  { parts: ["สัปดาห์", "ละ"], canonical: "weekly" },
-  { parts: ["เดือน", "ละ"], canonical: "monthly" },
-  { parts: ["วัน", "ละ"], canonical: "daily", unitDenominator: true }
-];
-
 
 // Both vocabularies are complete module-owned snapshots. A phrase can only
 // match its first Word token; retain the original declaration-first order

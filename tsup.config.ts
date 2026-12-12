@@ -1,3 +1,5 @@
+import { stockLexicalTablesPlugin } from "./build/stock-lexical-tables";
+import { stockSymptomPlugin } from "./build/stock-symptoms";
 import { arrayLoopSources } from "./build/array-loops";
 import { preserveRegisteredHelpers } from "./build/registered-helpers";
 import { groupEntryFunctions } from "./build/entry-group";
@@ -31,7 +33,7 @@ function inferredClassBindings(source: string): string[] {
 const traversals = arrayLoopSources();
 
 export default defineConfig({
-  esbuildPlugins: [packedVocabularyPlugin(), {
+  esbuildPlugins: [stockLexicalTablesPlugin(), stockSymptomPlugin(), packedVocabularyPlugin(), {
     name: "typescript-es2015",
     setup(build) {
       build.onLoad({ filter: /\.ts$/ }, async ({ path }) => {

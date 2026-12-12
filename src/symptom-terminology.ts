@@ -1,20 +1,8 @@
-import source from "./symptom-terminology.json";
+import { stockSymptoms } from "./stock-symptom-data";
+export type { SymptomDictionaryEntry } from "./stock-symptom-data";
 import { FhirCoding, SymptomDefinition, PrnReasonLookupRequest, PrnReasonSelection } from "./types";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { arrayIncludes } from "./utils/array";
-
-interface SymptomSource {
-  names: string[];
-  definition: SymptomDefinition;
-}
-
-export interface SymptomDictionaryEntry {
-  canonical: string;
-  definition: SymptomDefinition;
-  terms: string[];
-}
-
-const DEFAULT_SYMPTOM_SOURCE = source.symptoms as SymptomSource[];
 
 export function normalizeSymptomKey(value: string): string {
   return normalizeLoosePhraseKey(value);
@@ -39,46 +27,20 @@ function cloneDefinition(definition: SymptomDefinition): SymptomDefinition {
   };
 }
 
-export const DEFAULT_SYMPTOM_ENTRIES: SymptomDictionaryEntry[] =
-  DEFAULT_SYMPTOM_SOURCE.map((symptom) => {
-    const canonicalTerm =
-      symptom.definition.text ?? symptom.definition.coding?.display ?? symptom.names[0];
-    const terms: string[] = [];
-    const seen = new Set<string>();
-    const pushTerm = (value: string | undefined): void => {
-      if (!value) return;
-      const key = normalizeSymptomKey(value);
-      if (!key || seen.has(key)) return;
-      seen.add(key);
-      terms.push(value);
-    };
-
-    for (const name of symptom.names) pushTerm(name);
-    for (const alias of symptom.definition.aliases ?? []) pushTerm(alias);
-    for (const locale in symptom.definition.i18n ?? {}) {
-      if (Object.prototype.hasOwnProperty.call(symptom.definition.i18n, locale)) {
-        pushTerm(symptom.definition.i18n?.[locale]);
-      }
-    }
-    for (const locale in symptom.definition.conditionI18n ?? {}) {
-      if (Object.prototype.hasOwnProperty.call(symptom.definition.conditionI18n, locale)) {
-        pushTerm(symptom.definition.conditionI18n?.[locale]);
-      }
-    }
-
-    return {
-      canonical: normalizeSymptomKey(canonicalTerm ?? ""),
-      definition: symptom.definition,
-      terms
-    };
-  });
+export const DEFAULT_SYMPTOM_ENTRIES = stockSymptoms.entries;
 
 export const DEFAULT_SYMPTOM_DEFINITIONS: Record<string, SymptomDefinition> = (() => {
   const definitions: Record<string, SymptomDefinition> = {};
+  const fixes = stockSymptoms.replacements;
+  let ordinal = 0, correction = 0;
   for (const entry of DEFAULT_SYMPTOM_ENTRIES) {
     for (const term of entry.terms) {
-      const key = normalizeSymptomKey(term);
-      if (key) definitions[key] = entry.definition;
+      const next = fixes[correction];
+      if (next && next[0] === ordinal) {
+        definitions[next[1]] = entry.definition;
+        correction++;
+      } else definitions[term] = entry.definition;
+      ordinal++;
     }
   }
   return definitions;
@@ -126,7 +88,7 @@ export function resolveSymptomDefinition(
 
 /** Internal immutable stock read view; public lookup APIs still return their copies. */
 export function defaultSymptomDefinitionByCoding(system: string, code: string, display?: string): Readonly<SymptomDefinition> | undefined {
-  for (const symptom of DEFAULT_SYMPTOM_SOURCE) {
+  for (const symptom of DEFAULT_SYMPTOM_ENTRIES) {
     const coding = symptom.definition.coding;
     if (coding?.system === system && coding.code === code &&
         (display === undefined || coding.display === display || coding.display !== undefined &&
@@ -174,7 +136,7 @@ export function defaultSymptomTextTranslations(
 
 export function listSymptomDefinitions(): SymptomDefinition[] {
   const definitions: SymptomDefinition[] = [];
-  for (const symptom of DEFAULT_SYMPTOM_SOURCE) {
+  for (const symptom of DEFAULT_SYMPTOM_ENTRIES) {
     definitions.push(cloneDefinition(symptom.definition));
   }
   return definitions;
