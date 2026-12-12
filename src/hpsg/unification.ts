@@ -3927,6 +3927,18 @@ function preposedActionPositions(calendar: HpsgSynsem, target: HpsgSynsem) {
   return clocks;
 }
 
+/** A measured negative activity can select its own cadence and
+ * subsequent calendar. Once the cadence is bound the Amount remains
+ * on that exact Action even though it no longer heads a Dose. */
+function signedActionAmount(
+  target: HpsgSynsem, owner: AdviceFrame, head?: HpsgDoseFeature
+): boolean {
+  return !!target.valence.instructionAmounts?.some(({ dose }) => {
+    const binding = dose.actionBinding;
+    return (!head || head === dose) && binding?.frame === owner && owner.args.indexOf(binding.argument) >= 0;
+  });
+}
+
 /** An adjacent complete calendar phrase fills its selected Action's Time.
  * Medication withholding retains its target operation; an ordinary procedure
  * owns the same authored constituent without conditioning another Dose. */
@@ -4013,7 +4025,8 @@ function selectedActionCalendarDaughters(
         ? (frame.span.end === last.sourceEnd || weekdays && last.eventAdjunctParticle &&
           frame.span.end === targetSign.tokens[targetSign.tokens.length - 2]?.sourceEnd) &&
           frame.args.some(isCadenceArgument) && target.valence.instructionDirectives?.some(d =>
-            d.frame === frame && !d.dependent && d.activityForm !== "nonfinite")
+            d.frame === frame && !d.dependent &&
+            (d.activityForm !== "nonfinite" || signedActionAmount(target, frame)))
         : (temporal?.clocks?.length || eventPoint) && (frame.span.end === last.sourceEnd ||
           pointGuard?.sourceEnd === last.sourceEnd) && timedProcedurePoint(frame, target)) : undefined;
     // A calendar and its own exact clock restrict the same occurrences.
@@ -10111,9 +10124,7 @@ function finalizeCombinedSynsem(
     const link = selectedActionLink(synsem, signed[signed.length - 2], owner);
     // A nonfinite list member that actually owns a measured Amount
     // still licenses the cadence of its own signed occurrence.
-    const bound = synsem.head.dose?.actionBinding;
-    const measured = bound?.frame === owner && owner.args.indexOf(bound.argument) >= 0 &&
-      synsem.valence.instructionAmounts?.some(item => item.dose === synsem.head.dose);
+    const measured = synsem.head.dose && signedActionAmount(synsem, owner, synsem.head.dose);
     const directive = synsem.valence.instructionDirectives?.find(d =>
       d.frame === owner && !d.dependent && (d.activityForm !== "nonfinite" || measured));
     if (link && !link.implicit && directive && link.sourceRange.end <= owner.span.start &&
@@ -10132,9 +10143,8 @@ function finalizeCombinedSynsem(
         relationView = undefined;
         // An Amount already bound on the negative directive remains
         // in instructionAmounts. It cannot also head another dose.
-        const dose = selected.head.dose, binding = dose?.actionBinding;
-        const internal = binding?.frame === local && local.args.indexOf(binding.argument) >= 0 &&
-          selected.valence.instructionAmounts?.some(item => item.dose === dose);
+        const dose = selected.head.dose;
+        const internal = dose && signedActionAmount(selected, local, dose);
         const doseRanges = internal ? undefined : selected.valence.temporal?.doseRanges;
         synsem = { ...selected, head: { ...selected.head, schedule: undefined, dose: internal ? undefined : dose },
           valence: { ...selected.valence, temporal: doseRanges?.length ? { doseRanges } : undefined } };
