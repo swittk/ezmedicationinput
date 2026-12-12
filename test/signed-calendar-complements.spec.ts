@@ -250,3 +250,53 @@ it("excludes Monday only for a definite matching prohibited clock", () => {
     }
   }
 });
+
+it("keeps a meal with the prohibited clock alternatives and the standing dose at its own event", () => {
+  const warning = "No alcohol or taking 1 tablet daily at 8 am or 8 pm ";
+  const after = warning + "before breakfast.";
+  const clock = { ...query, eventClock: { CM: "08:00", CV: "18:00", HS: "22:00" } };
+  for (const [source, anchor, event, time] of [
+    ["Take 1 tablet daily. " + warning + "before meals.", undefined, "C", "08:00"],
+    ["Take 1 tablet after dinner daily. " + after, "PCV", "CM", "18:00"],
+    ["Take 1 tablet at bedtime daily. " + after, "HS", "CM", "22:00"],
+    ["Take 1 tablet daily. " + warning + "before breakfast on Monday.", undefined, "CM", "08:00"],
+    ["รับประทาน 1 เม็ด วันละครั้ง ห้ามดื่มสุราหรือรับประทาน 1 เม็ด วันละครั้ง เวลา 08:00 หรือ 20:00 ก่อนอาหารเช้า", undefined, "CM", "08:00"]
+  ] as const) for (const input of views(parseSig(source))) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    expect(members[0].choice).toBeUndefined();
+    expect(members[0].schedule?.recurrence?.anchors).toEqual(anchor ? [anchor] : undefined);
+    const target = members[0].syntax!.instructionGraph!.actions[1];
+    expect(target).toMatchObject({ predicate: { lemma: "take" }, polarity: "negate" });
+    expect(target.args).toContainEqual(expect.objectContaining({ role: "time", relation: "before", normalized: event }));
+    expect(nextDueDoses(input, clock)).toEqual(daily.map(d => d.replace("08:00", time)));
+    expect(calculateTotalUnits({ ...clock, ...week, dosage: input }))
+      .toMatchObject({ totalUnits: 7, unit: "tab", quantityKind: "scheduled" });
+  }
+  for (const input of views(parseSig(after))) {
+    expect(onlyWarnings(input).actions[1]).toMatchObject({ predicate: { lemma: "take" }, polarity: "negate" });
+  }
+});
+
+it("keeps the course on the signed clock choice and preserves the open standing dose", () => {
+  const lead = "Take 1 tablet daily. No alcohol or taking 1 tablet daily at 8 am or 8 pm";
+  for (const suffix of [" for 7 days.", " before breakfast for 7 days."]) {
+    for (const input of views(parseSig(lead + suffix))) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+      const actions = member.syntax!.instructionGraph!.actions;
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["drink", "take"]);
+      for (const action of actions) {
+        expect(action.polarity).toBe("negate");
+        expect(action.args).toContainEqual(expect.objectContaining({
+          role: "duration", relation: "for", quantity: { value: 7, unit: "d" }
+        }));
+      }
+      expect(actions[1].args).toContainEqual(expect.objectContaining({ role: "time", text: "at 8 am or 8 pm" }));
+      const beyond = { ...query, from: "2027-01-12T00:00:00Z" };
+      expect(nextDueDoses(input, beyond)[0]).toBe("2027-01-12T08:00:00+00:00");
+      expect(calculateTotalUnits({ ...query, ...week, durationValue: 14, dosage: input }))
+        .toMatchObject({ totalUnits: 14, unit: "tab", quantityKind: "scheduled" });
+    }
+  }
+});
