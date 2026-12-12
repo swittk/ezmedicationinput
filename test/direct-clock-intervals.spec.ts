@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+import {
+  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse,
+  nextDueDoses, parseSig, toFhirR5Dosages
+} from "../src";
+
+function orders(source: string) {
+  const p = parseSig(source);
+  const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  return [p.meta.canonical.course!, wire(p.fhir), wire(p.fhirNext), wire(toFhirR5Dosages(p.fhir, p.course))];
+}
+
+const start = "2027-01-04T00:00:00Z";
+const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 16, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+
+describe("Direct clock intervals and independent amounts", () => {
+  it.each([
+    "Take 1 tablet 8 pm to 10 pm.",
+    "Take 1 tablet 8 pm to 2 am.",
+    "Take 1 tablet 20:00 to 22:00.",
+    "รับประทาน 1 เม็ด 20:00 ถึง 22:00",
+    "รับประทาน 1 เม็ด ๒๐:๐๐ ถึง ๒๒:๐๐"
+  ])("requires an actual cadence within %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(rows[0].schedule?.recurrence?.clockWindow).toEqual({
+        start: "20:00:00", end: source.includes("2 am") ? "02:00:00" : "22:00:00", endInclusive: true
+      });
+      expect(nextDueDoses(order, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage: order }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+
+  it.each([
+    "Take 8 pm to 10 pm.",
+    "8 pm to 10 pm.",
+    "Rinse 8 pm to 10 pm.",
+    "Call the clinic 8 pm to 10 pm.",
+    "รับประทานยา 20:00 ถึง 22:00",
+    "รับประทานยา ๒๐นาฬิกา ถึง ๒๒นาฬิกา"
+  ])("does not turn a clock endpoint into a dose in %s", source => {
+    for (const order of orders(source)) {
+      const stages = importCanonicalCourse(order).stages;
+      for (const stage of stages) for (const row of stage.administrations)
+        expect(row.amounts?.length ?? 0).toBe(0);
+      expect(nextDueDoses(order, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage: order }))
+        .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+    }
+  });
+
+  it.each([
+    "Take 1 tablet 8 pm to 2 tablets at 10 pm.",
+    "Take 1 tablet 8 pm, 2 at 10 pm.",
+    "Take 1 tablet 8 pm to 2 at 10 pm.",
+    "รับประทาน 1 เม็ด 20:00 ถึง 2 เม็ด เวลา 22:00"
+  ])("keeps two separately timed doses in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+      expect(rows.map(row => row.schedule?.recurrence?.clocks)).toEqual([["20:00:00"], ["22:00:00"]]);
+      expect(calculateTotalUnits({ ...query, dosage: order })).toMatchObject({ totalUnits: 21, unit: "tab" });
+    }
+  });
+
+  it("counts a stated half-hour cadence through the final clock", () => {
+    for (const order of orders("Take 1 tablet every 30 minutes 8 pm to 10 pm.")) {
+      expect(nextDueDoses(order, query).slice(0, 6)).toEqual([
+        "2027-01-04T20:00:00+00:00", "2027-01-04T20:30:00+00:00", "2027-01-04T21:00:00+00:00",
+        "2027-01-04T21:30:00+00:00", "2027-01-04T22:00:00+00:00", "2027-01-05T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...query, dosage: order })).toMatchObject({ totalUnits: 35, unit: "tab" });
+    }
+  });
+
+  it("keeps a separate incomplete medication interval off the standing calendar", () => {
+    for (const order of orders("Take 1 tablet at 8 am and 9 pm. Take 8 pm to 10 pm.")) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(2);
+      expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[1].amounts?.length ?? 0).toBe(0);
+      expect(rows[1].schedule?.recurrence?.clockWindow).toEqual({
+        start: "20:00:00", end: "22:00:00", endInclusive: true
+      });
+      expect(nextDueDoses(order, query).slice(0, 3)).toEqual([
+        "2027-01-04T08:00:00+00:00", "2027-01-04T21:00:00+00:00", "2027-01-05T08:00:00+00:00"
+      ]);
+      expect(() => calculateTotalUnits({ ...query, dosage: order }))
+        .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 8 am and 9 pm. Call the clinic 8 pm to 10 pm.",
+    "Take 1 tablet at 8 am and 9 pm. Call the clinic between 8 pm and 10 pm.",
+    "Take 1 tablet at 8 am and 9 pm. Call the clinic from 8 pm to 10 pm.",
+    "Take 1 tablet at 8 am and 9 pm. Call the clinic 8 pm to 10 pm on Friday.",
+    "Take 1 tablet at 8 am and 9 pm. Call the clinic 8 pm to 10 pm if dizzy.",
+    "Take 1 tablet at 8 am and 9 pm. Call your doctor 8 pm to 10 pm.",
+    "Take 1 tablet at 8 am and 9 pm. Rinse your mouth 8 pm to 10 pm.",
+    "รับประทาน 1 เม็ด เวลา 08:00 และ 21:00. โทรหาแพทย์ 20:00 ถึง 22:00",
+    "รับประทาน 1 เม็ด เวลา 08:00 และ 21:00. โทรหาแพทย์ตั้งแต่ 20:00 ถึง 22:00",
+    "รับประทาน 1 เม็ด เวลา 08:00 และ 21:00. บ้วนปาก 20:00 ถึง 22:00"
+  ])("attaches both clock boundaries to the independent instruction in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "21:00:00"]);
+      expect(rows[0].schedule?.recurrence?.clockWindow).toBeUndefined();
+      const actions = rows[0].syntax!.instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0].args).toContainEqual(expect.objectContaining({ role: "time", normalized: "20:00–22:00" }));
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(order, "long", { locale, realizationMode: "normalized" });
+        expect(text).toMatch(/20:00.+22:00/);
+      }
+      expect(nextDueDoses(order, query).slice(0, 3)).toEqual([
+        "2027-01-04T08:00:00+00:00", "2027-01-04T21:00:00+00:00", "2027-01-05T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ ...query, dosage: order })).toMatchObject({ totalUnits: 14, unit: "tab" });
+    }
+  });
+});
