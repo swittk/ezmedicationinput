@@ -1,5 +1,5 @@
 import { relationHasGrammarFeature } from "../relation-terminology";
-import { AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
+import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
 import { selectedActionOrigin } from "./action-binding";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgSign } from "./signature";
@@ -99,7 +99,8 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
   if (!first) return;
   let previous = first, through = 0, sourceEnd = 0, activityGovernor = false;
   let coordinated: Map<AdviceFrame, AdviceFrame[]> | undefined, coordinatedCount = 0;
-  let terminalDelimiter = -1;
+  let terminalDelimiter = -1, requiredThrough = 0;
+  let localDurations: Map<AdviceFrame, AdviceArgument> | undefined;
   let members: Member[] | undefined, unmarked = false, markedOnly = true, negative = false;
   let linkEnds: Uint8Array | undefined;
   let linkStart = -1, linkEnd = -1, temporalEnd = 0;
@@ -124,8 +125,9 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
       } else if (marked) markedOnly = false;
     } else if (marked) markedOnly = false;
     let sequence = false, other = false, conjunction = false, otherLink = false;
-    const crossed = through > i;
-    for (const { sign } of entries) {
+    const crossed = through > i, requiredCrossing = requiredThrough > i;
+    for (let j = 0; j < entries.length; j++) {
+      const sign = entries[j].sign;
       if (!sign) continue;
       const { head, cont, valence, nonlocal } = sign.synsem;
       const syntax = cont.eventSyntax;
@@ -145,11 +147,33 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
       if (frontOpen && front && i >= front.start && (head.dose || head.schedule || head.method && sign !== front.nominal &&
           valence.instructionActions?.[0]?.predicate.lemma !== front.target.predicate.lemma)) frontOpen = false;
       if (sign.span.end > through) through = sign.span.end;
+      // The route lexer emits longer aliases first. A duplicate Route may
+      // include the incident separator in its span. Both daughters remain
+      // available to the preceding member; neither crosses the next head.
+      let required = sign.span.end;
+      if (sign.type === "route-sign" && head.route && required > i + 1) {
+        const shorter = entries[j + 1]?.sign, route = shorter?.synsem.head.route;
+        if (shorter?.type === "route-sign" && shorter.span.end === required - 1 &&
+            route && route.code === head.route.code && route.text === head.route.text) required--;
+      }
+      if (required > requiredThrough) requiredThrough = required;
+
       if ((head.schedule || valence.temporal) && sign.span.end > temporalEnd) temporalEnd = sign.span.end;
       // An interval before a second measured head may introduce its
       // phase. Retaining both Action origins does not establish which
       // member owns the interval. Keep that attachment in competition.
-      if (valence.relativeInterval || valence.instructionCondition || cont.condition || cont.clinicalAdjunct?.condition ||
+      if (valence.relativeInterval) {
+        const range = valence.relativeInterval.sourceRange, measure = head.schedule?.relativeAdministrationInterval;
+        if (!members || valence.relativeInterval.relation !== AdviceRelation.In || !measure ||
+            previous.predicate.semanticClass === "administration" || previous.span.start >= range.start ||
+            previous.span.end < range.end) return;
+        const local = previous.args.find(arg => arg.role === AdviceArgumentRole.Duration && !arg.relation &&
+          arg.quantity?.value === measure.value && arg.quantity.unit === measure.unit &&
+          arg.span?.end === range.end && arg.span.start >= range.start);
+        if (!local || localDurations?.has(previous) && localDurations.get(previous) !== local) return;
+        (localDurations ??= new Map()).set(previous, local);
+      }
+      if (valence.instructionCondition || cont.condition || cont.clinicalAdjunct?.condition ||
           nonlocal?.scopeRequirements?.length || valence.prn || valence.instructionReferences ||
           valence.instructionSiteEllipsis || head.method?.doseReference || sign.type === "guard-marker-sign" ||
           sign.selectedScheduleDaughters?.length) return;
@@ -196,7 +220,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
       continue;
     }
     if (sequence) {
-      if (crossed || other || sourceEnd > tokens[i].sourceStart || i + 1 === limit) markedOnly = false;
+      if (requiredCrossing || other || sourceEnd > tokens[i].sourceStart || i + 1 === limit) markedOnly = false;
       else {
         linkStart = i;
         linkEnd = i + 1;
@@ -255,6 +279,9 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
         if (!action || selectedActionOrigin(action) !== member.origin || action.span.start !== start) return false;
         const end = next ? tokens[next.delimiter ?? next.start].sourceStart : tokens[limit - 1].sourceEnd;
         const locals = coordinated?.get(member.origin);
+        const duration = localDurations?.get(member.origin);
+        if (duration && (root.synsem.head.schedule?.relativeAdministrationInterval ||
+            action.args.indexOf(duration) < 0)) return false;
         let previousEnd = action.span.end;
         if (locals) for (const local of locals) {
           const selectedLocal = actions[cursor++];
