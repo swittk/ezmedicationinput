@@ -34,7 +34,7 @@ export function ownsAdministrationAmount(sign: HpsgSign, endpoint: HpsgInstructi
   return ownsSelectedAmount(sign.synsem, endpoint);
 }
 
-function ownsSelectedAmount(synsem: HpsgSynsem, endpoint: HpsgInstructionRelationEndpoint): boolean {
+export function ownsSelectedAmount(synsem: HpsgSynsem, endpoint: HpsgInstructionRelationEndpoint): boolean {
   const dose = synsem.head.dose;
   if (!dose || dose.attachmentClass === "procedure" || synsem.head.method?.headClass === "procedure" ||
       dose.value === undefined && !dose.range && !dose.clinicalQuantity ||

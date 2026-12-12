@@ -17,9 +17,9 @@ import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
-import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
+import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, selectedPrnRepeatTime, intrinsicActionDirective, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -7164,6 +7164,17 @@ function allDirectiveArgumentsLocal(sign: HpsgSign,
   return true;
 }
 
+/** A selected cadence in a gap between measured preparatory arguments
+ * belongs to that head, independent of the order of attachment. */
+export function internalPreparationCadence(owner: AdviceFrame, recurrence: TextRange): boolean {
+  return owner.span.start < recurrence.start && recurrence.end < owner.span.end &&
+    owner.args.some(arg => arg.relation && arg.span && recurrence.end <= arg.span.start &&
+      (arg.quantity?.unit || arg.components?.some(part => part.role === "amount")) &&
+      (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material ||
+        arg.role === AdviceArgumentRole.Destination)) &&
+    !owner.args.some(arg => arg.span && arg.span.start < recurrence.end && recurrence.start < arg.span.end);
+}
+
 /** A separately measured administration leaves the selected
  * cadence inside the original preparation frame.
  * Only the very recurrence that fills the gap between selected arguments
@@ -7185,13 +7196,7 @@ export function localPreparationSchedule(
   const duration = bounds?.length === 1 && bounds[0].kind === "duration" && !bounds[0].selectedScope &&
     schedule.duration && schedule.durationUnit && !independent ? bounds[0] : undefined;
   const recurrence = procedureRecurrence(value, duration?.sourceRange);
-  if (!recurrence || owner.span.start >= recurrence.start || recurrence.end >= owner.span.end ||
-      !owner.args.some(arg => arg.relation && arg.span && recurrence.end <= arg.span.start &&
-        (arg.quantity?.unit || arg.components?.some(part => part.role === "amount")) &&
-        (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material ||
-          arg.role === AdviceArgumentRole.Destination)) ||
-      owner.args.some(arg => arg.span && arg.span.start < recurrence.end && recurrence.start < arg.span.end))
-    return value;
+  if (!recurrence || !internalPreparationCadence(owner, recurrence)) return value;
   const time = selectedCadenceTimeArgument(value, recurrence, owner.args, sourceText(recurrence.start, recurrence.end));
   const args = owner.args.slice();
   args.splice(args.findIndex(arg => arg.span && recurrence.end <= arg.span.start), 0, time);
@@ -8922,6 +8927,30 @@ function finalizeCombinedSynsem(
         if (edge.from.action && guard.frames.length === 1 &&
             selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(edge.from.action)) return undefined;
       }
+    }
+  }
+  // An earlier preparation must not supply its own internal recurrence
+  // to a separately measured, independently timed recipient. Nor may that
+  // preparation lift the recipient's Time back across the signed sequence.
+  const prepTiming = synsem.valence.temporal;
+  if (synsem.head.dose && !synsem.head.dose.defaulted && prepTiming?.recurrenceRanges?.length &&
+      synsem.valence.instructionAmounts?.length && synsem.head.schedule) {
+    const count = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
+    for (let i = 0; i < count; i++) {
+      const edge = relationView ? relationView.relationAtSlot(i) : synsem.cont.instructionRelations![i];
+      if (!edge || edge.implicit || edge.kind !== AdviceRelation.Then || !edge.from.action ||
+          !ownsSelectedAmount(synsem, edge.to)) continue;
+      const owner = edge.from.action;
+      const amount = edge.to.administration ? edge.to.sourceRange : synsem.head.dose.actionBinding?.argument.span;
+      if (!amount || edge.sourceRange.end > amount.start || owner.polarity || owner.modality ||
+          !synsem.valence.instructionAmounts.some(({ dose }) => dose.actionBinding?.frame === owner &&
+            intrinsicPreparationAmount(dose))) continue;
+      if (!prepTiming.recurrenceRanges.some(range => range.end <= edge.sourceRange.start &&
+          internalPreparationCadence(owner, range))) continue;
+      if (prepTiming.clocks?.some(clock => amount.end <= clock.sourceRange.start) ||
+          prepTiming.eventAnchors?.some(event => amount.end <= event.sourceRange.start) ||
+          owner.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span && amount.end <= arg.span.start))
+        return undefined;
     }
   }
   synsem = completeSelectedProcedureCoordination(left, right, synsem, relationView);

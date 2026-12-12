@@ -26,8 +26,8 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
-import { boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
+import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem, localPreparationSchedule, internalPreparationCadence } from "./unification";
+import { intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
@@ -2345,6 +2345,7 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
             schedule?.when && schedule.when.indexOf(anchor.event) >= 0 && anchor.sourceRange.start >= target.sourceRange.start &&
             anchor.sourceRange.end <= target.sourceRange.end));
       let selected = delayedPoint || localClock || localEvent || localWeekday || !schedule || target.synsem.valence.prn?.enabled ||
+        index === link.to && localPreparationBeforeDose(donor.synsem, target.synsem, link) ||
         exceedsSelectedEventPositions(donor, target) ? target : shareSchedule(target, donor, monthly ? MONTHLY_CADENCE : countedEvent ? [...CADENCE, "when"] : CADENCE, context);
       if (unboundedPoint(selected) && (selected.synsem.valence.relativeInterval ||
           selected.synsem.head.schedule?.relativeAdministrationInterval))
@@ -6645,6 +6646,29 @@ function fuseRepeatedQualifierMembers(
   return result;
 }
 
+/** Only an independently timed, authored dose can close the local
+ * argument of an earlier non-dose preparation. The same typed evidence
+ * bars phase inheritance before those measured daughters compose. */
+function localPreparationBeforeDose(
+  original: HpsgSynsem, b: HpsgSynsem, link: HpsgUtteranceLink
+): boolean {
+  const dose = original.head.dose, bound = dose?.actionBinding;
+  const after = b.valence.temporal, span = bound?.argument.span;
+  if (!dose || !bound?.preparation || bound.administration || !original.head.schedule ||
+      link.kind !== "sequence" || link.implicit || link.condition || !b.head.dose || b.head.dose.defaulted ||
+      original.head.method || original.cont.condition || original.cont.guard || original.valence.prn ||
+      original.cont.clinicalAdjunct || bound.frame.polarity || bound.frame.modality ||
+      b.head.dose.attachmentClass === "procedure" || b.head.method?.headClass === "procedure" ||
+      b.head.dose.actionBinding?.preparation && !b.head.dose.actionBinding.administration ||
+      !b.head.schedule || after?.doseRanges?.length !== 1 ||
+      !(after.recurrenceRanges?.length || after.clocks?.length || after.eventAnchors?.length) ||
+      !intrinsicPreparationAmount(dose)) return false;
+  const prior = original.valence.temporal;
+  return !!span && prior?.doseRanges?.length === 1 && span.start === prior.doseRanges[0].start &&
+    span.end === prior.doseRanges[0].end && !!prior.recurrenceRanges?.some(range =>
+      internalPreparationCadence(bound.frame, range));
+}
+
 /** The actual reference Time makes its measured action a continuation of the
  * preceding instruction program. The existing reference binder selects its
  * primary administration; no follow-up date or second regimen is invented. */
@@ -6672,6 +6696,20 @@ function fuseReferencedMembers(
       attachmentClass: b.head.dose ? "procedure" : dose.attachmentClass
     } }
   }, true, true);
+  // Once the other endpoint has its own timed dose, a provisional
+  // numeric daughter can close against its actual preparatory license.
+  // A separately dose-defining Action keeps its own administration.
+  let timed = false;
+  if (dose && localPreparationBeforeDose(original, b, link)) {
+    const selected = localPreparationSchedule({ ...original,
+      head: { ...original.head, dose: { ...dose, attachmentClass: "procedure" } },
+      valence: { ...original.valence, temporal: { ...original.valence.temporal, doseRanges: undefined } }
+    }, context.deps.sourceText, true);
+    if (!selected.head.schedule) {
+      left = changedMember(left, selected);
+      timed = true;
+    }
+  }
   const a = left.synsem, binding = a.head.dose?.actionBinding;
   const followUp = b.head.dose?.actionBinding;
   const preparation = binding?.preparation && !b.head.dose &&
@@ -6682,7 +6720,7 @@ function fuseReferencedMembers(
       selectedActionOrigin(action) === selectedActionOrigin(binding.frame)) : undefined;
   const amountRange = followUp ? followUp.argument.span
     : b.valence.temporal?.doseRanges?.length === 1 ? b.valence.temporal.doseRanges[0] : undefined;
-  // An untimed preparation can accompany a different, authored Amount. The
+  // An untimed or locally timed preparation can accompany a different, authored Amount. The
   // ordinary daughter unifier must retain that administration's actual owner.
   const independentPreparation = Boolean(preparedAction && b.head.dose && amountRange &&
     right.sourceRange.start <= amountRange.start && amountRange.end <= right.sourceRange.end &&
@@ -6690,12 +6728,12 @@ function fuseReferencedMembers(
     !a.cont.clinicalAdjunct && !a.cont.scopedAdministrations?.length &&
     preparedAction.polarity !== AdvicePolarity.Negate && !preparedAction.modality &&
     preparedAction.force !== AdviceForce.Warning && preparedAction.force !== AdviceForce.Caution &&
-    !a.valence.instructionActions?.some(action => action.args.some(argument => temporalArgument(argument, action))) &&
+    (timed || !a.valence.instructionActions?.some(action => action.args.some(argument => temporalArgument(argument, action)))) &&
     b.head.dose.attachmentClass !== "procedure" && b.head.method?.headClass !== "procedure" &&
     (followUp ? b.head.method?.sourceRange &&
       selectedActionOwnsMethod(followUp.administration ?? followUp.frame, b.head.method)
       : !b.head.method && !b.head.dose.defaulted && b.head.dose.unit &&
-        b.head.route?.sourceRange && b.head.route.attachmentClass !== "procedure") &&
+        (timed || b.head.route?.sourceRange && b.head.route.attachmentClass !== "procedure")) &&
     (link.kind === "sequence" || link.kind === "coordination" || link.kind === "independent"));
   const reference = (link.kind === "sequence" || link.kind === "independent") && binding && followUp &&
     b.valence.instructionReferences?.some(value => selectedActionOrigin(value.frame) ===

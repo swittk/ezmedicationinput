@@ -226,6 +226,17 @@ export function selectedClauseDose(sign: HpsgSign): HpsgDoseFeature | undefined 
   return dose;
 }
 
+/** A number-only daughter may carry the full selected binding without
+ * the attachment class of its lexical preparation. */
+export function intrinsicPreparationAmount(dose: HpsgDoseFeature): HpsgDoseFeature | undefined {
+  const binding = dose.actionBinding;
+  if (!binding?.preparation || binding.administration) return;
+  const lexical = actionLexicalValences.get(selectedActionOrigin(binding.frame))?.dose;
+  return lexical?.attachmentClass === "procedure" && lexical.actionBinding?.argument === binding.argument &&
+    lexical.value === dose.value && lexical.unit === dose.unit && lexical.comparator === dose.comparator &&
+    equalStructuredValues(lexical.range, dose.range) ? lexical : undefined;
+}
+
 /** Intrinsic Duration valence belongs to the selected authored head. */
 export function selectedActionLocalDuration(frame: AdviceFrame): AdviceArgument | undefined {
   return actionLexicalValences.get(selectedActionOrigin(frame))?.localDuration;
