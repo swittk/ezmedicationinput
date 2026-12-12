@@ -2926,20 +2926,25 @@ function trailingTimeArgument(
 const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // A terminal, governed duration closes the preceding temporal complement.
   // A measured lead before the event remains part of the time itself.
-  const followingDuration = c.relIndex >= c.argumentStart && c.relationTargetEnd < c.segmentEnd &&
-    relationHasGrammarFeature(c.relation, "timeComplement") && c.duration?.relation === AdviceRelation.For &&
-    c.duration.span?.start === c.offset + c.parts[c.relationTargetEnd].sourceStart &&
-    c.duration.span.end === c.offset + c.parts[c.segmentEnd - 1].sourceEnd ? c.duration : undefined;
+  let followingDuration: AdviceArgument | undefined;
+  if (c.relIndex >= c.argumentStart && c.relationTargetEnd < c.segmentEnd &&
+      relationHasGrammarFeature(c.relation, "timeComplement") &&
+      actionArgumentRelation(key(c.parts[c.relationTargetEnd])) === AdviceRelation.For) {
+    const duration = c.duration?.span?.start === c.offset + c.parts[c.relationTargetEnd].sourceStart
+      ? c.duration : durationArgumentAt(c.parts, c.relationTargetEnd, c.segmentEnd, c.input, c.offset);
+    if (duration?.span?.end === c.offset + c.parts[c.segmentEnd - 1].sourceEnd)
+      followingDuration = { ...duration, relation: AdviceRelation.For };
+  }
   const timeEnd = followingDuration ? c.relationTargetEnd : c.segmentEnd;
   let time = trailingTimeArgument(c.parts, c.argumentStart, timeEnd, c.input, c.options, c.relIndex, c.relation, c.offset);
   let selectedDuration = time ? followingDuration : undefined;
   let ownsTemporalTail = selectedDuration !== undefined;
-  if (!selectedDuration && time && !time.argument.quantity && c.duration?.span) {
+  if (time && !time.argument.quantity && c.duration?.span && (!followingDuration || !c.duration.relation)) {
     const measuredRelationIndex = partIndexAfterAbsoluteSourceEnd(c.parts, c.duration.span.end, c.offset);
     const relationToken = measuredRelationIndex === undefined ? undefined : c.parts[measuredRelationIndex];
     const measuredRelation = relationToken ? actionArgumentRelation(key(relationToken)) : undefined;
     const start = partIndexForAbsoluteSourceStart(c.parts, c.duration.span.start, c.offset);
-    const event = timeArgumentFromParts(c.parts, time.start, c.segmentEnd, c.input, true, c.options);
+    const event = timeArgumentFromParts(c.parts, time.start, timeEnd, c.input, true, c.options);
     if (measuredRelationIndex !== undefined && measuredRelationIndex < time.start &&
         (measuredRelation === AdviceRelation.Before || measuredRelation === AdviceRelation.After) &&
         c.parts.slice(measuredRelationIndex + 1, time.start).every(part => EVENT_ARTICLE_TOKENS.has(key(part))) &&
@@ -2949,10 +2954,10 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       if (c.duration.relation) {
         selectedDuration = c.duration;
         time = { start, argument: { ...time.argument, relation: measuredRelation,
-          span: time.argument.span ?? rangeFor(c.parts, time.start, c.segmentEnd, c.offset) } };
+          span: time.argument.span ?? rangeFor(c.parts, time.start, timeEnd, c.offset) } };
       } else {
-        const text = sourceFor(c.parts, start, c.segmentEnd, c.input);
-        const span = rangeFor(c.parts, start, c.segmentEnd, c.offset);
+        const text = sourceFor(c.parts, start, timeEnd, c.input);
+        const span = rangeFor(c.parts, start, timeEnd, c.offset);
         time = { start, argument: c.duration.quantity
           ? { ...time.argument, relation: measuredRelation, quantity: c.duration.quantity,
               ...(event ? { normalized: event.normalized } : {}), text, span }

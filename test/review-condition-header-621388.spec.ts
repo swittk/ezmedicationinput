@@ -135,6 +135,22 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
     }
   });
 
+  it("keeps the measured lead once with a restricted clock label", () => {
+    const anchor = "08:00 only on Mondays", complete = "15 minutes before " + anchor;
+    for (const label of [anchor, complete]) {
+      const graph: CanonicalInstructionGraph = { sourceLocale: "en", sourceText: "", actions: [{
+        force: AdviceForce.Instruction, predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+        sourceText: "", span: { start: 0, end: 0 }, args: [{ role: AdviceArgumentRole.Time, relation: AdviceRelation.Before,
+          normalized: "08:00", text: label, quantity: { value: 15, unit: "min" }, i18n: { en: label } }]
+      }] };
+      for (const input of views(importCanonicalCourse([{ extension: [buildInstructionGraphExtension(graph)!] }]))) {
+        const rendered = preview(input, "en");
+        expect(rendered).toContain(complete);
+        expect(rendered.match(/15/g)).toHaveLength(1);
+      }
+    }
+  });
+
   it("keeps a timed guard with the selected clinic call in a longer instruction", () => {
     const source = "If dizzy, call the clinic", start = source.indexOf("call");
     const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",

@@ -772,15 +772,16 @@ function separatedFrequencyRangeAt(
   const next = context.tokens[cursor];
   if (!next) return undefined;
   const lower = normalizeTokenLower(next);
-  if (EVERY_INTERVAL_TOKENS.has(lower)) {
+  if (EVERY_INTERVAL_TOKENS.has(lower) || FREQUENCY_CONNECTOR_WORDS.has(lower)) {
     const interval = countedIntervalAt(context, cursor);
     if (interval?.unresolved) return interval;
-    return interval ? {
+    if (interval) return {
       end: interval.end,
       schedule: withCountedCadence(interval.schedule, low, high),
       rule: "hpsg.lex.schedule.separatedFrequencyRange",
       score: 22 + interval.score
-    } : undefined;
+    };
+    if (EVERY_INTERVAL_TOKENS.has(lower)) return undefined;
   }
 
   const unitIndex = SCHEDULE_UNIT_SEPARATOR_TOKENS.has(lower) || FREQUENCY_CONNECTOR_WORDS.has(lower)

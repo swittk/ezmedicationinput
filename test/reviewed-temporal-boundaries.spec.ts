@@ -3006,6 +3006,41 @@ describe("FULL6280349120 timing relations and registered wording", () => {
     }
   });
 
+  it("keeps the measured bedtime lead separate from the following course duration", () => {
+    const source = "Reinsert the ring 15 minutes before bedtime for 3 weeks";
+    for (const input of views(parseSig(source))) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      const args = member.syntax!.instructionGraph!.actions[0].args;
+      expect(args).toHaveLength(3);
+      expect(args.find(arg => arg.role === AdviceArgumentRole.Object)?.text).toBe("the ring");
+      expect(args.find(arg => arg.role === AdviceArgumentRole.Time)).toMatchObject({
+        text: "15 minutes before bedtime", relation: AdviceRelation.Before,
+        conceptId: "bedtime", quantity: { value: 15, unit: "min" }, span: { start: 18, end: 43 }
+      });
+      expect(args.find(arg => arg.role === AdviceArgumentRole.Duration)).toMatchObject({
+        text: "for 3 weeks", relation: AdviceRelation.For, quantity: { value: 3, unit: "wk" },
+        span: { start: 44, end: source.length }
+      });
+      expect(member.schedule).toBeUndefined();
+      once(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }), source);
+    }
+  });
+
+  it("keeps the whole count range on each meal without choosing a daily count", () => {
+    for (const phrase of ["1 or 2 times per meal", "once or twice per meal", "1 or 2 times every meal"]) {
+      for (const input of views(parseSig("Take 1 tablet " + phrase))) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+        expect(member.schedule?.recurrence?.count).toBeUndefined();
+        expect(member.additionalInstructions?.map(row => row.text)).toEqual([phrase]);
+        once(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase(), phrase);
+      }
+    }
+    for (const input of views(parseSig("Take 1 tablet 1 or 2 times per day")))
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence)
+        .toMatchObject({ frequency: 1, frequencyMax: 2, period: 1, periodUnit: "d" });
+  });
+
   it("I08 retains the measured Before offset once on a weekday-qualified meal", () => {
     const phrase = "15 minutes before breakfast every Monday";
     for (const label of ["breakfast every Monday", phrase]) {

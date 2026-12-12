@@ -621,6 +621,13 @@ export function instructionDirectivePrefixCoversSource(
 }
 
 /** The whole remainder must be one recurrence or a distributive weekday list. */
+/** A restriction can introduce a qualified anchor. Leave the modifier in
+ * the original label and validate the complete complement after it. */
+function timeQualifierStart(tokens: readonly LexToken[], start: number, limit: number): number {
+  return start + 1 < limit && lexicalClasses.treatmentPeriodRestrictors.indexOf(normalizeTokenLower(tokens[start])) >= 0
+    ? start + 1 : start;
+}
+
 function suppliedCadenceQualifier(tokens: readonly LexToken[], start: number, limit: number, lead: string): boolean {
   if (start + 1 === limit) return FREQUENCY_ADVERB_UNITS_DATA.has(lead);
   if (!EVERY_INTERVAL_TOKENS_DATA.has(lead)) {
@@ -688,6 +695,7 @@ function suppliedTimeAnchor(
     // The selected event qualifier uses the same parentheses as a clock qualifier.
     // Keep its entire wording; inspect only the registered relation inside them.
     if (tokens[qualifierStart]?.lower === "(" && tokens[limit]?.lower === ")") qualifierStart++;
+    qualifierStart = timeQualifierStart(tokens, qualifierStart, limit);
     const qualifierLead = normalizeTokenLower(tokens[qualifierStart]);
     if (quantity && suppliedCadenceQualifier(tokens, qualifierStart, limit, qualifierLead)) return anchorLabel;
     const qualifier = resolveActionRelationSurface(qualifierLead);
@@ -719,6 +727,7 @@ function suppliedTimeAnchor(
     if (clockTokens[qualifierStart]?.lower === "(" &&
         clockTokens[clockContext.limit]?.lower === ")") qualifierStart++;
     if (!quantity || qualifierStart >= clockContext.limit) return undefined;
+    qualifierStart = timeQualifierStart(clockTokens, qualifierStart, clockContext.limit);
     const qualifierLead = normalizeTokenLower(clockTokens[qualifierStart]);
     const qualifier = resolveActionRelationSurface(qualifierLead);
     if (!suppliedCadenceQualifier(clockTokens, qualifierStart, clockContext.limit, qualifierLead) &&
@@ -733,7 +742,8 @@ function suppliedTimeAnchor(
           clinicalDurationAt(clockContext, index + 1, true)) return undefined;
       const duration = clinicalDurationAt(clockContext, index, true);
       const trailing = duration && duration.end < clockContext.limit
-        ? resolveEventOffsetRelationSurface(clockTokens[duration.end].canonical) : undefined;
+        ? resolveEventOffsetRelationSurface(clockTokens[duration.end].canonical) ??
+          resolveActionRelationSurface(normalizeTokenLower(clockTokens[duration.end])) : undefined;
       if (trailing === AdviceRelation.Before || trailing === AdviceRelation.After) return undefined;
     }
   }
@@ -1472,7 +1482,9 @@ export function hasRelativeActivityRealization(
   return Boolean(duration?.quantity && duration.relation === relation);
 }
 
-function renderEnglish(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput): string | undefined {
+function renderEnglish(
+  realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput & SelectedTimeInput
+): string | undefined {
   switch (realizer) {
     case "source-faithful": {
       if (!/[\u0E00-\u0E7F]/u.test(c.frame.sourceText)) {
@@ -1563,8 +1575,11 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       const time = realizeTimeArgument(c);
       const amount = c.amount ? (c.theme ? " (" + c.amount + ")" : " " + c.amount) : "";
       const site = c.theme && c.site ? " to " + c.site : "";
-      return c.label + (object ? " " + object : "") + amount + site +
-        (c.duration ? " " + realizeDurationArgument(c, "for ") : "") + (time ? " " + time : "");
+      const head = c.label + (object ? " " + object : "") + amount + site;
+      const duration = c.duration ? " " + realizeDurationArgument(c, "for ") : "";
+      // Keep two adjacent measures apart when the time itself carries a lead.
+      if (time && c.selectedTime?.quantity) return head + " " + time + duration;
+      return head + duration + (time ? " " + time : "");
     }
     case "separable-object-relation": {
       const object = c.theme ?? c.site;
