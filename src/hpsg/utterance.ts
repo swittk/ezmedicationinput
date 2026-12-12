@@ -5841,7 +5841,14 @@ function deferredWeekdayTarget(
 ): boolean {
   const s = item.synsem.head.schedule;
   const days = target.excludedWeekdays;
-  if (!item.synsem.head.dose || !s?.frequency || s.period !== 1 || s.periodUnit !== "d" || !days?.length ||
+  // A selected weekday determines which alternative owns a named
+  // position, even if the dose itself has no time. Preserve that open
+  // allocation for execution instead of assigning it to an adjacent day.
+  const weekdayOnly = s?.dayOfWeek?.length && s.frequency === undefined && s.period === undefined &&
+    s.periodUnit === undefined && !target.quantifier && !target.site && !target.dose &&
+    !target.excludedDates?.length && scheduledWeekday(item.synsem);
+  if (!item.synsem.head.dose || !s || !days?.length ||
+      !weekdayOnly && (!s.frequency || s.period !== 1 || s.periodUnit !== "d") ||
       item.synsem.head.dose.attachmentClass === "procedure" || s.attachmentClass === "procedure" ||
       item.synsem.cont.condition || item.synsem.cont.guard || item.allowance || item.choice?.nested) return false;
   // A daily order contains each weekday. Choosing between orders requires
@@ -5864,7 +5871,7 @@ function deferredWeekdayTarget(
     !s.clockWindow && !s.eventWindow && !s.calendarEvents?.length && !item.synsem.valence.prn &&
     calendarTargetCount(item) === 1 &&
     !target.when?.length && !target.timeOfDay?.length && !target.clockRanges?.length && !target.excludedDates?.length;
-  return !!(target.clockRanges?.length || target.timeOfDay?.length);
+  return !!(target.clockRanges?.length || target.timeOfDay?.length || weekdayOnly && target.when?.length);
 }
 
 /** A conditional warning bound to a non-final position does not

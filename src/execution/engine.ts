@@ -7692,8 +7692,10 @@ function weekdayTargetClock(
     return WHOLE_WEEKDAY;
   // A named event without a daypart range cannot be assigned by clock.
   // An unmatched weekday target still needs review on a due query.
-  if (target.condition && target.when?.length && !target.quantifier &&
-      !target.clockRanges?.length && !target.timeOfDay?.length) unresolvedConditionAllocation(one);
+  if (target.when?.length && !target.quantifier && !target.clockRanges?.length && !target.timeOfDay?.length &&
+      (target.condition || repeat?.dayOfWeek?.some(day => target.excludedWeekdays!.indexOf(day) >= 0) &&
+        !repeat.frequency && !repeat.clocks?.length && !repeat.anchors?.length && !timing?.explicitEvents?.length))
+    unresolvedConditionAllocation(one);
   if (target.quantifier || !(target.clockRanges?.length === 1 || target.timeOfDay?.length === 1)) return;
   const zone = options.timeZone ?? options.config?.timeZone;
   if (!zone || !timing || !repeat?.frequency || repeat.period !== 1 || repeat.periodUnit !== "d" ||
