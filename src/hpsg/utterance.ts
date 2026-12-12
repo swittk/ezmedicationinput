@@ -26,7 +26,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
+import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
 import { boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { selectedActionLink, measuredRepeatBinding, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -148,6 +148,19 @@ function directProcedureSite(synsem: HpsgSynsem, paired: boolean): boolean {
   return directSite;
 }
 
+/** A suffix predicate must select the actual Repeat occurrence.
+ * An unframed predicate on its nominal cannot license a separate Dose. */
+function postposedRepeatGuard(s: HpsgSynsem, frame: AdviceFrame) {
+  const scopes = s.cont.scopedAdministrations;
+  if (scopes?.length !== 1 || frame.predicate.semanticClass !== "repeat" ||
+      frame.polarity === AdvicePolarity.Negate) return;
+  const guard = scopes[0].condition;
+  if (guard.frames.length === 1 && guard.targetStart === frame.span.start && guard.targetStart < guard.sourceStart &&
+      (guard.relation === AdviceRelation.If || guard.relation === AdviceRelation.When) &&
+      guard.predicate && guard.targetEnd === frame.span.end &&
+      selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(frame)) return guard;
+}
+
 /** A complete PRN Repeat can supply a choice branch with an open
  * reference. Its own Time and optional occurrence maximum are not
  * an invitation to inherit an alternative's Dose or calendar. */
@@ -158,13 +171,8 @@ function prnRepeatOperand(sign: HpsgSign, allowGuard = true): boolean {
   if (frame.polarity === AdvicePolarity.Negate || frame.predicate.semanticClass !== "repeat") return false;
   let end = frame.span.end;
   if (cont.condition || !selectedPrnRepeatTime(frame)) {
-    const scope = allowGuard && cont.scopedAdministrations?.length === 1 ? cont.scopedAdministrations[0] : undefined;
-    const guard = scope?.condition;
-    if (!guard || guard.frames.length !== 1 || guard.targetStart !== frame.span.start ||
-        guard.targetStart >= guard.sourceStart ||
-        guard.relation !== AdviceRelation.If && guard.relation !== AdviceRelation.When ||
-        !guard.predicate || guard.targetEnd !== frame.span.end ||
-        selectedActionOrigin(guard.frames[0]) !== selectedActionOrigin(frame)) return false;
+    const guard = allowGuard && postposedRepeatGuard(sign.synsem, frame);
+    if (!guard) return false;
     end = Math.max(end, guard.sourceEnd);
   }
   const boundary = sourceRange(sign).end;
@@ -7341,8 +7349,16 @@ function composeUtteranceDaughters(
         // same owner whether its indication is a Manner or a predicate.
         const indicatedConjunct = conjoinedImmediate &&
           (local.valence.prn?.enabled && local.valence.temporal?.independentCadence || selectedPrnRepeatTime(action));
-        if (!prior.choice && !successor.choice && prior.synsem.head.dose?.unit &&
-            local.valence.instructionActions?.length && !localDose && (link.implicit || link.kind === "sequence" || indicatedConjunct)) {
+        // A postposed predicate can first attach to the direct nominal
+        // of a Repeat. Its provisional Dose cannot replace the action
+        // and its own local alternatives in the completed branch.
+        const indicatedAlternative = link.kind === "alternative" && !link.implicit && !link.condition &&
+          prior.choice && successor.choice && action?.predicate.semanticClass === "repeat" &&
+          action.polarity !== AdvicePolarity.Negate && immediateMeasuredAntecedent(prior.synsem) &&
+          (local.valence.prn?.enabled || local.valence.temporal?.independentCadence || selectedPrnRepeatTime(action));
+        if (prior.synsem.head.dose?.unit && local.valence.instructionActions?.length && !localDose &&
+            (indicatedAlternative || !prior.choice && !successor.choice &&
+              (link.implicit || link.kind === "sequence" || indicatedConjunct))) {
           const first = local.valence.instructionActions[0];
           if (first.predicate.semanticClass === "repeat") {
             // An inherited Method cannot make the direct nominal of a
@@ -9389,7 +9405,9 @@ function join(
       !next.synsem.head.method && !next.synsem.valence.site) {
     const actions = next.synsem.valence.instructionActions;
     if (actions?.length === 1 && (connective.implicit && unmeasuredRepeat(actions[0]) ||
-        selectedPrnRepeatTime(actions[0]))) return undefined;
+        selectedPrnRepeatTime(actions[0]) || connective.kind === "alternative" && !connective.implicit &&
+        !connective.condition && immediateMeasuredAntecedent(prior.synsem) &&
+        postposedRepeatGuard(next.synsem, actions[0]))) return undefined;
     if (!actions?.length && !next.synsem.head.schedule && implicitCoordinationDelimiter(connectiveSigns.get(connective))) {
       const sign = memberSigns.get(next)!, span = doseSource(sign);
       if (span && span.start === next.sourceRange.start &&
@@ -9652,6 +9670,15 @@ function join(
   const additionEllipsis = connective.kind === "sequence" && additionSequenceFragment(memberSigns.get(successor)!);
   const repeatChoice = connective.kind === "alternative" && !connective.implicit && !condition &&
     immediateMeasuredAntecedent(predecessor.synsem) && prnRepeatOperand(memberSigns.get(successor)!);
+  // The branch supplies an Action, not a second administration head.
+  // Its direct nominal can still fill the Amount slot of that Repeat.
+  if (repeatChoice) {
+    const sign = memberSigns.get(successor)!, frame = successor.synsem.valence.instructionActions![0];
+    const time = selectedPrnRepeatTime(frame);
+    const measured = time && selectedRepeatAmount(frame, sign, context.deps, time);
+    if (measured) successor = changedMember(successor, publishSelectedActionOccurrences(
+      successor.synsem, successor.synsem.head.method, [measured]));
+  }
   const eventEllipsis = !repeatChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
   const weekdayPair = eventEllipsis && (connective.kind === "coordination" ||
     timeAlternative && predecessor.synsem.cont.clinicalAdjunct?.excludedWeekdays?.length) &&

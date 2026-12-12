@@ -2362,7 +2362,7 @@ function localRepeatTime(target: HpsgSynsem, condition: HpsgConditionFeature): A
 /** A guard or a dependent follow-up licenses a measured Repeat with its own nominal.
  * Only a complete Amount daughter of the selected object can fill this
  * slot, leaving registered objects and other procedures intact. */
-function selectedRepeatAmount(
+export function selectedRepeatAmount(
   frame: AdviceFrame, target: HpsgSign, context: HpsgUnificationContext,
   localTime = selectedPrnRepeatTime(frame)
 ): AdviceFrame | undefined {
