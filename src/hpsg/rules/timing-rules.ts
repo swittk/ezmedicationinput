@@ -2690,7 +2690,10 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (duration) {
       if (coordinatedTimedDuration(context, start)) return [];
       const previous = context.tokens[start - 1];
-      const bare = token.kind === LexKind.Number || RANGE_HEAD_CONNECTORS.has(lower);
+      // A compact numeric range is as unheaded as two separate
+      // endpoints. Its interval governor still owns the measure.
+      const bare = token.kind === LexKind.Number || token.kind === LexKind.NumberRange ||
+        RANGE_HEAD_CONNECTORS.has(lower);
       const intervalOwned = bare && previous &&
         (EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(previous)) ||
          RANGE_CONNECTORS.has(normalizeTokenLower(previous)));
