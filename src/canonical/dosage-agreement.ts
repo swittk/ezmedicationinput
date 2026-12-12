@@ -350,6 +350,24 @@ function sameStateDetail(
   if ((a.wording?.measurement || b.wording?.measurement) &&
       !sameCondition(a.wording?.measurement, b.wording?.measurement, state,
         comparisonPath(state, path, "wording.measurement"))) return false;
+  // A clinical finding can cover several distinct observation keys. Their
+  // displayed labels can each repeat their own key, or share a shorter label.
+  if (a.name !== b.name && state?.policy.unknownContent !== "ignore") {
+    if (state?.policy.unknownContent === "exact") return false;
+    const first = resolveCompletePrnWording({ text: a.name, coding: a.finding });
+    const second = first && resolveCompletePrnWording({ text: b.name, coding: b.finding });
+    if (!first || !second) return !!state && uncertain(state, path, a, b, "uncompared-modifier");
+    if (first.symptom.text !== second.symptom.text) return false;
+    const left = first.site?.features.qualifier, right = second.site?.features.qualifier;
+    if (left?.kind === "site" && right?.kind === "site" &&
+        (left.relation !== right.relation || left.targetCoding?.code && right.targetCoding?.code &&
+          codedIdentity(left.targetCoding) !== codedIdentity(right.targetCoding))) return false;
+    if ((left || right) && (left?.kind !== "site" || right?.kind !== "site" ||
+        !left.targetCoding?.code || !right.targetCoding?.code) ||
+        first.site?.nominalModifiers?.length || second.site?.nominalModifiers?.length ||
+        first.site?.restrictions?.length || second.site?.restrictions?.length)
+      return !!state && uncertain(state, path, a, b, "uncompared-modifier");
+  }
   if (state?.policy.unknownContent !== "indeterminate" || a.text === b.text) return true;
   const names = (x: typeof a, value: string | undefined) => {
     if (!value || value === x.name || value === x.wording?.text) return true;
