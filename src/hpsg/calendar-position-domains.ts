@@ -26,9 +26,26 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
   const daysSeen = new Set<string>();
   let low = amount.span.end, final = 0;
   let connective: "conjunction" | "disjunction" | undefined;
+  // A measured position has both a governed Day argument and a local
+  // Time. Bind the same two source ranges in either constituent order.
+  function governedDay(start: number): HpsgSign | undefined {
+    let daySign: HpsgSign | undefined;
+    for (const { sign } of starts[start] ?? []) {
+      if (!sign || sign.span.end >= limit || sign.synsem.cont.eventSyntax?.kind !== "head") continue;
+      const entries = starts[sign.span.end];
+      const candidate = entries?.length === 1 ? entries[0].sign : undefined;
+      const days = candidate?.synsem.head.schedule?.dayOfWeek;
+      if (!candidate || candidate.type !== "schedule-sign" || days?.length !== 1 ||
+          candidate.synsem.valence.temporal?.constraints?.length !== 1) continue;
+      if (daySign && daySign !== candidate) return;
+      daySign = candidate;
+    }
+    return daySign;
+  }
   while (low < limit) {
     let time: HpsgSign | undefined, when: EventTiming | undefined, clock: string | undefined;
-    for (const { sign } of starts[low] ?? []) {
+    const preceding = governedDay(low);
+    for (const { sign } of starts[preceding?.span.end ?? low] ?? []) {
       if (!sign) continue;
       const t = sign.synsem.head.schedule, v = sign.synsem.valence.temporal;
       const ev = t?.when?.length === 1 && v?.eventAnchors?.length === 1 ? t.when[0] : undefined;
@@ -39,19 +56,9 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
       time = sign; when = ev; clock = ct;
     }
     if (!time) return;
-    let daySign: HpsgSign | undefined;
-    for (const { sign } of starts[time.span.end] ?? []) {
-      if (!sign || sign.span.end >= limit || sign.synsem.cont.eventSyntax?.kind !== "head") continue;
-      const entries = starts[sign.span.end];
-      const candidate = entries?.length === 1 ? entries[0].sign : undefined;
-      const days = candidate?.synsem.head.schedule?.dayOfWeek;
-      if (!candidate || candidate.type !== "schedule-sign" || days?.length !== 1 ||
-          candidate.synsem.valence.temporal?.constraints?.length !== 1) continue;
-      if (daySign && daySign !== candidate) return;
-      daySign = candidate;
-    }
+    const daySign = preceding ?? governedDay(time.span.end);
     if (!daySign) return;
-    const day = daySign.synsem.head.schedule!.dayOfWeek![0], end = daySign.span.end;
+    const day = daySign.synsem.head.schedule!.dayOfWeek![0], end = preceding ? time.span.end : daySign.span.end;
     let link: HpsgSign | undefined;
     for (const { sign } of starts[end] ?? []) {
       if (!sign) continue;
