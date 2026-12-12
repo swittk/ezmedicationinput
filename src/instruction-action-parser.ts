@@ -2783,6 +2783,12 @@ function resolveDefaultDirectObjectTimeOrSlot(
         measured && boundary > argumentStart && measured.end === offset + parts[boundary - 1].sourceEnd ||
         repeat && end <= c.segmentEnd &&
           (isExplicitPrnClauseLead(parts, end) || indicatedRepeatTimeEnd(parts, end) ||
+            // A second cadence can follow the selected Event or its
+            // complete course. It does not take the Event's quantifier.
+            (end === c.segmentEnd || c.duration?.span && repeatCourse(c.duration) &&
+              c.duration.span.start === offset + parts[end].sourceStart &&
+              c.duration.span.end === offset + parts[c.segmentEnd - 1].sourceEnd) &&
+              closedCadenceNominalEnd({ tokens: parts, options }, c.segmentEnd) !== undefined ||
             timeEnd === c.relIndex && end < c.segmentEnd &&
               (isExplicitPrnClauseLead(parts, c.segmentEnd) || repeatPurposeAt(parts, c.segmentEnd) ||
                 c.relationTimes?.length || c.relation === AdviceRelation.With && c.relationTargetEnd > c.relIndex + 1) ||

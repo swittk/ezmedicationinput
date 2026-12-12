@@ -3800,7 +3800,11 @@ function localRepeatNominal(frame: AdviceFrame, sign: HpsgSign, context: HpsgUni
   // or provider-restricted head distinct from a measured nominal.
   if (direct.role === AdviceArgumentRole.Amount) return true;
   if (!sign.synsem.head.dose && !hasAdviceArgumentFacts(direct) &&
-      (!context.options?.instructionActionMap || frameActionDefinition(frame, context.options)?.acceptsAmount !== false))
+      // A provider may forbid Amount while still licensing a
+      // procedural Object. Its quantified Event and the cadence
+      // restricting it belong to that same non-dosing Repeat.
+      (!context.options?.instructionActionMap || frameActionDefinition(frame, context.options)?.acceptsAmount !== false ||
+        frame.args.some(arg => arg.authoredPhrase && isLocalRepeatEvent(arg))))
     return true;
   return !completeRepeatMeasure(direct.span!, sign, context);
 }
