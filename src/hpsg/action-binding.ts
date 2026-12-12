@@ -16,7 +16,8 @@ import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelat
 import { ACTION_DIRECTIVE_PREFIXES, CONNECTORS, normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import { argumentEventTiming, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
-import type { AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, TextRange } from "../types";
+import { registeredMethodFeature } from "./method-lexicon";
+import type { MedicationInstructionActionDefinition, AdviceArgument, AdviceFrame, CanonicalAdditionalInstructionExpr, CanonicalSourceSpan, TextRange } from "../types";
 import type { HpsgClockDaughter, HpsgClosedInstructionCondition, HpsgInstructionDirective, HpsgInstructionAmount, HpsgClinicalAdjunctFeature, HpsgDurationComplement, HpsgInstructionManner, HpsgInstructionSupport, HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature, HpsgScheduleConstraintDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
 import type { HpsgEventNominal, HpsgEventSelection } from "./event-constituents";
 import type { HpsgUnificationContext } from "./unification";
@@ -101,14 +102,16 @@ export function intrinsicActionDirective(frame: AdviceFrame): HpsgInstructionDir
 }
 
 const actionLexicalValences = new WeakMap<AdviceFrame, {
-  dose?: HpsgDoseFeature; localDuration?: AdviceArgument; nominal?: AdviceArgument }>();
+  dose?: HpsgDoseFeature; localDuration?: AdviceArgument; nominal?: AdviceArgument;
+  method?: MedicationInstructionActionDefinition }>();
 
 /** These are intrinsic argument licenses of a lexical head. They assign no
  * scope to neighboring candidates or to any unselected source interval. */
 export function registerActionLexicalValence(
-  frame: AdviceFrame, dose?: HpsgDoseFeature, localDuration?: AdviceArgument, nominal?: AdviceArgument
+  frame: AdviceFrame, dose?: HpsgDoseFeature, localDuration?: AdviceArgument, nominal?: AdviceArgument,
+  method?: MedicationInstructionActionDefinition
 ): void {
-  actionLexicalValences.set(frame, { dose, localDuration, nominal });
+  actionLexicalValences.set(frame, { dose, localDuration, nominal, method });
 }
 
 export function selectedActionOrigin(frame: AdviceFrame): AdviceFrame {
@@ -1530,6 +1533,30 @@ export function bindSelectedDoseArgument(
   const selected = actions.slice();
   selected[ownerIndex] = preserveSelectedActionOrigin(owner, { ...owner, args });
   return selected;
+}
+
+/** An overt Route and its matching anatomical argument can complete the
+ * selected Action's registered Method on the whole clause. A procedural
+ * Method cannot take that Route from its owner. */
+export function selectOwnedRouteMethod(synsem: HpsgSynsem): HpsgSynsem {
+  const { dose, method, route } = synsem.head, { site, instructionActions: actions } = synsem.valence;
+  if (!site?.actionOwner || site.administrationOwner || !site.range || dose ||
+      (method && method.headClass !== "procedure") || !route?.sourceRange ||
+      route.attachmentClass === "procedure" || route.productFormKey || route.sourceRanges ||
+      route.code !== site.routeHint || !actions || actions.indexOf(site.actionOwner) < 0) return synsem;
+  const owner = site.actionOwner, source = route.sourceRange, locus = site.range;
+  const definition = actionLexicalValences.get(selectedActionOrigin(owner))?.method;
+  const directive = intrinsicActionDirective(owner);
+  if (!definition || !directive || owner.force !== AdviceForce.Sequence || owner.modality || owner.polarity ||
+      directive.head.end > source.start || source.end > owner.span.end ||
+      !owner.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span &&
+        arg.span.start <= locus.start && locus.end <= arg.span.end) ||
+      owner.args.some(arg => arg.span && arg.span.start < source.end && source.start < arg.span.end)) return synsem;
+  const selected = registeredMethodFeature(definition, owner.predicate.lemma, "administration");
+  selected.sourceRange = directive.head;
+  selected.actionOwner = owner;
+  return { ...synsem, head: { ...synsem.head, method: selected }, valence: { ...synsem.valence,
+    site: { ...site, attachmentClass: "administration" } } };
 }
 
 /** Actual administration daughters exhaust a provisional direct nominal. Unknown

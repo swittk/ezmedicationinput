@@ -36,7 +36,6 @@ import { dottedDoseUnitAt } from "../quantity-lexicon";
 import { inferUnitFromContext } from "../../context";
 import { getMedicationInstructionAction, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { actionMatchAt, isInstructionConditionActivity } from "../../instruction-action-parser";
-import { buildTranslationPrimitiveElement } from "../../fhir-translations";
 import { isMedicationDosageFormConcept, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { frameActionDefinition } from "../../instruction-graph";
 import {
@@ -112,6 +111,7 @@ import {
 } from "../lexical-classes";
 import {
   cloneMethodCoding,
+  registeredMethodFeature,
   isMedicationAdministrationMethod,
   resolveMedicationAdministrationMethod,
   resolveCompoundMedicationMethod
@@ -523,26 +523,8 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
         tokens,
         synsem: {
           head: {
-            method: {
-              verb,
-              headClass,
-              doseReference,
-              lexicalHeadLength: completeHead && completeHead.length > 1 ? completeHead.length : undefined,
-              text: methodDefinition.display,
-              textElement: methodDefinition.i18n ? buildTranslationPrimitiveElement(methodDefinition.i18n) : undefined,
-              defaultRoute: methodDefinition.administrationMethod?.code === "738991002" ? RouteCode["Topical route"] : undefined,
-              usesSiteRoute: ["785900008", "782155003"].indexOf(methodDefinition.administrationMethod?.code ?? "") >= 0 ? true : undefined,
-              ...(methodDefinition.administrationDurationIntroducers?.length ? {
-                durationValence: {
-                  administrationDurationIntroducers: methodDefinition.administrationDurationIntroducers,
-                  administrationDurationUnitsByIntroducer: methodDefinition.administrationDurationUnitsByIntroducer
-                }
-              } : {}),
-              supportVerb: methodDefinition.supportVerb ? true : undefined,
-              applicationVerb: methodDefinition.applicationVerb ? true : undefined,
-              procedureHead: methodDefinition.procedural ? true : undefined,
-              coding: cloneMethodCoding(methodDefinition.administrationMethod)
-            },
+            method: registeredMethodFeature(methodDefinition, verb, headClass, doseReference,
+              completeHead && completeHead.length > 1 ? completeHead.length : undefined),
             route: route ? { code: route.code, text: route.text } : undefined
           },
           valence: selectedAction ? {

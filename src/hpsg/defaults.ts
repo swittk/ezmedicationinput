@@ -4,7 +4,7 @@ import { mergeI18nRecords } from "../fhir-translations";
 import { EventTiming, FhirPeriodUnit, MedicationContext, ParseOptions, RouteCode } from "../types";
 import { enforceHouseholdUnitPolicy, isDiscreteUnit } from "../unit-lexicon";
 import { signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
-import { selectedClauseDose } from "./action-binding";
+import { selectedClauseDose, selectOwnedRouteMethod } from "./action-binding";
 import type {
   HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature,
   HpsgSign, HpsgSiteFeature, HpsgSynsem, HpsgTemporalValence
@@ -408,7 +408,7 @@ function selectScheduleDefaults(
 /** Unary clause/context construction: defaulted meaning exists in SYNSEM before
  * projection. Its consumers neither search unused source nor resolve labels. */
 export function selectHpsgClauseDefaults(sign: HpsgSign | undefined, options?: ParseOptions): HpsgSign | undefined {
-  const source: HpsgSynsem = sign?.synsem ?? {
+  const source: HpsgSynsem = sign ? selectOwnedRouteMethod(sign.synsem) : {
     head: {}, valence: {}, cont: { clauseKind: "administration" }, nonlocal: {}
   };
   let warnings = sign?.warnings;
@@ -428,7 +428,7 @@ export function selectHpsgClauseDefaults(sign: HpsgSign | undefined, options?: P
     ...source, head: { ...source.head, route, dose, schedule }, valence: { ...source.valence, site }
   };
   selectCompletenessWarnings(synsem, warn);
-  if (unchanged && warnings === sign?.warnings) return sign;
+  if (unchanged && warnings === sign?.warnings && (!sign || source === sign.synsem)) return sign;
   if (sign) return { ...sign, synsem, warnings, fs: {
     ...sign.fs, features: { ...sign.fs.features, SYNSEM: synsemFeatureStructure(synsem) }
   } };

@@ -9,7 +9,8 @@ import {
   ParseOptions,
   RouteCode
 } from "../types";
-import { clonePrimitiveElement } from "../fhir-translations";
+import type { HpsgMethodFeature } from "./signature";
+import { buildTranslationPrimitiveElement, clonePrimitiveElement } from "../fhir-translations";
 import { getJoinedMedicationMethodLocales } from "../lexer/locale";
 import { type LexToken } from "../lexer/token-types";
 import { baseLanguageTag } from "../localization";
@@ -30,6 +31,35 @@ function cloneMethodCoding(coding: FhirCoding | undefined): FhirCoding | undefin
     extension: coding.extension?.map((extension) => ({ ...extension })),
     _display: clonePrimitiveElement(coding._display),
     i18n: coding.i18n ? { ...coding.i18n } : undefined
+  };
+}
+
+/** A registered Method has the same features whether its head projects
+ * first or its selected complements discharge the lexical Action. */
+export function registeredMethodFeature(
+  methodDefinition: MedicationInstructionActionDefinition, verb: string,
+  headClass: HpsgMethodFeature["headClass"], doseReference?: HpsgMethodFeature["doseReference"],
+  lexicalHeadLength?: number
+): HpsgMethodFeature {
+  return {
+    verb,
+    headClass,
+    doseReference,
+    lexicalHeadLength,
+    text: methodDefinition.display,
+    textElement: methodDefinition.i18n ? buildTranslationPrimitiveElement(methodDefinition.i18n) : undefined,
+    defaultRoute: methodDefinition.administrationMethod?.code === "738991002" ? RouteCode["Topical route"] : undefined,
+    usesSiteRoute: ["785900008", "782155003"].indexOf(methodDefinition.administrationMethod?.code ?? "") >= 0 ? true : undefined,
+    ...(methodDefinition.administrationDurationIntroducers?.length ? {
+      durationValence: {
+        administrationDurationIntroducers: methodDefinition.administrationDurationIntroducers,
+        administrationDurationUnitsByIntroducer: methodDefinition.administrationDurationUnitsByIntroducer
+      }
+    } : {}),
+    supportVerb: methodDefinition.supportVerb ? true : undefined,
+    applicationVerb: methodDefinition.applicationVerb ? true : undefined,
+    procedureHead: methodDefinition.procedural ? true : undefined,
+    coding: cloneMethodCoding(methodDefinition.administrationMethod)
   };
 }
 
