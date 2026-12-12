@@ -15,6 +15,18 @@ const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 16, durat
 
 describe("Direct clock intervals and independent amounts", () => {
   it.each([
+    "Take 1 tablet 8 pm-10 pm.",
+    "Take 1 tablet 8pm-10pm.",
+    "Take 1 tablet 8 pm-10pm.",
+    "Take 1 tablet 8pm-10 pm.",
+    "Take 1 tablet 8 pm–10 pm.",
+    "Take 1 tablet 8 pm—10 pm.",
+    "Take 1 tablet 8 p.m.-10 p.m..",
+    "Take 1 tablet 20:00-22:00.",
+    "Take 1 tablet 8 pm-2 am.",
+    "Take 1 tablet at 8 pm-10 pm.",
+    "รับประทาน 1 เม็ด 20:00-22:00",
+    "รับประทาน 1 เม็ด เวลา 20:00–22:00",
     "Take 1 tablet 8 pm to 10 pm.",
     "Take 1 tablet 8 pm to 2 am.",
     "Take 1 tablet 20:00 to 22:00.",
@@ -54,6 +66,8 @@ describe("Direct clock intervals and independent amounts", () => {
   });
 
   it.each([
+    "Take 1 tablet 8 pm-2 tablets at 10 pm.",
+    "Take 1 tablet 8 pm-2 at 10 pm.",
     "Take 1 tablet 8 pm to 2 tablets at 10 pm.",
     "Take 1 tablet 8 pm, 2 at 10 pm.",
     "Take 1 tablet 8 pm to 2 at 10 pm.",
@@ -95,6 +109,7 @@ describe("Direct clock intervals and independent amounts", () => {
   });
 
   it.each([
+    "Take 1 tablet at 8 am and 9 pm. Call the clinic 8 pm-10 pm.",
     "Take 1 tablet at 8 am and 9 pm. Call the clinic 8 pm to 10 pm.",
     "Take 1 tablet at 8 am and 9 pm. Call the clinic between 8 pm and 10 pm.",
     "Take 1 tablet at 8 am and 9 pm. Call the clinic from 8 pm to 10 pm.",
@@ -122,6 +137,37 @@ describe("Direct clock intervals and independent amounts", () => {
         "2027-01-04T08:00:00+00:00", "2027-01-04T21:00:00+00:00", "2027-01-05T08:00:00+00:00"
       ]);
       expect(calculateTotalUnits({ ...query, dosage: order })).toMatchObject({ totalUnits: 14, unit: "tab" });
+    }
+  });
+
+  it("retains the declared unit beside a compact clock", () => {
+    const p = parseSig("Take 1 tablet 8 pm-2 zunit at 10 pm.", { unitMap: { zunit: "tab" } });
+    const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+    for (const order of [p.meta.canonical.course!, wire(p.fhir), wire(p.fhirNext), wire(toFhirR5Dosages(p.fhir, p.course))]) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+      expect(rows.map(row => row.schedule?.recurrence?.clocks)).toEqual([["20:00:00"], ["22:00:00"]]);
+      expect(calculateTotalUnits({ ...query, dosage: order })).toMatchObject({ totalUnits: 21, unit: "tab" });
+    }
+  });
+
+  it("retains an unconditional restriction on the compact interval", () => {
+    for (const order of orders("Take 1 tablet at 8 am and 9 pm. Do not take 8 pm-10 pm.")) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].conditionTarget).toMatchObject({ timeOfDay: ["21:00:00"], allocationUnresolved: true });
+      for (const read of [() => nextDueDoses(order, query), () => calculateTotalUnits({ ...query, dosage: order })])
+        expect(read).toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+    }
+  });
+
+  it("withholds only the Friday evening slot for a compact interval", () => {
+    for (const order of orders("Take 1 tablet at 8 am and 9 pm. Hold 8 pm-10 pm on Friday.")) {
+      const due = nextDueDoses(order, query);
+      expect(due).toContain("2027-01-08T08:00:00+00:00");
+      expect(due).not.toContain("2027-01-08T21:00:00+00:00");
+      expect(due).toContain("2027-01-09T21:00:00+00:00");
+      expect(calculateTotalUnits({ ...query, dosage: order })).toMatchObject({ totalUnits: 13, unit: "tab" });
     }
   });
 });
