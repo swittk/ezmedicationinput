@@ -103,3 +103,30 @@ it("keeps the weekday list on the measured alternative selected by the hold", ()
     }
   }
 });
+
+it("uses each measured anchor once when a meal also has an accompaniment reading", () => {
+  const parsed = parseSig("Take 2 tablets in the morning with food or take 1 tablet at noon with food " +
+    "or take 1 tablet at bedtime with food or take 2 tablets every evening with food " +
+    "for 2 weeks. Hold the morning dose if dizzy.", { locale: "en" });
+  for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+    const dosage = JSON.parse(JSON.stringify(input));
+    const { stages } = importCanonicalCourse(dosage);
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows.map(m => [m.amounts?.[0].quantity?.value, m.schedule?.recurrence?.anchors])).toEqual([
+      [2, ["MORN"]], [1, ["NOON"]], [1, ["HS"]], [2, ["EVE"]]
+    ]);
+    expect(new Set(rows.map(m => m.choice!.groupId)).size).toBe(1);
+    expect(new Set(rows.map(m => m.choice!.branchId)).size).toBe(4);
+    for (const [i, row] of rows.entries()) for (const dizzy of [false, true]) {
+      const query = {
+        dosage, from: start, orderedAt: start, timeZone: "UTC",
+        eventClock: { MORN: "08:00", NOON: "12:00", HS: "21:00", EVE: "18:00" },
+        alternativeChoices: { [row.choice!.groupId]: row.choice!.branchId },
+        durationValue: 14, durationUnit: FhirPeriodUnit.Day,
+        evaluateCondition: (c: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(c, { dizzy })
+      };
+      expect(calculateTotalUnits(query).totalUnits).toBe([dizzy ? 0 : 28, 14, 14, 28][i]);
+    }
+  }
+});
