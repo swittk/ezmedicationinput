@@ -2338,13 +2338,20 @@ function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number):
   if (!header) return undefined;
   const members = tokensAvailable(context, start, header.tokenEnd - start);
   if (!members) return undefined;
+  // An initial bounded period can also be a local Action duration.
+  // Keep the same complete daughter so the existing ownership check
+  // prevents its measure from bounding a second prescription.
+  const duration = header.bounded && header.offsetDays === 0
+    ? durationNominalAt(context.tokens, start, header.tokenEnd) : undefined;
+  const measure = duration?.span.end === header.tokenEnd ? duration.synsem : undefined;
   return lexicalSign({
     type: "schedule-sign", rule: "hpsg.lex.schedule.treatmentRelativePeriod", tokens: members,
     synsem: { head: { schedule: {
       treatmentStartOffsetDays: header.offsetDays,
       phaseStartReference: "treatment-day-start",
-      ...(header.bounded ? { duration: 1, durationUnit: header.unit } : {})
-    } }, valence: {}, cont: { clauseKind: "administration" } },
+      ...(header.bounded ? { duration: 1, durationUnit: header.unit } : {}),
+      ...(measure?.head.schedule?.sourceRanges ? { sourceRanges: measure.head.schedule.sourceRanges } : {})
+    } }, valence: measure?.valence ?? {}, cont: { clauseKind: "administration" } },
     score: 52 + members.length
   });
 }
