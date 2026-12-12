@@ -4,7 +4,7 @@ import { intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMetho
 import { codingEquivalent } from "../instruction-graph-ownership";
 import { AdviceArgumentRole, AdviceRelation, type CanonicalInstructionCondition } from "../types";
 import { hasAdviceArgumentFacts } from "../advice";
-import type { HpsgEventComplement } from "./event-constituents";
+import type { HpsgEventComplement, HpsgEventSelection } from "./event-constituents";
 import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenActionDose, provisionalAmountObject } from "./action-binding";
 import { hasOpenInstructionRelation } from "./instruction-relations";
@@ -708,6 +708,32 @@ function retainsMeasuredTime(direct: HpsgSynsem, other: HpsgSynsem): boolean {
         direct.head.schedule![key as keyof typeof prior.head.schedule]));
 }
 
+/** One provisional Object can span a known complement and the following
+ * administration cadence. Prefer the actual daughters when they account
+ * for the entire same source and are selected by the same governor. */
+function closesObjectAndCadence(
+  parts: readonly HpsgEventSelection[], alternatives: readonly HpsgEventSelection[]
+): boolean {
+  if (parts.length < 2) return false;
+  for (const broad of alternatives) {
+    if (!broad.owner || broad.kind !== "complement" || broad.daughters.length !== 1) continue;
+    const generic = broad.daughters[0], nominal = generic.nominal, argument = nominal.argument;
+    if (nominal.kind !== "opaque" || nominal.specificity === 4 || argument?.role !== AdviceArgumentRole.Object ||
+        argument.conceptId || argument.coding || argument.codings?.length || argument.components?.length ||
+        argument.quantity || nominal.adjuncts?.length) continue;
+    const governor = selectedActionOrigin(broad.owner);
+    for (const part of parts) {
+      if (part.start !== broad.start || part.end >= broad.end || !part.owner ||
+          selectedActionOrigin(part.owner) !== governor || part.representation !== "instruction" ||
+          !part.daughters.every(d => d.nominal.kind !== "opaque" && d.relation === generic.relation)) continue;
+      if (parts.some(time => time.start === part.end && time.end === broad.end &&
+          time.representation === "schedule" && time.owner && selectedActionOrigin(time.owner) === governor &&
+          time.daughters.some(d => d.recurring && d.nominal.kind === "event"))) return true;
+    }
+  }
+  return false;
+}
+
 function isBetterSign(
   candidate: HpsgSign, best: HpsgSign | undefined, ownedSource: (sign: HpsgSign) => number,
   preferWholeActionProgram = false
@@ -753,7 +779,12 @@ function isBetterSign(
     const widestEvent = (sign: HpsgSign) => (sign.synsem.cont.eventSelections ?? []).reduce((length, event) =>
       Math.max(length, event.source.end - event.source.start), 0);
     const candidateWidestEvent = widestEvent(candidate), bestWidestEvent = widestEvent(best);
-    if (candidateWidestEvent !== bestWidestEvent) return candidateWidestEvent > bestWidestEvent;
+    if (candidateWidestEvent !== bestWidestEvent) {
+      const wider = candidateWidestEvent > bestWidestEvent;
+      const parts = wider ? best.synsem.cont.eventSelections : candidate.synsem.cont.eventSelections;
+      const broad = wider ? candidate.synsem.cont.eventSelections : best.synsem.cont.eventSelections;
+      return closesObjectAndCadence(parts, broad) ? !wider : wider;
+    }
     const candidateExtent = guardedEventExtent(candidate), bestExtent = guardedEventExtent(best);
     if (candidateExtent !== bestExtent) return candidateExtent > bestExtent;
     const eventSpecificity = (sign: HpsgSign) => (sign.synsem.cont.eventSelections ?? []).reduce((total, event) =>
