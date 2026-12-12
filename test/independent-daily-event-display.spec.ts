@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, EventTiming, FhirPeriodUnit, formatSig, nextDueDoses,
+  calculateTotalUnits, EventTiming, FhirPeriodUnit, formatSig, nextDueDoses, nextDueDosesDetailed,
   projectCanonicalCourse, type CanonicalCourse
 } from "../src";
 
@@ -8,10 +8,10 @@ const day = FhirPeriodUnit.Day;
 const from = "2027-01-04T00:00:00Z";
 const query = { from, orderedAt: from, timeZone: "UTC", eventClock: { CV: "18:00" }, durationValue: 1, durationUnit: day, limit: 2 };
 
-function views(clocks: string[], anchors: EventTiming[], offset?: number) {
+function views(clocks: string[], anchors: EventTiming[], offset?: number, frequencyMax?: number) {
   const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{
     kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }], asNeeded: true,
-    schedule: { recurrence: { frequency: 1, period: 1, periodUnit: day, clocks, anchors, offset } }
+    schedule: { recurrence: { frequency: 1, frequencyMax, period: 1, periodUnit: day, clocks, anchors, offset } }
   }] }] };
   const result = projectCanonicalCourse(course);
   return [course, structuredClone(result.fhir), structuredClone(result.fhirNext)];
@@ -48,5 +48,15 @@ it("keeps a qualified meal and its single precise daily clock together", () => {
       .toContain("once daily before dinner at 6:30 pm");
     expect(nextDueDoses(input, query).map(t => t.slice(8, 16))).toEqual(["04T18:30", "05T18:30"]);
     expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(1);
+  }
+});
+
+it("keeps the evening PRN opportunity after an actual morning dose unless a daily maximum was specified", () => {
+  const after = { ...query, from: "2027-01-04T10:00:00Z", priorDoseTimes: ["2027-01-04T09:00:00Z"], limit: 1 };
+  for (const maximum of [undefined, 1]) {
+    for (const input of views(["08:30:00"], [EventTiming["Before Dinner"]], 15, maximum)) {
+      expect(nextDueDosesDetailed(input, after)[0].time.slice(8, 16)).toBe(maximum ? "05T08:30" : "04T17:45");
+      expect(calculateTotalUnits({ dosage: input, ...query }).totalUnits).toBe(maximum ?? 2);
+    }
   }
 });
