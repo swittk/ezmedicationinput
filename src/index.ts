@@ -634,6 +634,12 @@ function* iterateCoordinatedSegmentStates(
     if (sources) projectSequenceEvidence(selected[index], state.primaryClause, sources);
     const member = members[index];
     const selectedSite = member.synsem.valence.site, selectedDose = member.synsem.head.dose;
+    // A shared measured transfer already selected its Destination as
+    // an argument. Its projected applications only own their Site lookups.
+    if (whole.locativeDaughters && selectedDose?.actionBinding?.preparation &&
+        !members.some(other => other !== member &&
+          other.synsem.head.dose?.actionBinding?.frame === selectedDose.actionBinding!.frame))
+      state.locativeDaughters = whole.locativeDaughters;
     if (independentAmounts && selectedDose && state.primaryClause.instructionGraph)
       state.primaryClause.instructionGraph.sourceProjectionVerified = false;
     // A shared condition can extend one member's source envelope across
@@ -883,13 +889,41 @@ function finishParsedBatch(
     parallel ? { canonical: parallel } : undefined);
 }
 
+/** A measured transfer and its application can share a single dosage.
+ * The earlier unresolved Destination still selects its lexical lookup.
+ * A terminology resolution for that vessel has no patient Site valence. */
+function transferLookupState(state: ParserState): ParserState | undefined {
+  if (!state.locativeDaughters) return;
+  const s = state.selectedHpsgSign?.synsem, site = s?.valence.site, binding = s?.head.dose?.actionBinding;
+  if (!site?.treatmentLocus || site.coding || !site.range || !site.actionOwner ||
+      !binding?.preparation || binding.administration !== site.actionOwner ||
+      binding.frame.predicate.semanticClass !== "transfer" ||
+      binding.frame.args.indexOf(binding.argument) < 0) return;
+  for (const arg of binding.frame.args) {
+    if (arg.role !== "destination" || !arg.relation || arg.coding || arg.codings?.length || arg.conceptId ||
+        !arg.span || arg.span.end > site.range.start) continue;
+    for (const nominal of state.locativeDaughters) {
+      const range = nominal.range, request = nominal.lookupRequest;
+      if (nominal.locativeGovernor !== arg.relation || !range || !request ||
+          range.start < arg.span.start || range.end !== arg.span.end ||
+          request.range?.start !== range.start || request.range.end !== range.end) continue;
+      const destination = new ParserState(state.input, state.tokens, state.customSiteHints);
+      destination.siteLookupRequest = request;
+      return destination;
+    }
+  }
+}
+
 export function parseSig(input: string, options?: ParseOptions): ParseBatchResult {
   const boundaryPlan = createBoundaryPlan(input, options);
   const segments = selectedSourceSegments(boundaryPlan, input);
   const states: ParserState[] = [];
   for (const state of iterateCoordinatedSegmentStates(input, options, boundaryPlan, segments)) {
+    const transfer = transferLookupState(state);
+    if (transfer) applySiteCoding(transfer, options);
     applyPrnReasonCoding(state, options);
     applySiteCoding(state, options);
+    if (transfer?.siteLookups.length) state.siteLookups.unshift(...transfer.siteLookups);
     states.push(state);
   }
   return finishParsedBatch(input, options, boundaryPlan, segments, states);
@@ -900,8 +934,11 @@ export function lintSig(input: string, options?: ParseOptions): LintBatchResult 
   const segments = selectedSourceSegments(boundaryPlan, input);
   const states: ParserState[] = [];
   for (const state of iterateCoordinatedSegmentStates(input, options, boundaryPlan, segments)) {
+    const transfer = transferLookupState(state);
+    if (transfer) applySiteCoding(transfer, options);
     applyPrnReasonCoding(state, options);
     applySiteCoding(state, options);
+    if (transfer?.siteLookups.length) state.siteLookups.unshift(...transfer.siteLookups);
     states.push(state);
   }
   const { outputStates, outputSegments, phaseSequences, coordinationScopes } =
@@ -1002,8 +1039,11 @@ export async function parseSigAsync(
   const segments = selectedSourceSegments(boundaryPlan, input);
   const states: ParserState[] = [];
   for (const state of iterateCoordinatedSegmentStates(input, options, boundaryPlan, segments)) {
+    const transfer = transferLookupState(state);
+    if (transfer) await applySiteCodingAsync(transfer, options);
     await applyPrnReasonCodingAsync(state, options);
     await applySiteCodingAsync(state, options);
+    if (transfer?.siteLookups.length) state.siteLookups.unshift(...transfer.siteLookups);
     states.push(state);
   }
   return finishParsedBatch(input, options, boundaryPlan, segments, states);

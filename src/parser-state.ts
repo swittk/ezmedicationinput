@@ -63,6 +63,8 @@ export class ParserState {
   warnings: string[];
   siteTokenIndices: Set<number>;
   siteLookupRequest?: SiteCodeLookupRequest;
+  /** Original lexical requests available to an unresolved transfer argument. */
+  locativeDaughters?: import("./hpsg/signature").HpsgSiteFeature[];
   siteLookups: SiteLookupDetail[];
   customSiteHints?: Set<string>;
   prnReasonPredicates?: Map<PrnReasonLookupRequest, NonNullable<CanonicalPrnReasonExpr["predicate"]>>;

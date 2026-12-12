@@ -1049,6 +1049,9 @@ function matchAnchoredSite(
       range
     };
     if (lateral) site.lateralComplement = lateral.code;
+    if (context.project && site.locativeGovernor && range &&
+        (context.options?.siteCodeResolvers || context.options?.siteCodeSuggestionResolvers))
+      (context.state.locativeDaughters ??= []).push(site);
     signs.push(
       lexicalSign({
         type: "site-sign",
