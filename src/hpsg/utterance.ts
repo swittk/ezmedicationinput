@@ -13101,7 +13101,9 @@ export function guardedCourseRoot(
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utteranceRule: HpsgPhraseRule<HpsgClauseContext>
 ): HpsgSign | undefined {
   if (starts[0]?.[0].sign?.type !== "medication-guard-phrase") return;
-  const members: { guards: HpsgSign[]; delimiter?: HpsgSign; head: HpsgSign; amount: HpsgSign; modifiers: HpsgSign[]; link?: HpsgSign }[] = [];
+  const members: { guards: HpsgSign[]; delimiter?: HpsgSign; head: HpsgSign; amount: HpsgSign;
+    modifiers: HpsgSign[]; link?: HpsgSign; alternative?: { marker: HpsgSign; time: HpsgSign } }[] = [];
+  let alternatives = false;
   let start = 0, link: HpsgSign | undefined;
   let coordinatedBoundary = false, selectedTime = false, scopeCompetitor = false;
   while (start < context.limit) {
@@ -13156,8 +13158,19 @@ export function guardedCourseRoot(
     }
     const modifiers: HpsgSign[] = event ? [event] : [];
     let fields = ScalarField.Amount;
+    let alternative: { marker: HpsgSign; time: HpsgSign } | undefined;
     start = event ? event.span.end : amount.span.end;
     while (start < context.limit) {
+      if (modifiers.length === 1 && (event || fields === (ScalarField.Amount | ScalarField.Cadence)) &&
+          guards.length === 1 && guards[0].synsem.valence.instructionCondition!.clinicalGuard) {
+        const disjunction = scalarTimeDisjunction(starts, start);
+        if (disjunction) {
+          alternative = disjunction;
+          alternatives = true;
+          start = disjunction.time.span.end;
+          break;
+        }
+      }
       const sign = soleGuardLeaf(starts, start) ?? routeBeforeIndependentLink(starts, start);
       if (!sign) return;
       if (sign.type === "connector-sign") break;
@@ -13169,7 +13182,7 @@ export function guardedCourseRoot(
       modifiers.push(sign);
       start = sign.span.end;
     }
-    members.push({ guards, delimiter, head, amount, modifiers, link });
+    members.push({ guards, delimiter, head, amount, modifiers, link, alternative });
     if (start === context.limit) break;
     link = soleGuardLeaf(starts, start);
     if (!link || marker(link)?.kind !== "independent" || link.span.end === context.limit) return;
@@ -13181,6 +13194,8 @@ export function guardedCourseRoot(
   if (coordinatedBoundary && !selectedTime || selectedTime && scopeCompetitor) return;
   if (members.some(m => !m.guards[0].synsem.valence.instructionCondition!.clinicalGuard) &&
       (members.length < 2 || members.some(m => m.guards[0].synsem.valence.instructionCondition!.clinicalGuard))) return;
+  const proof = alternatives ? guardedMemberDomains(context, starts, utteranceRule) : undefined;
+  if (alternatives && !proof) return;
   let course: HpsgSign | undefined;
   for (const item of members) {
     let target = adjacent.combine(context, item.head, item.amount);
@@ -13195,9 +13210,19 @@ export function guardedCourseRoot(
           selected[0].representation !== "schedule" ||
           selectedActionOrigin(actions[0]) !== selectedActionOrigin(item.head.synsem.valence.instructionActions![0])) return;
     }
+    if (item.alternative) {
+      const tail = utteranceRule.combine(context, item.alternative.marker, item.alternative.time);
+      if (!tail) return;
+      target = utteranceRule.combine(context, target, tail);
+      if (!target) return;
+    }
     let local: HpsgSign | undefined;
     for (const guard of item.guards) {
       const predicate = item.delimiter ? adjacent.combine(context, guard, item.delimiter) : guard;
+      if (item.alternative) {
+        local = predicate && utteranceRule.combine(context, predicate, target);
+        break;
+      }
       const candidate = predicate && adjacent.combine(context, predicate, target);
       if (!candidate) continue;
       const conditions = candidate.synsem.valence.instructionConditionAntecedents;
@@ -13216,7 +13241,32 @@ export function guardedCourseRoot(
       if (!course) return;
     } else course = local;
   }
+  if (proof && (!course || !proof.owns(course))) return;
   return course;
+}
+
+/** A nominal coordinator cannot select a bare cadence or an unmodified PRN.
+ * Keep any other Time, explicit indication or internal lexical alternative
+ * in the local competition. */
+function scalarTimeDisjunction(starts: GuardLexicon, at: number) {
+  let link: HpsgSign | undefined;
+  for (const { sign } of starts[at] ?? []) {
+    if (!sign || sign.span.end !== at + 1 || sign.warnings?.length) return;
+    if (sign.type === "event-coordinator-sign" && sign.synsem.cont.eventSyntax?.kind === "connector") continue;
+    if (link || sign.type !== "connector-sign") return;
+    const boundary = marker(sign);
+    if (boundary?.kind !== "alternative" || boundary.condition || boundary.implicit) return;
+    link = sign;
+  }
+  if (!link) return;
+  const time = soleGuardLeaf(starts, link.span.end);
+  if (!time || !alternativeTiming(time) || time.warnings?.length || time.selectedScheduleDaughters ||
+      time.synsem.valence.instructionCondition || time.consumedTokenIndices.length !== time.span.end - link.span.end) return;
+  for (let i = link.span.end + 1; i < time.span.end; i++) if (starts[i]?.length) return;
+  const prn = time.synsem.valence.prn;
+  if (scalarFields(time) !== ScalarField.Cadence && !(time.type === "prn-sign" && prn?.enabled &&
+      !prn.reasonText && !prn.reasons?.length && !prn.lookupRequest)) return;
+  return { marker: link, time };
 }
 
 /** A closed Event can compose with the measured Action after its Amount and
@@ -13256,7 +13306,9 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   utteranceRule: HpsgPhraseRule<HpsgClauseContext>) {
   if (starts[0]?.[0].sign?.type !== "medication-guard-phrase" || context.clinicalCache.procedureSpans?.pending?.length) return;
   const { tokens, limit } = context;
-  const members: { start: number; end: number; head: HpsgSign; amount: HpsgSign; guards: HpsgSign[] }[] = [];
+  const members: { start: number; end: number; head: HpsgSign; amount: HpsgSign; guards: HpsgSign[];
+    choice?: HpsgSign }[] = [];
+  let choices = 0, overlapping = false;
   let start = 0;
   while (start < limit) {
     const guards: HpsgSign[] = [];
@@ -13278,10 +13330,22 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     }
     if (!guards.length) return;
     const delimiters = starts[body];
+    let directive: HpsgSign | undefined;
     if (delimiters?.some(row => row.sign?.type === "connector-sign")) {
-      if (!delimiters.every(({ sign }) => sign && sign.span.end === body + 1 &&
-          (sign.type === "event-coordinator-sign" || sign.type === "connector-sign" &&
-           sign.synsem.cont.coordinationMarker?.implicit))) return;
+      for (const { sign } of delimiters) {
+        if (!sign) return;
+        if (sign.type === "instruction-sign" && !directive && sign.synsem.valence.instructionActions?.length === 1) {
+          directive = sign;
+          continue;
+        }
+        if (sign.span.end !== body + 1) return;
+        if (sign.type === "event-coordinator-sign") continue;
+        if (sign.type !== "connector-sign") return;
+        if (!sign.synsem.cont.coordinationMarker?.implicit) {
+          if (marker(sign) || sign.synsem.valence.instructionCondition) return;
+          overlapping = true;
+        }
+      }
       body++;
     }
     const head = soleGuardLeaf(starts, body), method = head?.synsem.head.method;
@@ -13290,26 +13354,71 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
         method.doseReference || method.procedureHead || method.requiresPreparation ||
         head.synsem.valence.instructionActions?.length !== 1 || !action || action.modality || action.polarity ||
         !selectedActionOwnsMethod(action, method)) return;
-    const amount = soleGuardLeaf(starts, head.span.end), binding = amount?.synsem.head.dose?.actionBinding;
+    let amount = soleGuardLeaf(starts, head.span.end);
+    const other = directive?.synsem.valence.instructionActions?.[0];
+    if (other && directive) {
+      // A directive starting at the guard delimiter can select the same
+      // local Amount as the enclosed Method. Keep both native readings.
+      if (other.polarity || other.modality || other.span.end !== action.span.end) return;
+      let alternate = false;
+      for (const { sign } of starts[head.span.end] ?? []) {
+        const selected = sign?.synsem.head.dose?.actionBinding;
+        if (!sign || sign.type !== "dose-sign" || sign.span.end !== directive.span.end ||
+            !selected || selected.preparation) return;
+        const owner = selectedActionOrigin(selected.administration ?? selected.frame);
+        if (owner === selectedActionOrigin(action)) amount = sign;
+        else if (owner === selectedActionOrigin(other)) alternate = true;
+        else return;
+      }
+      if (!alternate) return;
+      overlapping = true;
+    }
+    const binding = amount?.synsem.head.dose?.actionBinding;
     if (amount?.type !== "dose-sign" || !binding || binding.preparation ||
         selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action)) return;
     let end = amount.span.end, furthest = 0;
+    let choice: HpsgSign | undefined;
     while (end < limit) {
       const link = soleGuardLeaf(starts, end);
       if (link && marker(link)?.kind === "independent") break;
+      if (end > amount.span.end) for (const { sign } of starts[end] ?? []) {
+        if (sign?.type !== "connector-sign") continue;
+        const edge = marker(sign);
+        if (choice || edge?.kind !== "alternative" || edge.condition || edge.implicit) return;
+        choice = sign;
+      }
       end++;
     }
+    // Keep all competing readings inside the local chart. A complete
+    // headless Time must be available up to this independent boundary.
+    if (choice && !starts[choice.span.end]?.some(row =>
+        row.sign?.span.end === end && alternativeTiming(row.sign))) return;
     // No lexical edge or selected Action argument may reach across the
-    // separator. A different Action, reference, alternative or later guard
-    // can distinguish a global bracketing and keeps ordinary competition.
+    // separator. A different Action, reference or later guard can
+    // distinguish a global bracketing and keeps ordinary competition.
     for (let index = start; index < end; index++) {
       for (const { sign } of starts[index] ?? []) {
         if (!sign) continue;
         const { head: h, valence, cont, nonlocal } = sign.synsem;
         if (sign.span.end > end || sign.selectedScheduleDaughters?.length || h.method?.doseReference ||
             nonlocal?.scopeRequirements?.length || valence.instructionReferences || valence.instructionSiteEllipsis ||
-            valence.prn || valence.instructionCondition && index !== start || cont.utterance ||
-            valence.instructionActions?.some(f => selectedActionOrigin(f) !== selectedActionOrigin(action))) return;
+            cont.utterance || valence.instructionActions?.some(f => f !== other && selectedActionOrigin(f) !== selectedActionOrigin(action))) return;
+        if (choice) {
+          if (index < choice.span.start && sign.span.end > choice.span.start) return;
+          if (index === choice.span.start) {
+            if (sign !== choice && (cont.eventSyntax?.kind !== "connector" || sign.span.end !== choice.span.end)) return;
+            continue;
+          }
+          if (index === choice.span.end && sign.span.end === end && alternativeTiming(sign)) {
+            // A PRN with its own indication can select a different predicate
+            // from the fronted one. Keep their relative scope in the full chart.
+            const prn = valence.prn;
+            if (prn && (prn.reasonText || prn.reasons?.length || prn.lookupRequest) &&
+                guards.some(g => !g.synsem.valence.instructionCondition!.clinicalGuard)) return;
+            continue;
+          }
+        }
+        if (valence.prn || valence.instructionCondition && index !== start) return;
         if (index >= amount.span.end && (!onlyDefinedFields(h, ["route", "schedule"]) ||
             !onlyDefinedFields(cont, ["clauseKind", "eventSyntax", "eventSelections"]) ||
             !onlyDefinedFields(valence, ["site", "temporal", "instructions"]) ||
@@ -13328,20 +13437,22 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       }
     }
     if (furthest > tokens[end - 1].sourceEnd) return;
-    members.push({ start, end, head, amount, guards });
+    if (choice) choices++;
+    members.push({ start, end, head, amount, guards, choice });
     if (end === limit) break;
     start = soleGuardLeaf(starts, end)!.span.end;
     if (start === limit) return;
   }
-  if (members.length < 2) return;
+  if (members.length < 2 || overlapping && !choices) return;
   const indications = !members[0].guards[0].synsem.valence.instructionCondition!.clinicalGuard;
-  if (members.some(arm => !arm.guards[0].synsem.valence.instructionCondition!.clinicalGuard !== indications)) return;
+  if (!choices && members.some(arm => !arm.guards[0].synsem.valence.instructionCondition!.clinicalGuard !== indications)) return;
   const localEnd = new Int32Array(limit), completeEnds = new Uint8Array(limit + 1);
   const guardedBody = new Int32Array(limit), selectedOperand = new Int32Array(limit);
   for (const arm of members) {
     localEnd.fill(arm.end, arm.start, arm.end);
     completeEnds[arm.end] = 1;
     if (arm.start) localEnd[arm.start - 1] = -arm.end;
+    if (choices) continue;
     const route = soleGuardLeaf(starts, arm.amount.span.end);
     const hasRoute = route && scalarFields(route) === ScalarField.Route && !route.synsem.head.route?.attachmentClass;
     const eventStart = hasRoute ? route.span.end : arm.amount.span.end;
@@ -13357,7 +13468,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   let grounded = members.every(arm => guardedBody[arm.start] !== 0 &&
     (!arm.start || tokens[arm.start - 2].sourceEnd <= tokens[arm.start - 1].sourceStart &&
       tokens[arm.start - 1].sourceEnd <= tokens[arm.start].sourceStart));
-  if (indications && !grounded) return;
+  if (!choices && indications && !grounded) return;
   let certifiedIndications: HpsgSign | undefined;
   return {
     completeProduct: grounded ? (inventory: GuardLexicon, uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined) => {
@@ -13401,24 +13512,52 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       return end <= bound || !grounded && (end === -bound || start === 0 && !!completeEnds[end]);
     },
     owns(root: HpsgSign): boolean {
-      if (context.clinicalCache.procedureSpans?.pending?.length || indications && root !== certifiedIndications) return false;
+      if (context.clinicalCache.procedureSpans?.pending?.length || !choices && indications && root !== certifiedIndications) return false;
       const u = root.synsem.cont.utterance;
-      if (u?.kind !== "independent" || u.members.length !== members.length ||
-          u.links.length !== members.length - 1 || u.pending) return false;
-      return members.every((arm, index) => {
-        const item = u.members[index], s = item.synsem;
-        const conditions = s.valence.instructionConditionAntecedents, guard = conditions?.[0];
-        const selected = guard && selectedConditionPredicateSign(guard);
-        const binding = s.head.dose?.actionBinding, origin = arm.head.synsem.valence.instructionActions![0];
-        const link = u.links[index - 1];
-        return !!guard && !!selected && conditions!.length === 1 && !item.choice && !item.daughters &&
-          (frontedPrimaryCondition(s, guard) || indications && measuredIndication(s) === guard) &&
-          !!binding && selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(origin) &&
-          arm.guards.some(g => g.synsem.valence.instructionCondition!.predicate === guard.predicate) &&
-          item.sourceRange.start === tokens[arm.start].sourceStart && item.sourceRange.end === tokens[arm.end - 1].sourceEnd &&
-          guard.targetEnd <= item.sourceRange.end && (!link || link.kind === "independent" && link.from === index - 1 &&
-          link.to === index && link.sourceRange.start === tokens[arm.start - 1].sourceStart);
-      });
+      if (u?.kind !== "independent" || u.pending ||
+          u.members.length !== members.length + choices || u.links.length !== u.members.length - 1) return false;
+      // A predicate can appear as a shared adjunct of the very same
+      // alternatives. Its scope must stop at the local phase boundary.
+      if (choices) for (const adjunct of u.adjuncts ?? []) {
+        const first = u.members[adjunct.from], last = u.members[adjunct.to];
+        if (!first || !last || first.phase !== last.phase || first.sourceRange.start !== adjunct.sourceRange.start ||
+            !frontedConditionScope(adjunct, first)) return false;
+      }
+      let index = 0;
+      for (const arm of members) {
+        const first = u.members[index], origin = selectedActionOrigin(arm.head.synsem.valence.instructionActions![0]);
+        const start = tokens[arm.start].sourceStart, choice = arm.choice;
+        const primary = first.synsem.valence.instructionConditionAntecedents?.[0];
+        if (!primary || !(frontedPrimaryCondition(first.synsem, primary) ||
+            (indications || choices) && measuredIndication(first.synsem) === primary) ||
+            !arm.guards.some(g => g.synsem.valence.instructionCondition!.predicate === primary.predicate)) return false;
+        const initial = index;
+        const last = choice ? index + 1 : index;
+        for (; index <= last; index++) {
+          const item = u.members[index], s = item.synsem, branch = index !== initial;
+          const guard = s.valence.instructionConditionAntecedents?.[0], binding = s.head.dose?.actionBinding;
+          if (!guard || s.valence.instructionConditionAntecedents!.length !== 1 || !selectedConditionPredicateSign(guard) ||
+              !binding || selectedActionOrigin(binding.administration ?? binding.frame) !== origin ||
+              item.daughters || !!item.choice !== !!choice ||
+              item.sourceRange.start !== (branch ? tokens[choice!.span.end].sourceStart : start) ||
+              item.sourceRange.end !== tokens[(!branch && choice ? choice.span.start : arm.end) - 1].sourceEnd ||
+              guard.targetEnd > item.sourceRange.end) return false;
+          if (choices && (binding.preparation || guard.sourceStart !== start ||
+              guard.targetStart !== origin.span.start || guard.targetEnd !== item.sourceRange.end)) return false;
+          // An overt PRN has its own source range. Require the same
+          // predicate and its actual selected Action, not a second
+          // derivation of the indication from that new Time range.
+          if (branch && (first.choice!.groupId !== item.choice!.groupId ||
+              first.choice!.branchId === item.choice!.branchId || item.phase !== first.phase ||
+              guard.predicate !== primary.predicate || guard.frames.length !== 1 ||
+              selectedActionOrigin(guard.frames[0]) !== origin)) return false;
+          const link = u.links[index - 1];
+          if (index && (link.kind !== (branch ? "alternative" : "independent") ||
+              link.from !== index - 1 || link.to !== index ||
+              link.sourceRange.start !== tokens[branch ? choice!.span.start : arm.start - 1].sourceStart)) return false;
+        }
+      }
+      return true;
     }
   };
 }
