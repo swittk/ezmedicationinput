@@ -3657,7 +3657,7 @@ function authoredClockArgument(parts: Lexeme[], at: number, end: number, input: 
 function pendingClockAmount(
   parts: Lexeme[], start: number, limit: number, input: string, offset: number, options?: ParseOptions
 ): ReturnType<typeof boundedClockDoseNominal> {
-  if (start + 5 >= limit) return;
+  if (start + 4 >= limit) return;
   const context = { tokens: parts, options, limit };
   const measure = medicationAmountAt(context, start);
   if (!measure?.unit || measure.range || incompleteClockRangeAt(context, measure.end) !== limit) return;
@@ -3735,7 +3735,7 @@ function boundedClockDoseNominal(
     return { end: direct.end, object: direct.time };
   }
   if (first + 3 >= limit) return;
-  const pending = incompleteClockRangeAt({ tokens: parts, limit, options }, first);
+  const pending = incompleteClockRangeAt({ tokens: parts, limit, options }, first, first > start);
   if (pending && pending < limit && resolveMedicationInstructionConcept(key(parts[pending]), options)?.code === "medication-dose") {
     const end = pending + 1;
     if (options?.instructionConceptMap &&
@@ -5819,8 +5819,13 @@ function buildActionFrame(
   }
   // Unit meaning can depend on the full typed action context (a measured
   // topical line and its destination), while its numeric head stays local.
-  const amount = definition.acceptsAmount && !boundedDose?.time && boundedDose?.object.role !== AdviceArgumentRole.Time
-    ? parseQuantityArgument(parts, argumentStart, semanticEnd, input, offset, options, amountEnd)
+  // The clock modifier and its dose noun form one selected Object.
+  // Their internal numeral cannot also fill the same head's Amount slot.
+  const amountStart = boundedDose?.object.role === AdviceArgumentRole.Object &&
+    boundedDose.object.conceptId === "medication-dose" ? boundedDose.end : argumentStart;
+  const amount = definition.acceptsAmount && !boundedDose?.time &&
+      boundedDose?.object.role !== AdviceArgumentRole.Time && amountStart < semanticEnd
+    ? parseQuantityArgument(parts, amountStart, semanticEnd, input, offset, options, amountEnd)
     : undefined;
 
   const argumentParser = ACTION_ARGUMENT_PARSERS[definition.argumentParser ?? "default"] ??

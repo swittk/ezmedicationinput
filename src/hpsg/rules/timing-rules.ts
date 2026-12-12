@@ -1313,7 +1313,8 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // A registered meridiem on a relative clock cannot introduce
     // a separate daypart recurrence when the hour is already consumed.
     if (descriptor && start >= 2 && isAmPmLower(lower)) {
-      if (pendingClockRange(context, start - 3) === start + 1) return [];
+      if (pendingClockRange(context, start - 3) === start + 1 ||
+          pendingClockRange(context, start - 1) === start + 3) return [];
       const relation = resolveActionRelationSurface(normalizeTokenLower(context.tokens[start - 2]));
       if ((relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
           parseClockAt(context.tokens, start - 1, context.limit, context.state.consumed)?.tokens[1] === token) return [];
@@ -3031,6 +3032,17 @@ export function pendingClockRange(context: HpsgClauseContext, start: number): nu
   return end;
 }
 
+/** The numeral is the final operand, not an independent dose or point. */
+export function pendingClockEndpoint(context: HpsgClauseContext, start: number): boolean {
+  if (start < 2) return false;
+  const join = normalizeTokenLower(context.tokens[start - 1]);
+  if (!RANGE_CONNECTORS.has(join) && !fixedLexicalClockWindowFrames.some(([, link]) => join === link)) return false;
+  if (pendingClockRange(context, start - 2) === start + 2) return true;
+  if (context.tokens[start - 2].kind === LexKind.TimeLike)
+    return pendingClockRange(context, start - 2) === start + 1;
+  return pendingClockRange(context, start - 3) === start + 1;
+}
+
 function unresolvedClockRange(context: HpsgClauseContext, start: number, end: number): HpsgSign {
   const tokens = context.tokens.slice(start, end);
   const span = rangeFromTokens(tokens)!;
@@ -3050,7 +3062,8 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     const windowHead = context.tokens[start];
     if (windowHead && context.clinicalCache.quantityTokenIndices?.has(windowHead.index)) return [];
     const windowHeadLower = windowHead ? normalizeTokenLower(windowHead) : "";
-    if (windowHead && (windowHead.kind === LexKind.Number || CLOCK_LEAD_TOKENS.has(windowHeadLower) ||
+    if (windowHead && (windowHead.kind === LexKind.Number || windowHead.kind === LexKind.TimeLike ||
+        CLOCK_LEAD_TOKENS.has(windowHeadLower) ||
         CLOCK_WINDOW_HEADS.has(windowHeadLower))) {
       const end = pendingClockRange(context, start);
       if (end) {
@@ -3060,7 +3073,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
           return [];
         return [unresolvedClockRange(context, start, end)];
       }
-      if (windowHead.kind === LexKind.Number && pendingClockRange(context, start - 2) === start + 2) return [];
+      if (windowHead.kind === LexKind.Number && pendingClockEndpoint(context, start)) return [];
     }
     if (windowHead && CLOCK_WINDOW_HEADS.has(windowHeadLower)) for (const [head, join] of fixedLexicalClockWindowFrames) {
       if (windowHeadLower !== head) continue;

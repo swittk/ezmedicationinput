@@ -1,12 +1,14 @@
 import { LexKind, type LexToken } from "../lexer/token-types";
 import lexicalVocabulary from "./lexical-classes.json";
+import { SHORT_DECIMAL } from "../unicode-patterns";
 import type { Token } from "../parser-state";
 import type { CanonicalDoseRange, ParseOptions } from "../types";
 import { normalizeUnit } from "../unit-lexicon";
 import { isMedicationAdministrationMethod, resolveMedicationAdministrationMethod } from "./method-lexicon";
 import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
 import {
-  parseClockToken, CLOCK_LEAD_TOKENS, MERIDIEM_TOKENS,
+  parseClockToken, parseClockAt, CLOCK_LEAD_TOKENS, MERIDIEM_TOKENS,
+  DURATION_LEAD_TOKENS,
   quantityTokenAvailable, declaredDoseUnitAt, normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
   additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt, compactMillionDoseNumber,
   DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_FRACTION_DENOMINATOR_WORDS,
@@ -255,28 +257,64 @@ export function medicationAmountAt(
   return qualified ? directDoseUnitAfter(context, qualified.numericIndex + 1) : undefined;
 }
 
-/** Retain both authored numeric operands without copying one terminal
- * meridiem. An independently declared dose unit still owns its range. */
-export function incompleteClockRangeAt(context: QuantityLexicalContext, start: number): number | undefined {
+/** A bare second hour closes an incomplete interval. Keep a measured
+ * quantity or an independently timed operand available to its own head. */
+function unresolvedHourEnd(context: QuantityLexicalContext, right: number, doseNominal: boolean): boolean {
+  const { tokens } = context, number = tokens[right], next = tokens[right + 1];
+  if (number.kind !== LexKind.Number || !SHORT_DECIMAL.test(normalizeTokenLower(number)) ||
+      parseClockAt(tokens, right)) return false;
+  const unit = directDoseUnitAfter(context, right + 1);
+  // Only a determiner selecting the actual medication-dose noun can
+  // read its modifier as a Clock. The quantity reading remains independent.
+  if (unit) return doseNominal && unit.unit === "dose" && unit.end === right + 2 &&
+    !context.options?.unitMap?.[normalizeTokenLower(next)];
+  if (!next || next.kind === LexKind.Separator || next.kind === LexKind.Punctuation) return true;
+  const after = normalizeTokenLower(next);
+  if (FREQUENCY_ADVERB_UNITS_DATA.has(after)) {
+    const timing = tokens[right + 2];
+    return !timing || !CLOCK_LEAD_TOKENS.has(normalizeTokenLower(timing));
+  }
+  return ACTION_SEQUENCE_MARKERS.has(after) || DURATION_LEAD_TOKENS.has(after) ||
+    lexicalVocabulary.nextDayPrepositions.indexOf(after) >= 0;
+}
+
+/** Retain both authored numeric operands without copying one meridiem.
+ * An independently declared dose unit still owns its range. */
+export function incompleteClockRangeAt(
+  context: QuantityLexicalContext, start: number, doseNominal = false
+): number | undefined {
   const { tokens, limit = tokens.length } = context;
-  if (start < 0 || start + 3 >= limit) return;
+  if (start < 0 || start + 2 >= limit) return;
   const word = normalizeTokenLower(tokens[start]);
   const frame = tokens[start].kind !== LexKind.Number &&
     lexicalVocabulary.clockWindowFrames.some(([head]) => head === word);
   const left = start + (frame || CLOCK_LEAD_TOKENS.has(word) ? 1 : 0);
-  if (left + 3 >= limit || tokens[left].kind !== LexKind.Number) return;
-  const suffix = tokens[left + 3];
-  if (!MERIDIEM_TOKENS.has(normalizeTokenLower(suffix))) return;
-  const join = normalizeTokenLower(tokens[left + 1]);
+  if (left + 2 >= limit || tokens[left].kind !== LexKind.Number && tokens[left].kind !== LexKind.TimeLike) return;
+  const marker = normalizeTokenLower(tokens[left + 1]);
+  // A dotted numeric operand before the link still has unresolved
+  // meridiem when the terminal marker belongs only to the second clock.
+  const clock = tokens[left].kind === LexKind.TimeLike || MERIDIEM_TOKENS.has(marker)
+    ? parseClockAt(tokens, left, limit) : undefined;
+  const seam = left + (clock?.tokens.length ?? 1);
+  if (seam + 1 >= limit) return;
+  const join = normalizeTokenLower(tokens[seam]);
   if (frame || !RANGE_CONNECTORS.has(join)) {
     if (!left || !lexicalVocabulary.clockWindowFrames.some(([head, link]) =>
         link === join && head === normalizeTokenLower(tokens[left - 1]))) return;
   }
-  if (parseClockToken(tokens[left + 2], suffix)?.tokens.length !== 2 ||
-      parseClockToken(tokens[left], suffix)?.tokens.length !== 2 ||
-      directDoseUnitAfter(context, left + 3)) return;
-  for (let i = start; i <= left + 3; i++) if (!quantityTokenAvailable(context, i)) return;
-  return left + 4;
+  let end = seam + 2;
+  if (clock) {
+    if (!unresolvedHourEnd(context, seam + 1, doseNominal)) return;
+  } else {
+    const suffix = tokens[end];
+    if (end >= limit || !MERIDIEM_TOKENS.has(normalizeTokenLower(suffix)) ||
+        parseClockToken(tokens[left + 2], suffix)?.tokens.length !== 2 ||
+        parseClockToken(tokens[left], suffix)?.tokens.length !== 2 ||
+        directDoseUnitAfter(context, end)) return;
+    end++;
+  }
+  for (let i = start; i < end; i++) if (!quantityTokenAvailable(context, i)) return;
+  return end;
 }
 
 export function hasPrecedingMedicationAmount(context: QuantityLexicalContext, before: number): boolean {

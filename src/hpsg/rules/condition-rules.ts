@@ -742,7 +742,7 @@ function withholdingDoseTarget(
     if (span.permitsClockWindow && span.allowsSite && !target.clockWindow &&
         !target.timeOfDay && !selectors.length) {
       const first = start + (DOSE_INTERVAL_DETERMINERS.has(words[start]) ? 1 : 0);
-      if (incompleteClockRangeAt(context, first) === end - 1 &&
+      if (incompleteClockRangeAt(context, first, first > start) === end - 1 &&
           resolveMedicationInstructionConcept(words[end - 1], context.options)?.code === "medication-dose") {
         selection.clockWindowRange = { start: span.start, end: span.end };
         target.hasUnconsumedSource = true;

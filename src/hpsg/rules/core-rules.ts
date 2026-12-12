@@ -16,7 +16,7 @@ import {
   phaseDoseNouns as fixedLexicalPhaseDoseNouns,
   phaseTargetLinkers as fixedLexicalPhaseTargetLinkers
 } from "../lexical-classes.json";
-import { pendingClockRange, closedCadenceNominalEnd, coordinatedTimedDuration, unresolvedTimedMeasureEnd, timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
+import { pendingClockEndpoint, pendingClockRange, closedCadenceNominalEnd, coordinatedTimedDuration, unresolvedTimedMeasureEnd, timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
 import { eventExpressionPartsAt, mealRelationFromToken, relatedEventTimingExpression } from "../event-lexicon";
 import { siteLexicalRule } from "./site-rules";
 import {
@@ -2340,7 +2340,7 @@ function isClockDoseContext(
   const lead = context.tokens[start - 1], meridiem = context.tokens[start + 1];
   const leadLower = lead ? normalizeTokenLower(lead) : "";
   if (context.tokens[start]?.kind === LexKind.Number &&
-      (pendingClockRange(context, start) || pendingClockRange(context, start - 2) === start + 2)) return true;
+      (pendingClockRange(context, start) || pendingClockEndpoint(context, start))) return true;
   const comparator = comparative || lead &&
     (DOSE_COMPARATOR_PREFIXES.has(leadLower) || DOSE_COMPARATOR_SYMBOLS[leadLower]);
   if (comparator && (isClockLikeLower(lower) ||

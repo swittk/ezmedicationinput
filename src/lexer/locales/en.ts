@@ -1,6 +1,7 @@
 import { getRelationLocalePhrases } from "../../relation-terminology";
 import type { ParseOptions } from "../../types";
 import { normalizeUnit } from "../../unit-lexicon";
+import { SHORT_DECIMAL } from "../../unicode-patterns";
 import { CLOCK_LEAD_TOKENS, EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES, parseClockToken } from "../../hpsg/lexical-classes";
 import { classifyLexKind, mergeLexicalSourceSpan } from "../surface";
 import { LexKind, type LexToken } from "../token-types";
@@ -48,11 +49,11 @@ export function compactClockLink(
     if (!next || normalizeUnit(next.original, options) ||
         parseClockToken(left, next)?.tokens.length !== 2 || parseClockToken(right, next)?.tokens.length !== 2) return;
   } else if (!parseClockToken(left) && parseClockToken(tokens[index - 1], left)?.tokens.length !== 2) return;
-  // An unqualified number after the dash does not by itself license a
-  // second clock or a dose. Preserve the lexical boundary only with an
-  // actual measure or an explicit time lead for that operand.
-  if (!parseClockToken(right, next) && !(right.kind === LexKind.Number && next &&
-      (normalizeUnit(next.original, options) || CLOCK_LEAD_TOKENS.has(next.canonical ?? next.lower)))) return;
+  // Expose a bare hour as an operand, leaving both clock and amount
+  // licensing to the same rules that apply to a separate dash.
+  if (!parseClockToken(right, next) && !(right.kind === LexKind.Number &&
+      (SHORT_DECIMAL.test(right.lower) || next &&
+        (normalizeUnit(next.original, options) || CLOCK_LEAD_TOKENS.has(next.canonical ?? next.lower))))) return;
   return [left, part(boundary, boundary + 1), right];
 }
 
