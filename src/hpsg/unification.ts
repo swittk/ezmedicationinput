@@ -5169,7 +5169,7 @@ function unifySelectedScheduleAndRelative(
   }
   let constraints = temporalContext?.constraints?.length
     ? selectScheduleConstraintDaughters(temporalContext.constraints, instructionActions, dose, method) : undefined;
-  const clocks = clockPoints?.length
+  let clocks = clockPoints?.length
     ? selectClockDaughters(clockPoints, instructionActions, dose, method, instructionWithholding) : undefined;
   let eventAnchors = temporalContext?.eventAnchors?.length
     ? selectDirectEventAnchors(temporalContext.eventAnchors, eventSelections, instructionActions, dose, method) : undefined;
@@ -5199,6 +5199,39 @@ function unifySelectedScheduleAndRelative(
     if (clocks?.length) rightSchedule = scopeClockSchedule(rightSchedule, clocks);
     if (eventAnchors?.length) rightSchedule = scopeDirectEventSchedule(rightSchedule, eventAnchors);
     if (constraints?.length) rightSchedule = scopeScheduleConstraints(rightSchedule, constraints);
+  }
+  // A For bound can combine with a final Clock before that Clock joins
+  // the procedure. Select it only after the actual Clock daughters have
+  // acquired their common owner, independent of binary association.
+  if (!dose && !method && !hasPrn && !instructionCondition && !instructionWithholding &&
+      context.sourceText && rightSchedule?.duration !== undefined && rightSchedule.durationUnit &&
+      (!rightSchedule.durationMaxUnit || rightSchedule.durationMaxUnit === rightSchedule.durationUnit) &&
+      rightTemporal?.durations?.length === 1 && (!leftSchedule || leftSchedule.attachmentClass === "procedure") &&
+      instructionActions?.length === 1 && clocks && clocks.length > 1) {
+    const owner = instructionActions[0], bound = rightTemporal.durations[0], range = bound.sourceRange;
+    if (bound.kind === "duration" && bound.relation === AdviceRelation.For && !bound.selectedScope &&
+        !bound.followsCourse && !bound.phaseOrigin && !bound.treatmentOrigin &&
+        owner.args.length === clocks.length + 1 && owner.args[0].role === AdviceArgumentRole.Object &&
+        clocks.every((clock, i) => clock.owner === owner && clock.selectedScope === "procedure" &&
+          (clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After) &&
+          clock.arguments?.length === 1 && owner.args[i + 1] === clock.arguments[0]) &&
+        clocks[clocks.length - 1].sourceRange.end === owner.span.end && owner.span.end <= range.start &&
+        !context.sourceText(owner.span.end, range.start).trim() &&
+        rightSchedule.sourceRanges?.length === 1 && rightSchedule.sourceRanges[0].start === range.start &&
+        rightSchedule.sourceRanges[0].end === range.end &&
+        Object.keys(rightSchedule).every(key => rightSchedule![key as keyof HpsgScheduleFeature] === undefined ||
+          ["attachmentClass", "sourceRanges", "duration", "durationUnit", "durationMax", "durationMaxUnit",
+           "durationComparator"].indexOf(key) >= 0)) {
+      const arg = procedureDuration(rightSchedule, range, context.sourceText(range.start, range.end), bound.relation);
+      if (rightSchedule.durationComparator) arg.quantity!.comparator = rightSchedule.durationComparator;
+      const span = { start: owner.span.start, end: range.end };
+      const selected = preserveSelectedActionOrigin(owner, { ...owner, args: owner.args.concat(arg), span,
+        sourceText: context.sourceText(span.start, span.end) });
+      instructionActions = [selected];
+      clocks = clocks.map(clock => ({ ...clock, owner: selected }));
+      rightTemporal = { ...rightTemporal, durations: undefined };
+      rightSchedule = undefined;
+    }
   }
   if (leftDurationSchedule !== left.head.schedule && leftTemporal) {
     leftTemporal = markTemporalDurationScope(leftTemporal, selectedDurationKind(left.head.schedule, leftDurationSchedule));

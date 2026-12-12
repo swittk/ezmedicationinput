@@ -2391,7 +2391,11 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         const span = sourceRange(context, left.span.start, right.span.end);
         const { value, unit, bound } = l.quantity;
         const comparator = l.quantity.comparator ?? (bound === "minimum" ? ">=" : bound === "maximum" ? "<=" : undefined);
-        const argument: AdviceArgument = { ...clock.arguments[0], span, authoredPhrase: true,
+        // A typed point and a scalar displacement have a complete normal
+        // form. Preserve any authored qualifier on the point itself.
+        const point = clock.arguments[0];
+        const argument: AdviceArgument = { ...point, span,
+          ...(point.normalized === clock.values[0] && !comparator ? {} : { authoredPhrase: true as const }),
           text: source(context, left.span.start, right.span.end),
           quantity: { value, unit, ...(comparator ? { comparator } : {}) } };
         return eventMother(context, acceptMother, left, right, "event-complement-phrase",

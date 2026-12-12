@@ -3786,6 +3786,19 @@ function trailingTimeArgument(
         return { start: index, argument: clocks.args[0] };
       if (relationHasGrammarFeature(governor, "activityFallback")) relativeStart = clocks?.relativeStart;
     }
+    // A complete clock at the second governor can precede a separately
+    // governed Duration. Let both temporal daughters bind on the Action
+    // instead of consuming the entire tail as the preceding Object.
+    if (index === relativeStart) {
+      const point = parseClockAt(parts, index);
+      const after = point && index + point.tokens.length;
+      if (point && after && after < end && actionArgumentRelation(key(parts[after])) === AdviceRelation.For) {
+        const course = durationArgumentAt(parts, after, end, input, offset);
+        if (course?.quantity && course.span?.end === offset + parts[end - 1].sourceEnd)
+          return { start: index, coordinatedClock: true,
+            argument: clockTimeArgument(parts, index, after, input, point.value) };
+      }
+    }
     const time = timeArgumentFromParts(parts, index, end, input, true, options, true, governor);
     if (time) return { start: index, coordinatedClock: relativeStart !== undefined && index >= relativeStart && isClockTimeArgument(time),
       argument: time.quantity
