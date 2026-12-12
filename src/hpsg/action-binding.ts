@@ -4410,15 +4410,20 @@ export function selectedActionEventsCompatible(
         // A recurrent Time and a separately governed Event are two
         // complements of Repeat. The second governor cannot modify
         // the first nominal and discharge both arguments by itself.
-        const single = event.daughters.length === 1 && event.daughters[0];
-        if (single && single.recurring && single.relation && !single.quantity &&
-            !actionLexicalValences.get(origin)?.dose) {
+        const lead = event.daughters[0], last = event.daughters[event.daughters.length - 1];
+        if (lead.recurring && last.relation && !last.quantity && !actionLexicalValences.get(origin)?.dose) {
           for (let i = 1; i < origin.args.length; i++) {
             const first = origin.args[i - 1], second = origin.args[i];
-            if (first.authoredPhrase && first.span?.start === event.source.start &&
-                first.normalized === single.nominal.event?.timing && isLocalRepeatEvent(first) &&
-                second.role === AdviceArgumentRole.Time && second.relation === single.relation &&
-                second.span?.end === event.source.end && first.span.end <= second.span.start) return false;
+            if (!first.authoredPhrase || first.span?.start !== event.source.start || !isLocalRepeatEvent(first) ||
+                second.role !== AdviceArgumentRole.Time || second.relation !== last.relation ||
+                second.span?.end !== event.source.end || first.span.end > second.span.start) continue;
+            if (event.daughters.length === 1 && first.normalized === lead.nominal.event?.timing) return false;
+            // Attaching the meal governor to the final daypart or
+            // distributing it over the list loses its own nominal.
+            const members = first.components;
+            if (members?.length === 2 * event.daughters.length - 1 && event.daughters.every((part, j) =>
+                !part.quantity && (!part.relation || part.relation === second.relation) &&
+                part.nominal.event?.timing === members[2 * j].text)) return false;
           }
         }
         for (const argument of origin.args) {
