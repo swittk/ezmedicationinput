@@ -933,9 +933,7 @@ function baseAdministration(
       (limits ??= []).push({ scope: "lifetime", amount: measureFromR5(input.maxDosePerLifetime) });
     if (limits) output.limits = limits;
   }
-  // A timed administration can carry relative clock limits on its primary
-  // action. Execution needs that graph even without a presentation request.
-  if (sourceContext || hasInstructionGraph && raw.timing) {
+  if (sourceContext) {
     output.syntax = deserializeCanonicalContext({
       text: raw.text,
       extension: raw.extension,
@@ -951,6 +949,12 @@ function baseAdministration(
     // The existing typed carrier feature supplies only its current material
     // label to presentation; native amounts still own every dose/rate value.
     if (carrier?.carrierMaterial) output.syntax.clinicalQuantity = carrier;
+  } else if (hasInstructionGraph && raw.timing) {
+    // Execution needs a timed primary action. Importing presentation
+    // context here would also regenerate independent advice on projection.
+    const syntax = deserializeCanonicalContext({ text: raw.text, extension: raw.extension });
+    if (syntax.instructionGraph?.primaryOwnership?.administrationActionIndex !== undefined)
+      output.syntax = syntax;
   }
   const graph = output.syntax?.instructionGraph;
   if (format === "r5" && sourceTextVerified === false && !amounts?.length && graph && !graph.primaryAdministrationSpan) {

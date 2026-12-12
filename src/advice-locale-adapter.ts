@@ -371,6 +371,7 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
       return subject + suffix.replace(/^ (persist|continue|remain|worsen|get)s?\b/iu,
         (_, verb) => " " + verb + (plural ? "" : "s"));
     },
+    absentStateName: text => /^(?:only\s+if\s+|if\s+)?(.+?)\s+(?:is|are)\s+absent[.]?$/iu.exec(text)?.[1],
     medicationTargetReferences: new Map([["it", { en: "it", th: "ยานี้" }]]),
     activityConcernLead: /^(?:(?:you\s+)?have\s+|having\s+)?(?:trouble|difficulty)\s+(?:with\s+)?/iu
   },

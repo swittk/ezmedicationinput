@@ -22,6 +22,8 @@ export interface MedicationConditionLexicalFeatures {
   /** Complete object references; medication meaning still requires a selected action and dose target. */
   medicationTargetReferences?: ReadonlyMap<string, Readonly<Record<string, string>>>;
   sharedAspectName?(subject: string, suffix: string): string;
+  /** Nominal in a complete negative condition statement. */
+  absentStateName?(text: string): string | undefined;
   countedAdviceSituation?(source: string): CountedAdviceSituation | undefined;
   operators: ReadonlyArray<{ operation: "ge" | "le" | "gt" | "lt"; pattern: RegExp }>;
   stateLeads: readonly RegExp[];

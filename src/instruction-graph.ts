@@ -3313,7 +3313,9 @@ export function translatedMeasurementCoversComparison(
   condition: Extract<CanonicalInstructionCondition, { text: string }>, locale: string, translated: string
 ): boolean {
   const source = condition.measurement?.text;
-  return Boolean(source && measurementConditionWordingCovered(condition, locale, source)) ||
+  // A leading comparison with additional wording can have a translation
+  // of just the observation and its qualifier. Require an exact comparison.
+  return Boolean(source && measurementConditionWordingCovered(condition, inferMedicationLocale(source), source, true)) ||
     measurementConditionWordingCovered(condition, locale, translated);
 }
 
@@ -3418,6 +3420,26 @@ function conditionHasRequestedWording(condition: CanonicalInstructionCondition, 
 function compoundGuardCoverage(
   condition: Extract<CanonicalInstructionCondition, { operator: string }>, body: string, locale: string
 ): { wording: boolean; aspects: boolean } {
+  // Selected spans also support lists separated by punctuation or spaces.
+  // Require exact leaves and only connective material between them.
+  const span = condition.span;
+  if (span && span.end - span.start === body.length && condition.text === body && condition.operands.length) {
+    let end = 0, complete = true, aspects = true;
+    for (const child of condition.operands) {
+      if (!child.span || "operator" in child) { complete = false; break; }
+      const start = child.span.start - span.start, stop = child.span.end - span.start;
+      const gap = body.slice(end, start);
+      if (start < end || stop > body.length || stop <= start ||
+          (/[^\s,]/u.test(gap) && coordinationConnectorKind(gap) !==
+            (condition.operator === "any" ? "disjunction" : "conjunction")) ||
+          !selectedConditionCoversBody(child, body.slice(start, stop), locale)) { complete = false; break; }
+      // A selected closing aspect can be shared by prior bare nominals.
+      if (child.aspect && !conditionBodyHasAspect(body.slice(start, stop), child.aspect, locale) &&
+          !conditionBodyHasAspect(body, child.aspect, locale)) aspects = false;
+      end = stop;
+    }
+    if (complete && end === body.length) return { wording: true, aspects };
+  }
   const terms = conditionSourceLexemes(body, 0, body.length, medicationConditionLexicalFeatures(locale));
   let wording = true, aspects = true;
   if (terms.length !== condition.operands.length * 2 - 1 || condition.operator === "not")

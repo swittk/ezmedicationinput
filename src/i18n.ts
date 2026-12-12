@@ -135,7 +135,7 @@ function medicationConditionBody(condition: MedicationCondition, words: CourseLa
       // Keep the complete source once when it already contains that nominal.
       if (retainedFinding && findingName && !name.toLowerCase().includes(findingName.toLowerCase()))
         name = words.withAuthoredDirections(findingName, name);
-      const qualifier = !wording && definition && retainedStateQualifier(condition.name, condition.text, finding, definition);
+      const qualifier = !wording && definition && retainedStateQualifier(condition.name, condition.text, finding, definition, condition.expected);
       if (qualifier) name = qualifier.toLowerCase().includes(name.toLowerCase())
         ? qualifier : words.withAuthoredDirections(name, qualifier);
       if (condition.expected) return name;

@@ -324,11 +324,16 @@ describe("selected rinse dose and temporal daughter ownership", () => {
       expect(en).toContain("30 seconds");
       expect(th).toContain("ก่อน08:00");
       expect(th).toContain("30 วินาที");
-      // These are the caller's explicit BID institution defaults (query above),
-      // not clock times inferred from the separate local Before instruction.
-      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
-        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      // The original 08:00 and 20:00 rounds both violate strict Before.
+      const conflict = expect.objectContaining({ code: "timing-required" });
+      expect(() => nextDueDoses(input, query)).toThrow(conflict);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(conflict);
+      const rounds = ["06:00", "07:30"];
+      const earlier = { ...query, frequencyDefaults: { byCode: { BID: rounds }, byFrequency: { "freq:2/d": rounds } } };
+      expect(nextDueDoses(input, earlier)).toEqual(["2027-01-01T06:00:00+00:00", "2027-01-01T07:30:00+00:00",
+        "2027-01-02T06:00:00+00:00", "2027-01-02T07:30:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...earlier, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "scheduled" });
       expect(JSON.stringify(input)).toBe(before);
     }

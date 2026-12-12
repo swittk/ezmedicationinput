@@ -366,12 +366,13 @@ export function resolveCompletePrnWording(
 /** An observation key identifies a finding, but may omit a qualification
  * supplied on the state itself. Only a complete alias covers that wording. */
 export function retainedStateQualifier(
-  name: string, text: string, coding: FhirCoding | undefined, definition: SymptomDefinition
+  name: string, text: string, coding: FhirCoding | undefined, definition: SymptomDefinition, expected: boolean
 ): string | undefined {
   if (!text || text === name) return undefined;
   const source = text.trim();
   if (!source || source === name) return undefined;
-  const selected = resolveMedicationConditionFinding(source, coding);
+  const absent = !expected && medicationConditionLexicalFeatures(inferMedicationLocale(source)).absentStateName?.(source);
+  const selected = resolveMedicationConditionFinding(absent || source, coding);
   return selected && selected.text === definition.text ? undefined : source;
 }
 

@@ -312,7 +312,7 @@ function untranslatedCondition(
     case "state": {
       if (condition.wording) return untranslatedGraphCondition(condition.wording, locale, sourceLocale);
       const definition = condition.finding && resolveMedicationConditionFinding(condition.name, condition.finding);
-      if (definition) return Boolean(retainedStateQualifier(condition.name, condition.text, condition.finding, definition)) ||
+      if (definition) return Boolean(retainedStateQualifier(condition.name, condition.text, condition.finding, definition, condition.expected)) ||
         !registeredTranslation(locale, definition.conditionI18n ?? definition.i18n);
       // An uncoded observation name is emitted unchanged. Available translations
       // of a recognized symptom do not translate that independent label.
