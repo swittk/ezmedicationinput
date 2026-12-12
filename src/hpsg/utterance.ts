@@ -3192,7 +3192,21 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
     const recipients = phases.get(members[link.to].phase)!;
     const whole = !common && recipients.some(index => members[index].synsem.head.schedule?.timingReference === "previous")
       ? partitionedTimeAntecedent(members, phases.get(donor.phase)!) : undefined;
-    if (!common && !whole) continue;
+    // A targeted change can retain alternatives from the earlier phase.
+    // A counted replacement is the only new position on that sequence
+    // edge. Its clock, not the retained alternatives, can continue into
+    // a compatible daily successor. Explicit time and previous-time
+    // references still select their own antecedents.
+    const changedPosition = !common && !whole && !link.implicit && !link.condition &&
+      !donor.choice && donor.authored !== false && source.count !== undefined && source.count > 1 &&
+      source.countMax === undefined && source.timeOfDay?.length === 1 && recipients.length === 1 &&
+      phases.get(donor.phase)!.every(index => {
+        if (index === link.from) return true;
+        const retained = members[index];
+        return retained.authored === false && retained.choice &&
+          retained.synsem.head.schedule?.phaseStartReference === "previous-phase-end";
+      });
+    if (!common && !whole && !changedPosition) continue;
     const dailyCount = selectedDailyTimeCount(source);
     for (const index of recipients) {
       const target = members[index], temporal = target.synsem.valence.temporal, schedule = target.synsem.head.schedule;
@@ -3200,6 +3214,9 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
       const sameImplicitDailyCount = dailyCount !== undefined && schedule?.frequency === dailyCount &&
         schedule.frequencyMax === undefined && schedule.period === 1 &&
         schedule.periodMax === undefined && schedule.periodUnit === FhirPeriodUnit.Day;
+      if (changedPosition && (reference || !sameImplicitDailyCount || !temporal?.independentFrequency ||
+          !target.synsem.head.dose || target.synsem.cont.regimenAdjustment ||
+          temporal.independentPhaseOrigin || target.synsem.valence.prn)) continue;
       // NEXT's selected single-day occurrence limits its own allowance, not the
       // Time domain of an independently recurring successor. An explicit one-off
       // without that onset still cannot donate Time to an implicit continuation.
