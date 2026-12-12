@@ -5,7 +5,7 @@ import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   ACTION_COORDINATION_CONNECTORS, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS,
   CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   FREQUENCY_SIMPLE_WORDS_DATA, FREQUENCY_NUMBER_WORDS_DATA, FREQUENCY_TIMES_WORDS_DATA, FREQUENCY_CONNECTOR_WORDS_DATA,
-  mapIntervalUnit, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
+  compactFrequencyParts, compactIntervalParts, mapIntervalUnit, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { hasDayOfWeekMeaning } from "./lexer/meaning";
@@ -1496,6 +1496,10 @@ function englishDirectTime(time: string, selected?: AdviceArgument, relation?: A
     return anchor ? time + " " + anchor : selected.text || time;
   }
   if (!relation && selected && !selected.normalized && time === selected.text) {
+    const context = suppliedTimeContext(time, locale);
+    const lead = context.limit && normalizeTokenLower(context.tokens[0]);
+    if (lead && (suppliedCadenceQualifier(context.tokens, 0, context.limit, lead) ||
+        context.limit === 1 && (compactIntervalParts(lead) || compactFrequencyParts(lead)))) return time;
     const boundary = time.search(/\s/u);
     const governor = boundary > 0 ? resolveActionRelationSurface(time.slice(0, boundary).toLowerCase()) : undefined;
     if (governor === AdviceRelation.Before || governor === AdviceRelation.After) return time;

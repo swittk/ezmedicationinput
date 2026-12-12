@@ -1650,6 +1650,9 @@
     "begin",
     "begins"
   ],
+  "observationLeads": ["check", "get", "have", "perform", "obtain"],
+  "observationModifiers": ["blood", "lab", "laboratory", "urine", "serum", "glucose", "home"],
+  "observationHeads": ["test", "tests", "labs", "checks", "measurements", "pressure", "glucose", "sugar", "temperature", "pulse", "weight"],
   "workflowNouns": [
     "bowel",
     "change",

@@ -204,6 +204,7 @@ function possibleAdditiveDoseSeam(tokens: Token[], site: BoundarySite): boolean 
 function candidateSites(input: string, tokens: Token[], options: ParseOptions | undefined, clockEnds: ReadonlyMap<number, number> | undefined): BoundarySite[] {
   const sites: BoundarySite[] = [];
   const maximumContext = { tokens, options };
+  let previousClockEnd: number | undefined;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i];
     // The existing maximum constituent owns its qualifier, amount and period.
@@ -215,7 +216,7 @@ function candidateSites(input: string, tokens: Token[], options: ParseOptions | 
     // A registered clock suffix is internal to its clock daughter. Its
     // punctuation cannot hide the next amount or absorb its coordinator.
     const clock = clockEnds?.get(i);
-    if (clock !== undefined) { i = clock - 1; continue; }
+    if (clock !== undefined) { previousClockEnd = clock; i = clock - 1; continue; }
     // A typed phase-adjustment predicate supplies a candidate boundary;
     // its complete dosage daughter is still checked by the boundary grammar.
     // This includes ADD, replacements and resumed treatment, not only THEN.
@@ -305,8 +306,7 @@ function candidateSites(input: string, tokens: Token[], options: ParseOptions | 
     const previous = tokens[i - 1];
     // A clock followed by a new complete amount keeps the original connector
     // outside both daughters. Whole quantity-range claims still veto this seam.
-    if (adjacent && previous?.original.length === 1 && RANGE_CONNECTORS.has(lexeme(previous)) &&
-        (clockEnds?.get(i - 2) === i - 1 || clockEnds?.get(i - 3) === i - 1 || clockEnds?.get(i - 4) === i - 1)) {
+    if (adjacent && previousClockEnd === i - 1 && RANGE_CONNECTORS.has(lexeme(previous))) {
       sites.push({ start: previous.sourceStart, end: previous.sourceEnd,
         tokenIndex: i - 1, lastTokenIndex: i - 1, rightIndex: i,
         kind: 'adjacent-dose', surface: previous.original });
@@ -1577,29 +1577,40 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         let rightValue: ProbeSummary | undefined = adjacentHead?.right;
         let actionValue: AdviceFrame[] | undefined;
         const rightActions = () => actionValue ?? (actionValue = evidence.actions(rightStart, end));
-        // Following an immediate administration, a Repeat head can introduce
-        // a new recurring phase. A single elapsed delay instead belongs to
-        // the procedural action. Keep that action and any total ceiling local.
+        // Following a single immediate administration, a Repeat or a
+        // repeated administration head can select a recurring daughter.
+        // A single elapsed delay remains part of its procedural action.
         if (priorTiming && (site.kind === "comma" || site.kind === "sequence" ||
-            site.kind === "coordination" && semanticConnectorKind(site) === "conjunction") &&
-            resolveMedicationInstructionAction(lexeme(tokens[site.rightIndex]), options)?.semanticClass === "repeat") {
-          const left = leftValue ??= evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite);
-          const right = rightValue ??= evidence.probe(rightStart, end);
-          const action = right.clause.instructionGraph?.actions[0];
+            site.kind === "coordination" && semanticConnectorKind(site) === "conjunction")) {
+          const head = tokens[site.rightIndex];
+          const definition = resolveMedicationInstructionAction(lexeme(head), options);
+          const repeat = definition?.semanticClass === "repeat";
           const recipient = tokens[site.rightIndex + 1];
-          if (left.complete && left.hasDose && !left.prn && !left.hasRecurringCadence &&
-              left.clause.schedule?.when?.length === 1 && left.clause.schedule.when[0] === EventTiming.Immediate &&
-              right.hasRecurringCadence && recipient && recipient.sourceStart < end &&
-              action?.predicate.semanticClass === "repeat" && action.polarity !== AdvicePolarity.Negate &&
-              action.args.every(arg => arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Site)) {
-            const continuation = evidence.probe(recipient.sourceStart, end);
-            if (continuation.complete && continuation.hasRecurringCadence &&
-                (continuation.hasDose || !action.args.some(arg => arg.role === AdviceArgumentRole.Amount)) &&
-                (continuation.clause.site || !action.args.some(arg => arg.role === AdviceArgumentRole.Site))) {
-              const repeatEnd = tokens[site.rightIndex].sourceEnd;
-              proposals.push({ action: "split", rule: "regimen.recurring-repeat", priority: 910, repeatHeadEnd: repeatEnd,
-                relation: "sequence", semanticLicense: "dose-continuation",
-                evidence: [{ feature: "right.repeat-cadence", value: true, range: { start: rightStart, end: repeatEnd } }] });
+          const repeatedHead = !rightUnit && site.kind === "sequence" && recipient?.kind === LexKind.Number &&
+            definitionCanRepresentPrimaryAdministration(definition);
+          if ((repeat || repeatedHead) && recipient && recipient.sourceStart < end) {
+            const left = leftValue ??= evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite);
+            const right = rightValue ??= evidence.probe(rightStart, end);
+            const action = right.clause.instructionGraph?.actions[0];
+            const amount = action?.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
+            const validHead = repeat
+              ? action?.predicate.semanticClass === "repeat" && action.polarity !== AdvicePolarity.Negate &&
+                action.args.every(arg => arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Site ||
+                  amount && (arg.role === AdviceArgumentRole.Substance && arg.relation === AdviceRelation.With ||
+                    (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Activity) &&
+                      arg.relation && !arg.quantity))
+              : left.methodVerb && left.methodVerb === right.methodVerb;
+            if (validHead && left.complete && left.hasDose && !left.prn && !left.hasRecurringCadence &&
+                left.clause.schedule?.when?.length === 1 && left.clause.schedule.when[0] === EventTiming.Immediate &&
+                right.hasRecurringCadence) {
+              const continuation = evidence.probe(recipient.sourceStart, end);
+              if (continuation.complete && continuation.hasRecurringCadence &&
+                  (continuation.hasDose || repeat && !amount) &&
+                  (continuation.clause.site || !action?.args.some(arg => arg.role === AdviceArgumentRole.Site))) {
+                proposals.push({ action: "split", rule: "regimen.recurring-repeat", priority: 910, repeatHeadEnd: head.sourceEnd,
+                  relation: "sequence", semanticLicense: "dose-continuation",
+                  evidence: [{ feature: "right.repeat-cadence", value: true, range: { start: rightStart, end: head.sourceEnd } }] });
+              }
             }
           }
         }

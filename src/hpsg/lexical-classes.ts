@@ -366,7 +366,7 @@ export const COUNT_MARKER_TOKENS_DATA = setOf(source.countMarkerTokens);
 export const COUNT_CONNECTOR_WORDS_DATA = setOf(source.countConnectorWords);
 /** Restrictive supplemental-quantity modifiers shared by dose and action NPs. */
 export const SUPPLEMENTAL_DOSE_MODIFIERS = new Set(
-  ["additional", "extra"].filter(word => COUNT_CONNECTOR_WORDS_DATA.has(word))
+  ["additional", "extra", "more"].filter(word => COUNT_CONNECTOR_WORDS_DATA.has(word))
 );
 export const MAXIMUM_COUNT_LEAD_TOKENS = setOf(source.maximumCountLeadTokens ?? []);
 export const MAXIMUM_COUNT_LEAD_SEQUENCES = (source.maximumCountLeadSequences ?? [])
@@ -476,6 +476,9 @@ export const WORKFLOW_START_WORDS = new Set([
   ...source.workflowStartWords,
   ...getAdviceRelationCanonicalSetByGrammarFeature("workflowStart")
 ]);
+export const OBSERVATION_LEADS = setOf(source.observationLeads);
+export const OBSERVATION_MODIFIERS = setOf(source.observationModifiers);
+export const OBSERVATION_HEADS = setOf(source.observationHeads);
 export const WORKFLOW_NOUNS = setOf(source.workflowNouns);
 /** Finite event-phase verbs that complete a workflow temporal noun phrase. */
 export const WORKFLOW_EVENT_PHASE_VERBS = setOf(source.workflowEventPhaseVerbs);

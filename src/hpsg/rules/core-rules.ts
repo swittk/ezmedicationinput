@@ -1,6 +1,6 @@
 import { hasCompoundDoseUnitHead, quantityTokenAvailable } from "../quantity-lexicon";
 import lexicalClasses from "../lexical-classes.json";
-import { timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
+import { timingLexicalRule, timeOfDayRule, isScheduleLead, cadenceNominalEnd, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_ROUTE_SYNONYMS,
@@ -1677,11 +1677,16 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // omitted-unit dose beside a smaller offset starting at the fraction.
     if (!unit && nextLower && DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(nextLower) &&
         eventOffsetQuantityAt(context, start)) return [];
+    // Before a complete cadence, the numeral and its supplemental
+    // modifier form one omitted-unit amount. A following count noun
+    // or measured duration still requires its own full constituent.
+    const supplemental = !unit && nextLower && SUPPLEMENTAL_DOSE_MODIFIERS.has(nextLower) &&
+      start + 2 < context.limit && cadenceNominalEnd(context, start + 2) !== undefined;
     return [
       lexicalSign({
         type: "dose-sign",
         rule: "hpsg.lex.dose.numeric",
-        tokens: unit ? [...tokens, ...unit.tokens] : tokens,
+        tokens: unit ? [...tokens, ...unit.tokens] : supplemental ? [...tokens, nextToken] : tokens,
         synsem: {
           head: {
             dose: {

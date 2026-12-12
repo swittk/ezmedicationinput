@@ -87,7 +87,7 @@ import {
   INSTRUCTION_NOMINAL_ARTICLES,
   MEASUREMENT_INSTRUMENT_LEADS,
   MEDICATION_OBJECT_FILLERS,
-  MEDICATION_OBJECT_MODIFIERS,
+  MEDICATION_OBJECT_MODIFIERS, OBSERVATION_LEADS, OBSERVATION_HEADS, OBSERVATION_MODIFIERS,
   INSTRUCTION_DURATION_UNITS,
   OCCURRENCE_COUNT_MODIFIERS,
   PRN_LEADS,
@@ -5553,6 +5553,24 @@ function boundedWithholdingObject(
         .medicationTargetReferences?.has(words[0]));
 }
 
+// A complete observation nominal and cadence under an unregistered head
+// own their source without inheriting an adjacent medication unit or code.
+function observationEnd(parts: Lexeme[], index: number, options?: ParseOptions): number | undefined {
+  let noun = index + 1;
+  if (doseNumberValue(parts[noun]) !== undefined) {
+    if (medicationAmountAt({ tokens: parts, options }, noun)?.unit) return;
+    noun++;
+    if (SUPPLEMENTAL_DOSE_MODIFIERS.has(key(parts[noun]))) noun++;
+  } else if (EVENT_ARTICLE_TOKENS.has(key(parts[noun]))) noun++;
+  while (OBSERVATION_MODIFIERS.has(key(parts[noun])) &&
+      (OBSERVATION_MODIFIERS.has(key(parts[noun + 1])) || OBSERVATION_HEADS.has(key(parts[noun + 1])))) noun++;
+  if (!OBSERVATION_HEADS.has(key(parts[noun]))) return;
+  const stop = cadenceNominalEnd({ tokens: parts, options }, noun + 1);
+  if (stop === undefined) return;
+  const duration = DURATION_LEAD_TOKENS.has(key(parts[stop])) ? durationNominalAt(parts, stop) : undefined;
+  return stop + (duration?.tokens.length ?? 0);
+}
+
 /** A selected local complement distinguishes an independent command from a
  * bare/shared medication daughter; coordination consumes it after parsing. */
 function actionHasIndependentComplement(frame: AdviceFrame, definition?: ActionDefinition): boolean {
@@ -5610,6 +5628,55 @@ function actionActivityForm(
     }
   }
   return form;
+}
+
+/** A separate observation or repeat object owns its cadence. Bare repeat,
+ * a medication amount and a recipient change retain the administration reading. */
+function attachProcedureCadence(
+  frame: AdviceFrame, parts: Lexeme[], argumentStart: number, end: number,
+  sourceText: string, baseOffset: number, options?: ParseOptions
+): number {
+  const stop = cadenceNominalEnd({ tokens: parts, options }, end);
+  if (stop === undefined) return end;
+  if (frame.polarity !== AdvicePolarity.Negate) {
+    const object = frame.args[0];
+    if (object.relation || object.quantity ||
+        object.role !== AdviceArgumentRole.Activity && object.role !== AdviceArgumentRole.Object) return end;
+    if (object.role === AdviceArgumentRole.Object) {
+      if (isMedicationDosageFormConcept(object.conceptId) || !actionHasIndependentComplement(frame) ||
+          medicationCourseTargetFromParts(parts, argumentStart, end, sourceText, baseOffset, options)) return end;
+      if (argumentStart + 1 === end) {
+        const word = key(parts[argumentStart]);
+        if (MEDICATION_OBJECT_MODIFIERS.has(word) || medicationConditionLexicalFeatures(
+            options?.locale ?? inferMedicationLocale(sourceText)).medicationTargetReferences?.has(word)) return end;
+      }
+    }
+  }
+  const span = rangeFor(parts, end, stop, baseOffset);
+  pushArgument(frame.args, { role: AdviceArgumentRole.Time, span,
+    text: sourceText.slice(span.start - baseOffset, span.end - baseOffset) });
+  end = stop;
+  const activity = semanticActivityWindowAt({ tokens: parts, options }, end, true);
+  if (activity) {
+    const activityEnd = end + activity.tokens.length;
+    const args = timeArgumentsFromParts(parts, end + 1, activityEnd, sourceText, baseOffset,
+      activity.relation === AdviceRelation.Before ? AdviceRelation.Before : AdviceRelation.After, activityEnd, options);
+    if (args?.length) {
+      for (const arg of args) pushArgument(frame.args, arg);
+      end = activityEnd;
+    }
+  }
+  if (DURATION_LEAD_TOKENS.has(key(parts[end]))) {
+    const duration = durationArgumentAt(parts, end, parts.length, sourceText, baseOffset);
+    const finish = duration?.span && partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, baseOffset, end);
+    if (duration && finish !== undefined) {
+      pushArgument(frame.args, { ...duration, relation: AdviceRelation.For });
+      end = finish;
+    }
+  }
+  frame.span = { start: frame.span.start, end: baseOffset + parts[end - 1].sourceEnd };
+  frame.sourceText = sourceText.slice(frame.span.start - baseOffset, frame.span.end - baseOffset);
+  return end;
 }
 
 export function parseInstructionActionProgram(
@@ -5686,6 +5753,17 @@ export function parseInstructionActionProgram(
       if (left && resolveAdviceRelationSurface(key(parts[index])) === AdviceRelation.Without &&
           withinActionDirectiveScope(parts, left.span.end, baseOffset + parts[index].sourceStart, baseOffset))
         unownedWithout = index;
+      if (!match && OBSERVATION_LEADS.has(key(parts[index])) && actionAtDirectiveBoundary(parts, index)) {
+        const finish = observationEnd(parts, index, options);
+        if (finish !== undefined) {
+          const lead = ACTION_SEQUENCE_MARKERS.has(key(parts[index - 1])) ||
+            ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1])) ? index - 1 : index;
+          const span = rangeFor(parts, lead, finish, baseOffset);
+          (opaqueSpans ??= []).push({ ...span, text: sourceText.slice(span.start - baseOffset, span.end - baseOffset) });
+          index = finish - 1;
+          continue;
+        }
+      }
       if (!match && isUnregisteredGovernedActivity(parts, index, options, sourceText)) {
         // Registered event expressions remain owned by timing, including their
         // local relation, coordinated alternatives and following course bound.
@@ -5780,6 +5858,20 @@ export function parseInstructionActionProgram(
     let followingActionStart: number | undefined;
     let followingAmountStart: number | undefined;
     for (let index = argumentStart; index < end; index += 1) {
+      // Let the ordinary scalar sign keep a supplemental modifier even
+      // without a written unit. Only the prior dose can supply that unit.
+      if (index === argumentStart && SUPPLEMENTAL_DOSE_MODIFIERS.has(key(parts[index + 1])) &&
+          !negative && !prefixed && definitionCanRepresentPrimaryAdministration(startingMatch?.definition) &&
+          doseNumberValue(parts[index]) !== undefined &&
+          cadenceNominalEnd({ tokens: parts, options }, index + 2) !== undefined) {
+        end = index;
+        break;
+      }
+      if (ACTION_COORDINATION_CONNECTORS.has(key(parts[index])) && OBSERVATION_LEADS.has(key(parts[index + 1])) &&
+          !actionMatchAt(parts, index + 1, options, true) && observationEnd(parts, index + 1, options) !== undefined) {
+        end = index;
+        break;
+      }
       if (alternativeStart !== undefined && parts[index].sourceStart >= alternativeStart) {
         end = index;
         break;
@@ -5961,6 +6053,19 @@ export function parseInstructionActionProgram(
               break;
             }
           }
+        }
+      }
+      // The object of observation introduced by FOR is not an elapsed
+      // measure. Keep the complete guarded instruction when the duration
+      // parser would otherwise detach the interval from its symptom.
+      if (startingMatch?.definition.semanticClass === "observe" && index > argumentStart + 1 &&
+          actionArgumentRelation(key(parts[argumentStart])) === AdviceRelation.For &&
+          !durationNominalAt(parts, argumentStart) && !negative && !prefixed) {
+        const stop = cadenceNominalEnd({ tokens: parts, options }, index);
+        if (stop !== undefined) {
+          end = stop;
+          nominalComplementOwned = true;
+          break;
         }
       }
       const opaqueTail = Boolean((opaqueDirective || openOpaqueDirective || pendingOpaque) && key(parts[index - 1]) === ",");
@@ -6239,6 +6344,23 @@ export function parseInstructionActionProgram(
       openOpaqueDirective = opaqueDirective && !opaqueRegimenBoundary ? span : undefined;
     }
     if (frame) {
+      // A supplemental scalar without a written unit can still select a
+      // prior dose unit through the ordinary continuation grammar.
+      if (argumentStart + 2 === end && !negative && frame.predicate.semanticClass === "repeat" &&
+          frame.args.length === 1 && frame.args[0].role === AdviceArgumentRole.Object &&
+          SUPPLEMENTAL_DOSE_MODIFIERS.has(key(parts[end - 1]))) {
+        const value = doseNumberValue(parts[argumentStart]);
+        if (value !== undefined) frame.args[0] = {
+          role: AdviceArgumentRole.Amount, quantity: { value },
+          span: rangeFor(parts, argumentStart, end, baseOffset),
+          text: sourceFor(parts, argumentStart, end, sourceText)
+        };
+      }
+      if (end < parts.length && (frame.polarity === AdvicePolarity.Negate ||
+          frame.args.length === 1 && (frame.predicate.semanticClass === "repeat" ||
+            frame.predicate.semanticClass === "measure" || frame.predicate.semanticClass === "observe"))) {
+        end = attachProcedureCadence(frame, parts, argumentStart, end, sourceText, baseOffset, options);
+      }
       const timing = reference?.timing;
       if (timing && frame.span.start === reference?.start &&
           timing.start - baseOffset === parts[end]?.sourceStart) {
