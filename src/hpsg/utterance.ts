@@ -8,7 +8,7 @@ import { LexKind } from "../lexer/token-types";
 import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { ownedClinicalSourceRanges, sourceLength, uniqueIndependentMaximum } from "./chart";
-import { generalEventOperandClosed } from "./constructions";
+import { generalEventOperandClosed, intrinsicConditionMarkerAt } from "./constructions";
 import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
@@ -10270,7 +10270,29 @@ function join(
   const elapsedEllipsis = point && !successor.synsem.head.dose;
   if (elapsedEllipsis &&
       (condition || !immediateRepeatSource(predecessor, a.members) || !unboundedPoint(successor))) return undefined;
-  const realized = !condition && (point ? unboundedPoint(successor) && point :
+  // A complete measured Repeat selects the preceding Immediate as
+  // its first point. Its own fixed interval orders the administrations
+  // even when the connective alone leaves their order unspecified.
+  const intervalRepeat = nextSchedule?.period && priorSchedule?.when?.[0] === EventTiming.Immediate &&
+    (connective.kind === "coordination" || connective.kind === "independent") && !connective.condition &&
+    next.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "repeat" &&
+    (!next.choice || connective.kind === "independent" && rightValue.members.every(m => m.synsem.head.dose?.unit)) &&
+    !next.allowance && !next.synsem.cont.condition && !next.synsem.cont.guard &&
+    !nextSchedule.relativeAdministrationInterval && !nextSchedule.eventWindow && !hasAnchors(nextSchedule) &&
+    (nextSchedule.periodUnit === FhirPeriodUnit.Hour || nextSchedule.periodUnit === FhirPeriodUnit.Minute ||
+      nextSchedule.periodUnit === FhirPeriodUnit.Second) &&
+    next.synsem.valence.temporal?.independentCadence && amount &&
+    next.synsem.valence.temporal.recurrenceRanges?.some(range => amount.end <= range.start &&
+      (!next.synsem.valence.prn && !next.synsem.valence.instructionConditionAntecedents?.length ||
+        next.synsem.valence.instructionConditionAntecedents?.some(guard =>
+          guard.prnReading && !guard.frames.length && guard.targetStart === amount.start &&
+          guard.targetEnd === range.end && range.end <= guard.sourceStart))) &&
+    immediateRepeatSource(prior, leftValue.members) && successor === next &&
+    // An adjacent open condition must select its own target before
+    // a provisional measured reading can supply a sequence boundary.
+    !intrinsicConditionMarkerAt(context, memberSigns.get(next)!.span.end) &&
+    scheduledRepeatHead(memberSigns.get(next)!, context);
+  const realized = intervalRepeat || !condition && (point ? unboundedPoint(successor) && point :
     successor.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "repeat" &&
     !predecessor.choice && !successor.choice && predecessor.synsem.head.dose?.unit &&
     (connective.kind === "sequence" || connective.kind === "coordination" && connective.implicit) &&
@@ -10370,7 +10392,7 @@ function join(
       Boolean(selectedRecipientDelay(predecessor, connective, context)));
   if (eventEllipsis && !weekdayPair && !weekdayChoice && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
-  const separate = pauseBoundary || sequential && !clockSequenceWithinPhase(predecessor, successor) ||
+  const separate = !!intervalRepeat || pauseBoundary || sequential && !clockSequenceWithinPhase(predecessor, successor) ||
     connective.kind === "independent";
   const phaseOffset = predecessor.phase + (separate ? 1 : 0);
   let rightMembers = new Array<HpsgUtteranceMember>(b.members.length);
@@ -10534,6 +10556,9 @@ function join(
   }
   const offset = leftMembers.length;
   const link: HpsgUtteranceLink = Object.assign({}, connective, { from: predecessorIndex, to: offset });
+  // Order the selected administration endpoints only. The connective
+  // still governs the syntactic scope of an adjoining alternative.
+  if (intervalRepeat) link.kind = "sequence";
   if (condition) link.condition = condition;
   if (separate) link.phaseBoundary = true;
   if (prnEllipsis) link.prnAmountEllipsis = true;
