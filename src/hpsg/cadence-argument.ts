@@ -80,6 +80,12 @@ export function cadenceTimeArgument(
       : { value: cadence.period, unit: cadence.periodUnit };
     return { role: AdviceArgumentRole.Time, text, span: recurrence, normalized: "recurrence-interval", quantity };
   }
+  // A count per measured interval has two independent quantities.
+  // A single interval or a daily code would discard one of them.
+  // Preserve the selected compound recurrence as a complete Time.
+  if (complete && !completeCadence && (cadence.frequencyMax ?? cadence.frequency ?? 1) > 1 &&
+      !cadence.dayOfWeek?.length && !cadence.when?.length && !cadence.timeOfDay?.length)
+    return { role: AdviceArgumentRole.Time, text, span: recurrence, authoredPhrase: true };
   return {
     role: AdviceArgumentRole.Time, text, span: recurrence,
     ...(completeCadence ? { normalized: cadenceCode,

@@ -2511,7 +2511,7 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
   const course = temporal?.durations?.length === 1 ? temporal.durations[0] : undefined;
   const source = (range: TextRange) => sourceText(range.start, range.end);
   const time = selectedCadenceTimeArgument(target, span, frame.args, source(span));
-  if (!time.quantity && !time.coding) return undefined;
+  if (!isCadenceArgument(time)) return undefined;
 
   const duration = course?.kind === "duration" && !course.selectedScope && !course.followsCourse &&
     (!course.treatmentOrigin || boundedProcedureCourse(target)) &&
