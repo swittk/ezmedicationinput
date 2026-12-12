@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import {
+  calculateTotalUnits, getInstructionActionLocaleAdapter, importCanonicalCourse, nextDueDoses,
+  parseSig, registerInstructionActionLocaleAdapter, toFhirR5Dosages
+} from "../src";
 
 const query = {
   from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC",
@@ -42,5 +45,32 @@ it("does not turn an explicit Repeat into a new bare daily administration", () =
   for (const input of views(parseSig(source))) {
     expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
       .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+  }
+});
+
+it("keeps morning before meals as one daily pre-breakfast event following a choice of sites", () => {
+  const original = getInstructionActionLocaleAdapter("en");
+  registerInstructionActionLocaleAdapter({
+    ...original,
+    applyPositiveModality(text, frame, modality) {
+      return original.applyPositiveModality(text, frame, modality);
+    }
+  });
+  try {
+    const result = parseSig("Pour 2 mL into the palm, apply to the wound after use or apply to the scalp before use, " +
+      "use in the morning before meals", { locale: "en" });
+    for (const view of views(result)) {
+      const members = importCanonicalCourse(structuredClone(view)).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(4);
+      expect(members[1].choice?.groupId).toBeTruthy();
+      expect(members[2].choice?.groupId).toBe(members[1].choice?.groupId);
+      expect(members[2].choice?.branchId).not.toBe(members[1].choice?.branchId);
+      expect(members[3].choice).toBeUndefined();
+      expect(members[3].schedule?.recurrence).toMatchObject({
+        frequency: 1, period: 1, periodUnit: "d", anchors: ["ACM"]
+      });
+    }
+  } finally {
+    registerInstructionActionLocaleAdapter(original);
   }
 });
