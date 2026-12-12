@@ -3034,6 +3034,15 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   }
   return { args };
 };
+/** An independently selected schedule between an argument and its
+ * governor belongs to neither nominal. */
+function preparationNominalEnd(c: ActionArgumentParseContext, end: number): number {
+  const cadence = c.interleavedCadence;
+  if (!cadence || end <= c.argumentStart || cadence.end !== c.offset + c.parts[end - 1].sourceEnd)
+    return end;
+  return partIndexForAbsoluteSourceStart(c.parts, cadence.start, c.offset) ?? end;
+}
+
 const AMOUNT_MATERIAL_DESTINATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relIndex, relation, relationTargetEnd, amount } = c;
   const args = parsedArgs(amount);
@@ -3041,7 +3050,7 @@ const AMOUNT_MATERIAL_DESTINATION_ARGUMENT_PARSER: ActionArgumentParser = (c) =>
     ? partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, offset)
     : undefined;
   const materialStart = instructionQuantityNominalStart(parts, amountEnd ?? argumentStart, segmentEnd);
-  const materialEnd = relIndex >= materialStart ? relIndex : segmentEnd;
+  const materialEnd = relIndex >= materialStart ? preparationNominalEnd(c, relIndex) : segmentEnd;
   if (materialStart < materialEnd) pushArgument(args, argumentFromParts(
     parts, materialStart, materialEnd, input, AdviceArgumentRole.Material, options
   ));
@@ -3838,12 +3847,13 @@ function mixSubstanceArguments(c: ActionArgumentParseContext): ParsedActionArgum
           relationHasSemanticClass(c.relation, "accompaniment") ||
           relationHasSemanticClass(c.relation, "locative"))) {
       const args: AdviceArgument[] = [];
-      if (relIndex > argumentStart) {
+      const themeEnd = preparationNominalEnd(c, relIndex);
+      if (themeEnd > argumentStart) {
         const typed = argumentFromParts(
-          parts, argumentStart, relIndex, input, AdviceArgumentRole.Theme, options
+          parts, argumentStart, themeEnd, input, AdviceArgumentRole.Theme, options
         );
         pushArgument(args, quantifiedEntityArgument(
-          parts, argumentStart, relIndex, input, offset,
+          parts, argumentStart, themeEnd, input, offset,
           typed?.conceptId ? typed.role : AdviceArgumentRole.Theme, options
         ));
       }
@@ -3963,15 +3973,28 @@ function mixSubstanceArguments(c: ActionArgumentParseContext): ParsedActionArgum
   const prefixNominalStart = prefix?.nominalStart;
   if (prefix) secondary = prefix.amount;
   const args: AdviceArgument[] = [];
-  const split = materialRelation ? relIndex : measuredVehicle || prefixNominalStart !== undefined ? argumentStart : absolutePrimary;
+  const split = materialRelation ? preparationNominalEnd(c, relIndex) : measuredVehicle || prefixNominalStart !== undefined ? argumentStart : absolutePrimary;
   if (split > argumentStart) {
     const time = trailingTimeArgument(parts, argumentStart, split, input, options);
     const themeEnd = time?.start ?? split;
+    // An overt Manner before the measured Theme retains its own
+    // registered identity. It cannot be the item being measured.
+    let themeStart = argumentStart;
+    if (c.amount?.span && c.amount.span.start > offset + parts[argumentStart].sourceStart &&
+        c.amount.span.end === offset + parts[themeEnd - 1].sourceEnd) {
+      const quantityStart = partIndexForAbsoluteSourceStart(parts, c.amount.span.start, offset);
+      const manner = quantityStart !== undefined && terminalMannerArgument(
+        parts, argumentStart, quantityStart, input, offset, options);
+      if (quantityStart !== undefined && manner && manner.start === argumentStart && manner.argument.conceptId) {
+        pushArgument(args, manner.argument);
+        themeStart = quantityStart;
+      }
+    }
     const typed = argumentFromParts(
-      parts, argumentStart, themeEnd, input, AdviceArgumentRole.Theme, options
+      parts, themeStart, themeEnd, input, AdviceArgumentRole.Theme, options
     );
     pushArgument(args, quantifiedEntityArgument(
-      parts, argumentStart, themeEnd, input, offset,
+      parts, themeStart, themeEnd, input, offset,
       typed?.conceptId ? typed.role : AdviceArgumentRole.Theme, options
     ));
     if (time) pushArgument(args, { ...time.argument, span: rangeFor(parts, time.start, split, offset) });
@@ -4823,7 +4846,8 @@ function buildActionFrame(
   authoredBoundStart?: number,
   selectedElapsed?: SelectedElapsedArguments,
   intrinsicMatch?: ActionMatch,
-  routeEndAt?: RouteEndAt
+  routeEndAt?: RouteEndAt,
+  interleavedCadence = selectedElapsed?.cadence
 ): { frame: AdviceFrame; accompanimentAmounts?: HpsgInstructionDirective["accompanimentAmounts"];
   possibleRepeatAmount?: AdviceArgument } | undefined {
   let actionIndex = segmentStart;
@@ -4922,7 +4946,7 @@ function buildActionFrame(
     segmentEnd: semanticEnd,
     input, offset, options, polarity,
     relation, relIndex, relationTargetEnd, conditionalTail, relationTimes, accompaniment, amount, duration,
-    interleavedCadence: selectedElapsed?.cadence,
+    interleavedCadence,
     firstAdministrationTime: firstAdministrationTime?.span && semanticEnd > argumentStart &&
       firstAdministrationTime.span.end <= offset + parts[semanticEnd - 1].sourceEnd ? firstAdministrationTime : undefined,
     separableParticleIndex: actionMatch.separableParticleIndex
@@ -6798,6 +6822,7 @@ export function instructionActionLexicalCandidates(
       ? argumentStart + medicationInstructionConceptSpanLimit(key(parts[argumentStart]), options) : argumentStart;
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
     let governedNominal: ReturnType<typeof buildActionFrame>;
+    let preparationCadence: TextRange | undefined;
     let terminalMethodManner: AdviceArgument | undefined;
     let completedValence: ReturnType<typeof buildActionFrame>;
     let measuredRepeat: ReturnType<typeof buildActionFrame>;
@@ -7457,6 +7482,54 @@ export function instructionActionLexicalCandidates(
       const nominal = cadenceBoundaryNominalAt({ tokens: parts, options }, index);
       if (!nominal) continue;
       const cadenceEnd = nominal.end;
+      // A cadence may intervene before the quantified medium of a
+      // preparation. Admit the complete frame beside the shorter head
+      // only when its own valence licenses the entire measured nominal.
+      if (leadingCoordination === "unknown" && !nominal.unresolved && nominal.eventStart === undefined &&
+          !nominal.schedule.when?.length && cadenceEnd < end &&
+          (definition.argumentParser === "mix-substance" || definition.argumentParser === "amount-material-destination")) {
+        let first = argumentStart, relationStart = cadenceEnd;
+        if (index === argumentStart) {
+          first = cadenceEnd;
+          const amount = medicationAmountAt({ tokens: parts, options, limit: end }, first);
+          if (amount?.unit) relationStart = amount.end;
+        }
+        const relation = actionArgumentRelation(key(parts[relationStart]));
+        if (relationStart + 1 < end && (relationHasSemanticClass(relation, "locative") ||
+            relationHasSemanticClass(relation, "accompaniment") ||
+            relationHasGrammarFeature(relation, "accompanimentComplement"))) {
+          const cadence = rangeFor(parts, index, cadenceEnd, 0);
+          const target = relationStart + 1;
+          let stop = target + 1;
+          while (stop < end && !elapsedArgumentEndsAt(parts, stop, options) &&
+              !actionArgumentRelation(key(parts[stop]))) stop++;
+          // Establish the nominal daughter before constructing a frame.
+          // A calendar or an unlicensed coordination is not a single
+          // medium, even when its governor admits a second reading.
+          const simple = argumentCoordinationMembers(parts, target, stop).length === 1;
+          const measure = simple && parseQuantityArgument(parts, target, stop, sourceText, 0, options);
+          const declared = measure && measure.quantity?.unit ? undefined :
+            resolveMedicationInstructionConcept(canonicalTokenRange(parts, target, stop), options);
+          const licensed = measure && measure.quantity?.unit ||
+            declared?.role === AdviceArgumentRole.Substance || declared?.role === AdviceArgumentRole.Material;
+          const complete = licensed ? buildActionFrame(parts, start, stop, first, sourceText, 0, 0, options, prefix,
+            undefined, undefined, undefined, match, routeEndAt, cadence) : undefined;
+          const ownsTheme = first === relationStart || complete?.frame.args.some(argument =>
+            (argument.role === AdviceArgumentRole.Theme || argument.role === AdviceArgumentRole.Amount) &&
+            argument.quantity?.unit && argument.span?.end === parts[(first === argumentStart ? index : relationStart) - 1].sourceEnd);
+          if (complete && ownsTheme && complete.frame.args.some(argument =>
+              (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance ||
+                argument.role === AdviceArgumentRole.Destination) &&
+              argument.relation === relation && argument.span?.start === parts[target].sourceStart &&
+              argument.span.end === parts[stop - 1].sourceEnd &&
+              (argument.conceptId || argument.coding?.code || argument.components?.length ||
+                argument.quantity?.unit && simple &&
+                !heads.some(other => other && other.start >= target && other.start < stop)))) {
+            governedNominal = complete;
+            preparationCadence = cadence;
+          }
+        }
+      }
       // A daily Event may itself also be a registered frequency. Keep the
       // complete nominal local to an adjacent measured reference in that case.
       if (primaryAmount?.unit && nominal.schedule.when?.length === 1 &&
@@ -7762,6 +7835,8 @@ export function instructionActionLexicalCandidates(
            argument.quantity.unit === FhirPeriodUnit.Hour));
         if (elapsed) (governedElapsedNominals ??= new Map()).set(frame, elapsed);
       }
+      if (preparationCadence && frame === governedNominal?.frame)
+        (interleavedCadences ??= new Map()).set(frame, preparationCadence);
       if (elapsed && frame.args.indexOf(elapsed.duration) >= 0)
         (interleavedCadences ??= new Map()).set(frame, elapsed.cadence);
     }

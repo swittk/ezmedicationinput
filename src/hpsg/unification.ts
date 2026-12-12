@@ -6705,6 +6705,21 @@ interface SelectedDirectiveClosure {
 }
 const NO_SELECTED_DIRECTIVE_HEADS: SelectedDirectiveClosure = { heads: [], closed: true };
 
+/** A measured preparation may span a selected schedule daughter that
+ * it has not yet consumed. The outer words alone do not discharge that
+ * dependency before its Amount is offered to an independent head. */
+function pendingPreparationSchedule(sign: HpsgSign, directive: SelectedDirectiveHead): boolean {
+  const slots = sign.selectedScheduleDaughters;
+  if (!slots?.length) return false;
+  const binding = sign.synsem.head.dose?.actionBinding;
+  if (!binding?.preparation || binding.administration ||
+      selectedActionOrigin(binding.frame) !== selectedActionOrigin(directive.frame)) return false;
+  const span = directive.frame.span;
+  return slots.some(slot => slot.role === "administration-schedule" &&
+    directive.head.end <= slot.sourceRange.start && slot.sourceRange.end < span.end &&
+    slot.tokenIndices.some(index => sign.consumedTokenIndices.indexOf(index) < 0));
+}
+
 /** Actual head membership and authored complement closure are intrinsic to an immutable daughter. */
 export function selectedDirectiveClosure(sign: HpsgSign): SelectedDirectiveClosure {
   const directives = sign.synsem.valence.instructionDirectives;
@@ -6725,6 +6740,7 @@ export function selectedDirectiveClosure(sign: HpsgSign): SelectedDirectiveClosu
       continue;
     }
     if (selected) selected.push(directive);
+    if (closed && pendingPreparationSchedule(sign, directive)) closed = false;
     if (closed) for (const argument of directive.frame.args) {
       if (argument.span && !(first <= argument.span.start && argument.span.end <= last)) {
         closed = false;
@@ -7051,6 +7067,7 @@ function allDirectiveArgumentsLocal(sign: HpsgSign,
   const start = sign.tokens[0]?.sourceStart;
   const end = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
   for (let i = 0; i < directives.length; i++) {
+    if (pendingPreparationSchedule(sign, directives[i])) return false;
     const args = directives[i].frame.args;
     for (let j = 0; j < args.length; j++) {
       const span = args[j].span;
@@ -7058,6 +7075,51 @@ function allDirectiveArgumentsLocal(sign: HpsgSign,
     }
   }
   return true;
+}
+
+/** A separately measured administration leaves the selected
+ * cadence inside the original preparation frame.
+ * Only the very recurrence that fills the gap between selected arguments
+ * is local. External schedules and bounds stay with their own daughters. */
+function localPreparationSchedule(
+  value: HpsgSynsem, sourceText: HpsgUnificationContext["sourceText"], independent = false
+): HpsgSynsem {
+  const binding = value.head.dose?.actionBinding;
+  const actions = value.valence.instructionActions;
+  if (!sourceText || !binding?.preparation || binding.administration ||
+      value.head.dose?.attachmentClass !== "procedure" || value.head.method ||
+      !actions?.length || value.cont.condition || value.cont.guard ||
+      value.valence.prn || value.cont.clinicalAdjunct) return value;
+  const owner = actions[0], schedule = value.head.schedule, bounds = value.valence.temporal?.durations;
+  // A following prohibition cannot receive this product or its schedule.
+  if (!schedule || actions.some(action => action !== owner && action.polarity !== AdvicePolarity.Negate) ||
+      selectedActionOrigin(binding.frame) !== selectedActionOrigin(owner) ||
+      owner.args.indexOf(binding.argument) < 0) return value;
+  const duration = bounds?.length === 1 && bounds[0].kind === "duration" && !bounds[0].selectedScope &&
+    schedule.duration && schedule.durationUnit && !independent ? bounds[0] : undefined;
+  const recurrence = procedureRecurrence(value, duration?.sourceRange);
+  if (!recurrence || owner.span.start >= recurrence.start || recurrence.end >= owner.span.end ||
+      !owner.args.some(arg => arg.relation && arg.span && recurrence.end <= arg.span.start &&
+        arg.quantity?.unit && (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material ||
+          arg.role === AdviceArgumentRole.Destination)) ||
+      owner.args.some(arg => arg.span && arg.span.start < recurrence.end && recurrence.start < arg.span.end))
+    return value;
+  const time = selectedCadenceTimeArgument(value, recurrence, owner.args, sourceText(recurrence.start, recurrence.end));
+  const args = owner.args.slice();
+  args.splice(args.findIndex(arg => arg.span && recurrence.end <= arg.span.start), 0, time);
+  let frame = owner;
+  if (duration) {
+    const range = duration.sourceRange;
+    if (range.start < owner.span.end || actions.length > 1) return value;
+    args.push(procedureDuration(schedule, range, sourceText(range.start, range.end), duration.relation));
+    const span = { start: owner.span.start, end: range.end };
+    frame = { ...owner, span, sourceText: sourceText(span.start, span.end) };
+  }
+  const selected = selectActionArgument(preserveSelectedActionOrigin(owner, { ...frame, args }), time);
+  return publishSelectedActionOccurrences({ ...value,
+    head: { ...value.head, schedule: independent ? undefined : { ...schedule, attachmentClass: "procedure" } },
+    valence: independent ? { ...value.valence, temporal: undefined } : value.valence }, undefined,
+    [selected, ...actions.slice(1)]);
 }
 
 function checkDirectiveClosureConflict(left: HpsgSign, right: HpsgSign): 0 | 1 | 2 {
@@ -8006,7 +8068,10 @@ function prepareComplexCombineDaughters(
   if (prepRight.head.method?.requiresPreparation && (prepLeft.head.dose || prepLeft.head.method) &&
       !preparation?.right.head.method?.doseReference ||
       prepLeft.head.method?.requiresPreparation && (prepRight.head.dose || prepRight.head.method)) return undefined;
-  const treatLeft = preparation?.left ?? prepLeft;
+  const treatLeft = preparation?.left ?? (prepRight.head.dose?.actionBinding &&
+    !prepRight.head.dose.actionBinding.preparation && prepLeft.head.dose?.actionBinding?.preparation &&
+    prepLeft.head.schedule && left.span.end === right.span.start
+      ? localPreparationSchedule(prepLeft, context.sourceText, true) : prepLeft);
   const treatRight = preparation?.right ?? prepRight;
   const treatment = treatLeft.valence.site?.treatmentLocus
     ? bindTreatmentSiteDaughters(left, right, treatLeft, treatRight) : undefined;
@@ -8804,7 +8869,9 @@ function finalizeCombinedSynsem(
       !selectedProcedurePrnDaughtersCompatible(synsem, left, right, context.sourceText)) return undefined;
   // Reuse the exact selected evidence union for completion and admission,
   // including overlaps and local count evidence outside either daughter span.
-  const consumed = acceptMother || completeSourceLimit !== undefined
+  const finalPreparation = !!(context.sourceTokens && synsem.head.dose?.actionBinding?.preparation &&
+    !synsem.head.dose.actionBinding.administration && synsem.head.schedule);
+  const consumed = acceptMother || completeSourceLimit !== undefined || finalPreparation
     ? nativeConsumedTokenCount(left.consumedTokenIndices, right.consumedTokenIndices,
       prepared.actionAdjunctTokens) : undefined;
   const consumedCount = typeof consumed === "number" ? consumed : consumed?.size;
@@ -8817,6 +8884,10 @@ function finalizeCombinedSynsem(
       synsem.head.dose?.actionBinding?.preparation === "amount" && synsem.valence.site?.spatialRelation &&
       synsem.valence.instructionActions?.length === 1)
     synsem = completeSelectedAdministrationNominal(synsem, context.sourceText, true);
+  // An open preparation may yet select a consuming Action. Its own
+  // cadence closes as procedural only on a complete standalone mother.
+  if (finalPreparation && consumedCount === context.sourceTokens?.length)
+    synsem = localPreparationSchedule(synsem, context.sourceText);
   const completed = completeSourceLimit !== undefined && consumedCount === completeSourceLimit &&
       synsem.head.schedule?.relativeAdministrationInterval
     ? closeRelativeAdministrationPoint(synsem) : synsem;
