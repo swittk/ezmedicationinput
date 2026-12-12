@@ -302,9 +302,16 @@ function applySiteDefinition(
     const focusedText = selectedText && composeBodySiteNominalModifiers(selectedText, remainingModifiers);
     // Without the optional wording capability, retain both the selected anatomy
     // and its already recognized modifiers as authored words.
-    internal.siteText = focusedText
-      ? resolveBodySitePhrase(focusedText)?.displayText ?? focusedText
-      : selectedText ? [selectedText, ...remainingModifiers].join(" ") : internal.siteLookupRequest.text;
+    const authored = internal.siteLookupRequest.text;
+    if (focusedText) internal.siteText = resolveBodySitePhrase(focusedText)?.displayText ?? focusedText;
+    else if (!selectedText || normalizeBodySiteKey(selectedText) === internal.siteLookupRequest.canonical)
+      internal.siteText = authored;
+    else {
+      const sourceWords = lexInput(authored);
+      const suffix = remainingModifiers.map(modifier =>
+        sourceWords.find(word => (word.canonical ?? word.lower) === modifier)?.original ?? modifier);
+      internal.siteText = [selectedText, ...suffix].join(" ");
+    }
   } else if (selectedText) {
     internal.siteText = selectedText;
   } else if (internal.siteLookupRequest?.text) {

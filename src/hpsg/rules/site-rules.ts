@@ -758,7 +758,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
       // A selected whole anatomy keeps priority. Otherwise a complete symptom
       // already closes this locative nominal before an independent route word.
       const governedRouteNominal = routePresent && bodySiteModifierHasLocativeGovernor(context.tokens, cursor) &&
-        (selectedModifier || !resolveSymptomDefinition(
+        (selectedModifier || !modifierNominal && !resolveSymptomDefinition(
           joinTokenText(displayTokens), context.options?.symptomMap, context.options?.prnReasonMap));
       retainedRouteNominal ||= governedRouteNominal;
       const siteModifierCanBridgeBoundary = selectedModifier || governedRouteNominal || (
@@ -857,7 +857,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
     // exporting the modifier alone as the medication's application site.
     // A complete registered symptom can still name an uncoded treatment site.
     if (!abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
-        !resolved?.spatialRelation?.targetCoding &&
+        !resolved?.spatialRelation?.targetCoding && (!modifierNominal || modifierNominal.site !== resolved) &&
         displayTokens.every(part => isBodySiteNominalModifier(normalizeTokenLower(part))) &&
         !resolveSymptomDefinition(sourceText, context.options?.symptomMap, context.options?.prnReasonMap)) return signs;
     const inherited = !resolved?.definition && !resolved?.coding && !resolved?.siteI18n &&

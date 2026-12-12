@@ -205,6 +205,7 @@ export function bodySiteModifierNominalAt(
     else break;
   }
   let nominalEnd: number | undefined, site: ResolvedBodySitePhrase | undefined, remainingWords = 5;
+  let symptom: { start: number; end: number; site: ResolvedBodySitePhrase } | undefined;
   for (let end = index + 1; end <= limit && remainingWords > 0; end++) {
     const part = parts[end - 1];
     const conjunction = coordinationConnectorKind(normalizeTokenLower(part)) === "conjunction";
@@ -225,9 +226,15 @@ export function bodySiteModifierNominalAt(
     if (resolved?.coding || resolved?.definition) {
       nominalEnd = end;
       site = resolved;
+    } else if (!site && resolved && bodySiteModifierHasLocativeGovernor(parts, end - 1) &&
+        resolveSymptomDefinition(part.original) &&
+        daughter.slice(0, -1).every(word => BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(normalizeTokenLower(word)))) {
+      // In a locative, a qualified finding can name an uncoded treatment
+      // target. A longer registered whole anatomy still has precedence.
+      symptom = { start, end, site: resolved };
     }
   }
-  return nominalEnd !== undefined && site ? { start, end: nominalEnd, site } : undefined;
+  return nominalEnd !== undefined && site ? { start, end: nominalEnd, site } : symptom;
 }
 
 const BODY_SITE_ALIAS_INDEXES = new WeakMap<

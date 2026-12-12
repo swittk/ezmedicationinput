@@ -442,9 +442,9 @@ function defaultPrnReasonsForLocale(locale: string): string[] {
   return result;
 }
 
-function buildPrnReasons(options?: SuggestSigOptions): string[] {
+function buildPrnReasons(options?: SuggestSigOptions, conditional = false): string[] {
   const locale = baseLanguageTag(options?.locale) ?? "en";
-  if(!options?.prnReasons?.length&&!options?.prnReasonMap&&!options?.symptomMap)
+  if (!options?.prnReasons?.length && !options?.prnReasonMap && !options?.symptomMap)
     return defaultPrnReasonsForLocale(locale);
   const reasons = new Set<string>();
   const adapter = getSuggestLocaleAdapter(locale);
@@ -461,6 +461,7 @@ function buildPrnReasons(options?: SuggestSigOptions): string[] {
     for (const surface in custom) {
       if (!Object.prototype.hasOwnProperty.call(custom, surface)) continue;
       const definition = custom[surface];
+      if (conditional) add(localizedValue(definition.conditionI18n, locale));
       add(localizedValue(definition.i18n, locale) ?? definition.text ?? surface);
       add(surface);
       for (const alias of definition.aliases ?? []) add(alias);
@@ -609,8 +610,8 @@ function directLocalePrnReasonSuggestions(
   adapter: SuggestLocaleAdapter,
 ): string[] | undefined {
   const normalized = normalizeSpacing(input);
-  return completeLocalePrnSuggestions(adapter, locale, normalized, reasonLocale =>
-    buildPrnReasons({ ...options, locale: reasonLocale ?? locale }), limit);
+  return completeLocalePrnSuggestions(adapter, locale, normalized, (reasonLocale, conditional) =>
+    buildPrnReasons({ ...options, locale: reasonLocale ?? locale }, conditional), limit);
 }
 
 function localeLexemeByCanonical(locale: string, canonical: string, preferred?: string): string | undefined {

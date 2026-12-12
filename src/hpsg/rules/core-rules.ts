@@ -416,8 +416,18 @@ function routeTokenIsTemporalPrepositionBeforeTiming(
       cursor += 1;
       continue;
     }
-    return Boolean(EVENT_TIMING_TOKENS[lower] ||
-      weekdayComplementNominalEnd(context.tokens, cursor, context.limit) !== undefined);
+    if (EVENT_TIMING_TOKENS[lower]) return true;
+    if (weekdayComplementNominalEnd(context.tokens, cursor, context.limit) === undefined) return false;
+    // A registered route abbreviation immediately after its matching dose
+    // can stand independently of a following weekday complement.
+    const route = getRouteMeaning(token);
+    if (route && start >= 2 && token.original !== token.lower && token.original === token.original.toUpperCase()) {
+      const unit = normalizeUnit(normalizeTokenLower(context.tokens[start - 1]), context.options);
+      const licensed = route.code === RouteCode["Nasal route"] ? "spray" : DEFAULT_UNIT_BY_ROUTE[route.code];
+      if (unit && unit === licensed &&
+          explicitDoseLexicalEnd(context.tokens, start - 2, context.options, start) === start) return false;
+    }
+    return true;
   }
   return false;
 }

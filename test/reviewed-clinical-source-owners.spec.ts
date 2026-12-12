@@ -3452,3 +3452,44 @@ describe("supplied clock alternatives on a procedure", () => {
     expect(quantity([q755BuildGraph(decoded)!])).toStrictEqual(quantity(supplied));
   });
 });
+
+describe("independent route, site and conditional vocabulary", () => {
+  it("keeps the registered nasal route after a spray dose before the weekday complement", () => {
+    const row = parseSig("1 spray IN the other days").fhir[0];
+    expect(row.doseAndRate?.[0].doseQuantity?.value).toBe(1);
+    expect(row.route?.coding?.[0].code).toBe("46713006");
+    expect(parseSig("Take 1 tablet in the other days").fhir[0].route?.coding?.[0].code).toBe("26643006");
+  });
+  it("ends a qualified eczema target before its topical route", () => {
+    const requests: string[] = [];
+    const parsed = parseSig("Apply 1 g to dry eczema topically twice daily", {
+      siteCodeResolvers: [request => { requests.push(request.text); return undefined; }]
+    });
+    expect(requests).toEqual(["dry eczema"]);
+    const row = parsed.fhir[0];
+    expect(row.site?.text).toBe("dry eczema");
+    expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+    expect(row.route?.coding?.[0].code).toBe("6064005");
+    expect(row.timing?.repeat?.frequency).toBe(2);
+  });
+  it("completes a supplied Thai condition once without leaking a proposition into a nominal slot", () => {
+    const symptomMap = { "burning tongue": { text: "burning tongue",
+      conditionI18n: { th: "มีอาการแสบลิ้น", en: "you have a burning tongue" } } };
+    expect(Full627159Root.suggestSig("เมื่อมีอาการแสบลิ้", { locale: "th", symptomMap }))
+      .toContain("เมื่อมีอาการแสบลิ้น");
+    expect(Full627159Root.suggestSig("Use as needed for you", { locale: "en", symptomMap }))
+      .not.toContain("Use as needed for you have a burning tongue");
+  });
+  it("keeps the authored Thai eye restriction when the nominal hook is absent", () => {
+    const stock = Full627159Root.getInstructionActionLocaleAdapter("th");
+    try {
+      Full627159Root.registerInstructionActionLocaleAdapter({ ...stock, bodySiteNominalModifiers: undefined });
+      const result = parseSig("หยอด 1 หยด เฉพาะตาซ้าย", { siteCodeResolvers: [() => ({ text: "ตาซ้าย" })] });
+      expect(result.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
+      for (const site of [result.fhir[0].site, result.fhirNext.step?.[0].component?.[0].site?.concept])
+        expect(site?.text).toBe("เฉพาะตาซ้าย");
+    } finally {
+      Full627159Root.registerInstructionActionLocaleAdapter(stock);
+    }
+  });
+});
