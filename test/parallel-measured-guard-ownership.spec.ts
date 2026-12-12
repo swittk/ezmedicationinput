@@ -84,9 +84,13 @@ const morning = "If SBP < 90, take 1 tablet every morning for 7 days";
 it.each([
   ["th", pressure, "หรือกิน 3 เม็ดก่อนนอน", pulse, "HS"],
   ["th", pressure, "หรือกิน 3 เม็ดวันละครั้ง", pulse, ""],
+  ["th", pressure, "หรือกิน 3 เม็ดวันละครั้ง,", pulse, ""],
+  ["th", pressure, "หรือกิน 3 เม็ดวันละครั้ง และ", pulse, ""],
   ["th", pressure, "หรือกิน 3 เม็ดทุกเช้า", pulse, "MORN"],
   ["en", morning, " or take 3 tablets at bedtime", evening, "HS"],
   ["en", morning, " or take 3 tablets once daily", evening, ""],
+  ["en", morning, " or take 3 tablets once daily,", evening, ""],
+  ["en", morning, " or take 3 tablets once daily and", evening, ""],
   ["en", morning, " or take 3 tablets every morning", evening, "MORN"]
 ])("closes both alternatives before the next fronted measurement (%s, %s%s)", (locale, first, option, second, anchor) => {
   for (const dosage of views(first + option + " " + second, locale)) {
