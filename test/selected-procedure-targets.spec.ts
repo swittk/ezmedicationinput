@@ -315,3 +315,33 @@ it("distinguishes the preceding rinse activity from the application window at a 
     }));
   }
 });
+
+it.each(["after", "before"])("carries the initial transfer across the procedure to an application %s use", relation => {
+  const source = "Pour product 1-2 mL into the palm; mix with a small amount of water; " +
+    "rub to form foam; clean external intimate area; then rinse with clean water after use and " +
+    "apply to the wound " + relation + " use; use in the morning in the evening. Do not douche the vagina";
+  const parsed = parseSig(source, { locale: "en" });
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext)), toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const course = importCanonicalCourse(input);
+    const members = course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    const graph = members[0].syntax!.instructionGraph!;
+    expect(graph.actions.map(action => action.predicate.lemma)).toEqual([
+      "pour", "mix", "rub", "clean", "rinse", "apply", "douche"
+    ]);
+    expect(graph.primaryOwnership).toMatchObject({
+      dose: { actionIndex: 0, preparation: "amount" }, administrationActionIndex: 5
+    });
+    expect(graph.actions[0].args).toContainEqual(expect.objectContaining({ role: "destination", text: "the palm" }));
+    expect(graph.actions[4].args).toContainEqual(expect.objectContaining({ role: "activity", relation: "after" }));
+    expect(graph.actions[6].polarity).toBe(AdvicePolarity.Negate);
+    const [row] = projectCanonicalCourse(course).fhir;
+    expect(row.site?.text).toBe("wound");
+    expect(row.doseAndRate?.[0].doseRange).toMatchObject({ low: { value: 1 }, high: { value: 2 } });
+    expect(row.timing?.repeat?.when).toEqual(["MORN", "EVE"]);
+    expect(row.timing?.repeat?.extension).toContainEqual(expect.objectContaining({
+      extension: expect.arrayContaining([expect.objectContaining({ url: "relation", valueCode: relation })])
+    }));
+  }
+});
