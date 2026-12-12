@@ -2169,6 +2169,15 @@ function directionQualifier(c: ActionArgumentParseContext, text: string) {
   return configured !== sourceProvider ? configured?.directionQualifier?.(text) : undefined;
 }
 
+/** A purpose lead can introduce a reason after a selected adjunct.
+ * A headed temporal measure has its own FOR and stays intact. */
+function repeatPurposeAt(parts: Lexeme[], index: number): boolean {
+  if (index + 1 >= parts.length) return false;
+  const lead = key(parts[index]);
+  return PRN_STANDALONE_REASON_LEADS.has(lead) && relationHasSemanticClass(actionArgumentRelation(lead), "purpose") &&
+    !durationNominalAt(parts, index);
+}
+
 /** A following course can close immediately before an explicit
  * indication. Its duration is part of the timed Repeat, while the
  * indication remains an independently selected daughter. */
@@ -2177,7 +2186,8 @@ function indicatedRepeatTimeEnd(parts: Lexeme[], end: number): number | undefine
   const duration = durationNominalAt(parts, end);
   if (!duration?.synsem.head.schedule?.duration) return;
   const next = duration.span.end;
-  if (isExplicitPrnClauseLead(parts, next) && !PRN_STANDALONE_REASON_LEADS.has(key(parts[next]))) return next;
+  if (repeatPurposeAt(parts, next) ||
+      isExplicitPrnClauseLead(parts, next) && !PRN_STANDALONE_REASON_LEADS.has(key(parts[next]))) return next;
 }
 
 /** A quantifier selects a complete Event nominal. A longer, unregistered
@@ -2751,7 +2761,8 @@ function resolveDefaultDirectObjectTimeOrSlot(
         measured && boundary > argumentStart && measured.end === offset + parts[boundary - 1].sourceEnd ||
         repeat && end <= c.segmentEnd &&
           (isExplicitPrnClauseLead(parts, end) || indicatedRepeatTimeEnd(parts, end) ||
-            timeEnd === c.relIndex && end < c.segmentEnd && isExplicitPrnClauseLead(parts, c.segmentEnd) ||
+            timeEnd === c.relIndex && end < c.segmentEnd &&
+              (isExplicitPrnClauseLead(parts, c.segmentEnd) || repeatPurposeAt(parts, c.segmentEnd)) ||
             end === c.segmentEnd && PRN_STANDALONE_REASON_LEADS.has(key(parts[end])) && !durationNominalAt(parts, end))) {
       const recurring = recurringEventTime(parts, quantifier, end, input, offset, options, repeat);
       if (recurring) return { matched: true, objectEnd: boundary, measuredManner: manner?.argument,
@@ -7777,12 +7788,13 @@ export function instructionActionLexicalCandidates(
             break;
           }
         }
-        if (!PRN_STANDALONE_REASON_LEADS.has(lower) && isExplicitPrnClauseLead(parts, index)) {
+        const purpose = dependentRepeat && index > argumentStart && repeatPurposeAt(parts, index);
+        if (purpose || !PRN_STANDALONE_REASON_LEADS.has(lower) && isExplicitPrnClauseLead(parts, index)) {
           // A dose-licensing Repeat may already have completed its
           // measured nominal. PRN cannot extend that same Amount.
-          if (objectEnd > argumentStart && objectEnd === index || repeatIntervalEnd === index ||
+          if (!purpose && (objectEnd > argumentStart && objectEnd === index || repeatIntervalEnd === index ||
               measured?.unit && definition.definesDose &&
-              measured.end === index && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+              measured.end === index && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate)) {
             end = index;
             break;
           }
@@ -7805,7 +7817,7 @@ export function instructionActionLexicalCandidates(
               break;
             }
           }
-          repeatNeed = index;
+          if (!purpose) repeatNeed = index;
         }
         // A complete quantified Event selects its own time nominal.
         // An explicit indication follows that constituent, outside the
@@ -7821,13 +7833,11 @@ export function instructionActionLexicalCandidates(
           }
           const time = recurringEventAt(parts, index, end, sourceText, 0, options, true);
           if (time?.end === end && repeatNumeral(parts, argumentStart, index, options)) break;
-          // FOR after a complete position can introduce a purpose
-          // even when its wording has no registered symptom. The
-          // purpose daughter owns its whole text. Courses keep FOR.
+          // Only the adjacent duration can extend the selected Event.
+          // A later measure may belong to the reason's own predicate.
           if (time && time.end + 1 < end && PRN_STANDALONE_REASON_LEADS.has(key(parts[time.end])) &&
               !durationNominalAt(parts, time.end) &&
-              (relationHasSemanticClass(actionArgumentRelation(key(parts[time.end])), "purpose") &&
-                !parseAnyDurationArgument(parts, time.end + 1, end, sourceText, 0) ||
+              (relationHasSemanticClass(actionArgumentRelation(key(parts[time.end])), "purpose") ||
                resolveSymptomDefinition(canonicalTokenRange(parts, time.end + 1, end),
                  options?.prnReasonMap, options?.symptomMap) ||
                countedProcedureObject(parts, argumentStart, index, options))) {
