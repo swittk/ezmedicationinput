@@ -1446,6 +1446,7 @@
         "use",
         "ใช้"
       ],
+      "activityAliases": ["using"],
       "procedural": false,
       "supportVerb": true,
       "acceptsAmount": true,

@@ -541,6 +541,18 @@ export function actionMatchAt(
       }
     }
   }
+  // An Activity registered only as a nominal can supply a coordinated
+  // complement or an overt directive's operand. Its support verb must
+  // explicitly license the same nonfinite form, never an imperative alias.
+  if (current && index < endExclusive && (directivePrefixEnd === index ||
+      previous && ACTION_COORDINATION_CONNECTORS.has(key(previous)))) {
+    const surface = key(current), activity = resolveMedicationInstructionConcept(surface, options);
+    if (activity?.role === AdviceArgumentRole.Activity) {
+      const action = resolveMedicationInstructionAction(activity.code, options);
+      if (action?.supportVerb && isMedicationInstructionActivityOnlyAlias(action, surface))
+        return { definition: action, length: 1 };
+    }
+  }
   return includeSeparable ? separableActionMatchAt(parts, index, options, endExclusive) : undefined;
 }
 function sourceFor(parts: Lexeme[], start: number, endExclusive: number, input: string): string {

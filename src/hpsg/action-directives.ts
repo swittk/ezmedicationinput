@@ -1195,6 +1195,20 @@ export function hasPostfixGuard(synsem: HpsgSynsem, before: HpsgInstructionDirec
     guard.frames.some(frame => selectedActionOrigin(frame) === origin));
 }
 
+/** Only a finite administration with its own selected dose and timing
+ * can follow a nominal activity list as a new timed command. The same
+ * constraint holds for a typed list and a partially opaque one. */
+export function timedAdministrationAfterActivity(
+  before: HpsgInstructionDirective | undefined, after: HpsgInstructionDirective, right: HpsgSynsem
+): boolean {
+  if (before?.activityForm !== "nonfinite" || after.activityForm || after.dependent || after.complementRelation) return false;
+  const target = after.frame, { dose, method, schedule } = right.head;
+  return target.force === AdviceForce.Sequence && !target.polarity && !target.modality &&
+    target.predicate.semanticClass === "administration" && dose?.actionBinding?.frame === target &&
+    !!method && selectedActionOwnsMethod(target, method) &&
+    !!schedule?.sourceRanges?.length && schedule.sourceRanges.every(range => after.head.end <= range.start);
+}
+
 /** A separately selected comma and conjunction can link a new command
  * after an opaque warning list or an already guarded Action. The same
  * boundary limits inherited polarity and a later postfix condition. */
@@ -1208,9 +1222,10 @@ export function closesDirectiveScope(
   // for either conjunction or disjunction. Mere adjacency cannot do so.
   if (independentlyGuarded(right, edge.sourceRange, after.frame)) return true;
   // A nominal activity list can continue with another such activity.
-  // A separate finite call following AND is a new directive.
+  // A separately bound finite command after AND starts a new directive.
   if (edge.coordination === "conjunction" && before.activityForm === "nonfinite" &&
-      !after.activityForm && !after.dependent && !after.complementRelation && isFollowUpAction(after.frame)) return true;
+      !after.activityForm && !after.dependent && !after.complementRelation &&
+      (isFollowUpAction(after.frame) || timedAdministrationAfterActivity(before, after, right))) return true;
   const separate = postfix?.predicate && !postfix.alternative && after.head.end <= postfix.sourceStart;
   if (!separate && edge.coordination !== "conjunction") return false;
   const tail = before.unresolvedCoordinationTail, instruction = tail?.instruction;
