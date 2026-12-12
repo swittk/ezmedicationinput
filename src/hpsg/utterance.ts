@@ -8981,11 +8981,25 @@ function amountIsClockHour(
  * schedule across the signed head that selects that point. Perform
  * this proof on the completed member, including a later adjunct. */
 function displacedSignedClock(s: HpsgSynsem, context: HpsgClauseContext): boolean {
-  const t = s.valence.temporal;
-  if (!t?.clocks?.length && !t?.eventAnchors?.length && !t?.constraints?.some(c => c.value.clockWindow)) return false;
+  const t = s.valence.temporal, pending = s.head.schedule?.unresolvedClock;
+  if (!pending && !t?.clocks?.length && !t?.eventAnchors?.length &&
+      !t?.constraints?.some(c => c.value.clockWindow)) return false;
   return !!s.valence.instructionActions?.some(frame => {
     if (frame.polarity !== AdvicePolarity.Negate || frame.polaritySource !== "shared" ||
         !frame.args.some(isCadenceArgument) || !signedActionAmount(s, frame)) return false;
+    // The signed cadence selects the adjacent interval even when a
+    // weekday immediately precedes it. Neither can modify a prior Dose.
+    if (pending && frame.span.end <= pending.start) {
+      const first = context.tokens.find(token => token.sourceStart >= frame.span.end);
+      if (first?.sourceStart === pending.start || first && t?.constraints?.some(day =>
+        !day.owner && day.value.dayOfWeek?.length &&
+        (first.sourceStart === day.sourceRange.start ||
+         resolveAdviceRelationSurface(normalizeTokenLower(first)) === AdviceRelation.On &&
+         context.tokens[first.index + 1]?.sourceStart === day.sourceRange.start) &&
+        context.tokens.find(token => token.sourceStart >= day.sourceRange.end)?.sourceStart === pending.start))
+        return true;
+    }
+    if (!t) return false;
     // A larger time phrase can include a weekday or course after
     // this same interval or Event. The local complement must close first.
     if (t.constraints?.some(c => !c.owner && c.value.clockWindow &&

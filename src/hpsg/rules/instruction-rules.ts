@@ -106,7 +106,7 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
-import { CLOCK_WINDOW_HEADS, coordinatedTimedDuration, weekdayNominalAt, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { CLOCK_WINDOW_HEADS, coordinatedTimedDuration, weekdayNominalAt, pendingClockRange, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { ACTION_DISCOURSE_CONNECTORS, CLOCK_LEAD_TOKENS } from "../lexical-classes";
 import { connectorLexicalRule, doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 
@@ -3230,6 +3230,17 @@ function matchLicensedInstructionBody(
         bodyTokens.push(...opaqueListTail.tokens);
         cursor = opaqueListTail.tokens[opaqueListTail.tokens.length - 1].index;
         continue;
+      }
+      // A signed measured nominal cannot end inside its terminal
+      // interval. A following coordinator leaves this complement open.
+      if (opaqueNegative && disjunct && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(token)) &&
+          disjunct.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity)) {
+        const interval = pendingClockRange(context, cursor);
+        if (interval && (interval === context.limit || isPunctuation(normalizeTokenLower(context.tokens[interval])))) {
+          bodyTokens.push(...context.tokens.slice(cursor, interval));
+          cursor = interval - 1;
+          continue;
+        }
       }
       const calendarEnd = opaqueNegative && bodyTokens.length > 1 && opaqueTimeEnd(context, cursor, disjunct);
       if (calendarEnd) {
