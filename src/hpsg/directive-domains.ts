@@ -1,6 +1,6 @@
 import { relationHasGrammarFeature } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
-import { selectedActionOrigin } from "./action-binding";
+import { selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgSign, HpsgSynsem } from "./signature";
 
@@ -8,10 +8,16 @@ type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
 /** Every reading at this position projects the same overt, affirmative
  * directive. Keep different objects, amounts and other local attachments. */
-function directiveOrigin(entries: Daughters[number], start: number, ungovernedActivity: boolean): AdviceFrame | undefined {
+function directiveOrigin(entries: Daughters[number], start: number, ungovernedActivity: boolean,
+  enclosingFallback?: HpsgSign): AdviceFrame | undefined {
   let origin: AdviceFrame | undefined;
   for (const { sign } of entries ?? []) {
     if (!sign) continue;
+    // Nested free text is not another finite head. It stays available
+    // locally, and the enclosing Activity must prove every Action below.
+    if (enclosingFallback && sign.span.end <= enclosingFallback.span.end && sign.type === "instruction-sign" &&
+        sign.synsem.valence.patientInstruction && !sign.synsem.valence.instructionActions &&
+        !sign.synsem.nonlocal && !sign.warnings?.length) continue;
     const syntax = sign.synsem.cont.eventSyntax;
     // A registered bare Activity still needs a selecting governor. Its
     // homographic finite directive remains in local lexical competition.
@@ -139,8 +145,12 @@ function activityContinuation(context: HpsgClauseContext, starts: Daughters,
   let cursor = event.end;
   while (cursor < end) {
     const row = starts[cursor];
-    const action = directiveOrigin(row, tokens[cursor].sourceStart, false);
-    if (!action || action.span.end < tokens[cursor].sourceEnd || !row?.some(({ sign }) => sign && sign.span.end <= end &&
+    // The fallback may stop inside an argument. Demand the entire
+    // native constituent and require its full span on the selected root.
+    const action = directiveOrigin(row, tokens[cursor].sourceStart, true, fallback);
+    if (!action || action.span.end < tokens[cursor].sourceEnd || !row?.some(({ sign }) =>
+        sign && sign.synsem.valence.instructionActions?.length === 1 &&
+        selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === action &&
         tokens[sign.span.end - 1].sourceEnd === action.span.end)) return;
     following.push(action);
     while (cursor < end && tokens[cursor].sourceEnd <= action.span.end) cursor++;
@@ -166,6 +176,59 @@ function activityContinuation(context: HpsgClauseContext, starts: Daughters,
     }
     return true;
   } };
+}
+
+/** A measured Action can have a complete lexical instruction reading
+ * and an explicit Method + Dose reading of the same words. Keep all
+ * temporal attachments inside the first member. Later independent heads
+ * need the complete member, including its selected Amount, only once. */
+function measuredDirectivePrefix(starts: Daughters, first: AdviceFrame,
+  locals: readonly AdviceFrame[] | undefined, end: number) {
+  let dose: HpsgSign | undefined;
+  for (let i = 0; i < end; i++) {
+    const row = starts[i];
+    if (!row) continue;
+    for (const { sign } of row) {
+      // A second local method selecting its own Site can take the
+      // measurement. Leave both uses available to the full prefix.
+      if (i && sign?.type === "method-sign" && sign.synsem.valence.instructionActions?.some(action =>
+          action.args.some(arg => arg.role === AdviceArgumentRole.Site))) return;
+      if (sign?.type !== "dose-sign") continue;
+      if (dose || sign.span.end > end || sign.warnings?.length || sign.synsem.head.dose?.defaulted) return;
+      dose = sign;
+    }
+  }
+  const binding = dose?.synsem.head.dose?.actionBinding;
+  if (!dose || !binding || binding.administration || binding.nominal) return;
+  const { frame, argument, preparation } = binding;
+  if (argument.role !== AdviceArgumentRole.Amount || !argument.quantity ||
+      argument.span?.start !== dose.tokens[0].sourceStart ||
+      argument.span.end !== dose.tokens[dose.tokens.length - 1].sourceEnd ||
+      frame.args.indexOf(argument) < 0) return;
+  if (preparation) {
+    if (preparation !== "amount" || !locals || locals.indexOf(frame) < 0) return;
+  } else if (frame !== first || !starts[0]?.some(({ sign }) =>
+    sign?.type === "method-sign" && sign.span.end === dose.span.start && sign.synsem.head.method &&
+    sign.synsem.valence.instructionActions?.[0] === frame)) return;
+  const through = dose.span.end;
+  return {
+    admits(left: HpsgSign) {
+      // A preparation can select a later administration. Never require
+      // the final receiver or its binding on that intermediate daughter.
+      if (preparation || left.span.start || left.span.end < through || left.synsem.head.dose) return true;
+      const initial = left.synsem.valence.instructionActions?.[0];
+      return !initial || selectedActionOrigin(initial) !== frame || initial.args.indexOf(argument) < 0;
+    },
+    owns(root: HpsgSign, actions: readonly AdviceFrame[]) {
+      const { dose: selected, method } = root.synsem.head, current = selected?.actionBinding;
+      if (!current || current.argument !== argument || current.preparation !== preparation ||
+          selectedActionOrigin(current.frame) !== frame || !method) return false;
+      const owner = actions.find(a => selectedActionOrigin(a) === frame);
+      if (!owner || owner.args.indexOf(argument) < 0) return false;
+      const receiver = preparation ? current.administration : owner;
+      return !!receiver && actions.indexOf(receiver) >= 0 && selectedActionOwnsMethod(receiver, method);
+    }
+  };
 }
 
 /** A lexical edge or selected argument across a head prevents an independent
@@ -363,14 +426,16 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
     domains[terminalDelimiter] = -1;
   }
   const selected = members, activity = continuation;
+  const measured = !requireDelimited && (sharedTime || activity)
+    ? measuredDirectivePrefix(starts, first, localHeads?.get(first), selected[1].delimiter ?? selected[1].start) : undefined;
   return {
-    admitsDaughters: activity ? (left: HpsgSign, right: HpsgSign) =>
-      left !== activity.fallback && right !== activity.fallback : undefined,
+    admitsDaughters: activity || measured ? (left: HpsgSign, right: HpsgSign) =>
+      left !== activity?.fallback && right !== activity?.fallback && (!measured || measured.admits(left)) : undefined,
     admits(start: number, end: number): boolean {
-      // A shared Time has no unique selector until the actual heads
-      // compose. Keep every prefix including later adjuncts, separators
-      // and terminal phases. Require both selected heads in owns().
-      if (sharedTime && (start === 0 || timeSelectors?.[start])) return true;
+      // Keep both Time selectors together. For an unbound prefix also
+      // retain partial attachments through the later independent heads.
+      // A measured member must still prove the actual binding in owns().
+      if (sharedTime && !measured && (start === 0 || timeSelectors?.[start])) return true;
       // A complete unmarked series projects from its first head. Keep both
       // orders for any member still exposing an incident connective.
       if (boundary[start] && boundary[end] && (start === 0 || domains[start] < 0 || domains[end - 1] < 0)) return true;
@@ -381,7 +446,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
     owns(root: HpsgSign): boolean {
       const actions = directiveActions(root);
       if (!actions || actions.length < selected.length || !unmarked && actions.length !== selected.length + localCount) return false;
-      if (activity && !activity.owns(root, actions)) return false;
+      if (activity && !activity.owns(root, actions) || measured && !measured.owns(root, actions)) return false;
       // Each agreed head opens its own member. Other locally selected
       // actions can occur inside a bare member or its unrestricted tail.
       let cursor = 0;
