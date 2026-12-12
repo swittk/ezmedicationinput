@@ -261,7 +261,7 @@ function startsDosageSiteComplement(context: HpsgClauseContext, start: number): 
 }
 
 /** The ordinary reason boundary is shared with bounded selected-extent lookup. */
-function endsPrnReasonAt(context: HpsgClauseContext, cursor: number, hasReason: boolean): boolean {
+function endsPrnReasonAt(context: HpsgClauseContext, cursor: number, hasReason: boolean, bareLead = false): boolean {
   const lower = normalizeTokenLower(context.tokens[cursor]);
   if (startsMedicationGuard(context, cursor)) return true;
   // An independently selected conditional advice keeps its own antecedent.
@@ -277,7 +277,7 @@ function endsPrnReasonAt(context: HpsgClauseContext, cursor: number, hasReason: 
       !canContinuePrnReasonAfterSeparator(context, cursor)) return true;
   return !PRN_REASON_COORDINATORS.has(lower) &&
     (startsMaximumCountLead(context, cursor) || prnReasonBoundary(lower, context) ||
-      startsDoseComplement(context, cursor) || hasReason && isScheduleLead(context, cursor)) &&
+      startsDoseComplement(context, cursor) || (hasReason || bareLead) && isScheduleLead(context, cursor)) &&
     !isKnownPrnReasonText(context, lower);
 }
 
@@ -848,6 +848,7 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
     const nextLeadLower = nextLead && !context.state.consumed.has(nextLead.index)
       ? normalizeTokenLower(nextLead)
       : undefined;
+    let modifierEnd: number | undefined;
     let hasConditionalReasonLead = Boolean(contextualLead) || PRN_STANDALONE_REASON_LEADS.has(leadLower);
     if (contextualLead) {
       if (
@@ -864,6 +865,7 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       hasConditionalReasonLead = hasConditionalReasonLead || PRN_STANDALONE_REASON_LEADS.has(nextLeadLower);
       tokens.push(nextLead);
       cursor = start + 2;
+      if (!PRN_STANDALONE_REASON_LEADS.has(nextLeadLower)) modifierEnd = cursor;
     } else if (PRN_STANDALONE_REASON_LEADS.has(leadLower)) {
       // A complete declared route owns its lead; its prefix is not an indication.
       if (routeLexicalRule().match(context, start).length) return [];
@@ -904,7 +906,9 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
         return [];
       }
       cursor = start + 1;
-    } else if (!PRN_LEADS.has(leadLower)) {
+    } else if (PRN_LEADS.has(leadLower)) {
+      modifierEnd = cursor;
+    } else {
       return [];
     }
     // Nominal lookahead may share its parsed reason only after this branch's
@@ -948,7 +952,9 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       if (!candidate || context.state.consumed.has(candidate.index)) {
         break;
       }
-      if (endsPrnReasonAt(context, cursor, reasonTokens.length > 0)) break;
+      // A complete PRN modifier can precede its cadence without an
+      // indication. An explicit reason introducer still selects its noun.
+      if (endsPrnReasonAt(context, cursor, reasonTokens.length > 0, cursor === modifierEnd)) break;
       if (
         hasConditionalReasonLead &&
         reasonTokens.length > 0 &&

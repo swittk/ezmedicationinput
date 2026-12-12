@@ -4195,6 +4195,23 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
     }
   });
 
+  it("allows a complete PRN modifier before the schedule without taking timing as its reason", () => {
+    for (const lead of ["PRN", "as needed", "when needed"]) {
+      for (const [tail, first] of [
+        ["once daily before breakfast and dinner", "07:30"], ["at 08:00", "08:00"], ["before breakfast", "07:30"]
+      ]) {
+        const parsed = parseSig("Take 1 tablet " + lead + " " + tail);
+        expect(parsed.fhir[0].asNeeded).toBe(true);
+        expect(parsed.fhir[0].asNeededFor?.length ?? 0).toBe(0);
+        for (const input of views(parsed)) {
+          expect(nextDueDoses(input, { ...query, limit: 2 }).map(time => time.slice(8, 16)))
+            .toEqual(["01T" + first, "02T" + first]);
+          expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/as needed(?! for)/i);
+        }
+      }
+    }
+  });
+
   it("uses optional daily clocks and meals only within the PRN allowance", () => {
     for (const [source, early, late] of [
       ["Take 1 tablet once daily at 08:00 and 20:00 as needed for pain", "08:00", "20:00"],
