@@ -84,7 +84,7 @@ export const TIMING_CODE_DAILY_FREQUENCIES: Readonly<Record<string, number>> = {
 
 type DailyClockCadence = Pick<CanonicalRecurrence, "frequency" | "frequencyMax" | "period" | "periodMax" |
   "periodUnit" | "weekdayOrdinal" | "activityTiming" | "clockWindow" | "eventWindow" |
-  "offset" | "offsetMin" | "offsetMax">;
+  "offset" | "offsetMin" | "offsetMax" | "clockQualifier">;
 
 /** Numeric comparison only. A daily default can also apply to every clock,
  * so the positions by themselves do not prove a conflict. A weekday
@@ -125,13 +125,13 @@ export function dailyClockCountConflict(
 
 /** A daily period can apply independently at each named event. Only a
  * separately stated count can disagree with those positions. Count the
- * actual selected daily anchors, never expand a generic meal or add a
- * clock qualifying an event. A shared offset does not merge two meals. */
+ * actual selected daily anchors, never expand a generic meal. */
 export function dailyEventCountConflict(
-  repeat: DailyClockCadence, code: string | undefined, events: readonly EventTiming[] | undefined
+  repeat: DailyClockCadence, code: string | undefined, events: readonly EventTiming[] | undefined,
+  clocks?: readonly string[]
 ): boolean {
   const count = repeat.frequency;
-  if (!events || !count || events.length <= count || !code ||
+  if (!events?.length || !count || events.length + (clocks?.length ?? 0) <= count || !code ||
       repeat.period !== 1 || repeat.periodUnit !== FhirPeriodUnit.Day ||
       repeat.frequencyMax !== undefined || repeat.periodMax !== undefined ||
       repeat.clockWindow || repeat.eventWindow || repeat.activityTiming?.length ||
@@ -142,7 +142,28 @@ export function dailyEventCountConflict(
     positions.add(event);
     if (positions.size > count) return true;
   }
-  return false;
+  // A clock can specify a named event. Only the events outside all
+  // selected clocks' dayparts prove additional positions. A measured
+  // displacement or an explicit qualifier precludes that inference.
+  if (!clocks?.length || repeat.clockQualifier || repeat.offset !== undefined ||
+      repeat.offsetMin !== undefined || repeat.offsetMax !== undefined ||
+      repeat.weekdayOrdinal !== undefined || !positions.size) return false;
+  const times = new Set<string>();
+  for (const clock of clocks) {
+    try { times.add(normalizeClock(clock)); }
+    catch { return false; } // Leave invalid-clock diagnostics to execution.
+  }
+  let required = times.size;
+  for (const event of positions) {
+    const range = dailyEventClockRange(event);
+    if (!range) continue;
+    let overlaps = false;
+    for (const time of times) {
+      if (clockHourInRange(Number(time.slice(0, 2)), range)) { overlaps = true; break; }
+    }
+    if (!overlaps) required++;
+  }
+  return required > count;
 }
 
 /** A text-only abbreviation or a local default-clock key cannot assert
@@ -425,17 +446,22 @@ function hasSingleDailyClock(repeat: CanonicalRecurrence, clocks = repeat.clocks
 export function singleDailyEventClock(
   repeat: CanonicalRecurrence, code: EventTiming, clocks = repeat.clocks
 ): boolean {
-  if (!clocks || !hasSingleDailyClock(repeat, clocks)) return false;
-  let position: EventTiming;
+  if (!clocks || !hasSingleDailyClock(repeat, clocks) ||
+      code !== EventTiming["Before Sleep"] && !isSpecificMealTimingEvent(code)) return false;
+  const range = dailyEventClockRange(code);
+  return !!range && clockHourInRange(Number(clocks[0].split(":")[0]), range);
+}
+
+/** The same lexical ranges govern qualification and disjointness. */
+function dailyEventClockRange(code: EventTiming) {
+  let position = code;
   if (code === EventTiming["Before Sleep"]) position = EventTiming.Night;
   else switch (MEAL_TIMING_DETAILS[code]?.meal) {
     case "breakfast": position = EventTiming.Morning; break;
     case "lunch": position = EventTiming.Afternoon; break;
     case "dinner": position = EventTiming.Evening; break;
-    default: return false;
   }
-  const range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(position);
-  return !!range && clockHourInRange(Number(clocks[0].split(":")[0]), range);
+  return DOSE_TARGET_DAYPART_CLOCK_RANGES.get(position);
 }
 
 /** A coarse anchor or the meal itself can name one precise daily clock.

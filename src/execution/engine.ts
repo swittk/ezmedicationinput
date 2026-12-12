@@ -1789,9 +1789,11 @@ function requireConsistentTimingCode({ schedule: timing, asNeeded }: CanonicalAd
       if (repeat.clocks && dailyClockCountConflict(repeat, coding.code, repeat.clocks, repeat.anchors, repeat.monthDays))
         throw new MedicationQuantityCalculationError("frequency-clock-count-conflict",
           "The explicit clock times exceed the stated daily dose count. Resolve the conflicting schedule before scheduling or calculating supply.");
-      if (!asNeeded && dailyEventCountConflict(repeat, coding.code, repeat.anchors))
+      if (!asNeeded && dailyEventCountConflict(repeat, coding.code, repeat.anchors, repeat.clocks))
         throw new MedicationQuantityCalculationError("frequency-clock-count-conflict",
-          "The named events exceed the stated daily dose count. Confirm the events or daily count before execution.");
+          repeat.clocks?.length
+            ? "The clock times and named events exceed the stated daily dose count. Confirm the times or daily count before execution."
+            : "The named events exceed the stated daily dose count. Confirm the events or daily count before execution.");
     }
     const daily = standardTimingCodeFrequency(coding, true);
     if (daily === undefined) continue;
