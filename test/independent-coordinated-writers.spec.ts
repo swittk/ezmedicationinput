@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
-  getInstructionActionLocaleAdapter, importCanonicalCourse, parseSig, registerInstructionActionLocaleAdapter,
+  calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, getInstructionActionLocaleAdapter,
+  importCanonicalCourse, nextDueDoses, parseSig, registerInstructionActionLocaleAdapter,
   toFhirR5Dosages
 } from "../src";
 
@@ -110,4 +111,49 @@ it("preserves separate dose spans including the fractional last quantity in a ta
       m.schedule?.recurrence?.courseLength?.value])).toEqual([[3, "tab", 3], [2, "tab", 3], [1, "tab", 5], [0.5, "tab", 1]]);
   }
   expect(parsed.meta.canonical.course!.stages.map(stage => stage.administrations[0].syntax?.rawText)).toEqual(parts);
+});
+
+it("applies a conditional weekday hold only at the named time of a measured choice", () => {
+  const source = "Take 1 tablet in the morning or take 2 tablets at bedtime. Hold the morning dose on Tuesday if dizzy.";
+  const parsed = parseSig(source, { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const start = "2027-01-04T00:00:00Z";
+  for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(input));
+    const members = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+    expect(members.map(m => m.conditionTarget?.excludedWeekdays)).toEqual([["tue"], undefined]);
+    expect(members.map(m => m.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+    for (const [i, member] of members.entries()) for (const dizzy of [false, true]) {
+      const choice = member.choice!;
+      const query = {
+        orderedAt: start, from: start, timeZone: "UTC", limit: 7, eventClock: { MORN: "08:00", HS: "21:00" },
+        alternativeChoices: { [choice.groupId]: choice.branchId },
+        evaluateCondition: (c: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(c, { dizzy })
+      };
+      const due = nextDueDoses(dosage, query).filter(d => d.slice(0, 10) < "2027-01-11");
+      expect(due).toHaveLength(i || !dizzy ? 7 : 6);
+      expect(due.some(d => d.startsWith("2027-01-05T"))).toBe(Boolean(i || !dizzy));
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(i ? 14 : dizzy ? 6 : 7);
+    }
+  }
+});
+
+it("checks a conditional weekday hold on each alternative with the named position", () => {
+  const source = "Take 1 tablet every morning or take 2 tablets every morning. Hold the morning dose on Tuesday if dizzy.";
+  const parsed = parseSig(source);
+  for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+    const dosage = JSON.parse(JSON.stringify(input));
+    const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(members.map(m => m.conditionTarget?.excludedWeekdays)).toEqual([["tue"], ["tue"]]);
+    for (const [i, m] of members.entries()) {
+      const start = "2027-01-04T00:00:00Z";
+      const choice = m.choice!;
+      const result = calculateTotalUnits({ dosage, from: start, orderedAt: start, timeZone: "UTC",
+        eventClock: { MORN: "08:00" }, durationValue: 7, durationUnit: FhirPeriodUnit.Day,
+        alternativeChoices: { [choice.groupId]: choice.branchId },
+        evaluateCondition: c => evaluateMedicationCondition(c, { dizzy: true }) });
+      expect(result.totalUnits).toBe(i ? 12 : 6);
+    }
+  }
 });
