@@ -1284,8 +1284,18 @@ function shareGuardClosingAspect(expression: HpsgGuardExpression, lexicon: Medic
     const selection = member.kind === "predicate" &&
       !(member.value.kind === "state" && !member.value.expected) ? member.instruction : undefined;
     if (index === parts.length - 1 && selection?.closingAspect) {
-      // Only the inherited key is synthesized. A joined suffix stays joined.
+      // Each observation has its own subject. A shared plural verb can
+      // also need singular agreement on the closing daughter itself.
       const suffix = selection.closingAspectSuffix!.replace(/\s+/gu, " ");
+      if (trailingNominalStart < index && lexicon.sharedAspectName && selection.condition.aspect &&
+          member.kind === "predicate" && member.value.kind === "state" && member.value.name.endsWith(suffix)) {
+        const subject = member.value.name.slice(0, -suffix.length);
+        const name = lexicon.sharedAspectName(subject, suffix).toLowerCase();
+        if (name !== member.value.name) {
+          parts[index] = { ...member, value: { ...member.value, name } };
+          changed = true;
+        }
+      }
       for (let prior = trailingNominalStart; prior < index; prior++) {
         const nominal = parts[prior];
         if (nominal.kind !== "predicate" || !nominal.instruction) continue;

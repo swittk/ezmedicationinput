@@ -151,6 +151,70 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
     }
   });
 
+  function clinicCall(body: string, condition: NonNullable<CanonicalInstructionGraph["relations"]>[number]["condition"],
+      translation?: string, retainRelation = false) {
+    const call = "Call the clinic", source = call + " if " + body;
+    const graph: CanonicalInstructionGraph = { sourceLocale: "en", sourceText: source,
+      actions: [{ force: AdviceForce.Instruction, sourceText: call, span: { start: 0, end: call.length },
+        predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+        args: [{ role: AdviceArgumentRole.Object, text: "the clinic", i18n: { th: "คลินิก" } }] }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, span: { start: call.length + 1, end: source.length },
+        ...(retainRelation ? { text: "if " + body } : {}), condition }] };
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+      extension: [buildInstructionGraphExtension(graph)!] };
+    if (translation) row.additionalInstruction = [{ text: source, _text: withPrimitiveTranslation(undefined, "th", translation) }];
+    return views(importCanonicalCourse([fresh(row)]));
+  }
+
+  it("checks the actual Thai trigger on a translated clinic call", () => {
+    for (const label of ["โทรติดต่อคลินิก", "โทรติดต่อคลินิกถ้าผื่นหรือบวม", "โทรติดต่อคลินิกถ้ามีผื่นหรือบวม"]) {
+      for (const input of clinicCall("rash or swelling", { operator: "any", operands: [
+        { role: AdviceArgumentRole.Condition, text: "rash", i18n: { th: "ผื่น" } },
+        { role: AdviceArgumentRole.Condition, text: "swelling", i18n: { th: "บวม" } }
+      ] }, label)) {
+        const result = preview(input, "th");
+        expect(result).toMatch(/โทรติดต่อคลินิก.*ถ้า(?:มี)?ผื่น\s*หรือ\s*บวม/u);
+        expect(result.match(/ผื่น|บวม/gu)).toEqual(["ผื่น", "บวม"]);
+        expect(hasUntranslatedText(input, "th")).toBe(false);
+      }
+    }
+  });
+
+  it("uses a translated display only when it owns the whole finding", () => {
+    const display = "Dizziness while standing", th = "เวียนศีรษะขณะยืน";
+    for (const [text, translated] of [["", true], ["", false], [display + " in AM", true]] as const) {
+      const coding: FhirCoding = { system: "urn:clinic:findings", code: "dizzy", display };
+      if (translated) coding._display = withPrimitiveTranslation(undefined, "th", th);
+      for (const input of clinicCall(text || display, { role: AdviceArgumentRole.Condition, text, coding })) {
+        expect(preview(input, "th")).toContain(text || (translated ? th : display));
+        expect(hasUntranslatedText(input, "th")).toBe(!!text || !translated);
+      }
+    }
+  });
+
+  it("recognizes the same pressure threshold under its full name without covering another measurement", () => {
+    const text = "systolic blood pressure is below 90 mmHg";
+    for (const name of ["sbp", "systolic blood pressure", "diastolic blood pressure"]) {
+      for (const input of clinicCall(text, { role: AdviceArgumentRole.Condition, text,
+        measurement: { kind: "measurement", name, operation: "lt", value: 90, unit: "mmHg", text }
+      }, undefined, true)) {
+        expect(preview(input, "en").match(/90/g)).toHaveLength(name === "diastolic blood pressure" ? 2 : 1);
+      }
+    }
+  });
+
+  it("inflects both observation names when a plural verb closes two symptoms", () => {
+    for (const body of ["headaches and nausea persist", "headaches persist and nausea persists"]) {
+      for (const input of views(parseSig("Take 1 tablet daily only when " + body).meta.canonical.course!)) {
+        const predicate = importCanonicalCourse(input).stages[0].administrations[0].predicate!;
+        for (const first of [false, true]) for (const second of [false, true])
+          expect(evaluateMedicationCondition(predicate, { "headaches persist": first, "nausea persists": second }))
+            .toBe(first && second);
+      }
+    }
+  });
+
   it("keeps a timed guard with the selected clinic call in a longer instruction", () => {
     const source = "If dizzy, call the clinic", start = source.indexOf("call");
     const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
