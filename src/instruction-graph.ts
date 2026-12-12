@@ -3499,10 +3499,9 @@ export function instructionConditionRetainsAuthoredQualifier(
   if (!condition) return false;
   if (retainedCompoundWording(relation, sourceLocale)) return true;
   if (!relation.text) return false;
-  if (!relation.conditionTiming) {
+  if (!relation.conditionTiming && !("operator" in condition)) {
     const body = conditionRelationBody(relation.text, relation.kind);
-    if (!("operator" in condition)) return Boolean(body && !selectedConditionCoversBody(condition, body, sourceLocale));
-    if (body && compoundGuardCoverage(condition, body, sourceLocale).wording) return false;
+    return Boolean(body && !selectedConditionCoversBody(condition, body, sourceLocale));
   }
   return !selectedConditionCoversRelationSource(relation, sourceLocale);
 }

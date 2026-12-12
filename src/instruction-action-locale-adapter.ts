@@ -620,7 +620,6 @@ export function instructionDirectivePrefixCoversSource(
   });
 }
 
-/** The whole remainder must be one recurrence or a distributive weekday list. */
 /** A restriction can introduce a qualified anchor. Leave the modifier in
  * the original label and validate the complete complement after it. */
 function timeQualifierStart(tokens: readonly LexToken[], start: number, limit: number): number {
@@ -628,6 +627,7 @@ function timeQualifierStart(tokens: readonly LexToken[], start: number, limit: n
     ? start + 1 : start;
 }
 
+/** The whole remainder must be one recurrence or a distributive weekday list. */
 function suppliedCadenceQualifier(tokens: readonly LexToken[], start: number, limit: number, lead: string): boolean {
   if (start + 1 === limit) return FREQUENCY_ADVERB_UNITS_DATA.has(lead);
   if (!EVERY_INTERVAL_TOKENS_DATA.has(lead)) {
@@ -741,9 +741,13 @@ function suppliedTimeAnchor(
       if ((offset === AdviceRelation.Before || offset === AdviceRelation.After) &&
           clinicalDurationAt(clockContext, index + 1, true)) return undefined;
       const duration = clinicalDurationAt(clockContext, index, true);
+      // A terminal “15 minutes before” is a complete displacement. Inside
+      // “24 hours before observation” the relation governs its own object.
       const trailing = duration && duration.end < clockContext.limit
         ? resolveEventOffsetRelationSurface(clockTokens[duration.end].canonical) ??
-          resolveActionRelationSurface(normalizeTokenLower(clockTokens[duration.end])) : undefined;
+          (duration.end + 1 === clockContext.limit
+            ? resolveActionRelationSurface(normalizeTokenLower(clockTokens[duration.end])) : undefined)
+        : undefined;
       if (trailing === AdviceRelation.Before || trailing === AdviceRelation.After) return undefined;
     }
   }
