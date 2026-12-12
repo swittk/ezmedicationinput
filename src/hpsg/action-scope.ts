@@ -1661,16 +1661,24 @@ export function scopeDirectEventSchedule(
   return !when.length && !other ? undefined : Object.assign({}, schedule, { when: when.length ? when : undefined });
 }
 
-/** A fronted guard can select one conjoined procedure and administration.
- * Their actual connector and Amount binding keep the dose on its own head. */
-export function boundProcedureConjunction(target: HpsgSynsem, frames: readonly AdviceFrame[]): boolean {
+/** The selected link and the actual Amount must identify the same
+ * administration. A fronted predicate can also select a sequenced
+ * constituent. The independent conjunction proof remains explicit. */
+export function boundProcedureConjunction(
+  target: HpsgSynsem, frames: readonly AdviceFrame[], preposed = false
+): boolean {
   if (frames.length !== 2 || target.valence.instructionActions?.length !== 2 ||
-      target.cont.scopedAdministrations?.length ||
-      target.valence.instructionCoordinations?.length !== 1) return false;
+      target.cont.scopedAdministrations?.length) return false;
   const [preparation, administration] = frames;
-  const edge = target.valence.instructionCoordinations[0], binding = target.head.dose?.actionBinding;
-  return !!binding && !binding.preparation && !edge.implicit && edge.coordination === "conjunction" &&
-    edge.left === preparation && edge.right === administration &&
+  const links = target.valence.instructionCoordinations, relations = target.cont.instructionRelations;
+  const binding = target.head.dose?.actionBinding;
+  const edge = links?.length === 1 && links[0].coordination === "conjunction" &&
+      (preposed || !links[0].implicit) && links[0].left === preparation && links[0].right === administration
+    ? links[0] : preposed && !links?.length && relations?.length === 1 &&
+      relations[0].kind === AdviceRelation.Then && !relations[0].implicit &&
+      relations[0].from.action === preparation && relations[0].to.action === administration
+    ? relations[0] : undefined;
+  return !!edge && !!binding && !binding.preparation &&
     preparation.span.end <= edge.sourceRange.start && edge.sourceRange.end <= administration.span.start &&
     preparation.force === AdviceForce.Sequence && !preparation.polarity && !preparation.modality &&
     administration === (binding.administration ?? binding.frame) && !administration.polarity && !administration.modality &&
@@ -1701,7 +1709,11 @@ export function conditionTargetIsAdministration(
   if (binding?.preparation && !binding.administration && binding.frame.predicate.semanticClass === "prepare") return false;
   if (dose && dose.attachmentClass !== "procedure" && (binding ? frames.length > 0 && frames.every(frame =>
       selectedActionOrigin(frame) === selectedActionOrigin(binding.administration ?? binding.frame)) ||
-      preposed && !target.valence.instructionConditionAntecedents?.length && procedureAdministrationConjunction(target, frames)
+      preposed && !target.valence.instructionConditionAntecedents?.length &&
+        (procedureAdministrationConjunction(target, frames) ||
+         boundProcedureConjunction(target, frames, true) &&
+         selectedActionAttachment(frames[0], dose, method) === "procedure" &&
+         !frames[0].args.some(arg => arg.role === AdviceArgumentRole.Amount))
     : !frames.length || method?.headClass !== "procedure" && Boolean(method &&
       frames.some(frame => selectedActionOwnsMethod(frame, method))))) return true;
   // A selected administration schedule can be a conditional daughter before
