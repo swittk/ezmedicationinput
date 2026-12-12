@@ -14,7 +14,7 @@ import type {
   CanonicalStage,
   CanonicalBoundary,
 } from "./course";
-import { primaryAdministrationAmount, administrationHasAmountFacts, administrationHasDatedStart, earliestCalendarOpening, isPreviousPhaseAnchor } from "./course";
+import { primaryAdministrationAmount, administrationHasAmountFacts, administrationHasDatedStart, earliestCalendarOpening, acceptsIndependentOnset, isPreviousPhaseAnchor } from "./course";
 import type { CanonicalParallelRegimen, RegimenPosition } from "../regimen/parallel-course";
 import { anchoredScheduleDurationEnd } from "../regimen/regimen";
 import { resolveBodySiteTargetText, qualifiedSiteDisplay, doseAllocationForTargets } from "../body-site-target";
@@ -980,11 +980,19 @@ export function courseFromAdministrations(
     else if (administrations.some(a => a.onsetReference || !relative && a.onsetDays !== undefined))
       // A non-shared relation remains a member boundary; do not erase it or
       // silently apply one member's contextual origin to its companions.
-      administrations = administrations.map(a => a.onsetReference
+      administrations = administrations.map(a => acceptsIndependentOnset(a.phaseStart) ? a : a.onsetReference
         ? { ...a, phaseStart: boundaryForOnset(a) }
         : a.onsetDays !== undefined && a.onsetDays >= 0 && Number.isFinite(a.onsetDays)
           ? { ...a, phaseOrigin: { value: a.onsetDays, unit: "d" } } : a);
-    if (first.phaseStart && administrations.every(a => equalStructuredValues(a.phaseStart, first.phaseStart))) {
+    // Preserve the event alongside the pause. A common pause already
+    // belongs to the stage, while mixed pauses stay on their own members.
+    if ((reference && start?.anchor === reference || relative) &&
+        administrations.some(a => acceptsIndependentOnset(a.phaseStart)))
+      administrations = administrations.map(a => acceptsIndependentOnset(a.phaseStart)
+        ? { ...a, onsetReference: undefined, onsetDays: undefined } : a);
+    if (first.phaseStart && (!acceptsIndependentOnset(first.phaseStart) || !start &&
+        !administrations.some(a => a.onsetReference || a.onsetDays !== undefined)) &&
+        administrations.every(a => equalStructuredValues(a.phaseStart, first.phaseStart))) {
       // An agreed selected civil boundary owns the whole phase. Keep mixed
       // member boundaries local instead of borrowing another member's onset.
       start = first.phaseStart;

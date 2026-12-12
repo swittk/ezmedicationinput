@@ -16,7 +16,7 @@ import type {
   CanonicalSafety,
   RegimenPosition,
 } from "./course";
-import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, courseNeedsAuthoredHeader, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
+import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, courseNeedsAuthoredHeader, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, acceptsIndependentOnset, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
 export { courseNeedsAuthoredHeader } from "./course";
 import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingPreviewDescriptor, TIMING_CODE_HOURLY_PERIODS } from "../timing-summary";
@@ -2201,6 +2201,19 @@ export function formatCanonicalCourse(
                 : days !== undefined ? words.fromDay(days + 1)
                 : words.calendarWindow(memberStartPoint)
               : words.reviewTiming(point ?? boundaryDescriptionText(boundary, environment.locale ?? environment.localization?.locale) ?? (knownOrigin ? originText : undefined));
+          }
+          if (acceptsIndependentOnset(component.phaseStart) &&
+              (component.onsetReference || component.onsetDays !== undefined)) {
+            const anchor = component.onsetReference ?? "treatment-start";
+            const shared = step.start?.anchor === anchor &&
+              (component.onsetDays === undefined ? !step.start.displacement && !step.start.displacementRange
+                : exactCourseDays(step.start.displacement) === component.onsetDays);
+            if (!shared) {
+              const displacement = component.onsetDays === undefined ? undefined : { value: component.onsetDays, unit: "d" };
+              const onset = boundaryEventText({ anchor, displacement }, words, cycleStart, boundaryLocale) ??
+                courseBoundaryPoint(displacement, anchor, words, cycleStart);
+              if (onset) memberTiming = memberTiming ? onset + "; " + memberTiming : onset;
+            }
           }
           if (!memberTiming && origin && origin.value !== undefined && origin.value !== 0) {
             const stageOrigin = treatmentStepOffsetQuantity(step.start);

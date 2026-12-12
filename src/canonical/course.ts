@@ -261,6 +261,10 @@ export function isPreviousPhaseAnchor(
 ): anchor is "previous-phase-next-day" | "previous-phase-end" {
   return anchor === "previous-phase-next-day" || anchor === "previous-phase-end";
 }
+/** The event is a separate condition on the member's relative opening. */
+export function acceptsIndependentOnset(start: CanonicalBoundary | undefined): boolean {
+  return start?.anchor === "coded-event" || start?.anchor === "unresolved";
+}
 export interface CanonicalChoice {
   groupId: string;
   branchId: string;

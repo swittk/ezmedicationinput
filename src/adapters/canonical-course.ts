@@ -49,7 +49,7 @@ import type {
   FhirR6Extension,
   FormatOptions,
 } from "../types";
-import { administrationHasAmountFacts, timedRepeatFollowUp, primaryRoundLimits, canonicalChoiceSelected, isPreviousPhaseAnchor } from "../canonical/course";
+import { administrationHasAmountFacts, timedRepeatFollowUp, primaryRoundLimits, canonicalChoiceSelected, acceptsIndependentOnset, isPreviousPhaseAnchor } from "../canonical/course";
 import { convertQuantityValue, getQuantityComparisonUnit, getUnitComparisonCategory, quantityUnitIdentityCode, sameCodedQuantityUnit, sameConvertedQuantityValue } from "../utils/units";
 import type {
   CanonicalMeasure,
@@ -720,6 +720,7 @@ function baseAdministration(
     phaseOriginIssue = false,
     seenOrigin = false;
   let sourceMember: number | undefined, phasePredecessors: number[] | undefined;
+  let onsetReference: CanonicalAdministration["onsetReference"], onsetDays: number | undefined;
   let missingContexts: string[] | undefined,
     contextIssue: CanonicalAdministration["contextIssue"];
   let anchored: FhirR6Extension | undefined,
@@ -769,6 +770,12 @@ function baseAdministration(
           const fields = decodeR6SourceMetadata(e, "step");
           phaseStart = boundaryFromR6(fields?.start as FhirR6RelativeTime | undefined);
           phaseEnd = boundaryFromR6(fields?.end as FhirR6RelativeTime | undefined);
+          if (acceptsIndependentOnset(phaseStart)) for (const child of e.extension ?? []) {
+            if (child.url === "onsetReference" && (child.valueCode === "previous-phase-end" ||
+                child.valueCode === "previous-phase-next-day" || child.valueCode === "treatment-day-start"))
+              onsetReference = child.valueCode;
+            if (child.url === "onsetDays" && child.valueDecimal !== undefined) onsetDays = child.valueDecimal;
+          }
           if (!phaseOrigin && !phaseStart && !phaseEnd && sourceMember === undefined) phaseOriginIssue = true;
         }
         break;
@@ -906,6 +913,8 @@ function baseAdministration(
     cycleDays: cycleMarker ? getCycleDayConstraint({ modifierExtension: [cycleMarker] }) : undefined,
     provenance: { format, data: record(raw) },
   };
+  if (onsetReference !== undefined) output.onsetReference = onsetReference;
+  if (onsetDays !== undefined) output.onsetDays = onsetDays;
   if (doseAllocation !== undefined || (output.targetCount ?? 1) > 1)
     output.doseAllocation = doseAllocation ?? "total";
   if (conditionTarget) {
@@ -2303,6 +2312,17 @@ function administrationToWire(
     const existing = (output.modifierExtension as FhirDosage["modifierExtension"]) ?? [];
     const phaseOrigin = simpleQuantityForR5(a.phaseOrigin);
     const withPhaseIdentity = (marker: FhirExtension): FhirExtension => {
+      if (acceptsIndependentOnset(a.phaseStart) && (a.onsetReference || a.onsetDays !== undefined)) {
+        const fields = marker.extension ?? [];
+        const reference = fields.find(field => field.url === "onsetReference");
+        const days = fields.find(field => field.url === "onsetDays");
+        if (a.onsetReference !== reference?.valueCode || a.onsetDays !== days?.valueDecimal) {
+          const retained = fields.filter(field => field.url !== "onsetReference" && field.url !== "onsetDays");
+          if (a.onsetReference) retained.push({ ...reference, url: "onsetReference", valueCode: a.onsetReference });
+          if (a.onsetDays !== undefined) retained.push({ ...days, url: "onsetDays", valueDecimal: a.onsetDays });
+          marker = { ...marker, extension: retained };
+        }
+      }
       if (!phaseParticipant) return marker;
       const children = marker.extension ?? [];
       const identity = children.find(child => child.url === "sourceMember");
