@@ -680,7 +680,10 @@ function buildRoutePhrase(
   if (!retained || retained.kind === "qualified") {
     const phrase = typeof grammar.routePhrase === "function"
       ? grammar.routePhrase({ hasSite, clause }) : grammar.routePhrase;
-    if (retained && phrase) return `${phrase} (${retained.text})`;
+    if (retained) {
+      const route = phrase ?? (clause.route?.code && ROUTE_TEXT[clause.route.code]);
+      if (route) return `${route} (${retained.text})`;
+    }
     if (!retained && grammar.routePhrase !== undefined) return phrase;
   }
   const text = retained?.text ?? (clause.route?.text?.trim() || (clause.route?.code && ROUTE_TEXT[clause.route.code]));

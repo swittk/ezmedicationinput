@@ -213,12 +213,12 @@ function relativeTimeLimit(point: string, comparator: "<" | "<=" | ">" | ">=", w
   return words.relativeTimeLimit?.(point, comparator) ?? `${comparator} (${point})`;
 }
 function qualifiedRelativeTimePoint(quantity: CanonicalMeasure, words: CourseLanguage, event?: string,
-  bound?: "<=" | ">="): string {
+  bound?: "<=" | ">=", locale?: string): string {
   const comparator = getQuantityComparator(quantity);
   const before = quantity.value !== undefined && quantity.value < 0;
   const inequality = comparator === "<" || comparator === "<=" || comparator === ">" || comparator === ">=";
   const offset = formatCourseTimeQuantity(before ? { ...quantity, value: -quantity.value! } : quantity,
-    words, undefined, inequality ? null : comparator ?? null);
+    words, locale, inequality ? null : comparator ?? null);
   const point = words.relativeEvent(offset, event, before);
   const comparison = inequality ? comparator : bound;
   return comparison ? relativeTimeLimit(point, comparison, words) : point;
@@ -309,30 +309,30 @@ function afterCourseStart(offset: string, words: CourseLanguage, cycleStart?: st
 }
 /** Display signed range endpoints relative to the same event without changing them. */
 function relativeBoundaryRangeText(
-  range: NonNullable<CanonicalBoundary["displacementRange"]>, words: CourseLanguage, event?: string
+  range: NonNullable<CanonicalBoundary["displacementRange"]>, words: CourseLanguage, event?: string, locale?: string
 ): string | undefined {
   const { low, high } = range;
   const lowerComparator = getQuantityComparator(low), upperComparator = getQuantityComparator(high);
   if (low?.value !== undefined && high?.value !== undefined &&
       (!lowerComparator || lowerComparator === "~") && (!upperComparator || upperComparator === "~")) {
     if (low.value < 0 && high.value <= 0) {
-      const near = formatCourseTimeQuantity({ ...high, value: -high.value }, words);
-      const far = formatCourseTimeQuantity({ ...low, value: -low.value }, words);
+      const near = formatCourseTimeQuantity({ ...high, value: -high.value }, words, locale);
+      const far = formatCourseTimeQuantity({ ...low, value: -low.value }, words, locale);
       return words.relativeEvent(near + " – " + far, event, true);
     }
     if (low.value < 0 && high.value > 0) {
-      const before = formatCourseTimeQuantity({ ...low, value: -low.value }, words);
-      const after = formatCourseTimeQuantity(high, words);
+      const before = formatCourseTimeQuantity({ ...low, value: -low.value }, words, locale);
+      const after = formatCourseTimeQuantity(high, words, locale);
       return words.relativeEvent(before, event, true) + " – " + words.relativeEvent(after, event, false);
     }
   }
   if (low?.value !== undefined && low.value < 0 || high?.value !== undefined && high.value < 0) {
-    const lower = low?.value === undefined ? undefined : qualifiedRelativeTimePoint(low, words, event, ">=");
-    const upper = high?.value === undefined ? undefined : qualifiedRelativeTimePoint(high, words, event, "<=");
+    const lower = low?.value === undefined ? undefined : qualifiedRelativeTimePoint(low, words, event, ">=", locale);
+    const upper = high?.value === undefined ? undefined : qualifiedRelativeTimePoint(high, words, event, "<=", locale);
     return lower && upper ? lower + " – " + upper : lower ?? upper;
   }
-  const lower = low?.value === undefined ? undefined : formatCourseTimeQuantity(low, words);
-  const upper = high?.value === undefined ? undefined : formatCourseTimeQuantity(high, words);
+  const lower = low?.value === undefined ? undefined : formatCourseTimeQuantity(low, words, locale);
+  const upper = high?.value === undefined ? undefined : formatCourseTimeQuantity(high, words, locale);
   const offset = lower && upper ? lower + " – " + upper
     : lower ? (low?.comparator ? "" : ">=") + lower
     : upper ? (high?.comparator ? "" : "<=") + upper : undefined;
@@ -441,14 +441,14 @@ function boundaryEventText(
   if (quantity) {
     // A unit alone is not a displacement point; retain the authored boundary.
     if (quantity.value === undefined) return boundaryDescriptionText(boundary, locale) ?? event;
-    if (quantity.value < 0) position = qualifiedRelativeTimePoint(quantity, words, event);
+    if (quantity.value < 0) position = qualifiedRelativeTimePoint(quantity, words, event, undefined, locale);
     else {
-      const offset = formatCourseTimeQuantity(quantity, words);
+      const offset = formatCourseTimeQuantity(quantity, words, locale);
       if (offset) position = words.relativeEvent(offset, event, false);
     }
   }
   if (position === undefined && boundary.displacementRange)
-    position = relativeBoundaryRangeText(boundary.displacementRange, words, event);
+    position = relativeBoundaryRangeText(boundary.displacementRange, words, event, locale);
   if (whole) {
     if (position) return whole + " (" + position + ")";
     // With no position to carry the event, retain a separately selected
@@ -994,7 +994,8 @@ export function formatDoseLimits(
 /** Explicit primitive wording belongs to the retained safety action. */
 function safetyActionText(safety: CanonicalSafety | undefined, raw: unknown, locale?: string): string | undefined {
   const source = raw as { _ifExceeded?: FhirR6PrimitiveElement } | undefined;
-  return getPrimitiveTranslation(source?._ifExceeded, locale) ?? safety?.ifExceeded;
+  return getPrimitiveTranslation(source?._ifExceeded, locale) ??
+    (safety?.ifExceeded?.trim() ? safety.ifExceeded : firstTranslationContent(source?._ifExceeded));
 }
 
 function appendDoseLimits(
@@ -1295,6 +1296,7 @@ export function independentTimingDisplay(
     else {
       const selected = getPrimitiveTranslation(concept._text, locale);
       if (selected) return { text: selected };
+      if (coding?.display?.trim() || concept.coding?.some(item => item.display?.trim())) return undefined;
       const retained = !shorthand && firstTranslationContent(concept._text);
       return retained ? { text: retained, retained: true } : undefined;
     }

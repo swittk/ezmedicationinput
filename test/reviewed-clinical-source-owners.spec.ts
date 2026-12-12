@@ -3328,3 +3328,57 @@ describe("localized withholding on independently supplied advice", () => {
     }
   });
 });
+
+describe("independent translated course qualifiers", () => {
+  const unit = { value: 1, unit: "tab" };
+  const tablet = { doseAndRate: [{ doseQuantity: unit }], timing: { repeat: {
+    frequency: 1, period: 1, periodUnit: Q755Period.Day, timeOfDay: ["08:00:00"] } } };
+  const english = { locale: "en-GB", realizationMode: "normalized" } as const;
+  const translated = (text: string, language = "th") => Full627159Root.withPrimitiveTranslation(undefined, language, text);
+  it.each(["member", "stage", "course"])("keeps a Thai-only action with its %s limit", level => {
+    const action = "โทรติดต่อคลินิก";
+    const policy = { safety: { _ifExceeded: translated(action),
+      doseLimit: [{ scope: "administration" as const, valueQuantity: { value: 2, unit: "tab" } }] } };
+    const wire = { ...(level === "course" ? policy : {}), step: [{ ...(level === "stage" ? policy : {}),
+      component: [level === "member" ? { ...tablet, ...policy } : tablet] }] };
+    for (const input of [wire, importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
+      const text = formatSig(input, "long", english);
+      expect(text).toMatch(/1 tablet.*8:00/i);
+      expect(text).toContain("2 tablet");
+      expect(text.split(action)).toHaveLength(2);
+    }
+  });
+  it("selects the supplied coding display before unrelated language fallback", () => {
+    const code = { coding: [{ system: "urn:clinic", code: "before-run", display: "Before dialysis" }],
+      _text: translated("ก่อนฟอกไต") };
+    const wire = { step: [{ component: [{ ...tablet, timing: { ...tablet.timing, code } }] }] };
+    for (const input of [wire, importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
+      const text = formatSig(input, "long", english);
+      expect(text).toContain("Before dialysis");
+      expect(text).toContain("8:00");
+      expect(formatSig(input, "long", { locale: "th" })).toContain("ก่อนฟอกไต");
+    }
+  });
+  it("shows a qualified intrathecal route including the selected route and regional technique", () => {
+    const route = { coding: [{ system: "http://snomed.info/sct", code: "72607000",
+      _display: translated("via lumbar catheter", "en-GB") }] };
+    const wire = { step: [{ component: [{ route, doseAndRate: [{ doseQuantity: { value: 2, unit: "mL" } }] }] }] };
+    for (const input of [wire, importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
+      const text = formatSig(input, "long", english);
+      expect(text).toMatch(/2 mL/i);
+      expect(text).toMatch(/intrathecal/i);
+      expect(text).toContain("via lumbar catheter");
+    }
+  });
+  it.each([2, -2])("keeps the regional time unit on a signed dialysis offset of %s hours", value => {
+    const end = { contextReference: { reference: "Appointment/dialysis", display: "Dialysis session" },
+      offsetDuration: { value, unit: "h", code: "h", system: "http://unitsofmeasure.org",
+        _unit: translated("elapsed hours", "en-GB") } };
+    const wire = { step: [{ end, component: [tablet] }] };
+    for (const input of [wire, importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
+      const text = formatSig(input, "long", english);
+      expect(text).toContain("2 elapsed hours " + (value > 0 ? "after" : "before") + " Dialysis session");
+      expect(text).toContain("1 tablet");
+    }
+  });
+});
