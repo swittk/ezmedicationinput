@@ -3718,6 +3718,124 @@ function terminalClosedDirectiveDomain(context: HpsgClauseContext, starts: Lexic
   };
 }
 
+/** A measured head and its adjacent selected Amount form one constituent.
+ * Keep every reading inside it and on both flanks. An alternative amount
+ * owner, or a selected root that fails to retain this binding, leaves the
+ * ordinary chart responsible for attachment. */
+function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  if (!prepareInstructionCandidates(context).actions.some(action => action.dose?.actionBinding)) return;
+  let head: HpsgSign | undefined, amount: HpsgSign | undefined;
+  for (const row of starts) for (const { sign } of row ?? []) {
+    if (sign?.type !== "dose-sign") continue;
+    const dose = sign.synsem.head.dose, binding = dose?.actionBinding;
+    if (!dose?.unit || !binding || binding.preparation || binding.administration || binding.nominal ||
+        binding.frame.polarity || binding.frame.modality || binding.frame.force === AdviceForce.Warning ||
+        binding.frame.force === AdviceForce.Caution || binding.argument.role !== AdviceArgumentRole.Amount ||
+        !binding.argument.quantity || !binding.argument.span || dose.clinicalQuantity || dose.unresolvedAmount ||
+        dose.defaulted || dose.range || dose.comparator || dose.allocation || dose.occurrenceMaximum ||
+        sign.tokens[0].sourceStart !== binding.argument.span.start ||
+        sign.tokens[sign.tokens.length - 1].sourceEnd !== binding.argument.span.end) return;
+    if (amount && amount !== sign) return;
+    amount = sign;
+  }
+  if (!amount) return;
+  const dose = amount.synsem.head.dose!, binding = dose.actionBinding!;
+  const origin = selectedActionOrigin(binding.frame);
+  for (let index = 0; index < amount.span.start; index++) for (const { sign } of starts[index] ?? []) {
+    if (sign?.type !== "method-sign" || sign.span.end !== amount.span.start) continue;
+    const method = sign.synsem.head.method, owners = sign.synsem.valence.instructionActions;
+    if (method?.headClass !== "administration" || method.doseReference || owners?.length !== 1 ||
+        selectedActionOrigin(owners[0]) !== origin || !selectedActionOwnsMethod(owners[0], method)) return;
+    if (head && head !== sign) return;
+    head = sign;
+  }
+  if (!head) return;
+  const start = head.span.start, end = amount.span.end;
+  if (!start && end === context.limit) return;
+  const local = (left: number, right: number) => right <= start || left >= end || left >= start && right <= end;
+  // A lexical daughter beginning inside this constituent can license a
+  // different outward attachment. Only complete local readings can be sealed.
+  for (let i = 0; i < end; i++) for (const { sign } of starts[i] ?? []) {
+    if (sign && !local(i, sign.span.end) && !(i <= start && sign.span.end >= end)) return;
+  }
+  return {
+    admits(left: number, right: number) { return local(left, right) || left <= start && right >= end; },
+    unrestricted: local,
+    owns(root: HpsgSign) {
+      const result = root.synsem.head.dose, selected = result?.actionBinding, method = root.synsem.head.method;
+      return !!method && !!result && !!selected && selected.argument === binding.argument &&
+        selectedActionOrigin(selected.frame) === origin && result.unit === dose.unit && result.value === dose.value &&
+        !!root.synsem.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === origin &&
+          selectedActionOwnsMethod(frame, method) && frame.args.indexOf(binding.argument) >= 0);
+    }
+  };
+}
+
+/** Two locally complete members can consume an independent sequence marker
+ * on either side. No daughter crosses the marker until the local member closes. */
+function separateSequenceMembers(cut: number, body: number, limit: number, owns: (root: HpsgSign) => boolean) {
+  return {
+    admits(start: number, end: number) {
+      return end <= cut || start >= body || start === cut && end === limit ||
+        start === 0 && (end === body || end === limit);
+    },
+    unrestricted(start: number, end: number) { return end <= cut || start >= body; },
+    owns
+  };
+}
+
+/** Complete the preparatory instructions before an independently stated
+ * administration. In particular a Site, Container or Manner can be a local
+ * procedure complement. An unresolved Object on the medication still needs
+ * the unrestricted chart to distinguish a located dose from another member. */
+function procedureBeforeAdministration(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const actions = prepareInstructionCandidates(context).actions;
+  if (actions.length < 2) return;
+  const last = actions[actions.length - 1], primary = selectedActionOrigin(last.frame);
+  if (primary.polarity || primary.modality || last.attachmentClass !== "administration" || !primary.args.length ||
+      primary.args.some(arg => arg.role === AdviceArgumentRole.Object && !arg.coding && !arg.conceptId)) return;
+  const { limit, tokens } = context;
+  const preceding = actions.slice(0, -1);
+  if (preceding[0].frame.span.start !== tokens[0].sourceStart ||
+      preceding.some(a => !a.definition?.procedural || a.dose || !a.frame.args.length ||
+        a.frame.modality || a.frame.polarity || a.frame.force !== AdviceForce.Sequence)) return;
+  const end = preceding[preceding.length - 1].frame.span.end;
+  for (let cut = 1; cut < limit - 1; cut++) {
+    if (tokens[cut - 1].sourceEnd !== end) continue;
+    const marker = soleSequenceLink(starts[cut]);
+    if (!marker || marker.span.end >= limit) return;
+    const body = marker.span.end;
+    if (tokens[body].sourceStart !== primary.span.start) return;
+    let head: HpsgSign | undefined;
+    for (const { sign } of starts[body] ?? []) if (sign?.type === "method-sign") {
+      const method = sign.synsem.head.method, frames = sign.synsem.valence.instructionActions;
+      if (head || method?.headClass !== "administration" || method.doseReference || frames?.length !== 1 ||
+          selectedActionOrigin(frames[0]) !== primary || !selectedActionOwnsMethod(frames[0], method)) return;
+      head = sign;
+    }
+    if (!head) return;
+    for (let i = 0; i < cut; i++) for (const { sign } of starts[i] ?? []) {
+      if (!sign) continue;
+      const { head, valence, cont } = sign.synsem;
+      if (sign.span.end > cut || head.dose || head.schedule || valence.prn || valence.instructionCondition ||
+          cont.guard || cont.coordinationMarker?.coordination === "disjunction") return;
+    }
+    return separateSequenceMembers(cut, body, limit, root => {
+      const frames = root.synsem.valence.instructionActions, method = root.synsem.head.method;
+      if (frames?.length !== actions.length || !method || !selectedActionOwnsMethod(primary, method) ||
+          !selectedDirectiveClosure(root).closed) return false;
+      for (let i = 0; i < preceding.length; i++) {
+        const local = preceding[i].frame;
+        if (selectedActionOrigin(frames[i]) !== selectedActionOrigin(local) ||
+            frames[i].span.end > tokens[cut].sourceStart || !equalStructuredValues(frames[i].args, local.args)) return false;
+      }
+      const medication = frames[preceding.length];
+      return selectedActionOrigin(medication) === primary && primary.args.every(arg =>
+        medication.args.some(selected => selected === arg || equalStructuredValues(arg, selected)));
+    });
+  }
+}
+
 /** A measured administration and an independently governed final procedure
  * can each be completed locally. The sequence construction can take its
  * marker on either side. Both local charts retain all argument readings. */
@@ -3766,24 +3884,17 @@ function terminalProcedureAfterDose(context: HpsgClauseContext, starts: LexicalB
     for (const { frame } of candidates)
       if (frame.span.start > binding.frame.span.start && frame.span.start < tokens[cut].sourceStart) return;
     const procedure = terminal, origin = selectedActionOrigin(procedure);
-    return {
-      admits(start: number, end: number): boolean {
-        return end <= cut || start >= body || start === cut && end === limit ||
-          start === 0 && (end === body || end === limit);
-      },
-      unrestricted(start: number, end: number): boolean { return end <= cut || start >= body; },
-      owns(root: HpsgSign): boolean {
-        const actions = root.synsem.valence.instructionActions, selected = root.synsem.head.dose?.actionBinding;
-        if (!actions || actions.length < 2 || selected?.argument !== binding.argument ||
-            selectedActionOrigin(selected.frame) !== selectedActionOrigin(binding.frame)) return false;
-        const last = actions[actions.length - 1];
-        if (selectedActionOrigin(last) !== origin || last.polarity || last.modality || last.force !== procedure.force ||
-            last.span.end !== procedure.span.end || !equalStructuredValues(last.args, procedure.args) ||
-            !selectedDirectiveClosure(root).closed) return false;
-        for (let i = 0; i < actions.length - 1; i++) if (actions[i].span.end > tokens[cut].sourceStart) return false;
-        return selectedActionOrigin(actions[actions.length - 2]) === selectedActionOrigin(binding.frame);
-      }
-    };
+    return separateSequenceMembers(cut, body, limit, root => {
+      const actions = root.synsem.valence.instructionActions, selected = root.synsem.head.dose?.actionBinding;
+      if (!actions || actions.length < 2 || selected?.argument !== binding.argument ||
+          selectedActionOrigin(selected.frame) !== selectedActionOrigin(binding.frame)) return false;
+      const last = actions[actions.length - 1];
+      if (selectedActionOrigin(last) !== origin || last.polarity || last.modality || last.force !== procedure.force ||
+          last.span.end !== procedure.span.end || !equalStructuredValues(last.args, procedure.args) ||
+          !selectedDirectiveClosure(root).closed) return false;
+      for (let i = 0; i < actions.length - 1; i++) if (actions[i].span.end > tokens[cut].sourceStart) return false;
+      return selectedActionOrigin(actions[actions.length - 2]) === selectedActionOrigin(binding.frame);
+    });
   }
 }
 
@@ -3829,6 +3940,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (selectedActivities) return selectedActivities;
       const terminal = terminalProcedureAfterDose(context, starts);
       if (terminal) return terminal;
+      const preface = procedureBeforeAdministration(context, starts);
+      if (preface) return preface;
     }
     if (starts[0]?.[0].sign?.type === "medication-guard-phrase" && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context))
       return guardedMemberDomains(context, starts, UTTERANCE_RULE) ?? conditionalDirectives(context, starts);
@@ -3838,7 +3951,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         !nativeDependencyOptions(context)) return;
     return directiveDomains(context, starts) ?? guardedDirectiveDomains(context, starts) ??
       (experimentalCoordinationCuts.get(context)?.membership.scope ? lexicalClosure.stagedDirectiveDomains?.(context, starts) : undefined) ??
-      terminalClosedDirectiveDomain(context, starts) ?? clinicalDaughterDomains(context, starts);
+      terminalClosedDirectiveDomain(context, starts) ?? clinicalDaughterDomains(context, starts) ?? measuredHeadDomains(context, starts);
   },
   stagedDirectiveDomains(context, starts) {
     // closedCoverage already proved the selected native source membership.
@@ -3851,7 +3964,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (!membership) {
       if (!context.clinicalCache.closedProcedureCover && canPlanNativeUnification(context.deps) &&
           nativeDependencyOptions(context)) return directiveDomains(context, starts, true) ?? calendarPositionDomains(context, starts) ??
-            selectedDirectiveDomains(context, starts) ?? clinicalDaughterDomains(context, starts);
+            selectedDirectiveDomains(context, starts) ?? clinicalDaughterDomains(context, starts) ?? measuredHeadDomains(context, starts);
       return;
     }
     const body = new Int32Array(context.limit);
