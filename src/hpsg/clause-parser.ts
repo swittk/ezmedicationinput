@@ -1944,11 +1944,31 @@ function earliestArgumentEnd(context: HpsgClauseContext, starts: LexicalBoundari
   return { end: earliest };
 }
 
+/** Event construction can consult the Action adapter on provisional
+ * nominal readings. Keep all these in agenda order, including rejection.
+ * A changed registration releases the projection via receipt replay. */
+function observedTemporalArguments(domain: {
+  admits(start: number, end: number): boolean;
+  admitsDaughters?(left: HpsgSign, right: HpsgSign): boolean;
+  owns(root: HpsgSign): boolean;
+  unrestricted?(start: number, end: number): boolean;
+}) {
+  const revision = providerRevision;
+  return {
+    admits(rule: HpsgPhraseRule<HpsgClauseContext>, left: HpsgSign, right: HpsgSign) {
+      return rule === EVENT_CONSTITUENT_PHRASE_RULE || revision !== providerRevision ||
+        domain.admits(left.span.start, right.span.end) && domain.admitsDaughters?.(left, right) !== false;
+    },
+    owns(root: HpsgSign) { return revision === providerRevision && domain.owns(root); },
+    unrestricted: domain.unrestricted
+  };
+}
+
 /** A Calendar has no material or verbal Event governor. Keep every
  * Event construction live for its lexical and registered nominal
  * readings. An Action or measured Activity capable of requesting new
  * wording during binding still needs unrestricted daughter incidence. */
-function calendarActionDependencies(starts: LexicalBoundaries): boolean {
+function temporalActionDependencies(starts: LexicalBoundaries): boolean {
   for (const entries of starts) for (const { sign } of entries ?? []) {
     if (!sign) return false;
     const { cont, valence } = sign.synsem;
@@ -6464,7 +6484,17 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       }
     };
   },
-  independentMembers(context, starts) {
+  independentMembers(context, starts, grammar) {
+    if ((context.clinicalCache.explicitConjunction || context.clinicalCache.explicitDisjunction) &&
+        grammar.phraseRules === PHRASE_RULES && isNativeUnificationContext(context.deps) &&
+        nativeDependencyOptions(context, "action")) {
+      const coordinated = coordinatedDaughterDomains(context, starts);
+      if (coordinated) {
+        if (canPlanNativeUnification(context.deps)) return coordinated;
+        if (nativeOutsideAction() && temporalActionDependencies(starts))
+          return { observed: observedTemporalArguments(coordinated) };
+      }
+    }
     const indicated = context.clinicalCache.indicationSuccessor;
     if (indicated?.procedure || context.clinicalCache.measuredEntrance && canPlanNativeUnification(context.deps)) {
       const measured = independentMeasuredMember(context, starts, indicated);
@@ -6523,7 +6553,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (!context.clinicalCache.closedProcedureCover && canPlanNativeUnification(context.deps) &&
           nativeDependencyOptions(context)) return directiveDomains(context, starts, true) ?? calendarPositionDomains(context, starts) ??
             selectedDirectiveDomains(context, starts) ?? clinicalDaughterDomains(context, starts) ?? measuredHeadDomains(context, starts) ??
-            postposedConditionDomains(context, starts) ?? coordinatedDaughterDomains(context, starts);
+            postposedConditionDomains(context, starts);
       return;
     }
     const body = new Int32Array(context.limit);
@@ -6892,7 +6922,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const observed = !native && grammar.phraseRules === PHRASE_RULES && nativeOutsideAction() &&
       nativeDependencyOptions(context, "action") &&
       candidates.some(({ sign }) => sign?.synsem.valence.instructionWithholding?.length) &&
-      calendarActionDependencies(starts);
+      temporalActionDependencies(starts);
     const regular = nativeDependencyOptions(context);
     if (!regular && !observed) return;
     // Every lexical cover up to a split must still owe a Time before
@@ -6955,20 +6985,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (context.clinicalCache.measuredEntrance) {
         const measured = independentMeasuredMember(context, starts, undefined, observed);
         if (measured && (regular || measured.rankedPartition)) {
-          const revision = providerRevision;
           return {
-            // Event construction can still consult the Action adapter on
-            // provisional nominal readings. Keep all of these in original
-            // agenda order, including rejection. A changed registration
-            // releases the projection through the normal receipt replay.
-            observed: observed && measured.rankedPartition ? {
-              admits(rule, left, right) {
-                return rule === EVENT_CONSTITUENT_PHRASE_RULE || revision !== providerRevision ||
-                  measured.admits(left.span.start, right.span.end) && measured.admitsDaughters?.(left, right) !== false;
-              },
-              owns(root) { return revision === providerRevision && measured.owns(root); },
-              unrestricted: measured.unrestricted
-            } : undefined,
+            observed: observed && measured.rankedPartition ? observedTemporalArguments(measured) : undefined,
             compareRoots(a, b) {
               const first = measured.owns(a), second = measured.owns(b);
               // With the full chart, several measured readings can

@@ -93,7 +93,8 @@ export interface HpsgLexicalClosure<TContext> {
   /** Independent lexical dependencies that must also hold across a member boundary. */
   incidentDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): LocalChartDomains | undefined;
   /** Closed members whose native competition can finish before the utterance joins. */
-  independentMembers?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): LocalChartDomains | undefined;
+  independentMembers?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[], grammar: HpsgGrammar<TContext>):
+    LocalChartDomains | { observed: ObservedGoal<TContext> } | undefined;
   /** Necessary daughter capacity for a grammar-ranked root. Retry the
    * original competition when no complete preferred witness survives. */
   rankGoal?(candidates: readonly LiveDaughter[], starts: readonly (readonly LiveDaughter[] | undefined)[],
@@ -2338,9 +2339,11 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // holds no second meaning index and is discarded if materialization fails.
   let pendingAdmission: ChartAdmission | undefined;
   const contiguousSource = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size;
-  const independent = contiguousSource && lexicalClosure?.resolve
-    ? connected ?? lexicalClosure.independentMembers?.(context, byStart) : undefined;
-  const stagedScope = contiguousSource && (recordingOrder && !independent || !lexicalClosure?.resolve)
+  const localMembers = contiguousSource && lexicalClosure?.resolve
+    ? connected ?? lexicalClosure.independentMembers?.(context, byStart, grammar) : undefined;
+  const independent = localMembers && !("observed" in localMembers) ? localMembers : undefined;
+  const observer = localMembers && "observed" in localMembers ? localMembers.observed : undefined;
+  const stagedScope = !observer && contiguousSource && (recordingOrder && !independent || !lexicalClosure?.resolve)
     ? lexicalClosure?.stagedDirectiveDomains?.(context, byStart) : undefined;
   // When the grammar already requires a local Action and its selected
   // complement, let the ordinary agenda validate both before widening.
@@ -2348,7 +2351,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const nativeDomains = contiguousSource && lexicalClosure?.resolve && lexicalClosure.retainsDeductions?.(context, grammar);
   const stagedArguments = nativeDomains && recordingOrder && !independent && !stagedScope;
   let incident = stagedArguments ? lexicalClosure?.incidentDomains?.(context, byStart) : undefined;
-  if (independent || incident) {
+  if (independent || observer || incident) {
     stagedRules.clear();
     recordingOrder = false;
   }
@@ -2366,13 +2369,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // occur on a complete lexical path. Keep the partial rules and their
   // original gap indices. Only a fully consumed, owned root can close
   // the observed agenda without reopening those deductions.
-  const observed = !nativeScope && !lexicalDomains && argumentsToBind && options.bestOnly && projectRootRanks &&
+  const observed = observer ?? (!nativeScope && !lexicalDomains && argumentsToBind && options.bestOnly && projectRootRanks &&
     !recordingOrder && lexicalClosure?.resolve && (resolve || completeSpanPaths(limit, byStart, byEnd, ({ sign }) =>
       sign && sign.consumedTokenIndices.length === sign.span.end - sign.span.start ? sign.span : undefined
     ).prefix[limit])
     ? (resolve ? argumentsBound?.observed : undefined) ??
       lexicalClosure.observedGoal?.(context, grammar, argumentsToBind, byStart, byEnd)
-    : undefined;
+    : undefined);
   // A completed provider call belongs to the original rule and its actual
   // daughters. On reopening, keep the signed result, including rejection.
   // Retain the producing ancestry so replay reaches those same objects.
