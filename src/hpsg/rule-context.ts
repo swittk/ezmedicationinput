@@ -208,7 +208,7 @@ export interface HpsgClauseContext {
       entries: readonly { sign?: HpsgSign }[];
     }>;
     /** Interior starts that still owe an argument to an earlier selected head. */
-    argumentSuccessors?: Map<number, { origin: AdviceFrame; requiredEnd?: number; localEnd?: number }>;
+    argumentSuccessors?: Map<number, { origin: AdviceFrame; extent?: ArgumentExtent; localEnd?: number }>;
     /** The actual local marker and predicate candidates reused by lexical consumers. */
     conditionMarkerLookahead?: Map<number, IntrinsicConditionMarker | undefined>;
     conditionLookahead?: Map<number, HpsgSign[]>;
@@ -939,4 +939,11 @@ export function nextDayOnsetAt(tokens: readonly Token[], start: number, limit: n
   // rather than its article. Ordinary non-NEXT tokens never inspect it.
   if (hasRelativeTimeEndGovernor(tokens, start)) return undefined;
   return { headIndex, tokenEnd: headIndex + 1, explicitStart };
+}
+
+/** Earliest complete argument boundary and the measured head, if
+ * any, selecting the independent cadence beyond that boundary. */
+export interface ArgumentExtent {
+  end: number;
+  cadence?: { origin: AdviceFrame; start: number };
 }

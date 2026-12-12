@@ -90,7 +90,7 @@ import {
   productLexicalRule,
   routeLexicalRule
 } from "./rules/core-rules";
-import { HpsgClauseContext, type PendingActivity, tokensAvailable } from "./rule-context";
+import { HpsgClauseContext, type ArgumentExtent, type PendingActivity, tokensAvailable } from "./rule-context";
 import {
   PAIRED_DOSE_SCOPE_MARKERS, ACTION_SEQUENCE_MARKERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, coordinationConnectorKind,
   HARD_SEGMENT_BOUNDARY_TOKENS, NEGATIVE_ACTION_DIRECTIVE_LEADS, isPerDoseMarker, normalizeTokenLower
@@ -1405,18 +1405,18 @@ function independentSuccessor(starts: LexicalBoundaries, link: HpsgSign,
  * following head is independent. Without an intervening marker it may
  * participate in a wider attachment once its selected arguments close. */
 function bindArgumentSuccessor(context: HpsgClauseContext, start: number, end: number,
-  origin: AdviceFrame, requiredEnd?: number, firstTime?: number, inside?: ReadonlyMap<number, number>): void {
+  origin: AdviceFrame, extent?: ArgumentExtent, firstTime?: number, inside?: ReadonlyMap<number, number>): void {
   const bounds = context.clinicalCache.argumentSuccessors ??= new Map();
-  const dependency = { origin, requiredEnd };
+  const dependency = { origin, extent };
   let current = start;
   if (inside && firstTime !== undefined) {
     // The Amount and its optional Route require the local Method.
-    const measure = { origin, requiredEnd, localEnd: firstTime };
+    const measure = { origin, extent, localEnd: firstTime };
     for (; current < firstTime; current++) bounds.set(current, measure);
   }
   for (; current < end; current++) {
     const localEnd = inside?.get(current);
-    bounds.set(current, localEnd === undefined ? dependency : { origin, requiredEnd, localEnd });
+    bounds.set(current, localEnd === undefined ? dependency : { origin, extent, localEnd });
   }
 }
 
@@ -1808,7 +1808,11 @@ function measuredSuccessor(starts: LexicalBoundaries, marker: HpsgSign): AdviceF
 
 function selectedMeasuredAction(starts: LexicalBoundaries, marker: HpsgSign): AdviceFrame | undefined {
   const successor = independentSuccessor(starts, marker);
-  if (!successor || successor.force !== AdviceForce.Sequence || successor.polarity || successor.modality) return;
+  if (successor && selectedMeasure(starts, marker, successor)) return selectedActionOrigin(successor);
+}
+
+function selectedMeasure(starts: LexicalBoundaries, marker: HpsgSign, successor: AdviceFrame): HpsgSign | undefined {
+  if (successor.force !== AdviceForce.Sequence || successor.polarity || successor.modality) return;
   const heads = starts[marker.span.end], head = heads?.[0].sign;
   if (heads?.length !== 1 || !head || head.type !== "method-sign" || !head.synsem.head.method ||
       !selectedActionOwnsMethod(successor, head.synsem.head.method) || head.synsem.head.method.doseReference ||
@@ -1819,7 +1823,7 @@ function selectedMeasuredAction(starts: LexicalBoundaries, marker: HpsgSign): Ad
       binding.administration || binding.argument.role !== AdviceArgumentRole.Amount ||
       binding.argument.span?.start !== dose.tokens[0].sourceStart ||
       binding.argument.span.end !== dose.tokens[dose.tokens.length - 1].sourceEnd) return;
-  return selectedActionOrigin(successor);
+  return dose;
 }
 
 /** A disjunction inside a governed weekday list cannot connect two
@@ -1890,27 +1894,42 @@ function observableMaterialBinding(frame: AdviceFrame, next: AdviceFrame, starts
  * arguments are complete. Its clinical readings need not be identical:
  * the shortest open dependency is a lower bound for all of them. */
 function earliestArgumentEnd(context: HpsgClauseContext, starts: LexicalBoundaries, start: number,
-  owner: AdviceFrame): number | undefined {
+  owner: AdviceFrame): ArgumentExtent | undefined {
   let end = start;
   while (end < context.limit && context.tokens[end].sourceStart < owner.span.end) end++;
   if (end <= start || context.tokens[end - 1].sourceEnd !== owner.span.end) return;
-  if (end === context.limit) return end;
+  if (end === context.limit) return { end };
   const readings = starts[end];
   if (!readings?.length) return;
   const link = alignedSequenceLink(starts, end);
   if (link) {
-    if (end + 1 === context.limit && link.synsem.cont.instructionRelationMarkers![0].implicit) return end;
+    if (end + 1 === context.limit && link.synsem.cont.instructionRelationMarkers![0].implicit) return { end };
     // An independent directive starts a new argument domain. The
     // preceding head must still complete its own final argument.
     const next = independentSuccessor(starts, link);
-    if (next && selectedActionOrigin(next) !== selectedActionOrigin(owner)) return end;
+    if (next && selectedActionOrigin(next) !== selectedActionOrigin(owner)) {
+      // A bare measured successor followed by an independent cadence
+      // must retain that local recurrence. An earlier dependent cannot
+      // take the unfinished measure across both intervening heads.
+      const dose = next.args.length === 1 && selectedMeasure(starts, link, next);
+      if (dose && dose.tokens[dose.tokens.length - 1].sourceEnd === next.span.end) {
+        const boundary = dose.span.end;
+        for (const { sign } of starts[boundary] ?? []) {
+          if (sign?.type === "schedule-sign" && completeCadence(sign, starts) &&
+              (sign.span.end === context.limit || sign.span.end + 1 === context.limit &&
+                soleSequenceLink(starts[sign.span.end])?.synsem.cont.instructionRelationMarkers?.[0]?.implicit))
+            return { end, cadence: { origin: selectedActionOrigin(next), start: boundary } };
+        }
+      }
+      return { end };
+    }
   }
   let earliest = context.limit;
   for (const { sign } of readings) {
     if (sign?.type !== "medication-guard-phrase" || !sign.synsem.valence.instructionCondition?.clinicalCondition) return;
     if (sign.span.end < earliest) earliest = sign.span.end;
   }
-  return earliest;
+  return { end: earliest };
 }
 
 /** An Action may select a sequence of Times and carry their shared
@@ -8937,10 +8956,12 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
         measuredSiteInterior(context, left)) return undefined;
     const successor = context.clinicalCache.argumentSuccessors?.get(left.span.start);
     if (successor?.localEnd !== undefined && right.span.end > successor.localEnd) return undefined;
-    if (successor && right.synsem.valence.instructionActions?.length &&
-        (successor.requiredEnd === undefined || right.span.end < successor.requiredEnd)) {
-      for (const head of selectedDirectiveClosure(right).heads)
-        if (selectedActionOrigin(head.frame) === successor.origin) return undefined;
+    if (successor && right.synsem.valence.instructionActions?.length) {
+      const extent = successor.extent;
+      const pending = !extent || right.span.end < extent.end ? successor.origin :
+        right.span.end === extent.cadence?.start ? extent.cadence.origin : undefined;
+      if (pending) for (const head of selectedDirectiveClosure(right).heads)
+        if (selectedActionOrigin(head.frame) === pending) return undefined;
     }
     const bounds = context.clinicalCache.calendarArguments;
     if (bounds && !left.synsem.valence.instructionActions?.length && !left.synsem.head.method &&
