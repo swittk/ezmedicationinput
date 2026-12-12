@@ -101,3 +101,54 @@ it("keeps the modal interval and its meal complement together", () => {
     expect(nextDueDoses(dosage, query)).toEqual([immediate]);
   }
 });
+
+it.each([
+  ["every 6 hours at bedtime if needed", "every 6 hours", "bedtime"],
+  ["every 6 hours if needed at bedtime", "every 6 hours", "bedtime"],
+  ["at bedtime every 6 hours if needed", "every 6 hours", "bedtime"],
+  ["daily before meals if needed", "daily", "meals"],
+  ["daily with food if needed", "daily", "food"],
+  ["every 6 hours before exercise if needed", "every 6 hours", "exercise"],
+  ["every 6 hours at 08:00 if needed", "every 6 hours", "08:00"],
+  ["at 08:00 daily if needed", "daily", "08:00"],
+  ["every 6 hours at bedtime for 3 days if needed", "every 6 hours", "bedtime", "3"],
+  ["every 6 hours for 3 days at bedtime if needed", "every 6 hours", "bedtime", "3"]
+])("keeps both Times with the guarded measured Repeat in %s", (tail, cadence, point, days?: string) => {
+  for (const dosage of views("Take 1 tablet now, repeat 2 tablets " + tail)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages).toHaveLength(1);
+    expect(stages[0].administrations).toHaveLength(1);
+    const row = stages[0].administrations[0];
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(row.asNeeded).toBeFalsy();
+    const graph = row.syntax?.instructionGraph, args = graph?.actions[0].args;
+    expect(args?.[0]).toMatchObject({ role: "amount", quantity: { value: 2 } });
+    expect(args?.[1]).toMatchObject({ role: "time", text: cadence });
+    expect(args?.[2]).toMatchObject({ role: point === "exercise" ? "activity" : "time", text: point });
+    if (days) expect(args?.[3]).toMatchObject({ role: "duration", quantity: { value: Number(days), unit: "d" } });
+    expect(graph?.relations?.find(r => r.kind === "if")).toMatchObject({
+      toActionIndex: 0, condition: { conceptId: "needed" }
+    });
+    const label = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+    expect(label).toContain(cadence === "daily" ? "once daily" : cadence);
+    expect(label).not.toContain("on Q");
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it.each(["ทุก 6 ชั่วโมง ก่อนนอน", "ก่อนนอน ทุก 6 ชั่วโมง", "วันละครั้ง เวลา 08:00"])
+("keeps both Times on Thai conditional Repeat in %s", tail => {
+  for (const dosage of views("กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด " + tail + " ถ้าจำเป็น")) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    const graph = row.syntax?.instructionGraph;
+    expect(graph?.actions[0].args).toMatchObject([{ role: "amount" }, { role: "time" }, { role: "time" }]);
+    expect(graph?.relations?.find(r => r.kind === "if")).toMatchObject({
+      toActionIndex: 0, condition: { conceptId: "needed" }
+    });
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
