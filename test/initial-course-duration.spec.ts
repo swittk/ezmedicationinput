@@ -164,7 +164,15 @@ it.each([
   ["Take 1 tablet now, repeat the dose twice daily", "for week two", "wk", true],
   ["Take 1 tablet now, repeat 2 blood tests twice daily", "for week 2", "wk", false],
   ["Take 1 tablet now, repeat 2 tablets twice daily", "for the third day", "d", true],
-  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด วันละ 2 ครั้ง", "สำหรับสัปดาห์ที่ 2", "wk", true]
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด วันละ 2 ครั้ง", "สำหรับสัปดาห์ที่ 2", "wk", true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด วันละ 2 ครั้ง", "เฉพาะสัปดาห์ที่ 2", "wk", true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด วันละ 2 ครั้ง", "สัปดาห์ที่ 2", "wk", true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด วันละ 2 ครั้ง", "ในสัปดาห์ที่ 2", "wk", true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ วันละ 2 ครั้ง", "วันที่ 2", "d", true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด วันละ 2 ครั้ง", "เฉพาะสัปดาห์ที่ 1", "wk", true],
+  ["Take 1 tablet now, repeat twice daily", "week 2", "wk", true],
+  ["Take 1 tablet now, repeat 2 tablets twice daily", "on day 2", "d", true],
+  ["Take 1 tablet now, repeat 2 blood tests twice daily", "in week 2", "wk", false]
 ] as const)("leaves the mandatory dose at the origin in %s %s PRN", (head, period, unit, open) => {
   const source = head + " " + period + " PRN";
   const window = { ...query, durationValue: 14 };
@@ -191,8 +199,12 @@ it.each([
   }
 });
 
-it("keeps an independently prescribed second-week dose on its own calendar", () => {
-  for (const dosage of views("Take 1 tablet now, take 2 tablets twice daily for week 2 PRN")) {
+it.each([
+  "Take 1 tablet now, take 2 tablets twice daily for week 2 PRN",
+  "Take 1 tablet now, take 2 tablets twice daily in week 2 PRN",
+  "กิน 1 เม็ดทันที, กิน 2 เม็ด วันละ 2 ครั้ง เฉพาะสัปดาห์ที่ 2 PRN"
+])("keeps an independently prescribed second-week dose on its own calendar in %s", source => {
+  for (const dosage of views(source)) {
     const rows = importCanonicalCourse(dosage).stages[0].administrations;
     expect(rows).toHaveLength(2);
     expect(rows[0].schedule?.recurrence?.courseLength).toBeUndefined();
