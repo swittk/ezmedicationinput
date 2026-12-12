@@ -100,3 +100,20 @@ it("keeps an activity description off the medication schedule and preserves a se
     expect(graph?.actions).toMatchObject([{ predicate: { lemma: "drive" }, polarity: "negate" }]);
   }
 });
+
+it("keeps a negative activity list together without dosing its measured member", () => {
+  const query = { from, orderedAt: from, timeZone: "UTC", eventClock: { HS: "22:00" }, limit: 2 };
+  const warning = "No smoking or taking 1 tablet daily.";
+  for (const input of views(warning)) {
+    expect(nextDueDoses(input, query)).toEqual([]);
+    expect(formatSig(input, "long", en)).toBe(warning);
+    expect(hasUntranslatedText(input, "th")).toBe(true);
+  }
+  for (const input of views(warning + " Take 2 capsules at bedtime.")) {
+    expect(formatSig(input, "long", en)).toBe(warning + " Take 2 capsules orally at bedtime.");
+    expect(nextDueDoses(input, query)).toEqual(["2027-01-01T22:00:00+00:00", "2027-01-02T22:00:00+00:00"]);
+  }
+  for (const input of views("No smoking or driving if dizzy, take 1 tablet daily.")) {
+    expect(formatSig(input, "long", en)).toBe("No smoking or driving if dizzy. Take 1 tablet orally once daily.");
+  }
+});
