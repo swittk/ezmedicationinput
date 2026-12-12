@@ -6801,7 +6801,11 @@ function selectedPreparationList(
     procedure.valence.site?.range?.end === actions[0].span.end;
   if (actions.length + recipient < 2 && !ownsSite) return undefined;
   function ordered(index: ProcedureOccurrences, steps: readonly AdviceFrame[], end: number): boolean {
-    for (let i = 0; i < end; i++) if (!localPreparation(steps[i], ownsSite && index === local && i > 0)) return false;
+    // The local head can govern a following coded Manner across a
+    // daughter boundary. The ordered crossing edge still has to close
+    // on the actual preparation and the selected medication.
+    for (let i = 0; i < end; i++)
+      if (!localPreparation(steps[i], ownsSite && (index !== local || i > 0))) return false;
     const count = Math.min(steps.length - 1, end);
     if (!count) return true;
     const positions = new Map<AdviceFrame, number>();
