@@ -2159,12 +2159,33 @@ function argumentTextFallback(arg: AdviceArgument): string {
   return arg.normalized || arg.text || arg.coding?.display || "";
 }
 
+// During rendering the locale has already been selected. Cover the typed
+// limits, including each measured lead, independently of transport metadata.
+function coversClockWindows(
+  label: string, options: NonNullable<AdviceArgument["clockAlternatives"]>, locale: string
+): boolean {
+  const supplied = suppliedClockWindows(label, locale);
+  if (!supplied || supplied.length !== options.length) return false;
+  for (let i = 0; i < supplied.length; i++) {
+    const word = supplied[i], option = options[i];
+    const count = word.and?.length ?? 0;
+    if (count !== (option.and?.length ?? 0)) return false;
+    for (let j = 0; j <= count; j++) {
+      const left = j ? word.and![j - 1] : word;
+      const right = j ? option.and![j - 1] : option;
+      if (left.time !== right.time || left.relation !== right.relation ||
+          !equalStructuredValues(left.quantity, right.quantity)) return false;
+    }
+  }
+  return true;
+}
+
 export function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
   // A summary label does not establish coverage of the selected limits.
   // Retain its wording and state each live window exactly once.
   if (arg.clockAlternatives?.length) {
     const label = localizedValue(arg.i18n, locale)?.trim() || arg.text?.trim();
-    if (label && equalStructuredValues(suppliedClockWindows(label), arg.clockAlternatives)) return label;
+    if (label && coversClockWindows(label, arg.clockAlternatives, locale)) return label;
     const adapter = getInstructionActionLocaleAdapter(locale);
     const words = adapter.joinConditionOperands ? undefined : resolveCourseLanguage(locale);
     const choices: string[] = [];
@@ -2275,7 +2296,7 @@ export function translatedArgumentConcept(arg: AdviceArgument, locale: string): 
 function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
   const preferred = getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument);
   return !!preferred && !frame.args.some(arg => arg.clockAlternatives?.length &&
-    (!arg.text?.trim() || !equalStructuredValues(suppliedClockWindows(arg.text), arg.clockAlternatives)));
+    (!arg.text?.trim() || !coversClockWindows(arg.text, arg.clockAlternatives, locale)));
 }
 
 function actionLabel(

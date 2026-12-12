@@ -239,12 +239,21 @@ describe("locale-extensible language architecture", () => {
   });
 
   it("exposes locale detection and realization adapters as public extension seams", () => {
+    const ring = parseSig("Reinsert the ring 15 minutes before 08:00 or after 17:00");
+    const lead = "15 minutes before 08:00 or after 17:00";
+    let redetected = 0;
     registerMedicationLocaleDetector({
       locale: "zz",
       priority: 1000,
-      test: (text) => text.includes("¤zz¤")
+      test(text) {
+        if (text === lead) redetected++;
+        return text.includes("¤zz¤");
+      }
     });
     expect(inferMedicationLocale("dose ¤zz¤ text")).toBe("zz");
+    const preview = formatSig(JSON.parse(JSON.stringify(ring.fhirNext)), "long", { locale: "en", realizationMode: "normalized" });
+    expect(preview).toContain(lead);
+    expect(redetected).toBe(0);
 
     const englishAction = getInstructionActionLocaleAdapter("en");
     registerInstructionActionLocaleAdapter({

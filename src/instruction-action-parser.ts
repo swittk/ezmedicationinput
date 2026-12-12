@@ -5158,8 +5158,8 @@ function elapsedClockAt(
 
 /** Use the selected clock-list construction to establish complete wording
  * coverage. A partial match cannot prove a trailing clinical qualifier. */
-export function suppliedClockWindows(text: string): AdviceArgument["clockAlternatives"] {
-  const parts = lexInput(text);
+export function suppliedClockWindows(text: string, selectedLocale?: string): AdviceArgument["clockAlternatives"] {
+  const parts = lexInput(text, undefined, selectedLocale);
   const limit = referenceClocksAt(parts, 0, text, 0, undefined, true);
   if (limit?.extent === parts.length) return limit.args[0].clockAlternatives;
   if (parts[0]?.kind !== LexKind.Number) return undefined;

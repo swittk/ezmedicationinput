@@ -4595,10 +4595,10 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
       }
     });
 
-  it.each([
+  for (const { name, annotated } of [
     { name: "checks a 15-minute lead within one alternative without constraining the other", annotated: false },
     { name: "keeps a 15-minute lead across an intervening clinic annotation", annotated: true }
-  ])("$name", ({ annotated }) => {
+  ]) it(name, () => {
     const source = "Rinse 10 mL for 30 seconds twice daily 15 minutes before 08:00 or after 17:00";
     const lead = "15 minutes before 08:00 or after 17:00";
     const graph: CanonicalInstructionGraph = {
@@ -4629,6 +4629,9 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
       expect(member.amounts?.[0].quantity).toMatchObject({ value: 10, unit: "mL" });
       expect(member.syntax!.instructionGraph!.actions[0].args.find(a => a.clockAlternatives)?.clockAlternatives)
         .toMatchObject([{ time: "08:00:00", quantity: { value: 15, unit: "min" } }, { time: "17:00:00" }]);
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview.match(/08:00/g)).toHaveLength(1);
+      expect(preview.match(/17:00/g)).toHaveLength(1);
       if (annotated) {
         const limit = member.syntax!.instructionGraph!.actions[0].args.find(a => a.clockAlternatives)!.clockAlternatives![0];
         expect(limit.windowExtensions).toEqual([extra]);

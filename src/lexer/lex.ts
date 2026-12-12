@@ -1471,8 +1471,9 @@ function completeNumericLexemes(tokens: LexToken[], input: string, options?: Par
 }
 
 /** Detected source language takes precedence; the selected locale fills undetected input. */
-export function lexInput(input: string, options?: ParseOptions): LexToken[] {
-  const locale = inferMedicationLocale(input, options?.locale ?? "en");
+export function lexInput(
+  input: string, options?: ParseOptions, locale = inferMedicationLocale(input, options?.locale ?? "en")
+): LexToken[] {
   const surfaces = scanSurfaceTokens(input);
   const output: LexToken[] = [];
   let hasCompactRange = false;
