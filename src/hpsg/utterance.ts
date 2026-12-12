@@ -31,7 +31,7 @@ import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAd
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { signedEventTime, parallelMeasuredMethods, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
-import { widerResultValence } from "./procedural-context";
+import { prepareInstructionCandidates, widerResultValence } from "./procedural-context";
 import { independentApplicationChoice, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { clockPositionChoice, coordinatedClockHead, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -432,6 +432,39 @@ function measuredActivityTime(sign: HpsgSign): boolean {
   const events = sign.synsem.cont.eventSelections;
   return events?.length === 1 && events[0].daughters.length === 1 &&
     !!events[0].daughters[0].quantity && pendingActivityTime(sign);
+}
+/** Both Time positions must be local to the selected administration.
+ * A preposed or trailing qualifier can still supply one cadence for the
+ * compound. A Site following the second Time can select a different head. */
+function localTimePair(first: HpsgUtteranceMember, owner: AdviceFrame, second: HpsgSign,
+  context: HpsgClauseContext): boolean {
+  const s = first.synsem, start = memberSigns.get(first)?.span.start, end = second.span.end;
+  if (first.choice || start === undefined || owner.span.start !== first.sourceRange.start ||
+      owner.span.end > first.sourceRange.end || hasRecurringSchedule(s.head.schedule, false) ||
+      s.valence.temporal?.independentCadence || s.valence.prn || s.cont.guard ||
+      hasScheduleKeys(s.head.schedule, COURSE) || owner.args.some(arg => arg.role === AdviceArgumentRole.Duration) ||
+      (s.cont.eventSelections?.length ?? 0) + (s.valence.temporal?.clocks?.length ?? 0) !== 1) return false;
+  const { tokens, limit } = context;
+  if (start && coordinationConnectorKind(normalizeTokenLower(tokens[start - 1])) !== "disjunction") return false;
+  const time = second.synsem.cont.eventSelections?.[0]?.source ??
+    second.synsem.valence.temporal?.clocks?.[0]?.sourceRange;
+  if (!time || time.start !== tokens[second.span.start].sourceStart || time.end !== tokens[end - 1].sourceEnd) return false;
+  const actions = prepareInstructionCandidates(context).actions;
+  if (end < limit && (end + 1 >= limit || coordinationConnectorKind(normalizeTokenLower(tokens[end])) !== "disjunction" ||
+      !actions.some(({ frame }) => frame.span.start === tokens[end + 1].sourceStart &&
+        frame.predicate.semanticClass === "administration"))) return false;
+  // A directive can govern both sides of a disjunction.
+  if (!actions.some(({ frame }) => frame.span.start === tokens[0].sourceStart)) return false;
+  for (const { frame } of actions) {
+    if (frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence) return false;
+  }
+  return true;
+}
+
+function namedAdministrationTime(s: HpsgSynsem): boolean {
+  const times = s.head.schedule?.when, selected = s.cont.eventSelections;
+  return times?.length === 1 && times[0] !== EventTiming.Immediate && selected?.length === 1 &&
+    selected[0].representation === "schedule" && selected[0].timing?.schedule.when?.[0] === times[0];
 }
 function independentClockTime(sign: HpsgSign): boolean {
   return clockFragment(sign) &&
@@ -3720,15 +3753,16 @@ function closeGovernedAmountHead(
  * Its own Clock or Event replaces the other branch's Time arguments. */
 function shareAlternativeTime(
   target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember, context: HpsgClauseContext,
-  rule = "hpsg.cx.utterance.shared-alternative-time", independentTime = false
+  rule = "hpsg.cx.utterance.shared-alternative-time", independentTime = false, recipient?: AdviceFrame
 ): HpsgUtteranceMember {
   const source = antecedent.synsem, binding = source.head.dose?.actionBinding;
   const clocks = target.synsem.valence.temporal?.clocks;
   const events = clocks?.length ? undefined : target.synsem.cont.eventSelections?.filter(event =>
     event.timing && (event.representation === "schedule" || event.timing.schedule.activityTiming?.length));
-  if (!binding || binding.preparation || !independentTime && !clocks?.length && !events?.length ||
+  const selectedHead = binding?.administration ?? binding?.frame ?? recipient;
+  if (!selectedHead || binding?.preparation || !independentTime && !clocks?.length && !events?.length ||
       target.synsem.valence.instructionActions?.length) return target;
-  const origin = selectedActionOrigin(binding.administration ?? binding.frame);
+  const origin = selectedActionOrigin(selectedHead);
   const head = source.valence.instructionActions?.find(frame => selectedActionOrigin(frame) === origin);
   if (!head || !source.head.method || !selectedActionOwnsMethod(head, source.head.method)) return target;
   const previous = source.valence.temporal?.clocks?.reduce((values, clock) =>
@@ -4513,6 +4547,22 @@ function selectedRecipient(s: HpsgSynsem): boolean {
     selectedActionOwnsMethod(owner, method);
 }
 
+/** A coordinated Time can realize another position on the same
+ * anatomical recipient. Its Action starts on the preceding member,
+ * but this member must supply its own selected Time. */
+export function sharedRecipientPosition(first: HpsgUtteranceMember, next: HpsgUtteranceMember): boolean {
+  const owner = first.synsem.valence.site?.actionOwner, second = next.synsem.valence.site?.actionOwner;
+  if (!owner || !second || selectedActionOrigin(owner) !== selectedActionOrigin(second) ||
+      owner.span.start !== first.sourceRange.start || first.phase !== next.phase) return false;
+  const local = (source: TextRange, action?: AdviceFrame) => action &&
+    selectedActionOrigin(action) === selectedActionOrigin(owner) &&
+    next.sourceRange.start <= source.start && source.end <= next.sourceRange.end;
+  return !!(next.synsem.cont.eventSelections?.some(event =>
+      event.representation === "schedule" && local(event.source, event.owner)) ||
+    next.synsem.valence.temporal?.clocks?.some(clock =>
+      clock.selectedScope === "administration" && local(clock.sourceRange, clock.owner)));
+}
+
 function timedSupport(s: HpsgSynsem): boolean {
   return !!s.head.method?.supportVerb && !!s.head.schedule?.sourceRanges?.length &&
     !s.head.dose && !s.valence.site && !s.valence.prn && !s.valence.instructionCondition && !s.cont.guard;
@@ -4560,7 +4610,8 @@ function preparationRecipients(u: HpsgUtterance | undefined, choice: boolean): n
     const step = i === 1 && !current && edge.kind === "sequence" &&
       (!choice || localProcedureEvent(member));
     if (!step && !!current !== choice || member.allowance || !selectedRecipient(member.synsem) ||
-        member.synsem.valence.site!.actionOwner!.span.start !== member.sourceRange.start ||
+        member.synsem.valence.site!.actionOwner!.span.start !== member.sourceRange.start &&
+          !(edge.kind === "coordination" && sharedRecipientPosition(u.members[i - 1], member)) ||
         edge.from !== i - 1 || edge.to !== i ||
         edge.implicit || edge.condition ||
         !(step || edge.kind === link && !edge.phaseBoundary)) return 0;
@@ -4723,6 +4774,12 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
   function members(sign: HpsgSign) {
     const u = sign.synsem.cont.utterance;
     if (!u) return true;
+    // A pending Time has yet to inherit its own recipient. The root
+    // still needs the actual selected Method and Site on this member.
+    if (u.pending?.kind === "coordination" && !u.pending.implicit && !u.pending.condition && u.members.length === 1) {
+      const time = memberSigns.get(u.members[0]);
+      if (time && (namedAdministrationTime(time.synsem) || pendingActivityTime(time) || independentClockTime(time))) return true;
+    }
     for (let i = 0; i < u.members.length; i++) {
       const row = u.members[i], s = row.synsem;
       if (!i && !row.choice && s.head.dose?.actionBinding?.preparation) continue;
@@ -11913,24 +11970,39 @@ function join(
         predecessor.synsem.valence.temporal?.clocks?.some(head =>
           coordinatedClockHead(head, next, connective.sourceRange))) return undefined;
   }
-  // An explicitly coordinated external trigger and a fixed clock occupy
-  // distinct times. Share only the overt administration head and Amount:
-  // the Activity cannot use the first clock to discharge its own offset.
+  // A coordinated Activity and a fixed Time select separate positions.
+  // The overt Amount or a selected administration Site supplies the
+  // omitted head. A preparation cannot donate an independent position.
+  const source = predecessor.synsem;
+  const method = source.head.method;
+  const local = source.valence.site && (source.valence.site.actionOwner ??
+    (method && source.valence.instructionActions && selectedMethodAction(source.valence.instructionActions, method)));
   const coordinatedTime = connective.kind === "coordination" && !condition && connector && !connective.implicit &&
-    predecessor.synsem.head.dose?.unit && timeAlternativeAntecedent(predecessor);
-  const parallelActivity = coordinatedTime && measuredActivityTime(successorSign) &&
-    predecessor.synsem.valence.temporal?.clocks?.some(clock =>
-      clock.selectedScope === "administration" && !clock.relation && clock.sourceRange.end <= connective.sourceRange.start);
-  const parallelClock = coordinatedTime && independentClockTime(successorSign) &&
-    predecessor.synsem.cont.eventSelections?.some(event => event.representation === "schedule" &&
+    (source.head.dose?.unit || local) && timeAlternativeAntecedent(predecessor);
+  const recipient = coordinatedTime && local && !local.polarity && !local.modality &&
+    local.predicate.semanticClass === "administration" && method?.headClass === "administration" &&
+    selectedActionOwnsMethod(local, method)
+    ? local : undefined;
+  const parallelActivity = coordinatedTime && (recipient ? pendingActivityTime(successorSign) :
+    measuredActivityTime(successorSign)) && (source.valence.temporal?.clocks?.some(clock =>
+      clock.selectedScope === "administration" && !clock.relation && clock.sourceRange.end <= connective.sourceRange.start) ||
+      recipient && namedAdministrationTime(source));
+  const parallelFixed = coordinatedTime && (independentClockTime(successorSign) ||
+      recipient && eventFragment(successorSign) && namedAdministrationTime(successorSign.synsem)) &&
+    source.cont.eventSelections?.some(event => event.representation === "schedule" &&
       event.source.end <= connective.sourceRange.start && event.timing?.schedule.activityTiming?.length &&
-      event.daughters.length === 1 && event.daughters[0].quantity);
-  if (connective.kind === "alternative" && pendingActivityTime(successorSign) || parallelActivity || parallelClock) {
+      event.daughters.length === 1 && (event.daughters[0].quantity || recipient));
+  if (connective.kind === "alternative" && pendingActivityTime(successorSign) || parallelActivity || parallelFixed) {
+    // Close the local pair before the outer choice. Otherwise the new
+    // position would be mandatory even on the other branch.
+    if (recipient) {
+      if (!localTimePair(predecessor, recipient, successorSign, context)) return undefined;
+    }
     successor = shareAlternativeTime(inheritHead(successor, predecessor, true), predecessor, context,
-      parallelActivity || parallelClock ? "hpsg.cx.utterance.shared-activity-time" : undefined);
+      parallelActivity || parallelFixed ? "hpsg.cx.utterance.shared-activity-time" : undefined, false, recipient);
     const schedule = successor.synsem.head.schedule;
     if (!schedule || schedule.attachmentClass === "procedure" ||
-        !(parallelClock ? schedule.timeOfDay?.length : schedule.activityTiming?.length)) return undefined;
+        !(parallelFixed ? schedule.timeOfDay?.length || schedule.when?.length : schedule.activityTiming?.length)) return undefined;
     const evSels = successor.synsem.cont.eventSelections;
     if (evSels) {
       for (let i = 0; i < evSels.length; i++) if (evSels[i].representation !== "schedule") return undefined;
@@ -14253,7 +14325,7 @@ function openLocatedApplication(sign: HpsgSign): boolean {
 function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean): number {
   return (isAdministration || eventFragment(sign) || timedRecipientFragment(sign) || recipientRepeatFragment(sign) || boundedRepeatFragment(sign) ? 8 : 0) |
     (indexedAddition(sign) || openLocatedApplication(sign) ? 16 : 0) | (nextDayFragment(sign) ? 5 : 0) |
-    (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || measuredActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
+    (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || pendingActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
     (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ? 2 : 0) |
     (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) ? 4 : 0);
 }
@@ -15988,7 +16060,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     }
     if (connective && (administration(right) || eventFragment(right) || timedRecipientFragment(right) || recipientRepeatFragment(right) || boundedRepeatFragment(right) ||
         (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
-        connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) || measuredActivityTime(right) || independentClockTime(right)) ||
+        connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) || pendingActivityTime(right) || independentClockTime(right)) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right) || bareEventFragment(right) ||
           alternativeTiming(right) || !connective.implicit && !connective.condition && instructionAlternativeOperand(right)) ||
         connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right) || elapsedRepeatPoint(right) || additionSequenceFragment(right)) ||

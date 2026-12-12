@@ -106,7 +106,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
+  sharedRecipientPosition, coordinatedPreparation, parallelMeasuredChoice, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -5841,7 +5841,8 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         for (let j = 0; j < value.members.length; j++) {
           const frames = value.members[j].synsem.valence.instructionActions;
           if (frames?.some(frame => matches(frame, a, first))) aMember = j;
-          if (frames?.some(frame => matches(frame, b, second))) bMember = j;
+          if (frames?.some(frame => matches(frame, b, second)) &&
+              (bMember < 0 || !sharedRecipientPosition(value.members[bMember], value.members[j]))) bMember = j;
         }
         if (aMember < 0 || bMember <= aMember) return false;
         if (localEnd && !value.members[bMember].synsem.cont.eventSelections?.some(event =>
@@ -5944,8 +5945,9 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
                 (link.kind === "sequence" && !link.implicit || link.kind === "coordination") &&
                 prior.sourceRange.end <= link.sourceRange.start && link.sourceRange.end <= next.sourceRange.start &&
                 prior.synsem.valence.instructionActions?.some(action => action.span.end <= link.sourceRange.start) &&
-                next.synsem.valence.instructionActions?.some(action =>
-                  action.span.start >= link.sourceRange.end && action.span.end <= next.sourceRange.end))) continue;
+                (link.kind === "coordination" && !link.implicit && sharedRecipientPosition(prior, next) ||
+                  next.synsem.valence.instructionActions?.some(action =>
+                    action.span.start >= link.sourceRange.end && action.span.end <= next.sourceRange.end)))) continue;
           if (!priorLink || index !== aMember - 1 || choice.groupId !== firstChoice.groupId ||
               choice.branchId !== firstChoice.branchId || member.phase !== value.members[aMember].phase ||
               !member.synsem.valence.instructionActions?.some(frame =>
@@ -6676,6 +6678,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (limit > 0 && detachedPostposedCondition(context, starts, sign.span.end,
           members?.[members.length - 1]?.synsem ?? sign.synsem)) return false;
       if (!members) return !borrowedMeasure(context, sign.synsem, starts);
+      // A shared Site licenses a second administration only in a complete
+      // reading. A missing branch or qualifier can change the omitted head.
+      for (let i = 1; i < members.length; i++)
+        if (sharedRecipientPosition(members[i - 1], members[i])) return false;
       for (const member of members) if (borrowedMeasure(context, member.synsem, starts)) return false;
       return true;
     };
