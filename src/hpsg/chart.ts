@@ -964,6 +964,35 @@ function closesObjectAndCadence(
   return false;
 }
 
+/** A weekday selected by the following withholding Action has an
+ * explicit recipient. The same weekday on an earlier dose must
+ * not win solely by contributing another schedule feature. */
+function ownsFrontedCalendar(s: HpsgSynsem, other: HpsgSynsem): boolean {
+  const target = s.cont.clinicalAdjunct?.conditionTarget;
+  if (!target?.excludedWeekdays?.length || target.sourceActionRanges?.length !== 1 ||
+      !s.head.dose || !other.head.dose || !other.head.schedule?.dayOfWeek?.length ||
+      other.cont.clinicalAdjunct?.conditionTarget?.excludedWeekdays?.length) return false;
+  const range = target.sourceActionRanges[0];
+  for (const owner of s.valence.instructionActions ?? []) {
+    if (owner.span.start !== range.start || owner.span.end !== range.end) continue;
+    const head = other.valence.instructionActions?.find(value => value.span.start > range.start &&
+      value.span.end === range.end && selectedActionOrigin(value) === selectedActionOrigin(owner));
+    if (!head) continue;
+    for (const arg of owner.args) {
+      if (arg.role !== AdviceArgumentRole.Time || !arg.span || arg.span.end > head.span.start) continue;
+      const time = arg.span;
+      for (const old of other.valence.temporal?.constraints ?? []) {
+        const owner = old.owner;
+        if (old.sourceRange.end <= time.end && old.sourceRange.end > time.start &&
+            (!owner || s.valence.instructionDirectives?.some(d =>
+              d.pendingCalendar?.end === time.end && d.head.start === owner.span.start)) &&
+            equalStructuredValues(old.value.dayOfWeek, target.excludedWeekdays)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** The same selected weekday warning can survive either as a local
  * instruction or as an exclusion of the actual recipient. Prefer the
  * completed dependency only for the same selected target, dose and times. */
@@ -1005,6 +1034,8 @@ function isBetterSign(
   if (candidateSpan !== bestSpan) {
     return candidateSpan > bestSpan;
   }
+  if (ownsFrontedCalendar(candidate.synsem, best.synsem)) return true;
+  if (ownsFrontedCalendar(best.synsem, candidate.synsem)) return false;
   if (retainsMeasuredPreparation(candidate, best)) return true;
   if (retainsMeasuredPreparation(best, candidate)) return false;
   const candidateClosesEvent = completesCompetingActivity(candidate, best);

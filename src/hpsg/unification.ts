@@ -3968,6 +3968,34 @@ function selectedActionCalendarDaughters(
       nominalEnd = range.end;
       calendarEnd = timeRange && duration ? duration.end : nominalEnd;
     }
+    // In a selected preposed weekday plus daypart both daughters
+    // restrict the same negative argument. A narrower meal selector
+    // stays directional. Neither daughter supplies a new dose.
+    const name = member && weekdays && !restricted && calendarSign.span.end === targetSign.span.start &&
+      !calendarSign.tokens.some(token => token.sourceStart >= nominalStart && token.kind === LexKind.Separator) &&
+      schedule?.when?.length === 1 && schedule.sourceRanges?.length &&
+      Object.keys(schedule).every(key => key === "dayOfWeek" || key === "when" ||
+          key === "sourceRanges" || key === "attachmentClass") ? schedule.when[0] : undefined;
+    const family = name && DOSE_TARGET_EVENT_MEMBERS.get(name);
+    const part = family && schedule!.sourceRanges!.find(range => range.start >= calendarEnd &&
+      range.end === tokens[tokens.length - 1].sourceEnd);
+    if (part && name && family && member && !member.target.members && !member.target.quantifier) {
+      const weekdayEnd = calendarEnd;
+      calendarEnd = nominalEnd = part.end;
+      const hours = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(name);
+      calendar = { ...calendar, head: { ...calendar.head, schedule: undefined } };
+      target = { ...target, valence: { ...target.valence,
+          instructionWithholding: target.valence.instructionWithholding!.map(value => {
+            if (selectedActionOrigin(value.frame) !== selectedActionOrigin(member.frame)) return value;
+            const events = value.target.when;
+            if (events?.length && events.some(event => family.indexOf(event) < 0)) return value;
+            return { ...value, target: { ...value.target,
+              when: events?.length ? [...new Set([...events, name])] : family.slice(),
+              ...(hours && !events?.length ? { clockRanges: [hours] } : {}) } };
+          }) } };
+      constraints = constraints!.map(value => value.sourceRange.end !== weekdayEnd ? value :
+        { ...value, sourceRange: { ...value.sourceRange, end: part.end } });
+    }
     const span = { start: nominalStart, end: nominalEnd };
     const calendarMarker = calendar.cont.coordinationMarker;
     let choice: { previous: AdviceArgument; argument: AdviceArgument } | undefined;

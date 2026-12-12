@@ -470,12 +470,16 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
     // A competing terminal Method Manner likewise requires its own
     // Method reading. Only its exact completed argument is licensed.
     const initial = !directive && initialValence ? intrinsicActionDirective(initialValence.frame) : undefined;
-    if (initial?.unresolvedCoordinationTail || initial?.terminalMethodManner) {
+    if (initial?.pendingCalendar) context.clinicalCache.hasPendingCalendar = true;
+    // A Time that can select the next directive has not yet
+    // chosen it. Supply the same Method for its longer local reading.
+    if (initial?.unresolvedCoordinationTail || initial?.terminalMethodManner || initial?.pendingCalendar) {
       for (const candidate of prepareInstructionCandidates(context).actions) {
         if (candidate === initialValence) continue;
         const facts = intrinsicActionDirective(candidate.frame);
         if (!facts || facts.unresolvedCoordinationTail ||
-            !initial.unresolvedCoordinationTail && (!initial.terminalMethodManner ||
+            !initial.unresolvedCoordinationTail && !(initial.pendingCalendar &&
+              candidate.frame.span.end >= initial.pendingCalendar.end) && (!initial.terminalMethodManner ||
               candidate.frame.args.indexOf(initial.terminalMethodManner) < 0) ||
             facts.head.start !== first.sourceStart || facts.head.end !== token.sourceEnd ||
             // A shared source head does not establish the same registered sense.

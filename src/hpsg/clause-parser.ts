@@ -18,7 +18,7 @@ import { hasRegisteredAdviceCallbacks } from "../advice-locale-adapter";
 import { getMedicationInstructionAction } from "../instruction-action-terminology";
 import { definitionCanRepresentPrimaryAdministration } from "../instruction-action-parser";
 import { independentlyGuardedConjunct } from "./action-scope";
-import { hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
+import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import { registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
@@ -8777,7 +8777,8 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
       const routes = context.clinicalCache.routeLookahead;
       if (routes && configuredRouteCoveringSplit(routes, left, right)) return undefined;
     }
-    if (context.clinicalCache.crossesSelectedTime?.(left, right)) return;
+    if (context.clinicalCache.crossesSelectedTime?.(left, right) ||
+        context.clinicalCache.hasPendingCalendar && crossesPendingCalendar(left, right)) return;
     const cutPlan = experimentalCoordinationCuts.get(context);
     if (cutPlan && (left.span.start === 0 || left.span.start === cutPlan.membership.entry) && redundantSignedRightTransport(left, right, cutPlan.membership))
       return undefined;

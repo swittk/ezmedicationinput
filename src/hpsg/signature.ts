@@ -347,6 +347,8 @@ export interface HpsgInstructionRelation {
 }
 
 export interface HpsgInstructionDirective {
+  /** A competing short reading leaves this Time to a separate governor. */
+  pendingCalendar?: TextRange;
   frame: AdviceFrame;
   head: TextRange;
   explicit?: true;

@@ -192,6 +192,8 @@ export interface HpsgClauseContext {
     coveredTransfer?: (left: HpsgSign, right: HpsgSign) => boolean;
     /** An argument fragment may still combine to its left with its owner. */
     leftDependentFragments?: Set<HpsgSign>;
+    /** A directive with a shorter reading awaiting an external Time owner. */
+    hasPendingCalendar?: true;
     crossesSelectedTime?: (left: HpsgSign, right: HpsgSign) => boolean;
     /** Only a unique selected Object constrains later Event closure. */
     dependentEventObjects?: Map<number, HpsgSign | PendingActivity | null>;

@@ -7049,6 +7049,7 @@ export function instructionActionLexicalCandidates(
     const mannerLimit = undosed && definition.applicationVerb
       ? argumentStart + medicationInstructionConceptSpanLimit(key(parts[argumentStart]), options) : argumentStart;
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
+    let pendingCalendar: TextRange | undefined;
     let governedNominal: ReturnType<typeof buildActionFrame>;
     let preparationCadence: TextRange | undefined;
     let preparedMedium: AdviceArgument | undefined;
@@ -7542,6 +7543,46 @@ export function instructionActionLexicalCandidates(
             governedNominal = complete;
             terminalMethodManner = manner;
           }
+        }
+        // A complete calendar immediately before a withholding head can
+        // be its fronted argument. Leave the weekday and its daypart
+        // available to both native attachments. Earlier constituents and
+        // a registered nominal still have their own lexical valence.
+        if (!wholeNominal && primary && !sequencer && !governedNominal && !isPunctuation(key(parts[index - 1])) &&
+            prefix?.polarity !== AdvicePolarity.Negate &&
+            isMedicationWithholdingHeadCandidate(nextHead.match.definition,
+              nextHead.prefix?.polarity === AdvicePolarity.Negate)) {
+          const scope = { tokens: parts, options, limit: index };
+          for (let at = argumentStart + 1; at < index; at++) {
+            const weekday = weekdayNominalAt(scope,
+              resolveActionRelationSurface(key(parts[at])) === AdviceRelation.On ? at + 1 : at);
+            if (!weekday) continue;
+            if (weekday.alternative || EVERY_INTERVAL_TOKENS.has(key(parts[at]))) break;
+            if (weekday.end < index &&
+                !timeArgumentFromParts(parts, weekday.end, index, sourceText, true, options)) continue;
+            const separatedDay = isPunctuation(key(parts[at - 1])) && LIST_SEPARATORS.has(key(parts[at - 1]));
+            if (!separatedDay) {
+              // An unmarked weekday list or quantified recurrence can
+              // be a closed schedule of the earlier dose. An independent
+              // conditional target also licenses a weekday on that dose.
+              if (weekday.dayOfWeek.length > 1) break;
+              let qualified = false;
+              if (weekday.end === index) for (let j = nextHead.argumentStart; j < end && !heads[j]; j++) {
+                if (relationHasGrammarFeature(resolveActionRelationSurface(key(parts[j])), "conditionalTail") ||
+                    weekdayNominalAt({ tokens: parts, options, limit: end }, j)) {
+                  qualified = true;
+                  break;
+                }
+              }
+              if (qualified) break;
+            }
+            governedNominal = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
+              options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+            pendingCalendar = rangeFor(parts, at, index, 0);
+            end = at;
+            break;
+          }
+          if (end < index) break;
         }
         end = activity?.end === end || sequencer ? activityRelationStart! : index;
         break;
@@ -8200,6 +8241,8 @@ export function instructionActionLexicalCandidates(
         !directObjectRole && !directObjectCategory
         ? nested ?? possibleMeasuredRepeatObject(frame, parts, argumentStart, sourceText, options) : undefined;
       registerIntrinsicActionDirective(frame, {
+        ...(pendingCalendar && frame === built.frame && governedNominal &&
+          governedNominal.frame.span.end > frame.span.end ? { pendingCalendar } : {}),
         ...(possibleRepeatAmount ? { possibleRepeatAmount } : {}),
         ...(indicatedSite ? { indicatedSite } : {}),
         head: { start: parts[actionStart].sourceStart, end: parts[argumentStart - 1].sourceEnd },

@@ -133,6 +133,36 @@ export function mergeInstructionCoordinations(left: HpsgSynsem["valence"]["instr
   return result ?? left;
 }
 
+/** A shorter directive can leave a calendar available to another head.
+ * The actual right daughter must have discharged that Time before a
+ * larger phrase can consume it. The original full directive is unrestricted. */
+export function crossesPendingCalendar(left: HpsgSign, right: HpsgSign): boolean {
+  const directives = left.synsem.valence.instructionDirectives;
+  if (!directives?.length) return false;
+  for (const directive of directives) {
+    const range = directive.pendingCalendar;
+    if (!range || left.tokens[left.tokens.length - 1].sourceEnd > range.start ||
+        right.tokens[right.tokens.length - 1].sourceEnd <= range.start) continue;
+    const target = right.synsem.cont.clinicalAdjunct?.conditionTarget;
+    if (target?.excludedWeekdays?.length && target.sourceActionRanges?.some(source =>
+        source.start <= range.end && source.end > range.end)) continue;
+    let owned = false;
+    for (const action of right.synsem.valence.instructionActions ?? []) {
+      if (action.span.end <= range.end || action.span.start >= range.end) continue;
+      for (const argument of action.args) {
+        if (argument.role === AdviceArgumentRole.Time && argument.span &&
+            argument.span.start >= range.start && argument.span.end === range.end) {
+          owned = true;
+          break;
+        }
+      }
+      if (owned) break;
+    }
+    if (!owned) return true;
+  }
+  return false;
+}
+
 export function hasOpenInstructionDirective(synsem: HpsgSynsem): boolean {
   if (synsem.head.method?.requiresPreparation) return true;
   const directives = synsem.valence.instructionDirectives;
