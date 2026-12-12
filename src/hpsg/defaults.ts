@@ -5,7 +5,7 @@ import { EventTiming, FhirPeriodUnit, MedicationContext, ParseOptions, RouteCode
 import { enforceHouseholdUnitPolicy, isDiscreteUnit } from "../unit-lexicon";
 import { signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
 import { selectedClauseDose, selectOwnedRouteMethod } from "./action-binding";
-import { localPreparationSchedule } from "./unification";
+import { localPreparationSchedule, selectedPositionCadence } from "./unification";
 import type {
   HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature,
   HpsgSign, HpsgSiteFeature, HpsgSynsem, HpsgTemporalValence
@@ -381,11 +381,18 @@ function applySmartMealExpansion(
  * independent frequency daughter supplied a different recurrence. */
 function selectScheduleDefaults(
   schedule: HpsgScheduleFeature | undefined, temporal: HpsgTemporalValence | undefined,
-  route: HpsgRouteFeature | undefined, options: ParseOptions | undefined
+  selections: HpsgSynsem["cont"]["eventSelections"], route: HpsgRouteFeature | undefined, options: ParseOptions | undefined
 ): HpsgScheduleFeature | undefined {
   if (!schedule || schedule.attachmentClass === "procedure" ||
       !schedule.dayOfMonth?.length && !schedule.dayOfWeek?.length &&
       !schedule.when?.length && !options?.smartMealExpansion) return schedule;
+  // A calendar interval can select one coordinated Event phrase.
+  // Resolve its positions only after every count daughter has attached.
+  if (schedule.frequency === undefined && temporal?.independentCadence && !temporal.independentFrequency &&
+      !schedule.timeOfDay?.length && !schedule.dayOfMonth?.length && (schedule.dayOfWeek?.length ?? 0) <= 1 &&
+      schedule.period && Number.isInteger(schedule.period) && (schedule.periodUnit === FhirPeriodUnit.Week ||
+      schedule.periodUnit === FhirPeriodUnit.Month || schedule.periodUnit === FhirPeriodUnit.Year))
+    schedule = selectedPositionCadence(schedule, temporal, selections);
   const result = { ...schedule };
   const noIndependentCadence = result.occurrenceCap === undefined &&
     result.frequency === undefined && result.frequencyMax === undefined &&
@@ -432,7 +439,8 @@ export function selectHpsgClauseDefaults(sign: HpsgSign | undefined, options?: P
     source.valence.site, options?.context ?? undefined, warn);
   const dose = selectDoseDefault(sign && selectedClauseDose(sign), route, options);
   const site = selectSiteDefault(source.valence.site, route);
-  const schedule = selectScheduleDefaults(source.head.schedule, source.valence.temporal, route, options);
+  const schedule = selectScheduleDefaults(source.head.schedule, source.valence.temporal,
+    source.cont.eventSelections, route, options);
   const unchanged = route === source.head.route && dose === source.head.dose &&
     site === source.valence.site && schedule === source.head.schedule;
   const synsem: HpsgSynsem = unchanged ? source : {

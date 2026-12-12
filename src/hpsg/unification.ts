@@ -6282,8 +6282,15 @@ export function selectedDailyCadence(
   selections: HpsgSynsem["cont"]["eventSelections"]
 ): HpsgScheduleFeature {
   if (schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
-      !(temporal.dailyFrequencyDefault || temporal.countCadences?.length && !schedule.timingCode) ||
-      schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
+      !(temporal.dailyFrequencyDefault || temporal.countCadences?.length && !schedule.timingCode)) return schedule;
+  return selectedPositionCadence(schedule, temporal, selections);
+}
+
+export function selectedPositionCadence(
+  schedule: HpsgScheduleFeature, temporal: NonNullable<HpsgSynsem["valence"]["temporal"]>,
+  selections: HpsgSynsem["cont"]["eventSelections"]
+): HpsgScheduleFeature {
+  if (schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
       schedule.eventAlternatives?.length || schedule.activityTiming?.length || schedule.clockWindow ||
       schedule.eventWindow) return schedule;
   const clocks = schedule.timeOfDay, events = schedule.when;

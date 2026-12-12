@@ -77,8 +77,6 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "ออกกำลังกาย": "exercise",
   "การออกกำลังกาย": "exercise",
   "วันเว้นวัน": "qod",
-  "สัปดาห์ละครั้ง": "weekly",
-  "เดือนละครั้ง": "monthly",
 
   // bounded medication quantities: retain the Thai surface/span while feeding
   // the same canonical number-word entries used by the typed dose and cadence
@@ -357,6 +355,8 @@ const THAI_PHRASES: readonly LocalePhrase[] = [
   { parts: ["เล็ก", "น้อย"], canonical: "small" },
   { parts: ["รับ", "ประทาน"], canonical: "take" },
   { parts: ["วัน", "ละ", "ครั้ง"], canonical: "daily", countedFrequency: true },
+  { parts: ["สัปดาห์", "ละ", "ครั้ง"], canonical: "weekly", countedFrequency: true },
+  { parts: ["เดือน", "ละ", "ครั้ง"], canonical: "monthly", countedFrequency: true },
   { parts: ["ทำความ", "สะอาด"], canonical: "clean" },
   { parts: ["ทุก", "สัปดาห์"], canonical: "weekly" },
   { parts: ["ทุก", "เดือน"], canonical: "monthly" },

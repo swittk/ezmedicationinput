@@ -1339,7 +1339,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
             head: {
               schedule: {
                 timingCode: descriptor.code,
-                frequency: descriptor.frequency,
+                frequency: descriptor.frequency ?? (token.countedFrequency ? 1 : undefined),
                 frequencyMax: descriptor.frequencyMax,
                 period: descriptor.period,
                 periodMax: descriptor.periodMax,
