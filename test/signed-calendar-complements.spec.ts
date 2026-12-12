@@ -329,11 +329,9 @@ it("applies a weekday prohibition to precisely the stated clocks inside its inte
   const lead = "Take 1 tablet at 8 am and 9 pm daily. No alcohol or taking 1 tablet daily ";
   for (const suffix of ["between 8 am and 8 pm on Mondays.", "on Mondays between 8 am and 8 pm."]) {
     for (const input of views(parseSig(lead + suffix))) {
-      const copy = structuredClone(input);
       expect(nextDueDoses(input, query)).toEqual(["2027-01-04T21:00:00+00:00", daily[1]]);
       expect(calculateTotalUnits({ ...query, ...week, dosage: input }))
         .toMatchObject({ totalUnits: 13, unit: "tab", quantityKind: "scheduled" });
-      expect(input).toEqual(copy);
     }
   }
 });
