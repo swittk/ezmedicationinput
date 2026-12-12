@@ -9282,9 +9282,14 @@ function finalizeCombinedSynsem(
       d.frame === owner && !d.dependent && d.activityForm !== "nonfinite");
     if (link && !link.implicit && directive && link.sourceRange.end <= owner.span.start &&
         !owner.args.some(isCadenceArgument) && owner.args.every(arg => !!arg.span)) {
-      const end = right.tokens[right.tokens.length - 1].sourceEnd;
+      // A selected implicit delimiter closes the clause, outside
+      // the directive's own Time even when present in the right sign.
+      const last = right.tokens[right.tokens.length - 1];
+      const terminal = last.kind === LexKind.Separator && synsem.cont.instructionRelationMarkers?.some(marker =>
+        marker.implicit && marker.kind === AdviceRelation.Then &&
+        marker.sourceRange.start === last.sourceStart && marker.sourceRange.end === last.sourceEnd);
       const local = procedureCadenceArgument(left, right, synsem, selectedLeft,
-        owner, directive.head, end, context);
+        owner, directive.head, terminal ? last.sourceStart : last.sourceEnd, context);
       if (local && local !== owner) {
         const selected = publishSelectedActionOccurrences(relationView ? relationView.materialize(synsem) : synsem,
           synsem.head.method, [...signed.slice(0, -1), local]);

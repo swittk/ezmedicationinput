@@ -1550,6 +1550,14 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
     if (scope === "directive" && closesDirectiveScope(
       edge, facts.get(fromOrigin), directive, leftSynsem, rightSynsem, tokens)) continue;
     if (scope === "directive" && edge.implicit && !closed.has(toOrigin)) continue;
+    // Closing a prohibition cannot leave an unowned material of the first
+    // preparatory Action as a positive administration on the other branch.
+    // A material linked to the actual head retains its own selected Event.
+    if (scope === "directive" && !edge.implicit && from.predicate.semanticClass === "prepare" &&
+        rightSynsem.cont.eventSelections?.some(event => !event.owner && event.kind === "complement" &&
+          from.span.end <= event.source.start && event.source.end <= edge.sourceRange.start &&
+          event.arguments?.some(a => a.role === AdviceArgumentRole.Substance || a.role === AdviceArgumentRole.Material)))
+      return null;
     if (scope === "without") {
       // A subordinate verbal form can share WITHOUT. A finite command retains
       // its own polarity, including an independently authored material object.
@@ -1924,6 +1932,10 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
       const argument = from.args[j];
       if (isConsumedSpan(argument.span, tokens, consumed) && temporalArgument(argument, from) &&
           (argument.span!.start >= selectedActionOrigin(from).span.start && argument.span!.end <= selectedActionOrigin(from).span.end ||
+            // A selected recurrence may have extended the lexical frame
+            // before the coordinator. It is already this occurrence's Time.
+            isCadenceArgument(argument) && from.span.start <= argument.span!.start &&
+              argument.span!.end <= from.span.end && from.span.end <= edge.sourceRange.start ||
             synsem.cont.eventSelections?.some(event => event.owner && current(event.owner) === from &&
               (event.arguments?.indexOf(argument) ?? -1) >= 0 && event.source.start <= argument.span!.start &&
               argument.span!.end <= event.source.end))) {
