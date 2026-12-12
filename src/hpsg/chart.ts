@@ -98,6 +98,7 @@ export interface HpsgLexicalClosure<TContext> {
   observedGoal?(context: TContext, grammar: HpsgGrammar<TContext>, candidates: readonly LiveDaughter[],
     starts: readonly (readonly LiveDaughter[] | undefined)[], ends: readonly (readonly LiveDaughter[] | undefined)[]):
     { admits(rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign): boolean;
+      terminal(synsem: HpsgSynsem): boolean;
       owns(root: HpsgSign): boolean } | undefined;
   /** Whether a lexical ending supports speculative whole-root constraints. */
   closedEnding?(entries: readonly LiveDaughter[]): boolean;
@@ -233,7 +234,7 @@ function selectedTreatmentNominal(site: HpsgSynsem["valence"]["site"], arg: impo
 }
 
 export function ownedClinicalSourceRanges(
-  sign: HpsgSign, includeIntrinsicHeads = true
+  sign: Pick<HpsgSign, "synsem">, includeIntrinsicHeads = true
 ): Array<{ start: number; end: number }> {
   const ranges: Array<{ start: number; end: number }> = [];
   const course = sign.synsem.cont.utterance;
@@ -2357,11 +2358,27 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const issued = observed ? new Map<HpsgPhraseRule<TContext>,
     WeakMap<HpsgSign, WeakMap<HpsgSign, HpsgSign | false>>>() : undefined;
   let issuing = observed;
+  // Complete terminal mothers cannot become adjacent operands. In a
+  // certified recipient class only the ordinary owned-source and feature
+  // ranks can distinguish these meanings ahead of derivation score.
+  // Keep all ties, including inferior derivations of an equal meaning
+  // whose first slot could still decide the eventual winner.
+  const terminal = !argumentsBound?.compareRoots && observed?.terminal;
+  let bestOwned = -1, bestFeatures = 0;
+  let owned = -1, features = 0;
   let provisionalFloor = lexicalDomains?.provisional ? agenda.length : undefined;
   if (lexicalDomains?.provisional) for (const sign of lexicalDomains.provisional.signs) enqueue(sign);
   const makeAcceptance = (): HpsgMotherAcceptance => {
     if (observe) return () => true;
     const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence, relations) => {
+      if (terminal && issuing && !start && end === limit && consumed === limit &&
+          type === "utterance-phrase" && terminal(synsem)) {
+        const candidate = { synsem };
+        owned = sourceLength(ownedClinicalSourceRanges(candidate), context.tokens);
+        if (owned < bestOwned) return false;
+        features = countSynsemFeatures(candidate);
+        if (owned === bestOwned && features < bestFeatures) return false;
+      }
       pendingAdmission = prepareEnqueue(type, start, end, synsem, consumed, score, evidence, relations);
       return pendingAdmission !== undefined;
     };
@@ -2438,6 +2455,14 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
     const admission = pendingAdmission;
     pendingAdmission = undefined;
+    if (owned >= 0) {
+      // Commit the bound only after feature unification and admission.
+      if (combined && admission && closedRoot(combined, limit)) {
+        bestOwned = owned;
+        bestFeatures = features;
+      }
+      owned = -1;
+    }
     if (combined) {
       if (recordingOrder) {
         const owner = processing!, partner = owner === left ? right : left;

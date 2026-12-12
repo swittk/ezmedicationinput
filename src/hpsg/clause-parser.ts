@@ -6058,7 +6058,17 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       })) withHeads[at + 1]++;
     }
     const initial = providerRevision;
+    const independent = !localProcedureIndicationRanks.has(context) && !terminalQualifierRanks.has(context) &&
+      !context.clinicalCache.procedureIndication;
     return {
+      terminal(synsem) {
+        // The first measured preparation and explicitly chosen recipients
+        // exclude the guarded and paired measured-time comparisons. A
+        // projected temporal head retains its own ranking competition.
+        return independent && initial === providerRevision && !synsem.head.dose &&
+          !synsem.head.method && !synsem.head.schedule && !synsem.cont.eventSelections &&
+          recipientScope({ synsem });
+      },
       admits(rule, left, right) {
         if (initial !== providerRevision || rule === EVENT_CONSTITUENT_PHRASE_RULE) return true;
         const lo = left.span.start, hi = right.span.end;

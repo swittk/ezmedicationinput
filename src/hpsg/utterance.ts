@@ -4487,7 +4487,7 @@ export function coordinatedPreparation(sign: HpsgSign): number {
 
 /** An implicit boundary does not by itself narrow the scope of a
  * preparation or the independent support head around coordinated sites. */
-export function recipientScope(sign: HpsgSign): boolean {
+export function recipientScope(sign: Pick<HpsgSign, "synsem">): boolean {
   const u = sign.synsem.cont.utterance;
   if (!u || !recipientChoice(u)) return false;
   const first = u.members[0], last = u.members[u.members.length - 1];
