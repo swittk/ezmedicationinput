@@ -14137,6 +14137,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     }
   },
   combine(context, left, right, acceptMother) {
+    if (context.clinicalCache.crossesSelectedTime?.(left, right)) return;
     // A selected lexical Manner carries its Action without the actual
     // head. It remains an argument of the leftward directive.
     if (left.synsem.valence.instructionManners && context.clinicalCache.leftDependentFragments?.has(left))

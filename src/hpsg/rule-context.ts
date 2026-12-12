@@ -192,6 +192,7 @@ export interface HpsgClauseContext {
     coveredTransfer?: (left: HpsgSign, right: HpsgSign) => boolean;
     /** An argument fragment may still combine to its left with its owner. */
     leftDependentFragments?: Set<HpsgSign>;
+    crossesSelectedTime?: (left: HpsgSign, right: HpsgSign) => boolean;
     /** Only a unique selected Object constrains later Event closure. */
     dependentEventObjects?: Map<number, HpsgSign | PendingActivity | null>;
     /** Local argument starts indexed by the end of each actual daughter. */

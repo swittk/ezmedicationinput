@@ -27,6 +27,7 @@ import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { hasRegisteredLocaleDetectors, inferMedicationLocale } from "../locale-detection";
 import { completesProceduralIndication, parseHpsgChart, requestsLexicalBinding, type HpsgLexicalClosure } from "./chart";
+import { providerRevision } from "../native-callbacks";
 import { canPlanNativeUnification, isNativeUnificationContext, nativeDependencyOptions } from "./native-unification-context";
 import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
 import { admittedActivity, isCalendarGovernor, needsLeftEventGovernor, eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
@@ -5794,6 +5795,24 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   bindArguments(context, candidates, starts, ends) {
     if (!isNativeUnificationContext(context.deps) || !nativeDependencyOptions(context)) return;
     const native = canPlanNativeUnification(context.deps);
+    // Every lexical cover up to a split must still owe a Time before
+    // an independent timed head can exclude that split. Keep observable
+    // material-reference joins in order, including a third Action.
+    if (native || !hasRegisteredLocaleDetectors() && !hasRegisteredAdviceCallbacks()) {
+      const revision = providerRevision;
+      const cover = requiredArgumentEnds(starts, context.limit, "first-time");
+      if (cover.separateHeads && cover.ends[context.limit] !== undefined)
+        context.clinicalCache.crossesSelectedTime = (left, right) => {
+          const end = cover.ends[left.span.start];
+          if (end === undefined || end <= left.tokens[0].sourceStart || revision !== providerRevision) return false;
+          // A grouped schedule may still supply a selected position
+          // to a following restriction before taking its own Method.
+          const schedule = left.synsem.head.schedule;
+          if (right.synsem.cont.clinicalAdjunct?.conditionTarget &&
+              ((schedule?.when?.length ?? 0) > 1 || (schedule?.timeOfDay?.length ?? 0) > 1)) return false;
+          return independentTimedHeadBeyond(right, end) || independentTimedHeadBeyond(left, end);
+        };
+    }
     let destinations: HpsgClauseContext["clinicalCache"]["preparationDestinations"];
     // A fully selected transfer and its separate daughters share one
     // binding. This is a fact about the supplied signs, independent of
@@ -5999,7 +6018,7 @@ function leftDependentProcedure(context: HpsgClauseContext, left: HpsgSign): boo
  * argument after the two heads have met. Use token indices only for
  * graph positions. Argument extents are authored source offsets. */
 function requiredArgumentEnds(
-  byStart: readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[], limit: number
+  byStart: readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[], limit: number, scope?: "first-time"
 ) {
   // A lexical rule can offer a later head before its preceding daughter.
   // Visit positions in source order, including all live closure results.
@@ -6017,6 +6036,11 @@ function requiredArgumentEnds(
       for (const { frame, head } of selectedDirectiveClosure(sign).heads) {
         if (firstHead === undefined) firstHead = head.start;
         else if (firstHead !== head.start) separateHeads = true;
+        if (scope === "first-time") {
+          const end = firstSelectedTimeEnd(byStart, start, head, frame);
+          if (end > required) required = end;
+          continue;
+        }
         for (const { span } of frame.args) {
           if (span && span.end > required) required = span.end;
         }
@@ -6026,6 +6050,60 @@ function requiredArgumentEnds(
     }
   }
   return { ends, separateHeads };
+}
+
+/** The lexical Time span may also contain a coordinated or fronted
+ * adjunct of the next Action. Only the earliest actual schedule
+ * within its first complement is obligatory. A possible connective
+ * between the predicate and that complement leaves its owner open. */
+function firstSelectedTimeEnd(starts: LexicalBoundaries, start: number, head: TextRange, frame: AdviceFrame): number {
+  let first: TextRange | undefined;
+  for (const { role, span } of frame.args)
+    if (role === AdviceArgumentRole.Time && span && span.start >= head.end &&
+        (!first || span.start < first.start)) first = span;
+  if (!first) return 0;
+  let end = 0;
+  for (let i = start; i < starts.length; i++) {
+    for (const { sign } of starts[i] ?? []) {
+      if (!sign) continue;
+      const at = sign.tokens[0].sourceStart;
+      if (at < head.end) continue;
+      if (at >= (end || first.end)) return end;
+      if (sign.synsem.cont.coordinationMarker || sign.synsem.cont.instructionRelationMarkers?.length) return 0;
+      if (!sign.synsem.head.schedule) continue;
+      const through = sign.tokens[sign.tokens.length - 1].sourceEnd;
+      if (through <= first.start) continue;
+      if (through <= first.end && (!end || through < end)) end = through;
+    }
+  }
+  return end;
+}
+
+/** A distinct predicate with its own nominal followed by a
+ * selected Time cannot also consume a preceding selector's Time.
+ * An Amount alone permits a fronted clock. A provisional Object
+ * overlapping that Amount has not established a separate nominal. */
+function independentTimedHeadBeyond(sign: HpsgSign, required: number): boolean {
+  if (!sign.synsem.valence.instructionDirectives?.length) return false;
+  for (const { head, frame } of selectedDirectiveClosure(sign).heads) {
+    if (head.start < required) continue;
+    let recipient: TextRange | undefined, time: TextRange | undefined, amount: TextRange | undefined;
+    for (const { role, span } of frame.args) {
+      if (!span || span.start < head.end) continue;
+      if (role === AdviceArgumentRole.Site || role === AdviceArgumentRole.Object) {
+        if (recipient) return false;
+        recipient = span;
+      }
+      if (role === AdviceArgumentRole.Time && (!time || span.start < time.start)) time = span;
+      if (role === AdviceArgumentRole.Amount) {
+        if (amount) return false;
+        amount = span;
+      }
+    }
+    if (recipient && time && recipient.end <= time.start &&
+        (!amount || amount.end <= recipient.start || recipient.end <= amount.start)) return true;
+  }
+  return false;
 }
 
 function independentHeadBeyond(sign: HpsgSign, required: number): boolean {
@@ -8584,6 +8662,7 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
       const routes = context.clinicalCache.routeLookahead;
       if (routes && configuredRouteCoveringSplit(routes, left, right)) return undefined;
     }
+    if (context.clinicalCache.crossesSelectedTime?.(left, right)) return;
     const cutPlan = experimentalCoordinationCuts.get(context);
     if (cutPlan && (left.span.start === 0 || left.span.start === cutPlan.membership.entry) && redundantSignedRightTransport(left, right, cutPlan.membership))
       return undefined;
@@ -8726,6 +8805,7 @@ export function parseHpsgClause(context: HpsgClauseContext): HpsgSign | undefine
   if (context.clinicalCache.indicationSuccessor) context.clinicalCache.indicationSuccessor = undefined;
   if (context.clinicalCache.coveredTransfer) context.clinicalCache.coveredTransfer = undefined;
   if (context.clinicalCache.measuredJoins) context.clinicalCache.measuredJoins = undefined;
+  if (context.clinicalCache.crossesSelectedTime) context.clinicalCache.crossesSelectedTime = undefined;
   if (context.clinicalCache.measuredOpening) context.clinicalCache.measuredOpening = undefined;
   if (context.clinicalCache.measuredLocatives) context.clinicalCache.measuredLocatives = undefined;
   if (context.clinicalCache.eventDaughters) context.clinicalCache.eventDaughters = undefined;
