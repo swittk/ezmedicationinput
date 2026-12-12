@@ -73,6 +73,18 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!tokens) return [];
     const range = rangeFromTokens(tokens)!;
     const argumentSpan = { start: nominalToken.sourceStart, end: tokens[tokens.length - 1].sourceEnd };
+    if (negative) {
+      // An explicit nominal warning can select both this Substance and an
+      // elapsed complement. The shorter elliptical reading would release
+      // that complement to the medication's course.
+      const selected = selectedActionValenceAt(context, range.start, range.end);
+      if (selected?.frame.span.start === range.start && selected.frame.span.end > range.end &&
+          selected.definition?.objectLicensedAliases?.[normalizeTokenLower(first)] &&
+          selected.complements.some(c => c.argument.role === AdviceArgumentRole.Substance &&
+            c.span?.start === argumentSpan.start && c.span.end === argumentSpan.end) &&
+          selected.complements.some(c => c.argument.role === AdviceArgumentRole.Duration &&
+            c.argument.quantity && c.span && c.span.start >= range.end && c.span.end === selected.frame.span.end)) return [];
+    }
     if (effect && context.options?.instructionConceptMap) {
       const text = context.state.input.slice(argumentSpan.start, argumentSpan.end);
       const supplied = resolveMedicationInstructionConcept(text, context.options);
