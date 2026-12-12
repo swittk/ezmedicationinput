@@ -420,6 +420,7 @@ describe("a selected meal hold within a shared event list", () => {
 });
 
 function expectBothEarlyMeals(option: string, locale: "en" | "th") {
+  if (locale === "th") expect(option).not.toMatch(/(?:พร้อม|ระหว่าง)(?:กับ)?\s*อาหาร(?:เช้า|เย็น)/u);
   // A coordinated pair can share one offset or repeat it at each meal.
   expect(option).toMatch(locale === "en"
     ? /(?<![\d.])30\s+minutes\s+before\s+breakfast\s+and\s+(?:30\s+minutes\s+before\s+)?dinner\.?$/iu

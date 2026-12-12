@@ -526,6 +526,24 @@ describe("next-day selected event option counts", () => {
       expect(course.instruction).toBe(fixture.source);
       for (const locale of ["en", "th"])
         expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).not.toBe("");
+      if (fixture.source.endsWith("at bedtime")) for (const locale of ["en", "th"]) {
+        const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        const english = locale === "en";
+        // Projected rows may append the unverified source. It cannot
+        // supply a missing administration in the live preview.
+        const text = (english ? preview.split("; original directions:")[0] : preview)
+          .replace(english ? /^Current: /u : /^ปัจจุบัน: /u, "");
+        expect(text).toMatch(english ? /^On the next day \(day 2 only\):/u : /^ในวันถัดไป \(เฉพาะวันที่ 2\):/u);
+        const [bedtime, choices] = text.split(english ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ");
+        expect(bedtime).toContain(english ? "Take 1 tablet orally at bedtime" : "รับประทานครั้งละ 1 เม็ด ก่อนนอน");
+        expect(text.match(english ? /bedtime/gu : /ก่อนนอน/gu)).toHaveLength(1);
+        const options = choices.split(english ? " or " : " หรือ ");
+        expect(options).toHaveLength(2);
+        expect(options[0]).toContain(english ? "30 minutes before breakfast" : "ก่อนอาหารเช้า 30 นาที");
+        expect(options[1]).toContain(english ? "1 hour after breakfast" : "หลังอาหารเช้า 1 ชั่วโมง");
+        for (const branch of [bedtime, ...options])
+          expect(branch).toContain(english ? "once only for 1 day" : "ครั้งเดียว เป็นเวลา 1 วัน");
+      }
       if (fixture === fixtures[0]) for (const locale of ["en", "th"]) {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         // The existing course-window owner can express the next day as day 2.

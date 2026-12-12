@@ -3129,10 +3129,14 @@ describe("FULL6294756902 selected directions and translation coverage", () => {
           const role = language === en ? english : thai;
           expect(text.split(role)).toHaveLength(2);
           if (paired) {
+            expect(text).toMatch(language === en ? /(?<![\d.,])100\s+mL(?![\p{L}/])/u
+              : /(?<![\d.,])100\s+มิลลิลิตร(?![\p{L}/])/u);
             expect(text.indexOf(role)).toBeLessThan(text.indexOf("100"));
             expect(text.indexOf("100")).toBeLessThan(text.indexOf("25"));
           } else expect(text).not.toContain("100");
           expect(text).toContain("25 mL/h");
+          expect(text).toMatch(/(?<![\d.,])25 mL\/h(?![\p{L}\d/])/u);
+          expect(text.indexOf(role)).toBeLessThan(text.indexOf("25 mL/h"));
         }
       }
     }

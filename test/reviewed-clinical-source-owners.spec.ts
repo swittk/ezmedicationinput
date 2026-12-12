@@ -3263,6 +3263,9 @@ describe("localized withholding on independently readable courses", () => {
       const th = formatSig(input, "long", { locale: "th" });
       const en = formatSig(input, "long", { locale: "en" });
       expect(en).toContain("unless " + english);
+      expect(en).toMatch(new RegExp("^Take 1 tablet orally " +
+        (prn ? "after meals as needed for constipation" : frequency === 1 ? "once daily" : "twice daily") +
+        " unless " + english + "(?:[.]|$)", "iu"));
       expect(th).toContain("เว้นแต่");
       expect.soft(th.split(condition)).toHaveLength(callback ? 3 : 2);
       expect.soft(en.split(english)).toHaveLength(callback ? 3 : 2);

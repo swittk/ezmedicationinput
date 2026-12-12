@@ -1643,6 +1643,8 @@ describe("FULL6293349824 administration and observation boundaries", () => {
     const parsed = parseSig("Take 1 tablet buccally with or after meals");
     const rows = fresh(toFhirR5Dosages(parsed.fhir, parsed.course));
     expect(rows).toHaveLength(2);
+    const components = fresh(parsed.fhirNext).step!.flatMap(step => step.component ?? []);
+    expect(components.map(component => component.route?.coding?.[0]?.code)).toEqual(["54471007", "54471007"]);
     for (const row of rows) {
       expect(row.route?.coding?.[0].code).toBe("54471007");
       expect(row.additionalInstruction?.[0]).toMatchObject({ text: "With or after food", coding: [{ code: "311504000" }] });
