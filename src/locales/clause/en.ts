@@ -1346,7 +1346,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const baseVerb = resolveMethodVerb(clause, grammar, resolvedMethod,
     clause.method ? resolveSigWordingLocale(options?.locale ?? requestedLocale, options?.i18n) : locale);
   const verb = applyEnglishAdministrationModality(baseVerb, clause);
-  const preparationSuppliesDose = instructionGraphPreparationOwnsDose(clause, options);
+  const preparationSuppliesDose = !!clause.instructionGraph && instructionGraphPreparationOwnsDose(clause, options);
   const explicitDosePart = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
   let integratedThinLayer: CanonicalAdditionalInstructionExpr | undefined;
   let temporalQualifiers: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
@@ -1371,7 +1371,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const roundTrip = options?.realizationMode === "roundtrip";
   const graphSourceMatchesLocale = !clause.instructionGraph?.sourceLocale ||
     baseLanguageTag(clause.instructionGraph.sourceLocale) === baseLanguageTag(locale);
-  const primaryGraphAction = roundTrip
+  const primaryGraphAction = roundTrip && clause.instructionGraph
     ? instructionGraphRoundTripPrimaryAction(clause)
     : undefined;
   // If whole-source replay is unavailable in this locale, an action's partial
@@ -1381,7 +1381,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     schedule.clockWindow || administrationTimingNote ||
     !preparationSuppliesDose && !instructionGraphMatchesDose(clause) && instructionGraphSourceConflictsWithDose(clause, options)
   ));
-  const richPrimaryGraphAction = !roundTrip || !primaryGraphAction
+  const richPrimaryGraphAction = !clause.instructionGraph ? undefined : !roundTrip || !primaryGraphAction
     ? instructionGraphRichPrimaryAction(clause)
     : needsCurrentPrimary ? primaryGraphAction : undefined;
   const richPrimaryCoverage = richPrimaryGraphAction && clause.schedule?.when?.length === 1
@@ -1397,10 +1397,9 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   let timingText: string | undefined;
   let richGraphAdministrationSentence: string | undefined;
   if (hasCanonicalAdministration) {
-    const methodDefinition = resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? baseVerb);
     const directSiteObject = Boolean(
       !explicitDosePart && medicationInstructionActionLocaleRealizerConfig(
-        methodDefinition?.realizerConfig,
+        (resolvedMethod ?? resolveMedicationInstructionAction(clause.method?.text ?? baseVerb))?.realizerConfig,
         locale
       )?.directSiteObject
     );
@@ -1520,10 +1519,15 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
         )
       : undefined;
   }
+  // With no independent instructions there is no discourse to join. The
+  // same primary composer owns authored, calendar and condition wording.
+  if (body && !clause.instructionGraph && !clause.additionalInstructions?.length &&
+      !clause.patientInstruction && !clause.patientInstructionI18n) {
+    return composeNativePrimaryDirections(`${verb} ${body}.`, authoredPrimary, condition,
+      words, deferredDirections, clause, conditionLocale).trim();
+  }
   const primaryConditions: InstructionGraphPrimaryCondition[] | undefined =
     clause.instructionGraph?.relations?.length ? [] : undefined;
-  const positionedGraph = Boolean(clause.instructionGraph?.primaryAdministrationSpan);
-  const positionedRoundTrip = Boolean(roundTrip && positionedGraph);
   const instructionPreview = realizeClauseInstructions(clause, adviceLocale, {
     includeWarnings: true,
     omitCanonicalAdministration: clause,

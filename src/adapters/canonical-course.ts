@@ -672,13 +672,12 @@ function savedR5DoseOwner(
   const matches = dosageMatchesSavedProjection(restored);
   return matches === true ? owner : undefined;
 }
-function baseAdministration(
+// Modifier extensions own phase, predicate and allocation metadata. Decode
+// them only when present and share the empty classification across rows.
+function administrationModifiers(
   raw: FhirDosage | FhirR6Dosage | EzDosage,
-  format: "r5" | "r6",
-  sourceContext = false
-): CanonicalAdministration {
-  const input = raw as EzDosage;
-  const target = format === "r6" ? (raw as FhirR6Dosage).site?.concept : input.site;
+  format: "r5" | "r6"
+) {
   let phaseOrigin: CanonicalMeasure | undefined,
     phaseStart: CanonicalBoundary | undefined,
     phaseEnd: CanonicalBoundary | undefined,
@@ -773,6 +772,59 @@ function baseAdministration(
         break;
     }
   }
+  return {
+    phaseOrigin, phaseStart, phaseEnd, phaseOriginIssue, sourceMember, phasePredecessors,
+    onsetReference, onsetDays, missingContexts, contextIssue, anchored, choiceMarker, predicateMarker,
+    datesMarker, cycleMarker, delayMarker, conditionTarget, doseAllocation
+  };
+}
+
+const NO_ADMINISTRATION_MODIFIERS: Partial<ReturnType<typeof administrationModifiers>> = { phaseOriginIssue: false };
+
+function applyR5DoseLimits(output: CanonicalAdministration, input: EzDosage): void {
+  let limits: CanonicalDoseLimit[] | undefined, sourceMaxima: FhirExtension[] | undefined;
+  for (let index = 0; index < (input.maxDosePerPeriod?.length ?? 0); index++) {
+    const maximum = input.maxDosePerPeriod![index];
+    if (maximum.numerator === undefined || maximum.denominator === undefined) {
+      const marker = retainField(R5_SOURCE_ONLY_MAXIMUM_URL, maximum);
+      marker.extension!.push({ url: "r5Position", valueInteger: index });
+      (sourceMaxima ??= []).push(marker);
+      continue;
+    }
+    // Retained R5 safety replaces these limits; keep only source-only markers here.
+    if (input.safety) continue;
+    (limits ??= []).push({
+      scope: "period",
+      amount: measureFromR5(maximum.numerator),
+      period: measureFromR5(maximum.denominator),
+      provenance: maximum,
+    });
+  }
+  if (sourceMaxima) output.provenance!.data = {
+    ...input, extension: [...(input.extension ?? []), ...sourceMaxima],
+  };
+  if (!input.safety && input.maxDosePerAdministration)
+    (limits ??= []).push({
+      scope: "administration",
+      amount: measureFromR5(input.maxDosePerAdministration),
+    });
+  if (!input.safety && input.maxDosePerLifetime)
+    (limits ??= []).push({ scope: "lifetime", amount: measureFromR5(input.maxDosePerLifetime) });
+  if (limits) output.limits = limits;
+}
+
+function baseAdministration(
+  raw: FhirDosage | FhirR6Dosage | EzDosage,
+  format: "r5" | "r6",
+  sourceContext = false
+): CanonicalAdministration {
+  const input = raw as EzDosage;
+  const target = format === "r6" ? (raw as FhirR6Dosage).site?.concept : input.site;
+  const {
+    phaseOrigin, phaseStart, phaseEnd, phaseOriginIssue, sourceMember, phasePredecessors,
+    onsetReference, onsetDays, missingContexts, contextIssue, anchored, choiceMarker, predicateMarker,
+    datesMarker, cycleMarker, delayMarker, conditionTarget, doseAllocation
+  } = raw.modifierExtension?.length ? administrationModifiers(raw, format) : NO_ADMINISTRATION_MODIFIERS;
   const conditionInput = predicateMarker
     ? { modifierExtension: [predicateMarker], condition: input.condition }
     : input.condition?.length
@@ -915,37 +967,8 @@ function baseAdministration(
     output.contextIssue = contextIssue;
   }
   if (sourceTextVerified !== undefined) output.provenance!.sourceTextVerified = sourceTextVerified;
-  if (format === "r5") {
-    let limits: CanonicalDoseLimit[] | undefined, sourceMaxima: FhirExtension[] | undefined;
-    for (let index = 0; index < (input.maxDosePerPeriod?.length ?? 0); index++) {
-      const maximum = input.maxDosePerPeriod![index];
-      if (maximum.numerator === undefined || maximum.denominator === undefined) {
-        const marker = retainField(R5_SOURCE_ONLY_MAXIMUM_URL, maximum);
-        marker.extension!.push({ url: "r5Position", valueInteger: index });
-        (sourceMaxima ??= []).push(marker);
-        continue;
-      }
-      // Retained R5 safety replaces these limits; keep only source-only markers here.
-      if (input.safety) continue;
-      (limits ??= []).push({
-        scope: "period",
-        amount: measureFromR5(maximum.numerator),
-        period: measureFromR5(maximum.denominator),
-        provenance: maximum,
-      });
-    }
-    if (sourceMaxima) output.provenance!.data = {
-      ...raw, extension: [...(raw.extension ?? []), ...sourceMaxima],
-    };
-    if (!input.safety && input.maxDosePerAdministration)
-      (limits ??= []).push({
-        scope: "administration",
-        amount: measureFromR5(input.maxDosePerAdministration),
-      });
-    if (!input.safety && input.maxDosePerLifetime)
-      (limits ??= []).push({ scope: "lifetime", amount: measureFromR5(input.maxDosePerLifetime) });
-    if (limits) output.limits = limits;
-  }
+  if (format === "r5" && (input.maxDosePerPeriod?.length ||
+      input.maxDosePerAdministration || input.maxDosePerLifetime)) applyR5DoseLimits(output, input);
   if (sourceContext) {
     output.syntax = deserializeCanonicalContext({
       text: raw.text,
