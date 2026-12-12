@@ -407,12 +407,15 @@ export function boundaryEventWording(
     const display = coding.display?.trim();
     if (display) { context = display; break; }
   }
-  // A translation of the whole boundary is independent of any live
-  // displacement. Only an event label may fill the event argument.
-  const whole = boundary.anchor === "coded-event" || boundary.anchor === "resource-reference" ||
-    boundary.anchor === "definition" || boundary.anchor === "path"
+  // A coded event already owns its localized name. Its source clause may
+  // describe a superseded position. At a reference, definition or path the
+  // independent description can identify which occurrence the offset uses.
+  const external = boundary.anchor === "resource-reference" || boundary.anchor === "definition" || boundary.anchor === "path";
+  const whole = external && (boundary.displacement?.value !== undefined || boundary.displacementRange)
     ? boundaryDescriptionText(boundary, locale)
-    : undefined;
+    : external || boundary.anchor === "coded-event"
+      ? getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale)
+      : undefined;
   if (!context && !whole) for (const coding of boundary.contextCode?.coding ?? []) {
     const code = coding.code?.trim();
     if (code) { context = code; break; }
@@ -1384,6 +1387,8 @@ function formatCanonicalBaseNative(
     ? selectedText : undefined;
   const ranges: string[] = [];
   const primaryAmount = primaryAdministrationAmount(a);
+  if (displayClause.dose?.range && primaryAmount?.range && doseRangeNeedsEndpointPreview(primaryAmount.range, env.locale))
+    displayClause = Object.assign({}, displayClause, { dose: undefined });
   const labelled = Boolean(a.amounts?.length && !primaryAmount);
   // The ordered Coding selects the primary quantity; independently authored
   // role wording still qualifies that same administration.
@@ -1420,14 +1425,15 @@ function formatCanonicalBaseNative(
         (formatDose.call(env.localization, dose, style, scope) ??
           resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? fallback));
     }
-    if (amount.range && (labelled || doseRangeNeedsEndpointPreview(amount.range))) {
+    if (amount.range && (labelled || doseRangeNeedsEndpointPreview(amount.range, env.locale))) {
       const text = rateRangePreview(amount.range, env.locale);
       if (text) {
         let dose: CanonicalDoseExpr | string = text;
-        if (!doseRangeNeedsEndpointPreview(amount.range)) {
+        if (!doseRangeNeedsEndpointPreview(amount.range, env.locale)) {
           const low = amount.range.low?.value !== undefined ? amount.range.low : undefined;
           const high = amount.range.high?.value !== undefined ? amount.range.high : undefined;
-          const unit = low?.unit || getDoseQuantityUnit(low) || high?.unit || getDoseQuantityUnit(high) || undefined;
+          const unit = measureUnitTranslation(low, env.locale) || low?.unit || getDoseQuantityUnit(low) ||
+            measureUnitTranslation(high, env.locale) || high?.unit || getDoseQuantityUnit(high) || undefined;
           dose = { range: { low: amount.range.low?.value, high: amount.range.high?.value }, unit };
         }
         ranges.push(amountLabel(amount, "dose", words, env.locale, amount === primaryAmount) + (formatDose.call(env.localization, dose, style, scope) ??

@@ -1104,7 +1104,10 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
       durationRange?.low?.value !== undefined && !getQuantityDurationUnit(durationRange.low) ||
       durationRange?.high?.value !== undefined && !getQuantityDurationUnit(durationRange.high)) return true;
   const missingSite = !dosage.site?.text && !dosage.site?.coding?.some(coding => coding.code);
-  if (missingSite && dosage.siteReference?.display) return true;
+  if (missingSite && dosage.siteReference) {
+    const site = dosage.siteReference as typeof dosage.siteReference & { _display?: FhirR6PrimitiveElement };
+    if (site.display || site._display && selectedCourseHeaderTranslation(site._display, options)) return true;
+  }
   if (dosage.modifierExtension?.some(extension => extension.url === PARALLEL_COMPONENT_PHASE_ORIGIN_URL ||
       extension.url === DOSAGE_DETAILS_R5_URL &&
       extension.extension?.some(child => child.url === "timingOffsets" ||
@@ -1152,6 +1155,9 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
       dosage.modifierExtension?.some(extension => extension.url === DOSAGE_EXCLUDED_DATES_R5_URL)) &&
       (options?.realizationMode !== "roundtrip" || dosage.extension?.some(isRenderedInstructionMarker))) return true;
   const range = primary?.doseRange;
+  // A compact R5 range has no slot for supplied endpoint labels.
+  if ((range?.low as { _unit?: FhirR6PrimitiveElement } | undefined)?._unit?.extension?.length ||
+      (range?.high as { _unit?: FhirR6PrimitiveElement } | undefined)?._unit?.extension?.length) return true;
   return Boolean(range && (getQuantityComparator(range.low) || getQuantityComparator(range.high) ||
     range.low?.value !== undefined && range.high?.value !== undefined &&
     (range.low.unit ?? getDoseQuantityUnit(range.low)) !==

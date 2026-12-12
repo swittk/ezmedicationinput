@@ -1461,12 +1461,23 @@ function codeableConceptTranslationI18n(
   const display = getPrimitiveTranslations(coding?._display, coding?.i18n);
   // A display supplies the whole reason when no independent concept wording
   // separates them. Explicit concept translations still precede this fallback.
-  const textFallback = fallback && display && (!concept?.text?.trim() ||
-    coding?.display && (normalizeSymptomKey(concept.text) === normalizeSymptomKey(coding.display) ||
-      // The stock translations belong to one registered symptom. A shared
-      // code alone cannot equate a generic display with a qualified reason.
-      defaultSymptomTextTranslations(codingSystemWithSnomedDefault(coding), coding.code, coding.display) === fallback))
-    ? withTranslationFallback(display, fallback) : fallback;
+  let textFallback = fallback;
+  if (fallback && display) {
+    const source = concept?.text?.trim();
+    if (!source || coding?.display && normalizeSymptomKey(source) === normalizeSymptomKey(coding.display)) {
+      textFallback = withTranslationFallback(display, fallback);
+    } else if (coding?.display &&
+        defaultSymptomTextTranslations(codingSystemWithSnomedDefault(coding), coding.code, coding.display) === fallback) {
+      // Distinct aliases may name the same finding. The authored name
+      // still wins in its own language over a translated coding display.
+      const translated: Record<string, string> = {};
+      for (const locale in display) {
+        const label = localizedValue(fallback, locale);
+        if (!label || normalizeSymptomKey(source) !== normalizeSymptomKey(label)) translated[locale] = display[locale];
+      }
+      textFallback = withTranslationFallback(translated, fallback);
+    }
+  }
   const text = getPrimitiveTranslations(concept?._text);
   return { text: withTranslationFallback(text, textFallback), display };
 }

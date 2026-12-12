@@ -429,20 +429,23 @@ export function describeAdministrationDuration(
     const endpoint = (quantity: NonNullable<typeof range.low>): string => {
       const unit = quantity.code ?? quantity.unit ?? "";
       const recognizedUnit = short ? undefined : getQuantityDurationUnit(quantity);
-      const translation = measureUnitTranslation(quantity, locale);
-      const separate = !short || translation !== undefined && translation !== unit;
-      if (separate) expanded = true;
-      const label = translation ?? (short ? quantity.unit ?? unit :
+      const translated = measureUnitTranslation(quantity, locale);
+      // Expanding a compact unit into words requires a separator. Preserve
+      // the existing compact layout of authored full-label ranges in every locale.
+      const word = short && translated && translated !== unit &&
+        (quantity.unit ?? unit) === getQuantityDurationUnit(quantity);
+      if (word) expanded = true;
+      const label = translated ?? (short ? quantity.unit ?? unit :
         (recognizedUnit && words.timeUnit(recognizedUnit, quantity.value)) || quantity.unit || unit);
       return (short ? quantity.comparator ?? "" : quantityComparatorText(quantity.comparator, text.locale)) +
-        (quantity.value === undefined ? "" : stripTrailingZero(quantity.value)) + (separate ? " " : "") + label;
+        (quantity.value === undefined ? "" : stripTrailingZero(quantity.value)) + (short && !word ? "" : " ") + label;
     };
     const low = range.low?.value !== undefined ? endpoint(range.low) : undefined;
     const high = range.high?.value !== undefined ? endpoint(range.high) : undefined;
-    const lead = text.administrationShortPrefix + (expanded ? " " : "");
-    if (low && high) return short ? lead + low + "-" + high : prefix + " " + low + text.range + high;
-    if (high) return short ? lead + (range.high?.comparator && range.high.comparator !== "~" ? "" : "<=") + high : prefix + " " + (range.high?.comparator && range.high.comparator !== "~" ? "" : text.upper) + high;
-    if (low) return short ? lead + (range.low?.comparator && range.low.comparator !== "~" ? "" : ">=") + low : prefix + " " + (range.low?.comparator && range.low.comparator !== "~" ? "" : text.lower) + low;
+    const shortPrefix = expanded ? text.administrationShortPrefix.replace(/\s*$/u, " ") : text.administrationShortPrefix;
+    if (low && high) return short ? shortPrefix + low + "-" + high : prefix + " " + low + text.range + high;
+    if (high) return short ? shortPrefix + (range.high?.comparator && range.high.comparator !== "~" ? "" : "<=") + high : prefix + " " + (range.high?.comparator && range.high.comparator !== "~" ? "" : text.upper) + high;
+    if (low) return short ? shortPrefix + (range.low?.comparator && range.low.comparator !== "~" ? "" : ">=") + low : prefix + " " + (range.low?.comparator && range.low.comparator !== "~" ? "" : text.lower) + low;
     return undefined;
   }
   const value = schedule?.administrationDuration;

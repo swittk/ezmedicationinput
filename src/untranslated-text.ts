@@ -7,7 +7,7 @@ import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, Cano
 import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical/course";
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { boundaryContextCoding, boundaryEventWording, sourceOnlyAdministrationText, courseNeedsAuthoredHeader, componentTranslation, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept } from "./canonical/format-course";
-import { registeredMethodManner, retainedNamedCycleText, selectedCycleDayOneWording } from "./format";
+import { measureUnitTranslation, registeredMethodManner, retainedNamedCycleText, selectedCycleDayOneWording } from "./format";
 import { translatedCadenceTime, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, temporalDisplayWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { qualifiedSiteDisplay, resolveBodySiteSpatialTargetText } from "./body-site-target";
@@ -376,7 +376,8 @@ function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, l
       ? getQuantityDurationUnit(limit.period) : undefined;
     const temporalWording = periodUnit && resolveCourseLanguage(locale).timeUnit(periodUnit, limit.period?.value);
     const period = limit.period as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined;
-    if (temporalWording && missingCompanionWording(period?._unit, locale)) return true;
+    if (temporalWording && period?._unit?.extension?.length && !measureUnitTranslation(period, locale) &&
+        firstTranslationContent(period._unit, label => getQuantityDurationUnit({ unit: label }) !== periodUnit)) return true;
     if ((limit.text?.trim() ? !suppliedTranslation(locale, metadata?._text)
           : missingCompanionWording(metadata?._text, locale)) ||
         untranslatedExpression(limit.expression, locale) || untranslatedMeasure(limit.amount, locale) ||

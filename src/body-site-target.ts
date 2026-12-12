@@ -594,14 +594,16 @@ export function bodySiteTextConflictsWithCoding(text: string, coding: Pick<FhirC
 /** Retain a display that qualifies the selected anatomy. The anatomical
  * target and its count still come from the original concept. */
 export function qualifiedSiteDisplay(
-  coding: Pick<FhirCoding, "display"> | undefined, anatomy: string | undefined
+  coding: Pick<FhirCoding, "code" | "display"> | undefined, anatomy: string | undefined
 ): string | undefined {
   const display = coding?.display?.trim();
-  if (!display || !anatomy || display === anatomy) return;
-  const label = normalizeBodySiteKey(display);
-  if (DEFAULT_BODY_SITE_SNOMED[label]) return;
-  const target = normalizeBodySiteKey(anatomy);
-  if (target && label !== target && (" " + label + " ").includes(" " + target + " ")) return display;
+  if (!display || !anatomy || !coding?.code) return undefined;
+  const key = normalizeBodySiteKey(anatomy);
+  const definition = DEFAULT_BODY_SITE_SNOMED[key];
+  if (!definition || definition.coding?.display === display) return undefined;
+  const wording = normalizeBodySiteKey(display);
+  if (key === wording || DEFAULT_BODY_SITE_SNOMED[wording]?.coding?.code === coding.code) return undefined;
+  return wording.startsWith(key + " ") ? display : undefined;
 }
 
 export function resolveBodySiteTargetText(
