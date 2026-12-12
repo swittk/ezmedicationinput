@@ -3157,9 +3157,17 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     // does the measured recipient require the selected On relation.
     if (heldOn && restriction && left.span.start <= boundary && right.span.end === ending &&
         (right.span.start === boundary || right.span.start === restriction.end)) {
+      // No daughter to the left of the Hold can contribute one of
+      // its weekdays. The first governed constraint must include
+      // the whole group before that group can modify the recipient.
+      const whole = restriction.held.length > 1 && left.span.start < boundary;
+      let first = true;
       for (const c of right.synsem.valence.temporal?.constraints ?? []) {
-        if (c.owner && selectedActionOrigin(c.owner) === following &&
-            c.value.dayOfWeek?.[0] === restriction.held[0] && c.sourceRange.start === time?.span?.start) return false;
+        if (!c.owner || selectedActionOrigin(c.owner) !== following || !c.value.dayOfWeek?.length) continue;
+        if (c.value.dayOfWeek[0] === restriction.held[0] && c.sourceRange.start === time?.span?.start) return false;
+        if (whole && first && (c.value.dayOfWeek[0] !== restriction.held[0] ||
+            c.sourceRange.start !== heldOn.tokens[0].sourceStart || c.sourceRange.end !== following?.span.end)) return false;
+        first = false;
       }
     }
     return true;
