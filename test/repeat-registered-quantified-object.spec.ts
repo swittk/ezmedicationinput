@@ -156,3 +156,51 @@ it.each(["twice daily", "2 times daily"])("retains the complete marked frequency
     expect(nextDueDoses(dosage, query)).toEqual([immediate]);
   }
 });
+
+it.each([
+  [lead + "repeat ", "2 times", "every morning", " PRN"],
+  [lead + "repeat ", "two times", "every morning", " PRN"],
+  [lead + "repeat ", "twice", "every morning", " PRN"],
+  [lead + "repeat ", "twice", "every morning", ""],
+  [lead + "repeat ", "once", "every night", " PRN"],
+  [lead + "repeat ", "2 times", "every morning and evening", " PRN"],
+  [lead + "repeat ", "2 times", "every morning", " for 3 days PRN"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "2 ครั้ง", "ทุกเช้า", " PRN"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "สองครั้ง", "ทุกเช้า", " PRN"]
+])("keeps the marked occurrence off the first administration in %s%s %s%s", (start, count, time, tail) => {
+  for (const dosage of views(start + count + " " + time + tail)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+    const args = row.syntax!.instructionGraph!.actions[0].args;
+    expect(args[0]).toMatchObject({ role: "object", text: count });
+    expect(args[1]).toMatchObject({ role: "time", text: time });
+    expect(args.some(a => a.role === "amount")).toBe(false);
+    if (tail) expect(args[args.length - 1]).toMatchObject({ role: "manner", text: "PRN" });
+    if (tail.includes("3 days")) expect(args[2]).toMatchObject({ role: "duration", text: "for 3 days" });
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    const label = formatSig(dosage, "long", { locale: start === lead + "repeat " ? "en" : "th", realizationMode: "normalized" });
+    expect(label.toLowerCase().split(count)).toHaveLength(2);
+  }
+});
+
+it.each([[true, true], [true, false], [false, false]])(
+  "does not let a marked count supply a second schedule with acceptsAmount=%s and definesDose=%s", (acceptsAmount, definesDose) => {
+    const options = { instructionActionMap: { retake: { ...retake, acceptsAmount, definesDose } } };
+    for (const dosage of views(lead + "retake twice every morning PRN", options)) {
+      const stages = importCanonicalCourse(dosage).stages;
+      expect(stages.map(s => s.administrations.length)).toEqual([1]);
+      const row = stages[0].administrations[0];
+      expect(row.asNeeded).toBeFalsy();
+      expect(row.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+        { role: "object", text: "twice" }, { role: "time", text: "every morning" }, { role: "manner", text: "PRN" }
+      ]);
+      expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+      if (!acceptsAmount) expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+      else expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
