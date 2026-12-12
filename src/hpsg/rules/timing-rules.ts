@@ -4183,9 +4183,7 @@ function unresolvedRelativeCourseEndSign(
   const rule = "hpsg.lex.instruction.relativeCourseEnd";
   return lexicalSign({
     type: "instruction-sign", rule, tokens,
-    synsem: { head: {}, valence: { instructions: [{ text: sourceText, evidence: [{
-      rule, lexicalCategory: "instruction", clinicalKind: "course-boundary", spans: [{ ...range, text: sourceText }]
-    }] }] },
+    synsem: { head: {}, valence: { instructions: [{ text: sourceText }] },
       cont: { clauseKind: "administration", clinicalAdjunct: {
         unresolved: true, localRanges: [range],
         evidence: [{ rule, kind: "unresolved", ranges: [range] }]

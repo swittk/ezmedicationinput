@@ -4,9 +4,9 @@ import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   BODY_SITE_BARE_NOMINAL_PREFIX_I18N, BODY_SITE_BARE_NOMINAL_PREFIXES, BODY_SITE_POSTPOSITIVE_MODIFIERS,
   ACTION_COORDINATION_CONNECTORS, ACTION_DIRECTIVE_PREFIXES, INSTRUCTION_QUANTITY_UNIT_LABELS,
   CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
+  FREQUENCY_SIMPLE_WORDS_DATA, FREQUENCY_NUMBER_WORDS_DATA, FREQUENCY_TIMES_WORDS_DATA, FREQUENCY_CONNECTOR_WORDS_DATA,
   mapIntervalUnit, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
-import { countFrequencyNominalAt } from "./hpsg/rules/timing-rules";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { hasDayOfWeekMeaning } from "./lexer/meaning";
 import { pushTextToken } from "./lexer/lex";
@@ -424,6 +424,14 @@ export function instructionSiteRelation(
   return relation ? localizeAdviceRelation(relation, input.locale) ?? relation : undefined;
 }
 
+/** A measured partitive follows its own amount. Keep preposed objects in
+ * their authored order when there is no such selection. */
+function amountPrecedesTheme(input: InstructionActionRealizationInput): boolean {
+  const amount = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.span;
+  const theme = input.frame.args.find(arg => arg.role === AdviceArgumentRole.Theme)?.span;
+  return !!amount && !!theme && amount.end <= theme.start;
+}
+
 function siteRelationObject(input: InstructionActionRealizationInput): string | undefined {
   // The producer selects the first daughter of each role; a later companion
   // must not erase an earlier target with the same role. Theme is preselected.
@@ -619,8 +627,19 @@ export function instructionDirectivePrefixCoversSource(
 function suppliedCadenceQualifier(tokens: readonly LexToken[], start: number, limit: number, lead: string): boolean {
   if (start + 1 === limit) return FREQUENCY_ADVERB_UNITS_DATA.has(lead);
   if (!EVERY_INTERVAL_TOKENS_DATA.has(lead)) {
-    const counted = countFrequencyNominalAt({ tokens, limit }, start);
-    return counted?.end === limit && !counted.unresolved && counted.schedule.periodUnit !== undefined;
+    // Only a complete registered frequency phrase can extend this label.
+    // Recognition of the label does not construct or select a schedule.
+    let cursor = start + 1;
+    if (!FREQUENCY_SIMPLE_WORDS_DATA[lead]) {
+      const token = tokens[start];
+      const count = token.kind === LexKind.Number ? token.value : FREQUENCY_NUMBER_WORDS_DATA[lead];
+      if (!count || count < 0 || cursor >= limit ||
+          !FREQUENCY_TIMES_WORDS_DATA.has(normalizeTokenLower(tokens[cursor++]))) return false;
+    }
+    if (cursor + 2 === limit && FREQUENCY_CONNECTOR_WORDS_DATA.has(normalizeTokenLower(tokens[cursor]))) cursor++;
+    if (cursor + 1 !== limit) return false;
+    const unit = normalizeTokenLower(tokens[cursor]);
+    return FREQUENCY_ADVERB_UNITS_DATA.has(unit) || !!mapIntervalUnit(unit);
   }
   // The selected label may qualify the anchor with a registered interval.
   // Consume the entire qualifier so an additional instruction stays intact.
@@ -1514,7 +1533,10 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     case "object-amount-material": {
       const object = siteRelationObject(c);
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}${renderEnglishAccompaniment(c, true)}${time ? ` ${time}` : ""}`;
+      const nominal = object && c.amount && amountPrecedesTheme(c)
+        ? " " + c.amount + " of " + object
+        : (object ? " " + object : "") + (c.amount ? " " + c.amount : "");
+      return c.label + nominal + renderEnglishAccompaniment(c, true) + (time ? " " + time : "");
     }
     case "prime": {
       const object = c.theme ?? c.container;
@@ -1702,7 +1724,10 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "object-amount-material": {
       const object = siteRelationObject(c);
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${renderThaiAccompaniment(c, true)}${time ?? ""}`;
+      const nominal = object && c.amount && amountPrecedesTheme(c)
+        ? " " + c.amount + " (" + object + ")"
+        : (object ?? "") + (c.amount ? " " + c.amount : "");
+      return c.label + nominal + renderThaiAccompaniment(c, true) + (time ?? "");
     }
     case "prime": {
       const object = c.theme ?? c.container;

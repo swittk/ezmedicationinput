@@ -329,14 +329,18 @@ function setContinuationBoundaries(
   if (prior?.courseEnd) delete prior.courseEnd;
   if (prior?.evidence?.some(isCourseBoundaryEvidence)) {
     clause.sourceProjectionVerified = false;
-    prior.evidence = prior.evidence.filter(item => !isCourseBoundaryEvidence(item));
-    // An unresolved relative end also has a readable instruction. Remove
-    // that selected occurrence only, preserving unrelated directions.
+    // The selected unresolved end has a readable instruction too. Its
+    // existing adjunct span identifies the corresponding occurrence.
     if (clause.additionalInstructions?.length) {
-      clause.additionalInstructions = clause.additionalInstructions.filter(instruction =>
-        !instruction.evidence?.some(item => item.clinicalKind === "course-boundary"));
+      for (const item of prior.evidence) {
+        if (!isCourseBoundaryEvidence(item) || item.clinicalKind !== "unresolved") continue;
+        const index = clause.additionalInstructions.findIndex(instruction =>
+          item.spans.some(span => span.text === instruction.text));
+        if (index >= 0) clause.additionalInstructions.splice(index, 1);
+      }
       if (!clause.additionalInstructions.length) delete clause.additionalInstructions;
     }
+    prior.evidence = prior.evidence.filter(item => !isCourseBoundaryEvidence(item));
   }
 
   const current = target.clinicalAdjuncts;
