@@ -470,6 +470,14 @@ export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem, nat
   return result;
 }
 
+/** A lexical measure proves uncertainty only while it is still
+ * contained in the Object of this selected Repeat occurrence. */
+export function selectedRepeatObjectMeasure(action: AdviceFrame): TextRange | undefined {
+  if (action.predicate.semanticClass !== "repeat" || !action.args[0] || !repeatObject(action.args[0])) return;
+  const object = action.args[0].span, measure = intrinsicActionDirective(action)?.possibleRepeatAmount?.span;
+  if (object && measure && object.start <= measure.start && measure.end <= object.end) return measure;
+}
+
 /** Repeat can select an earlier measured administration without restating
  * its Amount. A direct reference on a single member remains open.
  * Never copy the Dose into the action's argument list or schedule. */
@@ -530,42 +538,30 @@ export function selectedReviewOnlyFollowUp(
       occurrences.current(scope.condition.frames[0]) === action);
     const guarded = scope && action.force === AdviceForce.Sequence &&
       scope.condition.targetEnd <= scope.condition.sourceStart && predicateSelectsRepeat(action, scope.condition);
-    // A measured administration followed by an unresolved
-    // product and a real measure has no defensible complete total. Keep
-    // the Object intact, without promoting a second executable Dose.
-    let possibleAmount = false;
-    if (action.args[0] && repeatObject(action.args[0]) &&
-        (cadence || prnTime || (modal || guarded) && action.args.length === 1 ||
-          action.args.length === 2 && isElapsedRepeatReference(action.args[1]))) {
-      const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
-      const measure = intrinsicActionDirective(action)?.possibleRepeatAmount?.span;
-      const object = action.args[0].span;
-      if (prior && prior.end <= action.span.start && object && measure &&
-          object.start <= measure.start && measure.end <= object.end) {
-        if (prnTime || modal && action.args.length === 1 ||
-            action.args.length > 1 && synsem.head.schedule?.when?.[0] === EventTiming.Immediate) return true;
-        // A guarded Object still needs a link to its antecedent.
-        possibleAmount = modal || !!guarded && action.args.length === 1;
-      }
-    }
-    // A complete local predicate can guard an explicit Amount or a
-    // reference to the earlier dose. Neither provides an execution time.
-    if (guarded && (!action.args.length || action.args.length === 1 &&
+    // A measured product of unknown identity remains an Object.
+    // Its quantity cannot discharge a full supply calculation, nor
+    // does it independently license a second administration.
+    const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
+    const embedded = prior && prior.end <= action.span.start && selectedRepeatObjectMeasure(action);
+    const possibleAmount = !!embedded && (action.args.length === 1 || !!cadence || !!prnTime ||
+      action.args.length === 2 && (isElapsedRepeatReference(action.args[1]) || guarded && isRepeatTime(action.args[1])));
+    if (possibleAmount && (prnTime || modal && action.args.length === 1 ||
+        action.args.length > 1 && synsem.head.schedule?.when?.[0] === EventTiming.Immediate)) return true;
+    // The same selected conjunction or Then edge licenses a dependent
+    // nominal with or without an overt time daughter.
+    const direct = prior && prior.end <= action.span.start && (possibleAmount && action.args.length === 1 ||
+      guarded && (!action.args.length || action.args.length === 1 &&
         (action.args[0].role === AdviceArgumentRole.Amount && action.args[0].quantity?.unit ||
-         possibleAmount || repeatMedicationReference(action.args[0])))) {
-      const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
-      if (prior && prior.end <= action.span.start && (primary
-          ? selectedActionLink(synsem, primary, action)?.coordination === "conjunction"
-          : synsem.head.schedule?.when?.[0] === EventTiming.Immediate && actions[0] === action)) return true;
-    }
+         repeatMedicationReference(action.args[0]))));
+    if (direct && !primary && synsem.head.schedule?.when?.[0] === EventTiming.Immediate && actions[0] === action) return true;
     const argument = cadence || scope && action.args.find(isCadenceArgument) || action.args[action.args.length - 1];
     // A course before a cadence closes the same direct nominal. It
     // cannot itself establish a second scheduled administration.
     const boundary = choice && argument ? action.args.indexOf(argument) : -1;
     const complement = boundary > 0 && repeatCourse(action.args[boundary - 1])
       ? action.args[boundary - 1] : argument;
-    if (!argument || !selectsRepeatDose(action, possibleAmount || !!scope?.head.dose, complement) ||
-        !(isElapsedRepeatReference(argument) || (modal || choice || scope) && isRepeatTime(argument))) continue;
+    if (!direct && (!argument || !selectsRepeatDose(action, possibleAmount || !!scope?.head.dose, complement) ||
+        !(isElapsedRepeatReference(argument) || (modal || choice || scope) && isRepeatTime(argument)))) continue;
     // The Immediate Amount is an actual antecedent even when its verb
     // is omitted. An elapsed Repeat can select it without a THEN edge.
     // A modal or an alternative follow-up keeps that amount independent.
