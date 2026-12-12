@@ -18,7 +18,7 @@ import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRe
 import { guardedFollowUp, guardedPrnConjunct, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { bareEventTime, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
-import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
+import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { selectPreparedApplicationSite, selectedProcedureAmount, preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
@@ -5097,12 +5097,14 @@ function unifySelectedScheduleAndRelative(
   let leftTemporal = left.valence.temporal, rightTemporal = right.valence.temporal;
   // The method's typed valence selects an occurrence duration before schedule
   // slots unify. Thus a later independent course bound retains its own slot.
-  if (!instructionCondition && temporalContext?.clocks?.length) instructionActions = bindSelectedRelativeClockDaughters(
-    temporalContext.clocks, instructionActions, method, context.sourceText, left.cont, right.cont, temporalContext.coordinationRanges);
+  const clockPoints = !instructionCondition && temporalContext?.clocks?.length
+    ? sharedRelativeClockComplements(temporalContext.clocks, left, right) : temporalContext?.clocks;
+  if (!instructionCondition && clockPoints?.length) instructionActions = bindSelectedRelativeClockDaughters(
+    clockPoints, instructionActions, method, context.sourceText, left.cont, right.cont, temporalContext?.coordinationRanges);
   let constraints = temporalContext?.constraints?.length
     ? selectScheduleConstraintDaughters(temporalContext.constraints, instructionActions, dose, method) : undefined;
-  const clocks = temporalContext?.clocks?.length
-    ? selectClockDaughters(temporalContext.clocks, instructionActions, dose, method, instructionWithholding) : undefined;
+  const clocks = clockPoints?.length
+    ? selectClockDaughters(clockPoints, instructionActions, dose, method, instructionWithholding) : undefined;
   let eventAnchors = temporalContext?.eventAnchors?.length
     ? selectDirectEventAnchors(temporalContext.eventAnchors, eventSelections, instructionActions, dose, method) : undefined;
   const leftCadence = eventAnchors?.length ? selectDirectEventCadence(left, eventAnchors) : undefined;
@@ -9564,6 +9566,27 @@ function finalizeCombinedSynsem(
           edge.sourceRange.end <= edge.to.sourceRange.start &&
           directProcedureIndication(edge.from.action, synsem.valence,
             canPlanNativeUnification(context) ? context.sourceText : undefined)) return undefined;
+    }
+  }
+  // The actions connected by an explicit Then cannot also share the OR
+  // between Clock complements preceding that same sequence boundary.
+  if (operation === "coordinate-actions" && synsem.valence.temporal?.clocks?.length &&
+      synsem.valence.instructionCoordinations?.length) {
+    const points = synsem.valence.temporal.clocks;
+    const count = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
+    for (let i = 0; i < count; i++) {
+      const edge = relationView ? relationView.relationAtSlot(i) : synsem.cont.instructionRelations![i];
+      if (edge?.kind !== AdviceRelation.Then || edge.implicit || !edge.from.action || !edge.to.action) continue;
+      for (const choice of synsem.valence.instructionCoordinations) {
+        const link = choice.sourceRange;
+        if (choice.coordination === "disjunction" && link &&
+            selectedActionOrigin(edge.from.action) === selectedActionOrigin(choice.left) &&
+            selectedActionOrigin(edge.to.action) === selectedActionOrigin(choice.right) &&
+            points.some(p => p.sourceRange.end <= link.start &&
+              (p.relation === AdviceRelation.Before || p.relation === AdviceRelation.After)) &&
+            points.some(p => link.end <= p.sourceRange.start && p.sourceRange.end <= edge.sourceRange.start))
+          return undefined;
+      }
     }
   }
   // A timed medication pronoun following the very same measured Action

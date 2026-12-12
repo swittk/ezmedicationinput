@@ -33,7 +33,7 @@ import { internalPreparationCadence, selectedCadenceTimeArgument } from "./caden
 import { widerResultValence } from "./procedural-context";
 import { preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { coordinatedClockHead, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -8392,12 +8392,12 @@ function composeUtteranceDaughters(
       // administration lends its Method or unit.
       if (!link.condition && !link.phaseBoundary && right && !right.actionBinding &&
           (!right.unit || right.unit === left?.unit) && (!b.head.method || a.head.method === b.head.method) &&
-          a.head.schedule?.timeOfDay?.length &&
           b.valence.temporal?.eventAnchors?.length === 1) {
         const amount = b.valence.temporal.doseRanges, event = b.valence.temporal.eventAnchors[0];
         if (event.bare && !event.owner && amount?.length === 1 && amount[0].start === current.sourceRange.start &&
-            a.valence.temporal?.clocks?.some(clock => !clock.relation && clock.selectedScope === "administration" &&
-              clock.sourceRange.end <= link.sourceRange.start)) {
+            a.valence.temporal?.clocks?.some(clock => clock.sourceRange.end <= link.sourceRange.start &&
+              (a.head.schedule?.timeOfDay?.length && !clock.relation && clock.selectedScope === "administration" ||
+               clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After))) {
           // A shared independent directive can also be present on the
           // selected sign. The Amount identifies its own first token.
           const tokens = memberSigns.get(current)!.tokens;
@@ -10666,6 +10666,14 @@ function join(
     (eventFragment(successorSign) || pendingActivityTime(successorSign) || clockFragment(successorSign) ||
       alternativeTiming(successorSign));
   if (timeAlternative && !timeAlternativeAntecedent(predecessor)) return undefined;
+  // Bare clock complements selected by the preceding relational head
+  // cannot simultaneously elide a second independent administration.
+  if (timeAlternative && !connective.implicit) {
+    const next = successor.synsem.valence.temporal?.clocks?.[0];
+    if (next && successor.sourceRange.start === next.sourceRange.start &&
+        predecessor.synsem.valence.temporal?.clocks?.some(head =>
+          coordinatedClockHead(head, next, connective.sourceRange))) return undefined;
+  }
   // An explicitly coordinated external trigger and a fixed clock occupy
   // distinct times. Share only the overt administration head and Amount:
   // the Activity cannot use the first clock to discharge its own offset.

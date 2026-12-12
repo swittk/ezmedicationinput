@@ -746,6 +746,7 @@ export const HPSG_TYPE_SYSTEM = new HpsgTypeSystem([
   { name: "action-argument-feature", parents: ["top"], features: {
     ROLE: { valueType: "string", required: true }, RELATION: { valueType: "string" },
     RELATION_ALTERNATIVES: { valueType: "json" },
+    CLOCK_ALTERNATIVES: { valueType: "json" },
     CONCEPT: { valueType: "string" }, SITE_REFERENCE: { valueType: "boolean" }, VALUE: { valueType: "string", required: true },
     QUANTITY: { valueType: "json" }, CODING: { valueType: "json" }
   } },

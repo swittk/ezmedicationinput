@@ -894,6 +894,42 @@ export function selectTerminalTimeArgument(
     cont: { ...synsem.cont, instructionRelationMarkers: undefined } }, method, [frame]);
 }
 
+/** A shared relational head selects a bare coordinated Clock complement.
+ * An overt clock lead, approximation, Amount or independent directive on
+ * the right has its own interpretation. Keep the second point's own span. */
+export function coordinatedClockHead(
+  head: HpsgClockDaughter, next: HpsgClockDaughter, link: TextRange
+): AdviceArgument | undefined {
+  if (head.relation !== AdviceRelation.Before && head.relation !== AdviceRelation.After ||
+      head.sourceRange.end > link.start || link.end > next.sourceRange.start ||
+      next.relation || next.owner || !next.arguments?.length || next.values.length !== next.arguments.length) return;
+  const points = next.arguments, governor = head.arguments?.[0];
+  if (governor && governor.relation === head.relation &&
+      points[0].span?.start === next.sourceRange.start && points[points.length - 1].span?.end === next.sourceRange.end &&
+      points.every((point, i) => point.role === AdviceArgumentRole.Time && !hasAdviceArgumentFacts(point) &&
+        point.normalized === next.values[i])) return governor;
+}
+
+export function sharedRelativeClockComplements(
+  clocks: HpsgClockDaughter[], left: HpsgSynsem, right: HpsgSynsem
+): HpsgClockDaughter[] {
+  if (clocks.length < 2 || right.head.dose || right.head.method || right.valence.instructionActions?.length ||
+      left.cont.coordinationMarker && right.cont.coordinationMarker) return clocks;
+  const link = left.cont.coordinationMarker ?? right.cont.coordinationMarker;
+  if (!link?.sourceRange || link.implicit ||
+      link.coordination !== "disjunction" && link.coordination !== "conjunction") return clocks;
+  for (let i = 1; i < clocks.length; i++) {
+    const head = clocks[i - 1], next = clocks[i], relation = head.relation;
+    const governor = coordinatedClockHead(head, next, link.sourceRange);
+    if (!governor) continue;
+    const result = clocks.slice();
+    result[i] = { ...next, relation, arguments: next.arguments!.map(point => ({ ...point, relation,
+      ...(governor.quantity ? { quantity: governor.quantity } : {}) })) };
+    return result;
+  }
+  return clocks;
+}
+
 /** Only actual relative Clock daughters of one selected Action can form
  * a choice. Use the current marker and the links discharged in its two
  * daughters, so conjunctions stay inside their own alternative regardless
@@ -907,21 +943,33 @@ function relativeClockChoice(
   if (!marker.sourceRange || marker.implicit || marker.coordination !== "disjunction" &&
       !links?.some(edge => edge.coordination === "disjunction")) return;
   const span = { start: clocks[0].sourceRange.start, end: clocks[clocks.length - 1].sourceRange.end };
-  const first = action.args.findIndex(arg => arg === clocks[0].arguments?.[0] ||
+  // A provisional lexical Time can already cover the whole list. Its
+  // signed arguments replace that one slot only after every link closes.
+  const covering = action.args.find(arg => arg.role === AdviceArgumentRole.Time &&
+    arg.relation === clocks[0].relation && !arg.clockAlternatives && !arg.authoredPhrase &&
+    !hasAdviceArgumentFacts({ ...arg, relation: undefined }) && arg.span && span.start <= arg.span.start &&
+    arg.span.start < clocks[0].sourceRange.end && arg.span.end === span.end);
+  const first = action.args.findIndex(arg => arg === covering || arg === clocks[0].arguments?.[0] ||
     arg.clockAlternatives && arg.span?.start === span.start);
   if (first < 0) return;
   const options: NonNullable<AdviceArgument["clockAlternatives"]> = [];
   let cursor = first, joined = false;
   for (let i = 0; i < clocks.length; i++) {
     const clock = clocks[i], range = clock.sourceRange, part = action.args[cursor];
-    if (!part || clock.arguments?.length !== 1 || clock.values.length !== 1 ||
+    if (!part || !clock.arguments?.length || clock.arguments.length !== clock.values.length ||
         clock.relation !== AdviceRelation.Before && clock.relation !== AdviceRelation.After) return;
-    if (part === clock.arguments[0]) cursor++;
+    if (part === covering) {
+      if (i === clocks.length - 1) cursor++;
+    } else if (part === clock.arguments[0]) {
+      if (!clock.arguments.every((point, j) => point === action.args[cursor + j])) return;
+      cursor += clock.arguments.length;
+    }
     else if (part.clockAlternatives && part.span && part.span.start <= range.start && range.end <= part.span.end) {
       if (range.end === part.span.end) cursor++;
     } else return;
-    const quantity = clock.arguments[0].quantity;
-    const limit = { relation: clock.relation, time: clock.values[0], ...(quantity ? { quantity } : {}) } as const;
+    const relation = clock.relation;
+    const limits = clock.arguments.map((arg, j) => ({ relation, time: clock.values[j],
+      ...(arg.quantity ? { quantity: arg.quantity } : {}) } as const));
     if (i) {
       const previous = clocks[i - 1].sourceRange;
       const between = (r: TextRange) => previous.end <= r.start && r.end <= range.start;
@@ -930,12 +978,14 @@ function relativeClockChoice(
       if (!edge || edge.implicit) return;
       if (current) joined = true;
       if (edge.coordination === "conjunction") {
-        (options[options.length - 1].and ??= []).push(limit);
+        (options[options.length - 1].and ??= []).push(...limits);
         continue;
       }
       if (edge.coordination !== "disjunction") return;
     }
-    options.push(limit);
+    // One lexical timeOfDay list is conjunctive. Preserve that operand
+    // inside its disjunct instead of promoting the remaining points.
+    options.push(limits.length === 1 ? limits[0] : { ...limits[0], and: limits.slice(1) });
   }
   if (!joined || options.length < 2) return;
   const args = action.args.slice();
