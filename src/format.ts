@@ -1002,12 +1002,12 @@ export function formatNativeCanonicalClause(
       authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, note, displayedWarnings);
   }
   const words = resolveCourseLanguage(localization?.locale, undefined, localization);
-  // Keep both incompatible declarations in the review note, rather than
-  // presenting either as an executable cadence. The independent code and
-  // repeat prove the conflict; the label contributes wording only.
+  // Preserve the clocks, anchors and eligible weekdays separately from a
+  // proven conflict between the numeric recurrence and its daily code.
+  // The original label supplies wording only.
   const timing = clause.schedule;
   if (timing?.timingCode && timing.frequency && timing.period && timing.periodUnit &&
-      !timing.when?.length && !timing.timeOfDay?.length && !timing.calendarEvents?.length &&
+      !timing.calendarEvents?.length &&
       conflictingDailyCadence(timing.timingCode, timing) && !timingPreviewDescriptor(timing.timingCode)?.when?.length) {
     const period = timing.period + " " + (words.timeUnit(timing.periodUnit, timing.period) ?? timing.periodUnit);
     const wording = [timing.timingCode, words.administrations(String(timing.frequency), period)];
