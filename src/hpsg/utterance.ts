@@ -29,7 +29,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
 import { boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -7344,7 +7344,8 @@ function composeUtteranceDaughters(
           closedDirectProcedure(successor.synsem, true)) {
         const steps = prior.synsem.valence.instructionActions;
         const last = steps?.[steps.length - 1];
-        const recurring = last && pendingRepeatCadence(prior.synsem, last, link.sourceRange.start);
+        const recurring = last && (pendingRepeatCadence(prior.synsem, last, link.sourceRange.start) ||
+          measuredPrnRepeatCadence(prior.synsem, last, link.sourceRange.start));
         if (last && steps && (recurring || elapsedRepeatHead(last))) {
           const owner = prior.synsem.head.dose.actionBinding;
           const amount = !owner && !prior.synsem.head.method && prior.synsem.valence.temporal?.doseRanges?.[0];

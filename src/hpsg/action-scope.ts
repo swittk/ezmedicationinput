@@ -75,6 +75,22 @@ export function measuredRepeatBinding(target: HpsgSynsem) {
       action.predicate.semanticClass === "repeat" && action.args[0] === binding.argument) return binding;
 }
 
+/** An independently dose-defining Repeat can carry its own indicated
+ * schedule. Both the condition and the recurrence close before OR. */
+export function measuredPrnRepeatCadence(s: HpsgSynsem, first: AdviceFrame, end: number): boolean {
+  const indication = s.valence.prn?.sourceRange, ranges = s.valence.temporal?.recurrenceRanges;
+  if (!indication || indication.end > end || ranges?.length !== 1 || ranges[0].end > end ||
+      first.span.end > ranges[0].start || first.span.end > indication.start) return false;
+  const measured = measuredRepeatBinding(s);
+  if (!measured || selectedActionOrigin(measured.frame) !== selectedActionOrigin(first)) return false;
+  return !!s.valence.instructionConditionAntecedents?.some(guard => guard.prnReading &&
+    guard.frames.length === 1 && selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(first) &&
+    guard.targetStart === first.span.start && guard.targetEnd <= guard.sourceStart &&
+    guard.sourceStart === indication.start && guard.sourceEnd === indication.end) ||
+    !!s.valence.prn?.instructionArguments?.some(arg => arg.role === AdviceArgumentRole.Manner &&
+      arg.span?.start === indication.start && arg.span.end === indication.end);
+}
+
 /** A postposed indication belongs to the measured Repeat selected by
  * its own predicate. A different PRN on the preceding dose stays separate. */
 export function postposedRepeatIndication(
@@ -1914,7 +1930,8 @@ export function selectedInstructionCondition(
         (conditionMarker.sourceRange.end <= first.sourceStart ||
           last.sourceEnd <= daughter.sourceStart && daughter.prnReading &&
           conditionMarker.coordination === "disjunction" &&
-          targetSign.synsem.valence.instructionActions?.some(isDirectElapsedRepeat))))
+          (targetSign.synsem.valence.instructionActions?.some(isDirectElapsedRepeat) ||
+            targetSign.synsem.valence.temporal?.independentCadence && measuredRepeatBinding(targetSign.synsem)))))
     return undefined;
   const marker = targetSign.synsem.cont.coordinationMarker;
   // A postposed indication can conjoin with a schedule or alternate
