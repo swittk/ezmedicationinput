@@ -3920,6 +3920,19 @@ function bindEvent(
       dischargedRelation ||= !!frame.relation && frame.relation === argument.relation;
       continue;
     }
+    // A measured nominal phase can contain another possible Action.
+    // The chosen schedule owns that Activity, including any provisional
+    // prefix ending before the inner head. Other arguments stay local.
+    if (event.representation === "schedule" && event.daughters.length === 1 &&
+        event.daughters[0].nominal.eventPhase === "nominal" && event.daughters[0].quantity &&
+        event.timing?.schedule.activityTiming?.length === 1 &&
+        argument.role === AdviceArgumentRole.Activity && argument.span && !argument.quantity &&
+        argument.relation === event.daughters[0].relation && unannotatedCoordinatedArgument(argument) &&
+        argument.span.start === context?.sourceTokens?.[event.daughters[0].nominal.start]?.sourceStart &&
+        argument.span.end <= event.source.end) {
+      dischargedRelation ||= !!frame.relation && frame.relation === argument.relation;
+      continue;
+    }
     // A provisional Activity can extend beyond the actual meal or lie
     // entirely within its coordinated calendar phrase. The selected
     // temporal daughter owns that relation in both cases.

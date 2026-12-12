@@ -1895,7 +1895,7 @@ export class NativeRelationAdmissionHash {
     let count = 5;
     if (n.event !== undefined) { hash = (hash + Math.imul(K_EVENT ^ hashStructuredValue(n.event, this.values), 0x01000193)) >>> 0; count++; }
     if (n.modifiedMealState !== undefined) { hash = (hash + Math.imul(K_MODIFIED_MEAL_STATE ^ hashBool(n.modifiedMealState), 0x01000193)) >>> 0; count++; }
-    if (n.eventPhase !== undefined) { hash = (hash + Math.imul(K_EVENT_PHASE ^ hashBool(n.eventPhase), 0x01000193)) >>> 0; count++; }
+    if (n.eventPhase !== undefined) { hash = (hash + Math.imul(K_EVENT_PHASE ^ hashStr(n.eventPhase), 0x01000193)) >>> 0; count++; }
     if (n.argument !== undefined) { hash = (hash + Math.imul(K_ARGUMENT ^ this.hashAdviceArgument(n.argument), 0x01000193)) >>> 0; count++; }
     if (n.temporalActivity !== undefined) {
       const ta = n.temporalActivity;

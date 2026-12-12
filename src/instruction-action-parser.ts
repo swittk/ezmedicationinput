@@ -7695,7 +7695,7 @@ export function instructionActionLexicalCandidates(
         // governor inside the duration-activity construction. A separately
         // governed elapsed duration remains independent.
         if (definition.semanticClass === "stop" && definition.argumentParser === "duration-activity" &&
-            activity?.activity && activity.end === end && !activity.hasEventPhase &&
+            activity?.activity && activity.end === end && !activity.phase &&
             activityRelationStart !== undefined && activityRelationStart > argumentStart &&
             !ACTION_DURATION_LEAD_TOKENS.has(key(parts[argumentStart]))) {
           const relation = actionArgumentRelation(key(parts[activityRelationStart]));

@@ -1,5 +1,5 @@
 import { canPlanNativeUnification, nativeDependencyOptions } from "./native-unification-context";
-import { closedCadenceNominalEnd, countFrequencyNominalAt } from "./rules/timing-rules";
+import { closedCadenceNominalEnd, countFrequencyNominalAt, timeOfDayRule } from "./rules/timing-rules";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
 import { opaqueWorkflowArgument, selectedVerbalActivitySite } from "./action-binding";
 import type { HpsgLexicalClosure } from "./chart";
@@ -61,8 +61,8 @@ export interface HpsgEventNominal {
   argument?: AdviceArgument;
   /** A registered activity or complete phase nominal selected by the lexical daughter. */
   temporalActivity?: CanonicalActivityTimingExpr["activity"];
-  /** An actual registered phase qualifier keeps an unresolved whole-activity trigger. */
-  eventPhase?: true;
+  /** The nominal can anchor a measure. A predicate remains a clause. */
+  eventPhase?: "nominal" | "verbal";
   /** Registered compounds are more specific lexical entries than their event prefix. */
   specificity: number;
   /** Selected nominal-internal material adjuncts retain their complete daughter scope. */
@@ -358,31 +358,47 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
   const registeredActivity = activityEventNominalAt(context, start);
   let workflowNominal: HpsgEventNominal | undefined;
   let workflowNominalIndex = 0;
+  let phaseEnd = start;
   if (registeredActivity && available(context, start, registeredActivity.end)) {
-    const { activity, hasEventPhase, end } = registeredActivity;
+    const { activity, phase } = registeredActivity;
+    // A directly qualified phase is the whole Event. Its Clock is
+    // inside the reference and cannot schedule the medication by itself.
+    const relation = phase && start > 0
+      ? mealRelationFromToken(normalizeTokenLower(context.tokens[start - 1])) : undefined;
+    let end = registeredActivity.end;
+    if (relation === "before" || relation === "after") {
+      // The ordinary clock grammar owns list separators, complete numeric
+      // times and competing dose tokens. Never detach one list member.
+      const clock = end < context.limit && timeOfDayRule().match(context, end)[0];
+      if (clock && clock.synsem.head.schedule?.timeOfDay?.length &&
+          available(context, end, clock.span.end)) end = clock.span.end;
+      const next = context.tokens[end];
+      if (end === context.limit || end > registeredActivity.end || next?.kind === LexKind.Punctuation ||
+          next?.kind === LexKind.Separator || next && coordinationConnectorKind(normalizeTokenLower(next)) !== "unknown")
+        phaseEnd = end;
+    }
     const text = source(context, start, end);
-    // The complete phase is an unresolved Activity trigger, never the coded
-    // start of its underlying noun. Keep the actual phase distinction so an
-    // offset consumer cannot turn that unresolved phase into a measured anchor.
-    const temporalActivity = activity && !hasEventPhase
+    // The entire phase supplies its own text. A code for the underlying
+    // activity alone would identify a different anchor.
+    const temporalActivity = activity && !phase
       ? { text: activity.display, i18n: activity.i18n, coding: activity.coding }
       : { text };
     const existing = result.filter(nominal => nominal.kind === "activity" && nominal.end === end);
     if (existing.length) for (const nominal of existing) {
       nominal.temporalActivity = temporalActivity;
-      if (hasEventPhase) nominal.eventPhase = true;
+      if (phase) nominal.eventPhase = phase;
     }
     else {
       // Keep the registered noun's complete concept identity on its selected argument.
-      const argument = activity && !hasEventPhase
+      const argument = activity && !phase
         ? nominalArgument(context, registeredActivity.start, end) : undefined;
       const nominal: HpsgEventNominal = { start, end, kind: "activity", lead, temporalActivity,
-        ...(hasEventPhase ? { eventPhase: true as const } : {}),
+        ...(phase ? { eventPhase: phase } : {}),
         argument: argument ? { ...argument, text } : { role: AdviceArgumentRole.Activity, text,
-          ...(activity && !hasEventPhase ? { normalized: activity.display,
+          ...(activity && !phase ? { normalized: activity.display,
             i18n: activity.i18n, coding: activity.coding } : {}) },
         specificity: nominalSpecificity(context, start, end, 3) };
-      if (activity || hasEventPhase) result.push(nominal);
+      if (activity || phase) result.push(nominal);
       else {
         // A workflow word is a nominal fallback, not another procedural body.
         // Defer its admission to the existing Action lookup below, preserving
@@ -452,7 +468,9 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
       if (directSite && end >= registeredActivity!.end) break;
       // An unresolved nominal is a lexical fallback. An exact registered or
       // already typed nominal at this span supplies its own reading.
-      if (result.some(nominal => nominal.end === end + 1)) continue;
+      // The open complement cannot stop inside an attested phase.
+      // A registered shorter nominal already has its own daughter above.
+      if (end + 1 < phaseEnd || result.some(nominal => nominal.end === end + 1)) continue;
       // A complete accompaniment already ends at this cut. Its open
       // fallback cannot absorb the count of an adjacent recurrence and
       // leave only its period. Longer registered nouns were added above.
@@ -670,7 +688,7 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
       : source(context, daughters[0].nominal.start, selection.end),
     relation: AdviceRelation.Without, span: sourceRange(context, daughters[0].nominal.start, selection.end)
   }];
-  if (single?.nominal.temporalActivity && !single.nominal.eventPhase && single.nominal.argument && quantity?.minutes !== undefined &&
+  if (single?.nominal.temporalActivity && single.nominal.eventPhase !== "verbal" && single.nominal.argument && quantity?.minutes !== undefined &&
       !single.immediateSource && (single.relation === "before" || single.relation === "after")) {
     // The actual measure daughter and registered nominal retain their separate
     // argument identities when the governing action selects local timing.
@@ -859,7 +877,7 @@ function selectedActivityTiming(selection: HpsgEventSelection): CanonicalActivit
   const daughter = selection.daughters[0], activity = daughter.nominal.temporalActivity;
   const relation = daughter.relation;
   const quantity = daughter.quantity;
-  if (!activity || daughter.unresolved || quantity && (quantity.minutes === undefined || daughter.nominal.eventPhase) ||
+  if (!activity || daughter.unresolved || quantity && (quantity.minutes === undefined || daughter.nominal.eventPhase === "verbal") ||
       daughter.nominal.adjuncts?.length || daughter.nominal.locations?.length ||
       daughter.nominal.actionSynsem?.valence.instructionActions?.some(action => action.args.length) ||
       relation !== "before" && relation !== "after") return undefined;

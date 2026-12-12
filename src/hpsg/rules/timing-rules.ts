@@ -1592,10 +1592,12 @@ export function semanticActivityWindowAt(
   const relation = resolveActionRelationSurface(normalizeTokenLower(context.tokens[start]));
   if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
   const nominal = activityEventNominalAt(context, start + 1);
-  if (!nominal?.activity) return undefined;
+  // A complete phase can be measured without a code for its workflow.
+  // Keep the full nominal as the anchor and leave its clock unresolved.
+  if (!nominal || !nominal.activity && nominal.phase !== "nominal") return undefined;
   const tokens = tokensAvailable(context, start, nominal.end - start);
   return tokens ? { definition: undefined, tokens, relation,
-    activity: nominal.hasEventPhase ? undefined : nominal.activity } : undefined;
+    activity: nominal.phase ? undefined : nominal.activity } : undefined;
 }
 
 export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
@@ -3308,11 +3310,11 @@ function codedCourseStartCondition(context: HpsgClauseContext, start: number): H
   let next = start + 1;
   if (context.tokens[next] && EVENT_PREPOSITIONS.has(normalizeTokenLower(context.tokens[next]))) next++;
   const nominal = activityEventNominalAt(context, next);
-  if (!nominal || !nominal.activity && !nominal.hasEventPhase) return undefined;
+  if (!nominal || !nominal.activity && !nominal.phase) return undefined;
   const trailing = eventBoundaryClockAt(context, nominal.end, lead);
   const endIndex = trailing?.endIndex ?? nominal.end;
   const end = context.tokens[endIndex - 1].sourceEnd;
-  const activity = nominal.hasEventPhase ? undefined : nominal.activity;
+  const activity = nominal.phase ? undefined : nominal.activity;
   return eventCourseBoundarySign(context, start, endIndex, "Start", trailing
     ? clockQualifiedBoundaryActivity(activity, context.state.input.slice(context.tokens[next].sourceStart, end))
     : activity);
@@ -3353,9 +3355,9 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
     }
     if (!definition || definition.kind === "event" && context.tokens[next + nominalLength])
       event = activityEventNominalAt(context, next);
-    if (event?.hasEventPhase && event.end > next + nominalLength) definition = undefined;
+    if (event?.phase && event.end > next + nominalLength) definition = undefined;
     if (!definition) {
-      if (!event || !event.activity && !event.hasEventPhase) return undefined;
+      if (!event || !event.activity && !event.phase) return undefined;
       nominalLength = event.end - next;
     }
   }
@@ -3370,7 +3372,7 @@ function codedCourseEndCondition(context: HpsgClauseContext, start: number): Hps
   const sourceText = context.state.input.slice(lead.sourceStart, end);
   if (!definition) {
     if (!event) return unresolvedRelativeCourseEndSign(context, start, endIndex);
-    const activity = event.hasEventPhase ? undefined : event.activity;
+    const activity = event.phase ? undefined : event.activity;
     // A clock qualifies the complete event text, not its selected concept.
     // Head labels stay with the coding; they cannot replace the full nominal.
     const qualifiedActivity = clock || trailingClock
