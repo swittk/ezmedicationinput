@@ -1791,13 +1791,14 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       // Starting from a full root, adjacency propagates the exterior
       // endpoints and these four tests re-establish them at each gap.
       let requestsConnected = !requestedDaughters.size;
-      if (!requestsConnected && staged && !sections) {
+      if (!requestsConnected && staged && (!sections || sections.unrestricted)) {
         requestsConnected = true;
         requests: for (const [start, entries] of requestedDaughters) {
           for (const entry of entries) {
             const head = entry.owner.sign;
             if (!head || !staged.prefix[head.span.start] || !staged.suffix[head.span.end] ||
-                !staged.prefix[start] || !staged.suffix[entry.end]) {
+                !staged.prefix[start] || !staged.suffix[entry.end] ||
+                sections && !sections.unrestricted!(Math.min(head.span.start, start), Math.max(head.span.end, entry.end))) {
               requestsConnected = false;
               break requests;
             }

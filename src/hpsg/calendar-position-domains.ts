@@ -36,10 +36,16 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
     // Preserve the full staged rank relation when the lexical
     // selector itself competes with interior constituents.
     if (utterance) return;
-    // An interior Amount with its own selected predicate is an
-    // independent lexical entrance, even at identical numeric values.
+    // Distinct arguments of the same predicate remain separate
+    // requests in the first member, with their own source spans.
     for (let j = amount.span.start + 1; j < amount.span.end; j++)
-      if (starts[j]?.some(({ sign }) => sign?.synsem.head.dose?.actionBinding)) return;
+      for (const { sign } of starts[j] ?? []) {
+        const nested = sign?.synsem.head.dose;
+        if (!nested?.actionBinding) continue;
+        if (sign!.span.end !== amount.span.end || nested.value !== dose.value || nested.unit !== dose.unit ||
+            nested.range || nested.comparator || nested.defaulted || nested.actionBinding.preparation ||
+            selectedActionOrigin(nested.actionBinding.frame) !== selectedActionOrigin(action)) return;
+      }
     for (const { sign } of entrance) if (sign !== amount &&
         (sign?.type !== "event-modifier-sign" || sign.span.end >= amount.span.end ||
           sign.synsem.cont.eventSyntax?.kind !== "modifier" || sign.synsem.valence.instructionActions ||
@@ -48,7 +54,7 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
   for (let i = 1; i < limit; i++) if (tokens[i - 1].sourceEnd > tokens[i].sourceStart) return;
   const members: { end: number; day: string; when?: EventTiming; clock?: string; timeRange: TextRange; dayRange: TextRange; link?: HpsgSign }[] = [];
   const daysSeen = new Set<string>();
-  let low = amount.span.end, final = 0;
+  let low = amount.span.end, final = 0, extension = 0;
   let connective: "conjunction" | "disjunction" | undefined;
   // A measured position has both a governed Day argument and a local
   // Time. Bind the same two source ranges in either constituent order.
@@ -84,7 +90,16 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
     if (!daySign) return;
     const day = daySign.synsem.head.schedule!.dayOfWeek![0], end = preceding ? time.span.end : daySign.span.end;
     let link: HpsgSign | undefined;
-    for (const { sign } of starts[end] ?? []) {
+    // An optional duration can attach inside the last member or
+    // outside the whole coordination. Leave both scopes and all
+    // lexical alternatives inside its span to the staged grammar.
+    if (!utterance && members.length && starts[end]?.some(({ sign }) =>
+        sign?.type === "schedule-sign" && sign.synsem.valence.temporal?.durations?.length === 1 &&
+        (sign.span.end === limit || starts[sign.span.end]?.some(({ sign: marker }) =>
+          marker?.span.end === limit && marker.synsem.cont.instructionRelationMarkers?.length === 1 &&
+          marker.synsem.cont.instructionRelationMarkers[0].kind === "then" &&
+          marker.synsem.cont.instructionRelationMarkers[0].implicit)))) extension = end;
+    if (!extension) for (const { sign } of starts[end] ?? []) {
       if (!sign) continue;
       const c = sign.synsem.cont, marker = c.coordinationMarker;
       if (sign.type === "connector-sign" && (marker?.coordination === "conjunction" || marker?.coordination === "disjunction") && (!marker.implicit || marker.coordination === "conjunction") && marker.sourceRange &&
@@ -102,13 +117,13 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
     const dayRange = daySign.synsem.valence.temporal!.constraints![0].sourceRange;
     members.push({ end, day, when, clock, timeRange, dayRange, link });
     if (!link) {
-      if (end !== limit && final !== end) return;
+      if (end !== limit && final !== end && !extension) return;
       break;
     }
     low = link.span.end;
   }
   if (members.length < 2 || members[members.length - 1].link) return;
-  if (entrance.length > 1) {
+  if (entrance.length > 1 || extension) {
     // If adjacent positions can share a schedule, they must compete
     // as a single head as well as independently measured members.
     const projection = (m: typeof members[number]) => ({
@@ -128,7 +143,8 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
   for (let i = amount.span.end; i < limit; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign) continue;
     const { head: h, valence: v, cont: c, nonlocal } = sign.synsem;
-    if (h.dose || h.method || h.route || v.site || v.instructionActions?.length || v.instructionReferences?.length ||
+    const internal = extension && extension < i && h.dose && !h.dose.actionBinding;
+    if (h.dose && !internal || h.method || h.route || v.site || v.instructionActions?.length || v.instructionReferences?.length ||
         v.instructionCondition || v.prn || v.instructionWithholding?.length || c.guard || c.utterance ||
         nonlocal?.scopeRequirements?.length || sign.selectedScheduleDaughters?.length) return;
   }
@@ -139,11 +155,13 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
     // the independent product. A local mother containing one cannot
     // contribute to any of the spans ranked in completeProduct.
     const previous = i ? members[i - 1] : undefined;
-    if (previous) domainEnd.fill(-m.end, previous.end, previous.link!.span.end);
-    domainEnd.fill(m.end, previous?.link?.span.end ?? 0, next ? m.end : limit);
+    const bound = extension && !next ? limit : m.end;
+    if (previous) domainEnd.fill(-bound, previous.end, previous.link!.span.end);
+    domainEnd.fill(bound, previous?.link?.span.end ?? 0, next ? m.end : limit);
     boundary[m.end] = 1;
     if (m.link) boundary[m.link.span.end] = 1;
   }
+  if (extension) boundary.fill(1, extension);
   boundary[limit] = 1;
   const kind = connective === "disjunction" ? "alternative" : "coordination";
   let local = !!utterance;
