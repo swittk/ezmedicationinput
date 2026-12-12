@@ -94,3 +94,40 @@ it("does not infer another clock against a stated single daily count", () => {
     expect(calculateTotalUnits({ ...query, dosage: v }).totalUnits).toBe(1);
   }
 });
+
+it("uses the numeral in a daily interval without limiting its two stated clocks", () => {
+  for (const source of ["Take 1 tablet every 1 day at 08:00 and 20:00",
+    "Instill 1 drop right eye every 1 day at 08:00 and 20:00",
+    "Take 1 tablet at 08:00 and 20:00 every 1 day", "รับประทาน 1 เม็ด ทุก 1 วัน เวลา 08:00 และ 20:00 น."]) {
+    for (const dosage of views(source)) {
+      const before = structuredClone(dosage);
+      expect(nextDueDoses(dosage, query)).toEqual(["2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(2);
+      expect(dosage).toStrictEqual(before);
+    }
+  }
+});
+
+it("flags the merged subtotal only for an independently required daily count", () => {
+  for (const [source, required] of [
+    ["Take 1 tablet twice daily with dinner and at 22:00", true],
+    ["Take 1 tablet with dinner and at 22:00 twice daily", true],
+    ["รับประทาน 1 เม็ด วันละ 2 ครั้ง พร้อมอาหารเย็นและเวลา 22:00", true],
+    ["Take 1 tablet with dinner and at 22:00", false],
+    ["Take 1 tablet twice daily with dinner and at 22:00 for one dose", false]
+  ] as const) {
+    for (const dosage of views(source)) {
+      const before = structuredClone(dosage);
+      const opts = { ...query, eventClock: { CV: "22:00" } };
+      const first = nextDueDosesDetailed(dosage, opts)[0];
+      expect(first.time).toBe("2027-01-02T22:00:00+00:00");
+      expect(first.origins).toEqual([{ kind: "anchor", code: "CV" }, { kind: "clock", clock: "22:00:00" }]);
+      const total = calculateTotalUnits({ ...opts, dosage });
+      expect(total.totalUnits).toBe(1);
+      expect((total.explanation ?? "").includes("Review the clocks")).toBe(required);
+      const moved = calculateTotalUnits({ ...query, dosage, eventClock: { CV: "18:15" } });
+      expect(moved.explanation ?? "").not.toContain("Review the clocks");
+      expect(dosage).toStrictEqual(before);
+    }
+  }
+});
