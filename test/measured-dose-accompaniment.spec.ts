@@ -110,3 +110,18 @@ it.each([
     expect(calculateTotalUnits({ ...query, durationValue: 7, dosage }).totalUnits).toBe(total);
   }
 });
+
+it.each([
+  "Take 2 tablets after breakfast and 1 tablet after dinner, and at bedtime for 7 days",
+  "กิน 2 เม็ดหลังอาหารเช้า และ 1 เม็ดหลังอาหารเย็น และก่อนนอน 7 วัน"
+])("keeps both final times on the smaller dose and ends the entire course after one week in %s", source => {
+  const eventClock = { PCM: "08:00", PCV: "19:00", HS: "22:00" };
+  for (const dosage of views(source)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([2, 1]);
+    expect(rows.map(row => row.schedule?.recurrence?.anchors)).toEqual([["PCM"], ["PCV", "HS"]]);
+    const course = { ...query, dosage, eventClock, durationValue: 10 };
+    expect(nextDueDoses(dosage, course).map(time => time.slice(11, 16))).toEqual(["08:00", "19:00", "22:00", "08:00"]);
+    expect(calculateTotalUnits(course).totalUnits).toBe(28);
+  }
+});
