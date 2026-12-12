@@ -225,3 +225,22 @@ it("keeps a timed prohibition complete beside an independently coded warning", (
     }
   }
 });
+
+it("keeps the weekday on a measured prohibition and the separate bedtime dose daily", () => {
+  const warning = "No alcohol or taking 1 tablet daily on Mondays.";
+  const bedtime = "Take 2 capsules at bedtime.";
+  const query = { from, orderedAt: from, timeZone: "UTC", eventClock: { HS: "22:00" }, limit: 2 };
+  for (const source of [warning, warning + " " + bedtime, bedtime + " " + warning]) {
+    for (const input of views(source)) {
+      expect(formatSig(input, "long", en)).toContain("do not take 1 tablet once daily on Mondays");
+      expect(formatSig(input, "long", th)).toContain("ห้ามรับประทาน 1 เม็ดวันละครั้งทุกวันจันทร์");
+      expect(nextDueDoses(input, query)).toEqual(source === warning ? [] :
+        ["2027-01-01T22:00:00+00:00", "2027-01-02T22:00:00+00:00"]);
+    }
+  }
+  for (const input of views("No alcohol. Take 1 tablet daily on Mondays.")) {
+    expect(formatSig(input, "long", en)).toContain("Take 1 tablet orally once daily on Monday");
+    expect(nextDueDoses(input, { ...query, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } }))
+      .toEqual(["2027-01-04T08:00:00+00:00", "2027-01-11T08:00:00+00:00"]);
+  }
+});
