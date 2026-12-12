@@ -2609,6 +2609,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       const inner = domains;
       domains = {
         ...inner,
+        deferRank: inner.deferRank || outer.deferRank,
         admits: (a, b) => outer.admits(a, b) && inner.admits(a, b),
         admitsDaughters: outer.admitsDaughters ? (left, right, inventory) =>
           outer.admitsDaughters!(left, right, inventory) && inner.admitsDaughters?.(left, right, inventory) !== false :

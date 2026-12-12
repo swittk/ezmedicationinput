@@ -23,7 +23,7 @@ import { independentlyGuardedConjunct } from "./action-scope";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation } from "./instruction-relations";
-import { registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
+import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -6464,51 +6464,67 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
     if (!binding || binding.preparation !== "amount" || binding.administration || binding.nominal ||
         !binding.argument.quantity || transfer?.warnings?.length) return;
     const start = coordinationEnd(starts, edge.end) ?? soleSequenceLink(starts[edge.end])?.span.end;
-    if (!start || edge.next.args.length !== 2) return;
+    if (!start || edge.next.args.length > 2) return;
     const [target, time] = edge.next.args;
     if (target.role !== AdviceArgumentRole.Site || !target.span || !target.relation ||
-        time.role !== AdviceArgumentRole.Time || !time.span || time.span.start < target.span.end) return;
+        time && (time.role !== AdviceArgumentRole.Time || !time.span || time.span.start < target.span.end)) return;
     const head = starts[start]?.find(x => x.sign?.type === "method-sign")?.sign;
     const method = head?.synsem.head.method;
     if (!head || !method || !method.sourceRange || method.doseReference ||
         !selectedActionOwnsMethod(edge.next, method)) return;
 
-    function position(at: number) {
+    function position(at: number, alternative = false) {
+      // A fresh measured Method brings its own Site and selects a
+      // different Amount. Otherwise the first Action is shared.
+      const local = alternative ? independentSuccessor(starts, at, true, true) : undefined;
+      if (local) {
+        const verb = starts[at]?.find(x => x.sign?.type === "method-sign")?.sign;
+        const amount = local.args.find(arg => arg.role === AdviceArgumentRole.Amount);
+        if (!verb?.synsem.head.method?.applicationVerb || !amount?.quantity || !amount.span ||
+            !selectedActionOwnsMethod(local, verb.synsem.head.method) || local.polarity || local.modality) return;
+        const dose = starts[verb.span.end]?.find(x => x.sign?.type === "dose-sign" &&
+          x.sign.synsem.head.dose?.actionBinding?.argument === amount)?.sign;
+        if (!dose || dose.warnings?.length) return;
+        at = dose.span.end;
+      }
       const site = starts[at]?.find(x => x.sign?.type === "site-sign" &&
         x.sign.synsem.valence.site?.locativeGovernor)?.sign;
       const nominal = site?.synsem.valence.site;
       if (site && (site.warnings?.length || !nominal?.range || nominal.coordination || nominal.restrictions?.length)) return;
+      if (local && (!site || !local.args.some(arg => arg.role === AdviceArgumentRole.Site &&
+          arg.relation === nominal?.locativeGovernor && arg.span?.start === site.tokens[1]?.sourceStart &&
+          arg.span?.end === nominal?.range?.end))) return;
       const begin = site?.span.end ?? at;
       const point = calendarPositionAt(starts, begin, limit);
       if (!point || point.time.span.start !== begin || point.time.warnings?.length || point.daySign.warnings?.length ||
           !emptyCalendarMarker(starts[point.time.span.end], point.daySign.span.start)) return;
-      return { site, nominal, begin, on: point.time.span.end, ...point };
+      return { site, nominal, local, begin, on: point.time.span.end, ...point };
     }
     const first = position(head.span.end);
     if (!first?.site || first.nominal?.locativeGovernor !== target.relation ||
         first.site.tokens[1]?.sourceStart !== target.span.start || first.nominal.range?.end !== target.span.end ||
-        tokens[first.on - 1].sourceEnd !== time.span.end) return;
+        time && tokens[first.on - 1].sourceEnd !== time.span!.end) return;
     const positions = [first];
     let end = first.end;
     const alternative = !!coordinationEnd(starts, end, "disjunction");
     for (;;) {
       const at = coordinationEnd(starts, end, alternative ? "disjunction" : "conjunction");
       if (!at) break;
-      const next = position(at);
-      // In an alternative, a bare time may still coordinate below
-      // the shared Site. Only overt Site daughters force this level.
-      if (!next || alternative && !next.site) return;
+      const next = position(at, alternative);
+      if (!next || alternative && !next.site && !!first.clock !== !!next.clock) return;
       positions.push(next);
       end = next.end;
     }
-    if (positions.length === 1) return;
+    const independent = positions.some(p => !!p.local);
+    if (positions.length === 1 || !independent && !time ||
+        independent && (positions.length !== 2 || !method.applicationVerb)) return;
     // The same recipient and weekday license a shared set of times.
     // Distinct local calendars instead need the marked dependent
     // under the full left Action, with each local time still attached.
     const separate = alternative || positions.some(p => p !== first && (p.site || p.day !== first.day));
     const terminal = end + 1 === limit && soleSequenceLink(starts[end])?.synsem.cont.instructionRelationMarkers?.[0].implicit;
     return {
-      end,
+      end, independent,
       admits(a: number, b: number) {
         if (separate && !alternative && terminal && a >= first.end && b > end) return false;
         if (a > start && a < first.begin && b > first.begin ||
@@ -6548,22 +6564,30 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
           if (alternative && i !== index) return false;
           const schedule = s.head.schedule;
           const current = s.head.dose?.actionBinding;
-          if (current?.argument !== binding.argument || !current.administration ||
-              selectedActionOrigin(current.administration) !== edge.next ||
-              !schedule?.dayOfWeek?.some(day => day === p.day) ||
+          if (p.local) {
+            const link = course?.links[i - 1];
+            if (!current || !link || link.kind !== "alternative" || link.implicit ||
+                selectedActionOrigin(current.frame) !== selectedActionOrigin(p.local) ||
+                !independentApplicationChoice(members[0].synsem, s, link.sourceRange)) return false;
+          } else if (current?.argument !== binding.argument || !current.administration ||
+              selectedActionOrigin(current.administration) !== edge.next) return false;
+          if (!schedule?.dayOfWeek?.some(day => day === p.day) ||
               p.when && !schedule.when?.some(value => value === p.when) ||
               p.clock && !schedule.timeOfDay?.some(value => value === p.clock) ||
               !schedule.sourceRanges?.some(r => r.end === tokens[p.end - 1].sourceEnd) ||
               !schedule.sourceRanges.some(r => r.end === tokens[p.on - 1].sourceEnd)) return false;
           const actual = s.valence.site, expected = p.nominal ?? first.nominal;
           return actual?.range?.start === expected?.range?.start && actual?.range?.end === expected?.range?.end &&
-            !!s.head.method && selectedActionOwnsMethod(edge.next, s.head.method);
+            !!s.head.method && selectedActionOwnsMethod(p.local ?? edge.next, s.head.method);
         }));
       }
     };
   }
   const timed = timedArguments(required[0]);
   return {
+    // A separately selected Amount cannot belong to the rank
+    // that requires every recipient to be undosed.
+    deferRank: timed?.independent,
     admitsDaughters: timed?.joins,
     admits(start: number, stop: number) {
       if (timed && !timed.admits(start, stop)) return false;
