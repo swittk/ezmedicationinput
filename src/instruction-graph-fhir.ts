@@ -184,6 +184,7 @@ function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
     add(nested, valueCode("relationAlternative", relation));
   add(nested, valueString("text", argument.text || undefined));
   add(nested, valueBoolean("authoredPhrase", argument.authoredPhrase));
+  if (argument.role === AdviceArgumentRole.Manner) add(nested, valueBoolean("asNeeded", argument.asNeeded));
   add(nested, valueString("normalized", argument.normalized));
   if (argument.clockAlternatives) for (const option of argument.clockAlternatives) {
     const first = clockLimitExtension(option);
@@ -604,7 +605,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     relationCoding:FhirExtension|undefined,normalized:FhirExtension|undefined,concept:FhirExtension|undefined,
     coding:FhirExtension|undefined,administrationTargetCount:FhirExtension|undefined,
     spanStart:FhirExtension|undefined,spanEnd:FhirExtension|undefined,
-    quantity:FhirExtension|undefined,authoredPhrase:FhirExtension|undefined;
+    quantity:FhirExtension|undefined,authoredPhrase:FhirExtension|undefined,asNeeded:FhirExtension|undefined;
   const codings:FhirCoding[]=[],components:NonNullable<AdviceArgument["components"]>=[];
   let clockAlternatives: AdviceArgument["clockAlternatives"];
   const relationAlternatives:AdviceRelation[]=[];
@@ -621,6 +622,10 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     case "text":
       if(!text)text=entry;
       if(hasFieldMetadata(entry,"valueString"))(sourceExtensions??=[]).push(entry);
+      break;
+    case "asNeeded":
+      if (!asNeeded && entry.valueBoolean === true) asNeeded = entry;
+      else { (sourceExtensions ??= []).push(entry); break; }
       break;
     case "authoredPhrase":
       if(!authoredPhrase)authoredPhrase=entry;
@@ -747,6 +752,10 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     normalized:normalized?.valueString,conceptId:concept?.valueString,
     coding:readCoding(coding?.valueCoding),codings};
   if(authoredPhrase?.valueBoolean===true)result.authoredPhrase=true;
+  if (asNeeded) {
+    if (result.role === AdviceArgumentRole.Manner) result.asNeeded = true;
+    if (!result.asNeeded || hasFieldMetadata(asNeeded, "valueBoolean")) (sourceExtensions ??= []).push(asNeeded);
+  }
   if(relationAlternatives.length)result.relationAlternatives=relationAlternatives;
   if(administrationTargetCount?.valueInteger!==undefined)
     result.administrationTargetCount=administrationTargetCount.valueInteger;

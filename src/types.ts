@@ -1242,6 +1242,8 @@ export interface AdviceClockLimit {
 
 export interface AdviceArgument {
   role: AdviceArgumentRole;
+  /** This Manner carries its own Action's PRN, independent of the dose. */
+  asNeeded?: true;
   text: string;
   /** Each option is a window. All limits in that option must hold together. */
   clockAlternatives?: Array<AdviceClockLimit & {

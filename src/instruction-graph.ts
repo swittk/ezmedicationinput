@@ -2,7 +2,7 @@ import { measurementTextTranslation } from "./instruction-graph-fhir";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
 import { STARTS_LETTER_OR_NUMBER, ENDS_LETTER_OR_NUMBER } from "./unicode-patterns";
 import type { HpsgSynsem, HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
-import { selectsCompleteSite, preserveSelectedActionOrigin, selectedActionOccurrences, selectedActionOrigin, selectedOpaqueCoordination } from "./hpsg/action-binding";
+import { ownsProcedureIndication, selectsCompleteSite, preserveSelectedActionOrigin, selectedActionOccurrences, selectedActionOrigin, selectedOpaqueCoordination } from "./hpsg/action-binding";
 import { importLegacyInstructionRelations } from "./adapters/instruction-relations";
 import { authoredWarningOccurrence } from "./instruction-occurrence";
 import { equalStructuredValues } from "./stable-structure";
@@ -1344,6 +1344,16 @@ function finalizeInstructionGraph(
   const doseOrigin = binding && selectedActionOrigin(binding.frame);
   for (let actionIndex = 0; actionIndex < graph.actions.length; actionIndex++) {
     const action = graph.actions[actionIndex];
+    // Only the argument selected by this Action's PRN daughter owns
+    // the indication. Other manners and the administered dose do not.
+    for (let i = 0; i < action.args.length; i++) {
+      const arg = action.args[i];
+      if (arg.role !== AdviceArgumentRole.Manner || !ownsProcedureIndication(action, arg)) continue;
+      const args = action.args.slice();
+      args[i] = { ...arg, asNeeded: true };
+      graph.actions[actionIndex] = { ...action, args };
+      break;
+    }
     const origin = selectedActionOrigin(action);
     if (origin === administrationOrigin) {
       ownership.administrationActionIndex = actionIndex;

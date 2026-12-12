@@ -136,7 +136,7 @@ type CompleteAdvicePredicateFields = AssertNoMissingFields<
 >;
 type CompleteAdviceArgumentFields = AssertNoMissingFields<
   Exclude<keyof AdviceArgument,
-    "role" | "text" | "authoredPhrase" | "medicationReferenceI18n" | "relation" | "relationAlternatives" | "clockAlternatives" |
+    "role" | "text" | "asNeeded" | "authoredPhrase" | "medicationReferenceI18n" | "relation" | "relationAlternatives" | "clockAlternatives" |
     "sourceRelationCoding" | "normalized" | "conceptId" | "coding" | "codings" | "administrationSiteReference" |
     "administrationTargetCount" | "components" | "i18n" | "sourceId" | "sourceExtensions" | "quantity" | "span">
 >;
@@ -355,6 +355,7 @@ const K_EXTENSION = hashKey("extension"), K__DISPLAY = hashKey("_display"), K_I1
 const K_LEMMA = hashKey("lemma"), K_SEMANTIC_CLASS = hashKey("semanticClass");
 const K_REALIZER = hashKey("realizer"), K_REALIZER_CFG = hashKey("realizerConfig"), K_CODINGS = hashKey("codings");
 const K_SEM_COMPS = hashKey("semanticComponents");
+const K_AS_NEEDED = hashKey("asNeeded");
 const K_ROLE = hashKey("role"), K_TEXT = hashKey("text"), K_AUTHORED_PHRASE = hashKey("authoredPhrase");
 const K_CLOCK_ALTS = hashKey("clockAlternatives");
 const K_MED_REF_I18N = hashKey("medicationReferenceI18n"), K_REL_ALTS = hashKey("relationAlternatives");
@@ -555,7 +556,7 @@ function equalAdviceArgument(a: AdviceArgument | undefined, b: AdviceArgument | 
   if (!a || !b) return false;
   if (a.role !== b.role || a.text !== b.text || a.relation !== b.relation ||
       a.conceptId !== b.conceptId || a.normalized !== b.normalized ||
-      a.authoredPhrase !== b.authoredPhrase || a.administrationSiteReference !== b.administrationSiteReference ||
+      a.asNeeded !== b.asNeeded || a.authoredPhrase !== b.authoredPhrase || a.administrationSiteReference !== b.administrationSiteReference ||
       a.administrationTargetCount !== b.administrationTargetCount || a.sourceId !== b.sourceId) return false;
   if (!equalRange(a.span, b.span)) return false;
   if (!equalStringList(a.relationAlternatives, b.relationAlternatives)) return false;
@@ -1482,6 +1483,7 @@ export class NativeRelationAdmissionHash {
       Math.imul(K_ROLE ^ hashStr(a.role), 0x01000193) +
       Math.imul(K_TEXT ^ hashStr(a.text), 0x01000193)) >>> 0;
     let count = 2;
+    if (a.asNeeded !== undefined) { hash = (hash + Math.imul(K_AS_NEEDED ^ hashBool(a.asNeeded), 0x01000193)) >>> 0; count++; }
     if (a.authoredPhrase !== undefined) { hash = (hash + Math.imul(K_AUTHORED_PHRASE ^ hashBool(a.authoredPhrase), 0x01000193)) >>> 0; count++; }
     if (a.medicationReferenceI18n !== undefined) { hash = (hash + Math.imul(K_MED_REF_I18N ^ hashStringRecord(a.medicationReferenceI18n), 0x01000193)) >>> 0; count++; }
     if (a.relation !== undefined) { hash = (hash + Math.imul(K_RELATION ^ hashStr(a.relation), 0x01000193)) >>> 0; count++; }
