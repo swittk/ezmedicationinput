@@ -1,3 +1,4 @@
+import { signedDependencyPrefixDomain } from "./signed-dependency-domain";
 import { selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
 import { measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalDaughterDomains } from "./clinical-daughter-domains";
@@ -4343,6 +4344,73 @@ function resolvedLocatedObject(context: HpsgClauseContext, starts: LexicalBounda
 /** Experiment: isolate a proved interface between two actual local
  * argument owners. The speculative chart can retain both lexical
  * interpretations; on missing ownership the original chart reopens. */
+function withEarlierNativeSequencePrefix(
+  context: HpsgClauseContext, starts: LexicalBoundaries, before: number,
+  domain: {
+    admits(start: number, end: number): boolean;
+    admitsDaughters?(left: HpsgSign, right: HpsgSign): boolean;
+    unrestricted?(start: number, end: number): boolean;
+    owns(root: HpsgSign): boolean;
+  }
+) {
+  // A still open native scope can observe which member contains
+  // the earlier prefix. Do not reuse a prefix until that scope has
+  // selected its actual owner. The original chart continues unchanged.
+  for (const row of starts) for (const { sign } of row ?? []) {
+    if (!sign) continue;
+    const { cont, valence, nonlocal } = sign.synsem;
+    if (valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
+        cont.clinicalAdjunct || cont.guard || cont.condition || nonlocal?.scopeRequirements?.length) return domain;
+  }
+  // The same native frontier can also stage an earlier, explicitly
+  // headed sequence. Let ambiguous or overlapping lexical linkers reopen.
+  for (let cut = before - 1; cut > 0; cut--) {
+    const connector = soleSequenceLink(starts[cut]);
+    if (!connector || connector.span.end >= before ||
+        connector.synsem.cont.instructionRelationMarkers?.[0].implicit ||
+        starts[cut - 1]?.some(x => x.sign?.span.end === connector.span.end)) continue;
+    const boundary = connector.span.end, headStart = context.tokens[boundary]?.sourceStart;
+    let actual = false, crossing = false;
+    for (const { sign } of starts[boundary] ?? []) {
+      if (sign?.synsem.valence.instructionActions?.some(a => a.span.start === headStart &&
+          a.force === AdviceForce.Sequence && !a.polarity && !a.modality)) actual = true;
+    }
+    if (!actual) continue;
+    for (let i = 0; i < cut && !crossing; i++) for (const { sign } of starts[i] ?? []) {
+      if (sign && sign.span.end > cut) { crossing = true; break; }
+    }
+    if (crossing) continue;
+    const ownFront = (prefix: HpsgSign): boolean => {
+      const members = prefix.synsem.cont.utterance?.members;
+      for (let i = 0; i < (members?.length ?? 1); i++) {
+        const s = members?.[i].synsem ?? prefix.synsem;
+        if (s.valence.instructionActions?.some(a => a.span.start < context.tokens[cut].sourceStart)) return true;
+      }
+      return false;
+    };
+    const ownLink = (prefix: HpsgSign): boolean => {
+      if (!ownFront(prefix)) return false;
+      const members = prefix.synsem.cont.utterance?.members;
+      for (let i = 0; i < (members?.length ?? 1); i++) {
+        const s = members?.[i].synsem ?? prefix.synsem;
+        if (s.valence.instructionActions?.some(a => a.span.start === headStart)) return true;
+      }
+      return false;
+    };
+    // Competing relation scope remains a normal chart result if no
+    // proof for the fully composed prefix can be established.
+    const first = signedDependencyPrefixDomain(connector,ownFront,ownLink);
+    return {
+      admits: (start: number,end: number) => first.admits(start,end) && domain.admits(start,end),
+      admitsDaughters: (left: HpsgSign,right: HpsgSign) =>
+        first.admitsDaughters(left,right) && domain.admitsDaughters?.(left,right) !== false,
+      unrestricted: (start: number,end: number) => first.unrestricted(start,end) && (domain.unrestricted?.(start,end) ?? domain.admits(start,end)),
+      owns: (prefix: HpsgSign) => ownLink(prefix) && domain.owns(prefix)
+    };
+  }
+  return domain;
+}
+
 function separateOvertArgumentOwners(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const inventory = prepareInstructionCandidates(context).actions;
   if (inventory.length < 2) return;
@@ -4411,7 +4479,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       live.args.some(candidate => candidate.role === argument.role && candidate.relation === argument.relation &&
         candidate.span?.start === argument.span?.start && candidate.span?.end === argument.span?.end &&
         equalStructuredValues(candidate.coding, argument.coding) && candidate.conceptId === argument.conceptId);
-    return {
+    const native = {
       admits(start: number, end: number) {
         // The producer for the whole source can connect the two native
         // subcharts. An interior interval cannot repeatedly clone the
@@ -4442,6 +4510,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         return value.members.every((member, index) => !member.choice || index === aMember || index === bMember);
       }
     };
+    return withEarlierNativeSequencePrefix(context, starts, closureStart + 1, native);
   }
 }
 
