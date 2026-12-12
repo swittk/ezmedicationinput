@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { formatSig, parseInstructionActions, parseSig, parseSigAsync } from "../src";
+import { importCanonicalCourse, toFhirR5Dosages, formatSig, parseInstructionActions, parseSig, parseSigAsync } from "../src";
 import { parseClauseSign } from "../src/parser";
 import { AdviceArgumentRole } from "../src/types";
 
@@ -71,4 +71,37 @@ it("keeps provisional lookups in source order and propagates resolver errors", a
   expect(result.fhir.map(d => d.site?.text).filter(Boolean)).toEqual(["wound"]);
   const failure = new Error("site resolver failed");
   expect(() => parseSig(source, { siteCodeResolvers: () => { throw failure; } })).toThrow(failure);
+});
+
+it.each(["บนฝ่ามือ", "ที่ฝ่ามือ", "บนมือ"])("keeps the full governed Destination %s on the transfer", destination => {
+  const source = "ใช้ 2 มล. เช้าเย็น เทลง" + destination + " แล้วล้างหน้า";
+  const result = parseSig(source, { locale: "th" });
+  expect(result.meta.leftoverText).toBeFalsy();
+  expect(result.fhir[0].site).toBeUndefined();
+  for (const view of [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhir, result.course)]) {
+    const members = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    const member = members[0];
+    expect(member.syntax?.site).toBeUndefined();
+    expect(member.schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
+    expect(member.amounts[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    const actions = member.syntax!.instructionGraph!.actions;
+    expect(actions.map(a => a.predicate.lemma)).toEqual(["pour", "wash"]);
+    const arg = actions[0].args[0];
+    expect(arg).toMatchObject({ role: "destination", text: destination });
+    expect(source.slice(arg.span!.start, arg.span!.end)).toBe(destination);
+  }
+});
+
+it("retains the later treatment Site when transfer selects a governed anatomical phrase", () => {
+  const source = "เขย่าขวดก่อนใช้ เท 2 มล. ลงบนฝ่ามือ แล้วทาที่แขนวันละ 2 ครั้ง";
+  const result = parseSig(source, { locale: "th" });
+  for (const view of [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhir, result.course)]) {
+    const member = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations[0];
+    expect(member.syntax?.site?.text).toBe("arm");
+    expect(member.schedule?.recurrence?.frequency).toBe(2);
+    expect(member.amounts[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(member.syntax?.instructionGraph?.actions[1].args).toContainEqual(
+      expect.objectContaining({ role: "destination", text: "บนฝ่ามือ" }));
+  }
 });
