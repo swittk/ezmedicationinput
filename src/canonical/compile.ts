@@ -879,7 +879,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     const resolvedText = a.provenance?.format !== "syntax" && a.provenance?.sourceTextVerified !== true ||
       a.target.text === undefined
       ? resolveBodySiteTargetText(a.target) : a.target.text;
-    const qualified = !a.target.text?.trim() ? qualifiedSiteDisplay(targetCode, resolvedText) : undefined;
+    const qualified = qualifiedSiteDisplay(targetCode, resolvedText, a.target.text);
     const text = qualified ?? resolvedText ?? (targetCode?.code ? getBodySiteText(targetCode) ?? targetCode.display : undefined) ??
       siteReferenceText;
     // A decoded restriction belongs to the live site, independently of

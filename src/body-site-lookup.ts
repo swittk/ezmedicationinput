@@ -1,4 +1,4 @@
-import { getInstructionActionLocaleAdapter, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, hasNativeEnglishLaterality, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import {
   ResolvedBodySitePhrase,
   resolveBodySitePhrase
@@ -754,7 +754,7 @@ export function bodySiteTextWithLaterality(
   if (laterality === "both" && (!wording || adapter === getInstructionActionLocaleAdapter("en"))) {
     const coding = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)]?.coding;
     const registered = coding?.code && REGISTERED_PAIRED_SITE_TEXT.get((coding.system ?? SNOMED_SYSTEM) + "\0" + coding.code);
-    if (registered) return registered;
+    if (registered && hasNativeEnglishLaterality(adapter.bodySiteLaterality)) return registered;
     if (features?.kind === "partitive" && features.attributive && features.whole.coding) {
       const head = getBodySiteText(features.whole.coding);
       // The registered nominal head supplies number before bilateral realization.

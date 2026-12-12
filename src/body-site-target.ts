@@ -578,11 +578,18 @@ export function bodySiteWordingIncludesTarget(
   if (wordingCoding && codingCoversWordingTarget(wordingCoding, coding.code, targetIdentity)) return true;
   const wording = " " + normalizeBodySiteKey(text) + " ";
   const codedText = getBodySiteText(coding);
+  return includesSelectedAnatomy(wording, coding.code, targetIdentity, codedText);
+}
+
+function includesSelectedAnatomy(
+  wording: string, code: string, targetIdentity: ReturnType<typeof bodySiteSelectionIdentity>,
+  codedText: string | undefined
+): boolean {
   if (codedText && wording.includes(" " + normalizeBodySiteKey(codedText) + " ")) return true;
   for (const alias in DEFAULT_BODY_SITE_SNOMED) {
     if (!wording.includes(" " + alias + " ")) continue;
     const candidate = DEFAULT_BODY_SITE_SNOMED[alias].coding;
-    if (candidate && codingCoversWordingTarget(candidate, coding.code, targetIdentity)) return true;
+    if (candidate && codingCoversWordingTarget(candidate, code, targetIdentity)) return true;
   }
   return false;
 }
@@ -594,16 +601,31 @@ export function bodySiteTextConflictsWithCoding(text: string, coding: Pick<FhirC
 /** Retain a display that qualifies the selected anatomy. The anatomical
  * target and its count still come from the original concept. */
 export function qualifiedSiteDisplay(
-  coding: Pick<FhirCoding, "code" | "display"> | undefined, anatomy: string | undefined
+  coding: FhirCoding | FhirR6Coding | undefined, anatomy: string | undefined, authored?: string
 ): string | undefined {
   const display = coding?.display?.trim();
   if (!display || !anatomy || !coding?.code) return undefined;
+  // An explicit qualified label owns its modifiers. A bare registered
+  // synonym of this very same site still needs its display's placement.
+  if (authored?.trim()) {
+    const named = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(authored)];
+    if (named?.coding?.code !== coding.code || named.administrationTargetCount ||
+        codingSystemWithSnomedDefault(coding) !== codingSystemWithSnomedDefault(named.coding)) return undefined;
+  }
   const key = normalizeBodySiteKey(anatomy);
   const definition = DEFAULT_BODY_SITE_SNOMED[key];
   if (!definition || definition.coding?.display === display) return undefined;
   const wording = normalizeBodySiteKey(display);
   if (key === wording || DEFAULT_BODY_SITE_SNOMED[wording]?.coding?.code === coding.code) return undefined;
-  return wording.startsWith(key + " ") ? display : undefined;
+  const stock = normalizeBodySiteKey(definition.coding?.display ?? "");
+  if (stock === wording || wording.endsWith(" " + key) && stock.startsWith(wording + " ")) return undefined;
+  // A qualifier can also precede the selected anatomy or surround it.
+  // Reuse the resolved label without asking the renderer to identify it.
+  if (wording.startsWith(key + " ")) return display;
+  return codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM &&
+    includesSelectedAnatomy(" " + wording + " ", coding.code,
+      bodySiteSelectionIdentity({ coding: { system: SNOMED_SYSTEM, code: coding.code } }), anatomy)
+    ? display : undefined;
 }
 
 export function resolveBodySiteTargetText(

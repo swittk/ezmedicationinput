@@ -360,6 +360,11 @@ export function articleSelectsInstructionObject(
     (selected.determiner === "definite" || selected.determiner === "indefinite");
 }
 
+/** Only the built-in bilateral renderer owns the registered plural forms. */
+export function hasNativeEnglishLaterality(render: InstructionActionLocaleAdapter["bodySiteLaterality"]): boolean {
+  return !!render && render === NATIVE_ADAPTERS.get("en")?.bodySiteLaterality;
+}
+
 export function hasRegisteredConditionWording(locale: string): boolean {
   const adapter = getInstructionActionLocaleAdapter(locale);
   const stock = NATIVE_ADAPTERS.get(adapter.locale);

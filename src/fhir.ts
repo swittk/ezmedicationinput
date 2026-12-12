@@ -1435,7 +1435,7 @@ function buildSiteCodingArray(
 
 function getFallbackSiteText(site: FhirR6CodeableConcept | undefined, coding: FhirR6Coding | undefined): string | undefined {
   const target = resolveBodySiteTargetText(site);
-  return site?.text?.trim() ? target : qualifiedSiteDisplay(coding, target) ?? target;
+  return qualifiedSiteDisplay(coding, target, site?.text) ?? target;
 }
 
 /** A compatible supplied label must win before a lower tier's exact key.

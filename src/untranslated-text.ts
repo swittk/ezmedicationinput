@@ -112,7 +112,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   } else if (kind === "site") {
     const registered = text ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)] : undefined;
     const codedText = !text && coding?.code ? getBodySiteText(coding) : undefined;
-    if (qualifiedSiteDisplay(coding, codedText)) return !suppliedTranslation(locale, coding?._display, coding?.i18n);
+    if (qualifiedSiteDisplay(coding, codedText ?? text, text)) return !suppliedTranslation(locale, coding?._display, coding?.i18n);
     definition = registered ?? (codedText ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(codedText)] : undefined);
     complete = Boolean(definition);
   } else if (kind === "activity") {
