@@ -239,7 +239,21 @@ export function ownedClinicalSourceRanges(
           binding.administration === valence.site.actionOwner && head.method?.applicationVerb &&
           selectedActionOwnsMethod(binding.administration, head.method) && (
             valence.instructionActions?.[valence.instructionActions.length - 1] === binding.administration &&
-            !course?.links.some(link => link.from === index && link.kind !== "independent") &&
+            !course?.links.some(link => {
+              if (link.from !== index || link.kind === "independent") return false;
+              // The preparation can close before an explicit sequence
+              // when the following procedure has its own selected Site
+              // and Method. A shared cadence or Amount still connects them.
+              if (link.kind !== "sequence" || !link.phaseBoundary || link.implicit || link.cadenceDonor !== undefined ||
+                  link.prnAmountEllipsis || link.recipientDomain || link.condition) return true;
+              const next = course.members[link.to].synsem, target = next.valence.site, owner = target?.actionOwner;
+              return !owner || !target.range || !next.head.method?.procedureHead || !selectedActionOwnsMethod(owner, next.head.method) ||
+                next.valence.instructionActions?.[0] !== owner || next.head.dose ||
+                target.text === valence.site?.text || codingEquivalent(target.coding, valence.site?.coding) ||
+                next.valence.instructionCondition || next.valence.instructionReferences ||
+                owner.span.start < link.sourceRange.end || target.range.start < owner.span.start ||
+                binding.administration!.span.end > link.sourceRange.start;
+            }) &&
             valence.site.attachmentClass === "administration" && siteRange && valence.site.locativeGovernor &&
             binding.administration.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span &&
               arg.relation === valence.site?.locativeGovernor && arg.span.start <= siteRange.start &&
