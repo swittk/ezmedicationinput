@@ -211,3 +211,35 @@ it.each([
     }
   }
 });
+
+it.each([", ", "; ", ". ", " ", " then ", ", mix with water, then "])(
+  "retains the earlier measured procedure before two separately measured applications across %j", separator => {
+    const source = "Pour 2 mL into the palm" + separator +
+      "wash the face before use and apply 1 g to the wound and apply 2 g to the scalp";
+    const parsed = parseSig(source, { locale: "en", siteCodeMap: {
+      wound: site("wound"), scalp: site("scalp"), face: site("face")
+    } });
+    for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const input = JSON.parse(JSON.stringify(view));
+      const { stages } = importCanonicalCourse(input);
+      expect(stages).toHaveLength(1);
+      const rows = stages[0].administrations;
+      expect(rows.map(r => r.target?.text)).toEqual(["face", "wound", "scalp"]);
+      expect(rows.map(r => r.amounts?.[0].quantity)).toMatchObject([
+        { value: 2, unit: "mL" }, { value: 1, unit: "g" }, { value: 2, unit: "g" }
+      ]);
+      const graph = rows[0].syntax!.instructionGraph!;
+      const primary = graph.primaryOwnership!;
+      expect(graph.actions[primary.dose!.actionIndex].predicate.lemma).toBe("pour");
+      expect(graph.actions[primary.administrationActionIndex!].predicate.lemma).toBe("wash");
+      expect(graph.actions[0].args.find(a => a.role === "destination")?.text).toContain("palm");
+      expect(rows.map(r => r.schedule?.recurrence?.activityTiming?.map(e => e.relation)))
+        .toEqual([["before"], undefined, undefined]);
+      const origin = "2027-01-04T00:00:00Z";
+      const q = { orderedAt: origin, from: origin, timeZone: "UTC", limit: 3 };
+      expect(nextDueDoses(input, q)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...q, dosage: input, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  }
+);
