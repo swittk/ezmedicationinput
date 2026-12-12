@@ -2714,17 +2714,17 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
     next = nominal.end;
   }
   if (next === first) return;
-  // Only a target that separates actual selected Times can change
-  // the recipient domain. All entrances must name this same target.
-  const partial = target && selected && uncovered && marker && held &&
+  // Every entrance must select the same target, including a target
+  // which covers all or none of the actual Time positions.
+  const selection = target?.length && marker && held &&
     !held[0].requiresNegation && !held[0].adviceOnly && !held[0].calendarAdviceOnly &&
     marker.span.end === coordinationEnd(starts, boundary) &&
     starts[marker.span.end]?.every(({ sign }) => {
       const claims = sign?.synsem.valence.instructionWithholding;
       return claims?.length === 1 && selectedActionOrigin(claims[0].frame) === following &&
         equalStructuredValues(claims[0].target, held[0].target);
-    }) ? { target, end: marker.span.end, count: selected } : undefined;
-  return { inside, entrance, end: next, rejoin: !!target && rejoin, partial,
+    }) ? { target, end: marker.span.end, count: selected, uncovered } : undefined;
+  return { inside, entrance, end: next, rejoin: !!target && rejoin, selection,
     whole: !!target && selected > 1 && !uncovered };
 }
 
@@ -2849,8 +2849,13 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   const coordinating = following?.predicate.semanticClass === "withhold-administration" &&
     link.synsem.cont.coordinationMarker?.coordination === "conjunction";
   const choicePositions: string[] | undefined = choice ? [] : undefined;
-  const times = following && (coordinating || route || canPlanNativeUnification(context.deps)) &&
-    measuredEventComplements(context, starts, owner, first, boundary, following, choicePositions);
+  const planned = canPlanNativeUnification(context.deps);
+  const registeredHold = !planned && !choice && selected && following?.predicate.semanticClass === "withhold-administration";
+  const events = following && (coordinating || route || planned || registeredHold) ?
+    measuredEventComplements(context, starts, owner, first, boundary, following, choicePositions) : undefined;
+  // An unrestricted provider chart can still compare the completed
+  // roots of a selected Hold. Leave unrelated registration alone.
+  const times = planned || route || coordinating || events?.selection ? events : undefined;
   if (choice && (!times || times.end !== choice.start || boundary !== choice.end ||
       following?.predicate.semanticClass !== "withhold-administration" || !nativeDependencyOptions(context))) return;
   const days = times && times.end < boundary ? measuredWeekdayComplement(starts, times.end, boundary) : undefined;
@@ -2861,26 +2866,28 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // Withholding a selected part of a coordinated Event needs
   // its own weekday. A delimiter already attached to the measured
   // phrase would close it before its Time positions can separate.
-  const partial = calendar?.partial && (route || canPlanNativeUnification(context.deps)) && nativeDependencyOptions(context)
-    ? calendar.partial : undefined;
+  const selection = !choice && calendar?.selection && nativeDependencyOptions(context)
+    ? calendar.selection : undefined;
   const ending = final && terminal ? terminal.span.start : context.limit;
-  const last = partial && starts[ending - 1];
+  const last = selection && starts[ending - 1];
   const day = last?.length === 1 ? last[0].sign : undefined;
   const held = day?.synsem.head.schedule?.dayOfWeek;
   const time = following?.args[1];
-  const restriction = partial && days && following && following.args.length === 2 &&
+  const restriction = selection && days && following && following.args.length === 2 &&
     following.args[0].role === AdviceArgumentRole.Object && time?.role === AdviceArgumentRole.Time &&
     time.relation === AdviceRelation.On && day?.type === "schedule-sign" && day.span.end === ending &&
     !day.warnings?.length && day.tokens.length > 0 &&
     time.span?.start === day.tokens[0].sourceStart && time.span.end === following.span.end &&
-    time.span.end === day.tokens[day.tokens.length - 1].sourceEnd && held?.length === 1 &&
-    (route || days.indexOf(held[0]) >= 0)
-    ? { day: held[0], days, covered: days.indexOf(held[0]) >= 0, ...partial } : undefined;
-  if (route && !restriction) return;
-  // Each governor has an independently selected Calendar. In a
-  // partial partition the first belongs to the measured positions,
-  // the second to the withholding Action. Neither is a loose link.
-  const native = restriction && canPlanNativeUnification(context.deps);
+    time.span.end === day.tokens[day.tokens.length - 1].sourceEnd && held?.length === 1
+    ? { day: held[0], days, covered: days.indexOf(held[0]) >= 0, ...selection } : undefined;
+  const partition = restriction && restriction.count && restriction.uncovered;
+  // A competing Route still needs at least one actual Time
+  // selected by the Hold. A wholly unmatched target keeps its
+  // independent form and route alternatives.
+  if (route && !restriction?.count) return;
+  // The two governors belong to the measured Calendar and the
+  // weekday of the withholding Action respectively.
+  const native = restriction && planned;
   const sharedOn = native && calendar && emptyCalendarMarker(starts[calendar.end], calendar.end + 1);
   const heldOn = native && day && emptyCalendarMarker(starts[day.span.start - 1], day.span.start);
   function acceptsCalendar(left: HpsgSign, right: HpsgSign): boolean {
@@ -2898,7 +2905,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     return true;
   }
   function local(start: number, stop: number) {
-    if (restriction?.covered && start < boundary && stop === restriction.end) return false;
+    if (partition && restriction.covered && start < boundary && stop === restriction.end) return false;
     // The measured head can take the whole ordered Event, including
     // its nominal projection. A partial weekday list cannot feed back
     // into that Event before the last coordinated weekday is present.
@@ -2994,6 +3001,13 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
         site.span.end !== selectedActionOrigin(step).span.end || !site.conceptId && !site.coding?.code) return false;
     const single = step.args.length === 1;
     if (single) {
+      if (joinedSite && rows.length === 1) {
+        const binding = initial.head.dose?.actionBinding;
+        return selectedActionOrigin(step) === joinedSite && !first.choice && !first.allowance &&
+          !!binding && !binding.preparation && binding.argument === argument &&
+          selectedActionOrigin(binding.administration ?? binding.frame) === owner && !initial.valence.prn &&
+          !!initial.head.method && selectedActionOwnsMethod(owner, initial.head.method) && allPositionsHeld(first);
+      }
       if (!localSite || selectedActionOrigin(step) !== localSite || rows.length < 2) return false;
     } else if (manner?.role !== AdviceArgumentRole.Manner || !manner.span || manner.span.end !== step.span.end ||
         !ownsProcedureIndication(step, manner) ||
@@ -3053,6 +3067,9 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   const localSite = calendar && !calendar.whole && !calendar.rejoin && site &&
     soleSequenceLink(starts[end]) === link && following?.predicate.semanticClass === "withhold-administration"
       ? bare : undefined;
+  // When every selected position receives the same Hold, all of
+  // them can rejoin. The preceding Site is still a single procedure.
+  const joinedSite = complete && restriction && calendar?.whole ? bare : undefined;
   let shared = calendar?.rejoin || coordinated || instruction || localSite ? bare : undefined;
   const transfer = procedure && indicatedTransfer(context, starts, procedure);
   // An independent left member may itself contain selected directives.
@@ -3084,7 +3101,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // transports of the Hold delimiter are still admitted.
   function assignedHold(rows: readonly HpsgUtteranceMember[]): boolean {
     if (!restriction) return true;
-    let selected = 0, other = false;
+    let selected = 0, other = false, bound = false;
     for (const row of rows) {
       const b = row.synsem;
       if (b.head.dose?.actionBinding?.argument !== argument) continue;
@@ -3098,14 +3115,16 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       if (!when?.length || !days?.length || row.choice || row.allowance) return false;
       for (const day of restriction.days) if (day !== restriction.day && days.indexOf(day) < 0) return false;
       for (const day of days) if (restriction.days.indexOf(day) < 0) return false;
+      const targetTime = heldOn && constraints?.some(c => c.owner && selectedActionOrigin(c.owner) === following &&
+        c.value.dayOfWeek?.[0] === restriction.day && c.sourceRange.start === heldOn.tokens[0].sourceStart &&
+        c.sourceRange.end === following.span.end);
+      if (targetTime) bound = true;
       for (const position of when) {
         if (restriction.target.indexOf(position) < 0) {
           if (restriction.covered && days.indexOf(restriction.day) < 0) return false;
           other = true;
         } else {
-          if (heldOn && !constraints?.some(c => c.owner && selectedActionOrigin(c.owner) === following &&
-              c.value.dayOfWeek?.[0] === restriction.day && c.sourceRange.start === heldOn.tokens[0].sourceStart &&
-              c.sourceRange.end === following.span.end)) return false;
+          if (heldOn && !targetTime) return false;
           const excluded = b.cont.clinicalAdjunct?.excludedWeekdays;
           if (days.indexOf(restriction.day) >= 0 || excluded?.length !== 1 || excluded[0] !== restriction.day ||
               !b.valence.instructionWithholding?.some(h => selectedActionOrigin(h.frame) === following &&
@@ -3114,7 +3133,9 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
         }
       }
     }
-    return other && selected === restriction.count;
+    // A disjoint target is still an authored local Time. Do not
+    // remove any of the administration's own positions or weekdays.
+    return other === restriction.uncovered && selected === restriction.count && (!heldOn || bound);
   }
   // The independently selected Amount must reach every Event in
   // every weekday branch. A hold may split a branch into several
@@ -3155,11 +3176,12 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   }
   function localInstruction(sign: HpsgSign): boolean {
     const u = sign.synsem.cont.utterance;
-    return !!u && !u.pending && !u.mealPattern && u.members[1]?.sourceRange.start === source &&
-      selectedInstruction(u);
+    return !!u && !u.pending && !u.mealPattern &&
+      (joinedSite ? u.members.length === 1 : u.members[1]?.sourceRange.start === source) && selectedInstruction(u);
   }
   return {
-    compareRoots: localSite ? (a: HpsgSign, b: HpsgSign) =>
+    rankedPartition: !!restriction,
+    compareRoots: localSite || joinedSite ? (a: HpsgSign, b: HpsgSign) =>
       Number(localInstruction(a)) - Number(localInstruction(b)) : undefined,
     broaden(rejected: HpsgSign): boolean {
       const group = rejected.synsem.cont.utterance;
@@ -4981,12 +5003,11 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (proof) return { compareRoots: proof.compareRoots };
       if (context.clinicalCache.measuredEntrance) {
         const measured = independentMeasuredMember(context, starts);
-        const routed = !!context.clinicalCache.measuredEntrance.route;
         if (measured) return { compareRoots(a, b) {
           const first = measured.owns(a), second = measured.owns(b);
-          // With the full chart, several complete Route readings can
+          // With the full chart, several measured readings can
           // still differ on whether a local procedure was duplicated.
-          return first && second && routed && measured.compareRoots
+          return first && second && measured.rankedPartition && measured.compareRoots
             ? measured.compareRoots(a, b) : Number(first) - Number(second);
         } };
       }
