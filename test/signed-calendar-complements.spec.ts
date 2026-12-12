@@ -208,3 +208,45 @@ it("keeps joined weekdays on the shared prohibition beside a separate daily dose
       .toContain(opaque);
   }
 });
+
+it("keeps coordinated clocks inside a prohibition without creating an alternative tablet dose", () => {
+  const lead = "Take 1 tablet daily. No alcohol or taking 1 tablet daily ";
+  for (const [source, point, call] of [
+    [lead + "at 8 am or 8 pm.", "at 8 am or 8 pm"],
+    [lead + "before 8 am or 8 pm.", "before 8 am or 8 pm"],
+    [lead + "at 8 am or 8 pm. Call your doctor.", "at 8 am or 8 pm", true],
+    [lead + "at 8 am or 8 pm. Do not call the clinic.", "at 8 am or 8 pm", false],
+    ["รับประทาน 1 เม็ด วันละครั้ง ห้ามดื่มสุราหรือรับประทาน 1 เม็ด วันละครั้ง เวลา 08:00 หรือ 20:00", "เวลา 08:00 หรือ 20:00"]
+  ] as const) for (const input of views(parseSig(source))) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    expect(members[0].choice).toBeUndefined();
+    const actions = members[0].syntax!.instructionGraph!.actions;
+    expect(actions[1]).toMatchObject({ predicate: { lemma: "take" }, polarity: "negate" });
+    expect(actions[1].args).toContainEqual(expect.objectContaining({ role: "time", text: point }));
+    if (call !== undefined) {
+      expect(actions[2].predicate.lemma).toBe("call");
+      expect(actions[2].polarity === "negate").toBe(!call);
+    }
+    expect(nextDueDoses(input, query)).toEqual(daily);
+    expect(calculateTotalUnits({ ...query, ...week, dosage: input }))
+      .toMatchObject({ totalUnits: 7, unit: "tab", quantityKind: "scheduled" });
+  }
+});
+
+it("excludes Monday only for a definite matching prohibited clock", () => {
+  for (const [clock, restriction, count] of [
+    ["12:00", "at 8 am on Mondays", 7],
+    ["08:00", "at 8 am on Mondays", 6],
+    ["20:00", "at 8 am on Mondays", 7],
+    ["12:00", "at 8 am or 8 pm on Mondays", 7],
+    ["08:00", "on Mondays at 8 am or 8 pm", 7]
+  ] as const) {
+    const source = "Take 1 tablet at " + clock + " daily. No alcohol or taking 1 tablet daily " + restriction + ".";
+    for (const input of views(parseSig(source))) {
+      expect(nextDueDoses(input, query)[0]).toBe(daily[count === 6 ? 1 : 0].replace("08:00", clock));
+      expect(calculateTotalUnits({ ...query, ...week, dosage: input }))
+        .toMatchObject({ totalUnits: count, unit: "tab", quantityKind: "scheduled" });
+    }
+  }
+});
