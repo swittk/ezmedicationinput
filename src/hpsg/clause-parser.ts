@@ -8,7 +8,7 @@ import { clinicalDaughterDomains, coordinatedDaughterDomains } from "./clinical-
 import { procedureSequenceDomains, scheduledProcedureRoot } from "./procedure-sequence-domains";
 import { guardedDirectiveDomains, postposedConditionDomains } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, selectedDirectiveDomains } from "./directive-domains";
-import { calendarPositionDomains, calendarPositionRoot } from "./calendar-position-domains";
+import { calendarPositionAt, calendarPositionDomains, calendarPositionRoot } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
 import type { FhirDayOfWeek, PrnReasonLookupRequest } from "../types";
 import { ScheduleConstituents } from "./schedule-constituents";
@@ -6032,8 +6032,108 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
     return pairs.length ? { ends, pairs } : undefined;
   }
   const prefix = procedurePrefix();
+  // A scheduled occurrence has two potential attachments. Its Method
+  // may collect a completed time, or a coordinated time can remain open
+  // for the same Method. An outer Action needs the whole local calendar.
+  function timedArguments(edge: Edge) {
+    if (joint || edge.head || !("argument" in edge) || edge.argument.role !== AdviceArgumentRole.Destination) return;
+    const transfer = starts[edge.head]?.find(({ sign }) => sign?.type === "instruction-sign" &&
+      sign.span.end === edge.end && sign.synsem.head.dose?.actionBinding?.frame === edge.owner)?.sign;
+    const binding = transfer?.synsem.head.dose?.actionBinding;
+    if (!binding || binding.preparation !== "amount" || binding.administration || binding.nominal ||
+        !binding.argument.quantity || transfer?.warnings?.length) return;
+    const start = coordinationEnd(starts, edge.end) ?? soleSequenceLink(starts[edge.end])?.span.end;
+    if (!start || edge.next.args.length !== 2) return;
+    const [target, time] = edge.next.args;
+    if (target.role !== AdviceArgumentRole.Site || !target.span || !target.relation ||
+        time.role !== AdviceArgumentRole.Time || !time.span || time.span.start < target.span.end) return;
+    const head = starts[start]?.find(x => x.sign?.type === "method-sign")?.sign;
+    const method = head?.synsem.head.method;
+    if (!head || !method || !method.sourceRange || method.doseReference ||
+        !selectedActionOwnsMethod(edge.next, method)) return;
+
+    function position(at: number) {
+      const site = starts[at]?.find(x => x.sign?.type === "site-sign" &&
+        x.sign.synsem.valence.site?.locativeGovernor)?.sign;
+      const nominal = site?.synsem.valence.site;
+      if (site && (site.warnings?.length || !nominal?.range || nominal.coordination || nominal.restrictions?.length)) return;
+      const begin = site?.span.end ?? at;
+      const point = calendarPositionAt(starts, begin, limit);
+      if (!point || point.time.span.start !== begin || point.time.warnings?.length || point.daySign.warnings?.length ||
+          !emptyCalendarMarker(starts[point.time.span.end], point.daySign.span.start)) return;
+      return { site, nominal, begin, on: point.time.span.end, ...point };
+    }
+    const first = position(head.span.end);
+    if (!first?.site || first.nominal?.locativeGovernor !== target.relation ||
+        first.site.tokens[1]?.sourceStart !== target.span.start || first.nominal.range?.end !== target.span.end ||
+        tokens[first.on - 1].sourceEnd !== time.span.end) return;
+    const positions = [first];
+    let end = first.end;
+    for (;;) {
+      const at = coordinationEnd(starts, end);
+      if (!at) break;
+      const next = position(at);
+      if (!next) return;
+      positions.push(next);
+      end = next.end;
+    }
+    if (positions.length === 1) return;
+    // The same recipient and weekday license a shared set of times.
+    // Distinct local calendars instead need the marked dependent
+    // under the full left Action, with each local time still attached.
+    const separate = positions.some(p => p !== first && (p.site || p.day !== first.day));
+    const terminal = end + 1 === limit && soleSequenceLink(starts[end])?.synsem.cont.instructionRelationMarkers?.[0].implicit;
+    return {
+      end,
+      admits(a: number, b: number) {
+        if (separate && terminal && a >= first.end && b > end) return false;
+        if (a > start && a < first.begin && b > first.begin ||
+            a < start && a !== edge.end && b > start && b < first.begin ||
+            a > first.begin && a < first.on && b > first.on ||
+            a < first.begin && b > first.begin && b < first.on) return false;
+        if (a < start && b > start && !separate && b < end) return false;
+        if (b <= first.end) return !(a < start && b > first.begin && b < first.end);
+        if (a === edge.end || separate && a > edge.head && a < first.end) return false;
+        return a > start || b >= end || positions.some(p => p.end === b);
+      },
+      joins(left: HpsgSign, right: HpsgSign) {
+        const a = left.span.start, b = left.span.end, c = right.span.end;
+        const { head, valence } = left.synsem;
+        const current = head.dose?.actionBinding;
+        // The full lexical transfer already owns its own Destination.
+        // A projected Site cannot also stand in for the next recipient.
+        if (a === edge.head && b === edge.end && current === binding && valence.site) return false;
+        // A shared calendar closes on the selected Method, with a
+        // terminal marker still inside the same right constituent.
+        if (!separate && (a === start && b === first.begin && c > first.end ||
+            terminal && a === edge.head && b === end && c > end)) return false;
+        if (a !== edge.head || b !== first.end || c <= first.end) return true;
+        return !!right.synsem.cont.utterance?.pending && current?.argument === binding.argument &&
+          !!current.administration && valence.site?.actionOwner === current.administration;
+      },
+      owns(members: readonly { synsem: HpsgSynsem }[]) {
+        return positions.every(p => members.some(({ synsem: s }) => {
+          const schedule = s.head.schedule;
+          const current = s.head.dose?.actionBinding;
+          if (current?.argument !== binding.argument || !current.administration ||
+              selectedActionOrigin(current.administration) !== edge.next ||
+              !schedule?.dayOfWeek?.some(day => day === p.day) ||
+              p.when && !schedule.when?.some(value => value === p.when) ||
+              p.clock && !schedule.timeOfDay?.some(value => value === p.clock) ||
+              !schedule.sourceRanges?.some(r => r.end === tokens[p.end - 1].sourceEnd) ||
+              !schedule.sourceRanges.some(r => r.end === tokens[p.on - 1].sourceEnd)) return false;
+          const actual = s.valence.site, expected = p.nominal ?? first.nominal;
+          return actual?.range?.start === expected?.range?.start && actual?.range?.end === expected?.range?.end &&
+            !!s.head.method && selectedActionOwnsMethod(edge.next, s.head.method);
+        }));
+      }
+    };
+  }
+  const timed = timedArguments(required[0]);
   return {
+    admitsDaughters: timed?.joins,
     admits(start: number, stop: number) {
+      if (timed && !timed.admits(start, stop)) return false;
       const at = prefix?.ends.get(start);
       if (at && stop > at && !starts[at]?.some(x => x.sign?.type === "connector-sign" && x.sign.span.end === stop))
         return false;
@@ -6047,10 +6147,12 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
       return true;
     },
     unrestricted(start: number, stop: number) {
+      if (timed && start < timed.end) return false;
       return !required.some(edge => start < edge.end && stop > edge.end || start < edge.head && stop > edge.head);
     },
     owns(root: HpsgSign) {
       const members = root.synsem.cont.utterance?.members ?? [root];
+      if (timed && !timed.owns(members)) return false;
       // Demand the actual signed links within one program, including
       // their direction, source identity and both selected occurrences.
       if (prefix && !members.some(({ synsem }) => prefix.pairs.every(({ left, right, link }) => {

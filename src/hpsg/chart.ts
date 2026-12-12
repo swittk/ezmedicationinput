@@ -2563,6 +2563,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       domains = {
         ...inner,
         admits: (a, b) => outer.admits(a, b) && inner.admits(a, b),
+        admitsDaughters: outer.admitsDaughters ? (left, right, inventory) =>
+          outer.admitsDaughters!(left, right, inventory) && inner.admitsDaughters?.(left, right, inventory) !== false :
+          inner.admitsDaughters,
         owns: root => inner.owns(root) && outer.owns(root),
         unrestricted: (a, b) => !!outer.unrestricted?.(a, b) && !!inner.unrestricted?.(a, b)
       };

@@ -226,6 +226,46 @@ export function calendarPositionRoot(context: HpsgClauseContext, starts: Daughte
   return root && positions.owns(root, dose, true) ? root : undefined;
 }
 
+export function calendarPositionAt(starts: Daughters, low: number, limit: number, sharedGovernor = false) {
+  // A measured position has both a governed Day argument and a local
+  // Time. Bind the same two source ranges in either constituent order.
+  function governedDay(start: number): HpsgSign | undefined {
+    let daySign: HpsgSign | undefined;
+    for (const { sign } of starts[start] ?? []) {
+      if (!sign || sign.span.end >= limit || sign.synsem.cont.eventSyntax?.kind !== "head") continue;
+      const entries = starts[sign.span.end];
+      const candidate = entries?.length === 1 ? entries[0].sign : undefined;
+      const days = candidate?.synsem.head.schedule?.dayOfWeek;
+      if (!candidate || candidate.type !== "schedule-sign" || days?.length !== 1 ||
+          candidate.synsem.valence.temporal?.constraints?.length !== 1) continue;
+      if (daySign && daySign !== candidate) return;
+      daySign = candidate;
+    }
+    return daySign;
+  }
+  let time: HpsgSign | undefined, when: EventTiming | undefined, clock: string | undefined;
+  // An overt calendar governor can be shared by the coordinated
+  // positions. A following bare Day must be a complete, unique nominal.
+  const bare = sharedGovernor && starts[low]?.length === 1 ? starts[low]![0].sign : undefined;
+  const preceding = bare?.type === "schedule-sign" && bare.synsem.head.schedule?.dayOfWeek?.length === 1 &&
+    bare.synsem.valence.temporal?.constraints?.length === 1 ? bare : governedDay(low);
+  for (const { sign } of starts[preceding?.span.end ?? low] ?? []) {
+    if (!sign) continue;
+    const t = sign.synsem.head.schedule, v = sign.synsem.valence.temporal;
+    const ev = t?.when?.length === 1 && v?.eventAnchors?.length === 1 ? t.when[0] : undefined;
+    const ct = t?.timeOfDay?.length === 1 && v?.clocks?.length === 1 ? t.timeOfDay[0] : undefined;
+    if (!ev && !ct) continue;
+    if (time || t?.dayOfWeek || t?.attachmentClass === "procedure" || t?.frequency !== undefined ||
+        sign.synsem.valence.instructionActions?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+    time = sign; when = ev; clock = ct;
+  }
+  if (!time) return;
+  const daySign = preceding ?? governedDay(time.span.end);
+  if (!daySign) return;
+  const day = daySign.synsem.head.schedule!.dayOfWeek![0], end = preceding ? time.span.end : daySign.span.end;
+  return { time, daySign, day, when, clock, end };
+}
+
 /** Recognize the registered position daughters independently of the
  * head supplying their Amount. A shared directive still needs the same
  * calendar agreement and connective proof as a bare measured Method. */
@@ -244,43 +284,10 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
   let low = start, final = 0, extension = 0;
   let indication: HpsgSign | undefined, duration: HpsgSign | undefined;
   let connective: "conjunction" | "disjunction" | undefined;
-  // A measured position has both a governed Day argument and a local
-  // Time. Bind the same two source ranges in either constituent order.
-  function governedDay(start: number): HpsgSign | undefined {
-    let daySign: HpsgSign | undefined;
-    for (const { sign } of starts[start] ?? []) {
-      if (!sign || sign.span.end >= limit || sign.synsem.cont.eventSyntax?.kind !== "head") continue;
-      const entries = starts[sign.span.end];
-      const candidate = entries?.length === 1 ? entries[0].sign : undefined;
-      const days = candidate?.synsem.head.schedule?.dayOfWeek;
-      if (!candidate || candidate.type !== "schedule-sign" || days?.length !== 1 ||
-          candidate.synsem.valence.temporal?.constraints?.length !== 1) continue;
-      if (daySign && daySign !== candidate) return;
-      daySign = candidate;
-    }
-    return daySign;
-  }
   while (low < limit) {
-    let time: HpsgSign | undefined, when: EventTiming | undefined, clock: string | undefined;
-    // An overt calendar governor can be shared by the coordinated
-    // positions. A following bare Day must be a complete, unique nominal.
-    const bare = sharedGovernor && members.length && starts[low]?.length === 1 ? starts[low]![0].sign : undefined;
-    const preceding = bare?.type === "schedule-sign" && bare.synsem.head.schedule?.dayOfWeek?.length === 1 &&
-      bare.synsem.valence.temporal?.constraints?.length === 1 ? bare : governedDay(low);
-    for (const { sign } of starts[preceding?.span.end ?? low] ?? []) {
-      if (!sign) continue;
-      const t = sign.synsem.head.schedule, v = sign.synsem.valence.temporal;
-      const ev = t?.when?.length === 1 && v?.eventAnchors?.length === 1 ? t.when[0] : undefined;
-      const ct = t?.timeOfDay?.length === 1 && v?.clocks?.length === 1 ? t.timeOfDay[0] : undefined;
-      if (!ev && !ct) continue;
-      if (time || t?.dayOfWeek || t?.attachmentClass === "procedure" || t?.frequency !== undefined ||
-          sign.synsem.valence.instructionActions?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
-      time = sign; when = ev; clock = ct;
-    }
-    if (!time) return;
-    const daySign = preceding ?? governedDay(time.span.end);
-    if (!daySign) return;
-    const day = daySign.synsem.head.schedule!.dayOfWeek![0], end = preceding ? time.span.end : daySign.span.end;
+    const position = calendarPositionAt(starts, low, limit, !!sharedGovernor && members.length > 0);
+    if (!position) return;
+    const { time, daySign, day, when, clock, end } = position;
     let link: HpsgSign | undefined;
     // Preserve both the local and the shared attachment of a terminal
     // modifier. The utterance rules decide its actual scope. An indication
