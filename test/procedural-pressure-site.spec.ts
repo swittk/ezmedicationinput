@@ -74,6 +74,8 @@ it("preserves the separate measured tablet schedule after pressure", () => {
 it("keeps a terminal pressure duration separate from the instrument", () => {
   for (const [source, locale, instrument] of [
     ["Press the punctum with a finger 1 minute.", "en", "a finger"],
+    ["Press the patch with a clean cloth for 1 minute.", "en", "a clean cloth"],
+    ["Press patch with clean cloth 1 minute.", "en", "clean cloth"],
     ["กดรูเปิดท่อน้ำตาด้วยนิ้วมือ 1 นาที.", "th", "นิ้วมือ"]
   ] as const) {
     for (const value of views(parseSig(source, { locale }))) {
