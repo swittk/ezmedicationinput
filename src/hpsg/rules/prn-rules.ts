@@ -62,6 +62,7 @@ import {
   PRN_REASON_MULTIWORD_LEAD_INS,
   PRN_REASON_SITE_CONNECTORS,
   PRN_STANDALONE_REASON_LEADS,
+  RELATIVE_INTERVAL_TRAILING_RELATIONS,
   SITE_DISPLAY_FILLERS,
   SYMPTOM_ADJUSTMENT_CONNECTORS,
   SYMPTOM_ADJUSTMENT_LEADS,
@@ -90,7 +91,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, HpsgInstructionConditionDaughter, lexicalSign } from "../signature";
-import { cadenceNominalEnd, isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule } from "./timing-rules";
+import { cadenceNominalEnd, durationNominalAt, isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule } from "./timing-rules";
 import { productRouteHint } from "./product-route";
 import { explicitDoseLexicalEnd, routeLexicalRule } from "./core-rules";
 
@@ -944,6 +945,20 @@ function prnBoundAt(context: HpsgClauseContext, start: number, lower: string): b
       (maximumOccurrenceAt(context, start + 1) || clinicalDurationAt(context, start + 1, true)));
 }
 
+/** A complete PRN can precede a bare course duration. Its measure
+ * is not the indication unless selected as part of a registered
+ * reason. The timing grammar still decides the actual attachment. */
+function durationAfterNeed(context: HpsgClauseContext, start: number): boolean {
+  const duration = durationNominalAt(context.tokens, start, context.limit);
+  if (!duration || duration.synsem.head.schedule?.duration === undefined) return false;
+  for (const token of duration.tokens) if (context.state.consumed.has(token.index)) return false;
+  // Leave an open nominal continuation available to the indication.
+  // A postposed interval relation still belongs to the time phrase.
+  const end = duration.span.end;
+  return end === context.limit || endsPrnReasonAt(context, end, true) ||
+    quantityTokenAvailable(context, end) && RELATIVE_INTERVAL_TRAILING_RELATIONS.has(normalizeTokenLower(context.tokens[end]));
+}
+
 /** A registered predicate with its own selected complement can
  * follow a complete PRN. A bare ambiguous noun cannot establish this
  * boundary, and an exact configured indication retains precedence. */
@@ -1063,6 +1078,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // A registered need predicate completes the conditional PRN lead.
     // Its following reason, if present, supplies the indication. Preserve
     // independent symptom definitions and exact caller selections.
+    let needReasonEnd = -1;
     let closedNeed = false;
     const predicate = context.tokens[cursor];
     if (hasConditionalReasonLead && cursor < context.limit && predicate && !context.state.consumed.has(predicate.index) &&
@@ -1075,6 +1091,10 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const reason = lower && PRN_REASON_LEAD_INS.has(lower) &&
         resolveActionRelationSurface(lower) === AdviceRelation.For && !prnBoundAt(context, next, lower);
       closedNeed = !reason && (next >= context.limit || endsPrnReasonAt(context, next, true));
+      if (!reason && !closedNeed && durationAfterNeed(context, next)) {
+        needReasonEnd = selectedPrnReasonEnd(context, [predicate], next, true) ?? -1;
+        closedNeed = needReasonEnd <= next;
+      }
       if (reason || closedNeed) {
         tokens.push(predicate);
         cursor++;
@@ -1094,6 +1114,10 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         ? (endsPrnReasonAt(context, cursor, true) || coordinator && markedSiteAdministration(context, cursor + 1)) &&
           selectedPrnReasonEnd(context, [], cursor, true) === undefined
         : needConsequentAt(context, cursor);
+      if (!closedNeed && needReasonEnd <= cursor && durationAfterNeed(context, cursor)) {
+        needReasonEnd = selectedPrnReasonEnd(context, [], cursor, true) ?? -1;
+        closedNeed = needReasonEnd <= cursor;
+      }
     }
     while (!closedNeed && cursor < context.limit) {
       const leadIn = context.tokens[cursor];
@@ -1126,7 +1150,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
 
     const reasonTokens: Token[] = [];
     const prefixes: Array<{ tokens: Token[]; reasonTokens: Token[] }> = [];
-    let selectedReasonEnd = -1;
+    let selectedReasonEnd = needReasonEnd;
     for (; !closedNeed && cursor < context.limit; cursor += 1) {
       const candidate = context.tokens[cursor];
       if (!candidate || context.state.consumed.has(candidate.index)) {
@@ -1163,7 +1187,8 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       // Keep the full nominal alongside its possible prefix. The chart
       // must still bind the next predicate or Event to an actual target.
-      if (reasonTokens.length && (predicateBoundary || eventOffsetQuantityAt(context, cursor)))
+      if (reasonTokens.length && cursor >= needReasonEnd &&
+          (predicateBoundary || eventOffsetQuantityAt(context, cursor)))
         prefixes.push({ tokens: tokens.slice(), reasonTokens: reasonTokens.slice() });
       if (
         hasConditionalReasonLead &&
