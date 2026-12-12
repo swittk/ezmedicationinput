@@ -57,7 +57,12 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
     administration: !utterance && dose.actionBinding.frame.predicate.semanticClass === "administration"
   });
   if (!positions) return;
-  const { members, extension, final, alternative } = positions;
+  const { members, extension, final, alternative, shared } = positions;
+  if (shared) {
+    const signs: HpsgSign[] = [];
+    for (const entries of starts) if (entries) for (const { sign } of entries) if (sign) signs.push(sign);
+    return positionAgreement.governedCalendarDomain(context, signs, members[0].link!);
+  }
   const domainEnd = new Int32Array(limit), boundary = new Uint8Array(limit + 1);
   for (let i = 0; i < members.length; i++) {
     const m = members[i], next = members[i + 1];
@@ -137,6 +142,7 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
   const { tokens, limit } = context;
   const members: { end: number; day: string; when?: EventTiming; clock?: string; timeRange: TextRange; dayRange: TextRange; link?: HpsgSign }[] = [];
   const daysSeen = new Set<string>();
+  let shared = false;
   let low = start, final = 0, extension = 0;
   let indication: HpsgSign | undefined;
   let connective: "conjunction" | "disjunction" | undefined;
@@ -205,7 +211,7 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
           c.instructionRelationMarkers[0].kind === "then" && c.instructionRelationMarkers[0].implicit && sign.span.end === limit) final = end;
       else if (sign.type !== "event-coordinator-sign") return;
     }
-    if (daysSeen.has(day)) return;
+    if (daysSeen.has(day)) shared = true;
     daysSeen.add(day);
     const t = time.synsem.valence.temporal!, timeRange = (t.eventAnchors ?? t.clocks)![0].sourceRange;
     const dayRange = daySign.synsem.valence.temporal!.constraints![0].sourceRange;
@@ -233,9 +239,18 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
     let previous = projection(members[0]);
     for (let i = 1; i < members.length; i++) {
       const current = projection(members[i]);
-      if (!positionAgreement.incompatible(previous, current)) return;
+      if (!positionAgreement.incompatible(previous, current)) shared = true;
       previous = current;
     }
+  }
+  if (shared) {
+    if (!administration || connective !== "conjunction" || indication) return;
+    // The same Day or the same lexical Time licenses one common
+    // coordinate. Refinement of a Clock by a daypart still needs all
+    // its attachment sites until the two readings have unified.
+    const first = members[0];
+    if (!members.every(m => m.day === first.day) &&
+        !members.every(m => m.when === first.when && m.clock === first.clock)) return;
   }
   // A competing lexical observer or additional Amount keeps the ordinary
   // chart. This check includes signs at interior positions, not just paths.
@@ -258,7 +273,7 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
   }
   const kind = connective === "disjunction" ? "alternative" : "coordination";
   return {
-    members, final, extension, indication, alternative,
+    members, final, extension, indication, alternative, shared,
     owns(root: HpsgSign, dose: HpsgDoseFeature, requireArgument: boolean): boolean {
       const u = root.synsem.cont.utterance;
       if (u?.kind !== kind || u.pending || u.members.length !== members.length || u.links.length !== members.length - 1)

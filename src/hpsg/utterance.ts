@@ -31,7 +31,7 @@ import { intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTrea
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
-import { selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
+import { isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedNextDayEventCount, selectedRelativePhaseInterval } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
@@ -12219,6 +12219,7 @@ function localPosition(sign: HpsgSign): LocalPosition | undefined {
 
 export const positionAgreement = {
   project: localPosition,
+  governedCalendarDomain,
   incompatible(a: LocalPosition, b: LocalPosition): boolean {
     // Clock/Event refinement and broad/specific daypart qualification
     // can change the actual daughters. Retain both directions in full.
@@ -12670,7 +12671,7 @@ function multipleActionClockFeatureBound(
  * introduce a second head, a condition, a Site or an Activity.
  * Joins add their daughter counts, fusion retains the daughters, and an
  * adjunct can only fill the six slots of its existing recipients. */
-function distributedTimeFamily(context: HpsgClauseContext, signs: readonly HpsgSign[]): 8 | 9 | false {
+function distributedTimeFamily(context: HpsgClauseContext, signs: readonly HpsgSign[], lexical = false): 8 | 9 | false {
   if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return false;
   // A lexical Amount may have competing nominal and selected
   // arguments. A Duration may be either a nominal or a Schedule.
@@ -12832,7 +12833,7 @@ function distributedTimeFamily(context: HpsgClauseContext, signs: readonly HpsgS
       days = true;
     }
   }
-  if (!days || !measured || !(clock || event)) return false;
+  if (!days || !lexical && !measured || !(clock || event)) return false;
   return general || clock && (event || inRelation) ? 9 : 8;
 }
 
@@ -12851,6 +12852,69 @@ function sharedTimeSources(signs: readonly HpsgSign[]): TextRange[] {
     }
   }
   return sources;
+}
+
+/** A calendar can take an entire coordinated vector as its complement.
+ * The explicit join immediately after a lexical weekday cannot be part
+ * of an Event. It is not a clinical range of its own. The only way to
+ * own it is to extend a preceding calendar governor over another Day.
+ * Require that constituent only while competing for full source. */
+function governedCalendarDomain(context: HpsgClauseContext, signs: readonly HpsgSign[], link: HpsgSign) {
+  const { tokens, limit } = context, join = link.span.start;
+  if (link.synsem.cont.coordinationMarker?.implicit || !distributedTimeFamily(context, signs, true)) return;
+  let day: HpsgSign | undefined, through = limit + 1, terminal = limit;
+  for (const sign of signs) {
+    const { start, end } = sign.span;
+    const calendar = sign.synsem.head.schedule?.dayOfWeek?.length;
+    if (start < join && end >= join) {
+      if (day || end !== join || sign.type !== "schedule-sign" || !calendar) return;
+      day = sign;
+    }
+    if (calendar) {
+      if (end < join || start >= join && start < link.span.end) return;
+      if (start >= link.span.end) through = Math.min(through, end);
+    }
+    if (sign.synsem.cont.instructionRelationMarkers?.length) terminal = start;
+  }
+  if (!day || through > terminal) return;
+  const governor = signs.find(s => s.span.end === day.span.start && isCalendarGovernor(s.synsem.cont.eventSyntax));
+  if (!governor || governor.span.start + 1 !== day.span.start) return;
+  const from = governor.span.start;
+  const deferred = new Set<HpsgSign>();
+  for (const sign of signs) {
+    const { start, end } = sign.span, s = sign.synsem;
+    if (start < from && end > from || start < day.span.start && end > day.span.start) return;
+    if (start === from && end === day.span.start && sign.type === "connector-sign" &&
+        onlyDefinedFields(s.head, []) && onlyDefinedFields(s.valence, []) &&
+        onlyDefinedFields(s.cont, []) && onlyDefinedFields(s.nonlocal, [])) deferred.add(sign);
+    // A final Duration nominal lacks a local selector in this family.
+    // Retain every Schedule and its alternative attachments.
+    if (sign.type === "procedure-duration-sign" && start >= through && end === terminal) deferred.add(sign);
+  }
+  const touches = (r: TextRange, a: number, b: number) =>
+    r.start < tokens[b - 1].sourceEnd && r.end > tokens[a].sourceStart;
+  for (const range of sharedTimeSources(signs)) {
+    if (touches(range, join, link.span.end)) return;
+    for (const sign of deferred) if (touches(range, sign.span.start, sign.span.end)) return;
+  }
+  let size = 0;
+  for (let i = 0; i < terminal; i++) {
+    if (tokens[i].sourceStart >= tokens[i].sourceEnd) return;
+    size += tokens[i].sourceEnd - tokens[i].sourceStart;
+  }
+  const admits = (start: number, end: number) => start > from || end <= from || end >= through;
+  return {
+    admits, admitsStaged: admits, deferred,
+    admitsDaughters: (left: HpsgSign, right: HpsgSign) => !deferred.has(left) && !deferred.has(right),
+    unrestricted(start: number, end: number) {
+      if (start <= from && end > from) return false;
+      for (const sign of deferred) if (start < sign.span.end && end > sign.span.start) return false;
+      return true;
+    },
+    owns(root: HpsgSign) {
+      return sourceLength(ownedClinicalSourceRanges(root, false), tokens.slice(0, terminal)) === size;
+    }
+  };
 }
 
 function utteranceMemberRankBound(context: HpsgClauseContext, signs: readonly HpsgSign[]): number | undefined {

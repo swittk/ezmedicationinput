@@ -912,7 +912,8 @@ function directivePositions(context: HpsgClauseContext, starts: Daughters,
   const positions = calendarPositions(context, starts, calendar ?? first, {
     requireDisjoint: true, allowExtension: true, administration: true, sharedGovernor: calendar !== undefined
   });
-  if (positions && (positions.indication?.span.end ?? positions.members[positions.members.length - 1].end) === end) return positions;
+  // Shared conjunctions require the unrestricted directive chart.
+  if (positions && !positions.shared && (positions.indication?.span.end ?? positions.members[positions.members.length - 1].end) === end) return positions;
 }
 
 /** Keep a following clinical modifier outside the recurrence domain.
