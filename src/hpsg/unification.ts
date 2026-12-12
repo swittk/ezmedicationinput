@@ -8374,24 +8374,24 @@ function selectedProcedureHead(prior: HpsgSynsem, frame: AdviceFrame): TextRange
   return directive.head;
 }
 
-/** Until an independent measured command is selected a procedure can
- * still be the medication head, for example when a dose is supplied later. */
-function coordinatedProcedureCadence(
-  left: HpsgSign, right: HpsgSign, prior: HpsgSynsem, next: HpsgSynsem, mother: HpsgSynsem,
-  context: HpsgUnificationContext, view?: PreparedRelationView
-): HpsgSynsem | undefined {
-  const actions = mother.valence.instructionActions;
-  if (!actions || prior.head.dose || prior.head.method || prior.valence.prn || prior.cont.clinicalAdjunct ||
-      prior.valence.instructionConditionAntecedents?.length ||
-      !next.head.dose?.actionBinding || !context.sourceText) return mother;
-  const boundary = boundProcedureLink(mother, actions, false, view);
-  if (!boundary) return mother;
-  const frame = actions[0];
+function independentProcedureHead(
+  prior: HpsgSynsem, frame: AdviceFrame, recipient: HpsgSynsem["head"], context: HpsgUnificationContext
+): TextRange | undefined {
   const head = selectedProcedureHead(prior, frame);
-  if (!head || selectedActionAttachment(frame, mother.head.dose, mother.head.method) !== "procedure") return mother;
+  if (!head || selectedActionAttachment(frame, recipient.dose, recipient.method) !== "procedure") return;
   const definition = frameActionDefinition(frame, context.options);
-  if (!definition?.procedural || definition.primaryAdministrationHead || definition.administrationMethod) return mother;
+  if (!definition?.procedural || definition.primaryAdministrationHead || definition.administrationMethod) return;
+  return head;
+}
 
+/** Complete a procedure from its own temporal daughter. A missing local
+ * cadence leaves it unchanged. A suffix already taken by the next command
+ * cannot simultaneously satisfy the procedure's Time slot. */
+function procedureCadenceArgument(
+  left: HpsgSign, right: HpsgSign, prior: HpsgSynsem, next: HpsgSynsem, frame: AdviceFrame,
+  head: TextRange, boundary: TextRange, context: HpsgUnificationContext
+): AdviceFrame | undefined {
+  if (!context.sourceText) return frame;
   // The same Time cannot be donated to the dose by first combining
   // the coordinator with the suffix from the preceding procedure.
   const local = (range: TextRange) => head.end <= range.start && range.end <= boundary.start &&
@@ -8403,13 +8403,13 @@ function coordinatedProcedureCadence(
   if (next.valence.temporal?.recurrenceRanges?.some(local) || recurrence &&
       next.valence.temporal?.durations?.some(d => d.kind === "duration" && !d.selectedScope && local(d.sourceRange)))
     return undefined;
-  if (!schedule || !recurrence || !local(recurrence) || duration && !local(duration.sourceRange)) return mother;
+  if (!schedule || !recurrence || !local(recurrence) || duration && !local(duration.sourceRange)) return frame;
   // An independent complement between the cadence and the coordinator
   // must have joined its own head. A partial reading cannot skip that duty.
   const unbound = (t: HpsgSign["tokens"][number]) => frame.span.end <= t.sourceStart &&
     t.sourceEnd <= boundary.start && !(recurrence.start <= t.sourceStart && t.sourceEnd <= recurrence.end) &&
     !(duration && duration.sourceRange.start <= t.sourceStart && t.sourceEnd <= duration.sourceRange.end);
-  if (left.tokens.some(unbound) || right.tokens.some(unbound)) return mother;
+  if (left.tokens.some(unbound) || right.tokens.some(unbound)) return frame;
   const time = selectedCadenceTimeArgument(prior, recurrence, frame.args,
     context.sourceText(recurrence.start, recurrence.end));
   const args = frame.args.slice();
@@ -8421,8 +8421,60 @@ function coordinatedProcedureCadence(
   if (duration) insert(procedureDuration(schedule, duration.sourceRange,
     context.sourceText(duration.sourceRange.start, duration.sourceRange.end), duration.relation), duration.sourceRange);
   const end = Math.max(frame.span.end, duration?.sourceRange.end ?? recurrence.end);
-  const completed = selectActionArgument(preserveSelectedActionOrigin(frame, { ...frame, args,
+  return selectActionArgument(preserveSelectedActionOrigin(frame, { ...frame, args,
     span: { start: frame.span.start, end }, sourceText: context.sourceText(frame.span.start, end) }), time);
+}
+
+/** A locally timed procedure can head a complete branch of its own.
+ * References and guarded imperatives retain their own antecedent domains. */
+export function durationProcedure({ head, valence, cont }: HpsgSynsem): AdviceFrame | undefined {
+  const frame = valence.instructionActions?.[0];
+  return frame && valence.instructionActions?.length === 1 && !head.dose && !head.method &&
+    !valence.prn && !cont.utterance && !cont.condition && !cont.clinicalAdjunct && !cont.scopedAdministrations?.length &&
+    !valence.instructionConditionAntecedents?.length && !frame.polarity && !frame.modality &&
+    frame.force === AdviceForce.Sequence && !unmeasuredRepeat(frame) && selectedActionLocalDuration(frame)
+    ? frame : undefined;
+}
+
+/** An explicit alternative may select a complete procedure in its own
+ * right. Its local Time belongs to that branch, outside the Dose domain. */
+export function selectedProcedureAlternative(
+  left: HpsgSign, right: HpsgSign, next: HpsgSynsem, boundary: TextRange, context: HpsgUnificationContext
+): HpsgSynsem | undefined {
+  const prior = left.synsem, frame = prior.valence.instructionActions?.[0];
+  const head = frame && independentProcedureHead(prior, frame, next.head, context);
+  if (!frame || !head) return;
+  if (!prior.head.schedule) return frame.span.end === left.tokens[left.tokens.length - 1].sourceEnd ? prior : undefined;
+  const completed = procedureCadenceArgument(left, right, prior, next, frame, head, boundary, context);
+  if (!completed || completed === frame) return;
+  const selected = publishSelectedActionOccurrences(prior, prior.head.method, [completed]);
+  return { ...selected, head: { ...selected.head, schedule: undefined },
+    valence: { ...selected.valence, temporal: undefined } };
+}
+
+/** Until an independent measured command is selected a procedure can
+ * still be the medication head, for example when a dose is supplied later. */
+function coordinatedProcedureCadence(
+  left: HpsgSign, right: HpsgSign, prior: HpsgSynsem, next: HpsgSynsem, mother: HpsgSynsem,
+  context: HpsgUnificationContext, view?: PreparedRelationView
+): HpsgSynsem | undefined {
+  const actions = mother.valence.instructionActions;
+  if (!actions || prior.head.dose || prior.head.method || prior.valence.prn || prior.cont.clinicalAdjunct ||
+      prior.valence.instructionConditionAntecedents?.length ||
+      !next.head.dose?.actionBinding || !context.sourceText) return mother;
+  const alternative = mother.valence.instructionCoordinations?.[0]?.coordination === "disjunction";
+  if (alternative && (left.span.start !== 0 || !durationProcedure(prior))) return mother;
+  const boundary = boundProcedureLink(mother, actions, false, view, alternative);
+  if (!boundary) return mother;
+  const frame = actions[0];
+  const head = independentProcedureHead(prior, frame, mother.head, context);
+  if (!head) return mother;
+  const completed = procedureCadenceArgument(left, right, prior, next, frame, head, boundary, context);
+  if (!completed) return undefined;
+  if (completed === frame) return mother;
+  // An explicit disjunction between independent commands requires
+  // separate alternative members. One dosage cannot carry this Time.
+  if (alternative) return undefined;
   // Rebinding a selected occurrence updates every carrier, including the
   // Then endpoint. Publish that relation once with the refined Action.
   const selected = publishSelectedActionOccurrences(view ? view.materialize(mother) : mother,

@@ -1666,7 +1666,7 @@ export function scopeDirectEventSchedule(
  * administration. Only a fronted predicate can select an implicit conjunction. */
 export function boundProcedureLink(
   target: HpsgSynsem, frames: readonly AdviceFrame[], preposed = false,
-  view?: HpsgInstructionRelationView
+  view?: HpsgInstructionRelationView, alternative = false
 ): TextRange | undefined {
   if (frames.length !== 2 || target.valence.instructionActions?.length !== 2 ||
       target.cont.scopedAdministrations?.length) return;
@@ -1675,7 +1675,7 @@ export function boundProcedureLink(
   const binding = target.head.dose?.actionBinding;
   const sequence = !links?.length && (view?.relationSlots ?? relations?.length) === 1
     ? view ? view.relationAtSlot(0) : relations![0] : undefined;
-  const edge = links?.length === 1 && links[0].coordination === "conjunction" &&
+  const edge = links?.length === 1 && links[0].coordination === (alternative ? "disjunction" : "conjunction") &&
       (preposed || !links[0].implicit) && links[0].left === preparation && links[0].right === administration
     ? links[0] : sequence?.kind === AdviceRelation.Then && !sequence.implicit &&
       sequence.from.action === preparation && sequence.to.action === administration
