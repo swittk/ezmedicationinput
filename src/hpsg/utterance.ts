@@ -2275,9 +2275,23 @@ function indicationBetweenAmounts(prior: HpsgUtteranceMember, next: HpsgUtteranc
   return !!first && !!last && first.end <= prn.sourceRange.start && prn.sourceRange.end <= last.start;
 }
 
+/** A second authored measure after an Immediate point establishes
+ * a new recipient for its own recurrence and indication. An inherited
+ * Dose or a preparation alone does not establish this boundary. */
+function measuredSuccessorOfImmediate(left: HpsgSynsem, right: HpsgSynsem): TextRange | undefined {
+  const dose = right.head.dose;
+  if (!dose || dose.defaulted || dose.attachmentClass === "procedure" ||
+      dose.actionBinding?.preparation && !dose.actionBinding.administration && !measuredRepeatBinding(right) ||
+      !immediateMeasuredAntecedent(left)) return;
+  const range = dose.actionBinding?.argument.span ?? right.valence.temporal?.doseRanges?.[0];
+  const event = left.valence.temporal?.eventAnchors?.[0];
+  if (range && event && event.sourceRange.end <= range.start) return range;
+}
+
 /** A repeated lexical Method has a new source identity; an inherited head
  * retains the actual selected Method feature of its antecedent. */
 function sharedCadenceHead(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
+  if (measuredSuccessorOfImmediate(left.synsem, right.synsem)) return false;
   return equalStructuredValues(left.synsem.head.method, right.synsem.head.method);
 }
 /** Unresolved source inside this cadence clause leaves its shared domain open.
@@ -10082,17 +10096,17 @@ function postposedAdjunctHasLocalTiming(
   // The first measured point is already immediate. A relative
   // interval following a second explicit dose cannot also delay it.
   const delay = adjunct.synsem.valence.relativeInterval;
-  // A procedure with its own selected Dose need not expose a Method.
-  // The local predicate and the interval still belong to that Repeat.
+  // A selected Repeat can carry its own binding even when the
+  // Immediate dose has a separate PRN. An ordinary second Amount
+  // establishes the same boundary without an overt Method.
   if ((delay || localPrn) && prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate) {
-    const amount = measuredRepeatBinding(adjacent.synsem)?.argument.span;
+    // A bare numerical reading of a selected procedure Object
+    // does not license an independent administration adjunct.
+    const amount = measuredRepeatBinding(adjacent.synsem)?.argument.span ??
+      (!adjacent.synsem.valence.instructionActions?.length || measuredAdministrationOwner(adjacent.synsem)
+        ? measuredSuccessorOfImmediate(prior.synsem, adjacent.synsem) : undefined);
     if (amount && (localPrn && amount.end <= localPrn.start ||
         delay && amount.end <= delay.sourceRange.start)) return true;
-  }
-  if (delay && adjunct.synsem.head.schedule?.relativeAdministrationInterval &&
-      immediateMeasuredAntecedent(prior.synsem) && measuredAdministrationOwner(adjacent.synsem)) {
-    const amount = doseSource(memberSigns.get(adjacent)!);
-    if (amount && amount.end <= delay.sourceRange.start) return true;
   }
   if (!timed && !localPrn && !localEvent && !clinicalPredicate) return false;
   const first = doseSource(memberSigns.get(prior)!), last = doseSource(memberSigns.get(adjacent)!);
