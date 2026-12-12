@@ -87,3 +87,9 @@ it("keeps a written count and compound strength on the same unit", () => {
   check("Take two 250 mg tablets" + twice, "250 mg", 2);
   check("Take one 500 mg/125 mg tablet" + twice, "500 mg/125 mg");
 });
+
+it("keeps a liquid dose separate from ingredients sharing a mass unit", () => {
+  check("Take 5 mL (400/57 mg/5 mL)" + twice, "400/57 mg/5 mL", 5, "mL");
+  check("Take 2.5 mL of 400 / 57 mg / 5 mL" + twice, "400 / 57 mg / 5 mL", 2.5, "mL");
+  check("รับประทาน 5 มิลลิลิตร (400/57 มก./5 มล.) วันละ 2 ครั้ง", "400/57 มก./5 มล.", 5, "mL");
+});
