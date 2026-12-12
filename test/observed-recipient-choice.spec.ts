@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  getInstructionActionLocaleAdapter, parseSig, registerInstructionActionLocaleAdapter,
+  importCanonicalCourse, getInstructionActionLocaleAdapter, parseSig, registerInstructionActionLocaleAdapter,
   toFhirR5Dosages
 } from "../src";
 
@@ -34,6 +34,31 @@ it("keeps an earlier meal phrase available when the rinse selects a material bef
     expect(result.fhirNext.step?.[0].component).toMatchObject([
       amount, { site: { concept: { text: "wound" } } }, { site: { concept: { text: "scalp" } } }
     ]);
+  } finally {
+    registerInstructionActionLocaleAdapter(original);
+  }
+});
+
+it("keeps the course bound and the two local activity windows on alternative applications", () => {
+  const original = getInstructionActionLocaleAdapter("en");
+  registerInstructionActionLocaleAdapter({ ...original });
+  try {
+    const result = parseSig("Pour 2 mL into the palm; rinse with water and apply to the wound after use " +
+      "or apply to the scalp before use for 3 days", { locale: "en" });
+    const dosages = toFhirR5Dosages(result.fhir, result.course);
+    for (const view of [result.meta.canonical.course!, result.fhir, result.fhirNext, dosages]) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations;
+      expect(rows.map(row => row.target?.text)).toEqual([undefined, "wound", "scalp"]);
+      expect(rows.map(row => row.schedule?.recurrence?.activityTiming?.map(t => t.relation)))
+        .toEqual([undefined, ["after"], ["before"]]);
+      expect(rows[0].choice).toBeUndefined();
+      expect(rows[1].choice?.groupId).toBeTruthy();
+      expect(rows[2].choice?.groupId).toBe(rows[1].choice?.groupId);
+      expect(rows[2].choice?.branchId).not.toBe(rows[1].choice?.branchId);
+    }
+    for (const rows of [dosages, result.fhirNext.step![0].component!]) {
+      expect(rows[2].timing?.repeat?.boundsDuration).toMatchObject({ value: 3, code: "d" });
+    }
   } finally {
     registerInstructionActionLocaleAdapter(original);
   }
