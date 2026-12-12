@@ -93,3 +93,78 @@ it("keeps a later planned stage separate from the guarded repeat", () => {
       .toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
+
+it.each([
+  { tail: "may repeat as needed after 6 hours" },
+  { tail: "may repeat after 6 hours as needed", reverse: true },
+  { tail: "repeat as needed in 30 minutes", minutes: true },
+  { tail: "repeat 1 tablet in 30 minutes as needed", minutes: true, amount: 1, reverse: true },
+  { tail: "may repeat 2 tablets as needed after 6 hours up to 3 doses", amount: 2, cap: 3 },
+  { tail: "repeat the dose after 6 hours as needed up to 3 doses", reverse: true, cap: 3 },
+  { tail: "repeat 1 tablet as needed for pain after 6 hours", pain: true, amount: 1 },
+  { tail: "may repeat after 6 hours as needed for pain", pain: true, reverse: true },
+  { tail: "may repeat as needed after 6 hours or call the clinic", choice: true },
+  { tail: "may retake 2 tablets as needed in 30 minutes", custom: true, amount: 2, minutes: true },
+  { tail: "อาจกินซ้ำ PRN หลัง 6 ชั่วโมง", thai: true },
+  { tail: "กินซ้ำ 1 เม็ด หลัง 6 ชั่วโมง PRN", thai: true, amount: 1, reverse: true }
+])("attaches the complete local indication and elapsed time in $tail",
+  ({ tail, reverse, minutes, amount, cap, custom, pain, choice, thai }) => {
+    const source = (thai ? "กิน 1 เม็ดทันที, " : "Take 1 tablet now, ") + tail;
+    for (const view of views(source, custom ? { instructionActionMap: { retake: provider } } : undefined)) {
+      const before = JSON.stringify(view);
+      const course = importCanonicalCourse(view);
+      expect(course.stages.map(s => s.administrations.length)).toEqual([1]);
+      const m = course.stages[0].administrations[0];
+      expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(m.delayMinutes).toBeUndefined();
+      expect(m.asNeeded).not.toBe(true);
+      expect(m.schedule?.recurrence?.countMax).toBe(cap);
+      expect(m.unresolvedFollowUpDose).toBe(true);
+      const action = m.syntax!.instructionGraph!.actions[0];
+      expect(action.predicate.semanticClass).toBe("repeat");
+      if (amount) expect(action.args[0]).toMatchObject({ role: "amount", quantity: { value: amount, unit: "tab" } });
+      const roles = action.args.map(a => a.role);
+      expect(roles.slice(-2)).toEqual(reverse ? ["duration", "manner"] : ["manner", "duration"]);
+      expect(action.args.find(a => a.role === "duration")).toMatchObject({
+        relation: minutes ? "in" : "after", quantity: minutes ? { value: 30, unit: "min" } : { value: 6, unit: "h" }
+      });
+      const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain(minutes ? "in 30 minutes" : "after 6 hours");
+      expect(th).toContain(minutes ? "ในอีก 30 นาที" : "หลัง 6 ชั่วโมง");
+      expect(en).toContain(pain ? "as needed for pain" : "as needed");
+      expect(th).toContain(pain ? "เมื่อปวด" : "เมื่อจำเป็น");
+      if (choice) {
+        expect(en).toContain(" or call");
+        expect(th).toContain("หรือ โทร");
+      }
+      expect(nextDueDoses(view, query)).toEqual(first);
+      expect(() => calculateTotalUnits({ dosage: view, ...query }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+      expect(JSON.stringify(view)).toBe(before);
+    }
+  }
+);
+
+it.each(["repeat blood test", "do not repeat"])("keeps an elapsed PRN on %s outside supply", head => {
+  for (const view of views("Take 1 tablet now, " + head + " as needed after 6 hours")) {
+    const m = importCanonicalCourse(view).stages[0].administrations[0];
+    expect(m.asNeeded).not.toBe(true);
+    expect(m.delayMinutes).toBeUndefined();
+    expect(m.syntax?.instructionGraph?.actions[0].args.map(a => a.role).slice(-2)).toEqual(["manner", "duration"]);
+    expect(nextDueDoses(view, query)).toEqual(first);
+    expect(calculateTotalUnits({ dosage: view, ...query }).totalUnits).toBe(1);
+  }
+});
+
+it("preserves unknown text on the repeat indication", () => {
+  for (const view of views("Take 1 tablet now, may repeat after 6 hours as needed for Zorbix")) {
+    const m = importCanonicalCourse(view).stages[0].administrations[0];
+    expect(m.asNeeded).not.toBe(true);
+    expect(m.syntax?.instructionGraph?.actions[0].args[1]).toMatchObject({ role: "manner", text: "as needed for Zorbix" });
+    expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toContain("Zorbix");
+    expect(nextDueDoses(view, query)).toEqual(first);
+    expect(() => calculateTotalUnits({ dosage: view, ...query }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
