@@ -2771,7 +2771,9 @@ function opaqueTimeEnd(
       if (!marker) break;
       cursor = marker.span.end;
     }
-    if (end) return end;
+    // The same course can follow a clock-qualified cadence. Preserve
+    // its full lexical extent even when the head remains opaque.
+    if (end) return durationNominalAt(context.tokens, end, context.limit)?.span.end ?? end;
   }
   if (relationHasGrammarFeature(resolveActionRelationSurface(head), "timeComplement"))
     return weekdayNominalAt(context, start + 1)?.end;
@@ -2868,8 +2870,13 @@ function opaqueNegativeDirective(
       }
     }
     const calendarEnd = opaqueTimeEnd(context, end, disjunct);
-    if (calendarEnd) return instruction(tokens.concat(context.tokens.slice(end, calendarEnd)));
-    if (activity) {
+    if (calendarEnd) {
+      tokens.push(...context.tokens.slice(end, calendarEnd));
+      end = calendarEnd;
+    }
+    // A selected clock does not close the Activity before its
+    // following governed Event. Keep that lexical slot open.
+    if (activity || disjunct && calendarEnd) {
       const governor = context.tokens[end];
       if (governor && relationHasSemanticClass(resolveAdviceRelationSurface(normalizeTokenLower(governor)), "temporal"))
         return instruction(tokens, true);
@@ -3492,6 +3499,13 @@ function matchLicensedInstructionBody(
     if (!hasStructuredInstruction && !consumed.length && !explicitFreeTextDirective &&
         !boundedTemporalNominal && !unresolvedTail) {
       return [];
+    }
+    if (disjunct && !hasStructuredInstruction && instructions.length === 1 && !instructions[0].i18n &&
+        context.tokens[cursor] && relationHasSemanticClass(
+          resolveAdviceRelationSurface(normalizeTokenLower(context.tokens[cursor])), "temporal")) {
+      const pending = opaqueSourceInstruction(context, bodyTokens, consumed, true);
+      pending.prohibitedAlternative = disjunct;
+      return [pending];
     }
     const firstTime = selectedFrame?.args[0];
     const owned = selectedInstruction && instructions.length === 1 && instructions[0] === selectedInstruction &&
