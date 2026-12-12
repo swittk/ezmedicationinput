@@ -7844,20 +7844,15 @@ function extendSelectedScope(
 ): HpsgUtteranceAdjunct | undefined {
   if (scope.boundaryPending) return movedScope(scope, from, to);
   const adjunct = utteranceAdjunctSigns.get(scope)!, anatomical = anatomicalCalendarTargets(adjunct);
-  // The adjacent branch owns a measured calendar warning. Its target
-  // closes over the completed choice without repeating the Action.
-  if (!scope.alternativeGroup && scope.from === scope.to && members[scope.from].choice &&
-      (from < scope.from || to > scope.to)) {
+  if (!scope.alternativeGroup && scope.from === scope.to && (from < scope.from || to > scope.to)) {
     // A marked warning can have gained a coordinated predicate on the
-    // selected branch after its initial attachment. Its original daughter
-    // cannot carry just one half of shared negation to another alternative.
-    const branch = members[scope.from];
-    const actions = branch.synsem.valence.instructionActions;
-    const links = branch.synsem.valence.instructionCoordinations;
+    // selected recipient after its initial attachment. Its original daughter
+    // cannot carry just one half of shared negation to another recipient.
+    const recipient = members[scope.from];
+    const actions = recipient.synsem.valence.instructionActions;
+    const links = recipient.synsem.valence.instructionCoordinations;
     const scoped = scope.synsem.valence.instructionActions;
-    if (links?.length && actions && scoped?.length && markedInstructionWarning(adjunct) &&
-        members[from].choice?.groupId === branch.choice!.groupId &&
-        members[to].choice?.groupId === branch.choice!.groupId) {
+    if (links?.length && actions && scoped?.length && markedInstructionWarning(adjunct)) {
       const selected = selectedActionOccurrences(actions);
       const carried = selectedActionOccurrences(scoped);
       for (const link of links) {
@@ -7868,6 +7863,11 @@ function extendSelectedScope(
             !!carried.current(head) !== !!carried.current(tail)) return scope;
       }
     }
+  }
+  // The adjacent branch owns a measured calendar warning. Its target
+  // closes over the completed choice without repeating the Action.
+  if (!scope.alternativeGroup && scope.from === scope.to && members[scope.from].choice &&
+      (from < scope.from || to > scope.to)) {
     const target = scope.synsem.cont.clinicalAdjunct?.conditionTarget;
     if (target?.dose && selectedMedicationCalendarTarget(target, scope.synsem) &&
         eventCalendarTargets(adjunct) && members[from].choice?.groupId === members[scope.from].choice!.groupId &&
