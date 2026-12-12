@@ -37,7 +37,7 @@ export interface SuggestLocaleAdapter {
     pairs: SuggestLocaleUnitRoutePair[],
     limit: number,
     lexeme: SuggestLocaleLexemeResolver,
-    prnReasons: () => string[]
+    prnReasons: (conditional?: boolean) => string[]
   ): string[];
   trajectoryScheduleSuffixes(routeCode: RouteCode | undefined, lexeme: SuggestLocaleLexemeResolver): string[];
   preferredPrnReasons(topical: boolean): string[];
@@ -394,7 +394,7 @@ const TH_ADAPTER: SuggestLocaleAdapter = {
     const onceDaily = lexeme("daily", "วันละครั้ง") ?? "วันละครั้ง";
     const daily = lexeme("daily", "วันละ") ?? "วันละ";
     const times = lexeme("times", "ครั้ง") ?? "ครั้ง";
-    const firstReason = prnReasons()[0];
+    const firstReason = prnReasons(true)[0];
     return [
       `${take} 1 ${unitSurface} ${onceDaily}`,
       `${take} 1 ${unitSurface} ${daily} 2 ${times}`,

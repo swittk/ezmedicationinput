@@ -120,7 +120,11 @@ describe("FULL621331 registered Time, locative Container and weekday positions",
         expect(th).toMatch(/(?:เข้าไปใน|ลงใน|ใน)ถ้วย/u);
         expect(th.match(/ถ้วย/gu)).toHaveLength(1);
       } else { expect(th).toContain("applesauce"); expect(th.match(/applesauce/g)).toHaveLength(1); }
-      if (source.includes("granules")) { expect(en).toContain("granules"); expect(action.args.some(argument => argument.role === AdviceArgumentRole.Theme)).toBe(true); }
+      if (source.includes("granules")) {
+        expect(en).toContain("granules");
+        expect(th).toMatch(nominal === "cup" ? /ยาแกรนูล[^.;]*(?:เข้าไปใน|ลงใน|ใน)ถ้วย/u : /ยาแกรนูล[^.;]*applesauce/u);
+        expect(action.args.some(argument => argument.role === AdviceArgumentRole.Theme)).toBe(true);
+      }
       expect(nextDueDoses(input, query)).toEqual([]);
       expect(input).toStrictEqual(before);
     }

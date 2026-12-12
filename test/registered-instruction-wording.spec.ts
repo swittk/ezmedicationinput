@@ -130,6 +130,10 @@ describe("FULL623865 complete Release wording and identity", () => {
             expect(texts.en.long).not.toContain("across 2 sites");
             expect(texts.th.long).toContain("ตาข้างละ");
           } else {
+            for (const style of ["short", "long"] as const) {
+              expect(texts.en[style]).toMatch(/both eyes/iu);
+              expect(texts.th[style]).toMatch(/ตา(?:ทั้ง)?สองข้าง/u);
+            }
             expect(texts.en.short).not.toMatch(/each eye/i);
             expect(texts.th.short).not.toContain("ตาข้างละ");
             expect(texts.en.long).not.toContain("each eye");
@@ -4148,7 +4152,7 @@ describe("FULL626347 selected provider and sequence ownership", () => {
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         expect(th.startsWith("รับประทานครั้งละ 1 เม็ด เวลา 20:00")).toBe(true);
         expect(th).toContain("เวลา 08:00 เว้นแต่ เวียนศีรษะ");
-        expect(th).toContain("ถ้าเวียนหัว");
+        expect(th).toMatch(/ถ้าเวียนหัว[^.;]*งด[^.;]*เวลา\s*08:00(?![\d:])/u);
         expect(course.instruction).toBe(source);
         expect(input).toStrictEqual(before);
       }

@@ -1,3 +1,4 @@
+import { normalizeClock } from "../execution/calendar";
 import { suppliedClockWindows } from "../instruction-action-parser";
 import {
   DOSAGE_CONDITION_R6_LOGIC_URL, isModeledR6ConditionLogic, conditionLogicCoversWording,
@@ -656,25 +657,40 @@ function sameClockAlternatives(
   if (left === right) return true;
   // Compare typed bounds before applying the requested order policy to
   // each window. A measured lead belongs only to its own clock option.
-  const limits: NonNullable<typeof left>[number][] = [];
-  const key = (limit: NonNullable<typeof left>[number]) => {
+  type Window = NonNullable<typeof left>[number];
+  const limits: Window[] = [], clocks: string[] = [], windows: Window[] = [];
+  const key = (limit: Window) => {
+    let clock = limit.time;
+    // Invalid external values can still be compared literally. Comparison
+    // never upgrades malformed input to a valid executable time.
+    if (/^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/u.test(clock)) {
+      try { clock = normalizeClock(clock); } catch { /* outside the civil clock range */ }
+    }
     for (let i = 0; i < limits.length; i++) {
       const item = limits[i];
-      if (item.relation === limit.relation && item.time === limit.time &&
+      if (item.relation === limit.relation && clocks[i] === clock &&
           item.quantity?.comparator === limit.quantity?.comparator &&
           sameArgumentQuantity(item.quantity, limit.quantity, state) &&
           (state?.policy.unknownContent !== "exact" || equalStructuredValues(item.source, limit.source) &&
-            equalStructuredValues(item.windowExtensions, limit.windowExtensions) &&
-            equalStructuredValues(item.quantity, limit.quantity)) &&
-          (state?.policy.generatedIds !== "preserve" || item.windowId === limit.windowId)) return i;
+            equalStructuredValues(item.quantity, limit.quantity))) return i;
     }
+    clocks.push(clock);
     return limits.push(limit) - 1;
   };
-  const window = (option: NonNullable<typeof left>[number]) => {
-    if (!option.and?.length) return key(option);
-    const bounds = [key(option), ...option.and.map(key)];
+  const window = (option: Window) => {
+    const bounds = [key(option)];
+    if (option.and?.length) for (const limit of option.and) bounds.push(key(limit));
     if (state?.policy.ordering !== "preserve") bounds.sort();
-    return bounds.join("&");
+    // The first serialized bound carries the window metadata but does not
+    // own it. Reordering the bounds cannot change the identity of the window.
+    let identity = 0;
+    for (; identity < windows.length; identity++) {
+      const item = windows[identity];
+      if ((state?.policy.generatedIds !== "preserve" || item.windowId === option.windowId) &&
+          (state?.policy.unknownContent !== "exact" || equalStructuredValues(item.windowExtensions, option.windowExtensions))) break;
+    }
+    if (identity === windows.length) windows.push(option);
+    return identity + ":" + bounds.join("&");
   };
   return sameOrderedPolicy(left?.map(window), right?.map(window), state);
 }

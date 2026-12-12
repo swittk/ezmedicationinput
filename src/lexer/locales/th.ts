@@ -619,10 +619,56 @@ function attachedClockParts(tokens: readonly LexToken[], index: number, input: s
   return undefined;
 }
 
+/** The surface scanner may separate Thai clock digits at a colon, or
+ * leave the last digits attached to a suffix. Preserve the source and let
+ * the shared clock reader validate the complete canonical token. */
+function thaiDigitClockAt(
+  tokens: readonly LexToken[], start: number, input: string
+): { clock: LexToken; end: number; suffix?: LexToken } | undefined {
+  const first = tokens[start];
+  if (!/^[0-9๐-๙]/u.test(first.original) || first.productStrength) return;
+  const at = first.sourceStart;
+  const matched = /^[0-9๐-๙]{1,2}[:.][0-9๐-๙]{2}(?::[0-9๐-๙]{2})?(?![0-9๐-๙:])/u.exec(input.slice(at));
+  if (!matched || !/[๐-๙]/u.test(matched[0])) return;
+  const stop = at + matched[0].length;
+  let end = start;
+  while (end < tokens.length && tokens[end].sourceEnd < stop) end++;
+  const last = tokens[end];
+  if (!last || last.sourceStart >= stop) return;
+  let suffix: LexToken | undefined;
+  const attached = last.sourceEnd > stop;
+  if (attached || matched[0].includes(".")) {
+    const cursor = attached ? end : end + 1;
+    const unit = attached ? fragmentToken(last, input, stop, last.sourceEnd) : tokens[cursor];
+    if (!unit || !lexicalSource.clockSuffixSequences.some(parts =>
+        clockSuffixMatches(tokens, cursor, unit, parts))) return;
+    if (attached) suffix = unit;
+  }
+  const clock = fragmentToken(first, input, at, stop);
+  clock.canonical = matched[0].replace(/[๐-๙]/gu, digit => String(digit.charCodeAt(0) - 0x0e50));
+  clock.kind = LexKind.TimeLike;
+  clock.value = undefined;
+  if (!parseClockAt([clock], 0)) return;
+  for (let index = start + 1; index <= end; index++) {
+    for (const surface of tokens[index].surfaceIndices)
+      if (clock.surfaceIndices.indexOf(surface) < 0) clock.surfaceIndices.push(surface);
+  }
+  return { clock, suffix, end: end + 1 };
+}
+
 function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string): readonly LexToken[] {
+  const hasDigitClock = /[๐-๙]/u.test(input) && /[:.]/u.test(input);
   let result: LexToken[] | undefined;
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
+    const selected = hasDigitClock && thaiDigitClockAt(tokens, index, input);
+    if (selected) {
+      result ??= tokens.slice(0, index);
+      result.push(selected.clock);
+      if (selected.suffix) result.push(selected.suffix);
+      index = selected.end - 1;
+      continue;
+    }
     // A completed product strength already owns all numeric daughters.
     const numericParts = token.productStrength ? undefined
       : attachedClockParts(tokens, index, input) ?? splitThaiCompactNumericToken(tokens, index, input);

@@ -439,6 +439,7 @@ export function courseFromPartialParallel(
       let calendarPredecessors: number[] | undefined;
       let finitePredecessors: boolean | undefined;
       let datedReplacement = false;
+      let inferredOpenings: CanonicalAdministration[] | undefined;
       for (const item of phase.members) {
         let dependsOnPrevious = false;
         const a = administrationFromClause(item.clause, clauseTexts[item.member], 1, item.phaseStart, nativeDefaultText);
@@ -491,7 +492,10 @@ export function courseFromPartialParallel(
               }
             }
             if (finitePredecessors) dependsOnPrevious = true;
-            else a.phaseStart = { anchor: "unresolved" };
+            else {
+              a.phaseStart = { anchor: "unresolved" };
+              (inferredOpenings ??= []).push(a);
+            }
           }
         }
         // A dated replacement still belongs to this track even when its
@@ -539,12 +543,9 @@ export function courseFromPartialParallel(
       // Undated members of this selected replacement share its predecessor
       // dependency. Their own clocks remain local to the resolved phase floor.
       const replacementPredecessors = predecessors ?? calendarPredecessors;
-      if (datedReplacement && replacementPredecessors) for (let member = phaseStart; member < administrations.length; member++) {
-        const a = administrations[member];
-        if (a.phaseStart?.anchor === "unresolved") {
-          a.phaseStart = undefined;
-          a.phasePredecessors = replacementPredecessors;
-        }
+      if (datedReplacement && replacementPredecessors && inferredOpenings) for (const a of inferredOpenings) {
+        a.phaseStart = undefined;
+        a.phasePredecessors = replacementPredecessors;
       }
       priorStart = phaseStart;
       priorEnd = administrations.length;

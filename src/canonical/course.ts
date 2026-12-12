@@ -12,6 +12,7 @@
  * adapters serialize those fields and preserve unrelated source metadata.
  */
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
+import { inheritedFrameTimeRelation } from "../instruction-graph-ownership";
 import { additionalInstructionHasAdministrationAmount } from "../advice";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { AdviceArgumentRole, AdviceRelation } from "../types";
@@ -48,11 +49,19 @@ export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]
   let choices: NonNullable<AdviceArgument["clockAlternatives"]>[] | undefined;
   for (const arg of action.args) {
     if (arg.role !== AdviceArgumentRole.Time) continue;
-    if (arg.clockAlternatives?.length) (choices ??= []).push(arg.clockAlternatives);
+    if (arg.clockAlternatives?.length) {
+      // A missing value on a retained Before/After primitive is an unknown
+      // bound, not an open window. Other complete alternatives remain usable.
+      const complete = arg.clockAlternatives.filter(option => !option.windowExtensions?.some(field =>
+        field.url === "beforeClockOption" || field.url === "afterClockOption"));
+      (choices ??= []).push(complete);
+    } else if (arg.sourceExtensions?.some(field => field.url === "clockWindowOption" ||
+        field.url === "beforeClockOption" || field.url === "afterClockOption")) (choices ??= []).push([]);
     if (!arg.normalized ||
         !/^\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/u.test(arg.normalized)) continue;
-    if (arg.relation === AdviceRelation.Before) (before ??= []).push({ relation: arg.relation, time: arg.normalized, quantity: arg.quantity });
-    else if (arg.relation === AdviceRelation.After) (after ??= []).push({ relation: arg.relation, time: arg.normalized, quantity: arg.quantity });
+    const relation = arg.relation ?? inheritedFrameTimeRelation(action);
+    if (relation === AdviceRelation.Before) (before ??= []).push({ relation, time: arg.normalized, quantity: arg.quantity });
+    else if (relation === AdviceRelation.After) (after ??= []).push({ relation, time: arg.normalized, quantity: arg.quantity });
   }
   return before || after || choices ? { before, after, choices } : undefined;
 }

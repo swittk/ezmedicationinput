@@ -1293,8 +1293,7 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   if (primary?.extension?.some(extension => extension.url === R5_EXPRESSION_SLOT_SOURCE_URL)) return true;
   // The compact clause has no amount-role wording slot. A selected primitive
   // companion belongs beside this same quantity in the native renderer.
-  if (primary?.type?._text && getPrimitiveTranslation(primary.type._text,
-      resolveSigWordingLocale(options?.locale, options?.i18n))) return true;
+  if (primary?.type?._text && firstTranslationContent(primary.type._text)) return true;
   if ((dosage.doseAndRate?.length ?? 0) > 1 || hasAmountRole(primary?.type)) return true;
   if ((primary?.rateQuantity || primary?.rateRatio || primary?.rateRange || primary?.doseExpression || primary?.rateExpression) &&
       !dosage.text?.trim()) return true;
@@ -1410,7 +1409,7 @@ export function formatSig(
     // An agreed, fully covered graph is already a canonical clause. Only
     // independent directions and course facts require member reconciliation.
     if (options?.realizationMode === "normalized" && !dosage.doseAndRate?.length && !dosage.method &&
-        !dosage._text && !dosage.timing && !dosage.modifierExtension?.length && !dosage.route &&
+        !dosage._text && !dosage._patientInstruction && !dosage.timing && !dosage.modifierExtension?.length && !dosage.route &&
         !dosage.site && !dosage.siteReference && !dosage.condition?.length && !dosage.excludedDates?.length &&
         !dosage.safety && !hasMaximumDoseForDisplay(dosage) && agreement === true &&
         hasUneditedSingleMemberHeader(dosage)) {
@@ -1631,8 +1630,8 @@ export function fromFhir(
     const projection = r5Rows[row++];
     items.push({
       fhir: projection,
-      shortText: formatNativeAdministration(administration, "short", options, compiled, undefined, stage.safety),
-      longText: formatNativeAdministration(administration, "long", options, compiled, undefined, stage.safety),
+      shortText: formatNativeAdministration(administration, "short", options, compiled, undefined, stage.safety, stage.provenance),
+      longText: formatNativeAdministration(administration, "long", options, compiled, undefined, stage.safety, stage.provenance),
       warnings: clause.warnings ?? [],
       meta: { consumedTokens: [],
         normalized: buildNormalizedMetaFromClause(clause, projection, options),
@@ -1992,7 +1991,9 @@ function buildParseResult(
       for (const evidence of instruction.evidence ?? []) graphUnderstoodSpans.push(...evidence.spans);
     }
     const graph = candidate.instructionGraph;
-    if (!graph) continue;
+    // A copied alternative retains the donor's coordinates for interchange.
+    // Its spans cannot account for text in the recipient's local token stream.
+    if (!graph || graph.sourceProjectionVerified === false && graph.sourceText !== state.input) continue;
     for (const action of graph.actions) graphUnderstoodSpans.push(action.span);
     for (const relation of graph.relations ?? []) {
       if (relation.span) graphUnderstoodSpans.push(relation.span);
@@ -2161,7 +2162,7 @@ function buildParseResult(
   // as lint and execution (including PRN and explicit-event exemptions).
   const timing = clause.schedule;
   const clockConflict = dailyClockConflict(administration ?? (timing?.frequency &&
-    ((timing.timeOfDay?.length ?? 0) > timing.frequency || (timing.when?.length ?? 0) > timing.frequency)
+    (timing.timeOfDay?.length ?? 0) + (timing.when?.length ?? 0) > timing.frequency
     ? administrationFromClause(clause, longText, sequence, state.relativePhaseStart, !customLong) : undefined));
   return {
     fhir,

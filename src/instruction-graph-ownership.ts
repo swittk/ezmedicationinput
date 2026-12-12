@@ -1,3 +1,6 @@
+import { elapsedDurationInUnit } from "./hpsg/lexical-classes";
+import { getQuantityDurationUnit } from "./unit-lexicon";
+import { FhirPeriodUnit } from "./types";
 import { equalStructuredValues } from "./stable-structure";
 import { objectValues } from "./utils/object";
 import {
@@ -534,7 +537,22 @@ function timeArgumentCoveredBySchedule(
 ): boolean {
   if (!timing || !clause.schedule?.when?.length) return false;
   const related = timeArgumentScheduleEvent(frame, arg, timing);
-  return related !== undefined && clause.schedule.when.indexOf(related) >= 0;
+  if (related === undefined || clause.schedule.when.indexOf(related) < 0) return false;
+  return true;
+}
+
+/** Matching an event alone proves the anchor, not a measured lead. The
+ * action can own a plain schedule event even when the converse is false. */
+function scheduleCoversTimeLead(arg: AdviceArgument, schedule: CanonicalSigClause["schedule"]): boolean {
+  const lead = arg.quantity;
+  if (!lead) return true;
+  const unit = getQuantityDurationUnit(lead);
+  if (!unit || lead.value === undefined || lead.comparator || lead.range) return false;
+  if (!schedule) return false;
+  const exact = schedule.offset ?? (schedule.offsetMin === schedule.offsetMax ? schedule.offsetMin : undefined);
+  return exact !== undefined && (schedule.offsetMin === undefined || schedule.offsetMin === exact) &&
+    (schedule.offsetMax === undefined || schedule.offsetMax === exact) &&
+    elapsedDurationInUnit(lead.value, unit, FhirPeriodUnit.Minute) === exact;
 }
 
 const KNOWN_EVENT_TIMINGS = new Set<string>(objectValues(EventTiming));
@@ -642,7 +660,8 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
       // A positively owned multi-event schedule renders its complete current
       // list once. Other Time kinds and independently scoped actions remain.
       if (directClock && (ownsClocks || mirrorsClock) || scheduleEvent &&
-          (hasOffset || (schedule?.when?.length ?? 0) > 1 || !timeArgumentCoveredBySchedule(frame, arg, clause, event))) {
+          (arg.quantity ? scheduleCoversTimeLead(arg, schedule) && timeArgumentCoveredBySchedule(frame, arg, clause, event) :
+            hasOffset || (schedule?.when?.length ?? 0) > 1 || !timeArgumentCoveredBySchedule(frame, arg, clause, event))) {
         changed = true;
         if (instructionFrameRelationOwnsTemporalArgument(frame, arg)) removedFrameTime = true;
         continue;
@@ -755,9 +774,7 @@ export function primaryActionCoveredByCanonicalClause(
     (arg.role === AdviceArgumentRole.Site && siteArgumentCoveredByClause(arg, clause)) ||
     (arg.role === AdviceArgumentRole.Amount && quantityCoveredByDose(arg, clause.dose)) ||
     // The event label alone cannot cover an independently measured lead.
-    (timeArgumentCoveredBySchedule(frame, arg, clause) && (!arg.quantity ||
-      clause.schedule?.offset !== undefined || clause.schedule?.offsetMin !== undefined ||
-      clause.schedule?.offsetMax !== undefined)) ||
+    timeArgumentCoveredBySchedule(frame, arg, clause) && scheduleCoversTimeLead(arg, clause.schedule) ||
     argumentCoveredByCanonicalText(arg, clause) ||
     freeArgumentCoveredByCanonicalAdministration(arg, frame, clause, sourceFrame)
   );

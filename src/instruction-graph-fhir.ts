@@ -174,7 +174,10 @@ function addFieldSources(parts: FhirExtension[], sources: FhirExtension[] | unde
 
 function clockLimitExtension(limit: AdviceClockLimit): FhirExtension {
   const url = limit.relation === AdviceRelation.Before ? "beforeClockOption" : "afterClockOption";
-  return { ...limit.source, url, valueTime: limit.time };
+  const field = { ...limit.source, url, valueTime: limit.time };
+  if (field._valueTime) field._valueTime = quantityPrimitiveForR5(field._valueTime);
+  if (field.extension) field.extension = quantityAnnotationExtensions(field.extension, "r5");
+  return field;
 }
 
 function appendArgumentQuantity(nested: FhirExtension[], argument: Pick<AdviceArgument, "quantity">): void {
@@ -262,7 +265,7 @@ function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
         extension.push(clockLimitExtension(limit));
         if (limit.quantity) appendArgumentQuantity(extension, limit);
       }
-      if (option.windowExtensions) extension.push(...option.windowExtensions);
+      if (option.windowExtensions) extension.push(...quantityAnnotationExtensions(option.windowExtensions, "r5"));
       const field: FhirExtension = { url: "clockWindowOption", extension };
       if (option.windowId) field.id = option.windowId;
       nested.push(field);

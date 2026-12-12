@@ -5247,12 +5247,18 @@ function referenceClocksAt(
   let conjuncts: Set<number> | undefined;
   const firstClockStart = relativeLimits || CLOCK_LEAD_TOKENS.has(key(parts[start])) ? start + 1 : start;
   while (next < parts.length) {
-    const lead = key(parts[next]);
+    // Each coordinated limit owns its own measured offset. A later
+    // quantity requires a new governor; a bare number is still a clock.
+    const measured = relativeLimits && args?.length && parts[next].kind === LexKind.Number
+      ? shortProcedureDurationAt(parts, next, input, offset) : undefined;
+    const at = measured?.duration.quantity && !measured.duration.relation ? measured.end : next;
+    const lead = key(parts[at]);
     const selectedRelation = relativeLimits ? actionArgumentRelation(lead) : undefined;
     const hasLead = relativeLimits
       ? selectedRelation === AdviceRelation.Before || selectedRelation === AdviceRelation.After
       : CLOCK_LEAD_TOKENS.has(lead);
-    const clockStart = hasLead ? next + 1 : next;
+    if (at !== next && !hasLead) break;
+    const clockStart = hasLead ? at + 1 : at;
     const clock = parseClockAt(parts, clockStart);
     if (!clock) break;
     if (args?.length) {
@@ -5269,6 +5275,11 @@ function referenceClocksAt(
       ...clockTimeArgument(parts, clockStart, end, input, clock.value),
       relation, span: rangeFor(parts, bounds.start, extent, offset)
     });
+    if (at !== next && measured) {
+      const limit = args[args.length - 1];
+      limit.quantity = measured.duration.quantity;
+      limit.span = rangeFor(parts, next, extent, offset);
+    }
     // A connector belongs to the list only after the next complete clock
     // has been read. A following action remains available to coordination.
     if (!isClockListSeparator(key(parts[end])) &&
@@ -5290,7 +5301,8 @@ function referenceClocksAt(
           return undefined;
         const window = conjuncts?.has(i) ? clockAlternatives[clockAlternatives.length - 1] : undefined;
         const limits = window ? window.and ??= [] : clockAlternatives;
-        limits.push({ relation: limit.relation, time: limit.normalized });
+        limits.push({ relation: limit.relation, time: limit.normalized,
+          ...(limit.quantity ? { quantity: limit.quantity } : {}) });
       }
       return { args: [{ role: AdviceArgumentRole.Time, span, clockAlternatives,
         text: input.slice(parts[start].sourceStart, parts[extent - 1].sourceEnd) }], end, extent,

@@ -206,7 +206,7 @@ it.each(["native", "r5", "r6"] as const)(
       expect(en.match(/\bcall\b/giu)).toHaveLength(1);
       const guard = "(?:if|when)[^.;]*(?:systolic\\s+(?:BP|blood pressure)|SBP)[^.;]*(?:over|above|>)\\s*100(?!\\d|[.,]\\d)";
       expect(en).toMatch(new RegExp("(?:" + guard + "[^.;]*call the clinic|call the clinic[^.;]*" + guard + ")", "iu"));
-      expect(en.toLowerCase()).toContain("swallow whole");
+      expect(en).toMatch(/(?:^|[.;]\s*)(?:then\s+)?swallow whole(?=[.;]|$)/iu);
     }
     expect(JSON.stringify(input)).toBe(saved);
   });
@@ -1682,6 +1682,13 @@ describe("dose ownership across clocks and delayed repeats", () => {
         if (unit === "tab") {
           for (const member of members) {
             expect(member.syntax?.instructionGraph?.actions[0].predicate.semanticClass).toBe("prepare");
+          }
+          for (const locale of ["en", "th"] as const) {
+            const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+            const options = text.split(locale === "en" ? /(?=dissolve 1 tablet in water)/iu : /(?=ละลาย\s*1 เม็ดในน้ำ)/u);
+            const [morning, evening] = options.slice(-2);
+            expect(morning).toMatch(locale === "en" ? /drink[^;]*\b(?:7(?::00)? am|07:00)\b/iu : /ดื่ม[^;]*07:00/u);
+            expect(evening).toMatch(locale === "en" ? /drink[^;]*\b(?:9(?::00)? pm|21:00)\b/iu : /ดื่ม[^;]*21:00/u);
           }
           expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })
             .match(/dissolve 1 tablet in water/gi)).toHaveLength(2);

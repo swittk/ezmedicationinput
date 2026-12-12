@@ -1048,9 +1048,9 @@ export function selectedConditionTimeWording(
     // A selected label may already end in the exact duration, relation and
     // anchor of its qualified translation. Only that proved suffix can be
     // completed; an independent audit must still reject the partial label.
-    const partialStart = measuredPrefixEnd && tokens[limit - 1]?.sourceEnd === wording.length &&
-        wording.endsWith(ownedWording.slice(0, measuredPrefixEnd))
-      ? wording.length - measuredPrefixEnd : undefined;
+    const semanticEnd = tokens[limit - 1]?.sourceEnd ?? wording.length;
+    const partialStart = measuredPrefixEnd && wording.endsWith(ownedWording.slice(0, measuredPrefixEnd), semanticEnd)
+      ? semanticEnd - measuredPrefixEnd : undefined;
     let retained = false;
     for (let index = 0; index < limit && !retained; index++) {
       const token = tokens[index], leadingNumber = ownContext.tokens[0];
@@ -1081,7 +1081,7 @@ export function selectedConditionTimeWording(
       }
       if (start === partialStart && (start > token.sourceStart! || !index ||
           tokens[index - 1].sourceEnd! < start || tokens[index - 1].kind === LexKind.Word))
-        return wording.slice(0, start) + ownedWording;
+        return wording.slice(0, start) + ownedWording + wording.slice(semanticEnd);
       const end = start + ownedWording.length;
       if (!ownedWording || wording.slice(start, end) !== ownedWording) continue;
       for (let last = index; last < limit; last++) {
@@ -1093,15 +1093,16 @@ export function selectedConditionTimeWording(
       // Complete a final bare point only behind its matching offset. Coverage
       // checks and incomplete or independently qualified predicates still fail.
       if (completeInline && qualified && selected.quantity && ownAnchorEnd !== undefined &&
-          ownAnchorEnd < ownContext.limit && tokens[limit - 1]?.sourceEnd === wording.length) {
+          ownAnchorEnd < ownContext.limit) {
         const point = ownedWording.slice(ownContext.tokens[ownStart].sourceStart,
           ownContext.tokens[ownAnchorEnd - 1].sourceEnd);
         for (let index = 0; index < limit; index++) {
           const duration = clinicalDurationAt(context, index, true);
           if (duration && duration.end + 1 < limit && suppliedTimeDurationMatches(duration, selected.quantity) &&
               resolveActionRelationSurface(normalizeTokenLower(tokens[duration.end])) === selected.relation &&
-              wording.slice(tokens[duration.end + 1].sourceStart) === point)
-            return wording + ownedWording.slice(ownContext.tokens[ownAnchorEnd - 1].sourceEnd);
+              wording.slice(tokens[duration.end + 1].sourceStart, semanticEnd) === point)
+            return wording.slice(0, semanticEnd) + ownedWording.slice(ownContext.tokens[ownAnchorEnd - 1].sourceEnd) +
+              wording.slice(semanticEnd);
         }
       }
       return undefined;

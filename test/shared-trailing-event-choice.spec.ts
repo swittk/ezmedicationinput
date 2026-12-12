@@ -219,6 +219,8 @@ describe("shared measured choices retain their complete event list", () => {
     const enOptions = q622901Alternatives(text, "en"), thOptions = q622901Alternatives(thai, "th");
     expect(enOptions).toHaveLength(2);
     expect(thOptions).toHaveLength(2);
+    for (const option of enOptions) expect(option).toMatch(/(?<![\d.])1\s+tablet\b/iu);
+    for (const option of thOptions) expect(option).toMatch(/(?<![\d.])1\s*เม็ด/u);
     for (const meal of ["breakfast", "dinner"]) {
       expect(enOptions[0]).toMatch(new RegExp("(?<![\\d.])30 minutes before " + meal, "iu"));
       expect(enOptions[1]).toMatch(new RegExp("(?<![\\d.])(?:1 hour|60 minutes) after " + meal, "iu"));
@@ -321,6 +323,7 @@ describe("site-qualified withholding retains the original timing choice", () => 
       fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
       const members = importCanonicalCourse(input).stages[0].administrations;
       expect(members).toHaveLength(2);
+      expect(members.map(member => member.target?.coding?.[0].code).sort()).toEqual(["1290031003", "1290032005"]);
       for (const member of members) {
         const selected = member.target?.coding?.[0].code === (side === "left" ? "1290031003" : "1290032005");
         expect(Boolean(member.predicate)).toBe(selected);

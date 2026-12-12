@@ -2,7 +2,9 @@ import type { CanonicalAdministration } from "./canonical/course";
 import { normalizeClock, parseClockParts } from "./execution/calendar";
 import type { CanonicalScheduleExpr, FormatOptions } from "./types";
 import { EventTiming, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions } from "./types";
-import { TIMING_ABBREVIATIONS } from "./maps";
+import { EVENT_TIMING_TOKENS, TIMING_ABBREVIATIONS } from "./maps";
+import { selectAdditionalInstructionCoding } from "./advice";
+import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA, positionQualifiesClock } from "./hpsg/lexical-classes";
 import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
 
@@ -13,36 +15,42 @@ export function dailyClockConflict(member: CanonicalAdministration | undefined):
   const excess = excessDailyPositions(member);
   if (excess === "clocks")
     return "Unresolved schedule (frequency-clock-count-conflict). More distinct clocks than prescribed daily doses. Confirm the times or daily count before execution.";
+  if (excess === "mixed")
+    return "Unresolved schedule (frequency-clock-count-conflict). More independent clocks and events than prescribed daily doses. Confirm the times and events before execution.";
   if (excess === "events")
     return "Unresolved schedule (frequency-clock-count-conflict). More distinct daily events than prescribed doses. Confirm the events or daily count before execution.";
   return undefined;
 }
 
-function excessDailyPositions(member: CanonicalAdministration): "clocks" | "events" | undefined {
+function excessDailyPositions(member: CanonicalAdministration): "clocks" | "events" | "mixed" | undefined {
   const timing = member.schedule, repeat = timing?.recurrence;
   if (!repeat?.frequency || (repeat.clocks?.length ?? 0) + (repeat.anchors?.length ?? 0) <= repeat.frequency ||
       repeat.period !== 1 || repeat.periodUnit !== "d" ||
       repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
       repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
       timing?.explicitEvents?.length) return undefined;
-  if (repeat.clocks && repeat.clocks.length > repeat.frequency) {
+  const clocks = repeat.clocks, anchors = repeat.anchors;
+  if (clocks?.length === 1 && anchors?.length === 1 && isUnshiftedSingleDailyPosition(repeat) &&
+      hasDailyClockQualifier(member, anchors[0], clocks[0])) return undefined;
+  let positions = 0;
+  if (clocks?.length) {
     const times = new Set<number>();
-    for (const time of repeat.clocks) {
+    for (const time of clocks) {
       // Use the same civil clock precision as the occurrence constructor.
       const clock = parseClockParts(normalizeClock(time));
       times.add(((clock.hour * 60 + clock.minute) * 60 + clock.second) * 1000 + clock.milliseconds);
       if (times.size > repeat.frequency) return "clocks";
     }
+    positions = times.size;
   }
-  if (repeat.anchors && repeat.anchors.length > repeat.frequency) {
-    // Use the same daily positions as frequency inference. "With breakfast"
-    // and "after breakfast" are distinct, while an unqualified AC is not
-    // a fixed list of three independent meals.
+  if (anchors?.length) {
+    // A generic meal is not a fixed list of three independent events.
     const events = new Set<EventTiming>();
-    for (const anchor of repeat.anchors) {
+    for (const anchor of anchors) {
       if (INFERABLE_DAILY_EVENT_TIMINGS.has(anchor)) events.add(anchor);
       if (events.size > repeat.frequency) return "events";
     }
+    if (positions + events.size > repeat.frequency) return "mixed";
   }
   return undefined;
 }
@@ -335,6 +343,27 @@ export function isUnshiftedSingleDailyPosition(
 export function isSingleDailyClockAnchor(anchor: EventTiming, clock: string): boolean {
   if (anchor === EventTiming["Before Sleep"]) return positionQualifiesClock(EventTiming.Night, clock);
   return isSpecificMealTimingEvent(anchor);
+}
+
+/** Lint and execution share the same interpretation of the single event
+ * attached to an explicit daily clock, including registered qualifiers. */
+export function hasDailyClockQualifier(dosage: CanonicalAdministration, anchor: EventTiming, clock: string): boolean {
+  if (!isSingleDailyClockAnchor(anchor, clock)) {
+    const instructions = dosage.additionalInstructions;
+    if (!instructions?.length) return false;
+    let qualified = false;
+    for (const instruction of instructions) {
+      const coding = selectAdditionalInstructionCoding(instruction.coding);
+      if (!coding?.code || !coding.system) continue;
+      const concept = getMedicationInstructionConcept(coding.code, coding.system);
+      if (concept?.role !== "time") continue;
+      const position = EVENT_TIMING_TOKENS[concept.code];
+      if (qualified || position !== anchor || !positionQualifiesClock(position, clock, anchor)) return false;
+      qualified = true;
+    }
+    if (!qualified) return false;
+  }
+  return true;
 }
 
 const MEAL_ORDER: Record<MealName, number> = {

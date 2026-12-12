@@ -1226,6 +1226,7 @@ describe("FULL625273 measured reference cadence punctuation", () => {
         const swish = text.match(locale === "en"
           ? /\bswish\b(?:(?![.;]|\btak(?:e|ing)\b|\bspit out\b).)*/iu
           : /กลั้วปาก(?:(?![.;]|รับประทาน|จากนั้น|บ้วนทิ้ง).)*/u)?.[0];
+        expect(swish).toMatch(locale === "en" ? /(?<![\d.])5\s*mL\b/iu : /(?<![\d.])5\s*(?:มิลลิลิตร|มล\.?)/u);
         expect(swish).toMatch(locale === "en" ? /\bonce daily\b/iu : /วันละ(?:\s*1\s*)?ครั้ง/u);
         expect(swish).not.toMatch(/\btwice daily\b|วันละ\s*2\s*ครั้ง/iu);
         expect(text).toMatch(locale === "en" ? /\bspit out\b/iu : /บ้วนทิ้ง/u);
@@ -1445,6 +1446,7 @@ describe("FULL626347 elapsed procedure clock ownership", () => {
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         expect(en).toContain("Rinse 10 mL for 30 seconds");
         expect(en).toContain("twice daily");
+        expect(th).toMatch(/ล้าง[^.;]*(?<![\d.])10\s*มิลลิลิตร/u);
         expect(th).toContain("30 วินาที");
         expect(th).toContain("วันละ 2 ครั้ง");
         expect(en).toContain(row.times.map(time => "before " + time).join(" and "));
@@ -1773,6 +1775,10 @@ describe("FULL6302684421 clock and meal ownership", () => {
         const times = args.filter(a => a.role === AdviceArgumentRole.Time);
         if (join === "or") {
           expect(times.map(a => a.text)).toEqual([limits]);
+          expect(times[0].clockAlternatives).toMatchObject([
+            { relation: AdviceRelation.After, time: "07:00:00" },
+            { relation: AdviceRelation.Before, time: "21:00:00" }
+          ]);
           expect(times[0].relation).toBeUndefined();
         } else expect(times).toMatchObject([
           { relation: AdviceRelation.After, normalized: "07:00:00" },

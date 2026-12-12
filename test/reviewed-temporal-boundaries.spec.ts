@@ -1,3 +1,4 @@
+import * as review6314 from "../src/index";
 import { timeArgumentCoversSingleScheduledEvent } from "../src/instruction-graph-ownership";
 import { describe, expect, it } from "vitest";
 import { preservesAdviceFrameFacts } from "../src/advice";
@@ -73,6 +74,7 @@ describe("selected temporal boundaries and independent clock ownership", () => {
         const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
         expect(en.match(/after 06:00/g)).toHaveLength(1);
         expect(en.match(/before 08:00/g)).toHaveLength(1);
+        if (phrase.startsWith("2 hours")) expect(en).toMatch(/(?<![\d.])2 hours after 06:00(?::00)?(?![\d:])/iu);
         if (phrase.endsWith("weeks")) expect(en).toMatch(/reinsert the ring for 3 weeks/i);
         else expect(en).not.toMatch(/weeks?/i);
       }
@@ -974,7 +976,10 @@ describe("FULL622901 complete Until clock wording", () => {
         const until = text.match(/\buntil\b((?:[ap]\.m\.|[^.;])*)/iu);
         expect(until).not.toBeNull();
         expect(until![1]).toMatch(/\b(?:08:00(?::00)?|8(?::00)?\s*am)\b(?![\d:]|\s*p\.?m\.?\b)/iu);
-        if (fixture.weekday) expect(until![1]).toMatch(/\bmonday\b/iu);
+        if (fixture.weekday) {
+          expect(until![1]).toMatch(/\bmonday\b/iu);
+          expect(until![1]).not.toMatch(/\b(?:after|before|later|earlier|past)\b/iu);
+        }
         if (fixture.followed) {
           expect(until![1]).not.toMatch(/\bcall\b/iu);
           expect(text).toMatch(/\bcall\b[^.;]*doctor/iu);
@@ -4453,7 +4458,8 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
         expect(actions[2].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Duration,
           quantity: { value: 30, unit: "min" } }));
         expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Avoid " + noun + " for 30 minutes");
-        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("งด" + label);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(
+          new RegExp("งด" + label + "[^.;]*(?<![\\d.])30\\s*นาที", "u"));
       }
     }
   });
@@ -6207,5 +6213,537 @@ describe("Course bounds beside independent procedures", () => {
       expect(th).toContain("2 วัน");
       expect(th).toMatch(/6 hours|6 ชั่วโมง/);
     }
+  });
+});
+
+
+describe("Independent administration facts in bilingual previews", () => {
+  const system = "http://snomed.info/sct";
+  const fmt = (input: Parameters<typeof formatSig>[0], locale: string) =>
+    formatSig(input, "long", { locale, realizationMode: "normalized" });
+  const one = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  it("keeps a loading-dose qualifier on either of two equivalent role codings", () => {
+    const standard = { system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered",
+      _display: withPrimitiveTranslation(undefined, "en-GB", "Ordered") };
+    const local = { system: "urn:clinic:roles", code: "ordered",
+      _display: withPrimitiveTranslation(undefined, "en-GB", "Ordered for the loading dose only") };
+    for (const coding of [[standard, local], [local, standard], [standard]]) {
+      const row = { step: [{ component: [{ doseAndRate: [{ type: { coding }, rateQuantity: { value: 25, unit: "mL/h" } }] }] }] };
+      for (const input of [row, fresh(importCanonicalCourse(row)), fresh(toFhirR5Dosages(row))]) {
+        const text = fmt(input, "en-GB");
+        expect(text).toContain("25 mL/h");
+        expect(text.match(/for the loading dose only/giu) ?? []).toHaveLength(coding.length - 1);
+      }
+    }
+  });
+
+  for (const [spelling, clock] of [
+    ["๘:๓๐ นาฬิกา", "08:30:00"], ["๘:๓๐:๑๕น.", "08:30:15"], ["๘.๓๐ น.", "08:30:00"],
+    ["8:๓๐ นาฬิกา", "08:30:00"], ["๘ นาฬิกา", "08:00:00"], ["8:30 นาฬิกา", "08:30:00"]
+  ]) it("keeps one tablet at " + spelling, () => {
+    const source = "รับประทาน 1 เม็ด เวลา " + spelling;
+    const parsed = parseSig(source);
+    for (const input of views(parsed)) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence?.clocks).toEqual([clock]);
+      expect(fmt(input, "th")).toContain("1 เม็ด");
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 7, unit: "tab" });
+      expect(nextDueDoses(input, query)[0]).toContain("T" + clock);
+    }
+  });
+
+  it("keeps ingredient ratios and their volume denominator off the ordered volume", () => {
+    for (const strength of ["400/57 mg/5 mL", "250 mg/5 mL"]) {
+      for (const input of views(parseSig("Take 5 mL (" + strength + ") twice daily"))) {
+        expect(importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0].quantity)
+          .toMatchObject({ value: 5, unit: "mL" });
+        expect(fmt(input, "en")).toContain("Take 5 mL");
+        expect(fmt(input, "en")).toContain(strength);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 70, unit: "mL" });
+      }
+    }
+    expect(parseSig("Take 1/2 tablet daily").fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(0.5);
+  });
+
+  it("keeps twice-daily BP checks separate from a daily tablet", () => {
+    for (const phrase of ["BP", "blood pressure"]) {
+      for (const input of views(parseSig("Take 1 tablet daily and check " + phrase + " twice daily"))) {
+        expect(fmt(input, "en").toLowerCase()).toContain("check " + phrase.toLowerCase() + " twice daily");
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 3, unit: "tab" });
+      }
+    }
+  });
+
+  it("keeps placement before and after the coded anatomy", () => {
+    for (const display of ["opening of the left ear canal", "left ear canal opening"]) {
+      const input = { site: { coding: [{ system, code: "368588007", display }] },
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }] };
+      const p = projectCanonicalCourse(importCanonicalCourse(input));
+      for (const form of [input, fresh(p.fhirNext), fresh(p.fhir)]) expect(fmt(form, "en")).toContain(display);
+    }
+  });
+
+  it("honors a laterality provider for bilateral sole lookup and restores stock wording", () => {
+    const original = review6314.getInstructionActionLocaleAdapter("en");
+    const coding = { system, code: "731075006:272741003=51440002" };
+    expect(review6314.getBodySiteText(coding)).toBe("both soles");
+    try {
+      review6314.registerInstructionActionLocaleAdapter({ ...original,
+        bodySiteLaterality: (text, side) => side === "both" ? "each " + text : text });
+      expect(review6314.getBodySiteText(coding)).toBe("each sole of foot");
+    } finally {
+      review6314.registerInstructionActionLocaleAdapter(original);
+    }
+    expect(review6314.getBodySiteText(coding)).toBe("both soles");
+  });
+
+  it("counts independent clock and event positions but accepts a qualified bedtime", () => {
+    const conflict = parseSig("Take 1 tablet once daily at 08:00 and at bedtime");
+    expect(conflict.warnings.join(" ")).toContain("frequency-clock-count-conflict");
+    for (const input of views(conflict)) {
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toThrow(/frequency-clock-count-conflict/);
+    }
+    const valid = parseSig("Take 1 tablet once daily at bedtime at 22:00");
+    expect(valid.warnings.join(" ")).not.toContain("frequency-clock-count-conflict");
+    for (const dosage of views(valid)) expect(calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 2, unit: "tab" });
+  });
+
+  it("retains a translated direction supplied independently on a warning", () => {
+    const label = "โทรแจ้งคลินิกทุกเช้า";
+    const row = fresh(parseSig("May cause drowsiness").fhir[0]);
+    row._patientInstruction = withPrimitiveTranslation(undefined, "th", label);
+    for (const input of [row, [row], fresh(importCanonicalCourse(row))]) {
+      const text = fmt(input, "th");
+      expect(text).toContain("ง่วงซึม");
+      expect(text.split(label)).toHaveLength(2);
+    }
+  });
+
+  it("does not present an infusion start window as its stop day", () => {
+    const repeat = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, duration: 24,
+      durationUnit: FhirPeriodUnit.Hour, boundsDuration: { value: 1, unit: "d" }, timeOfDay: ["09:00:00"] };
+    const start = { contextCode: { coding: [{ system: "urn:ezmedicationinput:CodeSystem:course-phase-event",
+      code: "treatment-day-start" }] }, offsetDuration: { value: 1, unit: "d" } };
+    const wire = { step: [{ start, component: [{ timing: { repeat }, doseAndRate: [{ doseQuantity: { value: 1, unit: "bag" } }] }] }] };
+    for (const input of [wire, fresh(importCanonicalCourse(wire))]) {
+      const text = fmt(input, "en");
+      expect(text).toContain("day 2");
+      expect(text).not.toContain("day 2 only");
+      expect(text).toContain("9:00 am over 24 hours for 1 day");
+    }
+  });
+
+  it("does not assign the language of Take to independent method wording", () => {
+    const sourceText = "Take 1 tablet";
+    const graph = { sourceText, sourceLocale: "en", actions: [{
+      predicate: { lemma: "take", display: "Take", semanticClass: "administer" },
+      force: AdviceForce.Instruction, args: [], sourceText, span: { start: 0, end: sourceText.length }
+    }], relations: [] } as CanonicalInstructionGraph;
+    const text = "ป้ายด้วยไม้พันสำลี";
+    const row = { ...one, extension: [buildInstructionGraphExtension(graph)!], method: { text } };
+    for (const input of [row, fresh(importCanonicalCourse(row))]) {
+      expect(fmt(input, "en")).toContain(text);
+      expect(hasUntranslatedText(input, "en")).toBe(true);
+    }
+  });
+});
+
+describe("Clock limits, typed conditions and authored alternatives", () => {
+  type Frame = CanonicalInstructionGraph["actions"][number];
+  type Arg = Frame["args"][number];
+  type Option = NonNullable<Arg["clockAlternatives"]>[number];
+  const before: Option = { relation: AdviceRelation.Before, time: "09:00:00" };
+  const after: Option = { relation: AdviceRelation.After, time: "06:00:00" };
+  const action: Frame = { predicate: { lemma: "drive", semanticClass: "activity", display: "Drive" },
+    polarity: review6314.AdvicePolarity.Negate, force: AdviceForce.Instruction, args: [], span: { start: 0, end: 0 }, sourceText: "" };
+  const row = (graph: CanonicalInstructionGraph): FhirDosage => ({
+    extension: [buildInstructionGraphExtension(graph)!], doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+  });
+  const dizzy: Arg = { role: AdviceArgumentRole.Condition, text: "", relation: AdviceRelation.If,
+    coding: { system: "http://snomed.info/sct", code: "404640003" } };
+  type Condition = NonNullable<NonNullable<CanonicalInstructionGraph["relations"]>[number]["condition"]>;
+  const bp: Condition = { role: AdviceArgumentRole.Condition, text: "SBP", measurement: {
+    kind: "measurement", name: "SBP", operation: "lt", value: 90, unit: "mmHg", text: "SBP < 90 mmHg" } };
+  const pulse: Condition = { role: AdviceArgumentRole.Condition, text: "pulse", measurement: {
+    kind: "measurement", name: "pulse", operation: "lt", value: 50, unit: "bpm", text: "pulse < 50 bpm" } };
+
+  it("keeps a code-only dizziness trigger on the negative instruction", () => {
+    const dose = row({ sourceText: "", sourceLocale: "en", actions: [{ ...action, args: [dizzy] }], relations: [] });
+    const p = projectCanonicalCourse(importCanonicalCourse(dose));
+    for (const input of [dose, fresh(p.fhir), fresh(p.fhirNext)]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/do not drive if dizziness/i);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ห้ามขับรถถ้าเวียนศีรษะ");
+    }
+  });
+  it("calls the measurement renderer once when retaining qualified source wording", () => {
+    const dose = row({ sourceText: "", sourceLocale: "en", actions: [action],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "If blood pressure is low", condition: bp }] });
+    const stock = review6314.getInstructionActionLocaleAdapter("th");
+    let calls = 0;
+    try {
+      review6314.registerInstructionActionLocaleAdapter({ ...stock, renderConditionMeasurement() {
+        calls++;
+        return "ความดันตัวบนต่ำกว่า 90 มม.ปรอท";
+      } });
+      const th = formatSig([dose], "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain("ความดันตัวบนต่ำกว่า 90 มม.ปรอท");
+      expect(calls).toBe(1);
+    } finally {
+      review6314.registerInstructionActionLocaleAdapter(stock);
+    }
+  });
+  it("replays a complete disjunction once and supplies both missing thresholds on a summary", () => {
+    for (const label of ["SBP < 90 mmHg OR pulse < 50 bpm", "low pressure or low pulse"]) {
+      const sourceText = "Do not drive if " + label;
+      const dose = row({ sourceText, sourceLocale: "en", actions: [{ ...action, sourceText,
+        span: { start: 0, end: sourceText.length } }], relations: [{ kind: AdviceRelation.If, toActionIndex: 0,
+        text: "if " + label, condition: { operator: "any", operands: [bp, pulse] }, span: { start: 13, end: sourceText.length } }] });
+      for (const realizationMode of ["roundtrip", "normalized"] as const) {
+        const text = formatSig([dose], "long", { locale: "en", realizationMode });
+        expect(text).toContain(sourceText);
+        expect(text.match(/SBP < 90 mmHg/giu)).toHaveLength(1);
+        expect(text.match(/pulse < 50 bpm/giu)).toHaveLength(1);
+      }
+    }
+  });
+  for (const lead of ["", "15 minutes "]) it("binds each measure to its own clock with " + (lead || "no first measure"), () => {
+    const phrase = lead + "before 08:00 or 20 minutes after 17:00";
+    for (const input of views(parseSig("Reinsert the ring " + phrase))) {
+      const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+      const args = graph.actions[0].args;
+      expect(args.find(a => a.role === AdviceArgumentRole.Object)?.text).toBe("the ring");
+      const options = args.find(a => a.role === AdviceArgumentRole.Time)?.clockAlternatives;
+      expect(options).toHaveLength(2);
+      expect(options![0]).toMatchObject({ relation: "before", time: "08:00:00" });
+      expect(options![0].quantity).toEqual(lead ? { value: 15, unit: "min" } : undefined);
+      expect(options![1]).toMatchObject({ relation: "after", time: "17:00:00", quantity: { value: 20, unit: "min" } });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(phrase);
+    }
+  });
+
+  const limits = (options: Option[], text = ""): CanonicalCourse => {
+    const graph: CanonicalInstructionGraph = { sourceText: "", sourceLocale: "en", actions: [{
+      predicate: { lemma: "reinsert", display: "Reinsert" }, force: AdviceForce.Instruction,
+      sourceText: "", span: { start: 0, end: 0 },
+      args: [{ role: AdviceArgumentRole.Object, text: "the ring" },
+        { role: AdviceArgumentRole.Time, text, clockAlternatives: options }]
+    }] };
+    return { kind: "course", stages: [{ administrations: [{ kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      syntax: { instructionGraph: graph } as NonNullable<CanonicalCourse["stages"][number]["administrations"][number]["syntax"]> }] }] };
+  };
+  it("uses the source clock vocabulary for complete Thai wording inside an English preview", () => {
+    const text = "ก่อน 8 นาฬิกา หรือ หลัง 17 นาฬิกา";
+    const c = limits([{ ...before, time: "08:00:00" }, { ...after, time: "17:00:00" }], text);
+    const en = formatSig(c, "long", { locale: "en", realizationMode: "normalized" });
+    expect(en).toContain(text);
+    expect(en).not.toMatch(/08:00|17:00/u);
+  });
+  it("compares clock precision without rewriting the given wire value", () => {
+    const course = limits([before]);
+    for (const time of ["09:00:00.000", "09:00:01", "09:00:00.01"]) {
+      const other = limits([{ ...before, time }]);
+      const copy = fresh(other);
+      expect(compareDosages(course, other).status).toBe(time.endsWith(".000") ? "equivalent" : "different");
+      expect(other).toEqual(copy);
+    }
+  });
+  it("attaches identifiers to windows independently of the order of their bounds", () => {
+    const policy = { generatedIds: "preserve" as const };
+    const original = limits([{ ...after, windowId: "morning", and: [before] }]);
+    const swapped = limits([{ ...before, windowId: "morning", and: [after] }]);
+    const other = limits([{ ...before, windowId: "evening", and: [after] }]);
+    expect(compareDosages(original, swapped, { policy }).status).toBe("equivalent");
+    expect(compareDosages(original, other, { policy }).status).toBe("different");
+    expect(compareDosages(original, swapped, { policy: { ...policy, ordering: "preserve" } }).status).toBe("different");
+  });
+  const rinse = (time: Arg, relation?: AdviceRelation): FhirDosage => {
+    const sourceText = "Rinse 10 mL once daily";
+    const graph: CanonicalInstructionGraph = { sourceText, sourceLocale: "en", primaryOwnership: { administrationActionIndex: 0 },
+      actions: [{ force: AdviceForce.Sequence, predicate: { lemma: "rinse", display: "Rinse" }, relation,
+        sourceText, span: { start: 0, end: sourceText.length }, args: [time] }] };
+    return { ...row(graph), doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+  };
+  const due = (dose: FhirDosage, clock: string) => nextDueDoses([dose], {
+    ...query, frequencyDefaults: { byFrequency: { "freq:1/d": [clock] } }
+  });
+
+  it("uses the primary action's relation only when the Time lacks its own", () => {
+    const time = { role: AdviceArgumentRole.Time, text: "08:00", normalized: "08:00:00" };
+    const dose = rinse(time, AdviceRelation.Before);
+    expect(() => due(dose, "09:00")).toThrow(/time limits/);
+    expect(due(dose, "07:00")[0]).toContain("T07:00:00");
+    expect(due(rinse({ ...time, relation: AdviceRelation.After }, AdviceRelation.Before), "09:00")[0]).toContain("T09:00:00");
+  });
+  it("does not qualify a default round with a partially absent clock window", () => {
+    const incomplete = { ...after, windowId: "first", windowExtensions: [{ url: "beforeClockOption",
+      _valueTime: { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason", valueCode: "unknown" }] } }] };
+    const first = rinse({ role: AdviceArgumentRole.Time, text: "", clockAlternatives: [incomplete] });
+    const alternate = rinse({ role: AdviceArgumentRole.Time, text: "", clockAlternatives: [incomplete, before] });
+    expect(() => due(first, "08:00")).toThrow(/time limits/);
+    expect(due(alternate, "08:00")[0]).toContain("T08:00:00");
+    expect(() => due(alternate, "10:00")).toThrow(/time limits/);
+    expect(JSON.stringify(toFhirR5Dosages(importCanonicalCourse(first)))).toContain("data-absent-reason");
+  });
+});
+
+describe("Counted visits and daily PRN limits", () => {
+  type Member = CanonicalCourse["stages"][number]["administrations"][number];
+  const day = FhirPeriodUnit.Day;
+  const daily = { period: 1, periodUnit: day, frequency: 1 };
+  const amount = (value: number): Member => ({
+    kind: "administration", amounts: [{ quantity: { value, unit: "tab" } }]
+  });
+  const forms = (course: CanonicalCourse) => {
+    const p = projectCanonicalCourse(course);
+    return [course, fresh(p.fhir), fresh(p.fhirNext)];
+  };
+  const appointment = (partial: string, cap?: "count" | "countMax"): CanonicalCourse => ({
+    kind: "course", stages: [
+      { administrations: [{ ...amount(1), schedule: { recurrence: { ...daily, count: 2, clocks: ["08:30:00"],
+        courseLength: { value: 1, unit: "d", comparator: "~" } } } }] },
+      { administrations: [{ ...amount(2), schedule: {
+        recurrence: { anchors: [EventTiming.Breakfast], ...(cap ? { [cap]: 1 } : {}) },
+        explicitEvents: [partial, "2027-02-04T09:00:00Z"]
+      } }] },
+      { start: { anchor: "previous-phase-next-day" }, administrations: [{ ...amount(6),
+        schedule: { recurrence: { ...daily, count: 1, clocks: ["11:00:00"] } } }] }
+    ]
+  });
+  const visit = { ...query, eventClock: { CM: "08:00" }, orderedAt: "2027-01-31T00:00:00Z", from: "2027-02-04T00:00:00Z" };
+
+  it.each(["count", "countMax"] as const)("keeps a dated February visit before March with %s", cap => {
+    for (const input of forms(appointment("2027-03", cap))) {
+      const expected = ["2027-02-04T09:00:00+00:00", "2027-02-05T11:00:00+00:00"];
+      expect(nextDueDoses(input, visit)).toEqual(expected);
+      expect(nextDueDosesDetailed(input, visit).map(x => x.time)).toEqual(expected);
+      expect(calculateTotalUnits({ ...visit, dosage: input, durationValue: 1, durationUnit: day }).totalUnits).toBe(2);
+    }
+    for (const input of forms(appointment("2027-02", cap))) {
+      expect(nextDueDoses(input, visit)).toEqual([]);
+      expect(nextDueDosesDetailed(input, visit)).toEqual([]);
+    }
+  });
+
+  it("carries uncertainty past the independent appointment only where a later dose could occur", () => {
+    for (const input of forms(appointment("2027-02"))) {
+      const supply = (from: string) => calculateTotalUnits({ ...visit, dosage: input, from, durationValue: 1, durationUnit: FhirPeriodUnit.Hour });
+      expect(nextDueDoses(input, visit)).toEqual(["2027-02-04T09:00:00+00:00"]);
+      expect(supply("2027-02-04T08:30:00Z").totalUnits).toBe(2);
+      expect(() => supply("2027-02-05T10:30:00Z")).toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+      expect(supply("2027-02-05T14:00:00Z").totalUnits).toBe(0);
+    }
+  });
+
+  it("shares one PRN opportunity on an overlapping 25-hour civil day only within its prescription", () => {
+    for (const prn of [true, false]) for (const date of ["06", "07"]) {
+      const start = "2027-11-" + date + "T00:00:00-04:00";
+      const options = { ...query, from: start, orderedAt: start, timeZone: "America/New_York" };
+      const expected = date === "06" ? ["2027-11-06T23:30:00-04:00", "2027-11-07T23:30:00-05:00"]
+        : prn ? ["2027-11-07T23:30:00-05:00"] : ["2027-11-07T23:30:00-05:00", "2027-11-07T23:30:00-05:00"];
+      for (const dosage of forms({ kind: "course", cycleInterval: { unit: "h", value: 24 }, cycleCount: 2, stages: [
+        { administrations: [{ ...amount(1), ...(prn ? { asNeeded: true } : {}), schedule: {
+          recurrence: { ...daily, clocks: ["23:30:00"], courseLength: { value: 1, unit: day } }
+        } }] }
+      ] })) {
+        expect(nextDueDoses(dosage, options)).toEqual(expected);
+        expect(nextDueDosesDetailed(dosage, options).map(x => x.time)).toEqual(expected);
+        expect(calculateTotalUnits({ ...options, dosage, durationValue: 3, durationUnit: day }).totalUnits).toBe(expected.length);
+      }
+    }
+  });
+
+  it("offers the single named meal under a higher PRN ceiling without inventing a required second time", () => {
+    const options = { ...query, eventClock: { CM: "08:00" }, limit: 2 };
+    for (const asNeeded of [true, false]) for (const dosage of forms({
+      kind: "course", stages: [{ administrations: [{ ...amount(1), asNeeded, schedule: {
+        recurrence: { ...daily, frequency: 2, anchors: [EventTiming["Before Breakfast"]] }
+      } }] }]
+    })) {
+      const supply = () => calculateTotalUnits({ ...options, dosage, durationValue: 1, durationUnit: day });
+      if (!asNeeded) {
+        const missing = expect.objectContaining({ code: "timing-required" });
+        expect(() => nextDueDoses(dosage, options)).toThrowError(missing);
+        expect(() => nextDueDosesDetailed(dosage, options)).toThrowError(missing);
+        expect(supply).toThrowError(missing);
+        continue;
+      }
+      const expected = ["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"];
+      expect(nextDueDoses(dosage, options)).toEqual(expected);
+      expect(nextDueDosesDetailed(dosage, options).map(x => x.time)).toEqual(expected);
+      expect(supply().totalUnits).toBe(1);
+    }
+  });
+});
+
+describe("Counted transitions and independent tracks", () => {
+  type Member = CanonicalCourse["stages"][number]["administrations"][number];
+  const day = FhirPeriodUnit.Day;
+  const daily = { period: 1, periodUnit: day, frequency: 1 };
+  const amount = (value: number, sourceMember: number): Member => ({
+    kind: "administration", sourceMember, amounts: [{ quantity: { value, unit: "tab" } }]
+  });
+  const start = { ...query, orderedAt: "2027-01-02T00:00:00Z", eventClock: { CM: "08:00", PCM: "08:00" } };
+  const induction: Member = { ...amount(1, 0), schedule: { recurrence: {
+    ...daily, count: 2, clocks: ["08:00:00"], courseLength: { value: 12, unit: "h", comparator: "~" }
+  } } };
+  const next: CanonicalCourse["stages"][number] = { start: { anchor: "previous-phase-next-day" }, administrations: [
+    { ...amount(2, 2), schedule: { recurrence: { ...daily, count: 1, clocks: ["13:30:00"] } } }
+  ] };
+  const forms = (course: CanonicalCourse) => {
+    const p = projectCanonicalCourse(course);
+    return [course, fresh(p.fhir), fresh(p.fhirNext)];
+  };
+
+  it("rules out a next-day start only during the opening day", () => {
+    for (const dosage of forms({ kind: "course", stages: [{ administrations: [induction] }, next] })) {
+      const supply = (from: string) => calculateTotalUnits({ dosage, ...start, from, durationValue: 1, durationUnit: FhirPeriodUnit.Hour });
+      expect(supply("2027-01-02T13:00:00Z").totalUnits).toBe(0);
+      expect(() => supply("2027-01-03T13:00:00Z")).toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+    }
+  });
+  for (const field of ["count", "countMax"] as const) it("retains a prior precise appointment before an offset range with " + field, () => {
+    const appointment: Member = { ...amount(2, 1), schedule: { explicitEvents: ["2027-01-04T09:00:00Z", "2027-01-05"],
+      recurrence: { anchors: [EventTiming["After Breakfast"]], offsetMin: 30, offsetMax: 60, [field]: 2 } } };
+    for (const dosage of forms({ kind: "course", stages: [{ administrations: [induction] }, { administrations: [appointment] }] })) {
+      const visit = { ...start, from: "2027-01-04T00:00:00Z" };
+      const expected = ["2027-01-04T09:00:00+00:00"];
+      expect(nextDueDoses(dosage, visit)).toEqual(expected);
+      expect(nextDueDosesDetailed(dosage, visit).map(dose => dose.time)).toEqual(expected);
+      expect(calculateTotalUnits({ dosage, ...visit, durationValue: 1, durationUnit: day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(() => calculateTotalUnits({ dosage, ...visit, from: "2027-01-05T00:00:00Z", durationValue: 1, durationUnit: day }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+  it("counts an independent noon course beside an unresolved induction", () => {
+    const noon = { ...amount(1, 1), schedule: { recurrence: { ...daily, clocks: ["12:00:00"], courseLength: { value: 1, unit: "d" } } } };
+    for (const dosage of forms({ kind: "course", trackCycles: [{ members: [1], interval: { value: 1, unit: "d" }, count: 3 }],
+      stages: [{ administrations: [induction, noon] }, next] })) {
+      const options = { ...start, from: "2027-01-03T00:00:00Z" };
+      const expected = ["2027-01-03T12:00:00+00:00", "2027-01-04T12:00:00+00:00"];
+      expect(nextDueDoses(dosage, options)).toEqual(expected);
+      expect(nextDueDosesDetailed(dosage, options).map(dose => dose.time)).toEqual(expected);
+      const total = calculateTotalUnits({ dosage, ...options, durationValue: 1, durationUnit: day });
+      expect(total).toMatchObject({ totalUnits: 1, unit: "tab" });
+      expect(total.explanation).toMatch(/not counted/i);
+      expect(() => calculateTotalUnits({ dosage, ...options, from: "2027-01-05T00:00:00Z", durationValue: 1, durationUnit: day }))
+        .toThrowError(expect.objectContaining({ code: "course-duration-unresolved" }));
+    }
+  });
+});
+
+describe("Independent roles and editable instructions", () => {
+  const system = "http://snomed.info/sct";
+  const dose = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const translated = (label: string, locale = "th") => withPrimitiveTranslation(undefined, locale, label);
+  const fmt = (input: Parameters<typeof formatSig>[0], locale: string) =>
+    formatSig(input, "long", { locale, realizationMode: "normalized" });
+
+  it("keeps a separate dose and compound unit after a spaced meridiem", () => {
+    for (const input of views(parseSig("Take 1 mg/kg at 8 am/2mg/kg at 8 pm"))) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      for (const [index, member] of members.entries()) {
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: index + 1, unit: "mg/kg" });
+        expect(member.schedule?.recurrence?.clocks).toEqual([index === 0 ? "08:00:00" : "20:00:00"]);
+      }
+    }
+  });
+
+  it("binds the repeat count after the start date to the same contraceptive cycle", () => {
+    for (const divider of [", ", " "]) {
+      const source = "1 cap PV HS on days 16-25 of every 28-day cycle starting 2026-11-01" + divider + "repeat for 3 cycles";
+      for (const input of views(parseSig(source))) {
+        const events = importCanonicalCourse(input).stages[0].administrations[0].schedule?.explicitEvents;
+        expect(events).toHaveLength(30);
+        expect([events![0], events![9], events![10], events![29]]).toEqual(["2026-11-16", "2026-11-25", "2026-12-14", "2027-01-20"]);
+      }
+    }
+  });
+
+  it("keeps the inflection on each observation key in a shared predicate", () => {
+    for (const input of views(parseSig("Take 1 tablet only when seizures or fever persist"))) {
+      const predicate = importCanonicalCourse(input).stages[0].administrations[0].predicate;
+      expect(predicate).toMatchObject({ kind: "any", conditions: [
+        { name: "seizures persist" }, { name: "fever persists" }
+      ] });
+    }
+  });
+
+  it("keeps a loading-only companion even without a matching translation", () => {
+    const label = "For the loading dose only";
+    const row = { doseAndRate: [{ type: { _text: translated(label, "en") }, doseQuantity: { value: 2, unit: "tab" } }] };
+    for (const input of [row, [row], fresh(importCanonicalCourse(row))]) {
+      const th = fmt(input, "th");
+      expect(th).toContain("2 เม็ด");
+      expect(th).toContain(label);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    }
+  });
+
+  it("does not drop placement behind a registered eye label", () => {
+    const display = "Left eye (lower conjunctival sac)";
+    const row = { doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      site: { text: "Left eye", coding: [{ system, code: "1290031003", display }] } };
+    for (const input of [row, fresh(importCanonicalCourse(row))]) {
+      expect(fmt(input, "en")).toContain(display);
+      expect(fmt(input, "th")).toContain(display);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    }
+  });
+
+  it("preserves a slow injection beside a generic translated route", () => {
+    const text = "Slow intravenous injection";
+    for (const label of ["ฉีดเข้าทางหลอดเลือดดำ", "ฉีดเข้าทางหลอดเลือดดำช้า ๆ"]) {
+      const row = { doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }], route: { text,
+        coding: [{ system, code: "47625008", display: "Intravenous route" }], _text: translated(label) } };
+      const specific = label.includes("ช้า");
+      expect(fmt(row, "th")).toContain(specific ? label : text);
+      expect(hasUntranslatedText(row, "th")).toBe(!specific);
+    }
+  });
+
+  it("retains the QD limit as well as both eligible clocks on an as-needed order", () => {
+    const row = { ...dose, asNeeded: true, timing: { code: { text: "QD" }, repeat: { timeOfDay: ["08:00:00", "20:00:00"] } } };
+    const before = fresh(row);
+    for (const input of [row, fresh(importCanonicalCourse(row))]) {
+      expect(fmt(input, "en")).toMatch(/once daily.*8:00 am.*8:00 pm.*as needed/i);
+      expect(fmt(input, "th")).toMatch(/วันละครั้ง.*08:00.*20:00/u);
+    }
+    expect(row).toStrictEqual(before);
+  });
+
+  it("retains a daypart-qualified indication and still parses a complete cadence", () => {
+    const symptom = parseSig("Take 1 tablet PRN morning nausea");
+    for (const input of views(symptom)) {
+      expect(fmt(input, "en")).toContain("as needed for morning nausea");
+      expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.anchors).toBeUndefined();
+    }
+    const timing = parseSig("Take 1 tablet PRN every morning");
+    expect(timing.fhir[0].timing?.repeat?.when).toEqual([EventTiming.Morning]);
+  });
+
+  it("distinguishes a coding translation from an authored Thai reason and a qualified companion", () => {
+    for (const [text, code, display, label, expected] of [
+      ["ปวดหัวไมเกรน", "37796009", "Migraine", "โรคไมเกรน", "มีอาการไมเกรน"],
+      ["Headache", "25064002", undefined, "ปวดศีรษะร่วมกับคลื่นไส้", "ปวดศีรษะร่วมกับคลื่นไส้"]
+    ] as const) {
+      const row = { ...dose, asNeeded: true, asNeededFor: [{ text, coding: [{ system, code, display, _display: translated(label) }] }] };
+      for (const input of [row, fresh(importCanonicalCourse(row))]) expect(fmt(input, "th")).toContain(expected);
+    }
+  });
+
+  it("uses conditional Thai vocabulary on an empty direction template", () => {
+    const suggestions = review6314.suggestSig("", { locale: "th", limit: 3,
+      symptomMap: { "breakthrough pain": { conditionI18n: { th: "มีอาการปวดแทรก" } } } });
+    expect(suggestions.some(option => option.includes("เมื่อมีอาการปวดแทรก"))).toBe(true);
   });
 });

@@ -29,7 +29,7 @@ import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
+import { instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, selectedCompoundConditionWording, compoundWordingTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition
@@ -109,7 +109,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const registered = text ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)] : undefined;
     const codedText = !text && coding?.code ? getBodySiteText(coding) : undefined;
     definition = registered ?? (codedText ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(codedText)] : undefined);
-    complete = Boolean(definition && !qualifiedBodySiteDisplay(coding, codedText));
+    complete = Boolean(definition && !qualifiedBodySiteDisplay(coding, codedText ?? text));
   } else if (kind === "activity") {
     definition = instructionConceptDefinitionForWording(text, coding);
     complete = Boolean(definition);
@@ -513,9 +513,14 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   const routeLocale = graph && a.route?.text && compatibleLocale(sourceLocale, locale) &&
     (instructionSourceRange(graph, a.route.text) ||
       instructionGraphAdministrationTechnique(syntax)?.route?.text === a.route.text) ? sourceLocale : undefined;
+  const methodLocale = graph && a.method?.text && compatibleLocale(sourceLocale, locale) &&
+    (instructionSourceRange(graph, a.method.text) ||
+      instructionGraphAdministrationTechnique(syntax)?.method?.text === a.method.text) ? sourceLocale : undefined;
+  const siteLocale = graph && a.target?.text && compatibleLocale(sourceLocale, locale) &&
+    instructionSourceRange(graph, a.target.text) ? sourceLocale : undefined;
   if (untranslatedWording(a.route, locale, "route", undefined, routeLocale) ||
-      untranslatedWording(a.method, locale, "method", undefined, sourceLocale) ||
-      untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, sourceLocale) ||
+      untranslatedWording(a.method, locale, "method", undefined, methodLocale) ||
+      untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, siteLocale) ||
       syntax?.site?.restrictions?.some(restriction => !realizeBodySiteRestriction(restriction, locale, true)) ||
       a.siteSpatialRelation && untranslatedSpatialTarget(a.siteSpatialRelation, locale, sourceLocale) ||
       a.carrierMaterial && untranslatedWording({ text: a.carrierMaterial }, locale, "concept", undefined, sourceLocale) ||
@@ -592,10 +597,14 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     }
     for (const relation of graph.relations ?? []) {
       if (relation.text && patientCovers(relation.text)) continue;
-      if (!compatibleLocale(sourceLocale, locale) &&
-          instructionConditionRetainsAuthoredQualifier(relation, sourceLocale ?? "en") &&
-          !selectedInlineConditionTranslation(relation, graph.actions[relation.toActionIndex], locale)) return true;
-      if (relation.condition && untranslatedGraphCondition(relation.condition, locale, sourceLocale)) return true;
+      const translatedGroup = compoundWordingTranslation(relation.condition, locale) &&
+        selectedCompoundConditionWording(relation, sourceLocale ?? "en");
+      if (!translatedGroup) {
+        if (!compatibleLocale(sourceLocale, locale) &&
+            instructionConditionRetainsAuthoredQualifier(relation, sourceLocale ?? "en") &&
+            !selectedInlineConditionTranslation(relation, graph.actions[relation.toActionIndex], locale)) return true;
+        if (relation.condition && untranslatedGraphCondition(relation.condition, locale, sourceLocale)) return true;
+      }
       if (!relation.condition && relationHasGrammarFeature(relation.kind, "conditionScope") &&
           untranslatedWording({ text: relation.text }, locale, "concept", undefined, sourceLocale)) return true;
       if (relation.conditionTiming && untranslatedArgument(relation.conditionTiming, locale, sourceLocale,

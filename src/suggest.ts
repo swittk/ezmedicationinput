@@ -963,7 +963,7 @@ function defaultDirectionSuggestions(
     pairs,
     limit,
     (canonical, preferred) => localeLexemeByCanonical(locale, canonical, preferred),
-    () => buildPrnReasons({ ...options, locale })
+    (conditional = false) => buildPrnReasons({ ...options, locale }, conditional)
   );
 }
 

@@ -1093,6 +1093,8 @@
       "periodUnit": "d"
     }
   ],
+  "supplementalDoseModifiers": ["additional", "extra"],
+  "postQuantityOnlyModifiers": ["more"],
   "occurrenceCountModifiers": [
     "additional",
     "more",
@@ -1652,7 +1654,7 @@
   ],
   "observationLeads": ["check", "get", "have", "perform", "obtain"],
   "observationModifiers": ["blood", "lab", "laboratory", "urine", "serum", "glucose", "home"],
-  "observationHeads": ["test", "tests", "labs", "checks", "measurements", "pressure", "glucose", "sugar", "temperature", "pulse", "weight"],
+  "observationHeads": ["test", "tests", "labs", "checks", "measurements", "pressure", "bp", "glucose", "sugar", "temperature", "pulse", "weight"],
   "workflowNouns": [
     "bowel",
     "change",
@@ -3376,7 +3378,7 @@
     "periodLead": "(?:each\\s+|every\\s+|q\\s*|ทุก\\s*)",
     "periodUnit": "(?:days?\\b|d\\b|วัน)",
     "startLead": "(?:starting(?:\\s+on)?|from|เริ่ม(?:วันที่)?|ตั้งแต่วันที่)",
-    "repeatCount": "(?:(?:repeat\\s+)?for\\s+|x\\s*|จำนวน\\s*)(\\d{1,3})\\s*(?:cycles?\\b|รอบ)"
+    "repeatCount": "(?:\\s*(?:,\\s*)?repeat\\s+for\\s+|\\s+(?:for\\s+|x\\s*|จำนวน\\s*))(\\d{1,3})\\s*(?:cycles?\\b|รอบ)"
   },
   "temporalDateRelations": {
     "startInclusive": "(?:\\bfrom\\b\\s+|\\bsince\\b\\s+|\\bas\\s+(?:of|from)\\b\\s+|\\beffective(?:\\s+(?:from|as\\s+of))?\\b\\s+|\\b(?:starting|beginning|commencing|commence)(?:\\s+(?:on|from))?\\b\\s+|(?:มี\\s*ผล\\s*ตั้งแต่|ตั้งแต่|นับ\\s*(?:ตั้งแต่|จาก|แต่)|เริ่ม(?:\\s*(?:ตั้งแต่|ใช้))?)(?:\\s*วัน(?:ที่)?)?\\s*)",
@@ -3569,7 +3571,7 @@
     "right": "right side"
   },
   "routeLexicon": {
-    "labels": { "26643006": ["ทางปาก"], "47625008": ["ทางหลอดเลือดดำ", "เข้าหลอดเลือดดำ", "ให้ทางหลอดเลือดดำ"] },
+    "labels": { "26643006": ["ทางปาก"], "47625008": ["ทางหลอดเลือดดำ", "เข้าหลอดเลือดดำ", "ให้ทางหลอดเลือดดำ", "ฉีดเข้าทางหลอดเลือดดำ"] },
     "text": {
       "6064005": "topical",
       "10547007": "otic",

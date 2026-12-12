@@ -542,7 +542,11 @@ export function qualifiedBodySiteDisplay(
   if (!definition || definition.coding?.display === display) return undefined;
   const wording = normalizeBodySiteKey(display);
   if (key === wording || DEFAULT_BODY_SITE_SNOMED[wording]?.coding?.code === coding.code) return undefined;
-  return wording.startsWith(key + " ") ? display : undefined;
+  const stock = normalizeBodySiteKey(definition.coding?.display ?? "");
+  if (stock === wording || wording.endsWith(" " + key) && stock.startsWith(wording + " ")) return undefined;
+  // The terminology has already accounted for stock names and aliases.
+  // Placement can precede or follow the anatomy, in any source language.
+  return display;
 }
 
 export function resolveBodySiteTargetText(
@@ -562,7 +566,13 @@ export function resolveBodySiteTargetText(
   const text = "text" in site ? site.text : undefined;
   if (text) {
     const compatible = compatibleBodySiteText(text, coding);
-    if (compatible !== undefined) return compatible;
+    if (compatible !== undefined) {
+      // An unqualified registered text does not cover a separate placement
+      // in the display of that very same anatomy.
+      if (coding?.display && coding.code && DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)]?.coding?.code === coding.code)
+        return qualifiedBodySiteDisplay(coding, text) ?? compatible;
+      return compatible;
+    }
   }
   if (coding?.code) {
     const cacheKey = !nativeTargetVocabulary(options) ? undefined :

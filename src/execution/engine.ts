@@ -89,10 +89,8 @@ import type {
 import { arrayIncludes } from "../utils/array";
 import { convertValue, convertQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
-import { DOSE_TARGET_DAYPART_CLOCK_RANGES, positionQualifiesClock } from "../hpsg/lexical-classes";
-import { EVENT_TIMING_TOKENS, getDoseQuantityUnit } from "../maps";
-import { selectAdditionalInstructionCoding } from "../advice";
-import { getMedicationInstructionConcept } from "../instruction-concept-terminology";
+import { DOSE_TARGET_DAYPART_CLOCK_RANGES } from "../hpsg/lexical-classes";
+import { getDoseQuantityUnit } from "../maps";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "../unit-lexicon";
 import {
   TIMING_CODE_DAILY_FREQUENCIES,
@@ -102,7 +100,7 @@ import {
   dailyCodeFitsRecurrenceRange,
   isExactTreatmentDayCadence,
   isSpecificMealTimingEvent,
-  isSingleDailyClockAnchor,
+  hasDailyClockQualifier,
   isUnshiftedSingleDailyPosition,
   FHIR_GTS_TIMING_SYSTEM as GTS_TIMING_SYSTEM,
   FHIR_GTS_TIMING_CODES as GTS_TIMING_CODES,
@@ -1219,7 +1217,7 @@ function exactTimingEventOccurrences(
   if (!qualified) for (const clock of repeat?.clocks ?? []) {
     expanded.push(clockEntry(clock, capture));
   }
-  if (eventStatus?.requireClock && !expanded.length) return [];
+  if (eventStatus?.requireClock && !expanded.length && !unresolvedOffset) return [];
   // Explicit dates already select their occurrences; never infer an ordinal
   // from the query anchor. Apply only the supplied month-day membership here.
   const dayOfMonth = getTimingMonthDays(repeat);
@@ -3649,17 +3647,27 @@ function independentAppointmentOpening(
       events.some(event => event.length <= 10) && events.some(event => event.length >= 10)) {
     // Leave possible date/clock intersections to the dated reader with
     // the actual query bounds, including any shifts across midnight.
-    if (resolvedEventOffsetMinutes(repeat) === null)
-      return visitFloor ? { instant: visitFloor, clinicalOpeningKnown: false } : null;
+    if (visitFloor && resolvedEventOffsetMinutes(repeat) === null)
+      return { instant: visitFloor, clinicalOpeningKnown: false };
     // Match the scalar event reader in nominal time. A positive delay is
     // applied by the member window, while an advance can open it earlier.
     const floor = displacement ? new Date(clippedAt.getTime() - displacement) : clippedAt;
-    const status = { possible: false, requireClock: true };
+    const status: ExplicitEventStatus = { possible: false, requireClock: true };
+    const config = resolveExecutionConfig(options ?? {}, zone);
     const first = exactTimingEventOccurrences(member, member.schedule!, repeat,
-      resolveExecutionConfig(options ?? {}, zone), floor, null, null, zone, 1, 0, false, false, status)?.[0];
-    if (status.possible)
-      return visitFloor ? { instant: visitFloor, clinicalOpeningKnown: false } : null;
+      config, floor, null, null, zone, 1, 0, false, false, status)?.[0];
+    if (status.possible && visitFloor) return { instant: visitFloor, clinicalOpeningKnown: false };
     if (!first) return null;
+    if (status.possible) {
+      // Only a possible dose at or before the first appointment can
+      // obscure a counted opening. Query the same dated-event resolver,
+      // retaining its local clock, offset and calendar eligibility.
+      status.possible = false;
+      status.end = new Date(new Date(occurrenceTime(first)).getTime() + 1);
+      exactTimingEventOccurrences(member, member.schedule!, repeat,
+        config, floor, null, null, zone, 1, 0, false, false, status);
+      if (status.possible) return null;
+    }
     const opening = new Date(occurrenceTime(first)).getTime() + Math.min(0, displacement);
     return { instant: new Date(Math.max(clippedAt.getTime(), opening)), clinicalOpeningKnown: true };
   }
@@ -4708,21 +4716,56 @@ function waitingBeyondClip(member: ResolvedAdministrationWindow, queryEnd: Date,
     canStartBeforeClip(member, zone);
 }
 
-/** Both supply paths use the same proof. A dated appointment owns its
- * clock, but cannot discharge a stage's explicit predecessor dependency.
- * A query that ends at the clip cannot reach the dependent window. */
-function needsClippedCompletion(
-  window: TreatmentStepWindow, next: CanonicalStage, queryEnd: Date, zone: string
+/** A complete set of civil clocks can rule out a gap without choosing
+ * an unproved phase start. Both clipping and duration ranges use the
+ * same half-open interval in the member's nominal time domain. */
+function outsideExplicitClocks(
+  member: CanonicalAdministration, from: Date, end: Date, zone: string
 ): boolean {
-  const dependent = next.start ? isPreviousPhaseAnchor(next.start.anchor) :
-    next.administrations.some(member => isPreviousPhaseAnchor(member.phaseEnd?.anchor) ||
-      (member.phaseStart ? isPreviousPhaseAnchor(member.phaseStart.anchor) :
-        !member.phaseOrigin && !member.schedule?.recurrence?.calendarWindow?.start && !member.schedule?.explicitEvents?.length));
-  if (!dependent || !window.administrations.every(member => member.endExclusive && member.endExclusive < queryEnd))
-    return false;
-  // No earlier administration could trigger NEXT when every precise event
-  // falls at or beyond its own exclusive admission cutoff.
-  return window.administrations.some(member => canStartBeforeClip(member, zone));
+  const repeat = member.schedule?.recurrence;
+  if (!repeat?.clocks?.length || repeat.anchors?.length || member.schedule?.explicitEvents?.length ||
+      repeat.clockWindow || repeat.activityTiming?.length) return false;
+  const delay = (getAdministrationOffsetMinutes(member) ?? 0) * 60000;
+  const nominalFrom = new Date(from.getTime() - delay);
+  const nominalEnd = new Date(end.getTime() - delay);
+  const day = startOfLocalDay(nominalFrom, zone);
+  if (nominalEnd > addLocalDays(day, 1, zone)) return false;
+  for (const clock of repeat.clocks) {
+    const possible = resolveExpandedTime(day, { time: normalizeClock(clock), dayShift: 0 }, zone);
+    if (possible && possible >= nominalFrom && possible < nominalEnd) return false;
+  }
+  return true;
+}
+
+/** Independent visits can contribute a subtotal without closing their
+ * stage. Follow the same unresolved tail as treatmentStepWindows, up to
+ * the next independently anchored restart. Never invent a visit date. */
+function needsClippedCompletion(
+  window: TreatmentStepWindow, course: CanonicalCourse, index: number,
+  queryStart: Date, queryEnd: Date, zone: string
+): boolean {
+  if (queryStart >= queryEnd ||
+      !window.administrations.every(member => member.endExclusive && member.endExclusive < queryEnd) ||
+      !window.administrations.some(member => canStartBeforeClip(member, zone))) return false;
+  for (let nextIndex = index + 1; nextIndex < course.stages.length; nextIndex++) {
+    const next = course.stages[nextIndex];
+    if (next.start && !isPreviousPhaseAnchor(next.start.anchor)) break;
+    // Even the earliest possible completion of the admitting stage
+    // cannot put its next-day successor on that opening day. Do not
+    // synthesize a completion timestamp or assume a 24-hour civil day.
+    if (next.start?.anchor === "previous-phase-next-day" && !next.start.displacement &&
+        !next.start.displacementRange && queryEnd <= addLocalDays(startOfLocalDay(window.start, zone), 1, zone) &&
+        next.administrations.every(member => (getAdministrationOffsetMinutes(member) ?? 0) >= 0)) break;
+    for (const member of next.administrations) {
+      const dependent = next.start || isPreviousPhaseAnchor(member.phaseEnd?.anchor) ||
+        (member.phaseStart ? isPreviousPhaseAnchor(member.phaseStart.anchor) :
+          !member.phaseOrigin && !member.schedule?.recurrence?.calendarWindow?.start &&
+            !member.schedule?.explicitEvents?.length);
+      if (dependent && (nextIndex === index + 1 || !outsideExplicitClocks(member, queryStart, queryEnd, zone)))
+        return true;
+    }
+  }
+  return false;
 }
 function requireKnownClippedSupply(entries: readonly SupplyEntry[]): void {
   if (entries.some(entry => entry.total.totalUnits > 0)) return;
@@ -4832,7 +4875,7 @@ function scheduleTreatmentRelativeCourse(
       const suspended = canComplete && pending > 0;
       if (!appointment && clippedSupply && !window.end && eventQueryEnd && index + 1 < course.stages.length &&
           window.administrations.some(member => member.endExclusive && !member.completionEnd) &&
-          needsClippedCompletion(window, course.stages[index + 1], eventQueryEnd, timeZone)) {
+          needsClippedCompletion(window, course, index, eventQueryFrom ?? from, eventQueryEnd, timeZone)) {
         clippedSupply.unresolved++;
         awaitingCompletion = true;
       }
@@ -6954,7 +6997,7 @@ type AdmissionCap = CanonicalOccurrenceCapExpr & { [prnDailyMaximum]?: number };
  * daily frequency limits admitted administrations on the local calendar.
  * Apply once at the public boundary, before any uncapped candidate scan. */
 function prnMemberForExecution(
-  member: CanonicalAdministration, hasHistory: boolean, detail?: DetailedExecution
+  member: CanonicalAdministration, canRevisitDay: boolean, detail?: DetailedExecution
 ): CanonicalAdministration {
   if (!member.asNeeded) return member;
   const repeat = member.schedule?.recurrence;
@@ -6966,10 +7009,12 @@ function prnMemberForExecution(
   const max = positiveInteger(repeat.frequency);
   // A fixed list bounds generated opportunities only. Recorded administrations
   // may already have consumed today's allowance away from those positions.
-  // Without history, keep independent cycles separate when the list fits.
+  // Repeated windows can overlap the same local day, including when
+  // elapsed cycles straddle a civil-day offset change. Their occurrences
+  // share this member's allowance even if a single window fits it.
   // Explicit dates and instants can contribute opportunities beyond the
   // displayed clock list. They still pass through the same local-day ledger.
-  if (!max || !hasHistory && !member.schedule?.explicitEvents?.length && !repeat.anchors?.length &&
+  if (!max || !canRevisitDay && !member.schedule?.explicitEvents?.length && !repeat.anchors?.length &&
       repeat.clocks?.length && repeat.clocks.length <= max) return member;
   const cap = repeat.occurrenceCap;
   const daily = cap?.period === 1 && cap.periodUnit === DurationUnit.Day;
@@ -6988,13 +7033,15 @@ function prnExecutionInput(
   if (Array.isArray(input)) input = courseFromCanonicalRows(input);
   if (!("stages" in input)) return prnMemberForExecution(input as CanonicalAdministration, Boolean(priorDoseTimes?.length), detail);
   let stages: CanonicalStage[] | undefined;
+  const canRevisitDay = Boolean(priorDoseTimes?.length || input.cycleInterval && input.cycleCount !== 1 ||
+    input.trackCycles?.some(track => track.count !== 1));
   for (let i = 0; i < input.stages.length; i++) {
     const step = input.stages[i];
     let members: CanonicalAdministration[] | undefined;
     for (let j = 0; j < step.administrations.length; j++) {
       const item = step.administrations[j];
       if (!item.asNeeded) continue;
-      const prepared = prnMemberForExecution(item, Boolean(priorDoseTimes?.length), detail);
+      const prepared = prnMemberForExecution(item, canRevisitDay || (step.count ?? 1) > 1, detail);
       if (prepared !== item) (members ??= step.administrations.slice())[j] = prepared;
     }
     if (members) (stages ??= input.stages.slice())[i] = { ...step, administrations: members };
@@ -11190,18 +11237,7 @@ function requireResolvedSuccessorSupplyWindow(
           // A complete explicit clock set can prove a gap within one
           // civil day without choosing a completion or enumerating phases.
           // All other straddles keep the existing conservative diagnostic.
-          const clockRepeat = current.schedule?.recurrence;
-          const delay = (getAdministrationOffsetMinutes(current) ?? 0) * 60000;
-          const nominalFrom = new Date(queryStart.getTime() - delay);
-          const nominalEnd = new Date(end.getTime() - delay);
-          const day = startOfLocalDay(nominalFrom, zone);
-          const emptyClockGap = clockRepeat?.clocks?.length && !clockRepeat.anchors?.length &&
-            !current.schedule?.explicitEvents?.length && nominalEnd <= addLocalDays(day, 1, zone) &&
-            clockRepeat.clocks.every(clock => {
-              const possible = resolveExpandedTime(day, { time: normalizeClock(clock), dayShift: 0 }, zone);
-              return !possible || possible < nominalFrom || possible >= nominalEnd;
-            });
-          if (!emptyClockGap) throw unresolved();
+          if (!outsideExplicitClocks(current, queryStart, end, zone)) throw unresolved();
         }
       }
       if (at >= queryStart.getTime() && at < end.getTime()) throw unresolved();
@@ -11378,20 +11414,24 @@ function calculateCourseTotalUnits(
   const tracks = independentExecutionTracks(course, options);
   if (tracks) {
     const entries: SupplyEntry[] = [];
+    // Only the aggregate knows whether an independent track supplied
+    // a definite subtotal while another track waits for completion.
+    const transitions = cycleTransitions ?? (!capacityOnly ? clippedSupplyTracker(course) : undefined);
     for (const track of tracks) {
       const measuredUnit: SupplyUnitResult = {};
       const total = calculateCourseTotalUnits(track.course, { ...track.options, roundToMultiple: undefined },
         cycleDefaultEnd, cycleIndex, sourceClock, rollingUsage, lifetimeUsage, rangeUsage,
-        capacityOnly, capacityWindows, measuredUnit);
+        capacityOnly, capacityWindows, measuredUnit, transitions);
       entries.push({ total, unit: measuredUnit.unit });
     }
+    if (!cycleTransitions && transitions?.unresolved) requireKnownClippedSupply(entries);
     return qualifyCourseSupply(course, sumCourseUnits(entries, options, undefined, unitResult));
   }
   if (!capacityWindows && (capacityOnly || hasContinuingUntimedAllowance(course))) {
     const collected = new Map<string, UnscheduledWindowPlan>();
     const ordinaryUnit: SupplyUnitResult = {};
     const ordinary = calculateCourseTotalUnits(course, { ...options, roundToMultiple: undefined },
-      cycleDefaultEnd, cycleIndex, sourceClock, rollingUsage, lifetimeUsage, rangeUsage, capacityOnly, collected, ordinaryUnit);
+      cycleDefaultEnd, cycleIndex, sourceClock, rollingUsage, lifetimeUsage, rangeUsage, capacityOnly, collected, ordinaryUnit, cycleTransitions);
     const entries: SupplyEntry[] = [{ total: ordinary, unit: ordinaryUnit.unit }];
     for (const [key, plan] of collected) {
       plan.windows.sort((a, b) => a.start - b.start);
@@ -11473,7 +11513,7 @@ function calculateCourseTotalUnits(
       parseBoundsDurationUnit(course.cycleInterval)
     );
     const entries: SupplyEntry[] = [];
-    const transitions = !capacityOnly ? clippedSupplyTracker(course) : undefined;
+    const transitions = cycleTransitions ?? (!capacityOnly ? clippedSupplyTracker(course) : undefined);
     const singleCycle = { ...course, cycleInterval: undefined };
     const priorCycleUsage = hasRollingCycleLimit(singleCycle)
       ? new Map<string, string[]>() : undefined;
@@ -11557,7 +11597,7 @@ function calculateCourseTotalUnits(
       options = nextOptions;
       guard += 1;
     }
-    if (transitions?.unresolved) requireKnownClippedSupply(entries);
+    if (!cycleTransitions && transitions?.unresolved) requireKnownClippedSupply(entries);
     return qualifyCourseSupply(course, sumCourseUnits(entries, options, undefined, unitResult));
   }
   if (!rollingUsage && hasContinuingCap(course, "rolling")) rollingUsage = new Map();
@@ -11747,9 +11787,8 @@ function calculateCourseTotalUnits(
     if (clippedWithoutCompletion && !successor?.capacity && !successor?.resumeAfter) {
       // Even a zero subtotal has an entry when the query overlaps the earlier
       // window. It proves nothing about a dependent stage beyond the clip.
-      const next = course.stages[index + 1];
       dependentInQuery ||= !capacityOnly && !proveSuccessor && queryStart < queryEnd &&
-        needsClippedCompletion(window, next, queryEnd, zone);
+        needsClippedCompletion(window, course, index, queryStart, queryEnd, zone);
       unresolvedClippedTransition = true;
     }
     if (successor?.capacity) invariantCapacity = { index: index + 1,
@@ -11947,21 +11986,7 @@ function singleQualifiedClock(
   // A clock on the current day cannot stand in for that occurrence.
   if (config.mealOffsets && config.eventClock && expandTiming(anchor, config, repeat).some(entry => entry.dayShift !== 0))
     return undefined;
-  if (!isSingleDailyClockAnchor(anchor, clock)) {
-    const instructions = dosage.additionalInstructions;
-    if (!instructions?.length) return undefined;
-    let qualified = false;
-    for (const instruction of instructions) {
-      const coding = selectAdditionalInstructionCoding(instruction.coding);
-      if (!coding?.code || !coding.system) continue;
-      const concept = getMedicationInstructionConcept(coding.code, coding.system);
-      if (concept?.role !== "time") continue;
-      const position = EVENT_TIMING_TOKENS[concept.code];
-      if (qualified || position !== anchor || !positionQualifiesClock(position, clock, anchor)) return undefined;
-      qualified = true;
-    }
-    if (!qualified) return undefined;
-  }
+  if (!hasDailyClockQualifier(dosage, anchor, clock)) return undefined;
   const entry = clockEntry(clock, capture);
   if (capture) entry.origins!.unshift(timingAnchorOrigin(anchor));
   return entry;
@@ -12006,7 +12031,9 @@ function resolveExplicitClockEntries(
     resolvedEventOffsetMinutes(repeat) !== undefined || when.some(isSpecificMealTimingEvent));
   const positions = when.length + clocks.length;
   const frequency = repeat.frequency ?? 0;
-  const independent = requireComplete && !derived && !repeat[upperFrequencyPlan] &&
+  // PRN frequencies cap opportunities. A named meal does not require
+  // additional invented positions just to exhaust that allowance.
+  const independent = requireComplete && !dosage.asNeeded && !derived && !repeat[upperFrequencyPlan] &&
     repeat.period === 1 && repeat.periodUnit === DurationUnit.Day && frequency >= positions;
   const entries = expandWhenCodes(when, config, repeat, allowFallback, capture, independent);
   for (const clock of clocks) entries.push(clockEntry(clock, capture, derived));
@@ -12022,7 +12049,7 @@ function resolveExplicitClockEntries(
       } else if (entry.origins) byClock.set(entry.time, entry.origins);
     }
   }
-  if (!clocks.length && when.length === 1 && isSpecificMealTimingEvent(when[0]) &&
+  if (!dosage.asNeeded && !clocks.length && when.length === 1 && isSpecificMealTimingEvent(when[0]) &&
       repeat.period === 1 && repeat.periodUnit === DurationUnit.Day &&
       (positiveInteger(repeat.frequency) ?? 0) > entries.length)
     throw new MedicationQuantityCalculationError("timing-required",

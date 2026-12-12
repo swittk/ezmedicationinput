@@ -76,6 +76,8 @@ describe("FULL621954 root independent clinical ownership", () => {
         const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         expect(en).toContain("at onset of pain");
+        expect(en.split(/then call/iu)[0]).toMatch(/rinse[^.;]*(?<![\d.])30 seconds/iu);
+        expect(th.split("จากนั้นโทร")[0]).toMatch(/ล้าง[^.;]*(?<![\d.])30 วินาที/u);
         expect(th).toMatch(/เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด/u);
         if (tail.includes("if")) {
           expect(en).toMatch(/[.;]\s*then call your doctor if bleeding continues[.]?$/iu);
@@ -1478,6 +1480,7 @@ describe("FULL622901 root complete withholding and suffix-clock siblings", () =>
         const gargleGuard = /\bgargle\b[^.!?;]*(?:unless your throat is numb|if your throat is not numb|if not your throat is numb)/i;
         if (fixture.warning === "swallow") {
           expect.soft(en, fixture.id + index).toMatch(gargleGuard);
+          expect.soft(th, fixture.id + index).toMatch(/กลั้วคอ[^.;]*เว้นแต่\s*your throat is numb(?=[.;]|$)/iu);
           expect.soft(en, fixture.id + index).toMatch(/\bdo not swallow if your throat is numb\b/i);
           expect.soft(th, fixture.id + index).toMatch(/(?:^|[.;]\s*)ห้ามกลืนถ้า\s*your throat is numb(?:[.]|$)/iu);
           expect.soft(th.match(/กลืน/gu), fixture.id + index).toHaveLength(1);

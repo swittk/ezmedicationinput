@@ -116,7 +116,7 @@ export function retainedRouteQualification(
   };
   if (text !== undefined && (!route || !stockRouteLabel(route, text))) return undefined;
   let fallback: { text: string; scalar?: FhirR6PrimitiveElement } | undefined;
-  let companion: { text: string; translated?: boolean; source?: string } | undefined;
+  let companion: { text: string; translated?: boolean; source?: FhirR6PrimitiveElement } | undefined;
   for (const coding of codings) {
     const coded = coding.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
       ? ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes] : undefined;
@@ -140,17 +140,18 @@ export function retainedRouteQualification(
       // A selected technique can accompany the route when the locale
       // independently realizes that stock route. Otherwise the concept
       // retains priority unless the source also establishes a qualification.
-      const source = routeCodingTranslation(coding, "en");
+      const source = firstTranslationContent(coding._display, value => value !== selected && independent(value));
       if (text !== undefined && (!source || !independent(source)) &&
           (!translated || !route || !stockRouteLabel(route, display) || !hasNativeRouteWording(locale, route, text))) continue;
-      const label = translated ? { text: selected, translated: true, source } : { text: phrase };
+      const label = translated ? { text: selected, translated: true, source: coding._display } : { text: phrase };
       if (!companion || translated && !companion.translated) companion = label;
     }
   }
   // Independent whole-route wording returned above. Repeated stock text
   // does not cover a separate qualification on the coded display.
   if (fallback && companion?.translated && companion.source &&
-      normalizeLoosePhraseKey(fallback.text) === normalizeLoosePhraseKey(companion.source)) return companion;
+      firstTranslationContent(companion.source, text =>
+        normalizeLoosePhraseKey(fallback!.text) === normalizeLoosePhraseKey(text))) return companion;
   return fallback ?? companion;
 }
 
@@ -177,6 +178,12 @@ export function routeDisplayForFormat(
     const retained = retainedRouteQualification(route.coding, code, locale, route.text, hasNativeRouteWording);
     if (retained) return { codingDisplay: retained.text };
     if (route.text && !stockRouteLabel(code, route.text)) return route.text;
+    // A generic route may be localized by its code. A companion can be
+    // the sole surviving instruction for a more specific technique.
+    if (!route.text && route._text) {
+      const specific = firstTranslationContent(route._text, text => !stockRouteLabel(code, text));
+      if (specific) return { codingDisplay: specific };
+    }
     if (translated !== undefined) return translated;
     if (route.text !== undefined) return route.text;
     const codingDisplay = routeCodingTranslation(coding, locale);

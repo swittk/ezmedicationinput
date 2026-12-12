@@ -304,7 +304,7 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
     calendar: {
       cycle: { cue: new RegExp(lexicalSource.cycleDayCue + "|" + MENSTRUAL_CYCLE_NAME, "iu"), frame: CYCLE_DAY_FRAME,
         startLead: new RegExp(`^\\s+${CYCLE_WORDS.startLead}\\s*`, "iu"),
-        repeatCount: new RegExp(`^\\s+${CYCLE_WORDS.repeatCount}`, "iu"),
+        repeatCount: new RegExp(`^${CYCLE_WORDS.repeatCount}`, "iu"),
         dayPart: CYCLE_WORDS.dayPart,
         identifyNamedCycle(surface) {
           if (MENSTRUAL_CYCLE_CUE.test(surface))
@@ -387,11 +387,12 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
     // Inflect the licensed verb for this daughter. Keep the selected
     // verb family (persist, continue, remain, worsen, get worse).
     sharedAspectName(subject, suffix) {
-      const plural = /\b(?:[a-z]*aches|pains|cramps|chills|spasms|palpitations|stools|eyes|breasts|symptoms|pimples|breakouts|hives|sores|blisters|ulcers|ha?emorrhoids|piles)$/iu.test(subject);
+      const plural = /\b(?:[a-z]*aches|pains|cramps|chills|spasms|seizures|palpitations|stools|eyes|breasts|symptoms|pimples|breakouts|hives|sores|blisters|ulcers|ha?emorrhoids|piles)$/iu.test(subject);
       return subject + suffix.replace(/^ (persist|continue|remain|worsen|get)s?\b/iu,
         (_, verb) => " " + verb + (plural ? "" : "s"));
     },
-    absentStateName: text => /^(?:only\s+if\s+|if\s+)?(.+?)\s+(?:is|are)\s+absent[.]?$/iu.exec(text)?.[1],
+    absentStateName: text => /^(?:only\s+if\s+|if\s+)?(.+?)\s+(?:is|are)\s+absent[.]?$/iu.exec(text)?.[1] ??
+      /^no\s+(.+?)[.]?$/iu.exec(text)?.[1],
     medicationTargetReferences: new Map([["it", { en: "it", th: "ยานี้" }]]),
     activityConcernLead: /^(?:(?:you\s+)?have\s+|having\s+)?(?:trouble|difficulty)\s+(?:with\s+)?/iu
   },

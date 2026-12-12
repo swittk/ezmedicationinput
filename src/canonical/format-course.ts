@@ -1174,13 +1174,19 @@ export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?
   const whole = localizedValue(authored.i18n, locale) ?? getPrimitiveTranslation(authored._text, locale);
   if (whole !== undefined) return whole;
   const text = role.text?.trim();
+  const standard = role.coding?.find(standardAmountRoleCode);
+  let stock: string | undefined;
   for (const item of role.coding ?? []) {
     const coding = item as FhirCoding;
     if (!amountRoleCodingApplies(text, coding)) continue;
     const selected = localizedValue(coding.i18n, locale) ?? getPrimitiveTranslation(coding._display, locale);
-    if (selected !== undefined) return selected;
+    if (selected === undefined) continue;
+    // Equivalent Codings may be ordered either way. A translated stock
+    // label cannot hide an independent qualification on a later Coding.
+    if (!standard || independentAmountRoleText(role, standard, selected)) return selected;
+    stock ??= selected;
   }
-  return undefined;
+  return stock;
 }
 
 /** Independent role wording qualifies the selected coded amount itself. */
@@ -1552,8 +1558,10 @@ function formatCanonicalBaseNative(
   const roleOnPair = primaryRateLabelled && (primaryAmount?.quantity || primaryAmount?.range);
   const selectedRoleText = primaryRateLabelled && !orderedRole
     ? undefined : suppliedAmountRoleWording(primaryRole, env.locale);
+  const roleWording = selectedRoleText ?? (!primaryRateLabelled && !primaryRole?.text && primaryRole
+    ? firstTranslationContent((primaryRole as { _text?: FhirR6PrimitiveElement })._text) : undefined);
   const primaryRoleText = roleOnPair ? undefined : orderedRole
-    ? independentAmountRoleText(primaryRole, orderedRole, selectedRoleText) : selectedRoleText;
+    ? independentAmountRoleText(primaryRole, orderedRole, roleWording) : roleWording;
   if (primaryRoleText) ranges = [primaryRoleText];
   const formatDose = resolveSigDoseFormatter(env.localization);
   if (labelled || primaryAmount?.range)
@@ -1634,7 +1642,8 @@ export function formatCanonicalAdministration(
   options?: FormatOptions,
   compiled?: ReadonlyMap<CanonicalAdministration, CanonicalSigClause>,
   authored?: AuthoredDirectionsState,
-  stageSafety?: CanonicalSafety
+  stageSafety?: CanonicalSafety,
+  stageProvenance?: Record<string, unknown>
 ): string {
   // A component's authored source is distinct from a course-wide instruction.
   if (
@@ -1653,7 +1662,7 @@ export function formatCanonicalAdministration(
     return a.text;
   }
   return formatCanonicalCourse(
-    { kind: "course", stages: [{ administrations: [a], safety: stageSafety }] },
+    { kind: "course", stages: [{ administrations: [a], safety: stageSafety, provenance: stageProvenance }] },
     style,
     options,
     compiled,
@@ -1755,7 +1764,7 @@ function formatStageScope(
           !step.countUnresolved && (step.count === undefined || step.count === 1) &&
           step.administrations.every(member => {
             const repeat = member.schedule?.recurrence;
-            const fitsWindow = !member.phaseStart && !member.phaseOrigin && !member.phaseEnd && member.delayMinutes === undefined &&
+            const fitsWindow = !mayExtendPastAdmission(member) && !member.phaseStart && !member.phaseOrigin && !member.phaseEnd && member.delayMinutes === undefined &&
               (member.onsetDays === undefined ? member.onsetReference === undefined
                 : member.onsetDays === startDays && member.onsetReference === startAnchor) &&
               !repeat?.calendarWindow && !repeat?.courseLengthRange &&

@@ -66,10 +66,10 @@ function listConnector(token: Token | undefined): boolean {
 }
 
 /** Claims prevent only external segmentation; all internal tokens still reach clause HPSG. */
-function recognizeStructures(context: PlanningInput): { claims: StructuralClaim[]; clockEnds?: ReadonlyMap<number, number> } {
+function recognizeStructures(context: PlanningInput): { claims: StructuralClaim[]; clockEnds?: ReadonlyMap<number, number>; clockStarts?: ReadonlyMap<number, number> } {
   const { input, options, tokens } = context;
   const claims: StructuralClaim[] = [];
-  let clockEnds: Map<number, number> | undefined;
+  let clockEnds: Map<number, number> | undefined, clockStarts: Map<number, number> | undefined;
   const add = (kind: StructuralClaim['kind'], start: number, end: number, producer: string, resolved = true) => {
     if (end > start) claims.push({ id: `${kind}:${start}:${end}`, kind, start, end, producer, resolved, policy: 'no-external-split' });
   };
@@ -95,7 +95,10 @@ function recognizeStructures(context: PlanningInput): { claims: StructuralClaim[
       if (kind === 'weekday-list') return getDayOfWeekMeaning(tokens[index])?.length ? index + 1 : undefined;
       const end = clockEnd(tokens, index, options);
       // Keep each selected clock extent for boundary discovery and arbitration.
-      if (end !== undefined) (clockEnds ??= new Map()).set(index, end);
+      if (end !== undefined) {
+        (clockEnds ??= new Map()).set(index, end);
+        if (!clockStarts?.has(end)) (clockStarts ??= new Map()).set(end, tokens[index].sourceStart);
+      }
       return end;
     };
     for (let start = 0; start < tokens.length; start++) {
@@ -142,7 +145,7 @@ function recognizeStructures(context: PlanningInput): { claims: StructuralClaim[
   // Match the existing unmatched-parenthesis scope without swallowing text before the opener.
   if (parens.length) add('parenthesized', parens[0], input.length, 'structure.open-parenthesis', false);
   claims.sort((a, b) => a.start - b.start || b.end - a.end || a.id.localeCompare(b.id));
-  return { claims, clockEnds };
+  return { claims, clockEnds, clockStarts };
 }
 
 /** Immutable interval index with prefix maxima: queries work for overlapping and nested claims. */
@@ -732,7 +735,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     siteCoordinationProbes: 0, probeCacheHits: 0,
     probedTokens: 0, candidates: 0, claimedCandidates: 0 };
   const dateSpans = findMedicationDateListSpans(input, options);
-  const { claims, clockEnds } = recognizeStructures({ input, options, tokens, dateSpans });
+  const { claims, clockEnds, clockStarts } = recognizeStructures({ input, options, tokens, dateSpans });
   const boundarySites = candidateSites(input, tokens, options, clockEnds);
   const ordinalWeekStages = ordinalWeekStageSequence(tokens);
   let sites = withOrdinalWeekStageBoundaries(input, tokens, boundarySites, ordinalWeekStages);
@@ -1241,9 +1244,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       clinical.localRanges?.some(range => full.start + range.end <= comma));
   };
   const precedingClockStart = (boundary: BoundarySite): number | undefined => {
-    if (clockEnds) for (const [index, end] of clockEnds)
-      if (end === boundary.tokenIndex) return tokens[index].sourceStart;
-    return undefined;
+    return clockStarts?.get(boundary.tokenIndex);
   };
   // A fronted onset and its selected dose/adjustment are one right daughter.
   // Reuse this bounded chart proof for explicit sequence and punctuation seams.

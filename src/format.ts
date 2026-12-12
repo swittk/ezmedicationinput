@@ -156,7 +156,11 @@ export function defaultWeeklyDayChoice(schedule: CanonicalScheduleExpr): boolean
 export function frequencyDisplay(
   schedule: CanonicalScheduleExpr | undefined, uppercaseTimingCode = false
 ): FrequencyDisplay | undefined {
-  if (hasDailyRecurrenceAcrossClocks(schedule)) return { mode: "daily", countPrefix: "none" };
+  if (hasDailyRecurrenceAcrossClocks(schedule)) {
+    if (schedule?.timingCode === "QD")
+      return { mode: "daily-count", countPrefix: "count", frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+    return { mode: "daily", countPrefix: "none" };
+  }
   const frequency = schedule?.frequency;
   const frequencyMax = schedule?.frequencyMax;
   const period = schedule?.period;

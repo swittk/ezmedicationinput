@@ -2168,7 +2168,9 @@ function argumentTextFallback(arg: AdviceArgument): string {
 function coversClockWindows(
   label: string, options: NonNullable<AdviceArgument["clockAlternatives"]>, locale: string
 ): boolean {
-  const supplied = suppliedClockWindows(label, locale);
+  // Already localized labels must not reenter caller locale detection.
+  // When that vocabulary cannot read the label, try its source language.
+  const supplied = suppliedClockWindows(label, locale) ?? suppliedClockWindows(label);
   if (!supplied || supplied.length !== options.length) return false;
   for (let i = 0; i < supplied.length; i++) {
     const word = supplied[i], option = options[i];
@@ -3607,8 +3609,11 @@ export function measuredConditionActivityAnchor(timing: AdviceArgument, locale: 
   if (timing.role !== AdviceArgumentRole.Activity || !timing.quantity ||
       !getQuantityDurationUnit(timing.quantity) ||
       (timing.relation !== AdviceRelation.Before && timing.relation !== AdviceRelation.After)) return undefined;
+  const stock = timing.normalized && localizedTimeArgument(timing.normalized, "en");
   const selected = localizedValue(timing.i18n, locale) ??
-    (timing.normalized ? localizedTimeArgument(timing.normalized, locale) : undefined);
+    (timing.normalized && (!timing.text || timing.text === timing.normalized ||
+      stock && normalizedInstructionSurface(stock) === normalizedInstructionSurface(timing.text))
+      ? localizedTimeArgument(timing.normalized, locale) : undefined);
   if (selected !== undefined) return { text: selected, retained: false };
   const source = timing.text || translatedArgumentConcept(timing, locale);
   const activity = instructionConceptDefinitionForWording(source, timing.coding);
@@ -3634,6 +3639,13 @@ function realizeConditionTiming(timing: AdviceArgument, locale: string): string 
   });
 }
 
+/** A whole predicate label cannot cover an independently qualified edge. */
+export function selectedCompoundConditionWording(relation: CanonicalInstructionRelation, sourceLocale: string) {
+  const node = retainedCompoundWording(relation.condition, sourceLocale);
+  return node && (!relation.text ||
+    extendsInstructionWording(node, conditionRelationBody(relation.text, relation.kind) ?? "")) ? node : undefined;
+}
+
 function localizeConditionRelationText(
   relation: CanonicalInstructionRelation,
   sourceLocale: string,
@@ -3644,9 +3656,7 @@ function localizeConditionRelationText(
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   // Prefer the complete node wording when the edge names just its prefix.
   // Independently qualified edge text remains authoritative.
-  const node = selectedInlineBody === undefined && retainedCompoundWording(relation.condition, sourceLocale);
-  const compound = node && (!relation.text ||
-    extendsInstructionWording(node, conditionRelationBody(relation.text, relation.kind) ?? "")) ? node : undefined;
+  const compound = selectedInlineBody === undefined && selectedCompoundConditionWording(relation, sourceLocale);
   const translated = compound && compoundWordingTranslation(relation.condition, targetLocale);
   const text = compound ? targetAdapter.joinConditionLead(
     localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, translated || compound)
@@ -3707,7 +3717,9 @@ function localizeConditionRelationText(
     if (selectedInlineBody === undefined && condition && !("operator" in condition) && condition.measurement) {
       const sourceBody = conditionRelationBody(text, relation.kind);
       if (sourceBody && !measurementConditionWordingCovered(condition, targetLocale, sourceBody)) {
-        const measured = uncoveredGuardMeasurement(targetAdapter, condition.measurement, condition.normalized);
+        const measured = measurementTextTranslation(condition, targetLocale)
+          ? realizeCodedCondition(condition, targetLocale)
+          : uncoveredGuardMeasurement(targetAdapter, condition.measurement, condition.normalized);
         if (measured) return joinLocalizedTokens(targetLocale, [
           /[.!?]$/u.test(retained) ? retained : retained + ".", "(" + measured + ")"
         ]);
@@ -3864,8 +3876,9 @@ function inlineInstructionConditionGroups(
   const inheritedKind = frame.relation;
   let arguments_: AdviceArgument[] | undefined;
   for (const argument of frame.args) {
-    if ((argument.role === AdviceArgumentRole.Free || argument.role === AdviceArgumentRole.Condition) && argument.text.trim())
-      (arguments_ ??= []).push(argument);
+    if (argument.role === AdviceArgumentRole.Free && argument.text.trim() ||
+        argument.role === AdviceArgumentRole.Condition && (argument.text.trim() ||
+          codedInstructionConditionDefinition(argument))) (arguments_ ??= []).push(argument);
   }
   if (!arguments_) return undefined;
   const groups: InlineInstructionConditionGroup[] = [];
@@ -3912,28 +3925,31 @@ function inlineInstructionConditions(
   if (!groups) return undefined;
   const conditions: InstructionGraphPrimaryCondition[] = [];
   for (const { kind, arguments: group, authoredBody } of groups) {
-    const body = authoredBody ?? getAdviceLocaleAdapter(sourceLocale).joinArguments(group.map(arg => arg.text.trim()));
-    if (!body) continue;
-    const lead = localizeAdviceRelation(kind, sourceLocale) ?? kind;
-    const relation: CanonicalInstructionRelation = { kind, toActionIndex: actionIndex ?? 0,
-      text: getInstructionActionLocaleAdapter(sourceLocale).joinConditionLead(lead, body),
-      ...(group.length === 1 && group[0].span ? { span: group[0].span } : {}) };
     let wordingLocale = sourceLocale;
-    if (authoredBody) {
-      relation.text = getInstructionActionLocaleAdapter(targetLocale).joinConditionLead(
-        localizeAdviceRelation(kind, targetLocale) ?? kind, authoredBody);
-      wordingLocale = targetLocale;
-    } else {
-      const selectedBodies = group.map(arg => localizedValue(arg.i18n, targetLocale));
-      if (selectedBodies.every((value): value is string => Boolean(value))) {
-        const selected = getAdviceLocaleAdapter(targetLocale).joinArguments(selectedBodies);
-        if (selected?.trim()) {
-          relation.text = getInstructionActionLocaleAdapter(targetLocale).joinConditionLead(
-            localizeAdviceRelation(kind, targetLocale) ?? kind, selected);
-          wordingLocale = targetLocale;
+    let body = authoredBody;
+    if (authoredBody) wordingLocale = targetLocale;
+    else {
+      // Use a supplied translation or a coded finding even when the
+      // argument has no free text. Never manufacture a label for an
+      // unknown code. Partial translations keep their authored companions.
+      const selectedBodies = group.map(argument => localizedValue(argument.i18n, targetLocale) ??
+        (!argument.text.trim() ? realizeCodedCondition(argument, targetLocale) : undefined));
+      if (selectedBodies.every(value => Boolean(value)) || group.some(argument => !argument.text.trim())) {
+        const parts: string[] = [];
+        for (let i = 0; i < group.length; i++) {
+          const part = selectedBodies[i] || group[i].text.trim();
+          if (part) parts.push(part);
         }
+        if (parts.length) body = getAdviceLocaleAdapter(targetLocale).joinArguments(parts);
+        if (body?.trim()) wordingLocale = targetLocale;
       }
+      if (!body?.trim()) body = getAdviceLocaleAdapter(sourceLocale).joinArguments(group.map(arg => arg.text.trim()));
     }
+    if (!body) continue;
+    const lead = localizeAdviceRelation(kind, wordingLocale) ?? kind;
+    const relation: CanonicalInstructionRelation = { kind, toActionIndex: actionIndex ?? 0,
+      text: getInstructionActionLocaleAdapter(wordingLocale).joinConditionLead(lead, body),
+      ...(group.length === 1 && group[0].span ? { span: group[0].span } : {}) };
     const condition = instructionGraphCondition(relation, frame, wordingLocale, targetLocale);
     if (condition) {
       if (authoredBody && baseLanguageTag(sourceLocale) !== baseLanguageTag(targetLocale))
@@ -4064,10 +4080,15 @@ function coveredConditionSupplement(
   const condition = relation.condition;
   let measured: string | undefined;
   if (condition && instructionConditionHasMeasurement(condition)) {
-    if ("operator" in condition) measured = realizeCodedCondition(condition, targetLocale);
-    else if (!body || !measurementConditionWordingCovered(condition, wordingLocale, body))
-      measured = uncoveredGuardMeasurement(getInstructionActionLocaleAdapter(targetLocale),
-        condition.measurement!, condition.normalized);
+    if ("operator" in condition) {
+      const coverage = body && compoundGuardCoverage(condition, body, wordingLocale, false, true);
+      if (!coverage || !coverage.wording || !coverage.aspects)
+        measured = realizeCodedCondition(condition, targetLocale);
+    } else if (!body || !measurementConditionWordingCovered(condition, wordingLocale, body))
+      measured = measurementTextTranslation(condition, targetLocale)
+        ? realizeCodedCondition(condition, targetLocale)
+        : uncoveredGuardMeasurement(getInstructionActionLocaleAdapter(targetLocale),
+          condition.measurement!, condition.normalized);
   }
   const comparison = measured && measured !== body ? "(" + measured + ")" : undefined;
   const time = needsTiming ? realizeConditionTiming(needsTiming, targetLocale) : undefined;
@@ -4990,10 +5011,10 @@ function realizeInstructionGraphInternal(
     if (temporalOrder?.primaryRelations?.has(relation)) continue;
     if (relation.fromActionIndex === undefined && relation.text && relation.toActionIndex !== undefined &&
         relationHasGrammarFeature(relation.kind, "conditionScope") &&
-        typeof localizeConditionRelationText(relation, sourceLocale, locale) !== "string" &&
         graph.actions[relation.toActionIndex]?.polarity !== AdvicePolarity.Negate &&
         graph.actions[relation.toActionIndex]?.polaritySource !== "shared" &&
-        prefersAuthoredAction(graph.actions[relation.toActionIndex], locale))
+        prefersAuthoredAction(graph.actions[relation.toActionIndex], locale) &&
+        typeof localizeConditionRelationText(relation, sourceLocale, locale) !== "string")
       (sourceScopedActions ??= new Set()).add(relation.toActionIndex);
   }
   const inRequestedPosition = (start: number, end: number, actionIndex?: number): boolean => {

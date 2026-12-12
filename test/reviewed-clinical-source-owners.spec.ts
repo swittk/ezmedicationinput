@@ -131,6 +131,7 @@ describe("complete clinical owners after measured and selected nominals", () => 
           ? /(?<![\d.])(?:1\s+hour|60\s+minutes?)\s+before breakfast\b/iu
           : /ก่อนอาหารเช้า\s*(?:1\s*ชั่วโมง|60\s*นาที)(?!\s*\d)/u);
         for (const [index, option] of alternatives.entries()) {
+          expect(option).toMatch(locale === "en" ? /(?<![\d.])1\s+tablet\b/iu : /(?<![\d.])1\s*เม็ด/u);
           const dizziness = locale === "en" ? /\bdizz(?:y|iness)\b/iu : /เวียนศีรษะ/u;
           if ((index ? 60 : 30) === held) {
             expect(option).toMatch(dizziness);
@@ -243,6 +244,9 @@ describe("complete clinical owners after measured and selected nominals", () => 
         const early = locale === "en" ? /30 minutes before breakfast/iu : /ก่อนอาหารเช้า\s*30\s*นาที/u;
         const restricted = admissions.filter(part => dizzy.test(part));
         expect(restricted).toHaveLength(1);
+        const later = locale === "en" ? /(?<![\d.])(?:1 hour|60 minutes) before breakfast/iu
+          : /ก่อนอาหารเช้า\s*(?<![\d.])(?:1\s*ชั่วโมง|60\s*นาที)/u;
+        expect(admissions.filter(part => later.test(part))).toHaveLength(1);
         expect(restricted[0]).toMatch(early);
         expect(restricted[0]).toMatch(locale === "en"
           ? /\bnot\s*\(\s*dizziness\s*\)|\bunless\s+dizzy\b/iu : /ไม่\s*\(\s*เวียนศีรษะ\s*\)|เว้นแต่\s*เวียนศีรษะ/u);
@@ -589,6 +593,8 @@ describe("FULL626717 modifier-led coordinated procedure ownership", () => {
         expect(spitStart).toBeGreaterThan(rinseStart);
         const rinseText = text.slice(rinseStart, spitStart), spitText = text.slice(spitStart);
         const duration = locale === "en" ? /(?<!\d)30 seconds\b/iu : /(?<!\d)30 วินาที/u;
+        expect(rinseText).toMatch(locale === "en" ? /(?<![\d.])10\s*mL\b/iu : /(?<![\d.])10\s*มิลลิลิตร/u);
+        expect(rinseText).toMatch(locale === "en" ? /\btwice daily\b/iu : /วันละ\s*2\s*ครั้ง/u);
         expect(rinseText).toMatch(duration);
         expect(spitText).not.toMatch(duration);
         const beforeEight = locale === "en" ? /\bbefore\s+08:00(?::00)?(?![\d:])/iu
@@ -1107,6 +1113,7 @@ describe("FULL6271593562 complete minor clinical owners", () => {
           const text = review627159BApi.formatSig(input, "long", { locale, realizationMode: "normalized" });
           expect(text).toContain(locale === "en" ? "for 0.5 days" : "เป็นเวลา 0.5 วัน");
           expect(text).toMatch(/(?:>(?!=)|\bover\b|\babove\b|\bgreater than\b|มากกว่า|สูงกว่า|เกิน)\s*38\s*°?\s*(?:C\b|องศาเซลเซียส)/iu);
+          expect(text).not.toMatch(/(?:\bnot\b|ไม่)\s*(?:>|over|above|greater than|มากกว่า|สูงกว่า|เกิน)\s*38/iu);
         }
       }
     });

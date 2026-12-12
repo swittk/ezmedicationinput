@@ -938,7 +938,9 @@ function tryNumericSlashToken(
     if (parts.length > 2) {
       const first = { ...left, original: parts[0], lower: parts[0].toLowerCase(), end: left.start + parts[0].length };
       const clock = clockOperandBeforeNumericFold(first, preceding, input, locale);
-      if (clock) {
+      const suffix = !clock && MERIDIEM_TOKENS.has(first.lower) && preceding.length > 0
+        ? buildToken(first.original, [first], input) : undefined;
+      if (clock || suffix && parseClockToken(preceding[preceding.length - 1], suffix)?.tokens.length === 2) {
         // A licensed clock owns this divider before a complete attached dose;
         // the later slash remains part of that dose's registered unit.
         const original = left.original.slice(parts[0].length + 1);
@@ -946,7 +948,7 @@ function tryNumericSlashToken(
         const amount = tryNumericRangeToken([dose], 0, input, [], locale, options)?.tokens ?? [];
         if (!amount.length) pushSplitParts(amount, dose, splitNumericRangeEndpoint(original), input);
         if (amount.length === 2 && directDoseUnitAfter({ tokens: amount, options }, 1)?.end === amount.length) {
-          return { tokens: [{ ...clock, kind: LexKind.TimeLike },
+          return { tokens: [clock ? { ...clock, kind: LexKind.TimeLike } : suffix!,
             buildToken("/", [left], input, first.end, first.end + 1, true), ...amount], nextIndex: index + 1 };
         }
       } else if (isNumericText(parts[0])) {
@@ -1226,7 +1228,10 @@ function productStrengthEnd(
       }
       // A shared trailing unit labels the whole product strength. Keep
       // both written numbers without performing fractional arithmetic.
-      if (part === "/" && !volume && value !== undefined && value > 0) {
+      // A liquid preparation still requires the complete mass term and
+      // a separate volume denominator below. Until then a slash between
+      // positive numbers may join ingredients sharing the same mass unit.
+      if (part === "/" && (!volume || !per) && value !== undefined && value > 0) {
         value = undefined;
         continue;
       }

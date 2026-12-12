@@ -311,7 +311,7 @@ describe("hasUntranslatedText", () => {
       relations: [{ kind: AdviceRelation.If, toActionIndex: 0, condition: { operator: "any", operands } }]
     };
     const row = { ...tablet(), extension: [buildInstructionGraphExtension(graph)!] };
-    const adapter = getInstructionActionLocaleAdapter("en");
+    const adapter = getInstructionActionLocaleAdapter("th");
     const calls: string[] = [];
     try {
       registerInstructionActionLocaleAdapter({ ...adapter,
@@ -2155,8 +2155,10 @@ describe("translation scope on detached clinical directions", () => {
   it("retains a syringe technique behind a generic oral route translation", () => {
     const oral = { system: SNOMED, code: "26643006" }, display = "Oral via an oral syringe";
     check({ route: { text: "oral", _text: tr("th", "ทางปาก"), coding: [{ ...oral, display }] } }, "th", display, true);
-    for (const label of ["Oral route", display])
+    for (const label of ["Oral route", display]) {
       check({ route: { _text: tr("en", label), coding: [oral] } }, "th", "รับประทาน", label === display);
+      if (label === display) check({ route: { _text: tr("en", label), coding: [oral] } }, "th", display, true);
+    }
   });
 
   it("follows the selected uncoded eye when localizing a generic eye label", () => {

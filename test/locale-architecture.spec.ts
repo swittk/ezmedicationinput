@@ -246,7 +246,7 @@ describe("locale-extensible language architecture", () => {
       locale: "zz",
       priority: 1000,
       test(text) {
-        if (text === lead) redetected++;
+        if (text.includes(lead)) redetected++;
         return text.includes("¤zz¤");
       }
     });
@@ -4163,7 +4163,7 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
 import * as release625273 from "../src/index";
 function completeDoseCap625273(text: string, label: string): boolean {
   const literal = label.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
-  return new RegExp("(?:maximum per administration|สูงสุดต่อครั้ง):\\s*(?<![\\d.])2(?![\\d.])\\s+" + literal + "(?=$|\\s|[.,;:])", "iu").test(text);
+  return new RegExp("(?:maximum per administration|สูงสุดต่อครั้ง):\\s*(?<![\\d.])2(?![\\d.])\\s+" + literal + "(?=\\s*(?:$|[.;!?](?:\\s|$)))", "iu").test(text);
 }
 describe("FULL625273 selected wording and residual annotations", () => {
   const fixtures: any[] = [
@@ -6051,6 +6051,8 @@ describe("FULL625273 selected wording and residual annotations", () => {
     for (const label of ["clinic capsules", "clinic tablets UK", "แคปซูลตามคลินิก", "แคปซูลเฉพาะภูมิภาค"]) {
       expect(completeDoseCap625273("Maximum per administration: 2 " + label + ".", label)).toBe(true);
       expect(completeDoseCap625273("Maximum per administration: 12 " + label + ".", label)).toBe(false);
+      expect(completeDoseCap625273("Maximum per administration: 2 " + label + " per day.", label)).toBe(false);
+      expect(completeDoseCap625273("Maximum per administration: 2 " + label + " UK.", label)).toBe(false);
       expect(completeDoseCap625273("Maximum per administration: 2.5 " + label + ".", label)).toBe(false);
       expect(completeDoseCap625273("สูงสุดต่อครั้ง: 2 " + label + ".", label)).toBe(true);
       expect(completeDoseCap625273("maximum per dosage: 2 " + label + ".", label)).toBe(false);

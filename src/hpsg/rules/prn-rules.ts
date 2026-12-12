@@ -960,7 +960,13 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
         if (cursor !== modifierEnd || reasonTokens.length || !isScheduleLead(context, cursor) ||
             endsPrnReasonAt(context, cursor, false)) break;
         selectedReasonEnd = selectedPrnReasonEnd(context, [candidate], cursor + 1) ?? -1;
-        if (selectedReasonEnd <= cursor) break;
+        if (selectedReasonEnd <= cursor) {
+          // A daypart can qualify an indication. Require a recognized noun
+          // after it, never just an unconsumed cadence or dose expression.
+          const next = context.tokens[cursor + 1];
+          if (!EVENT_TIMING_TOKENS[normalizeTokenLower(candidate)] || !next || cursor + 1 >= context.limit ||
+              context.state.consumed.has(next.index) || !isKnownPrnReasonText(context, next.original)) break;
+        }
       }
       if (
         hasConditionalReasonLead &&

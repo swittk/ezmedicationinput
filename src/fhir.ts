@@ -1,5 +1,6 @@
 import { hasNativeRouteWording, resolveCourseLanguage, resolveSigWordingLocale, selectedProhibitionCadence } from "./i18n";
-import { localizedValue } from "./localization";
+import { baseLanguageTag, localizedValue } from "./localization";
+import { inferMedicationLocale } from "./locale-detection";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { clinicalQuantityTimeDenominator, rateFromClinicalQuantity, unresolvedMaximumLimits } from "./canonical/compile";
 import { resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding, matchesMedicationInstructionMethodDisplay } from "./instruction-action-terminology";
@@ -1305,16 +1306,18 @@ function codeableConceptTranslationI18n(
   let textFallback = fallback;
   if (fallback && display) {
     const source = concept?.text?.trim();
-    if (!source || coding?.display && normalizeSymptomKey(source) === normalizeSymptomKey(coding.display)) {
+    if (!source || !coding?.display || normalizeSymptomKey(source) === normalizeSymptomKey(coding.display)) {
       textFallback = withTranslationFallback(display, fallback);
     } else if (coding?.display &&
         defaultSymptomTextTranslations(codingSystemWithSnomedDefault(coding), coding.code, coding.display) === fallback) {
       // Distinct aliases may name the same finding. The authored name
       // still wins in its own language over a translated coding display.
       const translated: Record<string, string> = {};
+      const sourceLanguage = baseLanguageTag(inferMedicationLocale(source));
       for (const locale in display) {
         const label = localizedValue(fallback, locale);
-        if (!label || normalizeSymptomKey(source) !== normalizeSymptomKey(label)) translated[locale] = display[locale];
+        if ((!label || normalizeSymptomKey(source) !== normalizeSymptomKey(label)) &&
+            sourceLanguage !== baseLanguageTag(locale)) translated[locale] = display[locale];
       }
       textFallback = withTranslationFallback(translated, fallback);
     }
