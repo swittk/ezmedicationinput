@@ -8156,6 +8156,43 @@ function dependentRepeatCadence(
     valence: { ...selected.valence, temporal: undefined, relativeInterval: undefined } };
 }
 
+/** A second administration can be a selected Amount endpoint rather
+ * than another Action. Complete the preceding procedure from its own
+ * cadence only when the recipient has an independent temporal witness. */
+function independentPreparationTiming(
+  prior: HpsgSynsem, next: HpsgSynsem, left: HpsgSign, right: HpsgSign, context: HpsgUnificationContext
+): HpsgSynsem {
+  const dose = next.head.dose;
+  if (!dose) return prior;
+  if (dose.actionBinding) return dose.actionBinding.preparation ? prior :
+    localPreparationSchedule(prior, context.sourceText, true);
+  // An overt Action such as Repeat still must bind its Amount itself.
+  const temporal = next.valence.temporal;
+  if (dose.defaulted || next.head.method || next.valence.instructionActions?.length ||
+      !next.head.schedule || temporal?.doseRanges?.length !== 1 ||
+      !(temporal.recurrenceRanges?.length || temporal.clocks?.some(clock => clock.selectedScope === "administration")))
+    return prior;
+  const amount = temporal.doseRanges[0], binding = prior.head.dose?.actionBinding;
+  const actions = prior.valence.instructionActions;
+  if (!binding?.preparation || binding.administration || prior.head.dose?.attachmentClass !== "procedure" ||
+      prior.head.method || prior.cont.condition || prior.cont.guard || prior.valence.prn || prior.cont.clinicalAdjunct ||
+      actions?.length !== 1 || selectedActionOrigin(binding.frame) !== selectedActionOrigin(actions[0]) ||
+      actions[0].args.indexOf(binding.argument) < 0 ||
+      !ownsAdministrationAmount(right, { administration: true, sourceRange: amount })) return prior;
+  const frame = actions[0], head = selectedProcedureHead(prior, frame);
+  if (!head) return prior;
+  for (const markers of [prior.cont.instructionRelationMarkers, next.cont.instructionRelationMarkers]) {
+    const marker = markers?.find(m => m.kind === AdviceRelation.Then && !m.implicit &&
+      frame.span.end <= m.sourceRange.start && m.sourceRange.end <= amount.start);
+    if (!marker) continue;
+    const completed = procedureCadenceArgument(left, right, prior, next, frame, head, marker.sourceRange.start, context);
+    if (!completed || completed === frame) return prior;
+    return publishSelectedActionOccurrences({ ...prior, head: { ...prior.head, schedule: undefined },
+      valence: { ...prior.valence, temporal: undefined } }, undefined, [completed]);
+  }
+  return prior;
+}
+
 function prepareComplexCombineDaughters(
   left: HpsgSign,
   right: HpsgSign,
@@ -8191,10 +8228,9 @@ function prepareComplexCombineDaughters(
   if (prepRight.head.method?.requiresPreparation && (prepLeft.head.dose || prepLeft.head.method) &&
       !preparation?.right.head.method?.doseReference ||
       prepLeft.head.method?.requiresPreparation && (prepRight.head.dose || prepRight.head.method)) return undefined;
-  const treatLeft = preparation?.left ?? (prepRight.head.dose?.actionBinding &&
-    !prepRight.head.dose.actionBinding.preparation && prepLeft.head.dose?.actionBinding?.preparation &&
+  const treatLeft = preparation?.left ?? (prepLeft.head.dose?.actionBinding?.preparation &&
     prepLeft.head.schedule && left.span.end === right.span.start
-      ? localPreparationSchedule(prepLeft, context.sourceText, true) : prepLeft);
+      ? independentPreparationTiming(prepLeft, prepRight, left, right, context) : prepLeft);
   const treatRight = preparation?.right ?? prepRight;
   const treatment = treatLeft.valence.site?.treatmentLocus
     ? bindTreatmentSiteDaughters(left, right, treatLeft, treatRight) : undefined;
