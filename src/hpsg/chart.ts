@@ -62,6 +62,13 @@ interface LocalChartDomains {
 
 type LexicalCover = readonly (readonly { sign: HpsgSign }[] | undefined)[];
 
+interface ObservedGoal<TContext> {
+  admits(rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign): boolean;
+  terminalRank?(synsem: HpsgSynsem): number | undefined;
+  owns(root: HpsgSign): boolean;
+  unrestricted?(start: number, end: number): boolean;
+}
+
 export interface HpsgLexicalClosure<TContext> {
   /** A partial parse cannot consume part of a selected lexical dependency
    * as an independent clinical argument. Full readings still compete. */
@@ -97,9 +104,7 @@ export interface HpsgLexicalClosure<TContext> {
    * clinical root can close it. Observer work has no ranking weight. */
   observedGoal?(context: TContext, grammar: HpsgGrammar<TContext>, candidates: readonly LiveDaughter[],
     starts: readonly (readonly LiveDaughter[] | undefined)[], ends: readonly (readonly LiveDaughter[] | undefined)[]):
-    { admits(rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign): boolean;
-      terminalRank(synsem: HpsgSynsem): number | undefined;
-      owns(root: HpsgSign): boolean } | undefined;
+    ObservedGoal<TContext> | undefined;
   /** Whether a lexical ending supports speculative whole-root constraints. */
   closedEnding?(entries: readonly LiveDaughter[]): boolean;
   /** Restrict retained construction results to the native grammar and
@@ -115,9 +120,11 @@ export interface HpsgLexicalClosure<TContext> {
    * phrase is attempted. Other grammars need no extra dependency pass. */
   bindArguments?(context: TContext, candidates: readonly LiveDaughter[],
     starts: readonly (readonly LiveDaughter[] | undefined)[],
-    ends: readonly (readonly LiveDaughter[] | undefined)[]): void | {
+    ends: readonly (readonly LiveDaughter[] | undefined)[], grammar: HpsgGrammar<TContext>): void | {
       compareRoots(candidate: HpsgSign, incumbent: HpsgSign): number;
       domains?: LocalChartDomains;
+      /** The lexical obligations admit an independent observer projection. */
+      observed?: ObservedGoal<TContext>;
     };
   /** Mark source proven by the grammar's closed local lexical constituents.
    * A typed compound may own a word without a standalone lexical analysis. */
@@ -2303,7 +2310,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }
   // A provider can require exhaustive deduction and still license the
   // same selected arguments. Keep that evidence through root selection.
-  const argumentsBound = argumentsToBind && lexicalClosure!.bindArguments!(context, argumentsToBind, byStart, byEnd);
+  const argumentsBound = argumentsToBind && lexicalClosure!.bindArguments!(context, argumentsToBind, byStart, byEnd, grammar);
   if (!connected && options.bestOnly && lexicalClosure?.lexicalRoot) {
     const best = lexicalClosure.lexicalRoot(context, byStart);
     if (best && closedRoot(best, limit)) return { best };
@@ -2313,7 +2320,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // production in this same agenda and avoid a second execution structure.
   // A complete signed dependency already bounds the required root. A
   // weaker feature-count bound cannot discharge these lexical obligations.
-  if (!observe && !argumentsBound?.domains) for (const rule of grammar.phraseRules) if (rule.restricted?.ranking &&
+  if (!observe && !argumentsBound?.domains && !argumentsBound?.observed) for (const rule of grammar.phraseRules) if (rule.restricted?.ranking &&
       rule.restricted.ranking.memberFeatures(context, signs) !== undefined) stagedRules.add(rule);
   recordingOrder = stagedRules.size > 0;
   if (recordingOrder) for (let index = 0; index < grammar.phraseRules.length; index++)
@@ -2362,7 +2369,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const observed = !nativeScope && !lexicalDomains && argumentsToBind && options.bestOnly && projectRootRanks &&
     !recordingOrder && lexicalClosure?.resolve && (resolve || completeSpanPaths(limit, byStart, byEnd, ({ sign }) =>
       sign && sign.consumedTokenIndices.length === sign.span.end - sign.span.start ? sign.span : undefined
-    ).prefix[limit]) ? lexicalClosure.observedGoal?.(context, grammar, argumentsToBind, byStart, byEnd) : undefined;
+    ).prefix[limit])
+    ? (resolve ? argumentsBound?.observed : undefined) ??
+      lexicalClosure.observedGoal?.(context, grammar, argumentsToBind, byStart, byEnd)
+    : undefined;
   // A completed provider call belongs to the original rule and its actual
   // daughters. On reopening, keep the signed result, including rejection.
   // Retain the producing ancestry so replay reaches those same objects.
@@ -2575,7 +2585,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
   }
 
-  if (observed) domains = { admits: () => true, owns: observed.owns };
+  if (observed) domains = { admits: () => true, owns: observed.owns, unrestricted: observed.unrestricted };
   const originalDomains = domains?.deferRank ? undefined : domains;
   let ranked: LocalChartDomains | undefined;
   if (goal) {
