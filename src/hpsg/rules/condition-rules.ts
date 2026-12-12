@@ -30,7 +30,7 @@ import { actionArgumentSpan, prepareInstructionCandidates } from "../procedural-
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS } from "../../maps";
-import { isMedicationDoseSlotNominal, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
+import { isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { coordinatedWeekdayTimeAt, weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
 import { eventOffsetMinutes, eventOffsetQuantityAt, eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
 import { LexKind } from "../../lexer/token-types";
@@ -596,6 +596,12 @@ function selectMedicationWithholdingFrame(
       return concept === "medication-dose" || concept === "product";
     })) return true;
     if (effect === "withhold") {
+      // An explicit medication hold supplies the medication sense of a
+      // quantified slot noun even without an event modifier. A general
+      // avoidance or physical retention head alone cannot select that sense.
+      if (action?.semanticClass === "withhold-administration" &&
+          words.some(word => DOSE_TARGET_QUANTIFIERS.has(word)) &&
+          medicationDoseSlotNominalEnd(words, context.options, false) === words.length) return true;
       let medicationHead = false, index = 0;
       // A dose noun can carry registered site qualifiers before or after its
       // quantity/unit. Every token must still belong to that medication target.

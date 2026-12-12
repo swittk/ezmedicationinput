@@ -6,6 +6,7 @@ import instructionActionSource from "../../instruction-action-terminology.json";
 import instructionConceptSource from "../../instruction-concept-terminology.json";
 import adviceRulesSource from "../../advice-rules.json";
 import meaningTerminologySource from "../meaning-terminology.json";
+import lexicalSource from "../../hpsg/lexical-classes.json";
 import { lookupThaiLocaleLexeme } from "./th-lexeme-lookup";
 
 export interface LocalePhrase {
@@ -289,6 +290,8 @@ for (const daySurface of Object.keys(DAY_OF_WEEK_TOKENS)) {
 }
 
 registerKnownThaiTerms(Object.keys(THAI_LEXEME_ALIASES));
+// A word breaker can split a declared quantifier before a dose noun.
+registerKnownThaiTerms(Object.keys(lexicalSource.doseTargetQuantifiers));
 registerKnownThaiTerms(Object.keys(DEFAULT_BODY_SITE_SNOMED));
 registerKnownThaiTerms(Object.keys(DEFAULT_SYMPTOM_DEFINITIONS));
 registerKnownThaiTerms(Object.keys(DEFAULT_ROUTE_SYNONYMS));

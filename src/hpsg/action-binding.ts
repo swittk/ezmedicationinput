@@ -860,7 +860,10 @@ export function selectedActionWeekdayTime(
     if (time) return undefined;
     time = argument;
   }
-  if (!time?.span || time.relation !== AdviceRelation.On || !constraints?.length) return undefined;
+  // The governor may express the day with On or In. Require the same
+  // selected weekday, complete span and procedural owner in either case.
+  if (!time?.span || time.relation !== AdviceRelation.On && time.relation !== AdviceRelation.In ||
+      !constraints?.length) return undefined;
   let start = Infinity, end = -Infinity;
   for (const constraint of constraints) {
     if (!constraint.owner || occurrences.current(constraint.owner) !== action ||
