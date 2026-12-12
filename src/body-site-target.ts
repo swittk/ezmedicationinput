@@ -651,7 +651,7 @@ export function parseBodySiteAdministrationTargetCountExtension(
 /** Both decoding a spatial label and inferring multiplicity may invoke
  * registered callbacks. Only retain and consult the stock vocabulary.
  * A provider can re-register itself during a lookup, so decide at entry. */
-function nativeTargetVocabulary(options?: BodySiteTargetCountOptions): boolean {
+export function nativeTargetVocabulary(options?: BodySiteTargetCountOptions): boolean {
   return !options?.siteCodeMap && !hasCustomLocaleDetector && !hasCustomSiteCoordination && !hasCustomSiteWording;
 }
 const defaultTargetCounts = new Map<string, number>();

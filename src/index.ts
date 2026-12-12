@@ -1,4 +1,5 @@
 import { deserializeCanonicalContext } from "./fhir";
+import { nativeTargetVocabulary } from "./body-site-target";
 import { getPrimitiveTranslation } from "./fhir-translations";
 import type { FhirR6PrimitiveElement } from "./types";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
@@ -1319,6 +1320,26 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
     doseRangeNeedsEndpointPreview(range, resolveSigWordingLocale(options?.locale, options?.i18n))));
 }
 
+// Keep only the decoded course for immutable R6 inputs. Formatting and
+// registered wording remain live for each locale, style and options tuple.
+let r6Previews = new WeakMap<FhirR6DosageInstructionInput, CanonicalCourse>();
+let r6PreviewCount = 0;
+function r6PreviewCourse(input: FhirR6DosageInstructionInput): CanonicalCourse {
+  // Import can resolve a site or invoke a detector before formatting.
+  // Any installed recognition hook owns every call, including re-entry.
+  if (!nativeTargetVocabulary()) return courseFromR6(input, true);
+  const known = r6Previews.get(input);
+  if (known) return known;
+  const course = courseFromR6(input, true);
+  if (r6PreviewCount === 16) {
+    r6Previews = new WeakMap();
+    r6PreviewCount = 0;
+  }
+  r6Previews.set(input, course);
+  r6PreviewCount++;
+  return course;
+}
+
 /** Apply display defaults without changing the supplied plain options. */
 function defaultFormatOptions(options?: FormatBatchOptions, separator?: string): FormatBatchOptions {
   if (options?.realizationMode !== undefined && separator === undefined) return options;
@@ -1345,7 +1366,7 @@ export function formatSig(
   if (isR6DosageInstruction(oneOrCourse)) {
     const source = unchangedR6SourceDisplay(oneOrCourse, options);
     if (source !== undefined) return selectedCourseHeaderTranslation(oneOrCourse._renderedInstruction, options) ?? source;
-    return formatCanonicalCourse(courseFromR6(oneOrCourse, true), style, options);
+    return formatCanonicalCourse(r6PreviewCourse(oneOrCourse), style, options);
   }
   const dosage = oneOrCourse as EzDosage;
   const { text: originalText, agreement } = dosageNarrativeEvidence(dosage);

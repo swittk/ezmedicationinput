@@ -12907,6 +12907,31 @@ describe("Selected conditional and temporal provider capabilities", () => {
       }
     } finally { api.registerInstructionActionLocaleAdapter({ ...previous, locale, governedTimeLabel: previous.governedTimeLabel }); }
   });
+  it("keeps site recognition live after previewing an immutable R6 course", () => {
+    const wire = JSON.parse(JSON.stringify(api.parseSig("Instill 1 drop into both eyes twice daily").fhirNext));
+    const before = structuredClone(wire);
+    const stock = api.getInstructionActionLocaleAdapter("en");
+    const options = { locale: "en", realizationMode: "normalized" } as const;
+    const expected = api.formatSig(wire, "long", options);
+    expect(expected).toContain("Instill 1 drop twice daily in each eye");
+    const calls: string[] = [];
+    try {
+      api.registerInstructionActionLocaleAdapter({ ...stock, bodySiteObject(...args) {
+        calls.push(JSON.stringify(args));
+        return stock.bodySiteObject!(...args);
+      } });
+      expect(api.formatSig(wire, "long", options)).toBe(expected);
+      const first = calls.splice(0);
+      expect(first.length).toBeGreaterThan(0);
+      expect(api.formatSig(wire, "long", options)).toBe(expected);
+      expect(calls).toEqual(first);
+      const refusal = new Error("site callback");
+      api.registerInstructionActionLocaleAdapter({ ...stock, bodySiteObject() { throw refusal; } });
+      expect(() => api.formatSig(wire, "long", options)).toThrow(refusal);
+      expect(wire).toStrictEqual(before);
+    } finally { api.registerInstructionActionLocaleAdapter(stock); }
+  });
+
   it("separates the elapsed Thai ring duration from a numeric clock lead", () => {
     const graph: clinical631.CanonicalInstructionGraph = { sourceLocale: "en", sourceText: "Reinsert the ring",
       actions: [{ force: api.AdviceForce.Sequence, sourceText: "Reinsert the ring", span: { start: 0, end: 17 },
