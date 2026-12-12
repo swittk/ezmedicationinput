@@ -6700,14 +6700,22 @@ function measuredMediumChoice(
     const member = members[i], start = i ? member.start : noun;
     if (start >= member.end || i && coordinationConnectorKind(member.connector) !== "disjunction") return false;
     if (hasEventTimingMeaning(parts[start]) || eventTimingExpressionAt(parts, start)) return false;
-    const head = argumentFromParts(parts, start, member.end, input, undefined, options);
+    // Admission consults declarations and lexical features only. Construct
+    // the full argument once, in the governor's ordinary valence parser.
+    const text = sourceFor(parts, start, member.end, input);
+    const canonical = canonicalTokenRange(parts, start, member.end);
+    const head = resolveMedicationInstructionConcept(text, options) ??
+      (text !== canonical ? resolveMedicationInstructionConcept(canonical, options) : undefined);
     if (head?.role === AdviceArgumentRole.Substance || head?.role === AdviceArgumentRole.Material) {
       licensed = true;
       continue;
     }
-    if (!head || !unresolvedObjectArgument(head)) return false;
+    const site = normalizeBodySiteKey(text);
+    if (head || lookupBodySiteDefinition(options?.siteCodeMap, site) || DEFAULT_BODY_SITE_SNOMED[site] ||
+        resolveAdviceNominalArgument(canonical, text)) return false;
     for (let p = start; p < member.end; p++)
       if (parts[p].kind !== LexKind.Word || hasEventTimingMeaning(parts[p]) ||
+          getPrimarySiteMeaningCandidate(parts[p]) ||
           cadenceBoundaryNominalAt({ tokens: parts, options }, p)) return false;
   }
   return licensed;
