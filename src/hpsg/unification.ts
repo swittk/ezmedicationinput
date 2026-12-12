@@ -3417,11 +3417,18 @@ function independentProcedureNominal(frame: AdviceFrame, options?: ParseOptions,
   // duration. Its object cannot select an administration by itself.
   const observation = frame.predicate.semanticClass === "observe" &&
     frame.args.every(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Manner ||
+      arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Duration &&
+        arg.relation === AdviceRelation.For && arg.quantity ||
       isIndicatedRepeatEvent(arg) || withTime && isCadenceArgument(arg));
   if ((observation || timed && frame.args.indexOf(timed) >= 0) && (withTime || !frame.args.some(isCadenceArgument))) {
     const definition = frameActionDefinition(frame, options);
     return !!definition?.procedural && !definition.primaryAdministrationHead && !definition.administrationMethod &&
-      !definition.definesDose && !definition.acceptsAmount;
+      // A procedure can license Amounts without defining a Dose.
+      // Only a head that actually parses Amounts can also establish
+      // their absence when its definition allows a Dose.
+      (observation ? !definition.definesDose || definition.acceptsAmount === true &&
+        !frame.args.some(arg => arg.role === AdviceArgumentRole.Amount)
+        : !definition.definesDose && !definition.acceptsAmount);
   }
   if (frame.predicate.semanticClass !== "prepare" ||
       !frame.args.every(arg => arg.span && (withTime && isCadenceArgument(arg) ||

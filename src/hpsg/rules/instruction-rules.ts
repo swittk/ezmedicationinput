@@ -1112,8 +1112,13 @@ function matchProceduralActionAt(
         frame.polarity !== AdvicePolarity.Negate && !frame.modality &&
         context.tokens[frameStart + head.length - 1]?.sourceEnd === frame.span.end
           ? head : undefined;
+      // A selected finding saturates the observation's purpose.
+      // Exposing that same frame over just its verb would give the
+      // finding's tokens a second role as a medication indication.
+      const finding = frame.predicate.semanticClass === "observe" && frame.args.some(arg =>
+        arg.role === AdviceArgumentRole.Object && arg.relation === AdviceRelation.For);
       if (head?.definition.procedural && head.definition.code === frame.predicate.lemma &&
-          !completeMedicalAdviceHead) {
+          !completeMedicalAdviceHead && !finding) {
         const actionHead = lexicalSign({
           type: "instruction-sign", rule: "hpsg.cx.action-head",
           tokens: context.tokens.slice(frameStart, frameStart + head.length),

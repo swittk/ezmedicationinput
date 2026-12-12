@@ -1973,7 +1973,11 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       return time ? `${qualified} ${time}` : qualified;
     }
     case "object-duration": {
-      const object = durationObject(c);
+      const nominal = durationObject(c);
+      const object = nominal && c.frame.predicate.semanticClass === "observe" &&
+        c.frame.args.some(arg => arg.role === AdviceArgumentRole.Object && arg.relation === AdviceRelation.For)
+        ? joinLocalizedTokens(c.locale, [localizeAdviceRelation(AdviceRelation.For, c.locale) ?? AdviceRelation.For, nominal])
+        : nominal;
       const time = realizeTimeArgument(c);
       return `${c.label}${object ? ` ${object}` : ""}${c.manner ? ` ${c.manner}` : ""}${renderEnglishAccompaniment(c)}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
     }

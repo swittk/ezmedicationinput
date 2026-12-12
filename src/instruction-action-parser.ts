@@ -3277,6 +3277,19 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) ?? segmentEnd, input);
     duration.span = { ...duration.span, start: offset + parts[durationIndex].sourceStart };
   }
+  // An observation can select the finding it checks for. A measured
+  // duration and a medication's own indication have distinct valences.
+  if (c.definition.semanticClass === "observe" && c.definition.procedural &&
+      !c.definition.primaryAdministrationHead && !c.definition.administrationMethod &&
+      !c.amount && relIndex === argumentStart && c.relation === AdviceRelation.For &&
+      argumentStart + 1 < segmentEnd && (!duration || durationIndex !== undefined && durationIndex > argumentStart + 1)) {
+    const start = argumentStart + 1, end = Math.min(c.relationTargetEnd, durationIndex ?? segmentEnd);
+    const finding = argumentFromParts(parts, start, end, input, AdviceArgumentRole.Object, options,
+      AdviceArgumentRole.Object);
+    if (finding?.role === AdviceArgumentRole.Object)
+      return { ownsFrameRelation: true, args: parsedArgs({ ...finding, relation: c.relation,
+        span: rangeFor(parts, start, end, offset) }, duration) };
+  }
   // A measured modifier of a complete medication dose noun names its Time,
   // not a period for which the action is held. The selected duration supplies
   // the measurement; the existing nominal walk must own every other token.
@@ -7584,10 +7597,11 @@ export function instructionActionLexicalCandidates(
         end = index;
         break;
       }
-      // A contact instruction can also close on a registered recipient.
-      // Keep longer registered objects and opaque contact names intact.
+      // A registered recipient or observed finding closes its head's
+      // nominal before a separate indication. Keep compound names intact.
       if (definition.procedural && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
-          definition.argumentParserConfig?.directObjectCategory === "recipient" && index > argumentStart &&
+          (definition.argumentParserConfig?.directObjectCategory === "recipient" ||
+            definition.semanticClass === "observe") && index > argumentStart &&
           !PRN_STANDALONE_REASON_LEADS.has(key(parts[index])) && isExplicitPrnClauseLead(parts, index) &&
           !resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, end), options)) {
         const completed = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
