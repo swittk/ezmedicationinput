@@ -4,7 +4,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "../advice";
-import { isLocalRepeatEvent, isIndicatedRepeatEvent, internalPreparationCadence, modalRepeatCadence, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
+import { isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
 import { relationHasGrammarFeature } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument, ParseOptions } from "../types";
@@ -2376,7 +2376,7 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
   if (target.head.method || target.valence.site || target.valence.prn) return undefined;
   const schedule = target.head.schedule;
   if (frame.predicate.semanticClass !== "repeat" || frame.force !== AdviceForce.Sequence ||
-      frame.polarity === AdvicePolarity.Negate || frame.args.length > 2 ||
+      frame.polarity === AdvicePolarity.Negate || frame.args.length > 3 ||
       frame.args.length && frame.args[0].role !== AdviceArgumentRole.Object &&
         frame.args[0].role !== AdviceArgumentRole.Amount || !schedule?.period || !schedule.periodUnit || !schedule.sourceRanges?.length ||
       target.valence.instructionActions?.length !== 1 || target.valence.instructionActions[0] !== frame) return;
@@ -2401,18 +2401,36 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
       clock.arguments[0].span?.start === point.span?.start && clock.arguments[0].span?.end === point.span?.end;
     const open = !point && clock && !clock.owner && !clock.relation && clock.arguments?.length === 1 &&
       schedule.timeOfDay?.length === 1 && clock.arguments[0];
-    const restriction = event ? event.source : bound || open ? clock?.sourceRange : undefined;
+    // An intrinsic point already selected on the lexical Repeat
+    // does not require another Event daughter with the same argument.
+    const lexical = point && isIndicatedRepeatEvent(point) &&
+      selectedActionOrigin(frame).args.indexOf(point) >= 0 ? point.span : undefined;
+    const restriction = event ? event.source : bound || open ? clock?.sourceRange : lexical;
     const argument = point ?? open;
     if (!argument || !restriction || restriction.start < nominal.span.end ||
         span.start < restriction.end && restriction.start < span.end) return;
     const duration = course?.kind === "duration" && !course.selectedScope && !course.followsCourse &&
       !course.treatmentOrigin && !course.phaseOrigin && course.relation === AdviceRelation.For &&
       schedule.duration && schedule.durationUnit ? course.sourceRange : undefined;
-    const tail = duration ?? (open ? restriction : undefined);
-    if (tail ? schedule.sourceRanges.length !== 2 || tail.start !== schedule.sourceRanges[1].start ||
-        tail.end !== schedule.sourceRanges[1].end : schedule.sourceRanges.length !== 1) return;
+    const local = frame.args[2];
+    // A course can be selected with the point before its cadence arrives.
+    if (local && (duration || !repeatCourse(local) || !local.span || local.span.end > span.start)) return;
+    // A separately authored clock and course can both accompany
+    // the cadence. Consume each exact range once, in either order.
+    let remainingPoint = open ? restriction : undefined;
+    let remainingCourse = duration;
+    for (let i = 1; i < schedule.sourceRanges.length; i++) {
+      const range = schedule.sourceRanges[i];
+      if (remainingPoint && remainingPoint.start === range.start && remainingPoint.end === range.end)
+        remainingPoint = undefined;
+      else if (remainingCourse && remainingCourse.start === range.start && remainingCourse.end === range.end)
+        remainingCourse = undefined;
+      else return;
+    }
+    if (remainingPoint || remainingCourse) return;
     if (Math.max(span.end, restriction.end, duration?.end ?? 0) !== end) return;
     args = [nominal, time, argument];
+    if (local) args.push(local);
     if (duration) args.push(procedureDuration(schedule, duration, source(duration), course!.relation));
   } else {
     if (schedule.sourceRanges.length !== 1 || frame.span.end > span.start || span.end !== end) return;
@@ -2449,8 +2467,17 @@ function indicatedRepeatCalendar(
   if (!completed) return;
   const frame = selectedRepeatAmount(completed, sign, context, completed.args.find(isCadenceArgument)) ?? completed;
   const selected = publishSelectedActionOccurrences(target, target.head.method, [frame]);
+  // This point is now expressed on the indicated action. Its local
+  // instruction view cannot also be a separate unguarded directive.
+  let instructions = selected.valence.instructions;
+  if (instructions?.length) for (const event of selected.cont.eventSelections ?? []) {
+    if (event.owner !== frame) continue;
+    const row = selectedLocalEventInstruction(event);
+    if (row && !row.coding && !row.i18n && event.arguments?.every(arg => frame.args.indexOf(arg) >= 0))
+      instructions = instructions.filter(item => item !== row);
+  }
   return { ...selected, head: { ...selected.head, schedule: undefined },
-    valence: { ...selected.valence, temporal: undefined } };
+    valence: { ...selected.valence, temporal: undefined, instructions: instructions?.length ? instructions : undefined } };
 }
 
 /** A guard or a dependent follow-up licenses a measured Repeat with its own nominal.
@@ -3579,8 +3606,9 @@ function nominalRepeatTarget(value: HpsgSynsem): AdviceFrame | undefined {
 function openObjectCadence(frame: AdviceFrame, target: HpsgSynsem): boolean {
   return frame.args.length === 1 || elapsedRepeatHead(frame) ||
     frame.args.length === 2 && frame.args.some(isIndicatedRepeatEvent) ||
-    frame.args.length === 3 && target.cont.eventSelections?.some(event =>
-      event.owner === frame && measuredRepeatActivity(frame, event)) === true;
+    frame.args.length === 3 && (frame.args.some(isIndicatedRepeatEvent) && frame.args.some(repeatCourse) ||
+      target.cont.eventSelections?.some(event =>
+        event.owner === frame && measuredRepeatActivity(frame, event)) === true);
 }
 
 /** A larger Object must close with its own Time before it can
@@ -9940,6 +9968,16 @@ function finalizeCombinedSynsem(
     const observation = procedure && owner.predicate.semanticClass === "observe";
     const pointOwner = nominalCadence || guardedCadence || indicatedTime && isCadenceArgument(indicatedTime) ||
       observation && owner.args.some(isCadenceArgument);
+    // An intervening course between the Repeat's cadence and point
+    // must be selected by that same occurrence. A surface span alone
+    // cannot discharge the duration daughter.
+    if (nominalCadence && temporal?.durations?.some(duration => {
+      const range = duration.sourceRange;
+      return !duration.selectedScope && duration.kind === "duration" &&
+        owner.args.some(arg => isCadenceArgument(arg) && arg.span && arg.span.end <= range.start) &&
+        owner.args.some(arg => isIndicatedRepeatEvent(arg) && arg.span && range.end <= arg.span.start) &&
+        !owner.args.some(arg => arg.span && arg.span.start <= range.start && range.end <= arg.span.end);
+    })) return undefined;
     if (pointOwner && temporal?.clocks?.length) {
       const guard = synsem.cont.scopedAdministrations?.find(scope =>
         predicateSelectsRepeat(owner, scope.condition))?.condition;

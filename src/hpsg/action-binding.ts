@@ -1,7 +1,7 @@
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { localAsNeededLabels } from "../locale-realization";
 import { defaultSymptomTextTranslations } from "../symptom-terminology";
-import { isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, selectedCadenceTimeArgument } from "./cadence-argument";
+import { isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, selectedCadenceTimeArgument } from "./cadence-argument";
 import { equalStructuredValues } from "../stable-structure";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
@@ -122,6 +122,8 @@ export function selectedProcedureAmount(frame: AdviceFrame): AdviceArgument | un
   let index = 0;
   while (index < frame.args.length && (frame.args[index].role === AdviceArgumentRole.Time ||
       isIndicatedRepeatEvent(frame.args[index]))) index++;
+  // The point can already have closed with a local course.
+  if (index && frame.predicate.semanticClass === "repeat" && frame.args[index] && repeatCourse(frame.args[index])) index++;
   const amount = frame.args[index];
   if (amount?.role !== AdviceArgumentRole.Amount || !amount.quantity?.unit) return;
   const origin = selectedActionOrigin(frame), license = actionLexicalValences.get(origin);
@@ -430,17 +432,20 @@ export function selectedPrnRepeatTime(action: AdviceFrame): AdviceArgument | und
   const index = action.args.indexOf(indication);
   if (index < 0) return;
   const time = action.args[index + 1];
-  if (index >= 2 && isIndicatedRepeatEvent(action.args[index - 1]) && isCadenceArgument(action.args[index - 2]))
-    return action.args[index - 2];
-  if (index === 1 || index === 2) {
-    const prior = action.args[index - 1];
+  // A course bounds the preceding Time without displacing it as
+  // the argument selected by a trailing local indication.
+  const end = index > 0 && repeatCourse(action.args[index - 1]) ? index - 1 : index;
+  if (end >= 2 && isIndicatedRepeatEvent(action.args[end - 1]) && isCadenceArgument(action.args[end - 2]))
+    return action.args[end - 2];
+  if (end === 1 || end === 2) {
+    const prior = action.args[end - 1];
     if (isElapsedRepeatReference(prior) || isCadenceArgument(prior)) return prior;
   }
-  if (index >= 2) {
-    const prior = action.args[index - 1];
+  if (end >= 2) {
+    const prior = action.args[end - 1];
     if (isIndicatedRepeatEvent(prior)) return prior;
-    if (prior.role === AdviceArgumentRole.Amount && isIndicatedRepeatEvent(action.args[index - 2]))
-      return action.args[index - 2];
+    if (prior.role === AdviceArgumentRole.Amount && isIndicatedRepeatEvent(action.args[end - 2]))
+      return action.args[end - 2];
   }
   if (index <= 1 && time && (isCadenceArgument(time) || isElapsedRepeatReference(time))) return time;
   for (const event of binding.events) {

@@ -7,6 +7,13 @@ import { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM, isCadenceArgument } from
 import type { HpsgScheduleFeature, HpsgSynsem } from "./signature";
 export { isCadenceArgument };
 
+/** A course bounds the whole Repeat. It is distinct from a measured
+ * offset on a point or an elapsed interval from an earlier dose. */
+export function repeatCourse(arg: AdviceArgument): boolean {
+  return arg.role === AdviceArgumentRole.Duration && arg.relation === AdviceRelation.For &&
+    !!arg.quantity?.unit;
+}
+
 /** A selected cadence between governed preparatory arguments belongs
  * to that head. A declared medium identifies its own complement even
  * when only the product carries a quantity. */

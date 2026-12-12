@@ -1,5 +1,5 @@
 import { closedCadenceNominalEnd } from "./rules/timing-rules";
-import { isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence, isRepeatTime } from "./cadence-argument";
+import { isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
@@ -32,13 +32,6 @@ export function elapsedRepeatHead(first: AdviceFrame): boolean {
     (first.force === AdviceForce.Sequence || modalRepeat(first)) &&
     (args.length === 1 || args.length === 2 && (repeatObject(args[0]) || args[0].role === AdviceArgumentRole.Amount)) &&
     isElapsedRepeatReference(args[args.length - 1]);
-}
-
-/** The lexical duration can precede the cadence. It restricts the
- * selected Repeat without supplying a medication object or elapsed delay. */
-function repeatCourse(arg: AdviceArgument): boolean {
-  return arg.role === AdviceArgumentRole.Duration && arg.relation === AdviceRelation.For &&
-    !!arg.quantity?.unit;
 }
 
 /** An affirmative Repeat can select a following recurrence before the
