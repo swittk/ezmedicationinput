@@ -22,7 +22,7 @@ import {
 } from "../event-timing-expression";
 import {
   argumentFromConceptDefinition, medicationInstructionConceptSpanLimit,
-  resolveMedicationInstructionConcept, medicationInstructionConceptCodings
+  resolveMedicationInstructionConcept, medicationInstructionConceptCodings, registeredConceptSurfaceState
 } from "../instruction-concept-terminology";
 import { frameActionDefinition, realizeSelectedInstructionAction } from "../instruction-graph";
 import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRelationRealizations, relationHasGrammarFeature } from "../relation-terminology";
@@ -484,16 +484,38 @@ function boundedEventLexicon(context: HpsgClauseContext): boolean {
   return context.clinicalCache.boundedEventLexemes = false;
 }
 
+/** A custom vocabulary enables the Event lexicon only through an actual
+ * admitted surface. Native and canonical text are both tested. The matched
+ * noun retains all of its original phrase productions and scope options. */
+function hasRegisteredConceptSource(context: HpsgClauseContext): boolean {
+  if (!context.options?.instructionConceptMap) return false;
+  if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return true;
+  for (let start = 0; start < context.limit; start++) {
+    let canonical = "";
+    for (let end = start; end < context.limit; end++) {
+      const token = context.tokens[end];
+      if (token.kind === LexKind.Separator || !quantityTokenAvailable(context, end)) break;
+      canonical += (end === start ? "" : " ") + normalizeTokenLower(token);
+      const raw = context.state.input.slice(context.tokens[start].sourceStart, token.sourceEnd);
+      const a = registeredConceptSurfaceState(raw, context.options);
+      const b = raw === canonical ? a : registeredConceptSurfaceState(canonical, context.options);
+      if (a === 2 || b === 2) return true;
+      if (!a && !b) break;
+    }
+  }
+  return false;
+}
+
 export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return { id: "hpsg.lex.event.constituents", type: "word-sign", match(context, start) {
     const enabled = context.clinicalCache.eventLexiconEnabled ??=
-      Boolean(context.options?.instructionConceptMap) || boundedEventLexicon(context) || context.tokens.some((token, index) => {
+      (boundedEventLexicon(context) || context.tokens.some((token, index) => {
         const lower = normalizeTokenLower(token), relation = resolveAdviceRelationSurface(lower);
         return Boolean(EVENT_TIMING_TOKENS[lower] || mealRelationFromToken(lower) ||
           relation === AdviceRelation.Without || relation === AdviceRelation.With || relation === AdviceRelation.On ||
           relationHasGrammarFeature(relation, "activityFallback") ||
           resolveCompoundAdviceNominalAt(context.tokens, index)?.argument.relation);
-      });
+      }) || hasRegisteredConceptSource(context));
     if (!quantityTokenAvailable(context, start)) return [];
     const token = context.tokens[start], lower = normalizeTokenLower(token);
     const article = INSTRUCTION_NOMINAL_ARTICLES.has(lower);

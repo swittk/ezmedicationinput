@@ -192,12 +192,15 @@ for (const definition of DEFAULT_ACTIONS) {
 
 type CustomActionMap = NonNullable<ParseOptions["instructionActionMap"]>;
 type ActionRow = DeclaredSurfaceRow<MedicationInstructionActionInput>;
+interface CustomMethodPostings { explicit?: ActionRow[]; external?: ActionRow[] }
 const customActionPostings = new WeakMap<CustomActionMap, {
   ordinary: DeclaredSurfacePostings<MedicationInstructionActionInput>;
   sequence: Map<string, ActionRow>;
   exactCodes: Map<string, ActionRow>;
   normalizedCodes: Map<string, ActionRow>;
   compact: CompactSurfaceTrie;
+  methods: Map<string, Map<string, CustomMethodPostings>>;
+  maxHeadLength: number;
 }>();
 
 /** Index only declared lexical incidence on an immutable dictionary.
@@ -209,10 +212,24 @@ function actionPostings(map: CustomActionMap) {
   const compact = new CompactSurfaceTrie();
   const sequence = new Map<string, ActionRow>();
   const exactCodes = new Map<string, ActionRow>(), normalizedCodes = new Map<string, ActionRow>();
-  const add = (value: string, row?: ActionRow) => {
+  const methods = new Map<string, Map<string, CustomMethodPostings>>();
+  const indexMethod = (coding: FhirCoding | undefined, row: ActionRow, field: keyof CustomMethodPostings) => {
+    if (!coding?.code) return;
+    const system = codingSystemWithSnomedDefault(coding);
+    if (system === undefined) return;
+    let codes = methods.get(system);
+    if (!codes) methods.set(system, codes = new Map());
+    let candidates = codes.get(coding.code);
+    if (!candidates) codes.set(coding.code, candidates = {});
+    const group = candidates[field] ??= [];
+    if (group[group.length - 1] !== row) group.push(row);
+  };
+  let maxHeadLength = 0;
+  const add = (value: string, row?: ActionRow, methodHead = true) => {
     const term = normalizeActionSurface(value);
     ordinary.add(term, row);
     compact.add(term);
+    if (methodHead && term.length > maxHeadLength) maxHeadLength = term.length;
     return term;
   };
   let ordinal = 0;
@@ -222,7 +239,7 @@ function actionPostings(map: CustomActionMap) {
     for (const alias of input.aliases ?? []) add(alias, row);
     for (const alias of flattenLocaleAliases(input.localeAliases)) add(alias, row);
     for (const alias of input.sequenceAliases ?? []) {
-      const term = add(alias);
+      const term = add(alias, undefined, false);
       if (!sequence.has(term)) sequence.set(term, row);
     }
     if (input.code) add(input.code);
@@ -230,8 +247,11 @@ function actionPostings(map: CustomActionMap) {
     if (!exactCodes.has(code)) exactCodes.set(code, row);
     const normalized = normalizeActionSurface(code);
     if (!normalizedCodes.has(normalized)) normalizedCodes.set(normalized, row);
+    indexMethod(input.administrationMethod, row, "explicit");
+    indexMethod(input.coding, row, "explicit");
+    for (const coding of input.externalCodings ?? []) indexMethod(coding, row, "external");
   }
-  const index = { ordinary, sequence, exactCodes, normalizedCodes, compact };
+  const index = { ordinary, sequence, exactCodes, normalizedCodes, compact, methods, maxHeadLength };
   customActionPostings.set(map, index);
   return index;
 }
@@ -721,31 +741,22 @@ export function resolveMedicationInstructionActionByMethod(
   options?: ParseOptions
 ): MedicationInstructionActionDefinition | undefined {
   if (!coding?.code) return undefined;
-  const customMap = options?.instructionActionMap;
-  if (customMap) {
-    const display = coding.display ? normalizeActionSurface(coding.display) : undefined;
-    let fallback: string | undefined, external: string | undefined, externalFallback: string | undefined;
-    // An explicit method keeps precedence over an external mapping. Within
-    // each group prefer a matching display, then the first exact code match.
-    for (const surface of Object.keys(customMap)) {
-      const input = customMap[surface];
-      const method = sameMethodCoding(input.administrationMethod, coding) || sameMethodCoding(input.coding, coding);
-      if (!method && !input.externalCodings?.some(item => sameMethodCoding(item, coding))) continue;
-      const matchesDisplay = !display || input.display && normalizeActionSurface(input.display) === display ||
-        customDefinitionMatchesSurface(surface, input, display);
-      if (method) {
-        if (matchesDisplay) return normalizeCustomDefinition(surface, input);
-        fallback ??= surface;
-      } else {
-        if (matchesDisplay) external ??= surface;
-        externalFallback ??= surface;
-      }
-    }
-    const selected = fallback ?? external ?? externalFallback;
-    if (selected !== undefined) return normalizeCustomDefinition(selected, customMap[selected]);
-  }
   const system = codingSystemWithSnomedDefault(coding);
-  return system === undefined ? undefined : DEFAULT_BY_METHOD.get(system)?.get(coding.code);
+  if (system === undefined) return undefined;
+  const custom = options?.instructionActionMap;
+  const methods = custom && actionPostings(custom).methods.get(system)?.get(coding.code);
+  // Explicit mappings outrank external ones, regardless of their displays.
+  const candidates = methods?.explicit ?? methods?.external;
+  if (candidates?.length) {
+    const display = coding.display ? normalizeActionSurface(coding.display) : undefined;
+    if (display) for (const { surface, input } of candidates) {
+      if (input.display && normalizeActionSurface(input.display) === display ||
+          customDefinitionMatchesSurface(surface, input, display)) return normalizeCustomDefinition(surface, input);
+    }
+    const { surface, input } = candidates[0];
+    return normalizeCustomDefinition(surface, input);
+  }
+  return DEFAULT_BY_METHOD.get(system)?.get(coding.code);
 }
 
 /** A translated coding can precede the known method in a CodeableConcept.
@@ -815,14 +826,8 @@ export function resolveMedicationInstructionActionForMethod(
     // Joined scripts use the registered locale boundary policy and the same
     // declared aliases. No language literals or second action vocabulary.
     if (shouldJoinAdjacentSourceTokens(surface, surface)) {
-      let surfaceLimit = defaultActionSurfaceLength;
       const custom = options?.instructionActionMap;
-      if (custom) for (const key of Object.keys(custom)) {
-        const input = custom[key];
-        for (const alias of [key, input.code ?? "", ...(input.aliases ?? []),
-          ...flattenLocaleAliases(input.localeAliases)])
-          surfaceLimit = Math.max(surfaceLimit, normalizeActionSurface(alias).length);
-      }
+      const surfaceLimit = Math.max(defaultActionSurfaceLength, custom ? actionPostings(custom).maxHeadLength : 0);
       // A suffix cannot introduce a longer lexical action than the declared
       // vocabulary. Bound prefix lookups even for arbitrarily long source text.
       const wordEnd = Math.min((end < 0 ? surface.length : end) - 1, surfaceLimit);
@@ -857,12 +862,8 @@ export function getMedicationInstructionAction(
   options?: ParseOptions
 ): MedicationInstructionActionDefinition | undefined {
   const map = options?.instructionActionMap;
-  if (map) for (const surface of Object.keys(map)) {
-    const input = map[surface];
-    const identity = input.code?.trim() || normalizeActionSurface(surface).replace(/\s+/g, "-");
-    if (identity === code) return normalizeCustomDefinition(surface, input);
-  }
-  return DEFAULT_BY_CODE.get(code);
+  const match = map && actionPostings(map).exactCodes.get(code);
+  return match ? normalizeCustomDefinition(match.surface, match.input) : DEFAULT_BY_CODE.get(code);
 }
 
 export function listMedicationInstructionActions(): MedicationInstructionActionDefinition[] {

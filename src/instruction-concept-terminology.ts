@@ -334,6 +334,29 @@ function normalizeCustomDefinition(
   };
 }
 
+const customConceptSurfaces = new WeakMap<CustomConceptMap, string[]>();
+/** Exact, proper-prefix or absent in the registered concept inventory.
+ * Prefix checks retrieve only reachable surfaces, not unrelated definitions. */
+export function registeredConceptSurfaceState(surface: string, options?: ParseOptions): 0 | 1 | 2 {
+  const map = options?.instructionConceptMap;
+  const key = normalizeConceptSurface(surface);
+  if (!map || !key) return 0;
+  const index = conceptPostings(map);
+  if (index.exact.has(key)) return 2;
+  let ordered = customConceptSurfaces.get(map);
+  if (!ordered) {
+    ordered = Array.from(index.exact.keys()).sort();
+    customConceptSurfaces.set(map, ordered);
+  }
+  let low = 0, high = ordered.length;
+  while (low < high) {
+    const mid = low + ((high - low) >>> 1);
+    if (ordered[mid] < key) low = mid + 1;
+    else high = mid;
+  }
+  return ordered[low]?.startsWith(key) ? 1 : 0;
+}
+
 function customDefinitionForSurface(
   surface: string,
   options?: ParseOptions
