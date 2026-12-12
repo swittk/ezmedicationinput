@@ -442,7 +442,6 @@ export function scopeSequentialPhaseSemantics(
   source: string,
   options?: ParseOptions
 ): InheritanceEvidence[] {
-  const applications: InheritanceEvidence[] = [];
   let derivedEnds: Map<NonNullable<CanonicalSigClause["schedule"]>, string> | undefined;
   for (let index = 0; index < states.length; index++) {
     const state = states[index], clause = state.primaryClause, schedule = clause.schedule;
@@ -499,6 +498,20 @@ export function scopeSequentialPhaseSemantics(
         note: "The relative interval locates one administration unless a recurrence is independently stated." });
     }
   }
+  // Materializing a standalone delayed dose or calendar window above
+  // never requires a predecessor. Only actual edges inherit phase facts.
+  return graph.sequences.length
+    ? inheritSequentialPhases(states, segments, graph, source, derivedEnds, options)
+    : [];
+}
+
+function inheritSequentialPhases(
+  states: readonly ParserState[], segments: readonly HpsgSigSegment[],
+  graph: RegimenGraph, source: string,
+  derivedEnds: ReadonlyMap<NonNullable<CanonicalSigClause["schedule"]>, string> | undefined,
+  options?: ParseOptions
+): InheritanceEvidence[] {
+  const applications: InheritanceEvidence[] = [];
   const relativePhaseStarts = new Map<number, { offset: number; civil: boolean } | null>();
   for (const edge of graph.sequences) {
     const prior = graph.phases[edge.from].members;
@@ -1158,6 +1171,13 @@ export function expandRegimenAdjustmentPhases(
       state.primaryClause.regimenAdjustment === "replace-target")) {
     return { states, segments, graph };
   }
+  return expandSelectedAdjustments(states, segments, graph, graphOrigins);
+}
+
+function expandSelectedAdjustments(
+  states: ParserState[], segments: HpsgSigSegment[], graph: RegimenGraph,
+  graphOrigins?: Map<ParserState, number>
+): { states: ParserState[]; segments: HpsgSigSegment[]; graph: RegimenGraph } {
   // Reuse the existing selected-replacement copy owner. The caller supplies
   // the original choice identity and branch index; no branch is renumbered.
   const cloneProjectedReplacement = (

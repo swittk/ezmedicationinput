@@ -1988,7 +1988,19 @@ export function scopeMedicationConditionTargets(
   segments: HpsgSigSegment[],
   options?: ParseOptions
 ): void {
-  for (let donorIndex = 0; donorIndex < states.length; donorIndex += 1) {
+  // A selected condition target can partition the state list. Hand the
+  // remaining traversal to that owner at the first actual donor.
+  for (let index = 0; index < states.length; index++) {
+    if (states[index].primaryClause.clinicalAdjuncts?.conditionTarget)
+      return bindConditionTargets(states, plan, segments, index, options);
+  }
+}
+
+function bindConditionTargets(
+  states: ParserState[], plan: BoundaryPlan, segments: HpsgSigSegment[],
+  first: number, options?: ParseOptions
+): void {
+  for (let donorIndex = first; donorIndex < states.length; donorIndex += 1) {
     let donor = states[donorIndex];
     let clinical = donor.primaryClause.clinicalAdjuncts;
     const target = clinical?.conditionTarget;
