@@ -4291,11 +4291,18 @@ export function selectedActionEventsCompatible(
       // Consuming a proper subspan would let another dose borrow one
       // of its alternatives. Independent times remain available outside it.
       if (action.predicate.semanticClass === "repeat" && event.daughters[0]?.nominal.event) {
-        for (const time of selectedActionOrigin(action).args) {
-          if (!time.components || !time.authoredPhrase || !time.span) continue;
-          const span = time.span, source = event.source;
-          if (span.start <= source.start && source.end <= span.end &&
-              (span.start < source.start || source.end < span.end) && isLocalRepeatEvent(time)) return false;
+        const origin = selectedActionOrigin(action);
+        for (const argument of origin.args) {
+          const span = argument.span, source = event.source;
+          if (!span || span.start > source.start || span.end < source.end) continue;
+          // A contained daypart cannot discharge a longer direct
+          // Object by itself. A separately selected Amount or other
+          // complement can still license a local event on that head.
+          if (origin.args.length === 1 && argument.role === AdviceArgumentRole.Object &&
+              event.daughters[0].recurring && span.start < source.start && source.end < span.end &&
+              !actionLexicalValences.get(origin)?.dose) return false;
+          if (argument.components && argument.authoredPhrase &&
+              (span.start < source.start || source.end < span.end) && isLocalRepeatEvent(argument)) return false;
         }
       }
       let measuredEvent = false;
