@@ -12378,8 +12378,8 @@ function join(
   // A fronted measurement following a complete guarded choice
   // governs a new administration. Its trailing Course cannot extend
   // the preceding choice, nor can the first predicate cross this edge.
-  const localGuards = prior.choice && connective.implicit && !connector &&
-    connective.kind === "coordination" && next.synsem.valence.instructionConditionAntecedents?.some(g =>
+  const localGuards = prior.choice && connective.kind === "coordination" &&
+    next.synsem.valence.instructionConditionAntecedents?.some(g =>
       g.sourceStart === next.sourceRange.start && g.clinicalCondition?.kind === "measurement" &&
       frontedPrimaryCondition(next.synsem, g)) && frontedMeasuredChoice(a);
   let cadenceDonor: number | undefined;
@@ -16891,6 +16891,24 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
   if (prefix[limit]) return guardedMemberDomains(context, rows, utteranceRule, fragmentEnd);
 }
 
+/** A new predicate can be introduced by a conjunction or by a
+ * delimiter with the same signed coordination reading. Return the
+ * marker so the final link must preserve its actual source and form. */
+function guardedConjunction(starts: GuardLexicon, at: number) {
+  if (starts[at + 1]?.[0]?.sign?.type !== "medication-guard-phrase") return;
+  let selected: HpsgSign | undefined;
+  for (const { sign } of starts[at] ?? []) {
+    if (!sign || sign.span.end !== at + 1 || sign.warnings?.length) return;
+    if (sign.type === "event-coordinator-sign") continue;
+    const link = sign.synsem.cont.coordinationMarker;
+    if (selected || sign.type !== "connector-sign" || sign.synsem.valence.instructionCondition ||
+        link?.coordination !== "conjunction" || !link.sourceRange ||
+        (link.implicit ? !implicitCoordinationDelimiter(sign) : sign.synsem.cont.instructionRelationMarkers?.length)) return;
+    selected = sign;
+  }
+  return selected?.synsem.cont.coordinationMarker;
+}
+
 /** An overt second Method carries its own Amount and Time. The same
  * fronted predicate can select both. Preserve the entire local chart
  * through the second operand and require the selected origins below. */
@@ -16908,15 +16926,23 @@ function measuredGuardAlternative(starts: GuardLexicon, link: HpsgSign, limit: n
     if (i !== head.span.end && starts[i]?.length) return;
   const at = amount.span.end;
   if (!starts[at]?.length) return;
-  // A recurrence can share a lexical position with a bare connector.
-  // It cannot project an independent link without a signed marker.
-  const event = scalarEventAt(starts, at, true, true);
-  const time = event ?? soleGuardLeaf(starts, at);
-  if (!time || time.warnings?.length || time.span.end > limit) return;
-  if (!event) {
-    if (scalarFields(time) !== ScalarField.Cadence) return;
-    for (let i = at + 1; i < time.span.end; i++) if (starts[i]?.length) return;
+  // An independent cadence can contain a shorter cadence and its
+  // modifier. Keep all interior readings in the local chart.
+  let time = scalarEventAt(starts, at, true, true);
+  if (!time) {
+    for (const { sign } of starts[at]!) {
+      if (!sign || scalarFields(sign) !== ScalarField.Cadence) continue;
+      if (time) return;
+      time = sign;
+    }
+    if (!time) return;
+    for (let i = at; i < time.span.end; i++) for (const { sign } of starts[i] ?? []) {
+      if (!sign || sign.span.end > time.span.end || sign.warnings?.length) return;
+      if (sign !== time && sign.type !== "event-modifier-sign" &&
+          !(i > at && scalarFields(sign) === ScalarField.Cadence && sign.span.end === time.span.end)) return;
+    }
   }
+  if (time.warnings?.length || time.span.end > limit) return;
   if (!scalarMeasuredHead(head, amount, sourceRange(time))) return;
   const end = time.span.end;
   // A new signed measurement can delimit the local disjunction.
@@ -16924,6 +16950,8 @@ function measuredGuardAlternative(starts: GuardLexicon, link: HpsgSign, limit: n
   // the normal juxtaposition rule still has to license this pair.
   if (end < limit && starts[end]?.[0]?.sign?.type === "medication-guard-phrase")
     return { link, head, end, next: end };
+  if (end + 1 < limit && guardedConjunction(starts, end))
+    return { link, head, end, next: end + 1, coordinated: true };
   const separator = end < limit ? soleGuardLeaf(starts, end) : undefined;
   if (end < limit && (!separator || marker(separator)?.kind !== "independent")) return;
   return { link, head, end, next: separator?.span.end ?? limit };
@@ -16967,7 +16995,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   const limit = fragmentEnd ?? context.limit;
   const members: { start: number; end: number; head: HpsgSign; amount: HpsgSign; guards: HpsgSign[];
     priorEnd: number; choice?: HpsgSign; otherHead?: HpsgSign; elapsed?: HpsgSign; bound?: HpsgSign }[] = [];
-  let choices = 0, overlapping = false, measuredDirectives = 0, implicit = false;
+  let choices = 0, overlapping = false, measuredDirectives = 0, coordinated = false;
   let priorEnd = -1;
   let start = 0;
   while (start < limit) {
@@ -17106,16 +17134,12 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
         const row = starts[end];
         if (row?.[0]?.sign?.type === "medication-guard-phrase") {
           next = end;
-          implicit = true;
+          coordinated = true;
           break;
         }
-        if (starts[end + 1]?.[0]?.sign?.type === "medication-guard-phrase" &&
-            row?.some(entry => implicitCoordinationDelimiter(entry.sign)) &&
-            row.every(({ sign }) => sign && sign.span.end === end + 1 &&
-              (sign.type === "event-coordinator-sign" || sign.type === "connector-sign" &&
-                implicitCoordinationDelimiter(sign) && !sign.synsem.valence.instructionCondition))) {
+        if (guardedConjunction(starts, end)) {
           next = end + 1;
-          implicit = true;
+          coordinated = true;
           break;
         }
       }
@@ -17287,7 +17311,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       choice = alternative.link;
       end = alternative.end;
       next = alternative.next;
-      if (end < limit && end === next) implicit = true;
+      if (end < limit && (end === next || alternative.coordinated)) coordinated = true;
     }
     if (choice) choices++;
     members.push({ start, end, head, amount, guards, choice, otherHead: alternative?.head, elapsed, bound, priorEnd });
@@ -17300,9 +17324,9 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   // each overt Method still selects a separate measured Amount.
   const singleChoice = members.length === 1 && !!members[0].otherHead;
   if (!singleChoice && members.length < 2 || overlapping && !choices && measuredDirectives !== members.length) return;
-  if (implicit || fragmentEnd) {
+  if (coordinated || fragmentEnd) {
     if (choices && (fragmentEnd || choices !== 1 || !members[0].otherHead ||
-        members[1]?.start !== members[0].end)) return;
+        members[1]?.start !== members[0].end && members[1]?.start !== members[0].end + 1)) return;
     for (const arm of members) {
       const action = arm.head.synsem.valence.instructionActions![0];
       // For a choice the first Method closes before the marker.
@@ -17330,6 +17354,15 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       // select the same complete first Amount before either Time.
       if (arm.bound) selectedOperand[arm.amount.span.start] = arm.amount.span.end;
       guardedBody[arm.choice!.span.start] = arm.otherHead.span.start;
+    }
+    // The duration belongs to the selected Action. Its predicate
+    // cannot close on a shorter consequent while that argument is
+    // pending. The nominal and schedule readings still compete.
+    if (arm.elapsed && !indications && (!arm.choice || arm.otherHead)) {
+      guardedBody[arm.start] = arm.head.span.start;
+      selectedOperand[arm.amount.span.start] = arm.amount.span.end;
+      if (arm.guards[0].span.end < arm.head.span.start && !overlapping)
+        selectedOperand[arm.guards[0].span.end] = arm.head.span.start;
     }
     if (choices) continue;
     if (overlapping) {
@@ -17369,7 +17402,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       selectedOperand[arm.guards[0].span.end] = arm.head.span.start;
     if (hasRoute) selectedOperand[route.span.start] = route.span.end;
   }
-  let grounded = !implicit && !overlapping && members.every(arm => guardedBody[arm.start] !== 0 &&
+  let grounded = !choices && !coordinated && !overlapping && members.every(arm => !arm.elapsed && guardedBody[arm.start] !== 0 &&
     (!arm.start || tokens[arm.start - 2].sourceEnd <= tokens[arm.start - 1].sourceStart &&
       tokens[arm.start - 1].sourceEnd <= tokens[arm.start].sourceStart));
   if (!choices && indications && !grounded) return;
@@ -17377,7 +17410,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   // A local maximum is sufficient only after every complete alternative
   // proves the same closed Action, Event and bound. Otherwise the chart
   // resumes the unrestricted joins with all competing readings intact.
-  const bounded = !implicit && !grounded && !choices && !overlapping && !indications && members.every(arm => {
+  const bounded = !coordinated && !grounded && !choices && !overlapping && !indications && members.every(arm => {
     const nominal = arm.elapsed, duration = nominal?.synsem.valence.nominalArgument;
     if (!nominal || !duration?.quantity?.unit || duration.quantity.value === undefined ||
         duration.quantity.range || duration.quantity.comparator || nominal.span.start <= arm.amount.span.end ||
@@ -17448,7 +17481,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       members.every(arm => arm.elapsed || arm.bound) ? (left: HpsgSign, right: HpsgSign, inventory: GuardLexicon) => {
         if (localEnd[left.span.start] < 0 && right.span.end === -localEnd[left.span.start])
           return (!choices || retainsAlternativeTime(right)) && retainsGuardedTime(right, inventory);
-        if (implicit && completeEnds[left.span.end] && right.span.end === localEnd[right.span.start] &&
+        if (coordinated && completeEnds[left.span.end] && right.span.end === localEnd[right.span.start] &&
             !retainsGuardedTime(right, inventory)) return false;
         return !!left.span.start || left.span.end !== members[0].end ||
           (!choices || retainsAlternativeTime(left)) && retainsGuardedTime(left, inventory);
@@ -17542,11 +17575,11 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       if (context.clinicalCache.procedureSpans?.pending?.length || !choices && indications && root !== certifiedIndications) return false;
       const u = root.synsem.cont.utterance;
       if (!u || (singleChoice ? u.kind !== "alternative" :
-          u.kind !== "independent" && !(implicit && u.kind === "coordination")) || u.pending ||
+          u.kind !== "independent" && !(coordinated && u.kind === "coordination")) || u.pending ||
           u.members.length !== members.length + choices || u.links.length !== u.members.length - 1) return false;
       // A predicate can appear as a shared adjunct of the very same
       // alternatives. Its scope must stop at the local phase boundary.
-      if (choices && implicit && !frontedMeasuredChoice(u)) return false;
+      if (choices && coordinated && !frontedMeasuredChoice(u)) return false;
       if (choices) for (const adjunct of u.adjuncts ?? []) {
         const first = u.members[adjunct.from], last = u.members[adjunct.to];
         if (!first || !last || first.phase !== last.phase || first.sourceRange.start !== adjunct.sourceRange.start ||
@@ -17603,9 +17636,9 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
           const link = u.links[index - 1];
           if (index) {
             if (link.from !== index - 1 || link.to !== index) return false;
-            if (implicit && (arm.priorEnd === arm.start ||
-                starts[arm.priorEnd]?.some(entry => implicitCoordinationDelimiter(entry.sign)))) {
-              if (link.kind !== "coordination" || !link.implicit || link.condition ||
+            const join = !branch && arm.priorEnd < arm.start && guardedConjunction(starts, arm.priorEnd);
+            if (!branch && coordinated && (arm.priorEnd === arm.start || join)) {
+              if (link.kind !== "coordination" || !!link.implicit !== (!join || !!join.implicit) || link.condition ||
                   link.sourceRange.start !== (arm.priorEnd === arm.start
                     ? tokens[arm.start - 1].sourceEnd : tokens[arm.priorEnd].sourceStart) ||
                   link.sourceRange.end !== (arm.priorEnd === arm.start
