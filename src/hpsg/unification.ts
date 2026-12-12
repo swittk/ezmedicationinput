@@ -4449,17 +4449,34 @@ function alternatingWeekdayPositions(
  * can have an empty intersection. Keep the selected code and the complete
  * repeat on that dose for review. Neither may replace the other. */
 function conflictingMeasuredCadence(
-  left: HpsgSynsem, right: HpsgSynsem, code: HpsgScheduleFeature, repeat: HpsgScheduleFeature,
+  left: HpsgSynsem, right: HpsgSynsem, first: HpsgScheduleFeature, second: HpsgScheduleFeature,
   context: HpsgUnificationContext
 ): HpsgScheduleFeature | undefined {
   const dose = left.head.dose, a = left.valence.temporal, b = right.valence.temporal;
   if (!dose?.unit || dose.defaulted ||
       dose.attachmentClass === "procedure" || right.head.dose || right.head.method || right.head.route ||
-      !code.timingCode || !context.sourceTokens ||
+      (!first.timingCode && !second.timingCode) || !context.sourceTokens ||
       !a?.independentCadence || !b?.independentCadence ||
       a.recurrenceRanges?.length !== 1 || b.recurrenceRanges?.length !== 1 ||
       left.valence.site || right.valence.site || left.head.route || hasConditionDaughters(left, right) ||
       left.valence.instructionActions?.length || right.valence.instructionActions?.length) return undefined;
+  // Adjacency belongs to the complete recurrence spans. Only the ambiguous
+  // abbreviation itself has to occupy a single token; its sibling can span
+  // several tokens. Identify the licensed code independently of surface order.
+  const x = a.recurrenceRanges[0], y = b.recurrenceRanges[0], tokens = context.sourceTokens;
+  const boundary = tokens.findIndex(token => token.sourceEnd === x.end);
+  if (boundary < 0 || tokens[boundary + 1]?.sourceStart !== y.start) return undefined;
+  const isCode = (value: HpsgScheduleFeature, range: TextRange, token: typeof tokens[number]): boolean => {
+    const lexical = token.annotations;
+    return token.sourceStart === range.start && token.sourceEnd === range.end &&
+      !!value.timingCode && lexical?.timingAbbreviation?.code === value.timingCode &&
+      !!lexical.siteCandidates?.some(site => site.source === "abbreviation" &&
+        !selectedSiteAcceptsDose({ source: site.source, routeHint: site.route, range }, dose, left.head.route));
+  };
+  const codeFirst = isCode(first, x, tokens[boundary]);
+  if (codeFirst === isCode(second, y, tokens[boundary + 1])) return undefined;
+  const code = codeFirst ? first : second, repeat = codeFirst ? second : first;
+  if (!code.timingCode) return undefined;
   const daily = TIMING_CODE_DAILY_FREQUENCIES[code.timingCode], frequency = repeat.frequency ?? 1;
   if (!daily || !matchesDailyCodeCadence(daily, code) ||
       !conflictingDailyCadence(code.timingCode, { ...repeat, frequency })) return undefined;
@@ -4470,19 +4487,9 @@ function conflictingMeasuredCadence(
           key !== "frequency" && key !== "period" && key !== "periodUnit" &&
           key !== "duration" && key !== "durationUnit")) return undefined;
   }
-  const x = a.recurrenceRanges[0], y = b.recurrenceRanges[0];
-  // The code must be the actual selected abbreviation. Its registered
-  // anatomical sense is incompatible with this measured owner. A separate
-  // route, unambiguous code or independently linked repeat stays distinct.
-  const index = context.sourceTokens.findIndex(token => token.sourceStart === x.start && token.sourceEnd === x.end);
-  if (index < 0 || context.sourceTokens[index + 1]?.sourceStart !== y.start) return undefined;
-  const lexical = context.sourceTokens[index].annotations;
-  if (lexical?.timingAbbreviation?.code !== code.timingCode ||
-      !lexical.siteCandidates?.some(site => site.source === "abbreviation" &&
-        !selectedSiteAcceptsDose({ source: site.source, routeHint: site.route, range: x }, dose, left.head.route)))
-    return undefined;
-  return mergeSchedule({ ...code, frequency: undefined, period: undefined, periodUnit: undefined },
-    { ...repeat, timingCode: undefined, frequency });
+  const abbreviation = { ...code, frequency: undefined, period: undefined, periodUnit: undefined };
+  const recurrence = { ...repeat, timingCode: undefined, frequency };
+  return codeFirst ? mergeSchedule(abbreviation, recurrence) : mergeSchedule(recurrence, abbreviation);
 }
 
 function unifySelectedScheduleAndRelative(
