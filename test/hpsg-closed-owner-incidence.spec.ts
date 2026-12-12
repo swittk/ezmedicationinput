@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { parseSig } from "../src";
-import { closedOwnerIncidence, signedPrefixSpanFrontier } from "../src/hpsg/signed-dependency-domain";
+import { importCanonicalCourse, parseSig } from "../src";
+import { closedOwnerIncidence, signedBranchScopeFrontier, signedPrefixSpanFrontier } from "../src/hpsg/signed-dependency-domain";
 
 it("distinguishes repeated views from two independently selected owners", () => {
   const a = {}, b = {}, unrelated = {};
@@ -43,4 +43,38 @@ it("requires two complete independent ports for an interior restriction", () => 
   expect(admits(6, 9)).toBe(true); // first source is only partly contained
   expect(admits(10, 12)).toBe(true); // external observer
   expect(signedPrefixSpanFrontier(12, 3, 10, [...spans, { start: 6, end: 9 }])).toBeUndefined();
+});
+
+it("keeps the marked right branch and its body inside the same source frontier", () => {
+  const local = signedBranchScopeFrontier([{ start: 2, end: 3 }, { start: 6, end: 7 }], 11)!;
+  expect(local(2, 6)).toBe(true);
+  expect(local(3, 6)).toBe(true);
+  expect(local(3, 7)).toBe(false);
+  expect(local(7, 11)).toBe(true);
+  expect(local(8, 11)).toBe(false);
+});
+
+it.each([
+  { links: ["or", "or", "and", "and", "and"], groups: [1, 1, 4] },
+  { links: ["and", "or", "and", "or", "and"], groups: [2, 2, 2] }
+])("preserves independently authored recipients inside each actual alternative", ({ links, groups }) => {
+  const sites = ["wound", "scalp", "arm", "face", "hand", "back"];
+  let input = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; rub to form foam; clean external intimate area; then rinse with clean water after use and apply to the " + sites[0];
+  for (let i = 1; i < sites.length; i++) input += " " + links[i - 1] + " apply to the " + sites[i];
+  input += " after use; use in the morning in the evening. Do not douche the vagina";
+  const parsed = parseSig(input, { locale: "en" });
+  for (const record of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+    const roundtrip = importCanonicalCourse(JSON.parse(JSON.stringify(record)));
+    const members = roundtrip.stages.flatMap(stage => stage.administrations);
+    const choices = members.filter(member => member.choice);
+    expect(choices.map(member => member.target?.text)).toEqual(sites);
+    const size = new Map<string, number>();
+    for (const member of choices) {
+      const branch = member.choice!.branchId;
+      size.set(branch, (size.get(branch) ?? 0) + 1);
+    }
+    expect([...size.values()]).toEqual(groups);
+    expect(members[members.length - 1].schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
+  }
+  expect(parsed.longText).toContain("Do not douche the vagina");
 });
