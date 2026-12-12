@@ -1,6 +1,6 @@
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { isRepeatTime } from "./cadence-argument";
-import { isElapsedRepeatReference, selectsRepeatDose, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
+import { isDirectElapsedRepeat, isElapsedRepeatReference, selectsRepeatDose, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { LexKind } from "../lexer/token-types";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type TextRange } from "../types";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
@@ -327,10 +327,36 @@ function pushUniqueMarker(markers: HpsgInstructionRelationMarker[], marker: Hpsg
   markers.push(marker);
 }
 
+/** A lexical Repeat can select its measured Duration before the chart
+ * consumes the governor token. That token fills the local argument slot
+ * between the Amount and Duration. It cannot also order two other events. */
+function openRelationMarkers(
+  markers: readonly HpsgInstructionRelationMarker[] | undefined, actions: readonly AdviceFrame[] | undefined
+): readonly HpsgInstructionRelationMarker[] | undefined {
+  if (!markers?.length || !actions?.length) return markers;
+  let open: HpsgInstructionRelationMarker[] | undefined;
+  for (let i = markers.length - 1; i >= 0; i--) {
+    const { kind, sourceRange, implicit } = markers[i];
+    if (implicit || kind !== AdviceRelation.After && kind !== AdviceRelation.In) continue;
+    for (const action of actions) {
+      if (!isDirectElapsedRepeat(action)) continue;
+      const [amount, time] = action.args;
+      if (time.relation !== kind || !amount.span || !time.span ||
+          amount.span.end > sourceRange.start || sourceRange.end > time.span.start) continue;
+      if (markers.length === 1) return undefined;
+      if (!open) open = markers.slice();
+      open.splice(i, 1);
+      break;
+    }
+  }
+  return open?.length === 0 ? undefined : open ?? markers;
+}
+
 export function mergeInstructionRelationContent(left: HpsgSynsem, right: HpsgSynsem):
   Pick<HpsgSynsem["cont"], "instructionRelations" | "instructionRelationMarkers"> {
   const leftRels = left.cont.instructionRelations, rightRels = right.cont.instructionRelations;
-  const leftMarks = left.cont.instructionRelationMarkers, rightMarks = right.cont.instructionRelationMarkers;
+  const leftMarks = openRelationMarkers(left.cont.instructionRelationMarkers, right.valence.instructionActions);
+  const rightMarks = openRelationMarkers(right.cont.instructionRelationMarkers, left.valence.instructionActions);
   if (!leftRels?.length && !rightRels?.length && !leftMarks?.length && !rightMarks?.length)
     return EMPTY_RELATION_CONTENT;
   let instructionRelations: readonly HpsgInstructionRelation[] | undefined;
