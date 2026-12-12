@@ -241,3 +241,22 @@ it("retains the independent topical application before an oral weekday calendar"
     expect(rows.map(row => row.excludedWeekdays)).toEqual([undefined, undefined, ["tue"]]);
   }
 });
+
+it("attaches the procedure once while a middle position has its own weekday hold", () => {
+  const source = "Wash your hands. Take 2 capsules at bedtime and in the morning and in the evening on Tuesdays and Thursdays, hold the morning dose on Tuesday.";
+  for (const v of views(source)) {
+    const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.syntax?.instructionGraph?.actions.filter(a => a.predicate.lemma === "wash").length ?? 0))
+      .toEqual([1, 0, 0]);
+    expect(rows[0].syntax?.instructionGraph?.actions[0].args).toMatchObject([{ role: "site", text: "your hands" }]);
+    expect(rows.every(row => !row.syntax?.site && row.amounts?.[0].quantity?.unit === "cap")).toBe(true);
+    expect(rows.map(row => row.excludedWeekdays)).toEqual([undefined, ["tue"], undefined]);
+    const options = { ...query, limit: 12, eventClock: { ...query.eventClock, EVE: "18:00" } };
+    const week = nextDueDosesDetailed(v, options).filter(d => d.time < "2027-01-11");
+    expect(week.map(d => d.time)).toEqual([
+      "2027-01-05T18:00:00+00:00", "2027-01-05T22:00:00+00:00",
+      "2027-01-07T08:00:00+00:00", "2027-01-07T18:00:00+00:00", "2027-01-07T22:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...options, dosage: v })).toMatchObject({ totalUnits: 10, unit: "cap" });
+  }
+});
