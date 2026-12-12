@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, AdvicePolarity, calculateTotalUnits, importCanonicalCourse,
+  AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, calculateTotalUnits, importCanonicalCourse,
   nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages
 } from "../src";
 
@@ -11,7 +11,7 @@ function orders(source: string) {
 }
 
 const start = "2027-01-04T00:00:00Z";
-const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 2, durationValue: 2, durationUnit: "d" as const };
+const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 2, durationValue: 2, durationUnit: FhirPeriodUnit.Day };
 const clock = ["08:00:00", "20:00:00"];
 
 describe("preposed exact clocks and their recipients", () => {
@@ -33,11 +33,11 @@ describe("preposed exact clocks and their recipients", () => {
         .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
       for (const [index, member] of members.entries()) {
         const choice = member.choice!, amount = index ? second : first;
-        expect(member.amounts[0].quantity).toMatchObject({ value: amount, unit });
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: amount, unit });
         expect(member.schedule?.recurrence?.clocks).toEqual([clock[index]]);
         const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
         expect(nextDueDosesDetailed(order, selected).map(row =>
-          [row.time.slice(8, 16), row.administration.amounts[0].quantity?.value])).toEqual([
+          [row.time.slice(8, 16), row.administration.amounts?.[0].quantity?.value])).toEqual([
           ["04T" + clock[index].slice(0, 5), amount], ["05T" + clock[index].slice(0, 5), amount]
         ]);
         expect(calculateTotalUnits({ ...selected, dosage: order })).toMatchObject({ totalUnits: 2 * amount, unit });
