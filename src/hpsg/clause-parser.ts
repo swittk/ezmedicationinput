@@ -105,7 +105,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  coordinatedPreparation, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
+  coordinatedPreparation, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, scalarEventAt, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -3013,7 +3013,8 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
   const at = marker?.span.end ?? boundary;
   const held = marker || local ? starts[at]?.[0].sign?.synsem.valence.instructionWithholding : undefined;
   let target = held?.length === 1 && selectedActionOrigin(held[0].frame) === following ? held[0].target.when : undefined;
-  let next = first, entrance = first;
+  let next = first, entrance = first, coordinated = false;
+  let atomic = !!target?.length && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
   let prefix = 0, selected = 0, uncovered = false, rejoin = false;
   const inside = new Map<number, number>();
   // Repeated positions need the original alternatives for coalescing
@@ -3024,6 +3025,7 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
     if (!arg.span || next >= boundary) return;
     if (next !== first) {
       const edge = coordinationEnd(starts, next);
+      coordinated = true;
       if (!edge || edge >= boundary) return;
       next = edge;
     }
@@ -3059,6 +3061,7 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
         }
       }
     }
+    if (atomic && scalarEventAt(starts, next, true, true) !== phrase) atomic = false;
     const nominal = events[0].daughters[0].nominal;
     if (nominal.start !== head.span.end || nominal.end !== phrase.span.end ||
         context.tokens[nominal.start].sourceStart !== arg.span.start ||
@@ -3089,7 +3092,7 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
       return claims?.length === 1 && selectedActionOrigin(claims[0].frame) === following &&
         equalStructuredValues(claims[0].target, held[0].target);
     }) ? { target, end: at, count: selected, uncovered } : undefined;
-  return { inside, entrance, end: next, rejoin: !!target && rejoin, selection,
+  return { inside, entrance, end: next, atomic: atomic && coordinated, rejoin: !!target && rejoin, selection,
     whole: !!target && selected > 1 && !uncovered };
 }
 
@@ -3497,7 +3500,23 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   const native = restriction && planned;
   const sharedOn = native && calendar && emptyCalendarMarker(starts[calendar.end], calendar.end + 1);
   const heldOn = native && restriction && emptyCalendarMarker(starts[restriction.at - 1], restriction.at);
+  const sequence = native && calendar?.atomic ? calendar : undefined;
   function acceptsCalendar(left: HpsgSign, right: HpsgSign): boolean {
+    // The Action selects each Time argument in source order. A complete
+    // scalar Event already exhausts its head and nominal alternatives.
+    // The only remaining interior deductions are marking that Event
+    // and adding it to the preceding coordinated Event. Keep the actual
+    // Event rule, its ordered daughters and the entire calendar outside.
+    if (sequence && left.span.start < sequence.end && right.span.end > first) {
+      if (left.span.start < first) {
+        if (right.span.end < sequence.end) return false;
+      } else if (right.span.end > sequence.end) {
+        if (left.span.start !== first) return false;
+      } else if (left.type === "event-coordinator-sign") {
+        if (right.type !== "event-complement-phrase") return false;
+      } else if (left.span.start !== first || right.type !== "event-coordination-tail" ||
+          left.type !== "event-complement-phrase" && left.type !== "event-coordination-phrase") return false;
+    }
     if (sharedOn && (left === sharedOn || right === sharedOn)) return false;
     // The Hold locally asks for its entire Time. Let all of its
     // daughters compete. Only when it leaves that local interval
@@ -3880,7 +3899,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       }
       return false;
     },
-    admitsDaughters: transfer || coordinated || sharedOn || heldOn ? (left: HpsgSign, right: HpsgSign) => {
+    admitsDaughters: transfer || coordinated || sequence || sharedOn || heldOn ? (left: HpsgSign, right: HpsgSign) => {
       if (!acceptsCalendar(left, right)) return false;
       if (transfer) return left.span.start !== 0 ||
         (left.span.end < end ? transfer.accepts(left, right) : transfer.provides(left));
@@ -3889,7 +3908,8 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     unrestricted(start: number, stop: number): boolean {
       // An internal request starting at the Hold is local even when
       // no delimiter separates it from the measured Event.
-      if (sharedOn && start <= sharedOn.span.start && sharedOn.span.end <= stop ||
+      if (sequence && start < sequence.end && stop > first ||
+          sharedOn && start <= sharedOn.span.start && sharedOn.span.end <= stop ||
           heldOn && restriction && start < restriction.end && stop >= ending) return false;
       return stop <= end && (!prefix || prefix.unrestricted(start, stop)) && (!transfer || transfer.local(start, stop)) || start >= next && local(start, stop);
     },
