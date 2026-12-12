@@ -5884,7 +5884,7 @@ function closeAlternativeCalendar(value: HpsgUtterance, context: HpsgClauseConte
 function hasSiteCode(site: HpsgAdministrationTargetFeature): site is HpsgAdministrationTargetFeature & { coding: BodySiteCode } {
   return Boolean(site.coding?.code);
 }
-function selectsAnatomicalSite(target: CanonicalSiteExpr, member: HpsgAdministrationTargetFeature): boolean {
+export function selectsAnatomicalSite(target: CanonicalSiteExpr, member: HpsgAdministrationTargetFeature): boolean {
   return hasSiteCode(member) && bodySiteSelectionIncludes(target, member);
 }
 /** Only a complete selected anatomical calendar adjunct can refine a recipient.

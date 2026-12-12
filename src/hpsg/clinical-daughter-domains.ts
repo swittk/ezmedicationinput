@@ -1,6 +1,6 @@
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
-import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, parallelPositions, parallelMeasuredChoice } from "./utterance";
+import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, parallelPositions, parallelMeasuredChoice, selectsAnatomicalSite } from "./utterance";
 import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
 import { selectedActionOrigin } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
@@ -839,6 +839,28 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     occurrenceEnd = sign.span.end;
     break;
   }
+  // A declared terminal Site selector can observe several real closed
+  // Amount incidences. Schedule and anatomical selectors use the same
+  // outer dependency so no unfinished suffix may claim it. Only certify
+  // this lease when the finished native root proves every actual view.
+  let anatomicalDomain = false;
+  if (closed && unify && mixed && !width && !phases && !begin && end < limit) {
+    for (let i = end; i < limit && !anatomicalDomain; i++) for (const { sign } of starts[i] ?? []) {
+      for (const candidate of sign?.synsem.valence.instructionWithholding ?? []) {
+        const target = candidate.target;
+        if (!target.site || target.members || target.quantifier || target.clockWindow ||
+            target.durationBounded || target.hasUnconsumedSource || target.allocationUnresolved ||
+            candidate.adviceOnly || candidate.calendarAdviceOnly || candidate.requiresNegation) continue;
+        let recipients = 0;
+        for (const member of members) {
+          const site = member.daughters.find(d => d.synsem.valence.site)?.synsem.valence.site;
+          const parts = site && anatomicalRecipientParts(site);
+          if (parts?.some(part => selectsAnatomicalSite(target.site!, part))) recipients++;
+        }
+        if (recipients > 1) { anatomicalDomain = true; break; }
+      }
+    }
+  }
   const competing = !!closed && members.some(m => m.openSite);
   const cells: (Administration | undefined)[] = [], tails: (Administration | undefined)[] = [];
   if (!closed) {
@@ -1138,7 +1160,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (stop < member.end) return (!domain.provisional || !!member.openSite) && !!cells[start] && cells[stop] === member;
       if (stop === member.end && !tails[start]) return !domain.provisional || !!member.openSite;
       if (start !== member.start && !tails[start]) return false;
-      if (stop > end && targeted && start !== begin) return false;
+      if (stop > end && (targeted || anatomicalDomain) && start !== begin) return false;
       if (mixed && !width) return stop >= end || !!tails[stop] || cells[stop]?.link === "adjacent";
       if (tails[start]) {
         const operand = width && member.link === "alternative" ? member.programEnd! : member.end;
@@ -1161,8 +1183,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (start < intro) return split <= begin || split >= end;
       if (start === intro && intro < begin && split === begin) return true;
       if (start >= end) return true;
-      if (split >= end) return !targeted || start === begin;
-      if (targeted && right.span.end > end) return false;
+      if (split >= end) return !(targeted || anatomicalDomain) || start === begin;
+      if ((targeted || anatomicalDomain) && right.span.end > end) return false;
       const tail = tails[start];
       if (domain.provisional && mixed && (tail?.antecedent || cells[start]?.antecedent)) return false;
       if (tail) {
@@ -1187,6 +1209,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     },
     owns(root: HpsgSign): boolean {
       if (ownsPartition(root)) return true;
+      if (anatomicalDomain) return false;
       const course = root.synsem.cont.utterance;
       if (!course || course.members.length < members.length || course.links.length < members.length - 1 ||
           !begin && end === limit &&
