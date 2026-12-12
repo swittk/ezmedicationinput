@@ -9494,7 +9494,10 @@ function finalizeCombinedSynsem(
   const guards = left.synsem.valence.instructionConditionAntecedents;
   const next = guards?.length ? right.synsem.valence.instructionActions?.[0] : undefined;
   if (guards && next && next.polarity !== AdvicePolarity.Negate &&
-      (next.predicate.semanticClass === "repeat" || right.synsem.valence.instructionDirectives?.some(d =>
+      (next.predicate.semanticClass === "repeat" ||
+       next.predicate.semanticClass === "administration" && guards.some(guard =>
+         guard.frames.length === 1 && guard.frames[0].predicate.semanticClass === "observe") ||
+       right.synsem.valence.instructionDirectives?.some(d =>
         d.directObjectCategory === "recipient" && selectedActionOrigin(d.frame) === selectedActionOrigin(next) &&
         hasNeedRecipient(next)))) {
     if (right.tokens[0]?.sourceStart === next.span.start &&
@@ -9759,6 +9762,19 @@ function finalizeCombinedSynsem(
           boundCadence && temporal.durations?.some(duration => !duration.selectedScope &&
             start <= duration.sourceRange.start && duration.sourceRange.end <= end);
       };
+      // A guard or course may take the delimiter, leaving no overt
+      // relation between the two directives. The observation must
+      // still discharge the timing preceding that delimiter.
+      for (let i = 1; i < retained.length; i++) {
+        const first = retained[i - 1], next = retained[i];
+        if (first.predicate.semanticClass !== "observe" || !independentProcedureNominal(first, context.options, true) ||
+            !synsem.valence.instructionDirectives?.some(d => d.frame === next && !d.dependent &&
+              d.activityForm !== "nonfinite")) continue;
+        const cadence = first.args.some(isCadenceArgument);
+        const boundary = (t: HpsgSign["tokens"][number]) => t.kind === LexKind.Separator &&
+          first.span.end < t.sourceStart && t.sourceEnd <= next.span.start && pending(first, t.sourceStart, cadence);
+        if (left.tokens.some(boundary) || right.tokens.some(boundary)) return undefined;
+      }
       for (const edge of synsem.valence.instructionCoordinations ?? []) {
         if (edge.implicit) continue;
         // A separate preparation amount cannot pass an earlier recurrence
