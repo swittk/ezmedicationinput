@@ -1,5 +1,5 @@
 import type { CanonicalRecurrence } from "./canonical/course";
-import type { CanonicalScheduleExpr, FormatOptions } from "./types";
+import type { CanonicalClinicalAdjuncts, CanonicalScheduleExpr, FormatOptions } from "./types";
 import { EventTiming, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions } from "./types";
 import { TIMING_ABBREVIATIONS } from "./maps";
 import { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM, SIG_TIMING_SHORTHAND_SYSTEM,
@@ -10,6 +10,15 @@ import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS
   DOSE_TARGET_DAYPART_CLOCK_RANGES, clockHourInRange } from "./hpsg/lexical-classes";
 import { normalizeClock } from "./execution/calendar";
 import { timingCodeForDailyFrequency, mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
+
+/** The selected nominal can restrict existing clocks without creating a Time. */
+export function targetSelectsClock(
+  target: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]>, clock: string
+): boolean {
+  const hour = Number(clock.slice(0, 2)) + Number(clock.slice(3, 5)) / 60;
+  return (!target.timeOfDay?.length || target.timeOfDay.indexOf(clock) >= 0) &&
+    (!target.clockRanges?.length || target.clockRanges.some(range => clockHourInRange(hour, range)));
+}
 
 /** Resolve authored event-relative offsets without changing their stored sign. */
 export function signedTimingEventOffset(code: string, offset: number): number {

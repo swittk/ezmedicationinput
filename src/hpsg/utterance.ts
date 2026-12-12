@@ -38,6 +38,7 @@ import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bind
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
+import { targetSelectsClock } from "../timing-summary";
 import { coordinationConnectorKind, clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
@@ -4473,10 +4474,26 @@ function selectCalendarTargets(
   return { ...selected, synsem,
     fs: { ...selected.fs, features: { ...selected.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
 }
-/** The withholding Action can combine with the adjacent command before
- * its alternatives join. Its measured target then selects the actual Dose
- * in each branch independently. Only one source Action owns the warning. */
+/** Retain an unslotted weekday position after all selected daughters
+ * have closed. The supplied clinic timetable can identify that position.
+ * A measured calendar target continues to use its actual Dose below. */
 function closeAlternativeCalendar(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
+  if (!value.pending && (value.members.length === 1 || value.members[value.members.length - 1]?.choice)) {
+    let selected: HpsgUtteranceMember[] | undefined;
+    for (let i = 0; i < value.members.length; i++) {
+      const item = value.members[i], clinical = item.synsem.cont.clinicalAdjunct;
+      const target = clinical?.conditionTarget;
+      if (!target || !clinical || !deferredWeekdayTarget(item, target) || clinical.condition ||
+          clinical.calendarDayCondition || clinical.unresolved || target.sourceActionRanges?.length !== 1 ||
+          !item.synsem.valence.instructionActions?.some(frame =>
+            frame.span.start === target.sourceActionRanges![0].start && frame.span.end === target.sourceActionRanges![0].end))
+        continue;
+      selected ??= value.members.slice();
+      selected[i] = changedMember(item, { ...item.synsem, cont: { ...item.synsem.cont,
+        clinicalAdjunct: { ...clinical, conditionTarget: { ...target, allocationUnresolved: true } } } });
+    }
+    if (selected) value = { ...value, members: selected };
+  }
   const first = value.members[0], choice = first?.choice;
   if (!choice || value.pending || value.members.length < 2 ||
       !first.synsem.cont.clinicalAdjunct?.conditionTarget?.dose &&
@@ -4610,13 +4627,6 @@ function unmarkedCalendarAdjunct(sign: HpsgSign): boolean {
     !daughter.adviceOnly && selectedActionOrigin(daughter.frame) === selectedActionOrigin(action))) &&
     targets.every(target => target.sourceActionRanges?.some(source =>
       source.start === action.span.start && source.end === action.span.end));
-}
-
-/** The selected nominal can restrict existing clocks without creating a Time. */
-function targetSelectsClock(target: SelectedCalendarTarget, clock: string): boolean {
-  const hour = Number(clock.slice(0, 2)) + Number(clock.slice(3, 5)) / 60;
-  return (!target.timeOfDay?.length || target.timeOfDay.indexOf(clock) >= 0) &&
-    (!target.clockRanges?.length || target.clockRanges.some(range => clockHourInRange(hour, range)));
 }
 
 /** A singular daypart nominal selects a unique stated Clock, even after its
@@ -5475,6 +5485,21 @@ function closeIncompatibleNominalTargets(value: HpsgUtterance): HpsgUtterance {
     }
   }
   return members ? { ...value, members } : value;
+}
+
+function deferredWeekdayTarget(item: HpsgUtteranceMember, target: SelectedCalendarTarget): boolean {
+  const s = item.synsem.head.schedule;
+  const days = target.excludedWeekdays;
+  if (!item.synsem.head.dose || !s?.frequency || s.period !== 1 || s.periodUnit !== "d" || !days?.length ||
+      item.synsem.head.dose.attachmentClass === "procedure" || s.attachmentClass === "procedure" ||
+      item.synsem.cont.condition || item.synsem.cont.guard || item.allowance || item.choice?.nested) return false;
+  // A daily order contains each weekday. Choosing between orders requires
+  // an actual shared weekday between this member and the selected hold.
+  if (s.dayOfWeek?.length ? !s.dayOfWeek.some(day => days.indexOf(day) >= 0) : item.choice) return false;
+  return !!(!s.timeOfDay?.length && !s.when?.length && !s.eventAlternatives?.length &&
+    !s.activityTiming?.length && !target.dose && !target.site &&
+    !target.quantifier && !target.hasUnconsumedSource && !target.durationBounded && !target.members &&
+    !target.condition && !target.allocationUnresolved && (target.clockRanges?.length || target.timeOfDay?.length));
 }
 
 function disjointChoiceWeekdays(target: SelectedCalendarTarget, member: HpsgUtteranceMember): boolean {
@@ -11589,8 +11614,9 @@ function extend(
     ? measuredManipulationRecipient(adjunct, value.members, domainStart, domainEnd) : undefined;
   // The actual weekday and position can select one measured recipient
   // inside the choice. Only that branch owns the complete warning.
-  const selectedDay = distribute && targets === eventTargets && targets?.length === 1 && targets[0];
+  const selectedDay = targets === eventTargets && targets?.length === 1 && targets[0];
   const choice = value.members[edge].choice;
+  let deferredPosition = false;
   if (choice && !choice.nested && selectedDay && selectedDay.excludedWeekdays?.length &&
       !selectedDay.dose && !selectedDay.quantifier && !selectedDay.site &&
       adjunct.synsem.valence.instructionActions?.length === 1) {
@@ -11600,11 +11626,15 @@ function extend(
       if (item.phase !== phase) continue;
       if (item.choice?.groupId !== choice.groupId || !item.synsem.head.schedule?.dayOfWeek?.length ||
           !item.synsem.head.dose || item.choice.nested) { match = undefined; break; }
-      if (!eventCalendarTargetMatches(selectedDay, item, false, adjunct.synsem)) continue;
+      if (!eventCalendarTargetMatches(selectedDay, item, false, adjunct.synsem)) {
+        if (!deferredWeekdayTarget(item, selectedDay)) continue;
+        deferredPosition = true;
+      }
       if (match !== undefined) { match = undefined; break; }
       match = i;
     }
-    if (match !== undefined) measuredOwner = match;
+    if (match !== undefined && (distribute || deferredPosition)) measuredOwner = match;
+    else deferredPosition = false;
   }
   if (measuredOwner !== undefined) domainStart = domainEnd = measuredOwner;
   let targetHasBoth = false;
@@ -11681,7 +11711,7 @@ function extend(
   const adjRange = sourceRange(adjunct);
   for (let index = 0; index < members.length; index++) {
     if (measuredOwner !== undefined && index !== measuredOwner) continue;
-    if (index !== edge && (deferredSchedule || !distribute || !entirePhrase && members[index].phase !== phase ||
+    if (index !== edge && !deferredPosition && (deferredSchedule || !distribute || !entirePhrase && members[index].phase !== phase ||
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
     if (index !== edge && accompanimentAmount && accompanimentAmount.end <= event!.source.start &&
         selectedDoseAccompaniment(members[index].synsem, accompanimentAmount)) return undefined;
@@ -11721,7 +11751,9 @@ function extend(
     // A conditional withholding target and its coordinated follow-up form
     // one guarded program. An unmatched sibling cannot inherit the rest of
     // that program independently of its actual withholding Action.
-    if ((anatomical || targets) && index !== edge && !selectedTargets?.length && !shareManner) continue;
+    if ((anatomical || targets) && index !== edge && !selectedTargets?.length && !shareManner &&
+        !deferredPosition && !(choice && selectedDay && members[index].choice?.groupId === choice.groupId &&
+          deferredWeekdayTarget(members[index], selectedDay))) continue;
     const unresolved = index === edge && Boolean(unresolvedTargets?.length);
     if (unresolved) {
       const merged = selectedTargets ? selectedTargets.slice() : [];

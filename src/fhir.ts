@@ -330,6 +330,11 @@ function writeAllocationTarget(target: AllocationTarget, children: FhirExtension
       : { unit: dose.unit, ...getStandardDoseUnitCoding(dose.unit) };
     children.push({ url: "targetDose", valueQuantity: quantity });
   }
+  if (target.excludedWeekdays?.length) {
+    const scoped: FhirDosage = {};
+    setDosageExcludedWeekdays(scoped, target.excludedWeekdays);
+    children.push(...(scoped.extension ?? []));
+  }
   for (const event of target.when ?? []) children.push({ url: "targetEvent", valueCode: event });
   for (const clock of target.timeOfDay ?? []) children.push({ url: "targetClock", valueTime: clock });
   for (const range of target.clockRanges ?? []) children.push({ url: "targetDaypart", extension: [
@@ -408,6 +413,8 @@ function readAllocationTarget(marker: FhirR6Extension, target: AllocationTarget)
   }
   const site = marker.extension?.find(child => child.url === "targetSite")?.valueCodeableConcept;
   if (site) target.site = deserializeCanonicalContext({ site }).site;
+  const days = getDosageExcludedWeekdays({ extension: marker.extension });
+  if (days.length) target.excludedWeekdays = days;
   const condition = getDosageCondition({ modifierExtension: marker.extension });
   if (condition) target.condition = condition;
 }

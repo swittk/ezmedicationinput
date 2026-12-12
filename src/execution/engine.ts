@@ -1,4 +1,4 @@
-import { preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor, timingCodeFrequency,
+import { targetSelectsClock, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor, timingCodeFrequency,
   isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset } from "../timing-summary";
 /** Version-neutral medication execution kernel. All interchange decoding
  * happens in adapters/canonical-course. Calendar, count, phase and supply
@@ -7582,12 +7582,36 @@ function requireResolvedOccurrenceCount(dosage: CanonicalAdministration): void {
       "The authored occurrence count is unknown. Resolve that count before scheduling or calculating supply; " +
       "the recurrence and original count annotation remain retained.");
 }
+/** A named position on a selected weekday can refer to a clinic
+ * clock. Inferred defaults are not an allocation by the caller. */
+function weekdayTargetClock(
+  one: CanonicalAdministration, options: Pick<NextDueDoseOptions, "timeZone" | "config" | "frequencyDefaults">
+): string | undefined {
+  const target = one.conditionTarget, timing = one.schedule, repeat = timing?.recurrence;
+  if (!target?.excludedWeekdays?.length || target.condition || target.members || target.dose || target.site ||
+      target.quantifier || target.durationBounded || target.hasUnconsumedSource || target.excludedDates?.length ||
+      target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined ||
+      !(target.clockRanges?.length === 1 || target.timeOfDay?.length === 1)) return;
+  const zone = options.timeZone ?? options.config?.timeZone;
+  if (!zone || !timing || !repeat?.frequency || repeat.period !== 1 || repeat.periodUnit !== "d" ||
+      repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
+      repeat.periodMax !== undefined && repeat.periodMax !== 1 ||
+      repeat.anchors?.length || repeat.clocks?.length || timing.explicitEvents?.length ||
+      getAdministrationOffsetMinutes(one) !== undefined) unresolvedConditionAllocation(one);
+  const grid = resolveFrequencyCadence(timing, repeat, resolveExecutionConfig(options, zone));
+  if (!grid.configured || grid.clocks.length !== repeat.frequency) unresolvedConditionAllocation(one);
+  const matching = grid.clocks.filter(clock => targetSelectsClock(target, clock));
+  if (matching.length !== 1) unresolvedConditionAllocation(one);
+  return matching[0];
+}
+
 /** A whole measured prohibition can name a single Event whose clock
  * is supplied only at execution. Its local time can select an already
  * scheduled occurrence, never create a new opportunity. A partial amount
  * or a second selector still needs the original allocation decision. */
 function measuredTargetClock(one: CanonicalAdministration, options: NextDueDoseOptions): string | undefined {
   const target = one.conditionTarget, dose = target?.dose, repeat = one.schedule?.recurrence;
+  if (target?.excludedWeekdays?.length && !target.condition) return weekdayTargetClock(one, options);
   if (!options.evaluateCondition || !target?.condition || target.when?.length !== 1 ||
       target.site || target.quantifier || target.members || target.timeOfDay || target.clockRanges ||
       target.durationBounded || target.hasUnconsumedSource || target.excludedDates || target.excludedWeekdays ||
@@ -7615,8 +7639,14 @@ function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDo
   if (clock) {
     const zone = options.timeZone ?? options.config?.timeZone;
     if (!zone) throw new Error("A timeZone is required for conditional Event scheduling");
-    return inferredLocalClock(new Date(at), zone) !== clock ||
-      conditionAllowsAdministration(one.conditionTarget!.condition, options, at);
+    const local = new Date(at);
+    if (inferredLocalClock(local, zone) !== clock) return true;
+    const target = one.conditionTarget!;
+    if (!target.condition && target.excludedWeekdays?.length) {
+      const weekday = getLocalWeekday(local, zone);
+      return !target.excludedWeekdays.some(day => day === weekday);
+    }
+    return conditionAllowsAdministration(target.condition, options, at);
   }
   if (supply || one.conditionTarget?.durationBounded) requireResolvedConditionAllocation(one, options, at);
   return true;
@@ -7635,10 +7665,10 @@ function unresolvedConditionAllocation(dosage: CanonicalAdministration): never {
  * determine the affected share when that target is withheld. */
 function requireResolvedConditionAllocation(
   dosage: CanonicalAdministration,
-  options: Pick<NextDueDoseOptions, "evaluateCondition">,
+  options: Pick<NextDueDoseOptions, "evaluateCondition" | "config" | "timeZone" | "frequencyDefaults">,
   at?: string
 ): void {
-  if (!dosage.conditionAllocationUnresolved) return;
+  if (!dosage.conditionAllocationUnresolved || weekdayTargetClock(dosage, options)) return;
   const condition = dosage.conditionTarget?.condition;
   if (!condition || !options.evaluateCondition ||
       at !== undefined && options.evaluateCondition(condition, at) !== true)
