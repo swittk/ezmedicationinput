@@ -41,7 +41,7 @@ import lexicalSource, {
 import { LexKind, LexToken } from "../token-types";
 import { hasRegisteredMedicationSurfaceCallbacks, intlMedicationWordSegmenter, registerNativeMedicationSurfaceSegmenter, type MedicationSurfaceSegment } from "../surface-segmenter";
 import { declaredDoseUnitAt, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt, parseClockAt,
-  ACTION_SEQUENCE_MARKERS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
+  ACTION_SEQUENCE_MARKERS, ACTION_COORDINATION_CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS } from "../../hpsg/lexical-classes";
 
 
@@ -102,9 +102,21 @@ for (const phrases of [DECLARATIVE_LOCALE_PHRASES, THAI_PHRASES]) {
 
 /** A complete known phrase or a unique cover of registered words can
  * supply the lexical cuts that a general word breaker omits. */
-function lexicalThaiSegmenter(): (text: string) => MedicationSurfaceSegment[] {
+function lexicalThaiSegmenter(): (text: string, run?: string, offset?: number) => MedicationSurfaceSegment[] {
   const words = new Set(KNOWN_THAI_DOMAIN_TERMS);
   const phrases = new Map<string, readonly string[]>();
+  // Use the same declared constituents as the downstream grammar.
+  // A directive can mix a canonical code with a surface complement.
+  for (const word of Object.keys(DECLARATIVE_LOCALE_CANONICAL)) {
+    if (/^[ก-๙]+$/u.test(word)) words.add(word);
+  }
+  for (const word of lexicalSource.doseTargetSlotHeads) words.add(word);
+  for (const word of lexicalSource.phaseTargetLinkers) words.add(word);
+  for (const entry of lexicalSource.actionDirectivePrefixes) for (const word of entry.parts) words.add(word);
+  for (const parts of lexicalSource.phaseAdjustmentLeadSequences) {
+    for (const word of parts) words.add(word);
+    if (parts.length > 1 && /^[ก-๙]+$/u.test(parts.join(""))) phrases.set(parts.join(""), parts);
+  }
   for (const list of [DECLARATIVE_LOCALE_PHRASES, THAI_PHRASES]) for (const phrase of list) {
     const spelling = phrase.parts.join("");
     if (!phrases.has(spelling)) phrases.set(spelling, phrase.parts);
@@ -131,7 +143,7 @@ function lexicalThaiSegmenter(): (text: string) => MedicationSurfaceSegment[] {
   for (const spelling of phrases.keys()) words.delete(spelling);
   let maxLength = 0;
   for (const word of words) maxLength = Math.max(maxLength, word.length);
-  return text => {
+  return (text, run, offset = 0) => {
     const exact = phrases.get(text);
     if (exact) {
       let index = 0;
@@ -165,7 +177,24 @@ function lexicalThaiSegmenter(): (text: string) => MedicationSurfaceSegment[] {
     const result: MedicationSurfaceSegment[] = [];
     for (let at = 0; at < text.length; at = next[at])
       result.push({ segment: text.slice(at, next[at]), index: at });
-    return result;
+    if (run === undefined) return result;
+    const head = result[0].segment, first = canonicalLocaleLexeme(head);
+    // A partition into arbitrary words does not license a cut through
+    // a noun. Look for a governing lexical item, a list of event times,
+    // or the rest of a phrase which began in the preceding segment.
+    if (first && (getMedicationInstructionAction(first) || resolveActionRelationSurface(first) ||
+        DOSE_UNIT_CANONICALS.has(first) || ACTION_COORDINATION_CONNECTORS.has(first)) ||
+        lexicalSource.doseTargetSlotHeads.indexOf(head) >= 0 ||
+        result.every(p => EVENT_TIMING_TOKENS[canonicalLocaleLexeme(p.segment) ?? p.segment] ||
+          lexicalSource.phaseTargetLinkers.indexOf(p.segment) >= 0)) return result;
+    for (const phrase of THAI_PHRASES) {
+      const at = phrase.parts.length - result.length;
+      if (at <= 0 || phrase.parts[at] !== head ||
+          !result.every((p, i) => phrase.parts[at + i] === p.segment)) continue;
+      const prefix = phrase.parts.slice(0, at).join("");
+      if (offset >= prefix.length && run.slice(offset - prefix.length, offset) === prefix) return result;
+    }
+    return whole;
   };
 }
 
@@ -182,18 +211,11 @@ export function thaiWordSegmenter(platform?: (text: string) => Iterable<Medicati
     let changed = false;
     for (const part of original) {
       if (part.segment.length > 1 && !KNOWN_THAI_DOMAIN_TERMS.has(part.segment)) {
-        const split = (lexical ??= lexicalThaiSegmenter())(part.segment);
+        const split = (lexical ??= lexicalThaiSegmenter())(part.segment, text, part.index);
         if (split.length > 1) {
-          // A partition into arbitrary fragments is not sufficient
-          // evidence to split a noun. Require an actual predicate or
-          // an enumeration of independently registered event times.
-          const first = canonicalLocaleLexeme(split[0].segment);
-          if (first && getMedicationInstructionAction(first) ||
-              split.every(p => EVENT_TIMING_TOKENS[canonicalLocaleLexeme(p.segment) ?? p.segment])) {
-            for (const piece of split) parts.push({ segment: piece.segment, index: part.index + piece.index });
-            changed = true;
-            continue;
-          }
+          for (const piece of split) parts.push({ segment: piece.segment, index: part.index + piece.index });
+          changed = true;
+          continue;
         }
       }
       parts.push(part);
