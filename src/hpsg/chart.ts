@@ -790,6 +790,72 @@ function receivesCompetingNominal(direct: HpsgSign, other: HpsgSign): boolean {
   return false;
 }
 
+/** A preparation with a locally selected Activity can also be
+ * projected as an independent schedule on the next directive. Compare
+ * the actual same Amount, occurrence and authored Action origins. */
+function selectsPreparationActivity(sign: HpsgSign, other: HpsgSynsem): boolean {
+  const direct = sign.synsem;
+  const binding = direct.head.dose?.actionBinding, events = direct.cont.eventSelections;
+  if (!binding || binding.preparation || binding.administration || !events?.length ||
+      direct.cont.utterance && direct.cont.utterance.members.length !== 1) return false;
+  const split = other.cont.utterance, initial = split?.members[0]?.synsem ?? other;
+  const actions = direct.valence.instructionActions, schedule = direct.head.schedule;
+  if (!actions?.length || !schedule?.when?.length || split?.pending || split?.mealPattern || split?.adjuncts?.length ||
+      direct.head.dose !== initial.head.dose || direct.head.method !== initial.head.method ||
+      !equalStructuredValues(schedule.when, initial.head.schedule?.when)) return false;
+  let selected: HpsgEventSelection | undefined;
+  for (const event of events) {
+    const owner = event.owner;
+    if (!owner || owner.predicate.semanticClass !== "prepare" || owner.polarity || owner.modality ||
+        event.representation !== "instruction" || !event.timing || event.condition || event.administration ||
+        event.initialActivity || event.daughters.length !== 1 || !event.daughters[0].nominal.temporalActivity ||
+        owner.span.end !== event.source.end || event.start <= sign.span.start ||
+        selectedActionOrigin(owner).span.end !== sign.tokens[event.start - sign.span.start - 1]?.sourceEnd ||
+        event.arguments?.length !== 1 || actions.indexOf(owner) < 0) continue;
+    const argument = event.arguments[0], range = argument.span;
+    if (argument.role !== AdviceArgumentRole.Activity || !range || range.end !== event.source.end ||
+        !owner.args.some(arg => arg === argument || arg.role === argument.role && arg.relation === argument.relation &&
+          arg.span?.start === range.start && arg.span.end === range.end)) continue;
+    selected = event;
+    break;
+  }
+  if (!selected) return false;
+  const { source, daughters } = selected;
+  const competes = (event: HpsgEventSelection) => event.source.start === source.start &&
+    event.source.end === source.end && event.daughters[0]?.relation === daughters[0].relation;
+  if (!split || split.members.length <= 1) {
+    const prior = initial.valence.instructionActions;
+    return prior?.length === actions.length && prior.every((f, i) =>
+      selectedActionOrigin(f) === selectedActionOrigin(actions[i])) &&
+      !!initial.cont.eventSelections?.some(event => competes(event) &&
+        (!event.owner || selectedActionOrigin(event.owner).span.start >= event.source.end));
+  }
+  if (split.links.some(link => !link.implicit || link.condition || link.kind === "alternative")) return false;
+  // An adjunct can have copied its Action to an earlier member.
+  // All lexical heads must survive in order in the single program.
+  let at = 0, shared = false, displaced = false;
+  for (const member of split.members) {
+    const s = member.synsem;
+    if (member.choice || member.allowance || s.valence.prn || s.cont.guard || s.cont.condition ||
+        member !== split.members[0] && (s.head.dose || s.head.schedule && !s.head.schedule.activityTiming?.length))
+      return false;
+    for (const event of s.cont.eventSelections ?? []) {
+      if (!competes(event)) continue;
+      shared = true;
+      if (!event.owner || selectedActionOrigin(event.owner) !== selectedActionOrigin(selected.owner!)) displaced = true;
+    }
+    for (const frame of s.valence.instructionActions ?? []) {
+      if (frame.polarity || frame.modality) return false;
+      const original = selectedActionOrigin(frame);
+      if (at < actions.length && selectedActionOrigin(actions[at]) === original) at++;
+      else if (!actions.some(action => selectedActionOrigin(action) === original)) return false;
+      else displaced = true;
+    }
+  }
+  return shared && at === actions.length && (displaced ||
+    !!direct.valence.instructionConditionAntecedents?.length);
+}
+
 /** An Amount on a preparation can survive in its own medication row even
  * when the same complete actions and a separate prescribed Amount are
  * available together. Prefer the latter only for the same receiving Method,
@@ -1050,6 +1116,8 @@ function isBetterSign(
   }
   if (ownsFrontedCalendar(candidate.synsem, best.synsem)) return true;
   if (ownsFrontedCalendar(best.synsem, candidate.synsem)) return false;
+  if (selectsPreparationActivity(candidate, best.synsem)) return true;
+  if (selectsPreparationActivity(best, candidate.synsem)) return false;
   if (retainsMeasuredPreparation(candidate, best)) return true;
   if (retainsMeasuredPreparation(best, candidate)) return false;
   const candidateClosesEvent = completesCompetingActivity(candidate, best);
