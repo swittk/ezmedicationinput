@@ -38,6 +38,7 @@ import {
   getInstructionActionLocaleAdapter,
   translatedQuantity,
   matchesNativeNegatedWording,
+  stockSiteObject,
   hasRegisteredInstructionActionCallbacks,
   hasRegisteredInstructionActionWording,
   hasSelectedActionWording,
@@ -1897,6 +1898,18 @@ function recordRenderedClock(
   if (clock !== undefined && coverage.scheduledClocks.indexOf(clock) < 0) coverage.scheduledClocks.push(clock);
 }
 
+/** A new procedural target after a different anatomical target takes
+ * its full site noun. An implicit sequence does not establish this link. */
+function followsDistinctSite(graph: CanonicalInstructionGraph, frame: AdviceFrame, site: AdviceArgument): boolean {
+  const index = frame.sequenceIndex;
+  if (index === undefined || !site.coding?.code || site.relation || !graph.actions[index] ||
+      !selectedAdviceFrameMatchesGraph(frame, graph.actions[index])) return false;
+  return Boolean(graph.relations?.some(link => link.kind === AdviceRelation.Then && !link.implicit &&
+    link.toActionIndex === index && link.fromActionIndex !== undefined &&
+    graph.actions[link.fromActionIndex]?.args.some(prior => prior.role === AdviceArgumentRole.Site &&
+      prior.coding?.system === SNOMED_SYSTEM && prior.coding.code && prior.coding.code !== site.coding!.code)));
+}
+
 function realizeAction(
   frame: AdviceFrame, locale: string, roundtripSafe = false,
   coverage?: ActionRealizationCoverage, clause?: CanonicalSigClause, useAdviceWording = true,
@@ -2123,7 +2136,15 @@ function realizeAction(
     theme = [theme, ...defaultArguments.additionalObjects.map(arg => argumentText(arg))].filter(Boolean).join(" ");
   const container = first(AdviceArgumentRole.Container);
   const destination = first(AdviceArgumentRole.Destination);
-  const site = objectArg?.role === AdviceArgumentRole.Site ? objectText : first(AdviceArgumentRole.Site);
+  let site = objectArg?.role === AdviceArgumentRole.Site ? objectText : first(AdviceArgumentRole.Site);
+  const directSite = firstArguments[AdviceArgumentRole.Site];
+  if (site && directSite && realizerKey === "site-relation" && selectedGraph && !roundtripSafe &&
+      frame.force === AdviceForce.Sequence && !frame.modality && frame.polarity !== AdvicePolarity.Negate &&
+      !registeredWording && followsDistinctSite(selectedGraph, frame, directSite) &&
+      !hasRegisteredInstructionActionWording(locale, false)) {
+    const object = stockSiteObject(locale, directSite, site);
+    if (object) site = advice.siteArgument(object);
+  }
   const substance = objectArg?.role === AdviceArgumentRole.Substance ? objectText : first(AdviceArgumentRole.Substance);
   const result = first(AdviceArgumentRole.Result);
   const activity = first(AdviceArgumentRole.Activity);

@@ -452,6 +452,20 @@ function durationContainer(input: InstructionActionRealizationInput): string | u
   return target && !target.relation ? input.container : undefined;
 }
 
+/** A full nominal must refer to the selected unqualified stock anatomy.
+ * Custom terms and finer site descriptions retain their own wording. */
+export function stockSiteObject(locale: string, arg: AdviceArgument, text: string): string | undefined {
+  if (!arg.conceptId || arg.coding?.system !== SNOMED_SYSTEM) return undefined;
+  const site = DEFAULT_BODY_SITE_SNOMED[arg.conceptId];
+  if (!site?.coding?.code || site.coding.code !== arg.coding.code ||
+      localizedValue(site.i18n, locale) !== text) return undefined;
+  const native = NATIVE_ADAPTERS.get(baseLanguageTag(locale) ?? locale);
+  if (!native) return undefined;
+  return native.bodySiteObject?.({
+    kind: "nominal", text, canonical: arg.conceptId, coding: arg.coding, article: "definite"
+  }) ?? text;
+}
+
 function suppressSite(input: InstructionActionRealizationInput): boolean {
   const arg = input.frame.args.find((candidate) => candidate.role === AdviceArgumentRole.Site);
   if (!arg?.conceptId ||
