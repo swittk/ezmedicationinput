@@ -1,17 +1,25 @@
 import { expect, it } from "vitest";
 import {
-  AdvicePolarity, RouteCode, calculateTotalUnits, formatSig, importCanonicalCourse,
+  AdvicePolarity, FhirPeriodUnit, RouteCode, calculateTotalUnits, formatSig, importCanonicalCourse,
   nextDueDosesDetailed, parseSig, projectCanonicalCourse, toFhirR5Dosages
 } from "../src/index";
 
 it.each([
   { vocabulary: "stock", routeMap: undefined },
+  { vocabulary: "projected site resolver", routeMap: undefined },
   { vocabulary: "additional routes", routeMap: { "peripheral line": RouteCode["Intravenous route"] } }
-])("keeps the transfer amount and assigns the support schedule to the located application with $vocabulary", ({ routeMap }) => {
+])("keeps the transfer amount and assigns the support schedule to the located application with $vocabulary", ({ vocabulary, routeMap }) => {
   const source = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
     "rub to form foam; clean external intimate area; then rinse with clean water after use and " +
     "apply to the wound after use; use in the morning in the evening. Do not douche the vagina";
-  const parsed = parseSig(source, routeMap ? { locale: "en", routeMap } : { locale: "en" });
+  const sites: string[] = [];
+  const parsed = parseSig(source, vocabulary === "projected site resolver" ? {
+    locale: "en", siteCodeResolvers: request => {
+      sites.push(request.text);
+      return undefined;
+    }
+  } : routeMap ? { locale: "en", routeMap } : { locale: "en" });
+  if (vocabulary === "projected site resolver") expect(sites).toEqual(["wound"]);
   const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
     timeZone: "UTC", limit: 4, eventClock: { MORN: "08:00", EVE: "19:00" } };
   const range = { low: { value: 1, unit: "mL" }, high: { value: 2, unit: "mL" } };
@@ -48,7 +56,7 @@ it.each([
       "2027-01-02T08:00:00.000Z", "2027-01-02T19:00:00.000Z"
     ]);
     for (const d of due) expect(d.administration.amounts?.[0].range).toMatchObject(range);
-    expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: "d" }))
+    expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: 8, unit: "mL", quantityKind: "maximum" });
     expect(input).toStrictEqual(before);
   }
