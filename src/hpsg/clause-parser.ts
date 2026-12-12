@@ -6028,6 +6028,43 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
   };
 }
 
+/** A single signed preparation owns the same ordered operations in
+ * native and registered Action charts. Its span restriction is a
+ * clinical projection only. It never narrows a provider request. */
+function preparationGoal(context: HpsgClauseContext, starts: LexicalBoundaries,
+  candidates: NonNullable<LexicalBoundaries[number]>, goal: NonNullable<ReturnType<typeof recipientScopeGoal>>) {
+  for (const { sign } of candidates) {
+    if (!sign?.synsem.head.dose?.actionBinding?.preparation) continue;
+    const phase = preparationPhase(context, starts, sign);
+    if (!phase) continue;
+    const { start, end, following, steps, next } = phase;
+    // Distinct preparations can introduce competing material owners.
+    for (const { sign: other } of candidates) {
+      const binding = other?.synsem.head.dose?.actionBinding;
+      if (binding?.preparation && selectedActionOrigin(binding.frame) !== steps[0]) return;
+    }
+    return {
+      supports: goal.supports,
+      // Either side can license the transition marker. Keep both
+      // bracketings up to that edge, including the chosen proof.
+      admits: (low: number, high: number) => low <= start || low >= end || high <= following,
+      owns(root: HpsgSign) {
+        if (!goal.owns(root)) return false;
+        const preparation = root.synsem.cont.utterance!.members[0].synsem;
+        const binding = preparation.head.dose?.actionBinding;
+        if (!binding || selectedActionOrigin(binding.frame) !== steps[0]) return false;
+        let index = 0;
+        for (const action of preparation.valence.instructionActions ?? []) {
+          const origin = selectedActionOrigin(action);
+          if (origin === steps[index]) index++;
+          if (origin === next && index === steps.length) return true;
+        }
+        return false;
+      }
+    };
+  }
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   fragmentDomain(context, starts) {
     const guardEnd = frontedGuardEnd(starts);
@@ -6137,51 +6174,22 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // A disjunction already establishes the preparation outside its
     // branches. Simple conjuncts can share an Amount directly. Only
     // project the additive case across a separately signed procedure.
-    const ordinary = goal.additive ? undefined : goal;
-    for (const { sign } of candidates) {
-      if (!sign?.synsem.head.dose?.actionBinding?.preparation) continue;
-      const phase = preparationPhase(context, starts, sign);
-      if (!phase) continue;
-      const { start, end, following, steps, next } = phase;
-      // Distinct preparations can introduce competing material owners.
-      for (const { sign: other } of candidates) {
-        const binding = other?.synsem.head.dose?.actionBinding;
-        if (binding?.preparation && selectedActionOrigin(binding.frame) !== steps[0]) return ordinary;
-      }
-      return {
-        supports: goal.supports,
-        // Either side can license the transition marker. Keep both
-        // bracketings up to that edge, including the chosen proof.
-        admits: (low: number, high: number) => low <= start || low >= end || high <= following,
-        owns(root: HpsgSign) {
-          if (!goal.owns(root)) return false;
-          const preparation = root.synsem.cont.utterance!.members[0].synsem;
-          const binding = preparation.head.dose?.actionBinding;
-          if (!binding || selectedActionOrigin(binding.frame) !== steps[0]) return false;
-          let index = 0;
-          for (const action of preparation.valence.instructionActions ?? []) {
-            const origin = selectedActionOrigin(action);
-            if (origin === steps[index]) index++;
-            if (origin === next && index === steps.length) return true;
-          }
-          return false;
-        }
-      };
-    }
-    return ordinary;
+    return preparationGoal(context, starts, candidates, goal) ?? (goal.additive ? undefined : goal);
   },
   observedGoal(context, grammar, candidates, starts, ends) {
     if (grammar.phraseRules !== PHRASE_RULES || !isNativeUnificationContext(context.deps) ||
         !nativeOutsideAction() || !nativeDependencyOptions(context, "action")) return;
-    const rank = recipientScopeGoal(candidates, starts, ends, context.limit);
-    if (!rank || rank.additive) return;
+    const rank = recipientScopeGoal(candidates, starts, ends, context.limit, context.clinicalCache.explicitConjunction);
+    if (!rank) return;
+    const phase = rank.additive ? preparationGoal(context, starts, candidates, rank) : undefined;
+    if (rank.additive && !phase) return;
     const owners = separateOvertArgumentOwners(context, starts, true);
     // deferRank orders two native competitions. Here there is no earlier
     // native domain. An incoming sequence can still introduce the whole
     // choice through the signed connector admitted by opensChoice.
     if (!owners) return;
     const activities = activityDomains(context, starts, true);
-    const time = independentSupportTime(context, starts, owners.after);
+    const time = rank.additive ? undefined : independentSupportTime(context, starts, owners.after);
     const withHeads = new Uint32Array(context.limit + 1);
     for (let at = 0; at < context.limit; at++) {
       withHeads[at + 1] = withHeads[at];
@@ -6214,7 +6222,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       admits(rule, left, right) {
         if (!current() || rule === EVENT_CONSTITUENT_PHRASE_RULE) return true;
         const lo = left.span.start, hi = right.span.end;
-        if (rank.supports(left) && rank.supports(right) && owners.admitsDaughters(left, right) &&
+        if ((!phase || phase.admits(lo, hi)) && rank.supports(left) && rank.supports(right) &&
+            owners.admitsDaughters(left, right) &&
             (rule === UTTERANCE_RULE ? time?.joins(left, right) !== false && rank.joins(left, right) &&
               (owners.admits(lo, hi) || rank.opensChoice(left, right)) :
               owners.admits(lo, hi) && (activities?.admits(lo, hi) !== false ||
@@ -6232,7 +6241,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             (!a.valence.instructionActions?.length || withHeads[left.span.end] < withHeads[hi]);
       },
       owns(root) {
-        return current() && rank.owns(root) && owners.owns(root) &&
+        return current() && (phase ?? rank).owns(root) && owners.owns(root) &&
           time?.owns(root) !== false && activities?.owns(root) !== false;
       }
     };

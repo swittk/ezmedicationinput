@@ -4601,7 +4601,9 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
       const link = value?.pending;
       if (link?.kind === "alternative" && !link.condition &&
           !u?.adjuncts?.some(item => item.alternativeGroup)) return false;
-      if (!left.span.start && u && !u.pending && u.members.length > 1 && !u.members.some(m => m.choice) &&
+      // An additive prefix can still take another coordinated Site
+      // or a separate support Method without opening a choice.
+      if (!additive && !left.span.start && u && !u.pending && u.members.length > 1 && !u.members.some(m => m.choice) &&
           !u.adjuncts?.some(a => a.alternativeGroup) && !u.links.some(l => l.condition)) return false;
     }
     return members(left) && members(right);
