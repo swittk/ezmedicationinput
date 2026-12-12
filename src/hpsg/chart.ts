@@ -275,6 +275,26 @@ export function ownedClinicalSourceRanges(
               edge.right === binding.administration) ranges.push(edge.sourceRange);
         }
       }
+      // A terminal cleansing action with its own direct Site can follow
+      // the measured application. The selected THEN retains its two actual
+      // owners. An independent amount, cadence or reference stays open.
+      const after = prepared && binding.administration && valence.site?.actionOwner === binding.administration &&
+        synsem.cont.instructionRelations?.find(edge => {
+          const next = edge.to.action, actions = valence.instructionActions;
+          if (edge.kind !== AdviceRelation.Then || edge.implicit || edge.from.action !== binding.administration ||
+              !next || next.force !== AdviceForce.Sequence || next.polarity || next.modality ||
+              next.predicate.semanticClass !== "cleanse" || next.args.length !== 1 ||
+              !actions || actions[actions.length - 1] !== next || actions[actions.length - 2] !== binding.administration ||
+              binding.administration!.span.end > edge.sourceRange.start || edge.sourceRange.end > next.span.start ||
+              valence.instructionReferences?.length || valence.instructionCondition || synsem.cont.guard ||
+              synsem.cont.scopedAdministrations?.length || synsem.cont.clinicalAdjunct ||
+              valence.prn && (!valence.prn.sourceRange || valence.prn.sourceRange.end > edge.sourceRange.start) ||
+              head.schedule && !head.schedule.sourceRanges?.every(r => r.end <= edge.sourceRange.start)) return false;
+          const arg = next.args[0];
+          return arg.role === AdviceArgumentRole.Site && !arg.relation && !!arg.coding?.code && !!arg.span &&
+            arg.span.start >= next.span.start && arg.span.end === next.span.end &&
+            !codingEquivalent(arg.coding, valence.site?.coding);
+        });
       const shared = prepared && binding.administration && valence.site?.actionOwner && valence.site.actionOwner !== action &&
         (binding.administration === valence.site.administrationOwner && valence.site.treatmentLocus ||
           // The receiving head can close the chain at its own coded
@@ -282,7 +302,7 @@ export function ownedClinicalSourceRanges(
           // successor to confirm that same patient Site.
           binding.administration === valence.site.actionOwner && head.method?.applicationVerb &&
           selectedActionOwnsMethod(binding.administration, head.method) && (
-            valence.instructionActions?.[valence.instructionActions.length - 1] === binding.administration &&
+            (after || valence.instructionActions?.[valence.instructionActions.length - 1] === binding.administration) &&
             !course?.links.some(link => {
               if (link.from !== index || link.kind === "independent") return false;
               // The preparation can close before an explicit sequence
@@ -318,6 +338,7 @@ export function ownedClinicalSourceRanges(
                 arg.role === AdviceArgumentRole.Site && !!arg.span && codingEquivalent(arg.coding, valence.site?.coding)))) ||
           head.method?.supportVerb && valence.site.attachmentClass === "procedure" &&
           selectedActionOwnsMethod(binding.administration, head.method));
+      if (shared && after) ranges.push(after.sourceRange);
       // A licensed local Duration belongs to this selected head. A runtime
       // or course candidate still waits for its independent duration scope.
       // Like the private head license, this cannot prove a SYNSEM-only bound.

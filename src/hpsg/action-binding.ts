@@ -13,7 +13,7 @@ import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceAr
   isStockAdditionalInstructionWording, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
-import { ACTION_DIRECTIVE_PREFIXES, CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, CLOCK_LEAD_TOKENS, CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import { argumentEventTiming, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
 import { registeredMethodFeature } from "./method-lexicon";
@@ -1082,11 +1082,17 @@ export function selectedReciprocalPreparation(
  * An already coded whole, another qualifier or a reason stays open. */
 export function selectedApplicationNeed(patient: AdviceFrame,
   site: HpsgSynsem["valence"]["site"], prn: HpsgSynsem["valence"]["prn"]): AdviceArgument | undefined {
+  if (prn?.reasonText || prn?.lookupRequest || prn?.lookupRequests?.length || prn?.reasons?.length) return;
+  return selectedApplicationManner(patient, site, prn);
+}
+
+function selectedApplicationManner(patient: AdviceFrame,
+  site: HpsgSynsem["valence"]["site"], prn: HpsgSynsem["valence"]["prn"],
+  after = site?.range?.end): AdviceArgument | undefined {
   const range = site?.range, source = prn?.sourceRange;
   const need = prn?.instructionArguments?.length === 1 && prn.instructionArguments[0];
   const arg = patient.args[0];
-  if (!prn?.enabled || !source || prn.conditional || prn.reasonText || prn.triggerPhase ||
-      prn.lookupRequest || prn.lookupRequests?.length || prn.reasons?.length || !need ||
+  if (!prn?.enabled || !source || prn.conditional || prn.triggerPhase || !need ||
       need.role !== AdviceArgumentRole.Manner || need.span?.start !== source.start || need.span.end !== source.end ||
       !site || !range || site.actionOwner && site.actionOwner !== patient || site.coordination ||
       site.restrictions?.length || site.spatialRelation || site.locationOnly || patient.polarity || patient.modality ||
@@ -1094,11 +1100,71 @@ export function selectedApplicationNeed(patient: AdviceFrame,
       patient.args.length !== 1 || patient.span.end !== source.end ||
       arg.role !== AdviceArgumentRole.Site || !arg.span || arg.span.start > range.start || arg.span.end !== source.end ||
       arg.authoredPhrase || arg.sourceId || arg.sourceExtensions?.length ||
-      hasAdviceArgumentFacts({ ...arg, relation: undefined }) || range.end > source.start ||
-      arg.text.length !== arg.span.end - arg.span.start ||
-      arg.text.slice(range.end - arg.span.start, source.start - arg.span.start).trim() ||
+      hasAdviceArgumentFacts({ ...arg, relation: undefined }) || after === undefined ||
+      after < range.end || after > source.start || arg.text.length !== arg.span.end - arg.span.start ||
+      arg.text.slice(after - arg.span.start, source.start - arg.span.start).trim() ||
       arg.text.slice(source.start - arg.span.start) !== need.text) return;
   return arg;
+}
+
+/** A provisional Site may include the following modifier. Only a complete
+ * selected daughter of the same application can discharge that suffix.
+ * Keep the original Action source and publish its exact selected occurrence. */
+export function selectPreparedApplicationSite(s: HpsgSynsem, tokens?: HpsgSign["tokens"]): HpsgSynsem {
+  const binding = s.head.dose?.actionBinding, patient = binding?.administration;
+  const { site, prn, temporal, instructionActions: actions } = s.valence;
+  if (!binding?.preparation || !patient || !site?.range || site.actionOwner !== patient || !site.coding?.code ||
+      site.coordination || site.spatialRelation || site.restrictions?.length || site.locationOnly || site.destination ||
+      !site.locativeGovernor || site.attachmentClass !== "administration" || !s.head.method?.applicationVerb ||
+      !selectedActionOwnsMethod(patient, s.head.method) || patient.force !== AdviceForce.Sequence ||
+      patient.polarity || patient.modality || patient.args.length !== 1 || !actions ||
+      actions[actions.length - 1] !== patient || actions.indexOf(binding.frame) < 0 ||
+      binding.frame.args.indexOf(binding.argument) < 0) return s;
+  const arg = patient.args[0], span = arg.span, end = site.range.end;
+  if (!span || arg.role !== AdviceArgumentRole.Site || arg.relation !== site.locativeGovernor ||
+      span.start > site.range.start || span.end <= end || span.end !== patient.span.end || arg.authoredPhrase ||
+      arg.sourceId || arg.sourceExtensions?.length || arg.text.length !== span.end - span.start ||
+      hasAdviceArgumentFacts({ ...arg, relation: undefined })) return s;
+  if (!selectedApplicationManner(patient, site, prn)) {
+    const clocks = temporal?.clocks, clock = clocks?.[0];
+    if (!tokens || !clock || clocks?.length !== 1 || clock.selectedScope !== "administration" ||
+        clock.owner && clock.owner !== patient || clock.sourceRange.start < end ||
+        clock.sourceRange.end > span.end || !s.head.schedule?.timeOfDay?.length) return s;
+    // A selected clock can be bare or introduced by its lexical governor.
+    let until = end;
+    for (const token of tokens) {
+      if (token.sourceEnd <= end) continue;
+      if (token.sourceStart >= clock.sourceRange.start) break;
+      if (until !== end || token.sourceStart < end || token.sourceEnd > clock.sourceRange.start ||
+          !CLOCK_LEAD_TOKENS.has(normalizeTokenLower(token))) return s;
+      until = token.sourceEnd;
+    }
+    if (arg.text.slice(until - span.start, clock.sourceRange.start - span.start).trim()) return s;
+    until = clock.sourceRange.end;
+    for (const constraint of temporal?.constraints ?? []) {
+      const range = constraint.sourceRange;
+      if (range.end <= end || range.start >= span.end) continue;
+      if (range.start < until || range.end > span.end || constraint.selectedScope === "procedure" ||
+          constraint.owner && constraint.owner !== patient ||
+          arg.text.slice(until - span.start, range.start - span.start).trim()) return s;
+      until = range.end;
+    }
+    for (const duration of temporal?.durations ?? []) {
+      const range = duration.sourceRange;
+      if (range.end <= end || range.start >= span.end) continue;
+      if (duration.kind !== "duration" || duration.pairedRange || duration.phaseOrigin || duration.followsCourse ||
+          range.start < until || range.end > span.end || s.head.schedule.duration === undefined ||
+          !s.head.schedule.sourceRanges?.some(r => r.start === range.start && r.end === range.end) ||
+          arg.text.slice(until - span.start, range.start - span.start).trim()) return s;
+      until = range.end;
+    }
+    if (until !== span.end && !selectedApplicationManner(patient, site, prn, until)) return s;
+  }
+  const text = arg.text.slice(0, end - span.start);
+  const target = { ...arg, text, normalized: text.toLowerCase(), span: { start: span.start, end } };
+  const selected = actions.slice();
+  selected[selected.length - 1] = preserveSelectedActionOrigin(patient, { ...patient, args: [target] });
+  return publishSelectedActionOccurrences(s, s.head.method, selected);
 }
 
 function localApplicationNeed(s: HpsgSynsem, patient: AdviceFrame) {
