@@ -51,7 +51,7 @@ it.each([
   [lead + "repeat 2 blood tests every morning with milk", "milk", "substance"],
   [lead + "repeat 2 blood tests every morning for pain despite rest", "for pain despite rest", "manner"],
   [lead + "repeat 2 blood tests every morning for Zorbel", "for Zorbel", "manner"],
-  [lead + "repeat 2 blood tests every morning with Zorbel PRN", "Zorbel PRN", "object"],
+  [lead + "repeat 2 blood tests every morning with Zorbel PRN", "Zorbel", "object"],
   ["กิน 1 เม็ดทันที, กินซ้ำ 2 รายการ ทุกเช้า เป็นเวลา 3 วัน", "เป็นเวลา 3 วัน", "duration"],
   ["กิน 1 เม็ดทันที, กินซ้ำ 2 รายการ ทุกเช้า ทุกเย็น PRN", "ทุกเย็น", "time"]
 ] as const)("keeps the count, time and purpose of a procedure local in %s", (source, text, role) => {
@@ -66,10 +66,40 @@ it.each([
     expect(args?.[0].role).toBe("object");
     expect(args?.[0].text).toContain(thai ? "2 รายการ" : "2 blood tests");
     expect(args).toContainEqual(expect.objectContaining({ role, text }));
+    if (role === "object") {
+      // The opaque companion has no code. The explicit PRN qualifies
+      // the procedure, so it must also survive as its own argument.
+      expect(args).toMatchObject([{ role: "object", text: "2 blood tests" },
+        { role: "time", text: "every morning" }, { role, text, relation: "with" },
+        { role: "manner", text: "PRN" }]);
+      expect(args![2].coding).toBeUndefined();
+      expect(args![2].conceptId).toBeUndefined();
+      for (const locale of ["en", "th"]) {
+        const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+        expect(label.match(/zorbel/giu)).toHaveLength(1);
+        expect(label.match(/as needed|prn|เมื่อจำเป็น/giu)).toHaveLength(1);
+      }
+    }
     expect(nextDueDoses(dosage, query)).toEqual([immediate]);
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
     const label = formatSig(dosage, "long", { locale: thai ? "th" : "en", realizationMode: "normalized" });
     expect(label.toLowerCase()).toContain(text.toLowerCase());
+  }
+});
+
+it("keeps PRN inside an explicitly registered companion name", () => {
+  const name = "Zorbel PRN";
+  for (const dosage of views(lead + "repeat 2 blood tests every morning with " + name, mapped(name))) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+      { role: "object", text: "2 blood tests" }, { role: "time", text: "every morning" },
+      { role: "object", relation: "with", text: name, coding: { code: "map" } }
+    ]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
   }
 });
 

@@ -53,3 +53,37 @@ it.each([
     expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }).split(th)).toHaveLength(2);
   }
 });
+
+it.each([
+  lead + "repeat 2 tablets with Zorbel PRN",
+  lead + "repeat 2 tablets every morning with Zorbel PRN",
+  lead + "repeat the dose every night with Zorbel PRN",
+  lead + "repeat 2 tablets every morning at 08:00 with Zorbel PRN",
+  lead + "retake 2 tablets every morning at 08:00 with Zorbel PRN",
+  "กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด ทุกเช้า พร้อม Zorbel PRN",
+  "กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด ทุกเช้า เวลา 08:00 พร้อม Zorbel PRN"
+])("keeps an uncoded companion and its indication on the same repeat in %s", source => {
+  const options = source.includes("retake") ? { instructionActionMap: { retake } } : undefined;
+  for (const dosage of views(source, options)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    const args = row.syntax!.instructionGraph!.actions[0].args;
+    const companions = args.filter(arg => arg.relation === "with");
+    expect(companions).toMatchObject([{ role: "object", text: "Zorbel" }]);
+    expect(companions[0].coding).toBeUndefined();
+    expect(companions[0].conceptId).toBeUndefined();
+    expect(args[args.length - 1]).toMatchObject({ role: "manner", text: "PRN" });
+    if (source.includes("08:00"))
+      expect(args).toContainEqual(expect.objectContaining({ role: "time", text: "08:00" }));
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    for (const locale of ["en", "th"]) {
+      const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+      expect(label.match(/zorbel/giu)).toHaveLength(1);
+      if (locale === "en") expect(label.match(/as needed/giu)).toHaveLength(1);
+    }
+  }
+});
