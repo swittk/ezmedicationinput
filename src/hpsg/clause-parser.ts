@@ -1,7 +1,7 @@
 import { selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
 import { measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalDaughterDomains } from "./clinical-daughter-domains";
-import { procedureSequenceDomains } from "./procedure-sequence-domains";
+import { procedureSequenceDomains, scheduledProcedureRoot } from "./procedure-sequence-domains";
 import { guardedDirectiveDomains } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, selectedDirectiveDomains } from "./directive-domains";
 import { calendarPositionDomains } from "./calendar-position-domains";
@@ -4171,7 +4171,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
     return scalarCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ??
       clinicalDaughterDomains(context, starts)?.complete(UNIFY_ADJACENT) ??
-      guardedCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE);
+      guardedCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ?? scheduledProcedureRoot(context, starts, UNIFY_ADJACENT);
   },
   independentMembers(context, starts) {
     const indicated = context.clinicalCache.indicationSuccessor;
