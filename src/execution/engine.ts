@@ -1174,6 +1174,12 @@ function unresolvedExplicitEventSupply(): never {
   throw new MedicationQuantityCalculationError("timing-required",
     "The remaining explicit events have only year or month precision or an unresolved event offset; supply calculation requires a resolved administration date.");
 }
+function dailyPrnAllowance(repeat?: CanonicalRecurrence): number | undefined {
+  return repeat?.period === 1 && repeat.periodUnit === DurationUnit.Day &&
+    (repeat.periodMax === undefined || repeat.periodMax === repeat.period) &&
+    (repeat.frequencyMax === undefined || repeat.frequencyMax === repeat.frequency)
+    ? positiveInteger(repeat.frequency) : undefined;
+}
 function exactTimingEventOccurrences(
   timing: CanonicalTiming,
   repeat: CanonicalRecurrence | undefined,
@@ -1188,7 +1194,10 @@ function exactTimingEventOccurrences(
   quantityEstimation = false,
   eventStatus?: ExplicitEventStatus,
   dateEligibility?: Pick<ExplicitEventStatus, "eligibleDate" | "eligibleDateOffsetMs">,
-  capture = false
+  capture = false,
+  daily?: number,
+  prn?: Pick<PhaseCountOptions, "countedActualTimes" | "calendarEligibility" | "eligibleFrom">,
+  admission?: GuardedClockAdmission
 ): Occurrence[] | undefined {
   if (!timing.explicitEvents?.length) return undefined;
   const whenCodes = repeat?.anchors ?? [];
@@ -1203,7 +1212,15 @@ function exactTimingEventOccurrences(
   const calendarDays = dayOfMonth ? { dayOfMonth } : undefined;
   const candidates: Date[] = [];
   const origins = capture ? new Map<Date, DueDoseOrigin[]>() : undefined;
-  const record = (candidate: Date, value: string, entry?: ExpandedTime) => {
+  // A resolved offset may move a dated dose across midnight. Use its
+  // source day only when that instant selects one unambiguous day.
+  const sourceDays = daily ? new Map<number, number | null>() : undefined;
+  const record = (candidate: Date, value: string, entry?: ExpandedTime, source = candidate) => {
+    if (sourceDays) {
+      const day = getLocalDayNumber(source, timeZone), time = candidate.getTime();
+      const previous = sourceDays.get(time);
+      sourceDays.set(time, previous === undefined || previous === day ? day : null);
+    }
     if (!expanded.length && eventStatus?.outsideWindow !== undefined && (candidate < begin || queryEnd && candidate >= queryEnd))
       eventStatus.outsideWindow++;
     candidates.push(candidate);
@@ -1363,7 +1380,7 @@ function exactTimingEventOccurrences(
       if (expanded.length) {
         for (const entry of expanded) {
           const target = resolveExpandedTime(day, entry, timeZone);
-          if (target) record(target, value, entry);
+          if (target) record(target, value, entry, day);
         }
       } else if (!unresolvedOffset) {
         record(day, value);
@@ -1377,6 +1394,14 @@ function exactTimingEventOccurrences(
   const countCap = repeat ? repeatOccurrenceCap(repeat) : undefined;
   candidates.sort((left, right) => left.getTime() - right.getTime());
   const unique: Date[] = [];
+  const used = daily ? new Map<number, number>() : undefined;
+  const sourceDay = (date: Date) => sourceDays?.get(date.getTime()) ?? getLocalDayNumber(date, timeZone);
+  if (used && prn?.countedActualTimes) for (const at of prn.countedActualTimes) {
+    if (orderedAt && at < orderedAt.getTime() || prn.eligibleFrom && at < prn.eligibleFrom.getTime() ||
+        courseEnd && at >= courseEnd.getTime()) continue;
+    const day = sourceDay(new Date(at));
+    used.set(day, (used.get(day) ?? 0) + 1);
+  }
   let historicalCount = 0;
   let previousTime: number | undefined;
   for (const candidate of candidates) {
@@ -1404,6 +1429,17 @@ function exactTimingEventOccurrences(
     }
     if (orderedAt && candidate < orderedAt) continue;
     if (courseEnd && candidate >= courseEnd) continue;
+    if (daily && used) {
+      // Finish coincident origins above before stopping the guard at its
+      // accepted limit. Never ask about a subsequent unused opportunity.
+      if (admission && (unique.length >= admission.limit ||
+          admission.through !== undefined && time > admission.through)) break;
+      const day = sourceDay(candidate), admitted = used.get(day) ?? 0;
+      if (admitted >= daily || prn?.countedActualTimes?.has(time)) continue;
+      // A rejected opportunity cannot spend an as-needed allowance.
+      if (prn?.calendarEligibility && !prn.calendarEligibility(candidate)) continue;
+      used.set(day, admitted + 1);
+    }
     unique.push(candidate);
   }
   // Actual records can prove that no allowance remains for unresolved dates.
@@ -7825,6 +7861,9 @@ function nextDueDosesSingle(
   if (!timeZone) {
     throw new Error("Configuration with a valid timeZone is required");
   }
+  // Resolving a range for execution does not make it an authored daily cap.
+  const datedDaily = dosage.asNeeded && dosage.schedule?.explicitEvents?.length
+    ? dailyPrnAllowance(dosage.schedule.recurrence) : undefined;
   dosage = prepareBestEffortTiming(dosage);
   const capContext = (options as Partial<CanonicalSupplyOptions>).context;
   const requireExactPeriod = !(options as PhaseCountOptions).quantityEstimation;
@@ -7999,7 +8038,8 @@ function nextDueDosesSingle(
       requiresCompleteSupplyTiming(options),
       (options as PhaseCountOptions).explicitEventStatus,
       (options as PhaseCountOptions).explicitEventDateEligibility,
-      !!detail
+      !!detail,
+      datedDaily, options as PhaseCountOptions, clockAdmission
     );
     if (exactEvents !== undefined) {
       return exactEvents;
@@ -9113,10 +9153,7 @@ function visitClockOccurrences(
   // An exact daily PRN frequency limits the admitted doses on a
   // source day. One anchor can expand to several clinic clocks. Use
   // the resolved opportunities and history in this same period ledger.
-  const daily = asNeeded && repeat.period === 1 && repeat.periodUnit === DurationUnit.Day &&
-    (repeat.periodMax === undefined || repeat.periodMax === repeat.period) &&
-    (repeat.frequencyMax === undefined || repeat.frequencyMax === repeat.frequency)
-    ? positiveInteger(repeat.frequency) : undefined;
+  const daily = asNeeded ? dailyPrnAllowance(repeat) : undefined;
   const frequency = (repeat.periodUnit === DurationUnit.Week || wholeWeeks !== undefined || frequencyPeriodMonths !== undefined) &&
     calendarAllowanceApplies
     ? positiveInteger(repeat.frequency ?? (defaultForPeriod ? 1 : undefined)) : undefined;
@@ -10772,6 +10809,9 @@ function calculateTotalUnitsSingle(
       ? recordedCountInWindow(options.priorDoseTimes, effectiveOrderedAt ?? boundsStart, countFrom) : undefined;
     const suppliedPriorCount = options.priorCount === undefined ? recordedPriorCount ?? 0 : Math.floor(options.priorCount);
     const derivePriorCount = options.priorCount === undefined && !dosage.asNeeded && recordedPriorCount === undefined;
+    const countedActualTimes = (options as PhaseCountOptions).countedActualTimes ??
+      (dosage.asNeeded && options.priorDoseTimes?.length ? new Set(options.priorDoseTimes.map(
+        value => coerceDate(value, "priorDoseTimes").getTime())) : undefined);
     const exactEvents = dosage.schedule
       ? exactTimingEventOccurrences(
           dosage.schedule,
@@ -10784,7 +10824,9 @@ function calculateTotalUnitsSingle(
           100000,
           suppliedPriorCount,
           derivePriorCount,
-          true, undefined, undefined, false
+          true, undefined, undefined, false,
+          dosage.asNeeded ? dailyPrnAllowance(sourceDosage.schedule?.recurrence) : undefined,
+          { countedActualTimes, eligibleFrom: (options as PhaseCountOptions).eligibleFrom }
         )
       : undefined;
     // An unresolved one-time activity has no generated event history.
@@ -10805,9 +10847,7 @@ function calculateTotalUnitsSingle(
             derivePriorCount && !unresolvedOneTimeActivity,
             (options as PhaseCountOptions).eligibleFrom,
             (options as PhaseCountOptions).clockOrigin,
-            (options as PhaseCountOptions).countedActualTimes ??
-              (dosage.asNeeded && options.priorDoseTimes?.length ? new Set(options.priorDoseTimes.map(
-                value => coerceDate(value, "priorDoseTimes").getTime())) : undefined),
+            countedActualTimes,
             (options as PhaseCountOptions).clockReview
           );
   }
