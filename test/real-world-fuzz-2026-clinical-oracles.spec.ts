@@ -91,7 +91,21 @@ describe("manually specified clinical semantic oracles for the independent 200-c
         expect(Boolean(
           dosage.doseAndRate?.length || dosage.timing || dosage.route || dosage.site || dosage.text
         )).toBe(true);
-        if (oracle.review === "calendar-start-after-end") {
+        if (oracle.review === "timing-code-repeat-conflict") {
+          expect(dosage.timing?.code).toMatchObject({ text: "OD BID", coding: [{ code: "QD" }] });
+          expect(repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+          const error = expect.objectContaining({ code: oracle.review });
+          for (const input of [parsed, parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+            JSON.parse(JSON.stringify(parsed.fhirNext)), JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course)))]) {
+            expect(() => nextDueDoses(input, { ...options, limit: 12 })).toThrowError(error);
+            expect(() => calculateTotalUnits({ ...options, dosage: input })).toThrowError(error);
+            for (const locale of ["en", "th"]) {
+              const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
+              expect(label).toContain("OD BID");
+              expect(label).toContain(locale === "en" ? "Timing requires review" : "ต้องตรวจสอบช่วงเวลา");
+            }
+          }
+        } else if (oracle.review === "calendar-start-after-end") {
           expect(repeat?.boundsPeriod).toEqual({
             start: "2026-11-08", end: "2026-11-01"
           });
