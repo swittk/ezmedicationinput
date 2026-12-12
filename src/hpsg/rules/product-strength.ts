@@ -3,7 +3,7 @@ import { getDoseUnitKind } from "../../unit-lexicon";
 import { getUnitCategory } from "../../utils/units";
 import { attachedNumberUnitAt } from "../lexical-classes";
 import { productStrength } from "../lexical-classes.json";
-import { directDoseUnitAfter, clinicalMassTerm, normalizeClinicalDoseUnit, quantityTokenAvailable } from "../quantity-lexicon";
+import { directDoseUnitAfter, doseNumberValue, dottedDoseUnitAt, clinicalMassTerm, normalizeClinicalDoseUnit, quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgClauseContext } from "../rule-context";
 import { lexicalSign, type HpsgInstructionFeature, type HpsgSign } from "../signature";
 
@@ -104,23 +104,50 @@ export function countedStrengthPresentation(
   });
 }
 
+function productExtent(context: HpsgClauseContext, start: number, previousEnd: number, unit: string) {
+  if (!quantityTokenAvailable(context, start)) return;
+  const next = context.tokens[start];
+  const enclosed = next.parenthesis;
+  if (!enclosed && productStrength.connectors.indexOf(next.lower) < 0) return;
+  const volume = getUnitCategory(unit) === "volume";
+  if (!volume && getDoseUnitKind(unit) !== "counted_presentation") return;
+  if (enclosed && enclosed.previousEnd !== previousEnd) return;
+  const first = enclosed ? start : start + 1;
+  const end = strengthEnd(context, first, volume, enclosed?.end);
+  if (!end || enclosed && context.tokens[end - 1].sourceEnd !== enclosed.end) return;
+  return { first, end };
+}
+
+/** The free instruction lexeme cannot finish inside a measured product
+ * nominal. A dotted unit can still terminate a sentence when the following
+ * terms do not complete a strength for the preceding presentation. */
+export function ingredientUnitPeriod(context: HpsgClauseContext, index: number): boolean {
+  const tokens = context.tokens, next = tokens[index + 1];
+  if (index < 4 || next?.original !== "/" && next?.original !== "+" ||
+      !(productStrength.dottedUnits as Readonly<Record<string, string>>)[tokens[index - 1].lower]) return false;
+  const first = index - 2;
+  const start = tokens[first].parenthesis ? first : first - 1;
+  const previous = tokens[start - 1];
+  const dotted = previous.original === ".";
+  const form = dotted ? start - 2 : start - 1;
+  const amount = doseNumberValue(tokens[form - 1]);
+  if (!amount || amount <= 0 || !quantityTokenAvailable(context, form - 1)) return false;
+  const unit = dotted ? dottedDoseUnitAt(tokens, form) : directDoseUnitAfter(context, form)?.unit;
+  const extent = unit && productExtent(context, start, previous.sourceEnd, unit);
+  return !!extent && extent.end > index + 2;
+}
+
 /** Keep the unmodified Amount available. Only this longer daughter
  * attaches the parenthesized or governed strength to that presentation. */
 export function presentationWithStrength(context: HpsgClauseContext, amount: HpsgSign): HpsgSign | undefined {
   const start = amount.span.end;
   if (start >= context.limit) return;
-  const next = context.tokens[start];
-  const enclosed = next.parenthesis;
-  if (!enclosed && productStrength.connectors.indexOf(next.lower) < 0) return;
   const dose = amount.synsem.head.dose;
   if (!dose?.unit || !dose.value || dose.actionBinding || dose.clinicalQuantity ||
-      dose.unresolvedAmount || !quantityTokenAvailable(context, start)) return;
-  const volume = getUnitCategory(dose.unit) === "volume";
-  if (!volume && getDoseUnitKind(dose.unit) !== "counted_presentation") return;
-  if (enclosed && enclosed.previousEnd !== amount.tokens[amount.tokens.length - 1].sourceEnd) return;
-  const first = enclosed ? start : start + 1;
-  const end = strengthEnd(context, first, volume, enclosed?.end);
-  if (!end || enclosed && context.tokens[end - 1].sourceEnd !== enclosed.end) return;
+      dose.unresolvedAmount) return;
+  const extent = productExtent(context, start, amount.tokens[amount.tokens.length - 1].sourceEnd, dose.unit);
+  if (!extent) return;
+  const { first, end } = extent;
   const modifier = strengthDescription(context, first, end);
   const rule = "hpsg.lex.dose.productStrength";
   const complement = lexicalSign({ type: "instruction-sign", rule, lexicalCategory: "instruction",

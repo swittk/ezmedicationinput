@@ -2,6 +2,7 @@ import { recurringEventLabels } from "../../locale-realization";
 import { canPlanNativeUnification, nativeDependencyOptions } from "../native-unification-context";
 import { selectDirectEventAnchors, selectEventDaughters } from "../action-scope";
 import { directActionNominalSign, phaseAdjustmentAt } from "./core-rules";
+import { ingredientUnitPeriod } from "./product-strength";
 import { hasOpenInstructionDirective, scopeOpaqueDirectiveInstruction } from "../action-directives";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseConditionMarkerAt } from "../constructions";
 import { precedingMedicationAmountEnd, quantityTokenAvailable, plainClinicalNumberAt, doseUnitIndexAfter } from "../quantity-lexicon";
@@ -3163,6 +3164,9 @@ function matchLicensedInstructionBody(
           coordinationConnectorKind(normalizeTokenLower(context.tokens[cursor - 1])) !== "disjunction" &&
             independentInstructionHeadAt(context, cursor))) break;
       if (isInstructionSeparator(context, cursor) && bodyTokens.length) {
+        // The abbreviation internal to a complete product qualifier cannot
+        // close an independent opaque instruction inside that same nominal.
+        if (token.original === "." && !selectedFrame && ingredientUnitPeriod(context, cursor)) return [];
         break;
       }
       // A complete negative accompaniment cannot absorb a following PRN or
