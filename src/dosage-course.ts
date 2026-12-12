@@ -2994,6 +2994,17 @@ export function isModeledR6ConditionLogic(extension: FhirR6Extension): boolean {
   return modeled(predicate) && isMedicationCondition(decodeConditionPredicate(predicate));
 }
 
+/** An enclosing label can narrow the observation independently of the
+ * predicate. Only its own wording or the generated label is redundant. */
+export function conditionLogicCoversWording(condition: MedicationCondition, text: string): boolean {
+  if (condition.kind === "measurement" || condition.kind === "state" || condition.kind === "text")
+    return condition.text?.trim() === text;
+  if (condition.kind !== "not" && condition.conditions.length === 1 &&
+      conditionLogicCoversWording(condition.conditions[0], text)) return true;
+  const locale = inferMedicationLocale(text);
+  return appendClinicalConditionText("", condition, resolveCourseLanguage(locale), locale).trim() === text;
+}
+
 /** Preserve unmatched step metadata as structured source, not JSON text.
  * @param step Original editable course-step metadata.
  */

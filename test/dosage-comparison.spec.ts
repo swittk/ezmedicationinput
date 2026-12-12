@@ -27,6 +27,26 @@ describe("public dosage comparison", () => {
       expectResult(parsed, other, "equivalent");
   });
 
+  it("keeps the outer observation context independent of a shared R6 predicate", () => {
+    const row = dose();
+    setDosageCondition(row, { kind: "all", conditions: [
+      { kind: "measurement", name: "sbp", operation: "lt", value: 90, unit: "mmHg", text: "SBP < 90 mmHg" }
+    ] });
+    const original = fresh(toDosageDetails([row]));
+    const qualified = (text: string) => {
+      const result = fresh(original);
+      result.step![0].component![0].condition![0].text = text;
+      return result;
+    };
+    const standing = qualified("SBP < 90 mmHg while standing"), seated = qualified("SBP < 90 mmHg while seated");
+    expectResult(original, qualified("SBP < 90 mmHg"), "equivalent");
+    expectResult(standing, fresh(standing), "equivalent");
+    expectResult(standing, seated, "indeterminate");
+    expectResult(seated, original, "indeterminate");
+    expect(compareDosages(standing, seated, { policy: { unknownContent: "exact" } }).status).toBe("different");
+    expect(combineMultilingualDosages({ en: standing, th: seated }).ok).toBe(false);
+  });
+
   it("retains changed amounts and sites as clinical differences", () => {
     expectResult(dose(1), dose(2), "different");
     expectResult(parseSig("Instill 1 drop in the left eye daily"), parseSig("Instill 1 drop in the right eye daily"), "different");

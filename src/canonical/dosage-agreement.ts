@@ -1,5 +1,5 @@
 import {
-  DOSAGE_CONDITION_R6_LOGIC_URL, isModeledR6ConditionLogic,
+  DOSAGE_CONDITION_R6_LOGIC_URL, isModeledR6ConditionLogic, conditionLogicCoversWording,
   COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, DOSAGE_ALTERNATIVE_CHOICE_URL,
   DOSAGE_CONDITION_R5_URL, DOSAGE_DETAILS_R5_URL, DOSAGE_EXCLUDED_DATES_R5_URL,
   PARALLEL_COMPONENT_PHASE_ORIGIN_URL, getDosageCondition, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL,
@@ -1111,10 +1111,20 @@ function compareModifiers(
 }
 
 /** The native text fallback is a display value, not the identity of an unknown R6 condition choice. */
-function unmodeledConditions(a: CanonicalAdministration) {
-  const source = a.provenance?.retained?.condition ?? (a.provenance?.data as FhirR6Dosage | undefined)?.condition;
-  return (source ?? []).filter(condition => {
+function conditionSources(a: CanonicalAdministration) {
+  return a.provenance?.retained?.condition ?? (a.provenance?.data as FhirR6Dosage | undefined)?.condition;
+}
+
+function unmodeledConditions(source: ReturnType<typeof conditionSources>, other: typeof source) {
+  let qualifiers: string[] | undefined;
+  const opaque = (source ?? []).filter((condition, index) => {
     const native = getDosageCondition({ condition: [condition] });
+    // The typed predicate owns its generated wording. Independent context
+    // on the enclosing R6 condition must agree before merging or comparing.
+    const text = condition.text?.trim();
+    if (native && text && text !== other?.[index]?.text?.trim() &&
+        condition.extension?.some(entry => entry.url === DOSAGE_CONDITION_R6_LOGIC_URL) &&
+        !conditionLogicCoversWording(native, text)) (qualifiers ??= [])[index] = text;
     const details = condition.details;
     if (native?.kind === "text" || condition.modifierExtension?.length) return true;
     if (!details?.coding?.length) return false;
@@ -1122,6 +1132,7 @@ function unmodeledConditions(a: CanonicalAdministration) {
       !equalStructuredValues(details.coding[0], native.finding) ||
       Object.keys(details).some(key => key !== "text" && key !== "coding");
   });
+  return { opaque, qualifiers };
 }
 
 /** Keep concurrency order from the primary. Different sites give a stable member identity across independently supplied wire order. */
@@ -1268,11 +1279,21 @@ function canonicalCourseDifference(
         state.uncertainty = true;
         state.diagnostics?.push(conflict);
       }
-      const primaryConditions = unmodeledConditions(first), otherConditions = unmodeledConditions(translated);
-      if (state?.policy.unknownContent === "indeterminate" && (primaryConditions.length || otherConditions.length))
-        uncertain(state, comparisonPath(state, memberPath, "condition"), primaryConditions, otherConditions, "unknown-content");
-      else if (state?.policy.unknownContent !== "ignore" && !equalStructuredValues(primaryConditions, otherConditions))
-        return differenceAt(state, comparisonPath(state, memberPath, "condition"), primaryConditions, otherConditions);
+      const source = conditionSources(first), other = conditionSources(translated);
+      if (source?.length || other?.length) {
+        const { opaque: primaryConditions, qualifiers } = unmodeledConditions(source, other);
+        const { opaque: otherConditions, qualifiers: otherQualifiers } = unmodeledConditions(other, source);
+        if ((qualifiers || otherQualifiers) && state?.policy.unknownContent !== "ignore") {
+          const slot = comparisonPath(state, memberPath, "condition.text");
+          if (state?.policy.unknownContent === "indeterminate")
+            uncertain(state, slot, qualifiers, otherQualifiers, "uncompared-modifier");
+          else return differenceAt(state, slot, qualifiers, otherQualifiers, state ? "different-meaning" : "unpaired-text");
+        }
+        if (state?.policy.unknownContent === "indeterminate" && (primaryConditions.length || otherConditions.length))
+          uncertain(state, comparisonPath(state, memberPath, "condition"), primaryConditions, otherConditions, "unknown-content");
+        else if (state?.policy.unknownContent !== "ignore" && !equalStructuredValues(primaryConditions, otherConditions))
+          return differenceAt(state, comparisonPath(state, memberPath, "condition"), primaryConditions, otherConditions);
+      }
       if (state && (first.contextIssue || translated.contextIssue))
         uncertain(state, memberPath, first, translated, "unknown-value");
       hasTypedAdministration ||= Boolean(administrationHasAmountFacts(first) || first.schedule?.recurrence?.period !== undefined ||
