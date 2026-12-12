@@ -17,7 +17,7 @@ import { independentlyGuardedConjunct } from "./action-scope";
 import { hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation } from "./instruction-relations";
-import { ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
+import { procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -3108,11 +3108,14 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
           index++;
         }
         if (!procedure || !indicated) return actions[actions.length - 1].span.end <= edge.start;
-        return selectedActionOrigin(actions[actions.length - 1]) === procedure &&
+        const step = actions[actions.length - 1];
+        return selectedActionOrigin(step) === procedure &&
           (!!v.temporal?.independentCadence && range?.start === indicated.range.start && range.end === indicated.range.end ||
-            !!v.temporal?.constraints?.some(c => c.selectedScope === "procedure" && c.owner === actions[actions.length - 1] &&
-              c.argument?.role === AdviceArgumentRole.Time && c.sourceRange.start >= procedure.span.end &&
-              c.sourceRange.end === indicated.range.end && c.owner.args.indexOf(c.argument) >= 0));
+            !!v.temporal?.constraints?.some(c => {
+              const need = procedureIndicationAfter(step, c);
+              return !!need && c.sourceRange.start >= procedure.span.end &&
+                need.start === indicated.range.start && need.end === indicated.range.end;
+            }));
       }
       if (!shared || !u.members.length || localSite && u.members[1]?.sourceRange.start === source)
         return selectedInstruction(u);
@@ -4284,13 +4287,29 @@ function selectedTerminalQualifiers(context: HpsgClauseContext, starts: LexicalB
   if (!transfer) return;
   let timeStart = transition.span.end;
   while (timeStart < end && tokens[timeStart].sourceStart < owner.span.end) timeStart++;
-  const rhythm = starts[timeStart]?.length === 1 ? starts[timeStart]![0].sign : undefined;
-  const schedule = rhythm?.synsem.head.schedule, time = schedule?.sourceRanges?.[0];
-  const needStart = rhythm?.span.end ?? end;
+  // The complete recurrence has to meet the actual indication.
+  // Keep its shorter cadence and interval governor in the same cell.
+  let rhythm: HpsgSign | undefined, interior = 0;
+  for (const { sign } of starts[timeStart] ?? []) {
+    if (!sign || sign.synsem.valence.prn) return;
+    if (sign.synsem.head.schedule && starts[sign.span.end]?.some(next =>
+        next.sign?.span.end === end && next.sign.synsem.valence.prn)) {
+      if (rhythm) return;
+      rhythm = sign;
+    } else {
+      if (!sign.synsem.head.schedule && (sign.type !== "connector-sign" ||
+          sign.synsem.cont.instructionRelationMarkers?.length || sign.synsem.cont.coordinationMarker)) return;
+      interior = Math.max(interior, sign.span.end);
+    }
+  }
+  if (!rhythm || interior >= rhythm.span.end) return;
+  const schedule = rhythm.synsem.head.schedule, time = schedule?.sourceRanges?.[0];
+  const needStart = rhythm.span.end;
   const need = starts[needStart]?.length === 1 ? starts[needStart]![0].sign : undefined;
-  const frequency = schedule?.frequency, prn = need?.synsem.valence.prn, indication = prn?.sourceRange;
-  if (!rhythm || !schedule || !time || schedule.sourceRanges?.length !== 1 || !frequency ||
-      schedule.activityTiming?.length || schedule.timeOfDay?.length ||
+  const prn = need?.synsem.valence.prn, indication = prn?.sourceRange;
+  if (!schedule || !time || schedule.sourceRanges?.length !== 1 || !schedule.period || !schedule.periodUnit ||
+      !rhythm.synsem.valence.temporal?.independentCadence || time.start !== tokens[timeStart].sourceStart ||
+      time.end !== tokens[needStart - 1].sourceEnd || schedule.activityTiming?.length || schedule.timeOfDay?.length ||
       !need || need.span.end !== end || !prn?.enabled || prn.conditional || prn.reasonText ||
       prn.reasons?.length || !indication || time.end > indication.start) return;
   for (let i = timeStart + 1; i < end; i++) for (const { sign } of starts[i] ?? []) {

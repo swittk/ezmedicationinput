@@ -27,8 +27,8 @@ import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem, localPreparationSchedule } from "./unification";
-import { internalPreparationCadence } from "./cadence-argument";
-import { intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
+import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
+import { selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
@@ -7567,18 +7567,20 @@ function closeProcedureIndication(member: HpsgUtteranceMember, context: HpsgClau
       edge.from.action === amountOwner && edge.to.action === target &&
       amountOwner.span.end <= edge.sourceRange.start && edge.sourceRange.end <= target.span.start) { linked = true; break; }
   if (!linked) return member;
-  const span = { start: recurrence.start, end: range.end };
-  const text = context.deps.sourceText(span.start, span.end), fullText = context.deps.sourceText(target.span.start, span.end);
-  if (!text || !fullText) return member;
-  const time: AdviceArgument = { role: AdviceArgumentRole.Time, text, span, authoredPhrase: true };
-  const frame = preserveSelectedActionOrigin(target, { ...target, args: target.args.concat(time),
-    span: { start: target.span.start, end: span.end }, sourceText: fullText });
+  // The cadence and its independent indication retain their own
+  // lexical ranges even if the complete member formed first.
+  const manner = prn.instructionArguments?.length === 1 ? prn.instructionArguments[0] : undefined;
+  if (manner?.role !== AdviceArgumentRole.Manner ||
+      manner.span?.start !== range.start || manner.span.end !== range.end) return member;
+  const time = selectedCadenceTimeArgument(s, recurrence, target.args,
+    context.deps.sourceText(recurrence.start, recurrence.end));
+  const frame = selectLocalActionAdjuncts(target, [time, manner], range.end, context.deps.sourceText, prn);
   const selected = publishSelectedAdministrationAction(s, method, frame, actions!.slice(0, -1).concat(frame));
   const result = changedMember(member, { ...selected, head: { ...selected.head, schedule: undefined },
     valence: { ...selected.valence, prn: undefined, temporal: { ...temporal,
       recurrenceRanges: undefined, independentCadence: undefined, independentFrequency: undefined,
       dailyFrequencyDefault: undefined, countCadences: undefined,
-      constraints: [...(temporal.constraints ?? []), { sourceRange: span, value: schedule, owner: frame, argument: time,
+      constraints: [...(temporal.constraints ?? []), { sourceRange: recurrence, value: schedule, owner: frame, argument: time,
         selectedScope: "procedure" }] } } });
   closedProcedureIndications.set(member, result);
   context.clinicalCache.procedureIndication = true;

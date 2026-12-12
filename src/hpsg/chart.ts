@@ -1,6 +1,6 @@
 import { compareAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
 import { completeSpanPaths, constraintForest } from "./constraint-forest";
-import { intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { ownsProcedureIndication, procedureIndicationAfter, intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { codingEquivalent } from "../instruction-graph-ownership";
 import { AdviceArgumentRole, AdviceForce, AdviceRelation, type CanonicalInstructionCondition } from "../types";
 import { hasAdviceArgumentFacts } from "../advice";
@@ -256,6 +256,8 @@ export function ownedClinicalSourceRanges(
       for (const argument of action.args) {
         if (argument.span && (argument.role === AdviceArgumentRole.Site ||
             shared && argument.role === AdviceArgumentRole.Destination ||
+            binding?.preparation && binding.administration && binding.administration !== action &&
+              argument.role === AdviceArgumentRole.Manner && ownsProcedureIndication(action, argument) ||
             includeIntrinsicHeads && argument.role === AdviceArgumentRole.Duration &&
             argument === selectedActionLocalDuration(action))) ranges.push(argument.span);
       }
@@ -606,9 +608,8 @@ export function completesProceduralIndication(candidate: HpsgSign, incumbent: Hp
     const target = a.valence.instructionActions?.[a.valence.instructionActions.length - 1];
     if (!amount?.preparation || !amount.administration || a.head.schedule || a.valence.prn || !target) continue;
     for (const value of a.valence.temporal?.constraints ?? []) {
-      if (value.selectedScope !== "procedure" || value.owner !== target || !value.argument ||
-          value.argument.span?.start !== value.sourceRange.start || value.argument.span.end !== value.sourceRange.end ||
-          target.args.indexOf(value.argument) < 0) continue;
+      const need = procedureIndicationAfter(target, value);
+      if (!need) continue;
       for (let j = 0; j < (other?.length ?? 1); j++) {
         const b = other?.[j].synsem ?? incumbent.synsem, prior = b.head.dose?.actionBinding;
         const same = b.valence.instructionActions?.[b.valence.instructionActions.length - 1];
@@ -616,8 +617,8 @@ export function completesProceduralIndication(candidate: HpsgSign, incumbent: Hp
         if (prior?.administration && prior.argument === amount.argument &&
             selectedActionOrigin(prior.administration) === selectedActionOrigin(amount.administration) &&
             same && selectedActionOrigin(same) === selectedActionOrigin(target) &&
-            prn?.end === value.sourceRange.end && cadence?.length === 1 &&
-            cadence[0].start === value.sourceRange.start && cadence[0].end <= prn.start) return true;
+            prn?.start === need.start && prn.end === need.end && cadence?.length === 1 &&
+            cadence[0].start === value.sourceRange.start && cadence[0].end === value.sourceRange.end) return true;
       }
     }
   }

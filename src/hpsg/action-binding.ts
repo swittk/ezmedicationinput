@@ -288,6 +288,23 @@ export function ownsProcedureIndication(frame: AdviceFrame, manner: AdviceArgume
   return bindings.get(frame)?.localPrn === manner;
 }
 
+/** A selected procedure owns two adjacent complements. Its cadence
+ * constraint points at the actual Time, and the indication is the
+ * independently bound Manner on that very same Action. */
+export function procedureIndicationAfter(
+  action: AdviceFrame, cadence: HpsgScheduleConstraintDaughter
+): TextRange | undefined {
+  const time = cadence.argument;
+  if (cadence.selectedScope !== "procedure" || cadence.owner !== action ||
+      time?.role !== AdviceArgumentRole.Time || time.span?.start !== cadence.sourceRange.start ||
+      time.span.end !== cadence.sourceRange.end) return;
+  const index = action.args.indexOf(time);
+  if (index < 0) return;
+  const manner = action.args[index + 1];
+  if (manner?.role === AdviceArgumentRole.Manner && manner.span &&
+      time.span.end <= manner.span.start && ownsProcedureIndication(action, manner)) return manner.span;
+}
+
 /** A trailing indication can select a procedure's direct complement
  * or its following cadence. At a measured boundary the actual source
  * must also establish adjacency for a bare indication. */
@@ -399,6 +416,43 @@ export function prnRepeatChoice(synsem: HpsgSynsem): boolean {
     selectedActionOrigin(edge.right) === selectedActionOrigin(actions[1]));
 }
 
+/** The direct adjunct and the completed utterance select the same
+ * lexical PRN daughter. The argument array is local to this construction. */
+export function selectLocalActionAdjuncts(
+  owner: AdviceFrame, arguments_: AdviceArgument[], end: number,
+  sourceText: (start: number, end: number) => string, prn: HpsgSynsem["valence"]["prn"]
+): AdviceFrame {
+  if (prn?.enabled && !prn.conditional) for (let i = 0; i < arguments_.length; i++) {
+    const argument = arguments_[i];
+    // A PRN can be localized only when its entire reason is known.
+    // A single coded subphrase does not license removing the remainder.
+    if (argument.role === AdviceArgumentRole.Manner && (prn.instructionArguments?.indexOf(argument) ?? -1) >= 0) {
+      const component = argument.components?.length === 1 ? argument.components[0] : undefined;
+      const labels = !prn.reasonText && !component ? localAsNeededLabels()
+        : component?.coding && component.text === prn.reasonText && prn.reasons?.length === 1
+        ? defaultSymptomTextTranslations(component.coding.system, component.coding.code, component.text) : undefined;
+      if (labels) {
+        const { authoredPhrase, ...selected } = argument;
+        arguments_[i] = { ...selected, i18n: component ? localAsNeededLabels(labels) : labels };
+      }
+    }
+  }
+  const span = { start: owner.span.start, end };
+  const frame = preserveSelectedActionOrigin(owner, { ...owner,
+    args: [...owner.args, ...arguments_], span, sourceText: sourceText(span.start, span.end) });
+  if (prn?.enabled && !prn.conditional && prn.instructionArguments?.length) {
+    const manner = arguments_.find(argument => argument.role === AdviceArgumentRole.Manner);
+    // A reason after the cadence refines the preceding PRN. The
+    // original indication still licenses that cadence on this Repeat.
+    if (manner) {
+      const binding = bindings.get(frame)!;
+      if (owner.predicate.semanticClass !== "repeat" || !binding.localPrn ||
+          owner.args.indexOf(binding.localPrn) < 0) binding.localPrn = manner;
+    }
+  }
+  return frame;
+}
+
 /** Actual PRN, count and cadence daughters fill the adjacent local action's
  * manner valence. Their selected owner determines execution before projection. */
 export function selectedActionAdjunctDaughters(
@@ -484,21 +538,6 @@ export function selectedActionAdjunctDaughters(
     // selects its local adjunct without authorizing a medication dose.
     const localNeed = references?.length || owner.predicate.semanticClass === "repeat" ||
       owner.polarity !== AdvicePolarity.Negate && !owner.modality;
-    if (localNeed && prn?.enabled && !prn.conditional) for (let i = 0; i < arguments_.length; i++) {
-      const argument = arguments_[i];
-      // A PRN can be localized only when its entire reason is known.
-      // A single coded subphrase does not license removing the remainder.
-      if (argument.role === AdviceArgumentRole.Manner && (prn.instructionArguments?.indexOf(argument) ?? -1) >= 0) {
-        const component = argument.components?.length === 1 ? argument.components[0] : undefined;
-        const labels = !prn.reasonText && !component ? localAsNeededLabels()
-          : component?.coding && component.text === prn.reasonText && prn.reasons?.length === 1
-          ? defaultSymptomTextTranslations(component.coding.system, component.coding.code, component.text) : undefined;
-        if (labels) {
-          const { authoredPhrase, ...selected } = argument;
-          arguments_[i] = { ...selected, i18n: component ? localAsNeededLabels(labels) : labels };
-        }
-      }
-    }
     // A medication occurrence ceiling after a completed Repeat limits
     // the administered dose. It cannot be a second Time on the procedure.
     const localCalendar = cadences?.length && prn?.enabled;
@@ -591,19 +630,7 @@ export function selectedActionAdjunctDaughters(
         remaining[key as keyof HpsgScheduleFeature] !== undefined);
       selectedHead = { ...adjunct.head, schedule: hasValue ? remaining : undefined };
     }
-    const span = { start: owner.span.start, end };
-    const frame = preserveSelectedActionOrigin(owner, { ...owner,
-      args: [...owner.args, ...arguments_], span, sourceText: sourceText(span.start, span.end) });
-    if (localNeed && prn?.enabled && !prn.conditional && prn.instructionArguments?.length) {
-      const manner = arguments_.find(argument => argument.role === AdviceArgumentRole.Manner);
-      // A reason after the cadence refines the preceding PRN. The
-      // original indication still licenses that cadence on this Repeat.
-      if (manner) {
-        const binding = bindings.get(frame)!;
-        if (owner.predicate.semanticClass !== "repeat" || !binding.localPrn ||
-            owner.args.indexOf(binding.localPrn) < 0) binding.localPrn = manner;
-      }
-    }
+    const frame = selectLocalActionAdjuncts(owner, arguments_, end, sourceText, localNeed ? prn : undefined);
     // Rebind the selected reference and its temporal daughters together.
     // Event-local rows retain their own arguments, even with a common origin.
     const selected = publishSelectedActionOccurrences(target, target.head.method,
