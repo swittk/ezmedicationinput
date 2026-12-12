@@ -149,6 +149,32 @@ function collectPredicateRanges(
   if (cursor < end) ranges.push({ start: cursor, end });
 }
 
+/** A separately scoped withholding predicate restricts its own
+ * position without taking the prepared Amount from the application.
+ * Only a closed selector with an actual calendar argument can do so. */
+function terminalApplication(s: HpsgSynsem, receiver: import("../types").AdviceFrame, peer: HpsgSynsem): boolean {
+  const actions = s.valence.instructionActions;
+  if (!actions?.length) return false;
+  const last = actions[actions.length - 1];
+  if (last === receiver) return true;
+  const adjunct = s.cont.clinicalAdjunct, scopes = s.cont.scopedAdministrations;
+  if (actions[actions.length - 2] !== receiver || last.predicate.semanticClass !== "withhold-administration" ||
+      !s.cont.scopeClosed || scopes?.length !== 1 || !adjunct || adjunct.conditionTarget ||
+      adjunct.unresolved || last.args.length !== 1) return false;
+  const scope = scopes[0].condition, bound = scope.boundWithholdingActions;
+  const time = last.args[0], range = time.span;
+  if (scope.frames.length !== 1 || selectedActionOrigin(scope.frames[0]) !== selectedActionOrigin(last) ||
+      scope.targetStart !== last.span.start || scope.targetEnd !== last.span.end ||
+      time.role !== AdviceArgumentRole.Time || !range || !adjunct.evidence.some(e =>
+        e.kind === "calendar-exclusion" && e.ranges.some(r => r.start === range.start && r.end === range.end))) return false;
+  if (adjunct.condition) return bound?.length === 1 && bound[0] === last;
+  // After distribution the unselected position retains the same frame
+  // with an empty binding. Its peer must actually bind that predicate.
+  const selected = peer.cont.scopedAdministrations?.[0]?.condition.boundWithholdingActions;
+  return bound?.length === 0 && !!peer.cont.clinicalAdjunct?.condition &&
+    selected?.length === 1 && selectedActionOrigin(selected[0]) === selectedActionOrigin(last);
+}
+
 export function ownedClinicalSourceRanges(
   sign: HpsgSign, includeIntrinsicHeads = true
 ): Array<{ start: number; end: number }> {
@@ -198,10 +224,7 @@ export function ownedClinicalSourceRanges(
         // Check both ends of the transfer against the other member. The
         // same application owns the patient Site even when its local Time
         // arguments differ. Its preparatory Destination remains distinct.
-        // The application must close both action chains. A following
-        // directive can select a separate target in just one member.
         binding.administration && head.method?.applicationVerb &&
-        valence.instructionActions?.[valence.instructionActions.length - 1] === binding.administration &&
         valence.site?.actionOwner === binding.administration && siteRange &&
         selectedActionOwnsMethod(binding.administration, head.method) &&
         course.members[index].administrationGroup && course.links.some(link => {
@@ -209,10 +232,10 @@ export function ownedClinicalSourceRanges(
               link.condition || link.phaseBoundary || link.recipientDomain) return false;
           const other = course.members[link.to], recipient = other.synsem;
           const amount = recipient.head.dose?.actionBinding, site = recipient.valence.site;
-          const actions = recipient.valence.instructionActions;
           return other.administrationGroup === course.members[index].administrationGroup &&
             amount?.argument === binding.argument && amount.preparation && amount.administration &&
-            actions?.[actions.length - 1] === amount.administration &&
+            terminalApplication(synsem, binding.administration!, recipient) &&
+            terminalApplication(recipient, amount.administration, synsem) &&
             selectedActionOrigin(amount.frame) === selectedActionOrigin(action) &&
             selectedActionOrigin(amount.administration) === selectedActionOrigin(binding.administration!) &&
             recipient.head.method?.applicationVerb && selectedActionOwnsMethod(amount.administration, recipient.head.method) &&
