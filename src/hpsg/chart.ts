@@ -6,7 +6,7 @@ import { AdviceArgumentRole, AdviceForce, AdviceRelation, type CanonicalInstruct
 import { hasAdviceArgumentFacts } from "../advice";
 import type { HpsgEventComplement, HpsgEventSelection } from "./event-constituents";
 import { hasOpenInstructionDirective } from "./action-directives";
-import { hasOpenActionDose, provisionalAmountObject } from "./action-binding";
+import { hasOpenActionDose, provisionalAmountObject, selectedSpatialApplication } from "./action-binding";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import { equalStructuredValues } from "../stable-structure";
 import { equalEventComplement, equalNativeRelationMeaning, equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
@@ -320,10 +320,11 @@ export function ownedClinicalSourceRanges(
                 owner.span.start < link.sourceRange.end || target.range.start < owner.span.start ||
                 binding.administration!.span.end > link.sourceRange.start;
             }) &&
-            valence.site.attachmentClass === "administration" && siteRange && valence.site.locativeGovernor &&
+            valence.site.attachmentClass === "administration" && siteRange &&
             binding.administration.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span &&
-              arg.relation === valence.site?.locativeGovernor && arg.span.start <= siteRange.start &&
-              arg.span.end === siteRange.end && (
+              arg.span.start <= siteRange.start && arg.span.end === siteRange.end &&
+              (valence.site?.locativeGovernor && arg.relation === valence.site.locativeGovernor ||
+                selectedSpatialApplication(valence.site, arg)) && (
                 !!arg.coding?.code && codingEquivalent(arg.coding, valence.site?.coding) ||
                 // An uncoded instruction argument can contain the lexical
                 // Site of this very application. Both select the same
@@ -332,7 +333,8 @@ export function ownedClinicalSourceRanges(
                 !arg.coding && !arg.codings?.length && !arg.conceptId && !arg.components?.length &&
                 !arg.quantity && !arg.relationAlternatives?.length && !!valence.site?.coding?.code &&
                 !valence.site.coordination && !valence.site.destination && !valence.site.locationOnly &&
-                !valence.site.spatialRelation && !valence.site.restrictions?.length &&
+                (!valence.site.spatialRelation || selectedSpatialApplication(valence.site, arg)) &&
+                !valence.site.restrictions?.length &&
                 !binding.administration!.args.some(other => other !== arg && other.role === AdviceArgumentRole.Site))) ||
             distributed ||
             synsem.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then && !edge.implicit &&

@@ -1086,7 +1086,7 @@ export function selectedReciprocalPreparation(
  * An already coded whole, another qualifier or a reason stays open. */
 export function selectedApplicationNeed(patient: AdviceFrame,
   site: HpsgSynsem["valence"]["site"], prn: HpsgSynsem["valence"]["prn"]): AdviceArgument | undefined {
-  if (prn?.reasonText || prn?.lookupRequest || prn?.lookupRequests?.length || prn?.reasons?.length) return;
+  if (site?.spatialRelation || prn?.reasonText || prn?.lookupRequest || prn?.lookupRequests?.length || prn?.reasons?.length) return;
   return selectedApplicationManner(patient, site, prn);
 }
 
@@ -1099,7 +1099,7 @@ function selectedApplicationManner(patient: AdviceFrame,
   if (!prn?.enabled || !source || prn.conditional || prn.triggerPhase || !need ||
       need.role !== AdviceArgumentRole.Manner || need.span?.start !== source.start || need.span.end !== source.end ||
       !site || !range || site.actionOwner && site.actionOwner !== patient || site.coordination ||
-      site.restrictions?.length || site.spatialRelation || site.locationOnly || patient.polarity || patient.modality ||
+      site.restrictions?.length || site.locationOnly || patient.polarity || patient.modality ||
       patient.force !== AdviceForce.Sequence ||
       patient.args.length !== 1 || patient.span.end !== source.end ||
       arg.role !== AdviceArgumentRole.Site || !arg.span || arg.span.start > range.start || arg.span.end !== source.end ||
@@ -1111,6 +1111,26 @@ function selectedApplicationManner(patient: AdviceFrame,
   return arg;
 }
 
+/** A complete anatomical nominal can select a coded spatial complement.
+ * The outer relation belongs to the actual Action, the inner relation
+ * to the lexical Site. Keep both extents and both distinct targets. */
+export function selectedSpatialApplication(site: HpsgSynsem["valence"]["site"], arg: AdviceArgument): boolean {
+  const inner = site?.spatialRelation, range = site?.range, nominal = site?.nominalRange;
+  const head = site?.lookupRequest?.range, owner = site?.actionOwner;
+  if (!inner?.sourceText || !inner.relationCoding?.code || !inner.targetCoding?.code ||
+      !head || !range || !nominal || !site?.coding?.code || !owner ||
+      !arg.relation || arg.relation !== owner.relation || site.locativeGovernor && site.locativeGovernor !== arg.relation ||
+      arg.role !== AdviceArgumentRole.Site || hasAdviceArgumentFacts({ ...arg, relation: undefined }) ||
+      owner.args.length !== 1 || owner.args[0] !== arg ||
+      arg.span?.start !== nominal.start || arg.span.end < nominal.end || nominal.end !== range.end ||
+      range.start !== head.start || head.end <= range.start || head.start < nominal.start ||
+      site.lookupRequest?.spatialRelation !== inner) return false;
+  const offset = range.end - nominal.start - inner.sourceText.length;
+  return offset > head.end - nominal.start &&
+    !arg.text.slice(head.end - nominal.start, offset).trim() &&
+    arg.text.slice(offset, range.end - nominal.start) === inner.sourceText;
+}
+
 /** A provisional Site may include the following modifier. Only a complete
  * selected daughter of the same application can discharge that suffix.
  * Keep the original Action source and publish its exact selected occurrence. */
@@ -1118,14 +1138,16 @@ export function selectPreparedApplicationSite(s: HpsgSynsem, tokens?: HpsgSign["
   const binding = s.head.dose?.actionBinding, patient = binding?.administration;
   const { site, prn, temporal, instructionActions: actions } = s.valence;
   if (!binding?.preparation || !patient || !site?.range || site.actionOwner !== patient || !site.coding?.code ||
-      site.coordination || site.spatialRelation || site.restrictions?.length || site.locationOnly || site.destination ||
-      !site.locativeGovernor || site.attachmentClass !== "administration" || !s.head.method?.applicationVerb ||
+      site.coordination || site.restrictions?.length || site.locationOnly || site.destination ||
+      site.attachmentClass !== "administration" || !s.head.method?.applicationVerb ||
       !selectedActionOwnsMethod(patient, s.head.method) || patient.force !== AdviceForce.Sequence ||
       patient.polarity || patient.modality || patient.args.length !== 1 || !actions ||
       actions[actions.length - 1] !== patient || actions.indexOf(binding.frame) < 0 ||
       binding.frame.args.indexOf(binding.argument) < 0) return s;
   const arg = patient.args[0], span = arg.span, end = site.range.end;
-  if (!span || arg.role !== AdviceArgumentRole.Site || arg.relation !== site.locativeGovernor ||
+  if (!span || arg.role !== AdviceArgumentRole.Site ||
+      (site.spatialRelation ? !selectedSpatialApplication(site, arg) :
+        !site.locativeGovernor || arg.relation !== site.locativeGovernor) ||
       span.start > site.range.start || span.end <= end || span.end !== patient.span.end || arg.authoredPhrase ||
       arg.sourceId || arg.sourceExtensions?.length || arg.text.length !== span.end - span.start ||
       hasAdviceArgumentFacts({ ...arg, relation: undefined })) return s;
