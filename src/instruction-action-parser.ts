@@ -2696,7 +2696,7 @@ function resolveDefaultDirectObjectTimeOrSlot(
     if (counted || measured && boundary > argumentStart && measured.end === offset + parts[boundary - 1].sourceEnd ||
         repeat && end <= c.segmentEnd &&
           (isExplicitPrnClauseLead(parts, end) || indicatedRepeatTimeEnd(parts, end) ||
-            end === c.relIndex && end < c.segmentEnd && isExplicitPrnClauseLead(parts, c.segmentEnd) ||
+            timeEnd === c.relIndex && end < c.segmentEnd && isExplicitPrnClauseLead(parts, c.segmentEnd) ||
             end === c.segmentEnd && PRN_STANDALONE_REASON_LEADS.has(key(parts[end])) && !durationNominalAt(parts, end))) {
       const recurring = recurringEventTime(parts, quantifier, end, input, offset, options, repeat);
       if (recurring) return { matched: true, objectEnd: boundary, measuredManner: manner?.argument,
@@ -5271,7 +5271,12 @@ function appendFrameTemporalTail(
     : temporalIndex >= 0 && relationHasGrammarFeature(temporalRelation, "timeComplement")
       ? timeArgumentsFromParts(parts, temporalIndex + 1, temporalEnd, input, offset, temporalRelation, temporalEnd, options,
           false, definition.semanticClass === "course" || temporalRelation === AdviceRelation.Until) : undefined;
-  const courseCompanion = !nextTimes && definition.semanticClass === "course" && temporalIndex >= 0
+  // An explicit clock can sit between the recurring position
+  // and its governed material. Both remain on the same Repeat.
+  const timedMaterial = !nextTimes && temporalRelation === AdviceRelation.With && temporalIndex > 0 &&
+    definition.semanticClass === "repeat" && !definition.definesDose &&
+    args.some(arg => isClockTimeArgument(arg) && arg.span?.end === offset + parts[temporalIndex - 1].sourceEnd);
+  const courseCompanion = !nextTimes && (definition.semanticClass === "course" || timedMaterial) && temporalIndex >= 0
     ? nominalAccompanimentArgument(parts, temporalIndex + 1, semanticEnd,
         input, offset, temporalRelation, options, duration) ??
       argumentFromParts(parts, temporalIndex + 1, semanticEnd, input,
@@ -5306,7 +5311,8 @@ function appendFrameTemporalTail(
         span: time.span ?? (first && last ? { start: offset + first.sourceStart, end: offset + last.sourceEnd } : undefined)
       });
     }
-  } else if (courseCompanion?.conceptId &&
+  } else if (courseCompanion && (courseCompanion.conceptId ||
+      timedMaterial && courseCompanion.role === AdviceArgumentRole.Substance && courseCompanion.components?.length) &&
       (relationHasSemanticClass(temporalRelation, "accompaniment") ||
         courseCompanion.role === AdviceArgumentRole.MealState &&
           (relationHasSemanticClass(temporalRelation, "temporal") || relationHasSemanticClass(temporalRelation, "locative")))) {
@@ -7579,7 +7585,8 @@ export function instructionActionLexicalCandidates(
             const args = complete?.frame.args;
             if (args && args.length >= 2 && args.some(arg => arg.span?.end === parts[index - 1].sourceEnd &&
                 (isIndicatedRepeatEvent(arg) || !definition.definesDose && repeatAccompaniment(arg) &&
-                  (args.length === 2 || args.some(time => time.authoredPhrase && isLocalRepeatEvent(time))))) &&
+                  (args.length === 2 || args.some(time => isClockTimeArgument(time) ||
+                    time.authoredPhrase && isLocalRepeatEvent(time))))) &&
                 args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Amount ||
                   repeatMedicationReference(arg))) {
               completedValence = complete;
@@ -8414,7 +8421,9 @@ export function instructionActionLexicalCandidates(
         // cadence when a typed adjunct follows. Only an open nominal
         // requires the longer Object on that reading.
         const next: AnnotatedLexToken = parts[cadenceEnd];
-        if (time?.end === cadenceEnd && time.args[0].normalized === nominal.schedule.when[0] &&
+        if (time && time.args[0].span?.end === parts[cadenceEnd - 1].sourceEnd &&
+            (time.end === cadenceEnd || time.end < end && !durationNominalAt(parts, time.end, end)) &&
+            time.args[0].normalized === nominal.schedule.when[0] &&
             (!definition.definesDose || next.kind === LexKind.Word && !next.canonical && !next.annotations &&
               !actionArgumentRelation(key(next)) && !isExplicitPrnClauseLead(parts, cadenceEnd) &&
               !terminalMannerArgument(parts, cadenceEnd, cadenceEnd + 1, sourceText, 0, options))) {

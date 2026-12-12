@@ -476,6 +476,10 @@ export function selectedPrnRepeatTime(action: AdviceFrame): AdviceArgument | und
   if (end === 1 && end < index && isIndicatedRepeatEvent(action.args[0])) return action.args[0];
   if (end >= 2 && repeatCadenceAdjunct(action.args[end - 1]) && isCadenceArgument(action.args[end - 2]))
     return action.args[end - 2];
+  // A governed Substance can follow a clock as well as an
+  // interval. Its presence does not displace the local Time.
+  if (end >= 2 && repeatAccompaniment(action.args[end - 1]) && isIndicatedRepeatEvent(action.args[end - 2]))
+    return action.args[end - 2];
   if (end === 1 || end === 2) {
     const prior = action.args[end - 1];
     if (isElapsedRepeatReference(prior) || isCadenceArgument(prior)) return prior;
@@ -4411,6 +4415,20 @@ export function selectedActionEventsCompatible(
         // complements of Repeat. The second governor cannot modify
         // the first nominal and discharge both arguments by itself.
         const lead = event.daughters[0], last = event.daughters[event.daughters.length - 1];
+        // A meal already consumed as a fixed-clock schedule
+        // qualifier cannot also be an independent Time argument
+        // beside that same clock on a dependent Repeat.
+        if (event.daughters.length === 1 && lead.relation && !lead.quantity &&
+            event.timing && !event.timing.schedule.when?.length && event.timing.arguments.length === 1 &&
+            !actionLexicalValences.get(origin)?.dose) {
+          for (let i = 1; i < origin.args.length; i++) {
+            const clock = origin.args[i - 1], meal = origin.args[i];
+            if (meal.role === AdviceArgumentRole.Time && meal.relation === lead.relation &&
+                meal.span?.end === event.source.end && meal.span.start >= event.source.start &&
+                argumentEventTiming(meal) === lead.nominal.event?.timing &&
+                isClockTimeArgument(clock) && clock.span && clock.span.end <= event.source.start) return false;
+          }
+        }
         if (lead.recurring && last.relation && !last.quantity && !actionLexicalValences.get(origin)?.dose) {
           for (let i = 1; i < origin.args.length; i++) {
             const first = origin.args[i - 1], second = origin.args[i];
