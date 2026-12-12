@@ -1,0 +1,86 @@
+import { expect, it } from "vitest";
+import { AdviceArgumentRole, calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig,
+  toFhirR5Dosages, type ParseOptions } from "../src";
+
+const from = "2027-01-01T00:00:00Z", immediate = "2027-01-01T00:00:00+00:00";
+const query = { from, orderedAt: from, timeZone: "UTC", limit: 6, durationValue: 4, durationUnit: FhirPeriodUnit.Day };
+const lead = "Take 1 tablet now, ";
+function views(source: string, options?: ParseOptions) {
+  const initial = structuredClone(options);
+  const result = parseSig(source, options);
+  expect(options).toEqual(initial);
+  return [result.meta.canonical.course!, structuredClone(toFhirR5Dosages(result.fhir, result.course)),
+    structuredClone(result.fhirNext)];
+}
+
+const retake = { code: "retry", display: "Retake", semanticClass: "repeat", procedural: true,
+  realizer: "relation-duration" as const, acceptsAmount: true, definesDose: false };
+
+const clock = "every morning at 08:00", course = " for 3 weeks PRN";
+function mapped(name: string): ParseOptions {
+  return { instructionConceptMap: { [name]: { role: AdviceArgumentRole.Object, code: "map", display: "registered item" } } };
+}
+
+it.each([
+  ["2 blood tests", clock, course], ["2 blood tests", clock, " PRN"],
+  ["2 blood tests", "every morning", course], ["2 blood tests", "every morning and evening", course],
+  ["2 blood tests", "every night", course], ["2 tablets", clock, course],
+  ["2 tablets", "every night", course], ["2 tablets", "every Monday or Friday", course]
+] as const)("protects the registered nominal in %s %s%s", (head, name, tail) => {
+  const phrase = head + " " + name + tail;
+  for (const dosage of views(lead + "repeat " + phrase, mapped(name))) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(row.syntax?.instructionGraph?.actions[0].args).toMatchObject([{ role: "object", text: phrase }]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    if (head === "2 blood tests") expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+    else expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    for (const locale of ["en", "th"]) {
+      const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+      expect(label.toLowerCase().split(phrase.toLowerCase())).toHaveLength(2);
+    }
+  }
+});
+
+it.each([
+  [lead + "repeat 2 blood tests every morning at 08:00 for 3 weeks", "08:00", "time"],
+  [lead + "repeat 2 blood tests every morning for 3 days", "for 3 days", "duration"],
+  [lead + "repeat 2 blood tests every morning with milk", "milk", "substance"],
+  [lead + "repeat 2 blood tests every morning for pain despite rest", "for pain despite rest", "manner"],
+  [lead + "repeat 2 blood tests every morning for Zorbel", "for Zorbel", "manner"],
+  [lead + "repeat 2 blood tests every morning with Zorbel PRN", "Zorbel PRN", "object"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 รายการ ทุกเช้า เป็นเวลา 3 วัน", "เป็นเวลา 3 วัน", "duration"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 รายการ ทุกเช้า ทุกเย็น PRN", "ทุกเย็น", "time"]
+] as const)("keeps the count, time and purpose of a procedure local in %s", (source, text, role) => {
+  const thai = source.startsWith("กิน");
+  for (const dosage of views(source)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    const args = row.syntax?.instructionGraph?.actions[0].args;
+    expect(args?.[0].role).toBe("object");
+    expect(args?.[0].text).toContain(thai ? "2 รายการ" : "2 blood tests");
+    expect(args).toContainEqual(expect.objectContaining({ role, text }));
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+    const label = formatSig(dosage, "long", { locale: thai ? "th" : "en", realizationMode: "normalized" });
+    expect(label.toLowerCase()).toContain(text.toLowerCase());
+  }
+});
+
+it("keeps a registered dose-defining head eligible for its own amount and clock", () => {
+  const options = { ...mapped(clock), instructionActionMap: { retake: { ...retake, definesDose: true } } };
+  for (const dosage of views(lead + "retake 2 tablets " + clock + course, options)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].asNeeded).toBeFalsy();
+    expect(rows[1].asNeeded).toBe(true);
+    expect(rows[1].amounts?.[0]?.quantity?.value).toBe(2);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(9);
+  }
+});
