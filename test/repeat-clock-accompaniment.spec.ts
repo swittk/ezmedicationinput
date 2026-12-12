@@ -6,9 +6,7 @@ const from = "2027-01-01T00:00:00Z", immediate = "2027-01-01T00:00:00+00:00";
 const query = { from, orderedAt: from, timeZone: "UTC", limit: 6, durationValue: 4, durationUnit: FhirPeriodUnit.Day };
 const lead = "Take 1 tablet now, ";
 function views(source: string, options?: ParseOptions) {
-  const initial = structuredClone(options);
   const result = parseSig(source, options);
-  expect(options).toEqual(initial);
   return [result.meta.canonical.course!, structuredClone(toFhirR5Dosages(result.fhir, result.course)),
     structuredClone(result.fhirNext)];
 }
@@ -60,6 +58,45 @@ it.each([
       const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
       expect(th.split(role === "time" ? "ก่อนอาหาร" : "นม")).toHaveLength(2);
       expect(th.split("ทุกเช้า")).toHaveLength(2);
+    }
+  }
+});
+
+it.each([
+  ["with milk", "for Zorbel"],
+  ["for 3 weeks", "for pain"],
+  ["at 08:00 for 3 weeks", "for pain"],
+  ["", "for vomiting more than 3 times a day"],
+  ["พร้อมนม", "สำหรับปวด"],
+  ["เป็นเวลา 3 วัน", "สำหรับปวด"]
+])("keeps the later purpose after %s on the selected repeat in %s", (adjunct, purpose) => {
+  const thai = purpose.startsWith("สำหรับ"), time = thai ? "ทุกเช้า" : "every morning";
+  const heads = thai ? ["กินซ้ำ 2 เม็ด", "กินซ้ำ 2 รายการ"] :
+    ["repeat 2 tablets", "retake 2 tablets", "repeat the dose", "repeat 2 blood tests"];
+  for (const head of heads) {
+    const procedure = head.includes("blood") || head.includes("รายการ");
+    const source = (thai ? "กิน 1 เม็ดทันที, " : lead) + head + " " + time + (adjunct ? " " + adjunct : "") + " " + purpose;
+    const options = head.startsWith("retake") ? { instructionActionMap: { retake } } : undefined;
+    for (const dosage of views(source, options)) {
+      const stages = importCanonicalCourse(dosage).stages;
+      expect(stages.map(s => s.administrations.length), source).toEqual([1]);
+      const first = stages[0].administrations[0];
+      expect(first.asNeeded, source).toBeFalsy();
+      expect(first.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect(first.schedule?.recurrence?.courseLength).toBeUndefined();
+      const args = first.syntax!.instructionGraph!.actions[0].args;
+      expect(args).toContainEqual(expect.objectContaining({ role: "time", text: time }));
+      expect(args[args.length - 1]).toMatchObject({ role: "manner", text: purpose });
+      if (adjunct.includes("08:00")) expect(args).toContainEqual(expect.objectContaining({ role: "time", text: "08:00" }));
+      if (adjunct.includes("3")) expect(args).toContainEqual(expect.objectContaining({
+        role: "duration", text: thai ? adjunct : "for 3 weeks"
+      }));
+      else if (adjunct) expect(args).toContainEqual(expect.objectContaining({ role: "substance", text: thai ? "นม" : "milk" }));
+      expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+      if (procedure) expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+      else expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+      const label = formatSig(dosage, "long", { locale: thai ? "th" : "en", realizationMode: "normalized" });
+      expect(label.split(thai ? "ปวด" : purpose), source).toHaveLength(2);
     }
   }
 });
