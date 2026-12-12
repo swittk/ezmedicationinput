@@ -4478,6 +4478,14 @@ function independentSupportTime(context: HpsgClauseContext, starts: LexicalBound
         frame.modality || frame.polarity || frame.force !== AdviceForce.Sequence ||
         frame.span.start !== sign.tokens[0].sourceStart ||
         !selectedActionOwnsMethod(frame, sign.synsem.head.method)) return;
+    // A Method can also realize the nominal of a preceding temporal
+    // Event. Its Time may then restrict that Activity within the
+    // recipient. Keep both readings until the Event is selected.
+    for (let from = after; from < at; from++) {
+      if (starts[from]?.some(({ sign }) => sign?.synsem.cont.eventSelections?.some(event =>
+          !event.owner && event.daughters.some(({ nominal }) =>
+            nominal.start === at && nominal.kind === "activity")))) return;
+    }
     const time = terminalSupportTime(context, starts, sign);
     if (!time) return;
     let first = at;
