@@ -2676,8 +2676,37 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     for (; cursor < args.length; cursor++) if (args[cursor].role === AdviceArgumentRole.Time) return false;
     return true;
   }
+  // A bare procedure can accompany every position of a rejoined
+  // Event. Only reopen the selected procedural Site and the complete
+  // measured calendar when independent ownership actually failed.
+  const prior = starts[0]?.[0].sign;
+  let shared: AdviceFrame | undefined;
   const transfer = procedure && indicatedTransfer(context, starts, procedure);
   return {
+    broaden(rejected: HpsgSign): boolean {
+      const group = rejected.synsem.cont.utterance, step = prior?.synsem.valence.instructionActions?.[0];
+      const nominal = step?.args[0];
+      if (!times || !end || indicated || !following || !prior?.synsem.head.method?.procedureHead ||
+          !step || step.force !== AdviceForce.Sequence || step.polarity || step.modality ||
+          step.args.length !== 1 || nominal?.role !== AdviceArgumentRole.Site || nominal.relation ||
+          nominal.span?.start !== context.tokens[prior.span.end]?.sourceStart ||
+          nominal.span?.end !== step.span.end || step.span.end !== context.tokens[end - 1].sourceEnd ||
+          !selectedActionOwnsMethod(step, prior.synsem.head.method) || !group) return false;
+      // The split has both a rejoined Event and a distinct remaining
+      // position governed by this same Amount. One unsplit row cannot
+      // establish a shared dependency across measured positions.
+      for (const link of group.links) {
+        if (link.kind !== "coordination" || !link.implicit || link.condition ||
+            link.sourceRange.start !== source || link.sourceRange.end !== owner.span.end) continue;
+        const row = group.members[link.from], other = group.members[link.to];
+        if (!row.daughters?.length || row.sourceRange.start !== source || other.sourceRange.start !== source ||
+            row.synsem.head.dose?.actionBinding?.argument !== argument ||
+            other.synsem.head.dose?.actionBinding?.argument !== argument || !ownsTimes(row, row.synsem)) continue;
+        shared = selectedActionOrigin(step);
+        return true;
+      }
+      return false;
+    },
     admitsDaughters: transfer && ((left: HpsgSign, right: HpsgSign) =>
       left.span.start !== 0 || (left.span.end < end ? transfer.accepts(left, right) : transfer.provides(left))),
     unrestricted(start: number, stop: number): boolean {
@@ -2685,6 +2714,8 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     },
     admits(start: number, stop: number): boolean {
       if (start >= next) return start === next || local(start, stop);
+      if (shared && prior && following && (start === prior.span.end && stop === next ||
+          !start && (stop === boundary || context.tokens[stop - 1].sourceEnd === following.span.end))) return true;
       return stop <= end && (!transfer || transfer.admits(start, stop)) || start === 0 && stop === next ||
         (start === 0 || start === end) && stop === context.limit;
     },
@@ -2724,7 +2755,27 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
               c.argument?.role === AdviceArgumentRole.Time && c.sourceRange.start >= procedure.span.end &&
               c.sourceRange.end === indicated.range.end && c.owner.args.indexOf(c.argument) >= 0));
       }
-      return false;
+      if (!shared || !u.members.length) return false;
+      let found = false;
+      for (let index = 0; index < u.members.length; index++) {
+        const row = u.members[index], b = row.synsem, binding = b.head.dose?.actionBinding;
+        const actions = b.valence.instructionActions, prior = actions?.[0], recipient = actions?.[1];
+        if (row.choice || row.allowance || row.phase !== u.members[0].phase ||
+            row.sourceRange.start !== shared.span.start || !prior || !recipient ||
+            selectedActionOrigin(prior) !== shared || b.valence.site?.actionOwner !== prior ||
+            selectedActionOrigin(recipient) !== owner || !binding || binding.preparation ||
+            selectedActionOrigin(binding.administration ?? binding.frame) !== owner ||
+            binding.argument !== argument || b.valence.prn || !b.head.method ||
+            !selectedActionOwnsMethod(owner, b.head.method) || !ownsTimes(row, b) ||
+            !b.cont.instructionRelations?.some(r => r.implicit && r.kind === AdviceRelation.Then &&
+              r.from.action === prior && r.to.action === recipient &&
+              r.sourceRange.start === edge.start && r.sourceRange.end === edge.end)) return false;
+        if (index && !u.links.some(link => link.from === index - 1 && link.to === index &&
+            link.kind === "coordination" && link.implicit && !link.condition &&
+            link.sourceRange.start === row.sourceRange.start && link.sourceRange.end === owner.span.end)) return false;
+        if (actions?.some(action => selectedActionOrigin(action) === following)) found = true;
+      }
+      return found;
     }
   };
 }

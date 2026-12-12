@@ -32,6 +32,9 @@ interface LiveDaughter {
 }
 
 interface LocalChartDomains {
+  /** On failed ownership a grammar may release one further local
+   * dependency before returning to the unrestricted agenda. */
+  broaden?(rejected: HpsgSign): boolean;
   completeProduct?(inventory: readonly (readonly LiveDaughter[] | undefined)[],
     uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined): HpsgSign | undefined;
   admits(start: number, end: number): boolean;
@@ -1838,7 +1841,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const hasSelectedRules = selectedRules.length > 0;
   const hasPriorGaps = beforeUnparsed.size > 0;
   const hasFollowingGaps = nextAfterUnparsed.size > 0;
-  let resolving = resolve, releasedProduct = false;
+  let resolving = resolve, releasedProduct = false, broadened = false;
   while (agendaCursor < agenda.length || resolving || (paths || domains) && resume) {
     if (agendaCursor === agenda.length) {
       const undo = resume, staged = paths, sections = domains;
@@ -1901,7 +1904,11 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         agreement = undefined;
         rewindAgenda(undo, agenda, signs, replaced, spanStride, flatPhraseCells, phraseCellsMap,
           cells, meaningHashes, byStart, byEnd, daughterRetrievals, requestedDaughters);
-        if (sections?.completeProduct && !external && !releasedProduct) {
+        if (sections?.broaden && !broadened && winner && !external && sections.broaden(winner)) {
+          broadened = true;
+          domains = sections;
+          paths = staged;
+        } else if (sections?.completeProduct && !external && !releasedProduct) {
           releasedProduct = true;
           domains = sections;
           paths = staged;
