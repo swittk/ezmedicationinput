@@ -33,7 +33,8 @@ describe("FULL622901 complete timing and successor owners", () => {
         for (const [index, option] of alternatives.entries()) {
           const timing = locale === "en"
             ? index === 0 ? /(?<![\d.])30 minutes before breakfast\b/iu : /(?<![\d.])(?:60 minutes|1 hour) after breakfast\b/iu
-            : index === 0 ? /ก่อนอาหารเช้า\s*30\s*นาที/u : /หลังอาหารเช้า\s*(?:60\s*นาที|1\s*ชั่วโมง)/u;
+            : index === 0 ? /ก่อนอาหารเช้า\s*30\s*นาที(?=\s*(?:เว้นแต่|\)|$))/u
+              : /หลังอาหารเช้า\s*(?:60\s*นาที|1\s*ชั่วโมง)(?=\s*(?:เว้นแต่|\)|$))/u;
           // Check each instillation, not an eye mentioned only in a withholding clause.
           const directions = option.match(locale === "en" ? /\bInstill\b[^.;,\n]*/giu : /หยอด[^.;,\n]*/gu) ?? [];
           if (directions.length === 1) {
