@@ -1,0 +1,130 @@
+import { expect, it } from "vitest";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+
+const timing = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+
+function views(p: ReturnType<typeof parseSig>) {
+  return [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)];
+}
+
+const query = { ...timing, frequencyDefaults: {
+  byCode: { QD: ["08:00"], BID: ["08:00", "20:00"] },
+  byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] }
+} };
+const week = { durationUnit: "d" as const, durationValue: 7 };
+
+type Input = ReturnType<typeof views>[number];
+
+function onlyWarnings(input: Input) {
+  const members = importCanonicalCourse(input).stages[0].administrations;
+  expect(members).toHaveLength(1);
+  expect(members[0].schedule).toBeUndefined();
+  expect(nextDueDoses(input, query)).toEqual([]);
+  expect(() => calculateTotalUnits({ dosage: input, ...query, ...week }))
+    .toThrow(expect.objectContaining({ code: "missing-dose" }));
+  return members[0].syntax!.instructionGraph!;
+}
+
+it("keeps both dated choices and conjunctions inside the complete negative directive", () => {
+  for (const dates of [
+    "on 2027-01-05 or 2027-01-08", "on 2027-01-05 or on 2027-01-08",
+    "on 2027-01-05 and 2027-01-08"
+  ]) for (const input of views(parseSig("Do not take 1 tablet daily " + dates + "."))) {
+    const graph = onlyWarnings(input);
+    expect(graph.actions).toMatchObject([{ predicate: { lemma: "take" }, polarity: "negate", args: [
+      { role: "amount", quantity: { value: 1, unit: "tab" } },
+      { role: "time", coding: { code: "QD" } }, { role: "time", text: dates }
+    ] }]);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+      .toContain("Do not take 1 tablet daily " + dates);
+  }
+});
+
+it("keeps a dated condition on its actual negative action", () => {
+  const source = "Do not take 1 tablet daily on 2027-01-05 or 2027-01-08 if dizzy.";
+  for (const input of views(parseSig(source))) {
+    const graph = onlyWarnings(input);
+    expect(graph.actions[0].polarity).toBe("negate");
+    expect(graph.relations).toMatchObject([{ kind: "if", toActionIndex: 0 }]);
+    expect(graph.actions[0].args[2]).toMatchObject({ role: "time", text: "on 2027-01-05 or 2027-01-08" });
+  }
+});
+
+it("preserves an independent positive choice of dates", () => {
+  const parsed = parseSig("Take 1 tablet daily on 2027-01-05 or 2027-01-08.");
+  for (const input of views(parsed)) {
+    expect(() => calculateTotalUnits({ dosage: input, ...query, ...week }))
+      .toThrow(expect.objectContaining({ code: "alternative-choice-required" }));
+    const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    expect(text).toContain("5 Jan 2027 or ");
+    expect(text).toContain("8 Jan 2027");
+  }
+});
+
+it("owns both dated boundaries on a prohibition with its own recurrence", () => {
+  for (const cadence of ["daily", "every 6 hours"]) {
+    const parsed = parseSig("Do not take 1 tablet " + cadence + " from 2027-01-05 through 2027-01-10.");
+    for (const input of views(parsed)) {
+      const action = onlyWarnings(input).actions[0];
+      expect(action.polarity).toBe("negate");
+      expect(action.args.filter(a => a.role === "time").map(a => a.text).join(" "))
+        .toBe(cadence + " from 2027-01-05 through 2027-01-10");
+    }
+  }
+});
+
+it("binds a clock or clock list to the negative head in either date order", () => {
+  for (const [time, expected] of [
+    ["starting 2027-01-05 at 08:00", ["starting 2027-01-05", "08:00"]],
+    ["at 08:00 starting 2027-01-05", ["08:00", "starting 2027-01-05"]],
+    ["starting 2027-01-05 at 08:00 and 20:00", ["starting 2027-01-05", "08:00", "20:00"]],
+    ["at 08:00 or 20:00", ["at 08:00 or 20:00"]]
+  ] as const) for (const input of views(parseSig("Do not take 1 tablet daily " + time + "."))) {
+    const action = onlyWarnings(input).actions[0];
+    expect(action.polarity).toBe("negate");
+    expect(action.args.map(a => a.text)).toEqual(["1 tablet", "daily", ...expected]);
+  }
+});
+
+it("preserves the signed Thai coordination through a dated or weekly selector", () => {
+  for (const [cadence, restriction] of [
+    ["วันละครั้ง", "ตั้งแต่วันที่ 5/1/2570"],
+    ["วันละครั้ง", "ทุกวันจันทร์"],
+    ["วันละสองครั้ง", "ทุกวันอังคาร"]
+  ]) for (const input of views(parseSig("ห้ามบดหรือรับประทาน 1 เม็ด " + cadence + " " + restriction))) {
+    const graph = onlyWarnings(input);
+    expect(graph.actions.map(a => [a.predicate.lemma, a.polarity])).toEqual([["crush", "negate"], ["take", "negate"]]);
+    expect(graph.actions[1].args.map(a => a.text)).toEqual(["1 เม็ด", cadence, restriction]);
+    const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    expect(text).toContain("ห้ามบด");
+    expect(text).toContain("ห้ามรับประทาน");
+    expect(text).toContain(restriction);
+  }
+});
+
+it("does not add a prohibited clock to an independent earlier or later tablet", () => {
+  for (const [source, totalUnits] of [
+    ["Take 1 tablet daily at 20:00. Do not take 1 tablet daily at 08:00.", 7],
+    ["Take 1 tablet daily at 20:00. Do not take 1 tablet daily at 08:00 starting 2027-01-05.", 7],
+    ["Do not take 1 tablet daily at 08:00. Take 2 tablets daily at 20:00.", 14]
+  ] as const) for (const input of views(parseSig(source))) {
+    const member = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(member.syntax!.instructionGraph!.actions.some(a => a.polarity === "negate" &&
+      a.args.some(arg => arg.role === "time" && arg.normalized === "08:00:00"))).toBe(true);
+    expect(calculateTotalUnits({ dosage: input, ...query, ...week })).toMatchObject({ totalUnits, unit: "tab" });
+    expect(nextDueDoses(input, query)).toEqual(["2027-01-04T20:00:00+00:00", "2027-01-05T20:00:00+00:00"]);
+  }
+});
+
+it("retains an unresolved weekday choice as complete advice without silently selecting Monday", () => {
+  for (const verb of ["take", "crush or take"]) {
+    const parsed = parseSig("Take 1 tablet daily. Do not " + verb + " 1 tablet daily on Monday or Thursday.");
+    for (const input of views(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.excludedWeekdays).toBeUndefined();
+      expect(member.syntax!.instructionGraph!.actions.some(a => a.polarity === "negate" &&
+        a.args.some(arg => arg.role === "time" && arg.text === "on Monday or Thursday"))).toBe(true);
+      expect(calculateTotalUnits({ dosage: input, ...query, ...week })).toMatchObject({ totalUnits: 7, unit: "tab" });
+    }
+  }
+});
