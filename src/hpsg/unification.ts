@@ -2580,10 +2580,15 @@ function indicatedRepeatCalendar(
       actions?.length !== 1 || target.head.dose || target.head.method || !context.sourceText ||
       !target.valence.temporal?.independentCadence) return;
   const action = actions[0], edge = sign.tokens[sign.tokens.length - 1].sourceEnd;
-  if (action.predicate.semanticClass !== "repeat" || !action.args.length ||
-      !action.args.some(isIndicatedRepeatEvent) && !target.valence.temporal.clocks?.length ||
+  // Without a direct nominal the bounded calendar still restricts
+  // the repeat. A trailing indication selects the whole calendar,
+  // not a separate recurrence on the antecedent administration.
+  const bounded = !action.args.length && target.valence.temporal.durations?.length === 1;
+  if (action.predicate.semanticClass !== "repeat" ||
       edge > prn.sourceRange.start || context.sourceText(edge, prn.sourceRange.start).trim() ||
-      frameActionDefinition(action, context.options)?.definesDose) return;
+      !bounded && (!action.args.length ||
+        !action.args.some(isIndicatedRepeatEvent) && !target.valence.temporal.clocks?.length ||
+        frameActionDefinition(action, context.options)?.definesDose)) return;
   // Only a complete local calendar can be discharged. An independent
   // weekday, event, course origin or quantity retains its own owner.
   const temporal = target.valence.temporal;
