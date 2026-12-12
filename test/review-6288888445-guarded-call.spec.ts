@@ -123,7 +123,18 @@ describe("FULL624627 complete selected wording and callback defaults", () => {
           expect("Do not take 1 tablet 30 minutes before breakfast unless SBP > 100.").not.toMatch(preBreakfastHold);
           expect("If SBP is over 100, call the clinic.").not.toMatch(preBreakfastHold);
           expect("Take 1 tablet 30 minutes before breakfast unless SBP > 1000.").not.toMatch(preBreakfastHold);
-          const branches = texts.en.long.split(/\s+or\s+/iu);
+          // Require the entire guarded option inside one pair of parentheses.
+          // Check the same anchored dose and callback wording inside each arm.
+          expect(texts.en.long).toMatch(/^Choose one: \([^()]+\) or (?:[^()]+|\([^()]+\))\.$/u);
+          const branches = texts.en.long.slice("Choose one: ".length, -1).split(/\s+or\s+/iu)
+            .map(arm => arm.startsWith("(") ? arm.slice(1, -1) : arm);
+          const thai = texts.th.long.split(/\s+หรือ\s+/u);
+          expect(thai).toHaveLength(2);
+          expect(thai[0]).toMatch(/^เลือกอย่างใดอย่างหนึ่ง: \([^()]+เว้นแต่ SBP\s*>\s*100\.[^()]+\)$/u);
+          expect(thai[1]).not.toMatch(/เว้นแต่|งด/u);
+          for (const arm of thai) {
+            expect(arm).toMatch(/ถ้า\s*SBP\s*>\s*100\s*ให้โทรติดต่อคลินิก\s*;\s*กลืนทั้งเม็ด/u);
+          }
           expect(branches).toHaveLength(2);
           expect(branches[0]).toMatch(preBreakfastHold);
           expect(branches[1]).toContain("1 hour after breakfast");

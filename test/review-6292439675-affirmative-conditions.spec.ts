@@ -228,7 +228,20 @@ describe("FULL6292439675 guarded instructions and comparison status", () => {
         const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
         const prefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
         expect(text.split(prefix)).toHaveLength(2);
-        const alternatives = text.split(prefix)[1].split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
+        expect(text.startsWith(prefix)).toBe(true);
+        const branches = text.slice(prefix.length).split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
+        expect(branches).toHaveLength(2);
+        // Only the held option contains two clauses. Require a single balanced
+        // group and leave its polarity and conditional wording intact.
+        const alternatives = branches.map((branch, index) => {
+          if ((index ? 60 : 30) !== held) {
+            expect(branch).not.toMatch(/[()]/u);
+            return branch;
+          }
+          const group = (index ? /^\(([^()]+)\)\.$/u : /^\(([^()]+)\)$/u).exec(branch);
+          expect(group).not.toBeNull();
+          return group![1];
+        });
         expect(alternatives).toHaveLength(2);
         expect(alternatives[0]).toMatch(locale === "en" ? /30\s+minutes?\b/iu : /30\s*นาที/u);
         expect(alternatives[1]).toMatch(locale === "en" ? /(?:1\s+hour|60\s+minutes?)\b/iu : /(?:1\s*ชั่วโมง|60\s*นาที)/u);
