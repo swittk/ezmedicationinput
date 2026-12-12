@@ -64,3 +64,27 @@ it.each([
     }
   }
 });
+
+it.each([", ", "; ", ". ", " "])("keeps a fronted position with the next measured site across %j", separator => {
+  for (const [start, next, expected] of [
+    ["Instill 1 drop in the right eye at 08:00 and 20:00", "at bedtime instill 2 drops in the left eye.",
+      [["08:00", "right eye", 1], ["20:00", "right eye", 1], ["21:45", "left eye", 2]]],
+    ["หยอดตาขวาครั้งละ 1 หยดเวลา 08:00 และ 20:00", "ก่อนนอนหยอดตาซ้ายครั้งละ 2 หยด.",
+      [["08:00", "right eye", 1], ["20:00", "right eye", 1], ["21:45", "left eye", 2]]],
+    ["หยอดตาขวา 1 หยด เช้า เย็น", "ก่อนนอนหยอดตาซ้าย 2 หยด.",
+      [["07:15", "right eye", 1], ["19:30", "right eye", 1], ["21:45", "left eye", 2]]],
+    ["Apply 1 g to the left arm in the morning", "at 20:00 apply 2 g to the right arm.",
+      [["07:15", "left arm", 1], ["20:00", "right arm", 2]]]
+  ] as const) {
+    const source = start + separator + next;
+    const p = parseSig(source);
+    expect(p.meta.leftoverText, source).toBeFalsy();
+    for (const data of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+      const dosage = JSON.parse(JSON.stringify(data));
+      expect(importCanonicalCourse(dosage).instruction, source).toBe(source);
+      const due = nextDueDosesDetailed(dosage, day).filter(d => d.time < "2027-01-05");
+      expect(due.map(d => [d.time.slice(11, 16), d.administration.target?.text,
+        d.administration.amounts?.[0]?.quantity?.value]), source).toEqual(expected);
+    }
+  }
+});
