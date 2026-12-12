@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, FhirPeriodUnit, getInstructionActionLocaleAdapter, importCanonicalCourse, nextDueDoses,
+  calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, getInstructionActionLocaleAdapter, importCanonicalCourse, nextDueDoses,
   parseSig, registerInstructionActionLocaleAdapter, toFhirR5Dosages
 } from "../src";
 
@@ -65,5 +65,42 @@ it("keeps a following parallel pair of applications outside the preceding choice
       m.schedule?.recurrence?.courseLength?.value])).toEqual([
       ["wound", true, 2], ["scalp", true, 2], ["arm", false, 3], ["leg", false, 3]
     ]);
+  }
+});
+
+it.each([" ", ", "])("preserves the independent bedtime dose after a weekday choice across %j", gap => {
+  const source = "Take 2 tablets in the morning on Monday or take 1 tablet at noon on Wednesday" + gap +
+    "take 1 tablet at bedtime on Friday (per chart). Hold the morning dose if dizzy.";
+  const parsed = parseSig(source, { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  expect(parsed.meta.canonical.course?.instruction).toBe(source);
+  const start = "2027-01-04T00:00:00Z";
+  for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext,
+    toFhirR5Dosages(parsed.fhir, parsed.course), toFhirR5Dosages(parsed.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(input));
+    const { stages } = importCanonicalCourse(dosage);
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows.map(m => [m.amounts?.[0]?.quantity?.value, m.schedule?.recurrence?.dayOfWeek,
+      m.schedule?.recurrence?.anchors, !!m.choice])).toEqual([
+      [2, ["mon"], ["MORN"], true], [1, ["wed"], ["NOON"], true], [1, ["fri"], ["HS"], false]
+    ]);
+    expect(rows[0].choice!.groupId).toBe(rows[1].choice!.groupId);
+    for (const i of [0, 1]) for (const dizzy of [false, true]) {
+      const choice = rows[i].choice!;
+      const query = {
+        from: start, orderedAt: start, timeZone: "UTC", limit: 2,
+        eventClock: { MORN: "08:00", NOON: "12:00", HS: "21:00" },
+        alternativeChoices: { [choice.groupId]: choice.branchId },
+        evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { dizzy })
+      };
+      const friday = Date.UTC(2027, 0, 8, 21);
+      expect(nextDueDoses(dosage, query).map(t => Date.parse(t))).toEqual(
+        i ? [Date.UTC(2027, 0, 6, 12), friday] : dizzy ? [friday, Date.UTC(2027, 0, 15, 21)] :
+          [Date.UTC(2027, 0, 4, 8), friday]);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(i ? 2 : dizzy ? 1 : 3);
+    }
   }
 });
