@@ -2796,9 +2796,11 @@ function appendDefaultRelationArguments(
     if (material?.conceptId && (material.role === AdviceArgumentRole.Substance || material.role === AdviceArgumentRole.Material))
       pushArgument(args, material);
   }
-  // A complete site and a separately governed duration can both modify
-  // this action. Reuse the selected duration when it covers the whole tail.
-  if (argument?.role === AdviceArgumentRole.Site && duration?.span &&
+  // A complete Site or instrument and a separately governed Duration
+  // can both modify this action. Require an exact terminal complement.
+  if (argument && duration?.span && (argument.role === AdviceArgumentRole.Site ||
+      accompaniment && c.definition.argumentParserConfig?.directObjectDuration &&
+        !c.amount && !accompanyingQuantity?.quantity) &&
       relationHasGrammarFeature(duration.relation, "includeDuration") &&
       duration.span.start === offset + parts[relationTargetEnd]?.sourceStart) {
     const tail = semanticArgumentBounds(parts, relationTargetEnd, segmentEnd);
@@ -7509,18 +7511,21 @@ export function instructionActionLexicalCandidates(
           }
         }
       }
-      // A material qualifier may also be a bare action lexeme. An
-      // overt determiner after a locative or a selected Substance
-      // below the transfer head licenses the nominal reading.
-      if (competingHead && !nextHead.prefix && definition.argumentParser === "theme-destination-amount" &&
-          nextHead.argumentStart < end) {
+      // A selected instrument can own an attributive modifier with or
+      // without a determiner. A transfer still requires the determiner
+      // after a locative. Independent directive heads stay in the chart.
+      if (competingHead && !nextHead.prefix && nextHead.argumentStart < end &&
+          (definition.argumentParser === "theme-destination-amount" ||
+           definition.argumentParserConfig?.directObjectDuration && accompanimentRelationStart !== undefined)) {
         const noun = parts[nextHead.argumentStart];
+        const determined = index >= argumentStart + 2 && INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[index - 1]));
         if ((nextHead.match.definition.materialModifier || BODY_SITE_ATTRIBUTIVE_MODIFIERS.has(key(parts[index]))) &&
-            index >= argumentStart + 2 && INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[index - 1])) &&
-            relationHasSemanticClass(actionArgumentRelation(key(parts[index - 2])), "locative") &&
+            (definition.argumentParser === "theme-destination-amount"
+              ? determined && relationHasSemanticClass(actionArgumentRelation(key(parts[index - 2])), "locative")
+              : accompanimentRelationStart === index - 1 || determined && accompanimentRelationStart === index - 2) &&
             noun.kind === LexKind.Word && !actionAtDirectiveBoundary(parts, nextHead.argumentStart) &&
             !heads[nextHead.argumentStart]) materialModifier = true;
-        else if (index === argumentStart) {
+        else if (index === argumentStart && definition.argumentParser === "theme-destination-amount") {
           const last = nextHead.argumentStart + 1;
           const label = canonicalTokenRange(parts, index, last);
           materialModifier = internalArgument(label, sourceFor(parts, index, last, sourceText), options)?.role ===
