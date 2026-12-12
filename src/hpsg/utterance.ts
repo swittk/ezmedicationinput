@@ -1086,10 +1086,14 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   if (connective.implicit && mannerFragment(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.marked-method-manner" };
   const negative = negativeAdjunct(right) && !separateInstructionWarning(right);
-  // An independent Warning or a closed coordinated prohibition owns
-  // its implicit delimiter. Neither introduces a second medication head.
-  const localSafety = connective.implicit && (scopedSafetyInstruction(right) ||
-    negative && (sharedProhibition(right) || independentInstructionHead(right, true)));
+  // A complete shared prohibition with a bound Time remains an
+  // adjunct across an overt conjunction, including after terminal
+  // closure. Its own cadence cannot license a medication member.
+  const localSafety = connective.implicit
+    ? scopedSafetyInstruction(right) ||
+        negative && (sharedProhibition(right) || independentInstructionHead(right, true))
+    : connective.kind === "coordination" && negative && sharedProhibition(right) &&
+        right.synsem.valence.instructionActions?.some(frame => frame.args.some(isCadenceArgument));
   const advice = right.synsem, actions = advice.valence.instructionActions;
   // A complete independent withholding directive can remain advice without an
   // executable calendar target. Its selected Action owns the whole daughter.

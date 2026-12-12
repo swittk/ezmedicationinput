@@ -3390,7 +3390,9 @@ function localizedStockHead(
 
 /** An independent recurrence and its optional course must account
  * for the entire temporal constituent before a procedure can take it. */
-function procedureRecurrence(calendar: HpsgSynsem, duration?: TextRange, relative = false): TextRange | undefined {
+function procedureRecurrence(
+  calendar: HpsgSynsem, duration?: TextRange, relative = false, owner?: AdviceFrame
+): TextRange | undefined {
   const schedule = calendar.head.schedule, temporal = calendar.valence.temporal;
   return schedule?.period && schedule.periodUnit && schedule.sourceRanges?.length === (duration ? 2 : 1) &&
       (!duration || schedule.sourceRanges[0].end <= duration.start &&
@@ -3405,6 +3407,9 @@ function procedureRecurrence(calendar: HpsgSynsem, duration?: TextRange, relativ
         key === "sourceRanges" || key === "frequency" || key === "frequencyMax" ||
         key === "period" || key === "periodMax" || key === "periodUnit" || key === "timingCode") &&
       Object.keys(temporal).every(key => temporal[key as keyof typeof temporal] === undefined ||
+        key === "doseRanges" && owner?.polarity === AdvicePolarity.Negate &&
+          temporal.doseRanges?.every(range => owner.args.some(arg => arg.role === AdviceArgumentRole.Amount &&
+            arg.span?.start === range.start && arg.span.end === range.end)) ||
         duration && key === "durations" || key === "recurrenceRanges" || key === "countCadences" ||
         key === "independentFrequency" || key === "dailyFrequencyDefault" || key === "independentCadence")
       ? schedule.sourceRanges[0] : undefined;
@@ -8573,7 +8578,7 @@ function procedureCadenceArgument(
     !frame.args.some(isElapsedRepeatReference) ? interval : undefined;
   const duration = single?.kind === "duration" && !single.selectedScope && schedule?.duration && schedule.durationUnit
     ? single : elapsed;
-  const recurrence = procedureRecurrence(prior, duration?.sourceRange, !!elapsed);
+  const recurrence = procedureRecurrence(prior, duration?.sourceRange, !!elapsed, frame);
   if (next.valence.temporal?.recurrenceRanges?.some(local) || recurrence &&
       next.valence.temporal?.durations?.some(d => d.kind === "duration" && !d.selectedScope && local(d.sourceRange)))
     return undefined;
@@ -8946,6 +8951,39 @@ function finalizeCombinedSynsem(
   }
   if (synsem.cont.scopedAdministrations?.length && synsem.cont.eventSelections?.length)
     synsem = extendGuardedEvent(synsem, context);
+  // The right directive can inherit its negative solely from the
+  // selected coordination. Its recurrence may attach before or after
+  // that boundary, but neither order licenses a positive Dose.
+  const signed = synsem.valence.instructionActions;
+  if (signed && signed.length > 1 && selectedRight.valence.temporal?.independentCadence &&
+      !selectedLeft.head.schedule && synsem.head.schedule && !synsem.valence.prn &&
+      !synsem.cont.condition && !synsem.cont.scopedAdministrations?.length &&
+      (!synsem.head.dose || synsem.head.dose.attachmentClass === "procedure") &&
+      signed.every(frame => frame.polarity === AdvicePolarity.Negate)) {
+    const owner = signed[signed.length - 1];
+    const link = selectedActionLink(synsem, signed[signed.length - 2], owner);
+    const directive = synsem.valence.instructionDirectives?.find(d =>
+      d.frame === owner && !d.dependent && d.activityForm !== "nonfinite");
+    if (link && !link.implicit && directive && link.sourceRange.end <= owner.span.start &&
+        !owner.args.some(isCadenceArgument) && owner.args.every(arg => !!arg.span)) {
+      const end = right.tokens[right.tokens.length - 1].sourceEnd;
+      const local = procedureCadenceArgument(left, right, synsem, selectedLeft,
+        owner, directive.head, end, context);
+      if (local && local !== owner) {
+        const selected = publishSelectedActionOccurrences(relationView ? relationView.materialize(synsem) : synsem,
+          synsem.head.method, [...signed.slice(0, -1), local]);
+        relationView = undefined;
+        // An Amount already bound on the negative directive remains
+        // in instructionAmounts. It cannot also head another dose.
+        const dose = selected.head.dose, binding = dose?.actionBinding;
+        const internal = binding?.frame === local && local.args.indexOf(binding.argument) >= 0 &&
+          selected.valence.instructionAmounts?.some(item => item.dose === dose);
+        const doseRanges = internal ? undefined : selected.valence.temporal?.doseRanges;
+        synsem = { ...selected, head: { ...selected.head, schedule: undefined, dose: internal ? undefined : dose },
+          valence: { ...selected.valence, temporal: doseRanges?.length ? { doseRanges } : undefined } };
+      }
+    }
+  }
   const retained = synsem.valence.instructionActions;
   // An explicit indication attached immediately before or after
   // the Repeat's interval cannot also qualify another administration.
@@ -9025,7 +9063,8 @@ function finalizeCombinedSynsem(
       };
       for (const edge of synsem.valence.instructionCoordinations ?? []) {
         if (edge.implicit) continue;
-        const nominal = independentProcedureNominal(edge.left, context.options, true);
+        const nominal = edge.left.polarity === AdvicePolarity.Negate ||
+          independentProcedureNominal(edge.left, context.options, true);
         const localChoice = edge.coordination === "disjunction" &&
           synsem.head.schedule.when?.[0] === EventTiming.Immediate && synsem.head.dose?.unit &&
           pendingRepeatCadence(synsem, edge.left, edge.sourceRange.start) && procedureOperand(synsem, edge.right) &&
@@ -9079,12 +9118,13 @@ function finalizeCombinedSynsem(
     // fill its Time first, even with a different dose on either side.
     // A duration next to that Time belongs to the same constituent.
     const prior = synsem.head.dose?.actionBinding?.argument.span ?? temporal?.doseRanges?.[0];
-    if (prior && (temporal?.recurrenceRanges?.length || temporal?.durations?.length)) {
+    if ((prior || retained.length > 1) && (temporal?.recurrenceRanges?.length || temporal?.durations?.length)) {
       for (const frame of retained) {
         const prohibited = frame.polarity === AdvicePolarity.Negate &&
-          synsem.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
-            selectedActionOccurrences(retained).current(d.frame) === frame);
-        if (!prohibited && !(frame.args.length === 1 && prior.end <= frame.span.start &&
+          (frame.args.some(isCadenceArgument) || prior &&
+           synsem.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
+             selectedActionOccurrences(retained).current(d.frame) === frame));
+        if (!prohibited && !(prior && frame.args.length === 1 && prior.end <= frame.span.start &&
             opaqueApplication(frame, context.options))) continue;
         const guard = prohibited && synsem.valence.instructionConditionAntecedents?.find(value =>
           value.prnReading && value.frames.length === 1 && value.targetEnd === frame.span.end &&
