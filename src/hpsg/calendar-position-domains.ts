@@ -1,0 +1,165 @@
+import type { EventTiming, TextRange } from "../types";
+import { selectedActionOrigin } from "./action-binding";
+import type { HpsgClauseContext } from "./rule-context";
+import type { HpsgPhraseRule, HpsgSign } from "./signature";
+
+type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
+
+/** A single measured head and disjoint local calendar positions joined by
+ * registered markers. Let the original productions finish each Day+Time
+ * argument. An incomplete time from a different position cannot change it. */
+export function calendarPositionDomains(context: HpsgClauseContext, starts: Daughters, utterance?: HpsgPhraseRule<HpsgClauseContext>) {
+  const { tokens, limit } = context;
+  const head = starts[0]?.length === 1 ? starts[0][0].sign : undefined;
+  if (!head || head.type !== "method-sign" || head.synsem.head.method?.headClass !== "administration" ||
+      head.synsem.head.method.doseReference || head.synsem.head.method.procedureHead ||
+      head.synsem.valence.instructionActions?.length !== 1) return;
+  const action = head.synsem.valence.instructionActions[0];
+  const amount = starts[head.span.end]?.length === 1 ? starts[head.span.end]![0].sign : undefined;
+  const dose = amount?.synsem.head.dose;
+  if (!amount || amount.type !== "dose-sign" || action.polarity || action.modality || !dose?.unit ||
+      dose.value === undefined || dose.range || dose.comparator || dose.defaulted ||
+      !dose.actionBinding || dose.actionBinding.preparation ||
+      selectedActionOrigin(dose.actionBinding.frame) !== selectedActionOrigin(action)) return;
+  for (let i = 1; i < limit; i++) if (tokens[i - 1].sourceEnd > tokens[i].sourceStart) return;
+  const members: { end: number; day: string; when?: EventTiming; clock?: string; timeRange: TextRange; dayRange: TextRange; link?: HpsgSign }[] = [];
+  const daysSeen = new Set<string>();
+  let low = amount.span.end, final = 0;
+  let connective: "conjunction" | "disjunction" | undefined;
+  while (low < limit) {
+    let time: HpsgSign | undefined, when: EventTiming | undefined, clock: string | undefined;
+    for (const { sign } of starts[low] ?? []) {
+      if (!sign) continue;
+      const t = sign.synsem.head.schedule, v = sign.synsem.valence.temporal;
+      const ev = t?.when?.length === 1 && v?.eventAnchors?.length === 1 ? t.when[0] : undefined;
+      const ct = t?.timeOfDay?.length === 1 && v?.clocks?.length === 1 ? t.timeOfDay[0] : undefined;
+      if (!ev && !ct) continue;
+      if (time || t?.dayOfWeek || t?.attachmentClass === "procedure" || t?.frequency !== undefined ||
+          sign.synsem.valence.instructionActions?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+      time = sign; when = ev; clock = ct;
+    }
+    if (!time) return;
+    let daySign: HpsgSign | undefined;
+    for (const { sign } of starts[time.span.end] ?? []) {
+      if (!sign || sign.span.end >= limit || sign.synsem.cont.eventSyntax?.kind !== "head") continue;
+      const entries = starts[sign.span.end];
+      const candidate = entries?.length === 1 ? entries[0].sign : undefined;
+      const days = candidate?.synsem.head.schedule?.dayOfWeek;
+      if (!candidate || candidate.type !== "schedule-sign" || days?.length !== 1 ||
+          candidate.synsem.valence.temporal?.constraints?.length !== 1) continue;
+      if (daySign && daySign !== candidate) return;
+      daySign = candidate;
+    }
+    if (!daySign) return;
+    const day = daySign.synsem.head.schedule!.dayOfWeek![0], end = daySign.span.end;
+    let link: HpsgSign | undefined;
+    for (const { sign } of starts[end] ?? []) {
+      if (!sign) continue;
+      const c = sign.synsem.cont, marker = c.coordinationMarker;
+      if (sign.type === "connector-sign" && (marker?.coordination === "conjunction" || marker?.coordination === "disjunction") && (!marker.implicit || marker.coordination === "conjunction") && marker.sourceRange &&
+          marker.sourceRange.start === tokens[end].sourceStart && marker.sourceRange.end === tokens[sign.span.end - 1].sourceEnd) {
+        if (link || connective && connective !== marker.coordination) return;
+        connective = marker.coordination;
+        link = sign;
+      } else if (sign.type === "connector-sign" && c.instructionRelationMarkers?.length === 1 &&
+          c.instructionRelationMarkers[0].kind === "then" && c.instructionRelationMarkers[0].implicit && sign.span.end === limit) final = end;
+      else if (sign.type !== "event-coordinator-sign") return;
+    }
+    if (daysSeen.has(day)) return;
+    daysSeen.add(day);
+    const t = time.synsem.valence.temporal!, timeRange = (t.eventAnchors ?? t.clocks)![0].sourceRange;
+    const dayRange = daySign.synsem.valence.temporal!.constraints![0].sourceRange;
+    members.push({ end, day, when, clock, timeRange, dayRange, link });
+    if (!link) {
+      if (end !== limit && final !== end) return;
+      break;
+    }
+    low = link.span.end;
+  }
+  if (members.length < 2 || members[members.length - 1].link) return;
+  // A competing lexical observer or additional Amount keeps the ordinary
+  // chart. This check includes signs at interior positions, not just paths.
+  for (let i = amount.span.end; i < limit; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign) continue;
+    const { head: h, valence: v, cont: c, nonlocal } = sign.synsem;
+    if (h.dose || h.method || h.route || v.site || v.instructionActions?.length || v.instructionReferences?.length ||
+        v.instructionCondition || v.prn || v.instructionWithholding?.length || c.guard || c.utterance ||
+        nonlocal?.scopeRequirements?.length || sign.selectedScheduleDaughters?.length) return;
+  }
+  const domainEnd = new Int32Array(limit), boundary = new Uint8Array(limit + 1);
+  for (let i = 0; i < members.length; i++) {
+    const m = members[i], next = members[i + 1];
+    domainEnd.fill(m.end, i ? members[i - 1].end : 0, next ? m.end : limit);
+    boundary[m.end] = 1;
+    if (m.link) boundary[m.link.span.end] = 1;
+  }
+  boundary[limit] = 1;
+  const kind = connective === "disjunction" ? "alternative" : "coordination";
+  let local = !!utterance;
+  return {
+    completeProduct: utterance ? (inventory: Daughters, uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined) => {
+      local = false;
+      const selected: HpsgSign[] = [];
+      for (let i = 0; i < members.length; i++) {
+        const start = i ? members[i - 1].link!.span.end : 0, m = members[i];
+        const alternatives: HpsgSign[] = [];
+        for (const { sign } of inventory[start] ?? []) {
+          if (!sign || sign.span.end !== m.end || sign.consumedTokenIndices.length !== m.end - start) continue;
+          const s = sign.synsem, sched = s.head.schedule;
+          if (s.cont.utterance || s.cont.coordinationMarker || s.cont.instructionRelationMarkers?.length ||
+              s.nonlocal?.scopeRequirements?.length || s.valence.instructionReferences?.length ||
+              s.valence.instructionCondition || s.valence.prn || sched?.dayOfWeek?.length !== 1 || sched.dayOfWeek[0] !== m.day ||
+              !sched.sourceRanges?.some(r => r.start === m.timeRange.start && r.end === m.timeRange.end) ||
+              !sched.sourceRanges.some(r => r.start === m.dayRange.start && r.end === m.dayRange.end) ||
+              (m.when ? sched.when?.length !== 1 || sched.when[0] !== m.when || sched.timeOfDay?.length
+                : sched.timeOfDay?.length !== 1 || sched.timeOfDay[0] !== m.clock || sched.when?.length) ||
+              (i ? s.head.dose || s.head.method || s.valence.instructionActions?.length : s.head.dose?.value !== dose.value)) continue;
+          alternatives.push(sign);
+        }
+        const proof = uniqueMaximum(alternatives);
+        if (!proof) return;
+        selected.push(proof);
+      }
+      let root = selected[0];
+      for (let i = 1; i < selected.length; i++) {
+        const branch = utterance.combine(context, members[i - 1].link!, selected[i]);
+        const joined = branch && utterance.combine(context, root, branch);
+        if (!joined) return;
+        root = joined;
+      }
+      if (final) {
+        const tail = starts[final]?.find(({ sign }) => sign?.span.end === limit &&
+          sign.synsem.cont.instructionRelationMarkers?.[0]?.implicit)?.sign;
+        if (!tail) return;
+        root = utterance.combine(context, root, tail) ?? root;
+      }
+      return root;
+    } : undefined,
+    unrestricted(start: number, end: number): boolean { return end <= domainEnd[start]; },
+    admits(start: number, end: number): boolean {
+      return end <= domainEnd[start] || !local && start === 0 && boundary[end] === 1;
+    },
+    owns(root: HpsgSign): boolean {
+      const u = root.synsem.cont.utterance;
+      if (u?.kind !== kind || u.pending || u.members.length !== members.length || u.links.length !== members.length - 1)
+        return false;
+      const group = u.members[0].choice?.groupId, branches = kind === "alternative" ? new Set<string>() : undefined;
+      for (let i = 0; i < members.length; i++) {
+        const m = members[i], member = u.members[i], { head, valence } = member.synsem, schedule = head.schedule;
+        const choice = member.choice;
+        if (branches) {
+          if (!group || !choice || choice.groupId !== group || branches.has(choice.branchId)) return false;
+          branches.add(choice.branchId);
+        } else if (choice) return false;
+        const link = i && u.links[i - 1], anchor = i && members[i - 1].link?.synsem.cont.coordinationMarker?.sourceRange;
+        if (member.allowance || valence.prn || schedule?.dayOfWeek?.length !== 1 ||
+            schedule.dayOfWeek[0] !== m.day || !head.dose || head.dose.value !== dose.value || head.dose.unit !== dose.unit ||
+            (m.when ? schedule.when?.length !== 1 || schedule.when[0] !== m.when || schedule.timeOfDay?.length
+              : schedule.timeOfDay?.length !== 1 || schedule.timeOfDay[0] !== m.clock || schedule.when?.length) ||
+            link && (link.kind !== kind || !anchor || link.sourceRange.start !== anchor.start || link.sourceRange.end !== anchor.end ||
+              link.from !== i - 1 || link.to !== i)) return false;
+      }
+      return true;
+    }
+  };
+}

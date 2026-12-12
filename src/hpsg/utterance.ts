@@ -1103,6 +1103,16 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
  * still has to supply its own distinct offset before it can share a Dose. */
 function exclusivelyAdjunct(left: HpsgSign, right: HpsgSign): boolean {
   if (!selectedClauseAdjunct(left, right)) return false;
+  // A complete local Day+Time is also a potential coordinated position.
+  // Its earlier measured recipient decides whether it coalesces. Keep
+  // the ordinary adjunct reading live, but do not discard the clause.
+  if (implicitCoordinationDelimiter(left)) {
+    const position = localPosition(right);
+    if (position && typeof position.day === "string" && typeof position.time === "string" &&
+        position.lastDay > position.lastTime && position.firstDay === position.lastDay &&
+        position.firstTime === position.lastTime && position.firstTime >= right.tokens[0].sourceStart)
+      return false;
+  }
   const events = right.synsem.cont.eventSelections;
   if (!implicitCoordinationDelimiter(left) || events?.length !== 1 || !eventFragment(right)) return true;
   const event = events[0];

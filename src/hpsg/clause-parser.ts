@@ -1,5 +1,6 @@
 import { guardedDirectiveDomains } from "./guarded-directive-domains";
 import { directiveDomains } from "./directive-domains";
+import { calendarPositionDomains } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
 import type { PrnReasonLookupRequest } from "../types";
 import { ScheduleConstituents } from "./schedule-constituents";
@@ -2842,6 +2843,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   independentMembers(context, starts) {
     const indicated = context.clinicalCache.indicationSuccessor;
     if (indicated?.procedure) return independentMeasuredMember(context, starts, indicated);
+    if (canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)) {
+      const calendar = calendarPositionDomains(context, starts, UTTERANCE_RULE);
+      if (calendar) return calendar;
+    }
     if (starts[0]?.[0].sign?.type === "medication-guard-phrase" && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context))
       return guardedMemberDomains(context, starts, UTTERANCE_RULE) ?? conditionalDirectives(context, starts);
   },
@@ -2858,7 +2863,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const membership = certificate?.membership;
     if (!membership) {
       if (!context.clinicalCache.closedProcedureCover && canPlanNativeUnification(context.deps) &&
-          nativeDependencyOptions(context)) return directiveDomains(context, starts, true);
+          nativeDependencyOptions(context)) return directiveDomains(context, starts, true) ?? calendarPositionDomains(context, starts);
       return;
     }
     const body = new Int32Array(context.limit);
