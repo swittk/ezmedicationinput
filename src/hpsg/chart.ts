@@ -13,6 +13,8 @@ import { equalEventComplement, equalNativeRelationMeaning, equalSynsemMeaning, N
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { Token } from "../parser-state";
 import {
+  HpsgDaughterKeyValue,
+  HpsgDaughterValueKey,
   HpsgGrammar,
   HpsgMotherAcceptance,
   HpsgSynsem,
@@ -1036,6 +1038,8 @@ interface DaughterRetrieval<TContext> {
   rule: HpsgPhraseRule<TContext>;
   position: number;
   ordinal: number;
+  readonly leftValue?: HpsgDaughterValueKey;
+  readonly rightValue?: HpsgDaughterValueKey;
   left?: (sign: HpsgSign) => boolean;
   right?: (sign: HpsgSign) => boolean;
   byStart: (ChartEntry[] | undefined)[];
@@ -1050,14 +1054,16 @@ class DaughterTypePostings<TContext> {
   private readonly cache = new Map<HpsgType, readonly DaughterRetrieval<TContext>[]>();
   private revision = HPSG_TYPE_SYSTEM.revision;
 
-  constructor(retrievals: readonly DaughterRetrieval<TContext>[], side: "left" | "right" | "either") {
-    for (let i = 0; i < retrievals.length; i++) {
-      const item = retrievals[i];
-      const first = side === "right" ? item.rule.right : item.rule.left;
-      this.add(first, item);
-      if (side === "either" && item.rule.right !== first && first !== undefined)
-        this.add(item.rule.right, item);
-    }
+  constructor(retrievals: readonly DaughterRetrieval<TContext>[], private readonly side: "left" | "right" | "either") {
+    for (let i = 0; i < retrievals.length; i++) this.register(retrievals[i]);
+  }
+
+  register(item: DaughterRetrieval<TContext>): void {
+    const first = this.side === "right" ? item.rule.right : item.rule.left;
+    this.add(first, item);
+    if (this.side === "either" && item.rule.right !== first && first !== undefined)
+      this.add(item.rule.right, item);
+    if (this.cache.size) this.cache.clear();
   }
 
   private add(type: string | undefined, retrieval: DaughterRetrieval<TContext>): void {
@@ -1493,15 +1499,187 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const daughterRetrievals: DaughterRetrieval<TContext>[] = [];
   for (let position = 0; position < adjacentRules.length; position++) {
     const rule = adjacentRules[position];
-    for (const keys of rule.daughterKeys ?? [{}]) daughterRetrievals.push({
-      rule, position, ordinal: daughterRetrievals.length, left: keys.left, right: keys.right,
-      byStart: [],
-      byEnd: []
+    for (const keys of rule.daughterKeys ?? [{}]) {
+      const l = keys.leftValue, r = keys.rightValue;
+      daughterRetrievals.push({
+        rule, position, ordinal: daughterRetrievals.length, leftValue: l, rightValue: r,
+        left: l ? sign => l.read(sign) === l.equals && (!keys.left || keys.left(sign)) : keys.left,
+        right: r ? sign => r.read(sign) === r.equals && (!keys.right || keys.right(sign)) : keys.right,
+        byStart: [], byEnd: []
+      });
+    }
+  }
+  const broadRules: DaughterRetrieval<TContext>[] = [], typedRules: DaughterRetrieval<TContext>[] = [];
+  for (const item of daughterRetrievals)
+    (projectRootRanks && item.rule.left && item.rule.right && !item.rule.selectedDaughters ? typedRules : broadRules).push(item);
+  const leftPostings = new DaughterTypePostings(broadRules, "left");
+  const rightPostings = new DaughterTypePostings(broadRules, "right");
+  const actualKeys = new WeakMap<HpsgSign, { left: DaughterRetrieval<TContext>[]; right: DaughterRetrieval<TContext>[] }>();
+  const typeOnly: DaughterRetrieval<TContext>[] = [];
+  type ValueDemand = { item: DaughterRetrieval<TContext>; side: 1 | 2 };
+  type ValueHistory = { demands: ValueDemand[]; entries: ChartEntry[] };
+  type ValueBucket = Map<HpsgDaughterValueKey["read"], Map<HpsgDaughterKeyValue, ValueHistory>>;
+  const demandByType = new Map<string, ValueBucket>();
+  const demandForType = new Map<HpsgType, ValueBucket[]>();
+  const historyByType = new Map<HpsgType, ChartEntry[]>();
+  const historiesForType = new Map<HpsgType, ChartEntry[][]>();
+  const retainedHistories = new Set<ChartEntry[]>();
+  const sources = new Map<DaughterRetrieval<TContext>, { left: ChartEntry[]; right: ChartEntry[] }>();
+  function typeHistory(type: HpsgType): ChartEntry[] {
+    let history = historyByType.get(type);
+    if (!history) historyByType.set(type, history = []);
+    return history;
+  }
+  function addValue(type: HpsgType, value: HpsgDaughterValueKey, item: DaughterRetrieval<TContext>, side: 1 | 2): ChartEntry[] {
+    let features = demandByType.get(type);
+    if (!features) demandByType.set(type, features = new Map());
+    let values = features.get(value.read);
+    if (!values) features.set(value.read, values = new Map());
+    let group = values.get(value.equals);
+    if (!group) values.set(value.equals, group = { demands: [], entries: [] });
+    group.demands.push({ item, side });
+    return group.entries;
+  }
+  for (const item of typedRules) {
+    if (!item.leftValue && !item.rightValue) typeOnly.push(item);
+    sources.set(item, {
+      left: item.leftValue ? addValue(item.rule.left!, item.leftValue, item, 1) : typeHistory(item.rule.left!),
+      right: item.rightValue ? addValue(item.rule.right!, item.rightValue, item, 2) : typeHistory(item.rule.right!)
     });
   }
-  const leftPostings = new DaughterTypePostings(daughterRetrievals, "left");
-  const rightPostings = new DaughterTypePostings(daughterRetrievals, "right");
-  const eitherPostings = new DaughterTypePostings(daughterRetrievals, "either");
+  const pendingTypes = new DaughterTypePostings(typeOnly, "either");
+  const typeOnlyPublication = demandByType.size === 0 ? new DaughterTypePostings(broadRules, "either") : undefined;
+  const reached = new Set<string>(), observedTypes = new Set<HpsgType>();
+  const activated = new Set<DaughterRetrieval<TContext>>();
+  const dormant = new Set<DaughterRetrieval<TContext>>();
+  const witnessedValues = new Map<DaughterRetrieval<TContext>, number>();
+  const awaiting = new Map<HpsgType, DaughterRetrieval<TContext>[]>();
+  function activate(item: DaughterRetrieval<TContext>): void {
+    activated.add(item);
+    if (!item.leftValue) leftPostings.register(item);
+    if (!item.rightValue) rightPostings.register(item);
+    typeOnlyPublication?.register(item);
+    // Restore only the actual reached type/value groups, already in
+    // agenda order. An unrelated sign is not visited for late activation.
+    const source = sources.get(item)!;
+    for (const entry of source.left) {
+      const sign = entry.sign;
+      if (sign && entry.slot >= 0 && (!item.left || item.left(sign)))
+        addToSpanIndex(item.byEnd, sign.span.end, entry);
+    }
+    for (const entry of source.right) {
+      const sign = entry.sign;
+      if (sign && entry.slot >= 0 && (!item.right || item.right(sign)))
+        addToSpanIndex(item.byStart, sign.span.start, entry);
+    }
+  }
+  function appendHistory(history: ChartEntry[], entry: ChartEntry): void {
+    if (!history.length) retainedHistories.add(history);
+    history.push(entry);
+  }
+  function rewindHistories(length: number): void {
+    for (const history of retainedHistories) {
+      while (history.length && history[history.length - 1].agendaIndex >= length) history.pop();
+      if (!history.length) retainedHistories.delete(history);
+    }
+  }
+  function reach(type: HpsgType): void {
+    if (reached.has(type)) return;
+    reached.add(type);
+    const waiting = awaiting.get(type);
+    if (waiting) for (const item of waiting) if (!activated.has(item)) activate(item);
+    if (waiting) awaiting.delete(type);
+  }
+  function publishDaughter(sign: HpsgSign, entry: ChartEntry): void {
+    if (!typedRules.length) return;
+    const type = sign.type;
+    if (!observedTypes.has(type)) {
+      observedTypes.add(type);
+      reach(type);
+      for (const parent of HPSG_TYPE_SYSTEM.ancestorsOf(type)) reach(parent as HpsgType);
+      for (const item of pendingTypes.matching(type))
+        if (!activated.has(item) && reached.has(item.rule.left!) && reached.has(item.rule.right!)) activate(item);
+    }
+    let histories = historiesForType.get(type);
+    if (!histories) {
+      histories = [];
+      const exact = historyByType.get(type);
+      if (exact) histories.push(exact);
+      for (const parent of HPSG_TYPE_SYSTEM.ancestorsOf(type)) {
+        if (parent === type) continue;
+        const inherited = historyByType.get(parent as HpsgType);
+        if (inherited) histories.push(inherited);
+      }
+      historiesForType.set(type, histories);
+    }
+    if (!demandByType.size) {
+      for (const history of histories) appendHistory(history, entry);
+      return;
+    }
+    let buckets = demandForType.get(type);
+    if (!buckets) {
+      buckets = [];
+      const exact = demandByType.get(type);
+      if (exact) buckets.push(exact);
+      for (const parent of HPSG_TYPE_SYSTEM.ancestorsOf(type)) {
+        if (parent === type) continue;
+        const inherited = demandByType.get(parent);
+        if (inherited) buckets.push(inherited);
+      }
+      demandForType.set(type, buckets);
+    }
+    let matched: ChartEntry[][] | undefined;
+    let known: { left: DaughterRetrieval<TContext>[]; right: DaughterRetrieval<TContext>[] } | undefined;
+    for (const features of buckets) for (const [read, values] of features) {
+      const value = read(sign), matching = value === undefined ? undefined : values.get(value);
+      if (!matching) continue;
+      (matched ??= []).push(matching.entries);
+      for (const { item, side } of matching.demands) {
+        known ??= { left: [], right: [] };
+        (side === 1 ? known.left : known.right).push(item);
+        if (activated.has(item) || dormant.has(item)) continue;
+        if (item.leftValue && item.rightValue) {
+          const incoming = (witnessedValues.get(item) ?? 0) | side;
+          if (incoming === 3) { activate(item); witnessedValues.delete(item); }
+          else witnessedValues.set(item, incoming);
+          continue;
+        }
+        const other = (side === 2 ? item.rule.left : item.rule.right)!;
+        if (reached.has(other)) { activate(item); continue; }
+        let wait = awaiting.get(other);
+        if (!wait) awaiting.set(other, wait = []);
+        wait.push(item);
+        dormant.add(item);
+      }
+    }
+    for (const history of histories) appendHistory(history, entry);
+    if (matched) for (const history of matched) appendHistory(history, entry);
+    if (known) {
+      known.left.sort((a, b) => a.ordinal - b.ordinal);
+      known.right.sort((a, b) => a.ordinal - b.ordinal);
+      actualKeys.set(sign, known);
+    }
+  }
+  // A typed value demand that activated later is visible for an earlier
+  // entry, but only to the actual values that entry witnessed on admission.
+  function matchingDaughterRules(sign: HpsgSign, side: "left" | "right"): readonly DaughterRetrieval<TContext>[] {
+    const general = (side === "left" ? leftPostings : rightPostings).matching(sign.type);
+    const keyed = actualKeys.get(sign)?.[side];
+    if (!keyed?.length) return general;
+    const result: DaughterRetrieval<TContext>[] = [];
+    let left = 0, right = 0;
+    while (left < general.length || right < keyed.length) {
+      const a = general[left], b = keyed[right];
+      if (a && (!b || a.ordinal < b.ordinal)) {
+        result.push(a);
+        left++;
+      } else {
+        if (activated.has(b)) result.push(b);
+        right++;
+      }
+    }
+    return result;
+  }
   const selectedRules = grammar.phraseRules.filter(rule => rule.selectedDaughters);
   const partialRules = grammar.phraseRules.filter(rule => rule.acrossUnparsed);
   const lexicalCoverage = partialRules.length ? new Uint8Array(limit) : undefined;
@@ -1604,17 +1782,27 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         indexed.set(hash, groupMeanings(bucket, meaningHashes, true));
       }
     }
+    publishDaughter(sign, entry);
     agenda.push(entry);
     addToSpanIndex(byStart, sign.span.start, entry);
     addToSpanIndex(byEnd, sign.span.end, entry);
     // These lists index actual live daughter references, not constructed
     // meanings or semantic decisions. Replacements leave the same tombstones
     // as the ordinary boundary index; unknown rule keys remain unrestricted.
-    for (const retrieval of eitherPostings.matching(sign.type)) {
-      if (typeMatches(sign.type, retrieval.rule.left) && (!retrieval.left || retrieval.left(sign)))
-        addToSpanIndex(retrieval.byEnd, sign.span.end, entry);
-      if (typeMatches(sign.type, retrieval.rule.right) && (!retrieval.right || retrieval.right(sign)))
-        addToSpanIndex(retrieval.byStart, sign.span.start, entry);
+    if (typeOnlyPublication) {
+      for (const retrieval of typeOnlyPublication.matching(sign.type)) {
+        if (typeMatches(sign.type, retrieval.rule.left) && (!retrieval.left || retrieval.left(sign)))
+          addToSpanIndex(retrieval.byEnd, sign.span.end, entry);
+        if (typeMatches(sign.type, retrieval.rule.right) && (!retrieval.right || retrieval.right(sign)))
+          addToSpanIndex(retrieval.byStart, sign.span.start, entry);
+      }
+    } else {
+      for (const retrieval of matchingDaughterRules(sign, "left"))
+        if (typeMatches(sign.type, retrieval.rule.left) && (!retrieval.left || retrieval.left(sign)))
+          addToSpanIndex(retrieval.byEnd, sign.span.end, entry);
+      for (const retrieval of matchingDaughterRules(sign, "right"))
+        if (typeMatches(sign.type, retrieval.rule.right) && (!retrieval.right || retrieval.right(sign)))
+          addToSpanIndex(retrieval.byStart, sign.span.start, entry);
     }
   };
 
@@ -1812,8 +2000,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     // Snapshot each eligible boundary bucket before constructing a mother,
     // exactly as the original neighbor traversal snapshots its length.
     const boundary = neighborsOnLeft ? currentSign.span.start : currentSign.span.end;
-    const postings = neighborsOnLeft ? rightPostings : leftPostings;
-    const relevant = postings.matching(currentSign.type);
+    const relevant = matchingDaughterRules(currentSign, neighborsOnLeft ? "right" : "left");
     for (let i = 0; i < relevant.length; i++) {
       const retrieval = relevant[i];
       const requiredType = neighborsOnLeft ? retrieval.rule.right : retrieval.rule.left;
@@ -1957,6 +2144,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         agreement = undefined;
         rewindAgenda(undo, agenda, signs, replaced, spanStride, flatPhraseCells, phraseCellsMap,
           cells, meaningHashes, byStart, byEnd, daughterRetrievals, requestedDaughters);
+        rewindHistories(undo.length);
         if (sections?.broaden && !broadened && winner && !external && sections.broaden(winner)) {
           broadened = true;
           domains = sections;

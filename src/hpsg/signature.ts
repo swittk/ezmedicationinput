@@ -1012,7 +1012,18 @@ export interface HpsgRestrictedProduction<TContext> {
 /** Necessary local daughter facts declared by the construction itself.
  * Alternatives are a union; an omitted side accepts every typed daughter.
  * Retrieval never substitutes these keys for the full constructive constraints. */
+export type HpsgDaughterKeyValue = string | number | boolean;
+
+/** A necessary, pure projection of the current sign. Reuse the same
+ * getter for distinct expected values of one grammatical feature. */
+export interface HpsgDaughterValueKey {
+  readonly read: (sign: HpsgSign) => HpsgDaughterKeyValue | undefined;
+  readonly equals: HpsgDaughterKeyValue;
+}
+
 export interface HpsgPhraseDaughterKeys {
+  readonly leftValue?: HpsgDaughterValueKey;
+  readonly rightValue?: HpsgDaughterValueKey;
   left?(sign: HpsgSign): boolean;
   right?(sign: HpsgSign): boolean;
 }
