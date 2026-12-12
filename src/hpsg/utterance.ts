@@ -8054,6 +8054,9 @@ function selectedWindowOrigin(
     amounts?.length === 1 && ranges?.length === 1 && link.sourceRange.end <= amounts[0].start &&
     amounts[0].end <= ranges[0].start && ranges[0].end <= right.sourceRange.end;
 }
+function localInstructionEvent(event: HpsgEventSelection): boolean {
+  return event.representation === "instruction" && event.daughters.some(part => part.relation === "with");
+}
 function fuseTimedMembers(
   left: HpsgUtteranceMember, right: HpsgUtteranceMember, link: HpsgUtteranceLink, context: HpsgClauseContext,
   completeSource: boolean
@@ -8076,6 +8079,11 @@ function fuseTimedMembers(
   // A selected conditional branch retains its authored administrations.
   // An actual shared Amount can still govern multiple coordinated Times.
   const sharedAmount = from && to && from.start === to.start && from.end === to.end;
+  // The same quantity at two Times need not share an instruction.
+  // A local accompaniment keeps its own Amount across timing fusion.
+  if (!sharedAmount && from && to && from.end <= to.start &&
+      (a.cont.eventSelections?.some(localInstructionEvent) ||
+       b.cont.eventSelections?.some(localInstructionEvent))) return undefined;
   // Two saturated governors do not share one Amount just because their
   // quantities agree. Keep each selected Action with its own Time.
   // Once a warning has selected separate Dose occurrences, collapsing
@@ -12293,6 +12301,18 @@ function postposedAdjunctHasLocalTiming(
       localEvent && last.end <= attachedPrn.sourceRange!.start)) return true;
   const priorClock = priorTemporal?.clocks?.some(clock => clock.selectedScope !== "procedure" &&
     first.end <= clock.sourceRange.start && clock.sourceRange.end <= last.start);
+  // An indication following a measured position with its own With
+  // and Time cannot qualify a separate, already timed Amount.
+  if (localPrn && (priorClock || selectedDoseEventBetween(prior, first.end, last.start)) &&
+      adjacent.synsem.cont.eventSelections?.some(event =>
+        event.daughters.some(part => part.relation === "with") &&
+        last.end <= event.source.start && event.source.end <= localPrn.start) &&
+      (adjacent.synsem.cont.eventSelections.some(event => event.representation === "schedule" &&
+        event.daughters.every(part => part.relation !== "with") && last.end <= event.source.start &&
+        event.source.end <= localPrn.start && event.timing?.anchors?.some(anchor =>
+          (adjacentTemporal?.eventAnchors?.indexOf(anchor) ?? -1) >= 0 && anchor.selectedScope !== "procedure")) ||
+       adjacentTemporal?.clocks?.some(clock => clock.selectedScope !== "procedure" &&
+         last.end <= clock.sourceRange.start && clock.sourceRange.end <= localPrn.start))) return true;
   // A directional Time owned by a distinct measured administration
   // closes its local indication just as an independent recurrence does.
   if (localPrn && priorClock && last.end <= localPrn.start && head.method &&
@@ -12941,7 +12961,9 @@ function extend(
   // A separate warning scopes over the coordinated administrations.
   // Preserve each explicitly authored Dose as its own recipient. One
   // Amount governing several Times remains one recipient.
-  if (guard?.predicate && guard.clinicalGuard && guard.clinicalCondition || markedInstructionWarning(adjunct))
+  // A local accompaniment can also arrive after timing fusion.
+  if (guard?.predicate && guard.clinicalGuard && guard.clinicalCondition || markedInstructionWarning(adjunct) ||
+      headSide === "left" && adjunct.synsem.cont.eventSelections?.some(localInstructionEvent))
     value = scopedDoseDaughters(value);
   const anatomical = anatomicalCalendarTargets(adjunct), eventTargets = eventCalendarTargets(adjunct);
   const conditional = pendingConditionalTarget(adjunct.synsem), target = conditional?.conditionTarget;

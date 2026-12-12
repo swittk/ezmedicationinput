@@ -7942,20 +7942,25 @@ export function instructionActionLexicalCandidates(
             recurringEventTime(parts, primaryAmount.end, accompanimentRelationStart, sourceText, 0, options))
           measuredAccompaniment = { start: accompanimentRelationStart + 1, end: index, amount: joined ? index + 1 : index };
       }
-      // A complete accompaniment Event followed by a second measured dose
-      // with its own governor closes the first head. The conjunction cannot
-      // be the last word of a material measured by the following Amount.
-      if (primaryAmount?.unit && accompanimentRelationStart === primaryAmount.end &&
-          index > accompanimentRelationStart + 1 && !prefix?.modality &&
-          prefix?.polarity !== AdvicePolarity.Negate && coordinationConnectorKind(key(parts[index])) === "conjunction") {
-        const event = eventTimingExpressionAt(parts, accompanimentRelationStart + 1);
-        if (event && accompanimentRelationStart + 1 + event.length === index) {
-          const relation = actionArgumentRelation(key(parts[accompanimentRelationStart]));
-          const amount = relationHasGrammarFeature(relation, "timeComplement")
-            ? medicationAmountAt({ tokens: parts, options, limit: end }, index + 1) : undefined;
-          if (amount?.unit === primaryAmount.unit && amount.end + 1 < end &&
-              actionArgumentRelation(key(parts[amount.end])) === relation &&
-              !resolveMedicationInstructionConcept(canonicalTokenRange(parts, accompanimentRelationStart + 1, amount.end), options)) {
+      // The actual amounts each select a local complement. Keep the coordinator
+      // outside both governors, even when the second Method is omitted.
+      if (primaryAmount?.unit && (accompanimentRelationStart !== undefined || activityRelationStart !== undefined) &&
+          index > primaryAmount.end + 1 && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+          coordinationConnectorKind(key(parts[index])) === "conjunction") {
+        const last = Math.max(accompanimentRelationStart ?? -1, activityRelationStart ?? -1);
+        const amount = medicationAmountAt({ tokens: parts, options, limit: end }, index + 1);
+        if (amount?.unit === primaryAmount.unit && amount.end + 1 < end &&
+            last >= primaryAmount.end && last + 1 < index) {
+          const left = actionArgumentRelation(key(parts[last])), right = actionArgumentRelation(key(parts[amount.end]));
+          const following = accompanimentRelationStart === undefined && right !== AdviceRelation.With
+            ? relationIndex(parts, amount.end + 1, end, options) : -1;
+          if ((left === AdviceRelation.With || relationHasGrammarFeature(left, "timeComplement")) &&
+              (right === AdviceRelation.With || relationHasGrammarFeature(right, "timeComplement")) &&
+              (accompanimentRelationStart !== undefined || right === AdviceRelation.With ||
+                following >= 0 && actionArgumentRelation(key(parts[following])) === AdviceRelation.With) &&
+              !resolveMedicationInstructionConcept(canonicalTokenRange(parts, last + 1, amount.end), options) &&
+              registeredArgumentEnd(parts, last + 1, end, sourceText, options) <= index &&
+              registeredArgumentEnd(parts, index + 1, end, sourceText, options) === index + 1) {
             end = index;
             break;
           }
