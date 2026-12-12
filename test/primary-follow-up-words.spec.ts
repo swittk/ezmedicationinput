@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import { formatSig, importCanonicalCourse, parseSig } from "../src";
+
+function views(parsed: ReturnType<typeof parseSig>) {
+  return [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext))];
+}
+
+describe("English directions after a method without a dose", () => {
+  it("preserves a Thai five-minute wait and rinse in both languages", () => {
+    const parsed = parseSig("สระผม ทิ้งไว้ 5 นาที แล้วล้างออก");
+    const english = "Shampoo; then leave on for 5 minutes; then rinse.";
+    expect(parsed.fhir[0].text).toBe(english);
+    for (const input of views(parsed)) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const actions = members[0].syntax!.instructionGraph!.actions;
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["shampoo", "leave", "rinse"]);
+      expect(actions[1].args[0]).toMatchObject({ role: "duration", quantity: { value: 5, unit: "min" } });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(english);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("สระผม จากนั้นทิ้งไว้ 5 นาที จากนั้นล้างออก.");
+    }
+  });
+
+  it("keeps conjunction and disjunction on their actual endpoints", () => {
+    for (const [source, coordination] of [
+      ["Shampoo and rinse thoroughly.", "conjunction"],
+      ["Shampoo or rinse thoroughly.", "disjunction"]
+    ]) {
+      for (const input of views(parseSig(source))) {
+        const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph;
+        expect(graph?.connectorSpans?.[0]).toMatchObject({
+          coordination, actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+        });
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe(source);
+      }
+    }
+  });
+
+  it("keeps a guarded rinse separate from a prohibited one", () => {
+    const guarded = parseSig("Shampoo, then rinse only if irritated.");
+    for (const input of views(guarded)) {
+      const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph;
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 1 }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Shampoo; then rinse only if irritated.");
+    }
+    for (const input of views(parseSig("Shampoo, then do not rinse."))) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Shampoo. Do not rinse.");
+    }
+  });
+
+  it("keeps a temporal activity with the primary method", () => {
+    for (const input of views(parseSig("Shampoo before rinsing."))) {
+      const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph;
+      expect(graph?.actions).toHaveLength(1);
+      expect(graph?.actions[0].args[0]).toMatchObject({ role: "activity", relation: "before" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Shampoo before rinsing.");
+    }
+  });
+});
