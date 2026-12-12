@@ -1,6 +1,6 @@
 import { deserializeCanonicalContext } from "./fhir";
 import { nativeTargetVocabulary } from "./body-site-target";
-import { getPrimitiveTranslation } from "./fhir-translations";
+import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import type { FhirR6PrimitiveElement } from "./types";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { courseFromR5, hasUneditedSingleMemberHeader } from "./adapters/r5-course";
@@ -1289,8 +1289,7 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
       options?.realizationMode !== "roundtrip") return true;
   // Companion directions remain independent beside an authored dose or method.
   // Reuse the native owner that already preserves both supplied facts.
-  if (dosage._text && !dosage.text?.trim() && getPrimitiveTranslation(
-      dosage._text, resolveSigWordingLocale(options?.locale, options?.i18n))) return true;
+  if (dosage._text && !dosage.text?.trim() && firstTranslationContent(dosage._text)) return true;
   if (primary?.extension?.some(extension => extension.url === R5_EXPRESSION_SLOT_SOURCE_URL)) return true;
   // The compact clause has no amount-role wording slot. A selected primitive
   // companion belongs beside this same quantity in the native renderer.

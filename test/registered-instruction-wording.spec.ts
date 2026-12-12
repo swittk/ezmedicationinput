@@ -6716,6 +6716,14 @@ describe("FULL6290763737 independent actions and condition fields", () => {
     });
   });
 
+  it("offers stock Thai conditions after a conditional lead with either vocabulary", () => {
+    for (const prnReasons of [undefined, ["ปวดเข่าซ้าย"]]) {
+      const options = { locale: "th", limit: 20, prnReasons };
+      expect(suggestSig("รับประทาน 1 เม็ด เมื่อมีอ", options))
+        .toContain("รับประทาน 1 เม็ด เมื่อมีอาการไมเกรน");
+    }
+  });
+
   it("FULL6294756902 B08 suggests nominal reasons after for and keeps a separate conditional clause", () => {
     const options = { locale: "en", limit: 15 };
     const candidates = suggestSig("Use as needed for y", options);

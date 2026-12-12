@@ -258,6 +258,41 @@ describe("hasUntranslatedText", () => {
     for (const input of wireInputs(source)) expect(hasUntranslatedText(input, "th")).toBe(false);
   });
 
+  it("displays component directions and handwashing from independent primitive companions", () => {
+    const component = {
+      _text: withPrimitiveTranslation(undefined, "en", "Apply a thin layer"),
+      _patientInstruction: withPrimitiveTranslation(undefined, "en", "Wash your hands after applying")
+    };
+    const row: FhirR6DosageInstruction = { step: [{ component: [component] }] };
+    for (const locale of ["en", "th"]) {
+      const display = formatSig(fresh(row), "long", { locale, realizationMode: "normalized" });
+      expect(display.match(/Apply a thin layer/g)).toHaveLength(1);
+      expect(display.match(/Wash your hands after applying/g)).toHaveLength(1);
+    }
+  });
+
+  it("retains the only supplied port label in a different preview language", () => {
+    const route = { _text: withPrimitiveTranslation(undefined, "en", "via jejunal port") };
+    for (const input of wireInputs({ ...tablet(), route })) {
+      for (const locale of ["th", "en"]) {
+        const display = formatSig(fresh(input), "long", { locale, realizationMode: "normalized" });
+        expect(display.match(/via jejunal port/g)).toHaveLength(1);
+        expect(display).not.toMatch(/by mouth|ทางปาก/);
+      }
+    }
+  });
+
+  it("retains Thai-only dosage directions beside structured amount and cadence in English", () => {
+    const dosage = { ...tablet(), _text: withPrimitiveTranslation(undefined, "th", "ใช้ขวดสีฟ้าเท่านั้น") };
+    for (const input of wireInputs(dosage)) {
+      const display = formatSig(fresh(input), "long", { locale: "en", realizationMode: "normalized" });
+      expect(display.match(/ใช้ขวดสีฟ้าเท่านั้น/g)).toHaveLength(1);
+      expect(display).toMatch(/1 tablet/);
+      expect(display).toMatch(/twice|2 times/);
+      expect(hasUntranslatedText(input, "en")).toBe(true);
+    }
+  });
+
   it("checks genuine patient instructions and their primitive translations", () => {
     const dosage = { ...tablet(), patientInstruction: "Use the blue cup" };
     for (const input of wireInputs(dosage)) expect(hasUntranslatedText(input, "th")).toBe(true);
@@ -590,6 +625,7 @@ describe("hasUntranslatedText", () => {
       }] };
       for (const input of nativeAndWire(source)) {
         expect(formatSig(input, "long", { locale: "th" })).toContain(unit);
+        expect(hasUntranslatedText(input, "en")).toBe(false);
         expect(hasUntranslatedText(input, "th")).toBe(expected);
       }
       source.doseAndRate![0].doseQuantity!._unit = withPrimitiveLanguage(undefined, "en");

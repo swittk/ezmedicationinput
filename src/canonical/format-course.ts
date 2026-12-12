@@ -1441,6 +1441,13 @@ function formatCanonicalBaseNative(
   // replace the only authored dose, manner and cadence.
   const env = environment ?? courseEnvironment(options),
     words = env.words;
+  // Patient advice is independent of the dose directions. A translation
+  // can be the only wording on either primitive.
+  const patientElement = a.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined;
+  const patient = patientElement
+    ? getPrimitiveTranslation(patientElement, env.locale) ?? (a.patientInstruction?.trim()
+      ? a.patientInstruction : firstTranslationContent(patientElement))
+    : a.patientInstruction;
   const memberTranslation = memberDirectionTranslation(a, env.locale);
   const selectedText = memberTranslation ?? (a.text?.trim() ? a.text :
     firstTranslationContent(a.provenance?.data._text as FhirR6PrimitiveElement | undefined));
@@ -1454,14 +1461,16 @@ function formatCanonicalBaseNative(
   const authoredText = authoredDirectionsOnly ? selectedText : undefined;
   const ifExceeded = safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, env.locale, a.limits);
   if (authoredDirectionsOnly && !a.limits?.length && !ifExceeded &&
-      !a.additionalInstructions?.length && !a.patientInstruction) return authoredText!;
+      !a.additionalInstructions?.length && !patient) return authoredText!;
   // This one compiled view carries native and imported source-agreement proof.
-  const clause = compiled ?? clauseForAdministration(a, options);
+  const base = compiled ?? clauseForAdministration(a, options);
+  const clause = patient && patient !== base.patientInstruction && patientElement
+    ? Object.assign({}, base, { patientInstruction: patient }) : base;
   if (authoredDirectionsOnly) {
     // When advice is the only content, keep it visible even in the compact
     // preview. Independent directions and custom clause providers stay intact.
     const covered = soleAdviceWording(source, env.localization);
-    const advice = a.additionalInstructions?.length || a.patientInstruction
+    const advice = a.additionalInstructions?.length || patient
       ? formatNativeCanonicalClause(clause, covered ? "long" : style, env.localization, options) : "";
     if (covered && advice.trim())
       return appendDoseLimits(advice, a.limits, style, env, undefined, ifExceeded);
@@ -1586,7 +1595,7 @@ function formatCanonicalBaseNative(
     if (authoredDelay !== undefined && Number.isFinite(authoredDelay))
       directions = directions.replace(/[.。]$/u, "") + " (" +
         resolveNativeClauseRendering(env.localization).timing.offset(authoredDelay) + ").";
-    rendered = a.additionalInstructions?.length || a.patientInstruction
+    rendered = a.additionalInstructions?.length || patient
       ? directions + " " + rendered
       : administrationTimingNote ? joinGeneratedClauses([directions, administrationTimingNote]) : directions;
   }
