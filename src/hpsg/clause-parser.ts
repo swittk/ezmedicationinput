@@ -2679,8 +2679,48 @@ function measuredEntrances(starts: LexicalBoundaries) {
           row.sign.synsem.valence.instructionActions?.[0] === frame)) return;
     end = sign.span.end;
   }
+  // A schedule selected by every competing Method may have
+  // the same relation and lexical event even when its governor
+  // also has an alternative reading of a later calendar.
+  let timing: HpsgSign | undefined;
+  for (const { sign } of starts[end] ?? []) {
+    const event = sign?.synsem.cont.eventSelections?.[0];
+    if (sign?.type !== "event-complement-phrase" || !event ||
+        event.representation !== "schedule" || event.owner || event.daughters.length !== 1 ||
+        event.condition || event.administration || !event.daughters[0].nominal.event ||
+        sign.synsem.head.schedule?.when?.length !== 1 || sign.warnings?.length) continue;
+    if (timing) { timing = undefined; break; }
+    timing = sign;
+  }
   const first = roots.length;
-  return (left: HpsgSign) => {
+  const size = doses.length;
+  function selectedTime(phrase: HpsgSign): boolean {
+    const occurrence = phrase.synsem.cont.eventSelections![0];
+    witness: for (let index = 0; index < size; index++) {
+      const entry = doses![index];
+      const dose = entry.sign?.synsem.head.dose;
+      if (!dose?.actionBinding) return false;
+      for (let i = first; i < roots!.length; i++) {
+        const whole = roots![i].sign;
+        if (!whole || whole.span.end !== phrase.span.end || whole.warnings?.length ||
+            whole.synsem.head.dose?.actionBinding?.argument !== dose.actionBinding.argument ||
+            selectedActionOrigin(whole.synsem.head.dose.actionBinding.frame) !== selectedActionOrigin(dose.actionBinding.frame) ||
+            !whole.synsem.head.method ||
+            !selectedActionOwnsMethod(dose.actionBinding.frame, whole.synsem.head.method)) continue;
+        for (const selected of whole.synsem.cont.eventSelections ?? []) {
+          if (selected.owner === whole.synsem.head.dose.actionBinding.frame && selected.source === occurrence.source &&
+              selected.representation === "schedule" && selected.daughters === occurrence.daughters) continue witness;
+        }
+      }
+      return false;
+    }
+    return true;
+  }
+  return (left: HpsgSign, right: HpsgSign) => {
+    if (timing && right.type !== "connector-sign" && left.span.start >= end && left.span.start < timing.span.end &&
+        (left.span.start > end || left.synsem.cont.eventSelections?.some(event =>
+          event.source === timing!.synsem.cont.eventSelections![0].source &&
+          event.daughters === timing!.synsem.cont.eventSelections![0].daughters)) && selectedTime(timing)) return true;
     if (left.span.start !== headEnd || left.span.end !== end || left.type !== "dose-sign") return false;
     const dose = left.synsem.head.dose, binding = dose?.actionBinding;
     if (!binding) return false;
@@ -6024,7 +6064,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         const entrances = measuredEntrances(starts);
         context.clinicalCache.crossesSelectedTime = (left, right) => {
           if (revision !== providerRevision) return false;
-          if (entrances?.(left)) return true;
+          if (entrances?.(left, right)) return true;
           if (!left.span.start && left.type === "instruction-sign" && left.span.end === right.span.start &&
               measuredArgumentSibling(left, roots, first)) return true;
           const end = cover.ends[left.span.start];
