@@ -424,6 +424,72 @@ it.each([
     }
   });
 
+it.each([
+  { source: "Take 1 tablet now and repeat every 6 hours after 6 hours or call the clinic", delay: 6 },
+  { source: "1 tablet now then repeat every 6 hours after 6 hours or wash hands", delay: 6 },
+  { source: "1 tablet now and repeat 2 tablets every 6 hours after 4 hours or call the clinic", amount: true },
+  { source: "Take 1 tablet now and repeat 2 tablets every 6 hours after 4 hours or wash hands", amount: true },
+  { source: "1 tablet now, repeat 2 tablets after 4 hours every 6 hours or wash hands", amount: true },
+  { source: "1 tablet now then repeat the dose after 4 hours every 6 hours or call the clinic", object: "the dose" },
+  { source: "1 tablet now, repeat blood test every 6 hours after 4 hours or wash hands", object: "blood test", procedure: true },
+  { source: "1 tablet now, retake 2 tablets every 6 hours after 4 hours or wash hands", amount: true, defines: true },
+  { source: "1 tablet now, retake 2 tablets after 4 hours every 6 hours or call the clinic", amount: true, defines: false },
+  { source: "1 tablet now, retake 2 tablets every 6 hours after 4 hours or wash hands", object: "2 tablets", procedure: true, defines: false },
+  { source: "กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ดทุก 6 ชั่วโมง ใน 30 นาที หรือล้างมือ", amount: true, minutes: true },
+  { source: "1 เม็ดทันที แล้วกินซ้ำใน 30 นาที ทุก 6 ชั่วโมง หรือโทรติดต่อคลินิก", minutes: true }
+])("keeps both elapsed and recurring time on the same Repeat operand in $source",
+  ({ source, amount, object, procedure, defines, delay = 4, minutes }) => {
+    const options = defines === undefined ? undefined : { instructionActionMap: { retake: {
+      ...registered.instructionActionMap.retake, acceptsAmount: !procedure, definesDose: defines
+    } } };
+    for (const input of views(source, options)) {
+      const before = JSON.stringify(input), stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(1);
+      expect(stages[0].administrations).toHaveLength(1);
+      const m = stages[0].administrations[0], graph = m.syntax!.instructionGraph!;
+      expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(m.delayMinutes).toBeUndefined();
+      expect(graph.actions).toHaveLength(2);
+      const repeat = graph.actions[0];
+      expect(repeat.predicate.lemma).toBe(defines === undefined ? "repeat" : "retry");
+      expect(repeat.args).toHaveLength(object || amount ? 3 : 2);
+      if (object) expect(repeat.args[0]).toMatchObject({ role: "object", text: object });
+      if (amount) expect(repeat.args[0]).toMatchObject({ role: "amount", quantity: { value: 2, unit: "tab" } });
+      expect(repeat.args.find(a => a.role === "time")).toMatchObject({ coding: { code: "Q6H" } });
+      expect(repeat.args.find(a => a.role === "duration")).toMatchObject({
+        relation: minutes ? "in" : "after", quantity: minutes ? { value: 30, unit: "min" } : { value: delay, unit: "h" }
+      });
+      expect(graph.connectorSpans).toContainEqual(expect.objectContaining({
+        coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+      }));
+      for (const [locale, cadence, interval, connector] of [
+        ["en", "every 6 hours", minutes ? "in 30 minutes" : `after ${delay} hours`, " or "],
+        ["th", "ทุก 6 ชั่วโมง", minutes ? "ในอีก 30 นาที" : `หลัง ${delay} ชั่วโมง`, " หรือ "]
+      ]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.split(connector)).toHaveLength(2);
+        for (const part of [cadence, interval]) {
+          expect(text.split(part)).toHaveLength(2);
+          expect(text.indexOf(part)).toBeLessThan(text.indexOf(connector));
+        }
+        if (object === "blood test" && locale === "th") {
+          expect(text).toContain("ทำซ้ำ blood test หลัง 4 ชั่วโมง");
+          expect(hasUntranslatedText(input, locale)).toBe(true);
+        }
+      }
+      expect(nextDueDoses(input, query)).toEqual([immediate]);
+      const total = () => calculateTotalUnits({ dosage: input, ...duration });
+      if (procedure) {
+        expect(m.unresolvedFollowUpDose).not.toBe(true);
+        expect(total()).toMatchObject({ totalUnits: 1, unit: "tab" });
+      } else {
+        expect(m.unresolvedFollowUpDose).toBe(true);
+        expect(total).toThrowError(expect.objectContaining({ code: "timing-required" }));
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
 it("keeps an explicit scheduled sequence without a competing procedure executable", () => {
   for (const input of views("1 tablet now then repeat 2 tablets every 6 hours")) {
     expect(nextDueDoses(input, query)).toEqual([
