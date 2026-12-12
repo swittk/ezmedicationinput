@@ -1,4 +1,4 @@
-import type { EventTiming, TextRange } from "../types";
+import { AdviceForce, type EventTiming, type TextRange } from "../types";
 import { selectedActionOrigin } from "./action-binding";
 import { isCalendarGovernor, sharedDaypartMeal } from "./event-constituents";
 import { completeIndication, positionAgreement, scalarEventAt } from "./utterance";
@@ -63,7 +63,8 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
       if (i === first.span.end || sign.synsem.head.dose?.unit !== dose.unit ||
           positions && positions[positions.length - 1].amount.span.start === i ||
           starts[i - 1]?.some(e => e.sign?.type === "connector-sign") ||
-          !starts[sign.span.end]?.some(e => e.sign?.synsem.cont.eventSelections?.length || e.sign?.synsem.head.schedule)) continue;
+          !starts[sign.span.end]?.some(e => e.sign?.synsem.cont.eventSelections?.length || e.sign?.synsem.head.schedule ||
+            isCalendarGovernor(e.sign?.synsem.cont.eventSyntax))) continue;
     } else if (marker?.coordination !== "conjunction" && !boundary?.implicit) continue;
     let amount: HpsgSign | undefined;
     for (const entry of starts[bare ? i : sign.span.end] ?? []) {
@@ -97,7 +98,9 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
     while (at < end) {
       let extent = at;
       for (const { sign } of starts[at] ?? []) {
-        if (!sign || sign.span.end > end) continue;
+        // An instruction can own an Event of its own. It does not
+        // extend the immediately preceding dose's Time argument.
+        if (!sign || sign.span.end > end || sign.synsem.valence.instructionActions?.length) continue;
         if (sign.synsem.valence.temporal?.clocks?.length) clock = true;
         else if (!sign.synsem.cont.eventSelections?.length && !sign.synsem.head.schedule?.when?.length) continue;
         extent = Math.max(extent, sign.span.end);
@@ -157,15 +160,25 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
   }
   // A lexical reading crossing a proposed boundary is a competing
   // consumer. Do not split it or commit to the new partition.
-  let position = 0, withholding = false, guard = false;
+  let position = 0, withholding = false, guard = false, clauseStart = limit, clauseEnd = 0;
   const tail = members[members.length - 1].amount.span.end;
+  const lastAmountEnd = tokens[tail - 1].sourceEnd;
   for (let i = 1; i < limit; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign) continue;
-    if (sign.synsem.head.method) return;
-    if (i >= tail && sign.synsem.valence.instructionCondition) guard = true;
-    if (sign.synsem.valence.instructionActions?.length) {
-      if (i < tail || !sign.synsem.valence.instructionWithholding?.length) return;
-      withholding = true;
+    const v = sign.synsem.valence;
+    // A later Action may supply advice. Keep any earlier Action or
+    // one with a competing measured argument in the open chart.
+    if (sign.synsem.head.method || v.instructionActions?.length) {
+      if (i < tail || !v.instructionActions?.length || v.instructionAmounts?.length ||
+          v.instructionActions.some(a => a.span.start < lastAmountEnd ||
+            a.args.some(arg => arg.quantity || arg.span && arg.span.start < lastAmountEnd))) return;
+    }
+    const holds = v.instructionWithholding?.some(w => !w.requiresNegation && !w.adviceOnly);
+    if (i >= tail && (v.instructionCondition || holds)) {
+      withholding ||= !!holds;
+      guard ||= !!v.instructionCondition;
+      clauseStart = Math.min(i, clauseStart);
+      clauseEnd = Math.max(sign.span.end, clauseEnd);
     }
     if (ends[i] && sign.span.end > ends[i]) {
       // A compositional Substance can borrow the following conjunct's
@@ -183,10 +196,39 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
     if (sign.type === "dose-sign" && sign.synsem.head.dose?.unit && sign.span.start !== first.span.start &&
         members[position++]?.amount !== sign) return;
   }
-  if (withholding && !guard) return;
+  // A guard and its withholding Action form a scope argument.
+  // Finish it before attaching it to an interior Time, while allowing
+  // each measured recipient to compete for the complete argument.
+  withholding &&= guard;
+  if (withholding) {
+    if (clauseStart > tail && starts[clauseStart - 1]?.some(e => e.sign?.type === "connector-sign" &&
+        e.sign.span.end === clauseStart)) clauseStart--;
+    for (let i = tail; i < clauseStart; i++)
+      if (!ends[i] || ends[i] > clauseStart) ends[i] = clauseStart;
+    startsAt.fill(clauseStart, clauseStart + 1, clauseEnd);
+  }
   return {
     admits(start: number, end: number) {
       return (!ends[start] || end <= ends[start]) && (!startsAt[end] || start >= startsAt[end]);
+    },
+    // A marker followed by the new Amount must still be open for
+    // coordination. A marker preceding both parts of the condition
+    // belongs to the marked adjunct, outside the predicate.
+    admitsDaughters(left: HpsgSign, right: HpsgSign) {
+      if (left.span.start !== 0) return true;
+      const split = right.span.start;
+      if (split >= tail) {
+        if (withholding && right.type === "conditional-instruction-phrase" &&
+            starts[split]?.some(e => e.sign?.type === "connector-sign")) {
+          const a = right.synsem.valence.instructionConditionAntecedents?.[0];
+          if (a && Math.min(a.sourceStart, a.targetStart) >= tokens[split].sourceEnd) return false;
+        }
+        return true;
+      }
+      if (right.synsem.cont.utterance?.pending) return true;
+      for (const { start, amount } of members)
+        if (start === split && start < amount.span.start && right.span.end >= amount.span.end) return false;
+      return true;
     },
     owns(root: HpsgSign) {
       const u = root.synsem.cont.utterance;
@@ -207,7 +249,9 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
             ranges[0].end !== tokens[amount.span.end - 1].sourceEnd || member.sourceRange.start > ranges[0].start ||
             member.sourceRange.end < ranges[0].end) return false;
         for (const event of member.synsem.cont.eventSelections ?? [])
-          if (event.source.start < ranges[0].end || event.source.end > member.sourceRange.end) return false;
+          if (event.source.start < ranges[0].end || event.source.end > member.sourceRange.end &&
+              !(event.representation === "instruction" && event.owner?.force === AdviceForce.Warning &&
+                event.owner.span.start >= lastAmountEnd && event.source.end <= event.owner.span.end)) return false;
         if (i) {
           const marker = members[i - 1];
           const link = links[i - 1], source = marker.source;
@@ -215,15 +259,17 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
               !!link.phaseBoundary !== marker.independent || link.condition || link.implicit !== marker.implicit ||
               link.from !== i - 1 || link.to !== i || link.sourceRange.start !== source.start ||
               link.sourceRange.end !== source.end || member.sourceRange.start < source.end) return false;
-          // Only an actual withheld action selected for this member may
-          // extend it beyond the link. Its condition and target both
-          // follow the final Amount, even when another row voices it.
+          // A common warning must be shared by identity. A remote
+          // hold must select this Action, with condition and target
+          // after the final Amount, even if another row voices it.
           const prior = rows[i - 1];
-          if (prior.sourceRange.end > source.start) {
+          if (prior.sourceRange.end > source.start && !prior.synsem.valence.instructionActions?.some(a =>
+              a.force === AdviceForce.Warning && a.span.start >= lastAmountEnd &&
+              a.span.end === prior.sourceRange.end && (member.synsem.valence.instructionActions?.indexOf(a) ?? -1) >= 0)) {
             if (!withholding || !prior.synsem.valence.instructionWithholding?.some(({ frame }) =>
                 selectedActionOrigin(frame) === selectedActionOrigin(binding.frame))) return false;
             if (!rows.some(r => r.synsem.valence.instructionConditionAntecedents?.some(a =>
-                Math.min(a.sourceStart, a.targetStart) >= tokens[tail - 1].sourceEnd &&
+                Math.min(a.sourceStart, a.targetStart) >= lastAmountEnd &&
                 Math.max(a.sourceEnd, a.targetEnd) === prior.sourceRange.end &&
                 a.frames.some(f => a.targetStart <= f.span.start && a.targetEnd >= f.span.end)))) return false;
           }
