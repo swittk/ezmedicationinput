@@ -41,3 +41,102 @@ it("preserves wildcard, parent conjunction, and declaration order after a gramma
   HPSG_TYPE_SYSTEM.addType({name: child, parents: [b]});
   expect(run(true).calls).toEqual(["wildcard", "both", "right-only"]);
 });
+
+it("activates a declared value only when an actual matching daughter becomes available", () => {
+  const tokens = tokenize("wash hands then");
+  type Context = { tokens: typeof tokens };
+  const mother = "dot-demand-result" as HpsgType;
+  HPSG_TYPE_SYSTEM.addType({ name: mother, parents: ["sign"] });
+  const siteCode = (sign: ReturnType<typeof lexicalSign>) => sign.synsem.valence.site?.coding?.code;
+  const target = (sign: ReturnType<typeof lexicalSign>) => sign.synsem.cont.clauseKind;
+  const fixture = (count: number, lazy: boolean) => {
+    const calls: string[] = [];
+    const phraseRules: HpsgPhraseRule<Context>[] = [{
+      id: "late-site", left: "method-sign", right: "event-modifier-sign",
+      combine(_context, l, r) {
+        calls.push("late-site");
+        return lexicalSign({ type: "site-sign", rule: "late-site", tokens: [l.tokens[0], r.tokens[0]],
+          synsem: { ...emptySynsem(), valence: { site: { coding: { code: "compatible" } } } }, score: 5 });
+      }
+    }];
+    for (let i = 0; i < count; i++) phraseRules.push({
+      id: "inert-coding-" + i, left: "site-sign", right: "connector-sign",
+      daughterKeys: [{ leftValue: { read: siteCode, equals: "inert-" + i } }],
+      combine() { throw new Error("An incompatible declared feature cannot license this mother"); }
+    });
+    for (let i = 0; i < count; i++) phraseRules.push({
+      id: "inert-right-" + i, left: "site-sign", right: "connector-sign",
+      daughterKeys: [{ leftValue: { read: siteCode, equals: "compatible" },
+        rightValue: { read: target, equals: "procedure" } }],
+      combine() { throw new Error("Both necessary values must be present"); }
+    });
+    for (let i = 0; i < 2; i++) phraseRules.push({
+      id: "compatible-" + i, left: "site-sign", right: "connector-sign",
+      daughterKeys: [{ leftValue: { read: siteCode, equals: "compatible" },
+        ...(i ? { rightValue: { read: target, equals: "administration" } } : {}) }],
+      combine(_context, l, r) {
+        calls.push("compatible-" + i);
+        return lexicalSign({ type: mother, rule: "compatible-" + i,
+          tokens: [...l.tokens, ...r.tokens], synsem: emptySynsem(), score: 10 + i });
+      }
+    });
+    const grammar: HpsgGrammar<Context> = {
+      lexicalRules: [{ id: "scoped-source", match: (ctx, index) => [lexicalSign({
+        type: index === 0 ? "method-sign" : index === 1 ? "event-modifier-sign" : "connector-sign",
+        rule: "scoped-source", tokens: [ctx.tokens[index]],
+        synsem: index === 2 ? { ...emptySynsem(), cont: { clauseKind: "administration" } } : emptySynsem()
+      })] }],
+      phraseRules
+    };
+    const result = parseHpsgChart({ tokens }, grammar, {}, undefined, lazy);
+    return { calls, type: result.best?.type, score: result.best?.score };
+  };
+  expect(fixture(512, true)).toEqual(fixture(0, false));
+  expect(fixture(512, false)).toEqual(fixture(512, true));
+  expect(fixture(0, true)).toEqual({
+    calls: ["late-site", "compatible-0", "compatible-1"], type: mother, score: 11
+  });
+});
+
+it("opens many late value demands from their reached entries without sweeping the typed chart", () => {
+  const tokens = tokenize("left right");
+  type Context = { tokens: typeof tokens };
+  let reads = 0;
+  const actualValue = (sign: ReturnType<typeof lexicalSign>) => {
+    reads++;
+    return sign.synsem.valence.site?.text;
+  };
+  const run = (count: number) => {
+    reads = 0;
+    const offered: string[] = [];
+    const rules: HpsgPhraseRule<Context>[] = [];
+    const left = [];
+    for (let i = 0; i < count; i++) {
+      const value = "site-" + i, synsem = emptySynsem();
+      synsem.valence.site = { text: value, source: "text" };
+      left.push(lexicalSign({ type: "site-sign", rule: "distinct-live-values",
+        tokens: [tokens[0]], synsem, score: 1 }));
+      rules.push({
+        id: "accept-" + value, left: "site-sign", right: "connector-sign",
+        daughterKeys: [{ leftValue: { read: actualValue, equals: value } }],
+        combine(_ctx, sign) {
+          if (sign.synsem.valence.site?.text !== value) throw new Error("unexpected daughter value");
+          offered.push(value);
+          return undefined;
+        }
+      });
+    }
+    const right = lexicalSign({ type: "connector-sign", rule: "late-right",
+      tokens: [tokens[1]], synsem: emptySynsem() });
+    const grammar: HpsgGrammar<Context> = {
+      lexicalRules: [{ id: "typed-value-history", type: "sign", match: (_ctx, i) => i ? [right] : left }],
+      phraseRules: rules
+    };
+    parseHpsgChart({ tokens }, grammar, {}, undefined, true);
+    return { reads, offered };
+  };
+  const small = run(32), large = run(128);
+  expect(large.offered).toHaveLength(128);
+  for (let i = 0; i < large.offered.length; i++) expect(large.offered[i]).toBe("site-" + i);
+  expect(large.reads).toBeLessThanOrEqual(5 * small.reads);
+});
