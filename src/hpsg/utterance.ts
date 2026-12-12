@@ -9430,6 +9430,18 @@ function composeUtteranceDaughters(
             selectedActionOrigin(action) === selectedActionOrigin(other))) return undefined;
     }
     const prior = link && adjacent[link.from];
+    // Keep a timed procedure open until its following conjunct selects
+    // a recipient. Only a distinct undosed application leaves the Amount
+    // on the preparation. Otherwise the procedure can take it as usual.
+    let pendingApplication = false;
+    if (link?.kind === "sequence" && !link.implicit && !link.condition && members.length &&
+        context.clinicalCache.explicitConjunction && preparationSource(members[members.length - 1].synsem) &&
+        localProcedureEvent(current)) {
+      const next = sourceMembers[index + 1], edge = adjacent[index + 1];
+      pendingApplication = !next ? !completeSource :
+        edge?.kind === "coordination" && !edge.implicit && !edge.condition &&
+        !!next.synsem.head.method?.applicationVerb && selectedRecipient(next.synsem);
+    }
     const fused = members.length && link
       ? composeProcedureMembers(members[members.length - 1], current, link, context, procedureIndexes, completeSource,
           prior?.kind === "sequence" && prior.phaseBoundary && !prior.condition
@@ -9438,7 +9450,7 @@ function composeUtteranceDaughters(
         (completeSource ? fuseMedicationReferenceAdvice(members[members.length - 1], current, link, context) : undefined) ??
         fuseSupportMembers(members[members.length - 1], current, link, context) ??
         fuseRepeatedQualifierMembers(members[members.length - 1], current, link, context) ??
-        fuseReferencedMembers(members[members.length - 1], current, link, context) ??
+        (pendingApplication ? undefined : fuseReferencedMembers(members[members.length - 1], current, link, context)) ??
         fuseTimedMembers(members[members.length - 1], current, link, context, completeSource) : undefined;
     if (!fused && completeSource && link?.kind === "independent" && link.implicit && !link.condition &&
         members.length && index + 1 < sourceMembers.length &&
@@ -10298,8 +10310,13 @@ function localProcedureEvent(member: HpsgUtteranceMember): boolean {
       s.valence.temporal?.independentPhaseOrigin || hasScheduleKeys(time, NEXT_ORIGIN) ||
       time?.boundsStart || time?.boundsEnd || time?.administrationOffsetMinutes !== undefined) return false;
   const event = s.cont.eventSelections[0];
-  return event.representation === "instruction" && !!event.owner && !!event.timing?.schedule.activityTiming?.length &&
-    selectedActionOrigin(event.owner) === selectedActionOrigin(s.valence.site!.actionOwner!) &&
+  const source = event.owner && selectedActionOrigin(event.owner);
+  if (!source || source !== selectedActionOrigin(s.valence.site!.actionOwner!)) return false;
+  const local = event.representation === "instruction" && !!event.timing?.schedule.activityTiming?.length ||
+    event.representation === "schedule" && !!event.timing?.schedule.when?.length &&
+    source.args.some(arg => arg.role === AdviceArgumentRole.Time && !!arg.span &&
+      arg.span.start >= event.source.start && arg.span.end === event.source.end);
+  return local &&
     event.source.start >= s.valence.site!.range!.end && event.source.end <= member.sourceRange.end &&
     !time?.sourceRanges?.some(r => r.start < member.sourceRange.start || r.end > member.sourceRange.end);
 }

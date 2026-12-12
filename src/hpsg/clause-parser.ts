@@ -5260,8 +5260,12 @@ function withEarlierNativeSequencePrefix<T extends {
       const owner = u.members[0].synsem.valence.site?.actionOwner;
       if (!owner || u.members[0].sourceRange.start !== headStart) return false;
       const origin = selectedActionOrigin(owner);
-      return origin.span.start === headStart && origin.args.length === 1 &&
-        origin.args[0].role === AdviceArgumentRole.Site;
+      if (origin.span.start !== headStart || origin.args[0]?.role !== AdviceArgumentRole.Site) return false;
+      if (origin.args.length === 1) return true;
+      const at = origin.args[1];
+      return origin.args.length === 2 && at.role === AdviceArgumentRole.Time && !!at.span &&
+        right.synsem.cont.eventSelections.some(event =>
+          event.source.start <= at.span!.start && event.source.end === at.span!.end);
     }
     return {
       ...domain,
