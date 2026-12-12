@@ -16,7 +16,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { selectedActionLink, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, preparedAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
+import { selectedActionLink, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureConjunction, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { endsInImmediateDoseGuard, ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationBeforeCadence, selectedPrnRepeatTime, intrinsicActionDirective, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -2676,7 +2676,7 @@ function scopeSynsem(
   if (predicateDaughter?.prnReading?.conditional && !predicateDaughter.clinicalGuard &&
       predicateDaughter.relation === AdviceRelation.If && predicateDaughter.clinicalCondition &&
       condition.sourceEnd <= condition.targetStart && target.valence.prn?.reasons?.length &&
-      !target.valence.prn.conditional && preparedAdministrationConjunction(target, condition.frames))
+      !target.valence.prn.conditional && procedureAdministrationConjunction(target, condition.frames))
     predicateDaughter = { ...predicateDaughter, clinicalGuard: true };
   // A postfix guard selects the immediately governed Repeat, not
   // an earlier independent measured directive in the same chart.
@@ -3310,6 +3310,35 @@ function localizedStockHead(
     isStockAdditionalInstructionWording(row.text, definition);
 }
 
+/** An independent recurrence and its optional course must account
+ * for the entire temporal constituent before a procedure can take it. */
+function procedureRecurrence(calendar: HpsgSynsem, duration?: TextRange): TextRange | undefined {
+  const schedule = calendar.head.schedule, temporal = calendar.valence.temporal;
+  return schedule?.period && schedule.periodUnit && schedule.sourceRanges?.length === (duration ? 2 : 1) &&
+      (!duration || schedule.sourceRanges[0].end <= duration.start &&
+        schedule.sourceRanges[1].start === duration.start && schedule.sourceRanges[1].end === duration.end) &&
+      temporal?.independentCadence && temporal.recurrenceRanges?.length === 1 &&
+      schedule.sourceRanges[0].start === temporal.recurrenceRanges[0].start &&
+      schedule.sourceRanges[0].end === temporal.recurrenceRanges[0].end &&
+      Object.keys(schedule).every(key => schedule[key as keyof HpsgScheduleFeature] === undefined ||
+        duration && (key === "duration" || key === "durationMax" || key === "durationUnit" || key === "attachmentClass") ||
+        key === "sourceRanges" || key === "frequency" || key === "frequencyMax" ||
+        key === "period" || key === "periodMax" || key === "periodUnit" || key === "timingCode") &&
+      Object.keys(temporal).every(key => temporal[key as keyof typeof temporal] === undefined ||
+        duration && key === "durations" || key === "recurrenceRanges" || key === "countCadences" ||
+        key === "independentFrequency" || key === "dailyFrequencyDefault" || key === "independentCadence")
+      ? schedule.sourceRanges[0] : undefined;
+}
+
+function procedureDuration(
+  schedule: HpsgScheduleFeature, span: TextRange, text: string, relation?: AdviceArgument["relation"]
+): AdviceArgument {
+  const quantity = schedule.durationMax === undefined
+    ? { value: schedule.duration, unit: schedule.durationUnit }
+    : { range: { low: schedule.duration!, high: schedule.durationMax }, unit: schedule.durationUnit };
+  return { role: AdviceArgumentRole.Duration, quantity, relation, span, text };
+}
+
 /** An adjacent complete calendar phrase fills its selected Action's Time.
  * Medication withholding retains its target operation; an ordinary procedure
  * owns the same authored constituent without conditioning another Dose. */
@@ -3337,22 +3366,8 @@ function selectedActionCalendarDaughters(
         ? temporal.durations[0].sourceRange : undefined;
     const recurrence = !weekdays && !adjunct && !constraints?.length &&
       targetSign.span.end === calendarSign.span.start && selectsActionCadence(target, context.options) &&
-      schedule?.period && schedule.periodUnit && schedule.sourceRanges?.length === (duration ? 2 : 1) &&
-      (!duration || schedule.sourceRanges[0].end <= duration.start &&
-        schedule.sourceRanges[1].start === duration.start && schedule.sourceRanges[1].end === duration.end) &&
-      temporal?.independentCadence && temporal.recurrenceRanges?.length === 1 &&
-      schedule.sourceRanges[0].start === temporal.recurrenceRanges[0].start &&
-      schedule.sourceRanges[0].end === temporal.recurrenceRanges[0].end &&
       !calendar.cont.coordinationMarker && !calendar.cont.instructionRelationMarkers?.length &&
-      !calendar.cont.eventSelections?.length &&
-      Object.keys(schedule).every(key => schedule[key as keyof HpsgScheduleFeature] === undefined ||
-        duration && (key === "duration" || key === "durationMax" || key === "durationUnit" || key === "attachmentClass") ||
-        key === "sourceRanges" || key === "frequency" || key === "frequencyMax" ||
-        key === "period" || key === "periodMax" || key === "periodUnit" || key === "timingCode") &&
-      Object.keys(temporal).every(key => temporal[key as keyof typeof temporal] === undefined ||
-        duration && key === "durations" || key === "recurrenceRanges" || key === "countCadences" ||
-        key === "independentFrequency" || key === "dailyFrequencyDefault" || key === "independentCadence")
-      ? schedule.sourceRanges[0] : undefined;
+      !calendar.cont.eventSelections?.length ? procedureRecurrence(calendar, duration) : undefined;
     // An actual After/In interval is a separate Time complement of the
     // guarded action. Its lexical measure excludes the governor. Do not
     // consume an anchored course or a composite medication schedule.
@@ -3569,13 +3584,9 @@ function selectedActionCalendarDaughters(
     let args = choice ? action.args.map(value => value === choice!.previous ? choice!.argument : value)
       : existing.length ? action.args : [...action.args, argument];
     if (timeRange && duration && schedule) {
-      const quantity = schedule.durationMax === undefined
-        ? { value: schedule.duration, unit: schedule.durationUnit }
-        : { range: { low: schedule.duration!, high: schedule.durationMax }, unit: schedule.durationUnit };
-      args = [...args, { role: AdviceArgumentRole.Duration, quantity,
-        relation: temporal?.durations?.[0].relation, span: duration,
-        text: context.sourceText?.(duration.start, duration.end) ??
-          tokens.filter(t => duration.start <= t.sourceStart && t.sourceEnd <= duration.end).map(t => t.original).join(" ") }];
+      const text = context.sourceText?.(duration.start, duration.end) ??
+        tokens.filter(t => duration.start <= t.sourceStart && t.sourceEnd <= duration.end).map(t => t.original).join(" ");
+      args = [...args, procedureDuration(schedule, duration, text, temporal?.durations?.[0].relation)];
     }
     let frame = preserveSelectedActionOrigin(action, { ...action, predicate: member?.frame.predicate ?? action.predicate,
       ...(elapsed ? { relation: elapsed.relation } : {}), args, span: source,
@@ -4733,7 +4744,7 @@ function unifyClinicalAdjunctsAndCoordination(
   if (left.valence.prn?.reasons?.length && right.valence.prn?.reasons?.length && !right.valence.prn.conditional &&
       left.valence.instructionConditionAntecedents?.some(guard => !guard.clinicalGuard &&
         guard.prnReading?.conditional && guard.sourceEnd <= guard.targetStart &&
-        preparedAdministrationConjunction(left, guard.frames))) return undefined;
+        procedureAdministrationConjunction(left, guard.frames))) return undefined;
   let prn = mergePrn(left.valence.prn, right.valence.prn);
   if (prn === undefined && left.valence.prn && right.valence.prn) {
     return undefined;
@@ -8181,6 +8192,48 @@ function completeGuardedAdministrationTarget(left: HpsgSign, right: HpsgSign, sy
   return { ...synsem, valence: { ...synsem.valence, instructionConditionAntecedents: [complete] } };
 }
 
+/** A cleanser may take a measured dose or its own cadence. Only an
+ * independent measured conjunct resolves the latter dependency here. */
+function coordinatedCleanserCadence(
+  prior: HpsgSynsem, next: HpsgSynsem, mother: HpsgSynsem, context: HpsgUnificationContext
+): HpsgSynsem | undefined {
+  const actions = mother.valence.instructionActions;
+  if (actions?.[0]?.predicate.semanticClass !== "cleanse" || !boundProcedureConjunction(mother, actions) ||
+      prior.head.dose || prior.head.method || prior.valence.prn || prior.cont.clinicalAdjunct ||
+      prior.valence.instructionConditionAntecedents?.length || prior.cont.eventSelections?.length ||
+      !next.head.dose?.actionBinding || !context.sourceText) return mother;
+  const frame = actions[0], edge = mother.valence.instructionCoordinations![0];
+  if (frame.args.some(arg => arg.role !== AdviceArgumentRole.Substance || !arg.span || arg.quantity || !arg.conceptId) ||
+      !prior.valence.instructionDirectives?.some(d => !d.dependent && !d.activityForm &&
+        d.frame === frame && (frame.args.length ? frame.args[frame.args.length - 1].span!.end : d.head.end) === frame.span.end))
+    return mother;
+  const definition = frameActionDefinition(frame, context.options);
+  if (!definition?.procedural || definition.primaryAdministrationHead || definition.administrationMethod) return mother;
+
+  // The same Time cannot be donated to the dose by first combining
+  // the coordinator with the suffix from the preceding procedure.
+  const local = (range: TextRange) => frame.span.end <= range.start && range.end <= edge.sourceRange.start;
+  const schedule = prior.head.schedule, temporal = prior.valence.temporal;
+  const duration = temporal?.durations?.length === 1 && temporal.durations[0].kind === "duration" &&
+    !temporal.durations[0].selectedScope && schedule?.duration && schedule.durationUnit ? temporal.durations[0] : undefined;
+  const recurrence = procedureRecurrence(prior, duration?.sourceRange);
+  if (next.valence.temporal?.recurrenceRanges?.some(local) || recurrence &&
+      next.valence.temporal?.durations?.some(d => d.kind === "duration" && !d.selectedScope && local(d.sourceRange)))
+    return undefined;
+  if (!schedule || !recurrence || !local(recurrence) || duration && !local(duration.sourceRange)) return mother;
+  const end = duration?.sourceRange.end ?? recurrence.end;
+  const time = selectedCadenceTimeArgument(prior, recurrence, frame.args,
+    context.sourceText(recurrence.start, recurrence.end));
+  const args: AdviceArgument[] = [...frame.args, time];
+  if (duration) args.push(procedureDuration(schedule, duration.sourceRange,
+    context.sourceText(duration.sourceRange.start, end), duration.relation));
+  const completed = preserveSelectedActionOrigin(frame, { ...frame, args,
+    span: { start: frame.span.start, end }, sourceText: context.sourceText(frame.span.start, end) });
+  const selected = publishSelectedActionOccurrences(mother, mother.head.method, [completed, actions[1]]);
+  return { ...selected, head: { ...selected.head, schedule: next.head.schedule },
+    valence: { ...selected.valence, temporal: next.valence.temporal } };
+}
+
 function finalizeCombinedSynsem(
   left: HpsgSign,
   right: HpsgSign,
@@ -8415,6 +8468,12 @@ function finalizeCombinedSynsem(
     }
   }
   synsem = completeSelectedProcedureCoordination(left, right, synsem, relationView);
+  if (operation === "coordinate-actions" && synsem.valence.temporal?.independentCadence &&
+      selectedRight.head.dose?.actionBinding) {
+    const selected = coordinatedCleanserCadence(selectedLeft, selectedRight, synsem, context);
+    if (!selected) return undefined;
+    synsem = selected;
+  }
   if (synsem.cont.scopedAdministrations?.length && synsem.cont.eventSelections?.length)
     synsem = extendGuardedEvent(synsem, context);
   const retained = synsem.valence.instructionActions;

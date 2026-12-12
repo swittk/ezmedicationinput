@@ -1646,7 +1646,7 @@ export function scopeDirectEventSchedule(
 
 /** A fronted guard can select one conjoined procedure and administration.
  * Their actual connector and Amount binding keep the dose on its own head. */
-export function preparedAdministrationConjunction(target: HpsgSynsem, frames: readonly AdviceFrame[]): boolean {
+export function boundProcedureConjunction(target: HpsgSynsem, frames: readonly AdviceFrame[]): boolean {
   if (frames.length !== 2 || target.valence.instructionActions?.length !== 2 ||
       target.cont.scopedAdministrations?.length ||
       target.valence.instructionCoordinations?.length !== 1) return false;
@@ -1655,11 +1655,18 @@ export function preparedAdministrationConjunction(target: HpsgSynsem, frames: re
   return !!binding && !binding.preparation && !edge.implicit && edge.coordination === "conjunction" &&
     edge.left === preparation && edge.right === administration &&
     preparation.span.end <= edge.sourceRange.start && edge.sourceRange.end <= administration.span.start &&
-    preparation.predicate.semanticClass === "prepare" && preparation.force === AdviceForce.Sequence &&
-    !preparation.polarity && !preparation.modality && !preparation.args.some(argument => argument.quantity) &&
+    preparation.force === AdviceForce.Sequence && !preparation.polarity && !preparation.modality &&
     administration === (binding.administration ?? binding.frame) && !administration.polarity && !administration.modality &&
     administration.args.indexOf(binding.argument) >= 0 &&
     !!target.head.method && selectedActionOwnsMethod(administration, target.head.method);
+}
+
+export function procedureAdministrationConjunction(target: HpsgSynsem, frames: readonly AdviceFrame[]): boolean {
+  if (!boundProcedureConjunction(target, frames)) return false;
+  const procedure = frames[0];
+  return procedure.predicate.semanticClass === "prepare" && !procedure.args.some(argument => argument.quantity) ||
+    procedure.predicate.semanticClass === "cleanse" && procedure.args.some(isCadenceArgument) &&
+    !procedure.args.some(argument => argument.role === AdviceArgumentRole.Amount);
 }
 
 /** The actual complete head determines whether this predicate is a dose guard
@@ -1676,7 +1683,7 @@ export function conditionTargetIsAdministration(
   if (binding?.preparation && !binding.administration && binding.frame.predicate.semanticClass === "prepare") return false;
   if (dose && dose.attachmentClass !== "procedure" && (binding ? frames.length > 0 && frames.every(frame =>
       selectedActionOrigin(frame) === selectedActionOrigin(binding.administration ?? binding.frame)) ||
-      preposed && !target.valence.instructionConditionAntecedents?.length && preparedAdministrationConjunction(target, frames)
+      preposed && !target.valence.instructionConditionAntecedents?.length && procedureAdministrationConjunction(target, frames)
     : !frames.length || method?.headClass !== "procedure" && Boolean(method &&
       frames.some(frame => selectedActionOwnsMethod(frame, method))))) return true;
   // A selected administration schedule can be a conditional daughter before
