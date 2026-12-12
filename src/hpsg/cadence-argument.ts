@@ -92,8 +92,17 @@ const eventTimings = new Set<string>(objectValues(EventTiming));
 /** A governed point restricts a recurrence. A quantified Event also
  * supplies its recurrence, but remains a single local Time on Repeat. */
 export function isLocalRepeatEvent(arg: AdviceArgument): boolean {
-  return arg.role === AdviceArgumentRole.Time && (arg.relation ? !isCadenceArgument(arg) :
-    !!arg.authoredPhrase && !!arg.normalized && !arg.quantity && eventTimings.has(arg.normalized));
+  if (arg.role !== AdviceArgumentRole.Time) return false;
+  if (arg.relation) return !isCadenceArgument(arg);
+  if (!arg.authoredPhrase || !arg.normalized || arg.quantity) return false;
+  if (eventTimings.has(arg.normalized)) return true;
+  const parts = arg.components;
+  if (!parts || parts.length < 3 || parts.length % 2 === 0) return false;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (i % 2 ? part.role !== "qualifier" : part.role !== "head" || !eventTimings.has(part.text)) return false;
+  }
+  return true;
 }
 
 /** A local indication can scope over an Activity as well as a point in time. */

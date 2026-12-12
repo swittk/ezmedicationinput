@@ -62,7 +62,7 @@ import {
   resolveActionRelationSurfaceByGrammarFeature
 } from "./relation-terminology";
 import {
-  ACTION_COORDINATION_CONNECTORS, ACTION_DISCOURSE_CONNECTORS,
+  ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, ACTION_DISCOURSE_CONNECTORS,
   LIST_SEPARATORS,
   coordinationConnectorKind,
   parseClockAt, clockRangeAt,
@@ -2113,8 +2113,6 @@ function directionQualifier(c: ActionArgumentParseContext, text: string) {
   return configured !== sourceProvider ? configured?.directionQualifier?.(text) : undefined;
 }
 
-/** A quantifier selects a complete Event nominal. A longer, unregistered
- * suffix cannot license splitting a measured reference at a familiar word. */
 /** A following course can close immediately before an explicit
  * indication. Its duration is part of the timed Repeat, while the
  * indication remains an independently selected daughter. */
@@ -2126,30 +2124,66 @@ function indicatedRepeatTimeEnd(parts: Lexeme[], end: number): number | undefine
   if (isExplicitPrnClauseLead(parts, next) && !PRN_STANDALONE_REASON_LEADS.has(key(parts[next]))) return next;
 }
 
+/** A quantifier selects a complete Event nominal. A longer, unregistered
+ * suffix cannot license splitting a measured reference at a familiar word. */
 function recurringEventTime(
-  parts: Lexeme[], start: number, end: number, input: string, offset: number, options?: ParseOptions
+  parts: Lexeme[], start: number, end: number, input: string, offset: number, options?: ParseOptions,
+  repeat = false
 ): AdviceArgument[] | undefined {
-  if (!EVERY_INTERVAL_TOKENS.has(key(parts[start])) || start + 1 >= end) return undefined;
+  const selected = recurringEventAt(parts, start, end, input, offset, options, repeat);
+  return selected?.end === end ? selected.args : undefined;
+}
+
+/** A local Repeat can govern a homogeneous coordination under one
+ * quantifier. Retain the actual connective on that single Time, since
+ * promoting its daughters would license independent administrations. */
+function recurringEventAt(
+  parts: Lexeme[], start: number, end: number, input: string, offset: number, options?: ParseOptions,
+  repeat = false
+): { end: number; args: AdviceArgument[] } | undefined {
+  if (!EVERY_INTERVAL_TOKENS.has(key(parts[start])) || start + 1 >= end) return;
   const event = eventTimingExpressionAt(parts, start + 1);
-  if (!event || event.timing === EventTiming.Immediate) return undefined;
-  const boundary = start + 1 + event.length;
+  if (!event || event.timing === EventTiming.Immediate) return;
+  let boundary = start + 1 + event.length;
+  let labels = recurringEventLabels(event.timing);
+  let components: AdviceArgument["components"];
+  if (repeat && boundary < end && ACTION_COORDINATION_CONNECTORS.has(key(parts[boundary]))) {
+    const kind = coordinationConnectorKind(key(parts[boundary]));
+    if (kind === "unknown") return;
+    components = [{ role: "head", text: event.timing }];
+    const records = [labels];
+    while (boundary < end && coordinationConnectorKind(key(parts[boundary])) === kind) {
+      const connector = key(parts[boundary]), next = boundary + 1;
+      const daughter = eventTimingExpressionAt(parts, next);
+      if (!daughter || daughter.timing === EventTiming.Immediate) return;
+      boundary = next + daughter.length;
+      if (options?.instructionConceptMap) {
+        const word = canonicalTokenRange(parts, next, boundary);
+        if (resolveMedicationInstructionConcept(word, options) !== resolveMedicationInstructionConcept(word)) return;
+      }
+      components.push({ role: "qualifier", text: connector }, { role: "head", text: daughter.timing });
+      records.push({ en: connector, ...ACTION_COORDINATION_CONNECTOR_I18N[connector] }, recurringEventLabels(daughter.timing));
+    }
+    labels = composeLocalizedRecords(records, (values, locale) => joinLocalizedTokens(locale, values));
+  }
+  if (boundary > end) return;
   const clocks = boundary < end && CLOCK_LEAD_TOKENS.has(key(parts[boundary]))
     ? referenceClocksAt(parts, boundary, input, offset, options) : undefined;
-  if (boundary !== end && (clocks?.extent !== end || clocks.alternative || clocks.args.some(value => !value.normalized))) return undefined;
+  if (clocks && (clocks.extent > end || clocks.alternative || clocks.args.some(value => !value.normalized))) return;
+  const extent = clocks?.extent ?? boundary;
   if (options?.instructionConceptMap) {
-    const head = canonicalTokenRange(parts, start + 1, boundary);
-    if (resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, end), options) ||
-        clocks && (resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, boundary), options) ||
-          resolveMedicationInstructionConcept(canonicalTokenRange(parts, start + 1, end), options) ||
-          resolveMedicationInstructionConcept(sourceFor(parts, start + 1, end, input), options)) ||
-        resolveMedicationInstructionConcept(head, options) !== resolveMedicationInstructionConcept(head)) return undefined;
+    const head = canonicalTokenRange(parts, start + 1, start + 1 + event.length);
+    if (resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, extent), options) ||
+        (clocks || components) && (resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, boundary), options) ||
+          resolveMedicationInstructionConcept(canonicalTokenRange(parts, start + 1, extent), options) ||
+          resolveMedicationInstructionConcept(sourceFor(parts, start + 1, extent, input), options)) ||
+        resolveMedicationInstructionConcept(head, options) !== resolveMedicationInstructionConcept(head)) return;
   }
-  const labels = recurringEventLabels(event.timing);
-  const time: AdviceArgument = { role: AdviceArgumentRole.Time,
-    text: trimSemanticText(sourceFor(parts, start, boundary, input)),
-    span: rangeFor(parts, start, boundary, offset), normalized: event.timing,
-    authoredPhrase: true, ...(labels ? { i18n: labels } : {}) };
-  return clocks ? [time, ...clocks.args] : [time];
+  const text = trimSemanticText(sourceFor(parts, start, boundary, input));
+  const time: AdviceArgument = { role: AdviceArgumentRole.Time, text,
+    span: rangeFor(parts, start, boundary, offset), normalized: components ? labels?.en ?? text : event.timing,
+    authoredPhrase: true, ...(labels ? { i18n: labels } : {}), ...(components ? { components } : {}) };
+  return { end: extent, args: clocks ? [time, ...clocks.args] : [time] };
 }
 
 function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArguments | undefined {
@@ -2572,7 +2606,7 @@ function resolveDefaultDirectObjectTimeOrSlot(
     if (measured && boundary > argumentStart && measured.end === offset + parts[boundary - 1].sourceEnd ||
         repeat && end <= c.segmentEnd &&
           (isExplicitPrnClauseLead(parts, end) || indicatedRepeatTimeEnd(parts, end))) {
-      const recurring = recurringEventTime(parts, index - 1, end, input, offset, options);
+      const recurring = recurringEventTime(parts, index - 1, end, input, offset, options, repeat);
       if (recurring) return { matched: true, objectEnd: boundary, measuredManner: manner?.argument,
         selectedMeasuredDoseSlot: false, typedLocalTimes: recurring };
     }
@@ -7339,14 +7373,9 @@ export function instructionActionLexicalCandidates(
         // direct Object. An unregistered suffix still belongs to the Object.
         if (index > argumentStart && EVERY_INTERVAL_TOKENS.has(lower) && !definition.definesDose &&
             !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
-          const event = eventTimingExpressionAt(parts, index + 1);
-          const boundary = event && index + 1 + event.length;
-          const clock = boundary && CLOCK_LEAD_TOKENS.has(key(parts[boundary]))
-            ? referenceClocksAt(parts, boundary, sourceText, 0, options) : undefined;
-          const next = clock?.extent ?? boundary;
-          const extent = next && next < end && indicatedRepeatTimeEnd(parts, next);
-          if (next && extent && extent < end &&
-              recurringEventTime(parts, index, next, sourceText, 0, options)) {
+          const time = recurringEventAt(parts, index, end, sourceText, 0, options, true);
+          const extent = time && time.end < end && indicatedRepeatTimeEnd(parts, time.end);
+          if (extent && extent < end) {
             end = extent;
             break;
           }

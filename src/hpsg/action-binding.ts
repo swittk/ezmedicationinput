@@ -13,7 +13,7 @@ import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceAr
   isStockAdditionalInstructionWording, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
-import { ACTION_DIRECTIVE_PREFIXES, CLOCK_LEAD_TOKENS, CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, coordinationConnectorKind, CLOCK_LEAD_TOKENS, CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import { argumentEventTiming, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
 import { registeredMethodFeature } from "./method-lexicon";
@@ -3622,6 +3622,24 @@ function measuredComplementDose(
  * declared event value or concept label. Preserve that actual action reading
  * when both daughters identify the exact same nominal occurrence. */
 function selectEventTimeReading(frame: AdviceFrame, event: HpsgEventSelection): HpsgEventSelection {
+  // A single quantified coordination remains one argument of its
+  // governing action. Both the Event daughters and their connective
+  // must agree with the lexical Time across the entire occurrence.
+  if (event.representation === "instruction" && event.kind === "coordination" &&
+      event.daughters[0].recurring && frame.predicate.semanticClass === "repeat") {
+    for (const time of frame.args) {
+      const members = time.components;
+      if (!members || members.length !== event.daughters.length * 2 - 1 ||
+          time.span?.start !== event.source.start || time.span.end !== event.source.end ||
+          !time.authoredPhrase || !isLocalRepeatEvent(time)) continue;
+      if (!event.daughters.every((part, i) => !part.quantity && !part.relation &&
+          part.nominal.event?.timing === members[2 * i].text &&
+          (!i || coordinationConnectorKind(members[2 * i - 1].text) === event.coordination))) continue;
+      const args = [time];
+      return { ...event, arguments: args,
+        ...(event.timing ? { timing: { ...event.timing, arguments: args } } : {}) };
+    }
+  }
   if (event.representation !== "instruction" ||
       event.arguments?.length !== event.daughters.length) return event;
   let changed = false;
@@ -4269,6 +4287,17 @@ export function selectedActionEventsCompatible(
       const action = actions[index];
       if (ordered && action.span.start >= event.source.end) break;
       if (!overlaps(action.span, event.source)) continue;
+      // A quantified Time is a single argument of the selected Repeat.
+      // Consuming a proper subspan would let another dose borrow one
+      // of its alternatives. Independent times remain available outside it.
+      if (action.predicate.semanticClass === "repeat" && event.daughters[0]?.nominal.event) {
+        for (const time of selectedActionOrigin(action).args) {
+          if (!time.components || !time.authoredPhrase || !time.span) continue;
+          const span = time.span, source = event.source;
+          if (span.start <= source.start && source.end <= span.end &&
+              (span.start < source.start || source.end < span.end) && isLocalRepeatEvent(time)) return false;
+        }
+      }
       let measuredEvent = false;
       const daughters = event.daughters;
       for (let d = 0, length = daughters.length; d < length; d++) {
