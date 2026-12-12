@@ -2869,17 +2869,31 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   const selection = !choice && calendar?.selection && nativeDependencyOptions(context)
     ? calendar.selection : undefined;
   const ending = final && terminal ? terminal.span.start : context.limit;
-  const last = selection && starts[ending - 1];
-  const day = last?.length === 1 ? last[0].sign : undefined;
-  const held = day?.synsem.head.schedule?.dayOfWeek;
   const time = following?.args[1];
-  const restriction = selection && days && following && following.args.length === 2 &&
-    following.args[0].role === AdviceArgumentRole.Object && time?.role === AdviceArgumentRole.Time &&
-    time.relation === AdviceRelation.On && day?.type === "schedule-sign" && day.span.end === ending &&
-    !day.warnings?.length && day.tokens.length > 0 &&
-    time.span?.start === day.tokens[0].sourceStart && time.span.end === following.span.end &&
-    time.span.end === day.tokens[day.tokens.length - 1].sourceEnd && held?.length === 1
-    ? { day: held[0], days, covered: days.indexOf(held[0]) >= 0, ...selection } : undefined;
+  // The Hold selects one complete Time argument. A coordinated
+  // weekday group must be governed as a whole, even when only some
+  // of those weekdays overlap the original measured schedule.
+  function heldCalendar(begin: number, end: number) {
+    if (end <= begin || !time?.span || time.relation !== AdviceRelation.On || time.role !== AdviceArgumentRole.Time ||
+        time.span.end !== following?.span.end || time.span.end !== context.tokens[end - 1].sourceEnd) return;
+    let at = end - 1;
+    while (at > begin && context.tokens[at].sourceStart > time.span.start) at--;
+    if (at <= begin || context.tokens[at].sourceStart !== time.span.start) return;
+    const first = starts[at], day = first?.length === 1 ? first[0].sign : undefined;
+    if (!day || day.type !== "schedule-sign" || day.warnings?.length || !day.tokens.length ||
+        day.tokens[0].sourceStart !== time.span.start || day.synsem.head.schedule?.dayOfWeek?.length !== 1) return;
+    const held = day.span.end === end ? day.synsem.head.schedule.dayOfWeek :
+      measuredWeekdayComplement(starts, at - 1, end);
+    if (!held || held.some((day, index) => held.indexOf(day) !== index)) return;
+    // If no original weekday would remain for the target,
+    // allow the ordinary chart to resolve that conflict.
+    if (held.length > 1 && days?.every(day => held.indexOf(day) >= 0)) return;
+    return { held, at };
+  }
+  const exclusion = selection && days && following && following.args.length === 2 &&
+    following.args[0].role === AdviceArgumentRole.Object ? heldCalendar(boundary, ending) : undefined;
+  const restriction = exclusion && days && selection
+    ? { ...exclusion, days, covered: days.some(day => exclusion.held.indexOf(day) >= 0), ...selection } : undefined;
   const partition = restriction && restriction.count && restriction.uncovered;
   // A competing Route still needs at least one actual Time
   // selected by the Hold. A wholly unmatched target keeps its
@@ -2900,7 +2914,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // weekday of the withholding Action respectively.
   const native = restriction && planned;
   const sharedOn = native && calendar && emptyCalendarMarker(starts[calendar.end], calendar.end + 1);
-  const heldOn = native && day && emptyCalendarMarker(starts[day.span.start - 1], day.span.start);
+  const heldOn = native && restriction && emptyCalendarMarker(starts[restriction.at - 1], restriction.at);
   function acceptsCalendar(left: HpsgSign, right: HpsgSign): boolean {
     if (sharedOn && (left === sharedOn || right === sharedOn)) return false;
     // The Hold locally asks for its entire Time. Let all of its
@@ -2910,7 +2924,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
         (right.span.start === boundary || right.span.start === restriction.end)) {
       for (const c of right.synsem.valence.temporal?.constraints ?? []) {
         if (c.owner && selectedActionOrigin(c.owner) === following &&
-            c.value.dayOfWeek?.[0] === restriction.day && c.sourceRange.start === time?.span?.start) return false;
+            c.value.dayOfWeek?.[0] === restriction.held[0] && c.sourceRange.start === time?.span?.start) return false;
       }
     }
     return true;
@@ -3123,20 +3137,27 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       if (!ownsRoute(b)) return false;
       const when = b.head.schedule?.when, days = b.head.schedule?.dayOfWeek;
       if (!when?.length || !days?.length || row.choice || row.allowance) return false;
-      for (const day of restriction.days) if (day !== restriction.day && days.indexOf(day) < 0) return false;
+      for (const day of restriction.days) if (restriction.held.indexOf(day) < 0 && days.indexOf(day) < 0) return false;
       for (const day of days) if (restriction.days.indexOf(day) < 0) return false;
-      const targetTime = heldOn && constraints?.some(c => c.owner && selectedActionOrigin(c.owner) === following &&
-        c.value.dayOfWeek?.[0] === restriction.day && c.sourceRange.start === heldOn.tokens[0].sourceStart &&
-        c.sourceRange.end === following.span.end);
+      let requested = 0;
+      if (heldOn) for (const c of constraints ?? []) {
+        if (!c.owner || selectedActionOrigin(c.owner) !== following || !c.value.dayOfWeek?.length) continue;
+        if (c.value.dayOfWeek.length !== 1 || c.value.dayOfWeek[0] !== restriction.held[requested] ||
+            !requested && (c.sourceRange.start !== heldOn.tokens[0].sourceStart ||
+              c.sourceRange.end !== following.span.end)) return false;
+        requested++;
+      }
+      const targetTime = requested === restriction.held.length;
       if (targetTime) bound = true;
       for (const position of when) {
         if (restriction.target.indexOf(position) < 0) {
-          if (restriction.covered && days.indexOf(restriction.day) < 0) return false;
+          if (restriction.covered) for (const day of restriction.days) if (days.indexOf(day) < 0) return false;
           other = true;
         } else {
           if (heldOn && !targetTime) return false;
           const excluded = b.cont.clinicalAdjunct?.excludedWeekdays;
-          if (days.indexOf(restriction.day) >= 0 || excluded?.length !== 1 || excluded[0] !== restriction.day ||
+          for (const day of restriction.held) if (days.indexOf(day) >= 0) return false;
+          if (!equalStructuredValues(excluded, restriction.held) ||
               !b.valence.instructionWithholding?.some(h => selectedActionOrigin(h.frame) === following &&
                 (h.target.when?.indexOf(position) ?? -1) >= 0)) return false;
           selected++;
