@@ -5391,6 +5391,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         b.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity))) return;
     let closureStart = left.start;
     let precedingSite = false;
+    let timedSite = false;
     // An earlier explicit conjunction may be a real observer of the
     // later conjunction or disjunction. Track its actual contributing
     // head across selected local arguments in either case.
@@ -5412,7 +5413,16 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       }
       if (reach === priorLink.span.start) {
         closureStart = actual.start;
-        precedingSite = owner.args.some(arg => arg.role === AdviceArgumentRole.Site);
+        const site = owner.args.find(arg => arg.role === AdviceArgumentRole.Site);
+        precedingSite = !!site;
+        // An earlier Site with its own Event ends at the overt link.
+        // Distinct subsequent Sites whose lexical governors end at the
+        // Site can assemble their choice independently. Keep a governor
+        // that already incorporates a following argument in competition.
+        if (site?.span?.end === owner.span.end && actual.end < reach && alternative &&
+            first.role === AdviceArgumentRole.Site &&
+            a.span.end === first.span.end && b.span.end === second.span.end)
+          timedSite = localActivity(actual.end)?.phrase.span.end === reach;
       }
       break;
     }
@@ -5483,12 +5493,14 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     // Site. A conjunction inside a choice can still belong to that branch.
     const independentEntrance = joint
       ? (alternative || joint === "additive") && context.clinicalCache.explicitConjunction : outerChoice;
-    let entrance = independentEntrance && !precedingSite && first.role === AdviceArgumentRole.Site &&
+    let incoming = independentEntrance && (!precedingSite || timedSite) && first.role === AdviceArgumentRole.Site &&
       closureStart < left.start ? priorLink : undefined;
-    for (let i = 0; entrance && i < entrance.span.start; i++) {
+    for (let i = 0; incoming && i < incoming.span.start; i++) {
       if (starts[i]?.some(({ sign }) => sign?.synsem.cont.coordinationMarker &&
-          !sign.synsem.cont.coordinationMarker.implicit)) entrance = undefined;
+          !sign.synsem.cont.coordinationMarker.implicit)) incoming = undefined;
     }
+    const entrance = precedingSite ? undefined : incoming;
+    const independentLink = timedSite ? incoming?.span.start : undefined;
     // A required overt link first introduces a pending right member.
     // Once both sides have combined, the very same source must remain
     // as an explicit link. Later adjuncts can distribute over its members,
@@ -5843,6 +5855,8 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         return !start || start >= opening || end <= body;
       },
       admitsDaughters(left: HpsgSign, right: HpsgSign) {
+        if (independentLink !== undefined && left.span.start && left.span.start < independentLink &&
+            right.span.end > independentLink) return false;
         if (localEnd && left.span.start < cut && right.span.end > body && right.span.end < localEnd) return false;
         if (!incident(left, right, marker) || entrance && !incident(left, right, entrance)) return false;
         for (const branch of linkedOwners) if (!incident(left, right, branch.marker)) return false;
