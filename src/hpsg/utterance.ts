@@ -12687,10 +12687,26 @@ export function guardedCourseRoot(
   if (starts[0]?.[0].sign?.type !== "medication-guard-phrase") return;
   const members: { guards: HpsgSign[]; delimiter?: HpsgSign; head: HpsgSign; amount: HpsgSign; modifiers: HpsgSign[]; link?: HpsgSign }[] = [];
   let start = 0, link: HpsgSign | undefined;
+  let coordinatedBoundary = false, selectedTime = false, scopeCompetitor = false;
   while (start < context.limit) {
     const guards = guardReadings(starts, start);
     if (!guards) return;
-    let head = soleGuardLeaf(starts, guards[0].span.end), delimiter: HpsgSign | undefined;
+    const boundary = guards[0].span.end;
+    let head = soleGuardLeaf(starts, boundary), delimiter: HpsgSign | undefined;
+    // A nominal coordinator has no left Event between a complete
+    // predicate and its measured Method. Keep the signed delimiter.
+    const entries = starts[boundary];
+    if (!head && guards[0].synsem.valence.instructionCondition!.clinicalGuard && entries?.length === 2) {
+      const a = entries[0].sign, b = entries[1].sign;
+      const connector = a?.type === "connector-sign" ? a : b;
+      const nominal = a === connector ? b : a;
+      if (nominal?.type !== "event-coordinator-sign" || nominal.synsem.cont.eventSyntax?.kind !== "connector" ||
+          connector?.type !== "connector-sign" || !connector.synsem.cont.coordinationMarker?.implicit ||
+          nominal.warnings?.length || connector.warnings?.length || nominal.span.end !== boundary + 1 ||
+          connector.span.end !== nominal.span.end || connector.consumedTokenIndices.length !== 1) return;
+      coordinatedBoundary = true;
+      head = connector;
+    }
     if (head?.type === "connector-sign" && head.synsem.cont.coordinationMarker?.implicit &&
         head.synsem.cont.instructionRelationMarkers?.length === 1 && head.synsem.cont.instructionRelationMarkers[0].implicit &&
         head.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then) {
@@ -12698,19 +12714,41 @@ export function guardedCourseRoot(
       head = soleGuardLeaf(starts, delimiter.span.end);
     }
     const amount = head && soleGuardLeaf(starts, head.span.end);
-    // A provisional clock list is discharged only by the measured
-    // coordination below. A local consequent needs its Amount alone.
-    if (!head || !amount || !scalarMeasuredHead(head, amount) ||
-        head.synsem.valence.instructionActions![0].args.length !== 1) return;
-    const modifiers: HpsgSign[] = [];
+    if (!head || !amount) return;
+    const arity = head.synsem.valence.instructionActions?.[0]?.args.length;
+    // A second argument must be the exact selected terminal Time,
+    // never an independently scoped Clock or a Substance alternative.
+    const event = arity === 2 && guards[0].synsem.valence.instructionCondition!.clinicalGuard &&
+      starts[amount.span.end] ? scalarEventAt(starts, amount.span.end, true) : undefined;
+    const selection = event?.synsem.cont.eventSelections?.[0];
+    if ((!event && arity !== 1) || !scalarMeasuredHead(head, amount, selection?.source)) return;
+    if (event && selection) {
+      // The measured member already proved the Time lies inside the Event.
+      // The scalar proof also needs that single actual argument to exhaust it.
+      const frame = head.synsem.valence.instructionActions![0];
+      const time = frame.args[0].role === AdviceArgumentRole.Time ? frame.args[0] : frame.args[1];
+      const daughter = selection.daughters[0];
+      const nominal = event.tokens[daughter.nominal.start - event.span.start];
+      if (!nominal || !time.span || time.relation !== daughter.argumentRelation ||
+          time.normalized !== event.synsem.head.schedule!.when![0] ||
+          time.span.start !== (daughter.recurring ? selection.source.start : nominal.sourceStart) ||
+          time.span.end !== selection.source.end || frame.span.end !== time.span.end) return;
+    }
+    if (event) {
+      if (event.consumedTokenIndices.length !== event.span.end - amount.span.end) return;
+      selectedTime = true;
+    }
+    const modifiers: HpsgSign[] = event ? [event] : [];
     let fields = ScalarField.Amount;
-    start = amount.span.end;
+    start = event ? event.span.end : amount.span.end;
     while (start < context.limit) {
       const sign = soleGuardLeaf(starts, start) ?? routeBeforeIndependentLink(starts, start);
       if (!sign) return;
       if (sign.type === "connector-sign") break;
+      if (event) return;
       const field = scalarFields(sign);
       if (!field || fields & field) return;
+      if (field & (ScalarField.Duration | ScalarField.Clock | ScalarField.Site)) scopeCompetitor = true;
       fields |= field;
       modifiers.push(sign);
       start = sign.span.end;
@@ -12721,6 +12759,10 @@ export function guardedCourseRoot(
     if (!link || marker(link)?.kind !== "independent" || link.span.end === context.limit) return;
     start = link.span.end;
   }
+  // The nominal coordinator is accounted for only by a signed Event.
+  // Keep independent Duration or locative attachment and other Time
+  // scopes in the chart, even when one member closes its own Event.
+  if (coordinatedBoundary && !selectedTime || selectedTime && scopeCompetitor) return;
   if (members.some(m => !m.guards[0].synsem.valence.instructionCondition!.clinicalGuard) &&
       (members.length < 2 || members.some(m => m.guards[0].synsem.valence.instructionCondition!.clinicalGuard))) return;
   let course: HpsgSign | undefined;
@@ -12731,6 +12773,12 @@ export function guardedCourseRoot(
       target = adjacent.combine(context, target, modifier);
     }
     if (!target) return;
+    if (item.modifiers[0]?.type === "event-complement-phrase") {
+      const selected = target.synsem.cont.eventSelections, actions = target.synsem.valence.instructionActions;
+      if (actions?.length !== 1 || selected?.length !== 1 || selected[0].owner !== actions[0] ||
+          selected[0].representation !== "schedule" ||
+          selectedActionOrigin(actions[0]) !== selectedActionOrigin(item.head.synsem.valence.instructionActions![0])) return;
+    }
     let local: HpsgSign | undefined;
     for (const guard of item.guards) {
       const predicate = item.delimiter ? adjacent.combine(context, guard, item.delimiter) : guard;
@@ -12965,7 +13013,7 @@ type ScalarLexicon = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
  * nominal exhaust the other readings. Standalone open nominals have no
  * selector in an otherwise scalar administration. Keep an independent
  * action, alternative governor, scope, or crossing daughter in competition. */
-function scalarEventAt(starts: ScalarLexicon, start: number): HpsgSign | undefined {
+function scalarEventAt(starts: ScalarLexicon, start: number, selectedTime = false): HpsgSign | undefined {
   let phrase: HpsgSign | undefined, head: HpsgSign | undefined;
   for (const { sign } of starts[start]!) {
     if (!sign) continue;
@@ -12977,14 +13025,21 @@ function scalarEventAt(starts: ScalarLexicon, start: number): HpsgSign | undefin
   if (!head || !phrase || syntax?.kind !== "head" || syntax.heads.length !== 1 ||
       selected?.length !== 1 || phrase.warnings?.length || phrase.selectedScheduleDaughters?.length) return;
   const event = selected[0], daughter = event.daughters[0], when = phrase.synsem.head.schedule?.when;
+  const recurrence = selectedTime && daughter?.recurring === "calendar" && syntax.heads[0].recurring === "calendar";
+  if (recurrence) {
+    const schedule = phrase.synsem.head.schedule, ranges = phrase.synsem.valence.temporal?.recurrenceRanges;
+    if (schedule?.periodUnit !== FhirPeriodUnit.Day || schedule.period !== 1 ||
+        ranges?.length !== 1 || ranges[0].start !== event.source.start || ranges[0].end !== event.source.end) return;
+  }
   if (event.kind !== "complement" || event.owner || event.representation !== "schedule" ||
       event.daughters.length !== 1 || daughter.nominal.kind !== "event" || !daughter.nominal.event ||
       daughter.nominal.start !== head.span.end || daughter.nominal.end !== phrase.span.end ||
-      daughter.quantity || daughter.recurring || daughter.unresolved || daughter.nominal.adjuncts ||
+      daughter.quantity || (daughter.recurring && !recurrence) || daughter.unresolved || daughter.nominal.adjuncts ||
       daughter.relation !== syntax.heads[0].relation || daughter.argumentRelation !== syntax.heads[0].argumentRelation ||
-      when?.length !== 1 || !onlyDefinedFields(phrase.synsem.head.schedule, ["when", "sourceRanges"]) ||
+      when?.length !== 1 || !onlyDefinedFields(phrase.synsem.head.schedule,
+        recurrence ? ["when", "sourceRanges", "period", "periodUnit"] : ["when", "sourceRanges"]) ||
       !onlyDefinedFields(phrase.synsem.valence, ["temporal"]) ||
-      !onlyDefinedFields(phrase.synsem.valence.temporal, ["eventAnchors"]) ||
+      !onlyDefinedFields(phrase.synsem.valence.temporal, recurrence ? ["eventAnchors", "recurrenceRanges"] : ["eventAnchors"]) ||
       phrase.synsem.valence.temporal?.eventAnchors?.length !== 1 ||
       phrase.synsem.valence.temporal.eventAnchors[0].event !== when[0]) return;
   for (let i = start; i < phrase.span.end; i++) for (const { sign } of starts[i] ?? []) {
