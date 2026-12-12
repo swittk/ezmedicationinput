@@ -184,7 +184,7 @@ export function ownedClinicalSourceRanges(
       // link selects the same prepared Amount and its actual recipient.
       const prepared = includeIntrinsicHeads && binding?.preparation && binding.frame === action &&
         binding.administration && action.args.indexOf(binding.argument) >= 0;
-      const distributed = prepared && course && events?.some(event => event.owner === binding.administration &&
+      const distributed = prepared && course && (events?.some(event => event.owner === binding.administration &&
         event.kind === "coordination" && event.representation === "schedule" &&
         course.links.some(link => {
           if (!link.implicit || link.from !== index ||
@@ -193,6 +193,30 @@ export function ownedClinicalSourceRanges(
           const sibling = course.members[link.to].synsem.head.dose?.actionBinding;
           return sibling?.argument === binding.argument && sibling.administration &&
             selectedActionOrigin(sibling.administration) === selectedActionOrigin(event.owner!);
+        })) ||
+        // Explicitly coordinated Times can also share an actual Amount.
+        // Check both ends of the transfer against the other member. The
+        // same application owns the patient Site even when its local Time
+        // arguments differ. Its preparatory Destination remains distinct.
+        // The application must close both action chains. A following
+        // directive can select a separate target in just one member.
+        binding.administration && head.method?.applicationVerb &&
+        valence.instructionActions?.[valence.instructionActions.length - 1] === binding.administration &&
+        valence.site?.actionOwner === binding.administration && siteRange &&
+        selectedActionOwnsMethod(binding.administration, head.method) &&
+        course.members[index].administrationGroup && course.links.some(link => {
+          if (link.from !== index || link.kind !== "coordination" || link.implicit ||
+              link.condition || link.phaseBoundary || link.recipientDomain) return false;
+          const other = course.members[link.to], recipient = other.synsem;
+          const amount = recipient.head.dose?.actionBinding, site = recipient.valence.site;
+          const actions = recipient.valence.instructionActions;
+          return other.administrationGroup === course.members[index].administrationGroup &&
+            amount?.argument === binding.argument && amount.preparation && amount.administration &&
+            actions?.[actions.length - 1] === amount.administration &&
+            selectedActionOrigin(amount.frame) === selectedActionOrigin(action) &&
+            selectedActionOrigin(amount.administration) === selectedActionOrigin(binding.administration!) &&
+            recipient.head.method?.applicationVerb && selectedActionOwnsMethod(amount.administration, recipient.head.method) &&
+            site?.actionOwner === amount.administration && site.range?.start === siteRange.start && site.range.end === siteRange.end;
         }));
       // Only a selected link between the two actual endpoints owns the
       // connective as part of the prepared treatment. A separate untimed
