@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  calculateTotalUnits, FhirPeriodUnit, nextDueDoses, nextDueDosesDetailed,
+  calculateTotalUnits, EventTiming, FhirPeriodUnit, nextDueDoses, nextDueDosesDetailed,
   projectCanonicalCourse, type CanonicalCourse
 } from "../src";
 
@@ -21,6 +21,53 @@ describe("Eligible appointments after a clipped induction", () => {
     const projected = projectCanonicalCourse(course);
     return [course, fresh(projected.fhir), fresh(projected.fhirNext)];
   };
+
+  it("checks partial periods against the first eligible anchored appointment", () => {
+    const options = { ...query, eventClock: { CM: "08:00" }, orderedAt: "2027-01-31T00:00:00Z", from: "2027-02-01T00:00:00Z" };
+    for (const partial of ["2027-01", "2026", "2027-02"]) {
+      const course: CanonicalCourse = { kind: "course", stages: [
+        { administrations: [{ ...amount(1), schedule: { recurrence: { ...daily, count: 2, clocks: ["08:30:00"],
+          courseLength: { value: 1, unit: "d", comparator: "~" } } } }] },
+        { administrations: [{ ...amount(2), schedule: { recurrence: { anchors: [EventTiming.Breakfast] }, explicitEvents: [partial, "2027-02-04T09:00:00Z"] } }] },
+        { start: { anchor: "previous-phase-next-day" }, administrations: [{ ...amount(6),
+          schedule: { recurrence: { ...daily, count: 1, clocks: ["11:00:00"] } } }] }
+      ] };
+      const expected = ["2027-02-04T09:00:00+00:00"];
+      if (partial !== "2027-02") expected.push("2027-02-05T11:00:00+00:00");
+      for (const input of forms(course)) {
+        const saved = structuredClone(input);
+        expect(nextDueDoses(input, options)).toEqual(expected);
+        expect(nextDueDosesDetailed(input, options).map(x => x.time)).toEqual(expected);
+        if (partial !== "2027-02") expect(calculateTotalUnits({ ...options, dosage: input,
+          from: "2027-02-05T00:00:00Z", durationValue: 1, durationUnit: day }).totalUnits).toBe(6);
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  });
+
+  for (const frequency of [1, 2, 3]) {
+    it(`admits at most ${frequency} PRN doses across resolved meals and an independent clock`, () => {
+      const prn: Member = { ...amount(1), asNeeded: true, schedule: { recurrence: {
+        ...daily, frequency, anchors: [EventTiming["After Meal"]], clocks: ["22:00:00"]
+      } } };
+      const options = { ...query, limit: frequency + 1,
+        eventClock: { CM: "08:00", CD: "12:00", CV: "18:00" }, mealOffsets: { PC: 30 } };
+      const today = ["08:30", "12:30", "18:30"].slice(0, frequency).map(t => "2027-01-01T" + t + ":00+00:00");
+      const tomorrow = "2027-01-02T08:30:00+00:00";
+      for (const input of forms({ kind: "course", stages: [{ administrations: [prn] }] })) {
+        const before = structuredClone(input);
+        expect(nextDueDoses(input, options)).toEqual([...today, tomorrow]);
+        expect(nextDueDosesDetailed(input, options).map(d => d.time)).toEqual([...today, tomorrow]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: day }))
+          .toMatchObject({ totalUnits: frequency, unit: "tab" });
+        const late = { ...options, from: "2027-01-01T21:00:00Z", limit: 1 };
+        expect(nextDueDoses(input, late)).toEqual(["2027-01-01T22:00:00+00:00"]);
+        expect(nextDueDoses(input, { ...late, priorDoseTimes: today })).toEqual([tomorrow]);
+        expect(nextDueDosesDetailed(input, { ...late, priorDoseTimes: today }).map(d => d.time)).toEqual([tomorrow]);
+        expect(input).toStrictEqual(before);
+      }
+    });
+  }
 
   it("ignores expired partial visits only when proving the opening after the admission floor", () => {
     const options = { ...query, orderedAt: "2027-01-31T00:00:00Z", from: "2027-02-01T00:00:00Z" };
