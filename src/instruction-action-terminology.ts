@@ -1,4 +1,5 @@
 import source from "./instruction-action-terminology.json";
+import type { LexToken } from "./lexer/token-types";
 import { cloneLocaleAliases, flattenLocaleAliases, localizedConfig } from "./localization";
 import { shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { codingSystemWithSnomedDefault } from "./snomed";
@@ -103,6 +104,7 @@ export interface MedicationInstructionActionCodeSystem {
 type ActionSource = MedicationInstructionActionDefinition;
 
 const DEFAULT_ACTIONS = (source.actions as ActionSource[]).map(normalizeDefinition);
+const DEFAULT_SEQUENCE_BY_ALIAS = new Map<string, MedicationInstructionActionDefinition>();
 const DEFAULT_BY_CODE = new Map<string, MedicationInstructionActionDefinition>();
 const DEFAULT_BY_ALIAS = new Map<string, MedicationInstructionActionDefinition>();
 const DEFAULT_SEPARABLE_BY_LEAD = new Map<string, Map<string, MedicationInstructionActionDefinition>>();
@@ -138,8 +140,21 @@ function indexMethodCoding(coding: FhirCoding | undefined, definition: Medicatio
 
 let defaultActionSurfaceLength = 0;
 
+// Phrase candidates have canonical, spaced source and contiguous source
+// spellings. Index the first word of the two spaced forms at declaration
+// time. A sequence alias contributes reach but never a bare imperative.
+function indexActionWords(term: string): void {
+  const words = term.split(" ");
+  if ((DEFAULT_SPAN_BY_LEAD.get(words[0]) ?? 0) < words.length) DEFAULT_SPAN_BY_LEAD.set(words[0], words.length);
+}
+
 for (const definition of DEFAULT_ACTIONS) {
   DEFAULT_BY_CODE.set(definition.code, definition);
+  for (const alias of definition.sequenceAliases ?? []) {
+    const term = normalizeActionSurface(alias);
+    if (!DEFAULT_SEQUENCE_BY_ALIAS.has(term)) DEFAULT_SEQUENCE_BY_ALIAS.set(term, definition);
+    indexActionWords(term);
+  }
   for (const alias of definition.separableAliases ?? []) {
     const lead = normalizeActionSurface(alias.lead);
     const particle = normalizeActionSurface(alias.particle);
@@ -161,20 +176,31 @@ for (const definition of DEFAULT_ACTIONS) {
     defaultActionSurfaceLength = Math.max(defaultActionSurfaceLength, normalized.length);
     if (normalized && !DEFAULT_BY_ALIAS.has(normalized)) {
       DEFAULT_BY_ALIAS.set(normalized, definition);
-      const words = normalized.split(" ");
-      DEFAULT_SPAN_BY_LEAD.set(words[0], Math.max(
-        DEFAULT_SPAN_BY_LEAD.get(words[0]) ?? 4, words.length
-      ));
+      indexActionWords(normalized);
     }
   }
 }
 
+function canLeadDefaultAction(surface: string): boolean {
+  const normalized = normalizeActionSurface(surface);
+  // An empty surface can disappear before a later word. A token may
+  // itself contain more than one word of a registered phrase.
+  if (!normalized) return true;
+  const space = normalized.indexOf(" ");
+  return DEFAULT_SPAN_BY_LEAD.has(space < 0 ? normalized : normalized.slice(0, space));
+}
+
 /** Bound phrase matching by the declared lexicon without widening unrelated scans.
- * @param lead Normalized first token of a possible instruction action.
+ * Supply the original token only when the two spaced forms exhaust the candidates.
  */
-export function medicationInstructionActionSpanLimit(lead: string, options?: ParseOptions): number {
-  let limit = DEFAULT_SPAN_BY_LEAD.get(lead) ?? 4;
-  const customMap = options?.instructionActionMap;
+export function medicationInstructionActionSpanLimit(
+  lead: string, customMap?: ParseOptions["instructionActionMap"], spacedOriginal?: string
+): number {
+  const declared = DEFAULT_SPAN_BY_LEAD.get(lead);
+  if (!customMap && declared === undefined && spacedOriginal !== undefined &&
+      !canLeadDefaultAction(lead) && (spacedOriginal === lead || !canLeadDefaultAction(spacedOriginal)))
+    return 0;
+  let limit = Math.max(4, declared ?? 0);
   if (!customMap) return limit;
   for (const surface of Object.keys(customMap)) {
     const input = customMap[surface];
@@ -189,6 +215,41 @@ export function medicationInstructionActionSpanLimit(lead: string, options?: Par
     }
   }
   return limit;
+}
+
+/** Intersect the declared search span with what the actual lexer tokens
+ * can spell. The authored compact spelling ends at the first source gap.
+ * A canonical or spaced candidate needs a declared first word and consumes
+ * at least one word per token. Keep the full range for a collapsed word. */
+export function actionPhraseSpan(
+  lead: string, options: ParseOptions | undefined, tokens: readonly LexToken[], start: number, end: number, afterSequence: boolean
+): number {
+  const token = tokens[start];
+  if (!token || start >= end) return 0;
+  const source = token.original;
+  const next = tokens[start + 1];
+  const spaced = !afterSequence && (!next || token.sourceEnd !== next.sourceStart);
+  const customMap = options?.instructionActionMap;
+  const limit = Math.min(medicationInstructionActionSpanLimit(lead, customMap, spaced ? source : undefined),
+    Math.min(end, tokens.length) - start);
+  // Configured aliases and their getter order belong to the live map.
+  if (limit < 2 || customMap) return limit;
+  if (!lead || !source || /[{}\s]/.test(lead) || /[{}\s]/.test(source)) return limit;
+  const first = lead.toLowerCase(), authored = source === lead ? first : source.toLowerCase();
+  let words = DEFAULT_SPAN_BY_LEAD.get(first) ?? 0;
+  if (authored !== first) words = Math.max(words, DEFAULT_SPAN_BY_LEAD.get(authored) ?? 0);
+  if (words >= limit) return limit;
+  let contiguous = 1;
+  while (contiguous < limit && tokens[start + contiguous - 1].sourceEnd === tokens[start + contiguous].sourceStart)
+    contiguous++;
+  if (!words) return contiguous > 1 ? contiguous : 0;
+  // A longer spelling would need all of the first words + 1 tokens.
+  // Braces, spaces and stripped stops can leave a token with no word.
+  for (let i = 1; i <= words; i++) {
+    const token = tokens[start + i];
+    if (/^[{}\s]*$/.test(token.original) || /^[.{}\s]*$/.test(token.canonical ?? token.lower)) return limit;
+  }
+  return Math.max(words, contiguous);
 }
 
 export function normalizeActionSurface(value: string): string {
@@ -312,9 +373,16 @@ export function medicationInstructionActionContextualCodings(
  * Do not place fragment/finding/qualifier codes in whole-predicate Codings. */
 export function medicationInstructionActionSemanticComponentsForArgs(
   definition: MedicationInstructionActionDefinition,
-  args: readonly AdviceArgument[]
+  args: readonly AdviceArgument[], head?: string
 ): MedicationInstructionActionDefinition["semanticComponents"] {
-  const fixed = cloneMedicationInstructionActionSemanticComponents(definition.semanticComponents);
+  let fixed = cloneMedicationInstructionActionSemanticComponents(definition.semanticComponents);
+  if (head && definition.aliasSemanticComponents) {
+    const selected = normalizeActionSurface(head);
+    for (const rule of definition.aliasSemanticComponents) {
+      if (rule.aliases.indexOf(selected) < 0) continue;
+      (fixed ??= []).push(rule.component);
+    }
+  }
   if (!definition.contextualSemanticComponents?.length) return fixed;
   const combined = fixed ?? [];
   for (const rule of definition.contextualSemanticComponents) {
@@ -385,6 +453,10 @@ function normalizeDefinition(sourceDefinition: ActionSource): MedicationInstruct
     preferredRelationSemanticClasses: sourceDefinition.preferredRelationSemanticClasses ? [...sourceDefinition.preferredRelationSemanticClasses] : undefined,
     contextualCodings: cloneContextualCodings(sourceDefinition.contextualCodings),
     contextualSemanticComponents: cloneContextualSemanticComponents(sourceDefinition.contextualSemanticComponents),
+    aliasSemanticComponents: sourceDefinition.aliasSemanticComponents?.map(rule => ({
+      aliases: rule.aliases.map(normalizeActionSurface),
+      component: rule.component
+    })),
     administrationMethod: cloneCoding(sourceDefinition.administrationMethod),
     verbRouteHint: sourceDefinition.verbRouteHint,
     methodRouteOverride: sourceDefinition.methodRouteOverride,
@@ -439,6 +511,10 @@ function normalizeCustomDefinition(
     preferredRelationSemanticClasses: input.preferredRelationSemanticClasses ? [...input.preferredRelationSemanticClasses] : undefined,
     contextualCodings: cloneContextualCodings(input.contextualCodings),
     contextualSemanticComponents: cloneContextualSemanticComponents(input.contextualSemanticComponents),
+    aliasSemanticComponents: input.aliasSemanticComponents?.map(rule => ({
+      aliases: rule.aliases.map(normalizeActionSurface),
+      component: rule.component
+    })),
     administrationMethod: cloneCoding(input.administrationMethod),
     verbRouteHint: input.verbRouteHint,
     methodRouteOverride: input.methodRouteOverride,
@@ -467,6 +543,61 @@ function customDefinitionMatchesSurface(
   return false;
 }
 
+/** Select a configured candidate in one map traversal. A sequence alias
+ * has priority within a candidate, including the stock sequence fallback. */
+export function resolveMedicationInstructionActionCandidates(
+  surfaces: readonly string[],
+  map: NonNullable<ParseOptions["instructionActionMap"]>,
+  includeSequence = false,
+  singleHead = false
+): { surface: string; definition: MedicationInstructionActionDefinition; authoredLead?: true } | undefined {
+  const targets = surfaces.map(normalizeActionSurface);
+  let ordinary: { index: number; configuredSurface: string; input: MedicationInstructionActionInput } | undefined;
+  let sequence: { index: number; configuredSurface: string; input: MedicationInstructionActionInput } | undefined;
+  for (const configuredSurface of Object.keys(map)) {
+    const input = map[configuredSurface];
+    for (let index = 0; index < targets.length; index++) {
+      const target = targets[index];
+      if (includeSequence && (sequence === undefined || index < sequence.index) &&
+          (input.sequenceAliases ?? []).some(alias => normalizeActionSurface(alias) === target)) {
+        // Candidate order owns canonical versus authored selection; map order
+        // breaks ties only after the same candidate has matched.
+        if (index === 0)
+          return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input) };
+        sequence = { index, configuredSurface, input };
+      }
+      if ((!ordinary || index < ordinary.index) && customDefinitionMatchesSurface(configuredSurface, input, target)) {
+        if (!includeSequence && index === 0)
+          return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input) };
+        // A separable lead can choose a different action when a particle follows.
+        // Its override owns that decision, including a bare use. Tie only the
+        // two spellings of the same registered head, in configured map order.
+        if (!includeSequence && singleHead && index === 1 && targets.length === 2 &&
+            DEFAULT_SEPARABLE_BY_LEAD.has(target) && DEFAULT_BY_ALIAS.has(target) &&
+            DEFAULT_BY_ALIAS.get(target) === DEFAULT_BY_ALIAS.get(targets[0]))
+          return { surface: surfaces[index], definition: normalizeCustomDefinition(configuredSurface, input), authoredLead: true };
+        ordinary = { index, configuredSurface, input };
+      }
+    }
+  }
+  const last = ordinary?.index ?? surfaces.length - 1;
+  if (sequence && sequence.index <= last) return {
+    surface: surfaces[sequence.index],
+    definition: normalizeCustomDefinition(sequence.configuredSurface, sequence.input)
+  };
+  if (includeSequence) {
+    for (let index = 0; index <= last; index++) {
+      const surface = surfaces[index];
+      const definition = resolveMedicationInstructionSequenceAction(surface);
+      if (definition) return { surface, definition };
+    }
+  }
+  return ordinary && {
+    surface: surfaces[ordinary.index],
+    definition: normalizeCustomDefinition(ordinary.configuredSurface, ordinary.input)
+  };
+}
+
 export function resolveMedicationInstructionSequenceAction(
   surface: string,
   options?: ParseOptions
@@ -481,12 +612,47 @@ export function resolveMedicationInstructionSequenceAction(
       }
     }
   }
-  for (const definition of DEFAULT_ACTIONS) {
-    if ((definition.sequenceAliases ?? []).some((alias) => normalizeActionSurface(alias) === target)) {
-      return definition;
+  return DEFAULT_SEQUENCE_BY_ALIAS.get(target);
+}
+
+type CustomSeparableActionIndex = Map<string, Map<string, {
+  surface: string;
+  input: MedicationInstructionActionInput;
+}>>;
+const CUSTOM_SEPARABLE_BY_MAP = new WeakMap<
+  NonNullable<ParseOptions["instructionActionMap"]>, CustomSeparableActionIndex
+>();
+
+/** Immutable dictionaries share only selected lookup facts; each resolution
+ * still normalizes the selected definition and retains its existing copies. */
+function customSeparableActionIndex(
+  map: NonNullable<ParseOptions["instructionActionMap"]>
+): CustomSeparableActionIndex {
+  let index = CUSTOM_SEPARABLE_BY_MAP.get(map);
+  if (index) return index;
+  index = new Map();
+  for (const surface of Object.keys(map)) {
+    const input = map[surface];
+    for (const alias of input.separableAliases ?? []) {
+      const lead = normalizeActionSurface(alias.lead);
+      const particle = normalizeActionSurface(alias.particle);
+      let particles = index.get(lead);
+      if (!particles) index.set(lead, (particles = new Map()));
+      if (!particles.has(particle)) particles.set(particle, { surface, input });
     }
   }
-  return undefined;
+  CUSTOM_SEPARABLE_BY_MAP.set(map, index);
+  return index;
+}
+
+export function hasMedicationInstructionSeparableActionLead(
+  surface: string,
+  options?: ParseOptions
+): boolean {
+  const lead = normalizeActionSurface(surface);
+  if (DEFAULT_SEPARABLE_BY_LEAD.has(lead)) return true;
+  const map = options?.instructionActionMap;
+  return map ? customSeparableActionIndex(map).has(lead) : false;
 }
 
 export function resolveMedicationInstructionSeparableAction(
@@ -500,14 +666,8 @@ export function resolveMedicationInstructionSeparableAction(
   if (!map && !builtin) return undefined;
   const normalizedParticle = normalizeActionSurface(particle);
   if (map) {
-    for (const surface of Object.keys(map)) {
-      const input = map[surface];
-      for (const alias of input.separableAliases ?? []) {
-        if (normalizeActionSurface(alias.lead) === normalizedLead &&
-            normalizeActionSurface(alias.particle) === normalizedParticle)
-          return normalizeCustomDefinition(surface, input);
-      }
-    }
+    const selected = customSeparableActionIndex(map).get(normalizedLead)?.get(normalizedParticle);
+    if (selected) return normalizeCustomDefinition(selected.surface, selected.input);
   }
   return builtin?.get(normalizedParticle);
 }
@@ -680,7 +840,7 @@ export function resolveMedicationInstructionActionForMethod(
         if (head && shouldJoinAdjacentSourceTokens(prefix, surface.slice(boundary))) authored = head;
       }
     }
-    const limit = medicationInstructionActionSpanLimit(surface.slice(0, end < 0 ? surface.length : end), options);
+    const limit = medicationInstructionActionSpanLimit(surface.slice(0, end < 0 ? surface.length : end), options?.instructionActionMap);
     for (let count = 0; count < limit && end >= 0; count++) {
       const head = resolveMedicationInstructionAction(surface.slice(0, end), options);
       if (head) authored = head;

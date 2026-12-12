@@ -3,7 +3,7 @@ import { resolveBodySiteAnatomyDefinition } from "./body-site-grammar";
 import { DEFAULT_BODY_SITE_SNOMED_SOURCE } from "./maps";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { parseBodySiteSpatialRelationExtension } from "./body-site-spatial";
-import { cloneExtensions, clonePrimitiveElement } from "./fhir-translations";
+import { cloneExtensions, clonePrimitiveElement, getPrimitiveTranslations } from "./fhir-translations";
 import {
   buildSnomedFindingSiteCoding,
   hasSnomedFindingSitePostcoordination
@@ -77,6 +77,22 @@ export async function applyPrnReasonCodingAsync(
   await runPrnReasonResolutionAsync(internal, options);
 }
 
+/** Exact definition wording can own its identical qualified Coding display.
+ * Apply this before inference, which preserves reason text separately from the
+ * newly located Coding and must never acquire a bare-focus translation. */
+function selectedDefinitionCodingTranslation(
+  definition: PrnReasonDefinition | undefined
+): PrnReasonDefinition | undefined {
+  const coding = definition?.coding;
+  if (!definition?.i18n || coding?.i18n || !coding?.code ||
+      codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM ||
+      !hasSnomedFindingSitePostcoordination(coding.code) ||
+      !coding.display ||
+      normalizePrnReasonKey(definition.text ?? coding.display) !== normalizePrnReasonKey(coding.display)) return definition;
+  return { ...definition, coding: { ...coding,
+    i18n: coding._display ? getPrimitiveTranslations(coding._display, definition.i18n) : definition.i18n } };
+}
+
 function buildPostcoordinatedPrnReasonDefinition(
   request: PrnReasonLookupRequest,
   definition: PrnReasonDefinition | undefined,
@@ -90,7 +106,7 @@ function buildPostcoordinatedPrnReasonDefinition(
     !request.headCanonical ||
     (!request.locativeSiteCanonical && !request.locativeSiteCoding?.code)
   ) {
-    return definition;
+    return selectedDefinitionCodingTranslation(definition);
   }
 
   const coding = buildSnomedFindingSiteCoding({
@@ -206,7 +222,7 @@ function inferSiteSpecificPrnReasonDefinition(
     }
     const exactDefinition = lookupDefaultPrnReasonDefinition(siteCanonical + " itch");
     if (exactDefinition) {
-      return exactDefinition;
+      return selectedDefinitionCodingTranslation(exactDefinition);
     }
   }
 
@@ -221,11 +237,20 @@ function inferSiteSpecificPrnReasonDefinition(
     locativeSiteCoding: siteCoding,
     locativeSiteSpatialRelation: internal.siteSpatialRelation ?? internal.siteLookupRequest?.spatialRelation
   };
-  return buildPostcoordinatedPrnReasonDefinition(
-    syntheticRequest,
-    lookupDefaultPrnReasonDefinition("itch"),
-    false
-  );
+  const focus = lookupDefaultPrnReasonDefinition("itch");
+  const located = buildPostcoordinatedPrnReasonDefinition(syntheticRequest, focus, false);
+  if (!located || !focus) return located;
+  // Here the location is inherited; the authored reason can still be exactly
+  // the selected focus label. Preserve translations of that source text while
+  // the existing typed finding retains its site. Qualified aliases keep their
+  // complete wording and never acquire a bare-focus translation.
+  const labels = [focus.text, focus.coding?.display,
+    ...objectEntries(focus.i18n ?? {}).map(([, value]) => value)];
+  if (!labels.some(label => label && normalizePrnReasonKey(label) === normalizedRequest)) return located;
+  // These labels name the authored reason. A refused finding-site
+  // association must not promote them to a bare focus Coding.
+  const reason = { ...located, i18n: focus.i18n, reasonTextOnly: true };
+  return reason;
 }
 
 function applyPrnReasonDefinition(
@@ -272,7 +297,7 @@ function resolvePrnReasonDefinitionSyncForRequest(
 ): PrnReasonDefinition | undefined {
   const selection = matchPrnReasonSelection(options?.prnReasonSelections, request)?.resolution;
   if (selection) {
-    return selection;
+    return selectedDefinitionCodingTranslation(selection);
   }
   const canonicals = collectPrnReasonLookupCanonicals(request);
   const exactCustomDefinition = lookupConfiguredPrnReasonDefinition(options, request.canonical);
@@ -307,7 +332,7 @@ function resolvePrnReasonDefinitionSyncForRequest(
       );
     }
     if (result) {
-      return result;
+      return selectedDefinitionCodingTranslation(result);
     }
   }
   return buildPostcoordinatedPrnReasonDefinition(
@@ -324,7 +349,7 @@ async function resolvePrnReasonDefinitionAsyncForRequest(
 ): Promise<PrnReasonDefinition | undefined> {
   const selection = matchPrnReasonSelection(options?.prnReasonSelections, request)?.resolution;
   if (selection) {
-    return selection;
+    return selectedDefinitionCodingTranslation(selection);
   }
   const canonicals = collectPrnReasonLookupCanonicals(request);
   const exactCustomDefinition = lookupConfiguredPrnReasonDefinition(options, request.canonical);
@@ -354,7 +379,7 @@ async function resolvePrnReasonDefinitionAsyncForRequest(
   for (const resolver of toArray(options?.prnReasonResolvers)) {
     const result = await resolver(request);
     if (result) {
-      return result;
+      return selectedDefinitionCodingTranslation(result);
     }
   }
   return buildPostcoordinatedPrnReasonDefinition(
@@ -457,7 +482,7 @@ function uniquePrnReasonRequests(
 }
 
 function codingFromPrnDefinition(
-  definition: PrnReasonDefinition | undefined
+  definition: (PrnReasonDefinition & { reasonTextOnly?: boolean }) | undefined
 ): (FhirCoding & { i18n?: Record<string, string> }) | undefined {
   const coding = definition?.coding;
   return coding?.code
@@ -467,7 +492,8 @@ function codingFromPrnDefinition(
       system: coding.system ?? SNOMED_SYSTEM,
       extension: cloneExtensions(coding.extension),
       _display: clonePrimitiveElement(coding._display),
-      i18n: coding.i18n ?? definition?.i18n
+      i18n: coding.i18n ?? (definition?.reasonTextOnly || codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM &&
+        hasSnomedFindingSitePostcoordination(coding.code) ? undefined : definition?.i18n)
     }
     : undefined;
 }

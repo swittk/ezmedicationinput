@@ -1,5 +1,8 @@
 import { LexKind, type LexToken } from "../lexer/token-types";
-import { AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode, type FhirPrimitiveElement } from "../types";
+import type { Token } from "../parser-state";
+import type { QuantityLexicalContext } from "./quantity-lexicon";
+import { EVENT_TIMING_TOKENS } from "../maps";
+import { AdviceForce, AdviceModality, AdvicePolarity, AdviceRelation, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode, type FhirPrimitiveElement, type CanonicalScheduleExpr } from "../types";
 import { baseLanguageTag } from "../localization";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
 import { joinLocalizedTokens, localizedTimeArgument } from "../locale-realization";
@@ -11,6 +14,7 @@ import {
   BODY_SITE_LOCATIVE_LEAD_TOKENS,
   listBodySiteRelationDefinitions,
   localizeAdviceRelation,
+  resolveEventOffsetRelationSurface, resolveActionRelationSurface, relationHasSemanticClass,
   getAdviceRelationCanonicalSetByGrammarFeature
 } from "../relation-terminology";
 export { ACTION_SEQUENCE_MARKERS } from "../relation-terminology";
@@ -233,6 +237,7 @@ export const SITE_SELF_DISPLAY_ANCHORS = new Set([
   ...BODY_SITE_LOCATIVE_LEAD_TOKENS,
   ...BODY_SITE_EXTERNAL_LOCATIVE_PREFIXES
 ]);
+export const THAI_ORAL_ROUTE_PHRASE = source.routeLexicon.labels[RouteCode["Oral route"]][0];
 export const SITE_FILLERS = setOf(source.siteFillers);
 export const BODY_SITE_PARTITIVE_HEADS = setOf(source.bodySitePartitiveHeads);
 export const BODY_SITE_PARTITIVE_MODIFIERS = setOf(source.bodySitePartitiveModifiers);
@@ -378,7 +383,8 @@ export const MAXIMUM_PERIOD_PREPOSITIONS = new Map<string, MaximumPeriodPreposit
 );
 export const MAXIMUM_PERIOD_MODIFIERS = setOf(source.maximumPeriodModifiers);
 export const OCCURRENCE_CAP_PERIOD_PHRASES = (source.occurrenceCapPeriodPhrases ?? [])
-  .map((entry) => ({ parts: [...entry.parts], period: entry.period, periodUnit: entry.periodUnit }))
+  .map((entry) => ({ parts: [...entry.parts], period: entry.period, periodUnit: entry.periodUnit,
+    unitDenominator: entry.unitDenominator }))
   .sort((left, right) => right.parts.length - left.parts.length);
 export const FREQUENCY_SIMPLE_WORDS_DATA = numberRecord(source.frequencySimpleWords);
 export const FREQUENCY_NUMBER_WORDS_DATA = numberRecord(source.frequencyNumberWords);
@@ -403,6 +409,13 @@ export function clockHourInRange(hour: number, range: { startHour: number; endHo
     ? hour >= range.startHour && hour < range.endHour
     : hour >= range.startHour || hour < range.endHour;
 }
+
+/** A daypart qualifies a clock inside its range. Other time qualifiers
+ * need the same single timing anchor as the administration. */
+export function positionQualifiesClock(position: EventTiming, clock: string, anchor?: EventTiming): boolean {
+  const range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(position);
+  return range ? clockHourInRange(Number(clock.split(":")[0]), range) : position === anchor;
+}
 /** Meridiem nominals select existing clock slots without asserting a meal time. */
 export const DOSE_TARGET_MERIDIEM_CLOCK_RANGES = new Map<string, { startHour: number; endHour: number }>(
   Object.keys(source.doseTargetMeridiemClockRanges).map(key => [key,
@@ -426,6 +439,39 @@ export const SINGLE_OCCURRENCE_PHRASES = (source.singleOccurrencePhrases ?? [])
 export const FREQUENCY_ADVERB_UNITS_DATA = periodUnitRecord(source.frequencyAdverbUnits);
 export const INTERVAL_UNIT_TOKENS_DATA = periodUnitRecord(source.intervalUnitTokens);
 
+export function mapPeriodUnitLabel(label: string): FhirPeriodUnit | undefined {
+  return FhirPeriodUnit[label as keyof typeof FhirPeriodUnit];
+}
+
+const INTERVAL_UNITS = new Map<string, FhirPeriodUnit>(
+  Array.from(INTERVAL_UNIT_TOKENS_DATA.entries())
+    .map(([token, label]) => [token, mapPeriodUnitLabel(label)] as const)
+    .filter((entry): entry is readonly [string, FhirPeriodUnit] => Boolean(entry[1]))
+);
+
+export function mapIntervalUnit(token: string):
+  | FhirPeriodUnit.Minute
+  | FhirPeriodUnit.Hour
+  | FhirPeriodUnit.Day
+  | FhirPeriodUnit.Week
+  | FhirPeriodUnit.Month
+  | undefined {
+  const unit = INTERVAL_UNITS.get(token);
+  return unit === FhirPeriodUnit.Minute ||
+    unit === FhirPeriodUnit.Hour ||
+    unit === FhirPeriodUnit.Day ||
+    unit === FhirPeriodUnit.Week ||
+    unit === FhirPeriodUnit.Month
+    ? unit
+    : undefined;
+}
+
+/** Exact elapsed scales used to compare a numeric cadence, without assigning
+ * calendar-month lengths or choosing clinic clocks. */
+export const FIXED_TIMING_PERIOD_SECONDS: Readonly<Record<string, number>> = {
+  s: 1, min: 60, h: 3600, d: 86400, wk: 604800,
+};
+
 export const WORKFLOW_START_WORDS = new Set([
   ...source.workflowStartWords,
   ...getAdviceRelationCanonicalSetByGrammarFeature("workflowStart")
@@ -433,6 +479,8 @@ export const WORKFLOW_START_WORDS = new Set([
 export const WORKFLOW_NOUNS = setOf(source.workflowNouns);
 /** Finite event-phase verbs that complete a workflow temporal noun phrase. */
 export const WORKFLOW_EVENT_PHASE_VERBS = setOf(source.workflowEventPhaseVerbs);
+/** Registered nominal leads that select a phase of the following workflow event. */
+export const WORKFLOW_EVENT_PHASE_CONNECTORS = setOf(source.workflowEventPhaseConnectors);
 export const ANTE_MERIDIEM_TOKENS = setOf(source.anteMeridiemTokens);
 export const POST_MERIDIEM_TOKENS = setOf(source.postMeridiemTokens);
 export const MERIDIEM_TOKENS = setOf(source.meridiemTokens);
@@ -471,8 +519,51 @@ export const TIMING_ANAPHORA_PHRASES =
 export const CLOCK_LEAD_TOKENS = setOf(source.clockLeadTokens);
 export const EVENT_PREPOSITIONS = setOf(source.eventPrepositions);
 export const EVENT_ARTICLE_TOKENS = setOf(source.eventArticleTokens);
+export const MEASUREMENT_INSTRUMENT_LEADS = setOf(source.measurementInstrumentLeads);
 export const INSTRUCTION_NOMINAL_ARTICLES = setOf(source.instructionNominalArticles);
 export const FIXED_EVENT_PHRASES = eventTimingMap(source.fixedEventPhrases);
+
+/** Pure event spelling lookup shares the lexical inventory; locale realization
+ * must not initialize the semantic event/advice parser to compare an anchor. */
+export interface EventTimingExpression {
+  timing: EventTiming;
+  length: number;
+}
+
+export const MAX_EVENT_TIMING_EXPRESSION_PARTS = 1 + Math.max(
+  1,
+  ...Array.from(FIXED_EVENT_PHRASES.keys()).map((phrase) => phrase.split(/\s+/u).length)
+);
+
+/** Resolve the most specific canonical event expression at `start`. */
+export function resolveEventTimingExpression(
+  parts: readonly string[],
+  start = 0,
+  endExclusive = parts.length
+): EventTimingExpression | undefined {
+  const articleLength = INSTRUCTION_NOMINAL_ARTICLES.has(parts[start] ?? "") ? 1 : 0;
+  const nominalStart = start + articleLength;
+  const available = Math.max(0, Math.min(endExclusive, parts.length) - nominalStart);
+  if (!available) return undefined;
+  const longest = Math.min(MAX_EVENT_TIMING_EXPRESSION_PARTS - 1, available);
+  for (let length = longest; length >= 2; length -= 1) {
+    const timing = FIXED_EVENT_PHRASES.get(parts.slice(nominalStart, nominalStart + length).join(" "));
+    if (timing) return { timing, length: length + articleLength };
+  }
+  const direct = EVENT_TIMING_TOKENS[parts[nominalStart] ?? ""];
+  return direct ? { timing: direct, length: 1 + articleLength } : undefined;
+}
+
+export function eventTimingExpressionAt(tokens: readonly LexToken[], start: number, consumed?: ReadonlySet<number>): EventTimingExpression | undefined {
+  const parts: string[] = [];
+  for (let offset = 0; offset < MAX_EVENT_TIMING_EXPRESSION_PARTS; offset++) {
+    const token = tokens[start + offset];
+    if (!token || consumed?.has(token.index)) break;
+    parts.push(normalizeTokenLower(token));
+  }
+  return resolveEventTimingExpression(parts);
+}
+
 export const MEAL_RELATION_BY_TOKEN = new Map<string, MealRelation>(
   stringEntries(source.mealRelationTokens).map(([token, relation]) => [token, relation as MealRelation])
 );
@@ -594,6 +685,31 @@ const actionDirectivePrefixes = source.actionDirectivePrefixes.map((prefix) => (
 export const ACTION_DIRECTIVE_PREFIXES = actionDirectivePrefixes.filter(prefix => !prefix.requiresCoordination);
 /** Additional negative prefixes are licensed only after an existing coordination connector. */
 export const ACTION_COORDINATED_DIRECTIVE_PREFIXES = actionDirectivePrefixes;
+
+// Forward and backward readers select the same ordered declarations. A
+// coordinated prefix can share a lead with an ordinary imperative.
+type DirectivePrefix = (typeof actionDirectivePrefixes)[number];
+function indexDirectives(prefixes: readonly DirectivePrefix[], fromEnd = false) {
+  const groups = new Map<string, DirectivePrefix[]>();
+  for (const prefix of prefixes) {
+    const parts = prefix.parts;
+    const edge = parts[fromEnd ? parts.length - 1 : 0];
+    const group = groups.get(edge);
+    if (group) group.push(prefix);
+    else groups.set(edge, [prefix]);
+  }
+  return groups;
+}
+const directiveStarts = indexDirectives(ACTION_DIRECTIVE_PREFIXES);
+const coordinatedDirectiveStarts = indexDirectives(ACTION_COORDINATED_DIRECTIVE_PREFIXES);
+const directiveEnds = indexDirectives(ACTION_DIRECTIVE_PREFIXES, true);
+const noDirectives: readonly DirectivePrefix[] = [];
+export function directivesStartingWith(word: string, coordinated = false): readonly DirectivePrefix[] {
+  return (coordinated ? coordinatedDirectiveStarts : directiveStarts).get(word) ?? noDirectives;
+}
+export function directivesEndingWith(word: string): readonly DirectivePrefix[] {
+  return directiveEnds.get(word) ?? noDirectives;
+}
 export const NEGATIVE_ACTION_DIRECTIVE_LEADS = new Set(ACTION_DIRECTIVE_PREFIXES
   .filter(prefix => prefix.polarity === AdvicePolarity.Negate && prefix.complement !== "activity")
   .map(prefix => prefix.parts[0]));
@@ -688,6 +804,13 @@ function coordinationSurfaceSet(canonical: string, defaults: readonly string[]):
 }
 const CONJUNCTIVE_COORDINATION_SURFACES = coordinationSurfaceSet("and", ["and"]);
 const DISJUNCTIVE_COORDINATION_SURFACES = coordinationSurfaceSet("or", ["or", "and/or"]);
+/** Commas may delimit a connector, but another word or a sentence
+ * boundary prevents the connector from owning the complete gap. */
+export function connectorCoversGap(input: string, start: number, end: number, left: number, right: number): boolean {
+  return left >= start && right <= end &&
+    !/[^\s,]/u.test(input.slice(start, left)) && !/[^\s,]/u.test(input.slice(right, end));
+}
+
 export function coordinationConnectorKind(surface: string):
   "conjunction" | "disjunction" | "unknown" {
   const normalized = surface.trim().replace(/^[,;]+|[,;]+$/gu, "").trim().replace(/\s+/gu, " ").toLowerCase();
@@ -817,8 +940,9 @@ export function doseRangeNumberAt(
   let lowerHasMultiplier = false;
   if (token.kind === LexKind.NumberRange && token.low !== undefined && token.high !== undefined) {
     low = token.low;
-    high = token.high;
-    numericIndex = start;
+    const upperNumber = additiveDoseContinuationAt(tokens, start + 1, limit, token.high, false);
+    high = upperNumber?.value ?? token.high;
+    numericIndex = upperNumber?.numericIndex ?? start;
   } else {
     const pairedConnector = token.kind === LexKind.Number
       ? undefined : RANGE_HEAD_CONNECTORS.get(token.canonical ?? token.lower);
@@ -884,16 +1008,36 @@ for (const comparator of Object.keys(source.doseComparatorWordings) as DoseCompa
 export const DOSE_COMPARATOR_SYMBOLS =
   source.doseComparatorSymbols as Record<string, DoseComparator>;
 
+// These are exact arities of the unscaled numeric productions below. Repeated
+// unit-complement connectors are a separate constituent and are never bounded
+// by these finite numeric-head extents.
+const UNSCALED_ADDITIVE_NUMBER_PARTS = 1 + 1 + 1 + 2;
+let DOSE_COMPARATOR_PREFIX_PARTS = 1;
+for (const candidates of DOSE_COMPARATOR_PREFIXES.values())
+  for (const candidate of candidates)
+    DOSE_COMPARATOR_PREFIX_PARTS = Math.max(DOSE_COMPARATOR_PREFIX_PARTS, candidate.words.length);
+const DURATION_NUMERIC_HEAD_PARTS = Math.max(
+  1 + UNSCALED_ADDITIVE_NUMBER_PARTS + 1 + UNSCALED_ADDITIVE_NUMBER_PARTS,
+  DOSE_COMPARATOR_PREFIX_PARTS + 1 + UNSCALED_ADDITIVE_NUMBER_PARTS
+);
+
 /** Shared WHOLE + connector + optional article + fraction head. The
  * caller still owns its medication unit; this cannot swallow two independently
  * unit-bearing coordinated doses. Returns the last number token it owns. */
 export function additiveDoseNumberAt(
   tokens: readonly LexToken[], start: number, limit: number, whole: number, allowMillion = true
 ): { value: number; numericIndex: number } | undefined {
-  const connector = start + 1 < limit ? tokens[start + 1] : undefined;
+  return additiveDoseContinuationAt(tokens, start + 1, limit, whole, allowMillion);
+}
+
+/** The connector and fractional part can also continue a compact range. */
+export function additiveDoseContinuationAt(
+  tokens: readonly LexToken[], start: number, limit: number, whole: number, allowMillion: boolean
+): { value: number; numericIndex: number } | undefined {
+  const connector = start < limit ? tokens[start] : undefined;
   if (!Number.isInteger(whole) || whole <= 0 || !connector ||
       !DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(connector.canonical ?? connector.lower)) return undefined;
-  let cursor = start + 2;
+  let cursor = start + 1;
   const article = cursor < limit ? tokens[cursor] : undefined;
   if (article && DOSE_FRACTION_ARTICLES.has(article.canonical ?? article.lower)) cursor++;
   const token = cursor < limit ? tokens[cursor] : undefined;
@@ -997,6 +1141,19 @@ export function doseComparatorPrefixAt(
   return numericIndex < limit ? { comparator, numericIndex } : undefined;
 }
 
+/** Ending discovery validates the same registered prefix owner. */
+export function doseComparatorPrefixStartsEndingAt(
+  tokens: readonly LexToken[], numericIndex: number, limit: number
+): number[] {
+  const starts: number[] = [];
+  for (let start = Math.max(0, numericIndex - DOSE_COMPARATOR_PREFIX_PARTS - 1);
+      start < numericIndex; start++) {
+    const prefix = doseComparatorPrefixAt(tokens, start, limit, normalizeTokenLower(tokens[start]));
+    if (prefix?.numericIndex === numericIndex) starts.push(start);
+  }
+  return starts;
+}
+
 export function doseComparatorNumberAt(
   tokens: readonly LexToken[], start: number, limit: number, lower: string, allowMillion = true
 ): { comparator: "<" | "<=" | ">" | ">=" | "~";
@@ -1069,7 +1226,7 @@ function pad2(value: number): string {
 export function parseClockToken<T extends LexToken>(
   token: T | undefined,
   meridiemToken?: T | undefined
-): { value: string; tokens: T[] } | undefined {
+): { value: string; tokens: T[]; secondsSpecified: boolean } | undefined {
   if (!token) {
     return undefined;
   }
@@ -1082,32 +1239,39 @@ export function parseClockToken<T extends LexToken>(
   }
   const meridiem = meridiemToken ? normalizeTokenLower(meridiemToken) : undefined;
   let hour: number;
-  let minute = 0;
+  let minute = 0, second = "00";
   // Compact meridiem recognition belongs to the registered lexer provider.
   // This reader converts only the provider's canonical clock representation.
   const compactMeridiem = token.canonical
-    ? lower.match(/^([0-9]{1,2})(?:[:.]([0-9]{2}))?\s*(am|pm)$/) : undefined;
+    ? lower.match(/^([0-9]{1,2})(?:[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?)?\s*(am|pm)$/) : undefined;
   if (compactMeridiem) {
     hour = parseInt(compactMeridiem[1], 10);
     minute = compactMeridiem[2] === undefined ? 0 : parseInt(compactMeridiem[2], 10);
-    if (hour < 1 || hour > 12 || minute > 59) {
+    second = compactMeridiem[3] ?? "00";
+    if (hour < 1 || hour > 12 || minute > 59 ||
+        compactMeridiem[3] !== undefined && Number(second) >= 60) {
       return undefined;
     }
-    if (POST_MERIDIEM_TOKENS.has(compactMeridiem[3]) && hour !== 12) {
+    if (POST_MERIDIEM_TOKENS.has(compactMeridiem[4]) && hour !== 12) {
       hour += 12;
     }
-    if (ANTE_MERIDIEM_TOKENS.has(compactMeridiem[3]) && hour === 12) {
+    if (ANTE_MERIDIEM_TOKENS.has(compactMeridiem[4]) && hour === 12) {
       hour = 0;
     }
     return {
-      value: `${pad2(hour)}:${pad2(minute)}:00`,
-      tokens: [token]
+      value: `${pad2(hour)}:${pad2(minute)}:${second}`,
+      tokens: [token],
+      secondsSpecified: compactMeridiem[3] !== undefined
     };
   }
-  const clock = lower.match(/^([0-9]{1,2})[:.]([0-9]{2})$/);
+  const clock = lower.match(/^([0-9]{1,2})[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?$/);
   if (clock) {
     hour = parseInt(clock[1], 10);
     minute = parseInt(clock[2], 10);
+    if (clock[3] !== undefined) {
+      second = clock[3];
+      if (Number(second) >= 60) return undefined;
+    }
   } else if (/^[0-9]{1,2}$/.test(lower) && meridiem && MERIDIEM_TOKENS.has(meridiem)) {
     hour = parseInt(lower, 10);
   } else {
@@ -1127,38 +1291,289 @@ export function parseClockToken<T extends LexToken>(
       hour = 0;
     }
     return {
-      value: `${pad2(hour)}:${pad2(minute)}:00`,
-      tokens: [token, meridiemToken as T]
+      value: `${pad2(hour)}:${pad2(minute)}:${second}`,
+      tokens: [token, meridiemToken as T],
+      secondsSpecified: clock?.[3] !== undefined
     };
   }
   if (hour < 0 || hour > 23) {
     return undefined;
   }
   return {
-    value: `${pad2(hour)}:${pad2(minute)}:00`,
-    tokens: [token]
+    value: `${pad2(hour)}:${pad2(minute)}:${second}`,
+    tokens: [token],
+    secondsSpecified: clock?.[3] !== undefined
   };
 }
 
 /** The existing clock grammar together with its registered unit suffix. */
 export function parseClockAt<T extends LexToken>(
   tokens: readonly T[], start: number, limit = tokens.length, consumed?: ReadonlySet<number>
-): { value: string; tokens: T[] } | undefined {
+): { value: string; tokens: T[]; secondsSpecified: boolean } | undefined {
   if (start >= limit) return undefined;
-  const clock = parseClockToken(tokens[start], start + 1 < limit ? tokens[start + 1] : undefined);
-  if (!clock) return undefined;
-  const cursor = start + clock.tokens.length;
-  for (const suffix of source.clockSuffixSequences) {
-    if (cursor + suffix.length > limit || !suffix.every((part, index) =>
-      !consumed?.has(tokens[cursor + index].index) &&
-      (tokens[cursor + index].original.toLowerCase() === part ||
-       normalizeTokenLower(tokens[cursor + index]) === part))) continue;
-    for (let index = cursor; index < cursor + suffix.length; index++) clock.tokens.push(tokens[index]);
-    break;
+  const token = tokens[start];
+  let clock = parseClockToken(token, start + 1 < limit ? tokens[start + 1] : undefined);
+  // A number needs a complete registered clock unit before its whole-hour
+  // spelling and value matter. Ordinary dose numbers keep the cheap miss.
+  if (!clock && token?.kind !== LexKind.Number) return undefined;
+  const cursor = start + (clock?.tokens.length ?? 1);
+  const suffixLength = tokens[cursor]?.clockSuffixLength;
+  if (!suffixLength || cursor + suffixLength > limit) return clock;
+  for (let index = cursor; index < cursor + suffixLength; index++)
+    if (consumed?.has(tokens[index].index)) return clock;
+  if (!clock) {
+    const wholeHour = token.value;
+    if (wholeHour === undefined || !Number.isInteger(wholeHour) || wholeHour < 0 || wholeHour > 23 ||
+        !/^\p{Nd}{1,2}$/u.test(normalizeTokenLower(token))) return undefined;
+    clock = { value: `${pad2(wholeHour)}:00:00`, tokens: [token], secondsSpecified: false };
   }
+  for (let index = cursor; index < cursor + suffixLength; index++) clock.tokens.push(tokens[index]);
   return clock;
 }
 
 export const BODY_SITE_SPATIAL_HEADS = setOf(source.bodySiteSpatialHeads);
 export const BODY_SITE_PARTITIVE_HEAD_LEMMAS: Readonly<Record<string, string>> = source.bodySitePartitiveHeadLemmas;
 export const BODY_SITE_ATTRIBUTIVE_LATERALITY = new Map<string, string>(objectEntries(source.bodySiteAttributiveLaterality));
+
+
+export function quantityTokenAvailable(context: QuantityLexicalContext, index: number): boolean {
+  const token = context.tokens[index];
+  return Boolean(token && index < (context.limit ?? context.tokens.length) &&
+    !context.state?.consumed.has(token.index));
+}
+
+const FREQUENCY_NUMBER_WORDS = FREQUENCY_NUMBER_WORDS_DATA;
+
+/** Shared numeric-word inventory: clinical quantities and ordinary timing
+ * interpret the same lexical number daughters, without string special cases. */
+export function clinicalDurationNumber(token: Token | undefined): number | undefined {
+  if (!token) return undefined;
+  if (token.kind === LexKind.Number) return token.value !== undefined && token.value > 0 ? token.value : undefined;
+  const word = normalizeTokenLower(token);
+  const value = DOSE_NUMBER_WORDS.get(word) ?? FREQUENCY_NUMBER_WORDS[word] ?? DOSE_FRACTION_WORDS.get(word);
+  return value !== undefined && value > 0 ? value : undefined;
+}
+
+/** Seconds are an existing action duration, without broadening cadence units. */
+function clinicalDurationUnit(surface: string): FhirPeriodUnit | undefined {
+  return mapIntervalUnit(surface) ??
+    (INSTRUCTION_DURATION_UNITS.get(surface) === FhirPeriodUnit.Second ? FhirPeriodUnit.Second : undefined);
+}
+
+export interface ClinicalDurationMatch {
+  value: number;
+  maximum?: number;
+  unit: FhirPeriodUnit;
+  unitSurface: string;
+  comparator?: CanonicalScheduleExpr["administrationDurationComparator"];
+  range?: {
+    low: { value: number; unit: FhirPeriodUnit };
+    high: { value: number; unit: FhirPeriodUnit };
+  };
+  end: number;
+}
+
+/** Both orientations consume the same actual unit-complement constituent. */
+function clinicalDurationUnitComplementBoundary(
+  context: QuantityLexicalContext, index: number, direction: 1 | -1
+): number {
+  while (quantityTokenAvailable(context, index) &&
+      DOSE_UNIT_CONNECTORS.has(normalizeTokenLower(context.tokens[index]))) index += direction;
+  return index;
+}
+
+/** A fractional value or selected fraction noun owns its unit complement. */
+function fractionalDurationUnitComplement(value: number, token?: LexToken): boolean {
+  return value > 0 && (value < 1 || token !== undefined &&
+    DOSE_FRACTION_DENOMINATOR_WORDS.has(normalizeTokenLower(token)));
+}
+
+/** One elapsed-duration daughter shared by infusion amounts and dose-limit periods. */
+export function clinicalDurationAt(
+  context: QuantityLexicalContext, start: number, allowRange = false,
+  unitForSurface = clinicalDurationUnit
+): ClinicalDurationMatch | undefined {
+  let token = context.tokens[start];
+  if (!token || !quantityTokenAvailable(context, start)) return undefined;
+  const pairedConnector = allowRange ? RANGE_HEAD_CONNECTORS.get(normalizeTokenLower(token)) : undefined;
+  // Runtime ranges select the same complete numeric daughter as medication
+  // amounts. Denominators and limit periods continue to request a scalar.
+  const ranged = allowRange && doseRangeNumberAt(context.tokens, start,
+    context.limit ?? context.tokens.length, false, clinicalDurationNumber);
+  if (ranged) {
+    let unitIndex = ranged.numericIndex + 1;
+    // The upper fractional endpoint selects the same unit complement as a scalar.
+    if (fractionalDurationUnitComplement(ranged.range.high, context.tokens[ranged.numericIndex])) {
+      unitIndex = clinicalDurationUnitComplementBoundary(context, unitIndex, 1);
+    }
+    for (let index = start + 1; index <= unitIndex; index++) {
+      if (!quantityTokenAvailable(context, index)) return undefined;
+    }
+    const unitSurface = normalizeTokenLower(context.tokens[unitIndex]);
+    const unit = unitForSurface(unitSurface);
+    if (!unit) return undefined;
+    return { value: ranged.range.low, maximum: ranged.range.high, unit, unitSurface,
+      range: { low: { value: ranged.range.low, unit }, high: { value: ranged.range.high, unit } },
+      end: unitIndex + 1 };
+  }
+  if (pairedConnector) {
+    start++;
+    token = context.tokens[start];
+    if (!token || !quantityTokenAvailable(context, start)) return undefined;
+  }
+  const qualified = token.kind === LexKind.Number ? undefined :
+    doseComparatorNumberAt(context.tokens, start, context.limit ?? context.tokens.length, normalizeTokenLower(token), false);
+  const articleFraction = !qualified && DOSE_FRACTION_ARTICLES.has(normalizeTokenLower(token)) &&
+    quantityTokenAvailable(context, start + 1)
+    ? DOSE_FRACTION_WORDS.get(normalizeTokenLower(context.tokens[start + 1])) : undefined;
+  const attached = !qualified && token.kind !== LexKind.Number
+    ? attachedNumberUnitAt((token.canonical ?? token.lower).replace(/[{};]+|\.+$/gu, "")) : undefined;
+  const cardinal = articleFraction ?? attached?.value ?? (qualified ? undefined : clinicalDurationNumber(token));
+  const denominator = articleFraction === undefined && cardinal !== undefined && quantityTokenAvailable(context, start + 1)
+    ? DOSE_FRACTION_DENOMINATOR_WORDS.get(normalizeTokenLower(context.tokens[start + 1])) : undefined;
+  const exact = cardinal === undefined ? undefined : denominator === undefined ? cardinal : cardinal * denominator;
+  const mixed = exact === undefined || denominator !== undefined ? undefined :
+    additiveDoseNumberAt(context.tokens, start, context.limit ?? context.tokens.length, exact, false);
+  let unitIndex = (qualified?.numericIndex ?? mixed?.numericIndex ??
+    (articleFraction === undefined && denominator === undefined ? start : start + 1)) + 1;
+  const value = qualified?.value ?? mixed?.value ?? exact;
+  if (value === undefined) return undefined;
+  const rawUnit = qualified?.rawUnit ?? attached?.rawUnit;
+  // The fraction selects its unit complement, including "of an hour".
+  // Whole duration numbers retain their direct unit boundary.
+  if (!rawUnit && value > 0 &&
+      (mixed !== undefined || denominator !== undefined ||
+        fractionalDurationUnitComplement(value, qualified ? context.tokens[qualified.numericIndex] : undefined))) {
+    unitIndex = clinicalDurationUnitComplementBoundary(context, unitIndex, 1);
+  }
+  const unitToken = context.tokens[unitIndex];
+  const unitSurface = rawUnit ?? (unitToken && quantityTokenAvailable(context, unitIndex) ? normalizeTokenLower(unitToken) : undefined);
+  const unit = unitSurface && unitForSurface(unitSurface);
+  if (!unit || !unitSurface) return undefined;
+  const end = unitIndex + (rawUnit ? 0 : 1);
+  const lower = { value, unit, unitSurface, comparator: qualified?.comparator, end };
+  const range = allowRange ? clinicalDurationRangeAfter(context, lower, unitForSurface, pairedConnector) : undefined;
+  return range ?? (pairedConnector ? undefined : lower);
+}
+
+/** Discover complete ending durations; the forward owner remains the sole
+ * admission/value/span authority. This does not truncate a connector run. */
+export function clinicalDurationStartsEndingAt(
+  context: QuantityLexicalContext, end: number, allowRange = false,
+  unitForSurface = clinicalDurationUnit
+): number[] {
+  if (!context.tokens[end - 1]) return [];
+  // A rawUnit can belong to an earlier attached head whose additive/fractional
+  // numeric continuation ends here, so this window is always considered.
+  let first = Math.max(0, end - DURATION_NUMERIC_HEAD_PARTS);
+  const finalToken = context.tokens[end - 1];
+  if (quantityTokenAvailable(context, end - 1) && unitForSurface(normalizeTokenLower(finalToken))) {
+    const headEnd = clinicalDurationUnitComplementBoundary(context, end - 2, -1) + 1;
+    first = Math.max(0, Math.min(first, headEnd - DURATION_NUMERIC_HEAD_PARTS));
+  }
+  const starts: number[] = [], scalarStarts: number[] = [];
+  for (let start = first; start < end; start++) {
+    const scalar = clinicalDurationAt(context, start, false, unitForSurface);
+    if (scalar?.end === end) scalarStarts.push(start);
+    // Reuse the resolved scalar when continuing its range. Compact numeric
+    // ranges and paired heads still select the complete forward production.
+    const complete = !allowRange ? scalar : scalar
+      ? clinicalDurationRangeAfter(context, scalar, unitForSurface) ?? scalar
+      : clinicalDurationAt(context, start, true, unitForSurface);
+    if (complete?.end === end) starts.push(start);
+  }
+  if (allowRange) for (const upperStart of scalarStarts) {
+    const connectorIndex = upperStart - 1, connector = context.tokens[connectorIndex];
+    if (!connector) continue;
+    const lowerConnector = normalizeTokenLower(connector);
+    let paired = false;
+    for (const value of RANGE_HEAD_CONNECTORS.values()) if (value === lowerConnector) { paired = true; break; }
+    if (!RANGE_CONNECTORS.has(lowerConnector) && !paired) continue;
+    // Only one lower/upper pair exists in the original range production.
+    for (const lowerStart of clinicalDurationStartsEndingAt(context, connectorIndex, false, unitForSurface)) {
+      for (const start of [lowerStart - 1, lowerStart]) {
+        if (start < 0 || start === lowerStart - 1 &&
+            RANGE_HEAD_CONNECTORS.get(normalizeTokenLower(context.tokens[start])) !== lowerConnector) continue;
+        const complete = clinicalDurationAt(context, start, true, unitForSurface);
+        if (complete?.end === end && starts.indexOf(start) < 0) starts.push(start);
+      }
+    }
+  }
+  return starts;
+}
+
+/** Compare fixed elapsed measures without replacing the authored unit. */
+export function elapsedDurationInUnit(value: number, from: FhirPeriodUnit, to: FhirPeriodUnit): number | undefined {
+  if (from === to) return value;
+  const fromSeconds = FIXED_TIMING_PERIOD_SECONDS[from];
+  const toSeconds = FIXED_TIMING_PERIOD_SECONDS[to];
+  return fromSeconds && toSeconds ? value * fromSeconds / toSeconds : undefined;
+}
+
+/** Read the upper duration only. Compare compatible units and keep both authored endpoints. */
+export function clinicalDurationRangeAfter(
+  context: QuantityLexicalContext, lower: ClinicalDurationMatch,
+  unitForSurface = clinicalDurationUnit, pairedConnector?: string
+) {
+  const { value, unit, unitSurface, end } = lower;
+  if (lower.comparator || lower.range || !quantityTokenAvailable(context, end)) return undefined;
+  const connector = normalizeTokenLower(context.tokens[end]);
+  if (pairedConnector ? connector !== pairedConnector : !RANGE_CONNECTORS.has(connector)) return undefined;
+  const upper = clinicalDurationAt(context, end + 1, false, unitForSurface);
+  if (!upper || upper.comparator) return undefined;
+  const maximum = elapsedDurationInUnit(upper.value, upper.unit, unit);
+  if (maximum === undefined || maximum < value) return undefined;
+  return { value, maximum, unit, unitSurface,
+    range: { low: { value, unit }, high: { value: upper.value, unit: upper.unit } }, end: upper.end };
+}
+
+
+export interface EventRelativeTimeExpression {
+  timing: EventTiming;
+  relation: AdviceRelation;
+  duration: ClinicalDurationMatch;
+  eventEnd: number;
+  anchorEnd: number;
+  end: number;
+}
+
+/** A complete displacement selects the existing event and duration daughters.
+ * A locative/accompaniment prefix stays with its event; an event's For-duration
+ * or a non-time accompaniment cannot supply a displacement operator. */
+export function eventRelativeTimeAt(
+  context: QuantityLexicalContext, start: number, allowTrailingQualifier = false
+): EventRelativeTimeExpression | undefined {
+  const { tokens } = context;
+  const limit = context.limit ?? tokens.length;
+  if (!quantityTokenAvailable(context, start)) return undefined;
+  const event = eventTimingExpressionAt(tokens, start, context.state?.consumed);
+  if (!event) return undefined;
+  const eventEnd = start + event.length;
+  if (eventEnd >= limit) return undefined;
+  if (context.state) {
+    for (let index = start; index < limit; index++)
+      if (!quantityTokenAvailable(context, index)) return undefined;
+  }
+  const qualifierStart = tokens[eventEnd].lower === "," && eventEnd + 1 < limit ? eventEnd + 1 : eventEnd;
+  const qualifier = resolveActionRelationSurface(normalizeTokenLower(tokens[qualifierStart]));
+  const qualified = relationHasSemanticClass(qualifier, "locative") ||
+    relationHasSemanticClass(qualifier, "accompaniment");
+  const offsetLimit = qualified ? limit : eventEnd + 1;
+  for (let index = eventEnd; index < offsetLimit; index++) {
+    if (index > eventEnd && (!qualified || index <= qualifierStart + 1)) continue;
+    const relation = resolveEventOffsetRelationSurface(tokens[index].canonical);
+    if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
+      const duration = clinicalDurationAt(context, index + 1, true);
+      if (duration && (duration.end === limit || allowTrailingQualifier)) return {
+        timing: event.timing, relation, duration, eventEnd, anchorEnd: index, end: duration.end
+      };
+    }
+    const duration = clinicalDurationAt(context, index, true);
+    const trailing = duration && (duration.end + 1 === limit || allowTrailingQualifier && duration.end < limit)
+      ? RELATIVE_INTERVAL_TRAILING_RELATIONS.get(normalizeTokenLower(tokens[duration.end])) : undefined;
+    if (duration && (trailing === AdviceRelation.Before || trailing === AdviceRelation.After)) {
+      return { timing: event.timing, relation: trailing, duration, eventEnd, anchorEnd: index, end: duration.end + 1 };
+    }
+  }
+  return undefined;
+}

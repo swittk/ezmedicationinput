@@ -244,6 +244,49 @@ const extensionPrimitiveFields = [
   "_valuePositiveInt", "_valueUnsignedInt", "_valueBase64Binary", "_valueId",
   "_valueInteger64", "_valueOid", "_valueUuid"
 ] as const;
+function quantityRatioForWire(
+  ratio: FhirR6Extension["valueRatio"], target: "r5" | "r6"
+): FhirR6Extension["valueRatio"] {
+  if (ratio) {
+    const numerator = target === "r5" ? quantityForR5(ratio.numerator) : quantityFromWire(ratio.numerator);
+    const denominator = target === "r5" ? simpleQuantityForR5(ratio.denominator) : simpleQuantityForR6(ratio.denominator);
+    const extension = ratio.extension ? quantityAnnotationExtensions(ratio.extension, target) : undefined;
+    if (numerator !== ratio.numerator || denominator !== ratio.denominator || extension !== ratio.extension) ratio = {
+      ...ratio,
+      ...(numerator !== ratio.numerator ? { numerator } : {}),
+      ...(denominator !== ratio.denominator ? { denominator } : {}),
+      ...(extension !== ratio.extension ? { extension } : {})
+    };
+  }
+  return ratio;
+}
+
+function quantityCodeableReferenceForWire(
+  reference: FhirR6Extension["valueCodeableReference"], target: "r5" | "r6"
+): FhirR6Extension["valueCodeableReference"] {
+  if (reference) {
+    const concept = quantityConceptForWire(reference.concept, target);
+    const nestedReference = quantityReferenceForWire(reference.reference, target);
+    const extension = reference.extension ? quantityAnnotationExtensions(reference.extension, target) : undefined;
+    if (concept !== reference.concept || nestedReference !== reference.reference || extension !== reference.extension) reference = {
+      ...reference,
+      ...(concept !== reference.concept ? { concept } : {}),
+      ...(nestedReference !== reference.reference ? { reference: nestedReference } : {}),
+      ...(extension !== reference.extension ? { extension } : {}),
+    };
+  }
+  return reference;
+}
+
+function withAnnotationField<K extends keyof FhirR6Extension>(
+  item: FhirR6Extension, current: FhirR6Extension, key: K, value: FhirR6Extension[K]
+): FhirR6Extension {
+  if (item[key] === value) return current;
+  if (current === item) current = { ...item };
+  current[key] = value;
+  return current;
+}
+
 export function quantityAnnotationExtensions(
   source: FhirR6Extension[], target: "r5"
 ): FhirExtension[];
@@ -284,78 +327,60 @@ export function quantityAnnotationExtensions(
       const { extension, ...annotation } = item;
       item = { ...annotation, valueDosage: readRetainedField(extension[0]) as FhirR6Dosage };
     }
-    const quantity = target === "r5" ? quantityForR5(item.valueQuantity) : quantityFromWire(item.valueQuantity);
-    const duration = target === "r5" ? quantityForR5(item.valueDuration) : quantityFromWire(item.valueDuration);
-    const age = target === "r5" ? quantityForR5(item.valueAge) : quantityFromWire(item.valueAge);
-    const count = target === "r5" ? quantityForR5(item.valueCount) : quantityFromWire(item.valueCount);
-    const distance = target === "r5" ? quantityForR5(item.valueDistance) : quantityFromWire(item.valueDistance);
-    let ratio = item.valueRatio;
-    if (ratio) {
-      const numerator = target === "r5" ? quantityForR5(ratio.numerator) : quantityFromWire(ratio.numerator);
-      const denominator = target === "r5" ? simpleQuantityForR5(ratio.denominator) : simpleQuantityForR6(ratio.denominator);
-      const extension = ratio.extension ? quantityAnnotationExtensions(ratio.extension, target) : undefined;
-      if (numerator !== ratio.numerator || denominator !== ratio.denominator || extension !== ratio.extension) ratio = {
-        ...ratio,
-        ...(numerator !== ratio.numerator ? { numerator } : {}),
-        ...(denominator !== ratio.denominator ? { denominator } : {}),
-        ...(extension !== ratio.extension ? { extension } : {})
-      };
-    }
-    const range = quantityRangeForWire(item.valueRange, target);
-    const ratioRange = quantityRatioRangeForWire(item.valueRatioRange, target);
-    const timing = quantityTimingForWire(item.valueTiming, target);
-    const period = quantityPeriodForWire(item.valuePeriod, target);
-    const coding = quantityCodingForWire(item.valueCoding, target);
-    const concept = quantityConceptForWire(item.valueCodeableConcept, target);
-    const directReference = quantityReferenceForWire(item.valueReference, target);
-    const identifier = item.valueIdentifier && quantityIdentifierForWire(item.valueIdentifier, target);
-    const expression = item.valueExpression && quantityExpressionForWire(item.valueExpression, target);
-    let reference = item.valueCodeableReference;
-    if (reference) {
-      const concept = quantityConceptForWire(reference.concept, target);
-      const nestedReference = quantityReferenceForWire(reference.reference, target);
-      const extension = reference.extension ? quantityAnnotationExtensions(reference.extension, target) : undefined;
-      if (concept !== reference.concept || nestedReference !== reference.reference || extension !== reference.extension) reference = {
-        ...reference,
-        ...(concept !== reference.concept ? { concept } : {}),
-        ...(nestedReference !== reference.reference ? { reference: nestedReference } : {}),
-        ...(extension !== reference.extension ? { extension } : {}),
-      };
-    }
-    const children = item.extension ? item.url === DOSAGE_DETAILS_R5_URL
-      ? retainedTimingOffsetAnnotations(item.extension, target)
-      : quantityAnnotationExtensions(item.extension, target) : undefined;
-    let current = quantity === item.valueQuantity && duration === item.valueDuration &&
-      age === item.valueAge && count === item.valueCount && distance === item.valueDistance && ratio === item.valueRatio &&
-      range === item.valueRange && ratioRange === item.valueRatioRange && timing === item.valueTiming && period === item.valuePeriod && coding === item.valueCoding && concept === item.valueCodeableConcept &&
-      directReference === item.valueReference && identifier === item.valueIdentifier && expression === item.valueExpression &&
-      reference === item.valueCodeableReference && children === item.extension ? item : {
-      ...item, ...(quantity !== item.valueQuantity ? { valueQuantity: quantity } : {}),
-      ...(duration !== item.valueDuration ? { valueDuration: duration } : {}),
-      ...(age !== item.valueAge ? { valueAge: age } : {}),
-      ...(count !== item.valueCount ? { valueCount: count } : {}),
-      ...(distance !== item.valueDistance ? { valueDistance: distance } : {}),
-      ...(ratio !== item.valueRatio ? { valueRatio: ratio } : {}),
-      ...(range !== item.valueRange ? { valueRange: range } : {}),
-      ...(ratioRange !== item.valueRatioRange ? { valueRatioRange: ratioRange } : {}),
-      ...(timing !== item.valueTiming ? { valueTiming: timing } : {}),
-      ...(period !== item.valuePeriod ? { valuePeriod: period } : {}),
-      ...(coding !== item.valueCoding ? { valueCoding: coding } : {}),
-      ...(concept !== item.valueCodeableConcept ? { valueCodeableConcept: concept } : {}),
-      ...(directReference !== item.valueReference ? { valueReference: directReference } : {}),
-      ...(identifier !== item.valueIdentifier ? { valueIdentifier: identifier } : {}),
-      ...(expression !== item.valueExpression ? { valueExpression: expression } : {}),
-      ...(reference !== item.valueCodeableReference ? { valueCodeableReference: reference } : {}),
-      ...(children !== item.extension ? { extension: children } : {}),
-    };
+    // FHIR extensions normally carry one choice. Visit supplied fields only,
+    // including primitive companions, and copy once on the first conversion.
+    let current = item;
     for (const key of Object.keys(item)) {
-      if (key[0] !== "_") continue;
-      const field = key as typeof extensionPrimitiveFields[number];
-      if (extensionPrimitiveFields.indexOf(field) < 0) continue;
-      const primitive = quantityPrimitiveForWire(item[field], target);
-      if (primitive === item[field]) continue;
-      if (current === item) current = { ...item };
-      current[field] = primitive;
+      switch (key) {
+        case "valueQuantity": case "valueDuration": case "valueAge": case "valueCount": case "valueDistance":
+          current = withAnnotationField(item, current, key,
+            target === "r5" ? quantityForR5(item[key]) : quantityFromWire(item[key]));
+          break;
+        case "valueRatio":
+          current = withAnnotationField(item, current, key, quantityRatioForWire(item[key], target));
+          break;
+        case "valueRange":
+          current = withAnnotationField(item, current, key, quantityRangeForWire(item[key], target));
+          break;
+        case "valueRatioRange":
+          current = withAnnotationField(item, current, key, quantityRatioRangeForWire(item[key], target));
+          break;
+        case "valueTiming":
+          current = withAnnotationField(item, current, key, item[key] && quantityTimingForWire(item[key], target));
+          break;
+        case "valuePeriod":
+          current = withAnnotationField(item, current, key, quantityPeriodForWire(item[key], target));
+          break;
+        case "valueCoding":
+          current = withAnnotationField(item, current, key, quantityCodingForWire(item[key], target));
+          break;
+        case "valueCodeableConcept":
+          current = withAnnotationField(item, current, key, quantityConceptForWire(item[key], target));
+          break;
+        case "valueReference":
+          current = withAnnotationField(item, current, key, quantityReferenceForWire(item[key], target));
+          break;
+        case "valueIdentifier":
+          current = withAnnotationField(item, current, key, item[key] && quantityIdentifierForWire(item[key], target));
+          break;
+        case "valueExpression":
+          current = withAnnotationField(item, current, key, item[key] && quantityExpressionForWire(item[key], target));
+          break;
+        case "valueCodeableReference":
+          current = withAnnotationField(item, current, key, quantityCodeableReferenceForWire(item[key], target));
+          break;
+        case "extension":
+          if (item.extension) current = withAnnotationField(item, current, key,
+            item.url === DOSAGE_DETAILS_R5_URL ? retainedTimingOffsetAnnotations(item.extension, target)
+              : quantityAnnotationExtensions(item.extension, target));
+          break;
+        default: {
+          if (key[0] !== "_") break;
+          const field = key as typeof extensionPrimitiveFields[number];
+          if (extensionPrimitiveFields.indexOf(field) >= 0)
+            current = withAnnotationField(item, current, field, quantityPrimitiveForWire(item[field], target));
+        }
+      }
     }
     if (current !== original) result ??= source.slice(0, index);
     result?.push(current);

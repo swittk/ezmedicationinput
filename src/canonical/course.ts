@@ -12,10 +12,12 @@
  * adapters serialize those fields and preserve unrelated source metadata.
  */
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
-import { AdviceArgumentRole, AdvicePolarity } from "../types";
-import { buildAdditionalInstructionFramesFromCoding } from "../advice";
+import { additionalInstructionHasAdministrationAmount } from "../advice";
 import { codingSystemWithSnomedDefault } from "../snomed";
+import { AdviceArgumentRole, AdviceRelation } from "../types";
 import type {
+  AdviceArgument,
+  AdviceClockLimit,
   BodySiteSpatialRelation,
   CanonicalClinicalAdjuncts,
   CanonicalSigClause,
@@ -34,6 +36,26 @@ import type {
   EventTiming as TimingEvent,
   FhirDayOfWeek as Weekday,
 } from "../types";
+
+/** Only clocks tied to the primary procedure can restrict its daily rounds.
+ * A relative clock on a separate instruction belongs to that instruction. */
+export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]):
+    { before?: AdviceClockLimit[]; after?: AdviceClockLimit[]; choices?: NonNullable<AdviceArgument["clockAlternatives"]>[] } | undefined {
+  const primary = graph?.primaryOwnership?.administrationActionIndex;
+  const action = primary !== undefined && graph?.actions[primary];
+  if (!action) return undefined;
+  let before: AdviceClockLimit[] | undefined, after: AdviceClockLimit[] | undefined;
+  let choices: NonNullable<AdviceArgument["clockAlternatives"]>[] | undefined;
+  for (const arg of action.args) {
+    if (arg.role !== AdviceArgumentRole.Time) continue;
+    if (arg.clockAlternatives?.length) (choices ??= []).push(arg.clockAlternatives);
+    if (!arg.normalized ||
+        !/^\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/u.test(arg.normalized)) continue;
+    if (arg.relation === AdviceRelation.Before) (before ??= []).push({ relation: arg.relation, time: arg.normalized, quantity: arg.quantity });
+    else if (arg.relation === AdviceRelation.After) (after ??= []).push({ relation: arg.relation, time: arg.normalized, quantity: arg.quantity });
+  }
+  return before || after || choices ? { before, after, choices } : undefined;
+}
 
 /** Shared clinical measurements are not a wire-format Quantity. Additional
  * coding metadata is preserved for exact export, but execution uses only the
@@ -65,6 +87,14 @@ export interface CanonicalConcept {
   text?: string;
   coding?: Array<{ system?: string; code?: string; display?: string; version?: string }>;
 }
+/** The standard semantic role shared by amount realization and wording audit. */
+export function standardAmountRoleCode(
+  coding: NonNullable<CanonicalConcept["coding"]>[number]
+): "ordered" | "calculated" | undefined {
+  return coding.system === "http://terminology.hl7.org/CodeSystem/dose-rate-type" &&
+    (coding.code === "ordered" || coding.code === "calculated") ? coding.code : undefined;
+}
+
 /** An amount role needs clinical wording or coding; wire annotations alone
  * do not turn an ordinary scalar dose into a role-bearing amount. */
 export function hasAmountRole(role: CanonicalConcept | undefined): boolean {
@@ -72,6 +102,14 @@ export function hasAmountRole(role: CanonicalConcept | undefined): boolean {
   if (role.text?.trim()) return true;
   if (role.coding) for (const coding of role.coding) if (coding.code || coding.display?.trim()) return true;
   return false;
+}
+/** A single ordered amount is the prescribed administration amount. Multiple
+ * amounts and other roles retain their independent labelled presentation. */
+export function primaryAdministrationAmount(administration: CanonicalAdministration): CanonicalAmount | undefined {
+  if (administration.amounts?.length !== 1) return undefined;
+  const amount = administration.amounts[0], role = amount.role;
+  return !hasAmountRole(role) || role?.coding?.some(coding => standardAmountRoleCode(coding) === "ordered") &&
+    (!amount.quantity || amount.quantity.value !== undefined) ? amount : undefined;
 }
 /** One clinical quantity limit retains its scope, independent value choice,
  * period and source identity. Unlike R5's three maximum fields, this list can
@@ -170,7 +208,10 @@ export interface CanonicalBoundary {
    * them as treatment-relative dates. */
   anchor: "treatment-start" | "treatment-day-start" | "previous-phase-next-day" | "previous-phase-end" | "coded-event" | "resource-reference" |
     "definition" | "path" | "unresolved";
-  contextCode?: CanonicalConcept;
+  contextCode?: CanonicalConcept & {
+    /** Whole event-label translations selected by the originating provider. */
+    i18n?: Record<string, string>;
+  };
   contextReference?: CanonicalReference;
   contextDefinition?: string;
   contextPath?: string;
@@ -189,6 +230,17 @@ export function isPreviousPhaseAnchor(
 export interface CanonicalChoice {
   groupId: string;
   branchId: string;
+  /** An independent exclusive choice required within this selected branch. */
+  nested?: CanonicalChoice;
+}
+
+/** A member is selected only when every enclosing choice membership is selected. */
+export function canonicalChoiceSelected(
+  choice: CanonicalChoice | undefined, selections?: Readonly<Record<string, string>>
+): boolean {
+  for (let membership = choice; membership; membership = membership.nested)
+    if (selections?.[membership.groupId] !== membership.branchId) return false;
+  return true;
 }
 /** Known external resource identity semantics. Extra foreign Reference
  * annotations are opaque source metadata, not additional clinical fields. */
@@ -318,6 +370,26 @@ export interface CanonicalCourse {
     sourceTextVerified?: boolean;
     /** The producer established coverage of this exact header, independently of clinical replay. */
     sourceTextAgreed?: boolean };
+}
+/** Exact selected source ownership distinguishes generated course wording from
+ * independently authored header directions across realization and interchange. */
+export function courseNeedsAuthoredHeader(
+  course: CanonicalCourse, selectedHeader: string,
+  memberRetainsHeader: ((member: CanonicalAdministration) => boolean) | undefined = undefined
+): boolean {
+  if (course.provenance?.sourceTextAgreed === true ||
+      course.provenance?.format === "syntax" && course.instruction === selectedHeader) return false;
+  for (const stage of course.stages) for (const administration of stage.administrations) {
+    const syntax = administration.syntax, graph = syntax?.instructionGraph;
+    if (administration.text === selectedHeader && (memberRetainsHeader?.(administration) ?? true) ||
+        graph?.coverage?.complete && graph.sourceText === selectedHeader) return false;
+    if (syntax?.rawText === selectedHeader && syntax.raw.text === selectedHeader &&
+        syntax.raw.start === 0 && syntax.raw.end === selectedHeader.length &&
+        graph?.sourceText === selectedHeader && syntax.leftovers.every(leftover =>
+          graph.opaqueSpans?.some(opaque => opaque.start === leftover.start &&
+            opaque.end === leftover.end && opaque.text === leftover.text))) return false;
+  }
+  return true;
 }
 export type CanonicalScheduleInput =
   | CanonicalCourse
@@ -575,22 +647,27 @@ export function administrationHasAmountFacts(
   a: Pick<CanonicalAdministration, "amounts" | "additionalInstructions">,
   includeRates = true
 ): boolean {
-  for (const amount of a.amounts ?? [])
+  const amounts = a.amounts;
+  if (amounts) for (let index = 0; index < amounts.length; index++) {
+    const amount = amounts[index];
     if (amount.quantity?.value !== undefined || amount.range?.low?.value !== undefined ||
         amount.range?.high?.value !== undefined || expressionHasContent(amount.expression) || includeRates && (
           amount.rate?.value !== undefined || amount.rateRange?.low?.value !== undefined ||
           amount.rateRange?.high?.value !== undefined || amount.rateRatio?.numerator?.value !== undefined ||
           expressionHasContent(amount.rateExpression))) return true;
+  }
   // Coded qualitative amounts use the same typed administration templates
   // as clause realization. Unrelated advice cannot replace source-only dose
   // wording, and opaque text never supplies an amount here.
-  for (const instruction of a.additionalInstructions ?? []) for (const coding of instruction.coding ?? []) {
-    const system = codingSystemWithSnomedDefault(coding);
-    if (!coding.code || system === undefined) continue;
-    const frames = buildAdditionalInstructionFramesFromCoding(system, coding.code);
-    for (const frame of frames ?? []) {
-      if (frame.predicate.semanticClass !== "administration" || frame.polarity === AdvicePolarity.Negate) continue;
-      for (const argument of frame.args) if (argument.role === AdviceArgumentRole.Amount) return true;
+  const instructions = a.additionalInstructions;
+  if (instructions) for (let index = 0; index < instructions.length; index++) {
+    const codings = instructions[index].coding;
+    if (!codings) continue;
+    for (let codingIndex = 0; codingIndex < codings.length; codingIndex++) {
+      const coding = codings[codingIndex];
+      const system = codingSystemWithSnomedDefault(coding);
+      if (coding.code && system !== undefined &&
+          additionalInstructionHasAdministrationAmount(system, coding.code)) return true;
     }
   }
   return false;

@@ -1,4 +1,5 @@
 import type { SigTranslationConfig } from "./i18n";
+import type { CanonicalBoundary } from "./canonical/course";
 
 export interface FhirCoding {
   id?: string;
@@ -673,7 +674,9 @@ export interface EzDoseAndRate extends FhirDoseAndRate {
 export type MedicationCondition =
   | { kind: "measurement"; name: string; operation: "gt" | "ge" | "lt" | "le" | "eq" | "ne"; value: number; unit?: string; text: string }
   | { kind: "state"; name: string; text: string; expected: boolean;
-      finding?: { system: string; code: string; version?: string; display?: string } }
+      finding?: { system: string; code: string; version?: string; display?: string };
+      /** Selected wording of this complete state; the observation key stays unchanged. */
+      wording?: Extract<CanonicalInstructionCondition, { text: string }> }
   | { kind: "text"; text: string }
   | { kind: "not"; condition: MedicationCondition }
   | { kind: "all" | "any"; conditions: MedicationCondition[] };
@@ -1034,8 +1037,10 @@ export interface FormatOptions {
 
 export interface FormatBatchOptions extends FormatOptions {
   /**
-   * String inserted between formatted clauses. Defaults to ", " so output can
-   * be fed back into `parseSig` as a multi-clause instruction.
+   * String inserted between formatted clauses. Ordinary formatSigBatch rows
+   * default to a space between complete long sentences, otherwise ", ".
+   * Without a separator, formatCanonicalCourse uses its locale-specific course
+   * wording and timed-stage separators.
    */
   separator?: string;
 }
@@ -1229,9 +1234,23 @@ export interface InstructionActionSemanticComponent {
   sourceExtensions?: FhirExtension[];
 }
 
+export interface AdviceClockLimit {
+  relation: AdviceRelation.Before | AdviceRelation.After;
+  time: string;
+  /** A relative lead belongs to this limit alone, never to other windows. */
+  quantity?: AdviceArgument["quantity"];
+  source?: FhirExtension;
+}
+
 export interface AdviceArgument {
   role: AdviceArgumentRole;
   text: string;
+  /** Each option is a window. All limits in that option must hold together. */
+  clockAlternatives?: Array<AdviceClockLimit & {
+    and?: AdviceClockLimit[];
+    windowId?: string;
+    windowExtensions?: FhirExtension[];
+  }>;
   /** Independent typed relation from this action to its argument.
    * Permits material WITH and event BEFORE to coexist on one action. */
   relation?: AdviceRelation;
@@ -1250,6 +1269,8 @@ export interface AdviceArgument {
   /** Imported field annotations and unknown argument children, retained as FHIR data. */
   sourceExtensions?: FhirExtension[];
   quantity?: {
+    /** Element identity of a supplied graph quantity wrapper. */
+    id?: string;
     value?: number;
     range?: CanonicalDoseRange;
     unit?: string;
@@ -1644,6 +1665,8 @@ export interface MedicationInstructionActionDefinition {
   contextualCodings?: MedicationInstructionActionContextualCodingRule[];
   /** Add accurate standard-coded constituents only in the matched argument context. */
   contextualSemanticComponents?: MedicationInstructionActionContextualSemanticComponentRule[];
+  /** Typed constituents contributed by the complete selected lexical head. */
+  aliasSemanticComponents?: Array<{ aliases: string[]; component: InstructionActionSemanticComponent }>;
   /** A method-capable procedural action that may serve as the primary administration head. */
   primaryAdministrationHead?: boolean;
   /** Semantically light verb that yields to an immediately following stronger administration head. */
@@ -1982,6 +2005,8 @@ export interface CanonicalDoseExpr {
 export interface CanonicalRouteExpr {
   code?: RouteCode;
   text?: string;
+  /** Selected Coding label supplements the coded route; whole-concept text remains authoritative. */
+  codingDisplay?: string;
   inferred?: boolean;
   evidence?: CanonicalEvidence[];
 }
@@ -2102,6 +2127,8 @@ export interface CanonicalCycleDayConstraint {
 }
 
 export interface CanonicalScheduleExpr {
+  /** Exclusive event-offset daughters, lowered to ordinary native choice members. */
+  eventAlternatives?: Array<Pick<CanonicalScheduleExpr, "when" | "offset" | "offsetMin" | "offsetMax" | "count">>;
   /** Required cycle-day eligibility; do not execute the independent cadence until resolved. */
   cycleDayConstraint?: CanonicalCycleDayConstraint;
   /** Typed whole-course interval for a recurring active/rest construction. */
@@ -2229,9 +2256,14 @@ export interface CanonicalAdditionalInstructionExpr {
 /** A procedural condition reuses the existing coded argument at its leaves.
  * Boolean scope is distinct from medication administration eligibility. */
 export type CanonicalInstructionCondition =
-  | (AdviceArgument & { aspect?: "persists" | "worsens" })
-  | { operator: "all" | "any"; operands: CanonicalInstructionCondition[] }
-  | { operator: "not"; operands: [CanonicalInstructionCondition] };
+  | (AdviceArgument & { aspect?: "persists" | "worsens";
+      /** The selected predicate's live observation fields, independent of wording. */
+      measurement?: Extract<MedicationCondition, { kind: "measurement" }> })
+  | { operator: "all" | "any"; operands: CanonicalInstructionCondition[];
+      /** Complete source selected by the compound predicate mother. */
+      text?: string; span?: TextRange; sourceId?: string; sourceExtensions?: FhirExtension[] }
+  | { operator: "not"; operands: [CanonicalInstructionCondition];
+      text?: string; span?: TextRange; sourceId?: string; sourceExtensions?: FhirExtension[] };
 
 export interface CanonicalInstructionRelation {
   /** Retained wire annotations are source data, never relationship semantics. */
@@ -2247,6 +2279,9 @@ export interface CanonicalInstructionRelation {
   condition?: CanonicalInstructionCondition;
   /** Temporal adjunct of the complete predicate, separate from its action. */
   conditionTiming?: AdviceArgument;
+  /** The regimen target binder proved the complete medication nominal on this
+   * conditional action. An absent/false value cannot authorize its suppression. */
+  targetBindingComplete?: boolean;
   span?: TextRange;
 }
 
@@ -2302,6 +2337,8 @@ export interface CanonicalSourceSpan extends TextRange {
   sourceExtensions?: FhirExtension[];
   text: string;
   tokenIndices?: number[];
+  /** Conjunction or disjunction selected by the originating lexical sign. */
+  coordination?: Exclude<AdministrationTargetCoordinationKind, "mixed">;
 }
 
 /** Lexical grammatical role carried from the originating typed sign.
@@ -2314,7 +2351,7 @@ export interface CanonicalEvidence {
   lexicalCategory?: CanonicalLexicalCategory;
   /** Clinical role supplied by the typed sign. For conditions, the first span
    * owns the antecedent; later spans may retain ancillary no-dose branches. */
-  clinicalKind?: "condition" | "calendar-exclusion" | "treatment-pause" | "unresolved";
+  clinicalKind?: "condition" | "calendar-exclusion" | "treatment-pause" | "course-boundary" | "unresolved";
   spans: CanonicalSourceSpan[];
   /** Exact schedule semantics owned by this evidence, independent of rule names. */
   scheduleFields?: CanonicalScheduleSemanticField[];
@@ -2328,6 +2365,9 @@ export interface CanonicalEvidence {
  * scope; FHIR only projects the resulting semantics. Raw/source data is kept.
  */
 export interface CanonicalClinicalAdjuncts {
+  /** Authored event boundaries selected by the administration grammar. */
+  courseStart?: CanonicalBoundary;
+  courseEnd?: CanonicalBoundary;
   /** Finite medication-free interval selected by a typed withholding head. */
   treatmentPause?: { durationDays: number; range: TextRange };
   condition?: MedicationCondition;
@@ -2336,6 +2376,14 @@ export interface CanonicalClinicalAdjuncts {
   /** Typed nominal reference of a conditional administration instruction.
    * Resolved across related regimen daughters before any FHIR lowering. */
   conditionTarget?: {
+    /** Selected withholding action owning this nominal reference during binding. */
+    sourceActionRanges?: TextRange[];
+    /** The action owns a local Duration; retain bounded advice rather than an
+     * executable predicate with no temporal extent. */
+    durationBounded?: true;
+    /** Parse-only source coverage: recognized target facts do not cover an
+     * additional authored nominal remainder. Never serialized as wire state. */
+    hasUnconsumedSource?: true;
     /** A selective condition has no authored share of a common metric total. */
     allocationUnresolved?: true;
     /** A recognized guard retained on an unresolved nominal reference, never
@@ -2346,6 +2394,16 @@ export interface CanonicalClinicalAdjuncts {
     /** A named administration site narrows this target independently of its dose. */
     site?: CanonicalSiteExpr;
     when?: EventTiming[];
+    /** Selected relative event displacement in minutes; a bare slot omits it. */
+    offset?: number;
+    offsetMin?: number;
+    offsetMax?: number;
+    /** Strict authored boundaries on this selected relative-event target. */
+    offsetMinExclusive?: true;
+    offsetMaxExclusive?: true;
+    /** Parse-only selected event quantity whose comparator or unit has no
+     * executable offset target. The complete quantity remains on the action. */
+    offsetUnresolved?: true;
     /** Explicit existing clock slots selected by the nominal dose object. */
     timeOfDay?: string[];
     /** Lexical daypart membership over already stated clocks; creates no times. */

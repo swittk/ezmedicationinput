@@ -28,8 +28,16 @@ export interface LexToken {
   lower: string;
   /** Canonical grammar lexeme when locale-aware normalization has one. */
   canonical?: string;
+  /** Provider-owned clock suffix extent, starting at this token and retaining all source tokens. */
+  clockSuffixLength?: number;
+  /** Provider-owned period denominator, distinct from a frequency adverb with the same canonical lexeme. */
+  unitDenominator?: true;
+  /** This provider phrase states a count, even if it shares an interval's canonical form. */
+  explicitFrequency?: true;
   /** Canonical meaning of an explicitly registered adjacent dotted spelling. */
   dottedCanonical?: string;
+  /** Provider-owned grammar particle between selected event adjuncts; literal source stays unchanged. */
+  eventAdjunctParticle?: true;
   /** Provider license for compact punctuation between typed event daughters. */
   compactEventCoordination?: true;
   index: number;

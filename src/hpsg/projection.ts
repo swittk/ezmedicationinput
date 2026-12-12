@@ -14,6 +14,7 @@ import {
   type CanonicalSigClause,
   type CanonicalSiteExpr,
   type CanonicalEvidence,
+  type CanonicalSourceSpan,
   type CanonicalLexicalCategory,
   type CanonicalScheduleSemanticField
 } from "../types";
@@ -30,6 +31,12 @@ const ALL_DAYS = [
   FhirDayOfWeek.Sunday
 ] as const;
 
+/** Generic meals expand to the caller's configured daily positions at execution. */
+function hasGenericMealAnchor(positions: readonly EventTiming[] | undefined): boolean {
+  return positions?.some(position => position === EventTiming.Meal ||
+    position === EventTiming["Before Meal"] || position === EventTiming["After Meal"]) ?? false;
+}
+
 export interface HpsgProjectionDeps {
   addDayOfWeekList: (state: ParserState, days: FhirDayOfWeek[]) => void;
   addWhen: (target: EventTiming[], whenCode: EventTiming) => void;
@@ -40,7 +47,8 @@ export interface HpsgProjectionDeps {
     startIndex: number,
     endIndex: number,
     scheduleFields?: CanonicalScheduleSemanticField[],
-    lexicalCategory?: CanonicalLexicalCategory
+    lexicalCategory?: CanonicalLexicalCategory,
+    coordination?: CanonicalSourceSpan["coordination"]
   ) => void;
   refreshMethodSurface: (state: ParserState) => void;
   setRoute: (state: ParserState, code: RouteCode, text?: string) => void;
@@ -68,6 +76,10 @@ function applySchedule(
   schedule: HpsgScheduleFeature,
   deps: HpsgProjectionDeps
 ): void {
+  if (schedule.eventAlternatives) {
+    const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
+    target.eventAlternatives = schedule.eventAlternatives;
+  }
   if (schedule.cycleDayConstraint) {
     const target = state.primaryClause.schedule ?? (state.primaryClause.schedule = {});
     target.cycleDayConstraint = { ...schedule.cycleDayConstraint, days: [...schedule.cycleDayConstraint.days] };
@@ -292,6 +304,12 @@ export function cloneSiteRestrictions(
   }));
 }
 
+/** Selected event alternatives locate the same occurrence as event or clock anchors.
+ * Presence alone does not establish an independent repeat cadence. */
+export function hasEventScheduleAnchor(schedule: HpsgScheduleFeature | undefined): boolean {
+  return Boolean(schedule && (schedule.when?.length || schedule.timeOfDay?.length || schedule.eventAlternatives?.length));
+}
+
 export function hasRecurringSchedule(schedule: HpsgScheduleFeature | undefined, positionsRepeat = true): boolean {
   return Boolean(schedule && (
     schedule.frequency !== undefined ||
@@ -299,7 +317,7 @@ export function hasRecurringSchedule(schedule: HpsgScheduleFeature | undefined, 
     schedule.period !== undefined ||
     schedule.periodMax !== undefined ||
     schedule.dayOfWeek?.length ||
-    positionsRepeat && (schedule.when?.length || schedule.timeOfDay?.length) ||
+    positionsRepeat && hasEventScheduleAnchor(schedule) ||
     schedule.dayOfMonth?.length ||
     schedule.calendarEvents?.length && (positionsRepeat || schedule.calendarEvents.length !== 1) ||
     schedule.weekdayOrdinal !== undefined ||
@@ -348,6 +366,11 @@ function applyClinicalAdjunct(
           target.excludedWeekdays?.length || target.excludedDates?.length))
       acceptedKinds.add("calendar-exclusion");
   }
+  if (hasAdministration && (adjunct.courseStart || adjunct.courseEnd)) {
+    if (adjunct.courseStart) clinical.courseStart = adjunct.courseStart;
+    if (adjunct.courseEnd) clinical.courseEnd = adjunct.courseEnd;
+    acceptedKinds.add("course-boundary");
+  }
   if (adjunct.treatmentPause && hasAdministration) {
     clinical.treatmentPause = { ...adjunct.treatmentPause, range: { ...adjunct.treatmentPause.range } };
     acceptedKinds.add("treatment-pause");
@@ -363,8 +386,7 @@ function applyClinicalAdjunct(
     schedule.occurrenceCap !== undefined ||
     schedule.frequency !== undefined ||
     schedule.period !== undefined ||
-    schedule.when?.length ||
-    schedule.timeOfDay?.length ||
+    hasEventScheduleAnchor(schedule) ||
     schedule.dayOfWeek?.length ||
     schedule.dayOfMonth?.length ||
     schedule.calendarEvents?.length
@@ -664,17 +686,34 @@ export function projectHpsgSignToState(
       !schedule.calendarEvents?.length && schedule.weekdayOrdinal === undefined &&
       !schedule.cycleDayConstraint && !schedule.repeatCycle && !schedule.activityTiming?.length &&
       schedule.duration === undefined && schedule.durationMax === undefined && schedule.durationUnit === undefined &&
-      !schedule.boundsEnd && sign.evidence.some(item => item.rule === NEXT_DAY_SCHEDULE_RULE)) {
+      !schedule.boundsEnd && !sign.synsem.cont.clinicalAdjunct?.courseEnd &&
+      !state.primaryClause.clinicalAdjuncts?.courseEnd &&
+      sign.evidence.some(item => item.rule === NEXT_DAY_SCHEDULE_RULE)) {
     // A PRN onset locates eligibility; it does not prescribe one lifetime use.
     if (!state.asNeeded) {
-      if (schedule.timingReference === "previous") {
-        // The timing anaphor resolves its positions during regimen composition.
-        // NEXT owns one civil day without guessing a lifetime count beforehand.
+      const alternatives = state.primaryClause.schedule?.eventAlternatives;
+      if (schedule.timingReference === "previous" ||
+          dividedCount === undefined && (hasGenericMealAnchor(positions) ||
+            alternatives?.some(alternative => hasGenericMealAnchor(alternative.when)))) {
+        // Anaphoric or generic meal positions are resolved after projection.
+        // NEXT owns one civil day; their cardinality is not the anchor-code count.
         state.duration = 1;
         state.durationUnit = FhirPeriodUnit.Day;
         nextDayCourseDuration = true;
       } else {
+        // Fixed positions still belong to that one civil day. Their finite
+        // cardinality does not turn NEXT into an open-ended starting date.
+        state.duration = 1;
+        state.durationUnit = FhirPeriodUnit.Day;
+        nextDayCourseDuration = true;
         state.count = dividedCount ?? Math.max(1, (positions?.length ?? 0) + (schedule.timeOfDay?.length ?? 0));
+        if (dividedCount === undefined && alternatives?.length) {
+          // NEXT locates each selected option's own positions once. Its finite
+          // count is not the empty parent list's one-administration fallback.
+          state.primaryClause.schedule!.eventAlternatives = alternatives.map(alternative => ({
+            ...alternative, count: Math.max(1, alternative.when?.length ?? 0)
+          }));
+        }
       }
     }
   }
@@ -761,7 +800,8 @@ export function projectHpsgSignToState(
       startIndex,
       endIndex,
       evidence.scheduleFields,
-      evidence.lexicalCategory
+      evidence.lexicalCategory,
+      evidence.coordination
     );
   }
 }

@@ -160,7 +160,7 @@ describe("OPD clinician dogfood grammar", () => {
     const chew = parsed.meta.canonical.clauses[0].instructionGraph?.actions
       .find(action => action.predicate.lemma === "chew");
     expect(chew?.relation).toBeUndefined();
-    expect(parsed.longText).toMatch(/Chew 1 tablet.*Swallow 2 tablets/);
+    expect(parsed.longText).toMatch(/Chew 1 tablet.*Then swallow 2 tablets/);
   });
 
   it.each([
@@ -240,6 +240,104 @@ describe("OPD clinician dogfood grammar", () => {
     );
     expect(formatSig(parsed.fhir, "long", { locale: "en" })).toBe(english);
     expect(formatSig(parsed.fhir, "long", { locale: "th" })).toContain(thaiCondition);
+  });
+
+  it.each([
+    ["English range", "Take 1 tablet now then repeat 1-2 tablets after 6 hours",
+      "Take 1 tablet now then repeat after 6 hours 1-2 tablets"],
+    ["Thai two tablets", "กิน 1 เม็ดทันที แล้วกินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง",
+      "กิน 1 เม็ดทันที แล้วกินซ้ำหลัง 6 ชั่วโมง 2 เม็ด"],
+    ["configured object-time range", "Take 1 tablet now then repeat 1-2 tablets after 6 hours",
+      "Take 1 tablet now then repeat after 6 hours 1-2 tablets"]
+  ] as const)("keeps one repeat dose on either side of its six-hour delay (%s)", (kind, doseFirst, delayFirst) => {
+    const configured = kind === "configured object-time range", thai = kind === "Thai two tablets";
+    for (const source of [doseFirst, delayFirst]) {
+      const parsed = parsePublicSig(source, configured ? { instructionActionMap: { repeat: {
+        code: "repeat", display: "Repeat", semanticClass: "repeat", procedural: true, acceptsAmount: true,
+        argumentParser: "object-time", realizer: "relation-duration", aliases: ["repeat", "กินซ้ำ"], i18n: { th: "กินซ้ำ" }
+      } } } : {});
+      for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const course = importCanonicalCourse(input);
+        expect(course.stages).toHaveLength(1);
+        expect(course.stages[0].administrations).toHaveLength(1);
+        const member = course.stages[0].administrations[0];
+        expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+        expect(member.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+
+        const repeats = member.syntax?.instructionGraph?.actions.filter(action => action.predicate.lemma === "repeat") ?? [];
+        expect(repeats).toHaveLength(1);
+        const repeat = repeats[0];
+        const delay = repeat.args.filter(arg =>
+          arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Duration);
+        expect(delay).toMatchObject([{ quantity: { value: 6, unit: "h" } }]);
+        expect(delay[0].relation ?? repeat.relation).toBe(AdviceRelation.After);
+        const dose = repeat.args.filter(arg =>
+          arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Object);
+        expect(dose).toMatchObject([{ text: thai ? "2 เม็ด" : "1-2 tablets" }]);
+        if (configured) expect(dose[0].quantity).toMatchObject({ range: { low: 1, high: 2 }, unit: "tab" });
+
+        const en = formatSig(input, "long", { locale: "en" });
+        expect(en).toMatch(/\b1 tablet\b.*\bimmediately\b.*\brepeat\b.*\bafter 6 hours\b/iu);
+        expect(en.match(/\d+(?:-\d+)? tablets?\b/gu)).toEqual(["1 tablet", thai ? "2 tablets" : "1-2 tablets"]);
+        if (thai) {
+          const th = formatSig(input, "long", { locale: "th" });
+          expect(th).toMatch(/ทันที.*ซ้ำ.*หลัง\s*6 ชั่วโมง/u);
+          expect(th.match(/\d+ เม็ด/gu)).toEqual(["1 เม็ด", "2 เม็ด"]);
+        }
+      }
+    }
+  });
+
+  it.each([
+    "Take 1 tablet now, repeat 2 tablets after 6 hours, up to 3 doses",
+    "Take 1 tablet now then repeat after 6 hours 2 tablets up to 3 doses",
+    "กิน 1 เม็ดทันที แล้วกินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง ไม่เกิน 3 ครั้ง"
+  ])("keeps the total dose ceiling separate from a measured repeat (%s)", source => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.schedule?.recurrence).toMatchObject({ anchors: ["IMD"], countMax: 3 });
+      expect(member.schedule?.recurrence?.count).toBeUndefined();
+      expect(member.schedule?.recurrence?.period).toBeUndefined();
+      const orderedAt = "2026-12-01T08:00:00Z";
+      expect(nextDueDoses(input, { orderedAt, from: orderedAt, timeZone: "UTC", limit: 5 }))
+        .toEqual(["2026-12-01T08:00:00+00:00"]);
+      const en = formatSig(input, "long", { locale: "en" });
+      expect(en).toContain("up to 3 doses");
+      expect(en).toContain("repeat 2 tablets after 6 hours");
+      expect(formatSig(input, "long", { locale: "th" })).toContain("ไม่เกิน 3 ครั้ง");
+    }
+  });
+
+  it.each([
+    ["Take 1 tablet now then repeat after 6 hours, up to 3 doses", "count"],
+    ["กิน 1 เม็ดทันที แล้วกินซ้ำหลัง 6 ชั่วโมง ไม่เกิน 3 ครั้ง", "count"],
+    ["Take 1 tablet now then repeat after 6 hours, maximum 4 tablets per day", "period"]
+  ])("does not turn a regimen maximum into a repeat amount (%s)", (source, kind) => {
+    const parsed = parsePublicSig(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      const member = course.stages[0].administrations[0];
+      const action = member.syntax?.instructionGraph?.actions.find(a => a.predicate.lemma === "repeat");
+      expect(action?.args).toMatchObject([{ role: AdviceArgumentRole.Duration, quantity: { value: 6, unit: "h" } }]);
+      expect(member.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      const en = formatSig(input, "long", { locale: "en" });
+      expect(en).toContain("repeat after 6 hours");
+      if (kind === "count") {
+        expect(member.schedule?.recurrence?.countMax).toBe(3);
+        expect(member.schedule?.recurrence?.count).toBeUndefined();
+        expect(en).toContain("up to 3 doses");
+      } else {
+        expect(projectCanonicalCourse(course).fhir[0].maxDosePerPeriod).toMatchObject([{
+          numerator: { value: 4 }, denominator: { value: 1, unit: "d" }
+        }]);
+        expect(en).toContain("4 tablets");
+      }
+    }
   });
 
   it("does not duplicate an amount already contained in a procedural object", () => {
@@ -1133,7 +1231,7 @@ describe("round28 live interchange authority and retained clinical identity", ()
     let row = persist(withDosageEditProvenance([raw], text)[0]);
     expect(formatSig(row, "short", { realizationMode: "roundtrip" })).toBe(text);
     expect(formatSig(row)).toContain("SBP > 160 mmHg");
-    expect(formatSig(row)).toContain("max per administration: 2 tab");
+    expect(formatSig(row)).toContain("maximum per administration: 2 tab");
     row = persist(row);
     const root = row.modifierExtension!.find(item => item.url === DOSAGE_CONDITION_R5_URL)!.extension![0];
     const leaf = compound ? root.extension!.find(item => item.url === "conditions")! : root;
@@ -1152,7 +1250,7 @@ describe("round28 live interchange authority and retained clinical identity", ()
     let row = persist(withDosageEditProvenance([raw], text)[0]);
     expect(formatSig(row, "short", { realizationMode: "roundtrip" })).toBe(text);
     expect(formatSig(row)).toContain("only if dizziness");
-    expect(formatSig(row)).toContain("max per administration: 2 tab");
+    expect(formatSig(row)).toContain("maximum per administration: 2 tab");
     row = persist(row);
     const leaf = row.modifierExtension!.find(item => item.url === DOSAGE_CONDITION_R5_URL)!.extension![0];
     leaf.extension!.find(item => item.url === "expected")!.valueBoolean = false;
@@ -1172,7 +1270,7 @@ describe("round28 live interchange authority and retained clinical identity", ()
     let rows = persist(toFhirR5Dosages(withDosageEditProvenance(input, "Initial dose, then maintenance")));
     expect(formatSig(rows[1], "short", { realizationMode: "roundtrip" })).toBe(text);
     expect(formatSig(rows[1])).toContain("Rate: 5 mL/h");
-    expect(formatSig(rows[1])).toContain("max per administration: 10 mL");
+    expect(formatSig(rows[1])).toContain("maximum per administration: 10 mL");
     rows = persist(rows);
     rows[1].doseAndRate![0].rateQuantity!.value = 6;
     const preview = formatSig(rows[1]);
@@ -1781,13 +1879,13 @@ describe("round30 interchange meaning", () => {
       const [current, original] = actual.split("; ข้อความเดิม: ");
       expect(current).toMatch(/1 เม็ด/u);
       expect(current).toContain("วันละครั้ง");
-      expect(current).toContain(scope === "administration" ? "max per administration: 2 tab" :
-        scope === "lifetime" ? "max lifetime: 2 tab" : "max per period: 2 tab / 1 d");
+      expect(current).toContain(scope === "administration" ? "สูงสุดต่อครั้ง: 2 เม็ด" :
+        scope === "lifetime" ? "สูงสุดตลอดชีวิต: 2 เม็ด" : "สูงสุด 2 เม็ดต่อ 1 วัน");
       expect(current).not.toMatch(/Take one tablet/u);
       expect(original).toBe(row.text);
     }
-    const currentCap = scope === "administration" ? "max per administration: 2 tab" :
-      scope === "lifetime" ? "max lifetime: 2 tab" : "max per period: 2 tab / 1 d";
+    const currentCap = scope === "administration" ? "maximum per administration: 2 tablets" :
+      scope === "lifetime" ? "maximum lifetime: 2 tablets" : "maximum: 2 tablets per 1 day";
     for (const text of [formatSig(row, "long", { realizationMode: "roundtrip" }),
       fromFhirDosage(row, { realizationMode: "roundtrip" }).longText])
       expect(text.split("; original directions: ")).toEqual([`Current: Use 1 tablet once daily; ${currentCap}`, row.text]);
@@ -4151,13 +4249,13 @@ describe("round56 interop current ownership", () => {
       for (const style of ["short", "long"] as const) {
         const text = formatSig(input, style, { locale: "en" });
         if (variant === "R6 safety header") {
-          expect(text).toBe("Across this course: max per administration: 2 tab");
+          expect(text).toBe(style === "long" ? "Across this course: maximum per administration: 2 tablets" : "Across this course: maximum per administration: 2 tab");
           expect(native.stages).toEqual([]);
           expect(native.safety?.limits?.[0].amount).toEqual(q(2));
         } else {
           expect(text).toContain("except 2026-12-25");
           expect(native.stages[0].administrations[0].excludedDates).toEqual(["2026-12-25"]);
-          if (variant === "date and safety") expect(text).toContain("max per administration: 2 tab");
+          if (variant === "date and safety") expect(text).toContain("maximum per administration: 2 tab");
         }
       }
       expect(input).toEqual(before);

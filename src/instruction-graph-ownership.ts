@@ -44,6 +44,7 @@ import {
 } from "./types";
 import { type ActionDefinition, SNOMED_SYSTEM, codingFromSite } from "./instruction-action-parser";
 import { resolveBodySitePhrase } from "./body-site-grammar";
+import { localizedInstructionConceptText } from "./instruction-concept-terminology";
 
 export function frameActionDefinition(
   frame: AdviceFrame,
@@ -166,6 +167,12 @@ export function defaultActionArguments(frame: AdviceFrame) {
   return { objectArg, additionalObjects, relationTargetArg, amountArg, additionalAccompaniments, frameRelationOwner };
 }
 
+/** A separately selected Duration measures the Activity only under the same offset relation. */
+export function durationIsActivityOffset(duration: AdviceArgument | undefined, relation: AdviceRelation | undefined): boolean {
+  return Boolean(duration?.quantity && duration.relation === relation &&
+    (relation === AdviceRelation.Before || relation === AdviceRelation.After));
+}
+
 /** An explicitly governed nominal owns its frame relation independently of a Time. */
 export function inheritedFrameTimeRelation(
   frame: AdviceFrame, selected?: ReturnType<typeof defaultActionArguments>
@@ -214,26 +221,45 @@ export function selectedAdviceFrameMatchesGraph(selected: AdviceFrame, actual: A
     const code = resolveMedicationInstructionAction(selected.predicate.lemma)?.code;
     samePredicate = code !== undefined && code === resolveMedicationInstructionAction(actual.predicate.lemma)?.code;
   }
-  if (!samePredicate || selected.modality !== actual.modality ||
-      !preservesAdviceFrameFacts(selected, actual)) return false;
-  return correspondingAdviceArguments(selected.args, actual.args, (expected, candidate) => {
+  if (!samePredicate || selected.modality !== actual.modality) return false;
+  return preservesAdviceFrameFacts(selected, actual, (expected, candidate) => {
     const extendedTime = timeExtension && expected === selected.args.find(arg => arg.role === AdviceArgumentRole.Time) &&
       candidate === actual.args.find(arg => arg.role === AdviceArgumentRole.Time);
     if (!extendedTime && (expected.normalized ?? expected.text) !== (candidate.normalized ?? candidate.text)) return false;
     if (!extendedTime && expected.span !== undefined &&
         !equalStructuredValues(expected.span, candidate.span)) return false;
     return true;
-  }, false);
+  });
 }
 
 /** Locate an authored fragment; this is correspondence, not action identity. */
 export function instructionSourceRange(graph: Pick<CanonicalInstructionGraph, "sourceText">, text: string | undefined,
   source = graph.sourceText.toLocaleLowerCase("en")): TextRange | undefined {
   if (!text?.trim()) return undefined;
-  const phrase = text.trim().toLocaleLowerCase("en");
+  const phrase = text.trim().toLowerCase();
   const start = source.indexOf(phrase);
   return start < 0 || source.indexOf(phrase, start + 1) !== -1
     ? undefined : { start, end: start + phrase.length };
+}
+
+/** HPSG joins selected patient fragments with a literal separator.
+ * Every fragment must have a unique location and keep the authored order. */
+export function patientInstructionRanges(
+  graph: CanonicalInstructionGraph, text: string, source = graph.sourceText.toLocaleLowerCase("en")
+): TextRange[] | undefined {
+  const exact = instructionSourceRange(graph, text, source);
+  if (exact) return [exact];
+  const fragments = text.split("; ");
+  if (fragments.length < 2) return undefined;
+  const ranges: TextRange[] = [];
+  let end = 0;
+  for (const fragment of fragments) {
+    const range = instructionSourceRange(graph, fragment, source);
+    if (!range || range.start < end) return undefined;
+    ranges.push(range);
+    end = range.end;
+  }
+  return ranges;
 }
 
 /** Selected instruction evidence covers exactly its complete typed frames. */
@@ -336,6 +362,21 @@ export function actionMatchesCanonicalMethod(
   );
 }
 
+function sourceRangeCoveredByOwners(
+  sourceFrame: AdviceFrame, start: number, end: number, covered: readonly TextRange[]
+): boolean {
+  let cursor = start;
+  while (cursor < end) {
+    if (/\s/u.test(sourceFrame.sourceText[cursor - sourceFrame.span.start])) { cursor++; continue; }
+    let next = cursor;
+    for (const range of covered)
+      if (range.start <= cursor && range.end > next) next = range.end;
+    if (next === cursor) return false;
+    cursor = next;
+  }
+  return true;
+}
+
 /** A free nominal is redundant only where selected administration arguments
  * and neutral HPSG connectors cover its complete authored source. Vocabulary
  * membership alone cannot prove a dose, route or schedule was represented. */
@@ -360,11 +401,23 @@ function freeArgumentCoveredByCanonicalAdministration(
   const normalized = normalizeActionSurface(text);
   if (represented.some(candidate =>
     normalizeActionSurface(candidate.text) === normalized)) return true;
-  if (clause.sourceProjectionVerified === false) return false;
-  const local = instructionSourceRange(sourceFrame, text);
-  if (!local) return false;
-  const start = sourceFrame.span.start + local.start;
-  const end = sourceFrame.span.start + local.end;
+  // Fresh wire views retain the selected graph's exact argument and neutral
+  // connector spans even when the generated preview is not source replay.
+  // That stored proof is usable only beside the same current typed Amount.
+  const selectedSpan = arg.span && arg.span.start >= sourceFrame.span.start &&
+    arg.span.end <= sourceFrame.span.end && sourceFrame.sourceText.slice(
+    arg.span.start - sourceFrame.span.start, arg.span.end - sourceFrame.span.start) === arg.text
+    ? arg.span : undefined;
+  const storedAmountProof = selectedSpan && represented.some(candidate =>
+    candidate.role === AdviceArgumentRole.Amount && candidate.span &&
+    candidate.span.start >= sourceFrame.span.start && candidate.span.end <= sourceFrame.span.end &&
+    sourceFrame.sourceText.slice(candidate.span.start - sourceFrame.span.start,
+      candidate.span.end - sourceFrame.span.start) === candidate.text);
+  if (clause.sourceProjectionVerified === false && !storedAmountProof) return false;
+  const local = selectedSpan ? undefined : instructionSourceRange(sourceFrame, text);
+  if (!selectedSpan && !local) return false;
+  const start = selectedSpan?.start ?? sourceFrame.span.start + local!.start;
+  const end = selectedSpan?.end ?? sourceFrame.span.start + local!.end;
   const covered: TextRange[] = [];
   for (const candidate of represented) {
     let range = candidate.span;
@@ -383,16 +436,46 @@ function freeArgumentCoveredByCanonicalAdministration(
           span.end - sourceFrame.span.start) === span.text) covered.push(span);
     }
   }
-  let cursor = start;
-  while (cursor < end) {
-    if (/\s/u.test(sourceFrame.sourceText[cursor - sourceFrame.span.start])) { cursor++; continue; }
-    let next = cursor;
-    for (const range of covered)
-      if (range.start <= cursor && range.end > next) next = range.end;
-    if (next === cursor) return false;
-    cursor = next;
+  if (storedAmountProof && !clause.evidence.length) for (const span of clause.instructionGraph?.connectorSpans ?? []) {
+    if (span.start < start || span.end > end) continue;
+    if (sourceFrame.sourceText.slice(span.start - sourceFrame.span.start,
+        span.end - sourceFrame.span.start) === span.text) covered.push(span);
   }
-  return true;
+  return sourceRangeCoveredByOwners(sourceFrame, start, end, covered);
+}
+
+/**
+ * Native HPSG owners can fully represent a broad primary nominal before the
+ * instruction graph is serialized. Its unowned or independently coded content
+ * remains on the action; no source recognition occurs during wire formatting.
+ */
+export function primaryNominalCoveredBySelectedSource(
+  arg: AdviceArgument, frame: AdviceFrame, clause: CanonicalSigClause
+): boolean {
+  if ((arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Theme) ||
+      arg.conceptId || arg.coding?.code || arg.codings?.length || arg.quantity || !arg.span ||
+      arg.relation && !relationHasSemanticClass(arg.relation, "locative")) return false;
+  const { start, end } = arg.span;
+  if (frame.sourceText.slice(start - frame.span.start, end - frame.span.start) !== arg.text) return false;
+  const covered: TextRange[] = [];
+  let siteOwnsGovernor = arg.relation === undefined;
+  const add = (span: CanonicalSourceSpan): boolean => {
+    if (span.end <= start || end <= span.start ||
+        span.start < frame.span.start || span.end > frame.span.end ||
+        frame.sourceText.slice(span.start - frame.span.start, span.end - frame.span.start) !== span.text) return false;
+    covered.push(span);
+    return true;
+  };
+  for (const evidence of clause.evidence) {
+    const siteOwner = clause.site && evidence.rule.startsWith("hpsg.lex.site");
+    if (!siteOwner && evidence.lexicalCategory !== "connector") continue;
+    for (const span of evidence.spans) {
+      if (add(span) && siteOwner && span.start < start && start < span.end) siteOwnsGovernor = true;
+    }
+  }
+  for (const evidence of clause.schedule?.evidence ?? [])
+    for (const span of evidence.spans) add(span);
+  return siteOwnsGovernor && covered.length > 0 && sourceRangeCoveredByOwners(frame, start, end, covered);
 }
 
 function argumentCoveredByCanonicalText(
@@ -425,6 +508,19 @@ export function argumentEventTiming(arg: AdviceArgument): EventTiming | undefine
   return expression?.length === words.length ? expression.timing : undefined;
 }
 
+function timeArgumentScheduleEvent(frame: AdviceFrame, arg: AdviceArgument, timing: EventTiming): EventTiming | undefined {
+  const relation = arg.relation ?? inheritedFrameTimeRelation(frame);
+  const relationMapping = relation
+    ? MEAL_TIMING_BY_RELATION.get(relation as "before" | "after" | "with")
+    : undefined;
+  // HS already encodes before sleep, so retain that authored qualifier.
+  // Declared direct-time heads (IN/ON) preserve the event point. Other
+  // unmapped relations, such as UNTIL or AFTER sleep, do not claim it.
+  return relation === "before" && timing === EventTiming["Before Sleep"]
+    ? timing : relationMapping ? relationMapping.get(timing)
+    : !relation || relationHasGrammarFeature(relation, "directTimeRealization") ? timing : undefined;
+}
+
 function timeArgumentCoveredBySchedule(
   frame: AdviceFrame,
   arg: AdviceArgument,
@@ -436,16 +532,7 @@ function timeArgumentCoveredBySchedule(
     KNOWN_EVENT_TIMINGS.has(arg.normalized) ? arg.normalized as EventTiming : undefined
 ): boolean {
   if (!timing || !clause.schedule?.when?.length) return false;
-  const relation = arg.relation ?? inheritedFrameTimeRelation(frame);
-  const relationMapping = relation
-    ? MEAL_TIMING_BY_RELATION.get(relation as "before" | "after" | "with")
-    : undefined;
-  // HS already encodes before sleep, so retain that authored qualifier.
-  // Declared direct-time heads (IN/ON) preserve the event point. Other
-  // unmapped relations, such as UNTIL or AFTER sleep, do not claim it.
-  const related = relation === "before" && timing === EventTiming["Before Sleep"]
-    ? timing : relationMapping ? relationMapping.get(timing)
-    : !relation || relationHasGrammarFeature(relation, "directTimeRealization") ? timing : undefined;
+  const related = timeArgumentScheduleEvent(frame, arg, timing);
   return related !== undefined && clause.schedule.when.indexOf(related) >= 0;
 }
 
@@ -458,6 +545,18 @@ export function canonicalSiteOwnsPrimaryPhrase(clause: CanonicalSigClause): bool
     site?.administrationTargetCount !== undefined && site.administrationTargetCount > 1);
 }
 
+/** The canonical course owns only the complete matching duration quantity. */
+function courseOwnsDuration(arg: AdviceArgument, schedule: NonNullable<CanonicalSigClause["schedule"]>): boolean {
+  const quantity = arg.role === AdviceArgumentRole.Duration &&
+    arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After ? arg.quantity : undefined;
+  return Boolean(quantity?.unit !== undefined &&
+    (quantity.range?.low ?? quantity.value) === schedule.duration &&
+    quantity.range?.high === schedule.durationMax &&
+    quantity.unit === schedule.durationUnit &&
+    (!schedule.durationMaxUnit || schedule.durationMaxUnit === quantity.unit) &&
+    quantity.comparator === schedule.durationComparator && schedule.durationMaxComparator === undefined);
+}
+
 /** Apply the selected primary's live schedule/site in one display-only pass.
  * A source graph clock is independent unless the wire source established
  * structured clock ownership. Source arguments and other actions stay intact. */
@@ -467,6 +566,9 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
     schedule?.offsetMax !== undefined;
   const hasClocks = Boolean(schedule?.timeOfDay?.length);
   const hasCourseDuration = schedule?.duration !== undefined || schedule?.durationMax !== undefined;
+  const hasActivities = Boolean(schedule?.activityTiming?.length);
+  const activityDuration = hasActivities ? frame.args.find(arg =>
+    arg.role === AdviceArgumentRole.Duration && !(hasCourseDuration && courseOwnsDuration(arg, schedule!))) : undefined;
   const ownsClocks = clause.sourceHasStructuredClocks === true;
   // A saved false means the graph event was independent. Native clauses
   // without source evidence keep their existing schedule-owned interpretation.
@@ -476,22 +578,41 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   const ownsSite = Boolean(site) || clause.sourceHasStructuredSite === true;
   // Both callers have already selected the source primary. A simultaneous
   // method edit cannot revoke its current schedule/site ownership.
-  if (clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks && !hasClocks && !hasCourseDuration && !ownsSite) return frame;
+  if (clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks && !hasClocks && !hasCourseDuration && !hasActivities && !ownsSite) return frame;
   const args: AdviceArgument[] = [];
-  let changed = false, removedFrameTime = false, retainedFrameTime = false, removedFrameDuration = false;
+  let changed = false, removedFrameTime = false, retainedFrameTime = false, removedFrameRelation = false;
+  let frameRelationOwner: AdviceArgument | undefined, removedFrameRelationOwner = false;
   for (const arg of frame.args) {
+    // Preserve the first explicitly governed daughter selected by defaultActionArguments.
+    if (!frameRelationOwner && arg.relation && arg.relation === frame.relation) frameRelationOwner = arg;
+    // The current schedule can own the identical registered activity phrase.
+    // Require complete text, relation, coding and selected locale wording;
+    // an independent or opaque activity keeps its original graph realization.
+    if (arg.role === AdviceArgumentRole.Activity && arg.coding?.code && !arg.quantity &&
+        !durationIsActivityOffset(activityDuration, arg.relation ?? frame.relation) &&
+        schedule?.activityTiming?.some(timing =>
+          timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined &&
+          timing.relation === (arg.relation ?? frame.relation) &&
+          (timing.activity.text.trim() === arg.text.trim() ||
+            clause.instructionGraph?.sourceLocale !== undefined &&
+              localizedInstructionConceptText(timing.activity, clause.instructionGraph.sourceLocale)?.trim() === arg.text.trim()) &&
+          timing.activity.coding?.code === arg.coding?.code &&
+          timing.activity.coding?.system === arg.coding?.system && timing.activity.coding?.version === arg.coding?.version &&
+          Object.keys(arg.i18n ?? {}).every(locale =>
+            arg.i18n![locale] === localizedInstructionConceptText(timing.activity, locale)))) {
+      changed = true;
+      if ((arg.relation ?? frame.relation) === frame.relation) removedFrameRelation = true;
+      if (arg === frameRelationOwner) removedFrameRelationOwner = true;
+      if (instructionFrameRelationOwnsTemporalArgument(frame, arg)) removedFrameTime = true;
+      continue;
+    }
     // The canonical course renders the same selected duration once. Match all
     // quantity endpoints, units and comparators; a different local duration
     // remains an independent action argument.
-    const quantity = arg.role === AdviceArgumentRole.Duration ? arg.quantity : undefined;
-    if (hasCourseDuration && quantity?.unit !== undefined &&
-        (quantity.range?.low ?? quantity.value) === schedule!.duration &&
-        quantity.range?.high === schedule!.durationMax &&
-        quantity.unit === schedule!.durationUnit &&
-        (!schedule!.durationMaxUnit || schedule!.durationMaxUnit === quantity.unit) &&
-        quantity.comparator === schedule!.durationComparator && schedule!.durationMaxComparator === undefined) {
+    if (hasCourseDuration && courseOwnsDuration(arg, schedule!)) {
       changed = true;
-      if ((arg.relation ?? frame.relation) === frame.relation) removedFrameDuration = true;
+      if ((arg.relation ?? frame.relation) === frame.relation) removedFrameRelation = true;
+      if (arg === frameRelationOwner) removedFrameRelationOwner = true;
       continue;
     }
     if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
@@ -504,16 +625,22 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
           field === "when" || field === "offset" || field === "offsetMin" || field === "offsetMax") &&
           item.spans.some(span => span.start <= arg.span!.start && arg.span!.end <= span.end)));
       const event = ownsEvent ? argumentEventTiming(arg) : undefined;
+      const timeRelation = arg.relation ?? inheritedFrameTimeRelation(frame);
+      // Positive source ownership can reconcile a live event within a
+      // declared schedule relation even when that event has no exact mapping.
+      // Independent endpoint relations such as Until retain their argument.
+      const scheduleEvent = event && (!timeRelation ||
+        relationHasGrammarFeature(timeRelation, "directTimeRealization") ||
+        MEAL_TIMING_BY_RELATION.has(timeRelation as "before" | "after" | "with"));
       // A newly added structured clock does not take ownership of an
       // independent graph time. Identical clocks need only one display.
-      const clockRelation = arg.relation ?? inheritedFrameTimeRelation(frame);
-      const directClock = clock && (!clockRelation || relationHasGrammarFeature(clockRelation, "directTimeRealization"));
+      const directClock = clock && (!timeRelation || relationHasGrammarFeature(timeRelation, "directTimeRealization"));
       const mirrorsClock = directClock && hasClocks && schedule!.timeOfDay!.some(time =>
         (time.length === 5 ? time + ":00" : time.replace(/\.0+$/u, "")) ===
         (arg.normalized!.length === 5 ? arg.normalized + ":00" : arg.normalized!.replace(/\.0+$/u, "")));
       // A positively owned multi-event schedule renders its complete current
       // list once. Other Time kinds and independently scoped actions remain.
-      if (directClock && (ownsClocks || mirrorsClock) || event &&
+      if (directClock && (ownsClocks || mirrorsClock) || scheduleEvent &&
           (hasOffset || (schedule?.when?.length ?? 0) > 1 || !timeArgumentCoveredBySchedule(frame, arg, clause, event))) {
         changed = true;
         if (instructionFrameRelationOwnsTemporalArgument(frame, arg)) removedFrameTime = true;
@@ -561,9 +688,9 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
   // A failed proof forbids old raw wording, even when a graph-only clock
   // survives as an independent typed argument.
   if (!changed && clause.sourceProjectionVerified !== false && !ownsEvents && !ownsClocks) return frame;
-  // A consumed Time must not donate its owned frame relation to an unmarked
-  // Site in this display copy. Explicit Site attachments remain on the child.
-  const relation = removedFrameDuration && !args.some(arg => arg.relation === frame.relation) ||
+  // A consumed temporal daughter cannot donate its owned governor to an
+  // unmarked survivor. Explicit surviving attachments remain on their child.
+  const relation = removedFrameRelationOwner || removedFrameRelation && !frameRelationOwner ||
     removedFrameTime && !retainedFrameTime && relationHasSemanticClass(frame.relation, "locative")
       ? undefined : frame.relation;
   return { ...frame, relation, sourceText: "", args: changed ? args : frame.args };
@@ -640,12 +767,59 @@ export function primaryAmountConflicts(
   return Boolean(amount?.quantity && (dose || removed) && (!dose || !quantityCoveredByDose(amount, dose)));
 }
 
+// Constructor form preserves the Unicode pattern within the ES2015 syntax target.
+const SOURCE_AMOUNT_WORD_CHARACTER = new RegExp("[\\p{L}\\p{N}]", "u");
+
 /** Locate an existing Amount label within its source nominal. */
 function sourceAmountLabelOffset(text: string, label: string): number {
   const at = label ? text.toLowerCase().indexOf(label.toLowerCase()) : -1;
   return at >= 0 &&
-    (at === 0 || !/[\p{L}\p{N}]/u.test(text[at - 1]) || shouldJoinAdjacentSourceTokens(text.slice(0, at), label)) &&
-    (at + label.length === text.length || !/[\p{L}\p{N}]/u.test(text[at + label.length]) || shouldJoinAdjacentSourceTokens(label, text.slice(at + label.length))) ? at : -1;
+    (at === 0 || !SOURCE_AMOUNT_WORD_CHARACTER.test(text[at - 1]) || shouldJoinAdjacentSourceTokens(text.slice(0, at), label)) &&
+    (at + label.length === text.length || !SOURCE_AMOUNT_WORD_CHARACTER.test(text[at + label.length]) || shouldJoinAdjacentSourceTokens(label, text.slice(at + label.length))) ? at : -1;
+}
+
+/** A located Amount is represented only by its exact selected source slice.
+ * A repeated label elsewhere in the nominal can describe a concentration. */
+export function argumentSourceAmountLabelOffset(arg: AdviceArgument, sourceAmount: AdviceArgument): number {
+  const text = arg.text ?? "", label = sourceAmount.text ?? "";
+  if (arg.span && sourceAmount.span) {
+    if (arg.span.start > sourceAmount.span.start || arg.span.end < sourceAmount.span.end || !label) return -1;
+    const offset = sourceAmount.span.start - arg.span.start;
+    return text.slice(offset, offset + label.length).toLowerCase() === label.toLowerCase() ? offset : -1;
+  }
+  return sourceAmountLabelOffset(text, label);
+}
+
+/** Remove only the selected Amount occurrence from its containing nominal. */
+export function argumentWithoutSourceAmount(arg: AdviceArgument, sourceAmount: AdviceArgument): AdviceArgument | undefined {
+  if (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) {
+    const text = arg.text ?? "";
+    const labelOffset = argumentSourceAmountLabelOffset(arg, sourceAmount);
+    // Disjoint source spans identify independent quantities even when
+    // their values and units happen to match.
+    const ownsSource = arg.span && sourceAmount.span
+      ? arg.span.start <= sourceAmount.span.start && arg.span.end >= sourceAmount.span.end
+      : !arg.relation && labelOffset >= 0;
+    if (ownsSource) {
+      const unlinked = labelOffset >= 0
+        ? text.slice(0, labelOffset) + " " + text.slice(labelOffset + sourceAmount.text.length) : text;
+      const sourceAdapter = getInstructionActionLocaleAdapter(inferMedicationLocale(text));
+      const remaining = (sourceAdapter.removeAmountLinker?.(unlinked) ?? unlinked).trim();
+      const quantity = sourceAmount.quantity;
+      const sharesSourceQuantity = quantity && arg.quantity &&
+        quantity.value === arg.quantity.value && quantity.unit === arg.quantity.unit &&
+        quantity.comparator === arg.quantity.comparator &&
+        quantity.range?.low === arg.quantity.range?.low &&
+        quantity.range?.high === arg.quantity.range?.high;
+      if (!remaining && (!arg.quantity || sharesSourceQuantity)) return undefined;
+      // Amount owns the current dose. This Object keeps its remaining drug
+      // description and any independent quantity, never a second dose copy.
+      return { ...arg,
+        ...(sharesSourceQuantity ? { quantity: undefined } : {}),
+        text: remaining, normalized: remaining || undefined, i18n: undefined };
+    }
+  }
+  return arg;
 }
 
 /** Realize the current Amount without rewriting its saved graph.
@@ -671,35 +845,8 @@ export function frameWithReconciledAmount(
       if (replacement) args.push({ ...arg, quantity: replacement, i18n: undefined });
       continue;
     }
-    if (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme) {
-      const text = arg.text ?? "";
-      const labelOffset = sourceAmountLabelOffset(text, sourceAmount.text ?? "");
-      // Disjoint source spans identify independent quantities even when
-      // their values and units happen to match.
-      const ownsSource = arg.span && sourceAmount.span
-        ? arg.span.start <= sourceAmount.span.start && arg.span.end >= sourceAmount.span.end
-        : !arg.relation && labelOffset >= 0;
-      if (ownsSource) {
-        const unlinked = labelOffset >= 0
-          ? text.slice(0, labelOffset) + " " + text.slice(labelOffset + sourceAmount.text.length) : text;
-        const sourceAdapter = getInstructionActionLocaleAdapter(inferMedicationLocale(text));
-        const remaining = (sourceAdapter.removeAmountLinker?.(unlinked) ?? unlinked).trim();
-        const quantity = sourceAmount.quantity;
-        const sharesSourceQuantity = quantity && arg.quantity &&
-          quantity.value === arg.quantity.value && quantity.unit === arg.quantity.unit &&
-          quantity.comparator === arg.quantity.comparator &&
-          quantity.range?.low === arg.quantity.range?.low &&
-          quantity.range?.high === arg.quantity.range?.high;
-        if (!remaining && (!arg.quantity || sharesSourceQuantity)) continue;
-        // Amount owns the current dose. This Object keeps its remaining drug
-        // description and any independent quantity, never a second dose copy.
-        args.push({ ...arg,
-          ...(sharesSourceQuantity ? { quantity: undefined } : {}),
-          text: remaining, normalized: remaining || undefined, i18n: undefined });
-        continue;
-      }
-    }
-    args.push(arg);
+    const nominal = argumentWithoutSourceAmount(arg, sourceAmount);
+    if (nominal) args.push(nominal);
   }
   return { ...frame, sourceText: "", args };
 }
@@ -711,7 +858,8 @@ type PrimaryInstructionOwnership = NonNullable<CanonicalInstructionGraph["primar
  * conservative inference; an explicit binding never depends on edited values. */
 export function inferPrimaryOwnership(
   graph: CanonicalInstructionGraph,
-  clause: Pick<CanonicalSigClause, "dose" | "method" | "sourceProjectionVerified">,
+  clause: Pick<CanonicalSigClause, "dose" | "method" | "sourceProjectionVerified"> &
+    Partial<Pick<CanonicalSigClause, "evidence">>,
   options?: Pick<ParseOptions, "instructionActionMap">
 ): PrimaryInstructionOwnership {
   const primary = graph.primaryAdministrationSpan;
@@ -735,7 +883,13 @@ export function inferPrimaryOwnership(
     if (overlaps && overlap === undefined) { overlap = index; overlapArgument = amountIndex; }
     if (primary && action.span.end > primary.start) continue;
     const amount = action.args[amountIndex];
-    const ownsAmount = !theme ? !primary || quantityCoveredByDose(amount, clause.dose) : (theme.span && amount.span
+    // A material following the head Amount has its own, disjoint span.
+    // A matching standalone measurement or the measured medication itself
+    // can still own that amount. A later explicit administration wins.
+    const measuredHead = action.predicate.semanticClass === "measure" && theme && !theme.relation &&
+      !theme.quantity && theme.span && amount.span && theme.span.start >= amount.span.end &&
+      (!primary && !clause.method || theme.conceptId === "product") && quantityCoveredByDose(amount, clause.dose);
+    const ownsAmount = !theme ? !primary || quantityCoveredByDose(amount, clause.dose) : measuredHead || (theme.span && amount.span
       ? theme.span.start <= amount.span.start && amount.span.end <= theme.span.end
       : quantityCoveredByDose(theme, amount.quantity) || !theme.relation &&
         sourceAmountLabelOffset(theme.text ?? "", amount.text ?? "") >= 0);
@@ -747,7 +901,11 @@ export function inferPrimaryOwnership(
     }
     if (definition?.definesDose) { earlierCount++; earlier = index; earlierArgument = amountIndex; }
   }
-  const doseAction = overlap ?? (earlierCount === 1 ? earlier : primary ? undefined : earliest);
+  // A selected dose at the administration head outranks an earlier
+  // preparation, even if the two quantities happen to have equal values.
+  const localDose = primary && earlierCount === 1 && clause.evidence?.some(item =>
+    item.lexicalCategory === "dose" && item.spans.some(span => span.start >= primary.start));
+  const doseAction = overlap ?? (localDose ? undefined : earlierCount === 1 ? earlier : primary ? undefined : earliest);
   const doseArgument = overlap !== undefined ? overlapArgument : earlierCount === 1 ? earlierArgument : earliestArgument;
   // A saved graph with no selected head can supply a missing administration
   // only from the same matching dose owner, never a later coincidental amount.
@@ -768,11 +926,16 @@ export function primaryInstructionOwnership(
   return graph.primaryOwnership ?? inferPrimaryOwnership(graph, clause, options);
 }
 
+export interface PrimaryDoseAmountOwner {
+  action: AdviceFrame;
+  argument: AdviceArgument;
+}
+
 export function primaryDoseAmountOwner(
   graph: CanonicalInstructionGraph,
   clause: Pick<CanonicalSigClause, "dose" | "method" | "sourceProjectionVerified">,
   options?: Pick<ParseOptions, "instructionActionMap">
-): { action: AdviceFrame; argument: AdviceArgument } | undefined {
+): PrimaryDoseAmountOwner | undefined {
   if (!clause.dose && clause.sourceProjectionVerified !== false) return undefined;
   const owner = primaryInstructionOwnership(graph, clause, options).dose;
   if (!owner) return undefined;
@@ -944,7 +1107,7 @@ export function sourceTextCoversFrameMeaning(frame: AdviceFrame): boolean {
   if (!source) return false;
   return frame.args.every((arg) => {
     const surface = normalizedInstructionSurface(arg.text ?? arg.normalized ?? "");
-    if (!surface) return true;
+    if (!surface) return !arg.clockAlternatives?.length;
     return source.includes(surface) || surface.includes(source);
   });
 }

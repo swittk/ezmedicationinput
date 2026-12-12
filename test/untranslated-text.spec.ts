@@ -1,0 +1,3845 @@
+import { describe, expect, it } from "vitest";
+import {
+  AdviceArgumentRole, AdviceForce, AdviceRelation, EventTiming, calculateTotalUnits, combineMultilingualDosages, compareDosages, FhirPeriodUnit, formatSig, fromFhir, fromFhirDosage, hasUntranslatedText, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig,
+  resolveSigLocalization, toFhirR5Dosages, withPrimitiveLanguage, withPrimitiveTranslation,
+  projectCanonicalCourse, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter, realizeInstructionGraph
+} from "../src";
+import { buildInstructionGraphExtension } from "../src/instruction-graph-fhir";
+import { getPrimitiveTranslation } from "../src/fhir-translations";
+import { setDosageCondition } from "../src/dosage-course";
+import { parseInstructionActions } from "../src/instruction-action-parser";
+import { TIMING_ACTIVITY_WINDOW_EXTENSION_URL } from "../src/fhir";
+import type { CanonicalInstructionGraph, FhirDosage, FhirR6DosageInstruction, FhirR6SimpleQuantity, FhirR6DoseAndRate, MultilingualDosageInput, ParseBatchResult } from "../src";
+
+const SNOMED = "http://snomed.info/sct";
+const tablet = (): FhirDosage => ({
+  doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+  route: { coding: [{ system: SNOMED, code: "26643006" }] },
+  timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } }
+});
+const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+function inputs(text: string): MultilingualDosageInput[] {
+  const parsed = parseSig(text);
+  return [parsed, fresh(parsed.fhir[0]), fresh(toFhirR5Dosages(parsed.fhir)), fresh(parsed.fhirNext)];
+}
+function wireInputs(dosage: FhirDosage): MultilingualDosageInput[] {
+  return [dosage, [dosage], fresh(fromFhir(dosage).fhirNext)];
+}
+const shake = { system: "http://terminology.hl7.org/CodeSystem/v3-EntityHandling",
+  code: "SBU", display: "Shake before use" };
+const pain = { system: SNOMED, code: "22253000", display: "Pain" };
+
+describe("hasUntranslatedText", () => {
+  it.each([
+    "1 tab po bid",
+    "รับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง",
+    "Take 1 tablet by mouth twice daily as needed for pain",
+    "รับประทาน 1 เม็ด วันละ 2 ครั้ง เมื่อมีอาการปวด",
+    "Take 1 tablet twice daily; shake well before use",
+    "Apply a thin layer to the affected area twice daily",
+    "หยอดตาซ้ายครั้งละ 1 หยด วันละ 4 ครั้ง"
+  ])("uses existing semantics and terminology for %s", text => {
+    for (const input of inputs(text))
+      for (const locale of ["en", "th", "th-TH"]) expect(hasUntranslatedText(input, locale)).toBe(false);
+  });
+
+  describe("smart meal expansion", () => {
+    it.each([false, true])("keeps ordinary bilingual BID localizable with expansion=%s", smartMealExpansion => {
+      const parsed = {
+        en: parseSig("1 tab po bid", { locale: "en", smartMealExpansion }),
+        th: parseSig("รับประทานครั้งละ 1 เม็ด วันละ 2 ครั้ง", { locale: "th", smartMealExpansion })
+      };
+      const expectedAnchors = smartMealExpansion ? ["CM", "CV"] : undefined;
+      const check = (input: MultilingualDosageInput) => {
+        const schedule = importCanonicalCourse(input).stages[0].administrations[0].schedule;
+        expect(schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(schedule?.recurrence?.anchors).toEqual(expectedAnchors);
+        expect(schedule?.code?.coding?.[0]?.system).toBe(smartMealExpansion
+          ? "urn:ezmedicationinput:CodeSystem:timing-shorthand"
+          : "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation");
+        for (const locale of ["en", "th"]) expect(hasUntranslatedText(input, locale)).toBe(false);
+      };
+      for (const source of Object.values(parsed))
+        for (const input of [source, fresh(toFhirR5Dosages(source.fhirNext)), fresh(source.fhirNext)])
+          check(input);
+      expect(compareDosages(parsed.en, parsed.th)).toMatchObject({ status: "equivalent", differences: [] });
+      const combined = combineMultilingualDosages(parsed);
+      expect(combined.ok).toBe(true);
+      if (!combined.ok) throw new Error("Expected equivalent bilingual BID instructions");
+      check(combined.fhir);
+      check(combined.fhirNext);
+    });
+
+    it("retains genuine authored wording beside an expanded BID schedule", () => {
+      const dosage: FhirDosage = {
+        ...tablet(),
+        timing: {
+          code: { coding: [{ system: "urn:ezmedicationinput:CodeSystem:timing-shorthand", code: "BID" }] },
+          repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day,
+            when: ["CM", "CV"] as EventTiming[] }
+        },
+        additionalInstruction: [{ text: "Use the blue bottle" }]
+      };
+      const translated: FhirDosage = {
+        ...dosage,
+        additionalInstruction: [{ text: "Use the blue bottle",
+          _text: withPrimitiveTranslation(undefined, "th", "ใช้ขวดสีฟ้า") }]
+      };
+      for (const input of wireInputs(dosage)) {
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+        expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.anchors)
+          .toEqual(["CM", "CV"]);
+      }
+      for (const input of wireInputs(translated)) expect(hasUntranslatedText(input, "th")).toBe(false);
+    });
+  });
+
+  it("keeps a code's incomplete authored instruction visible", () => {
+    const row = { text: "Shake gently before use", coding: [{ ...shake, i18n: { th: "เขย่าก่อนใช้" } }] };
+    for (const input of wireInputs({ ...tablet(), additionalInstruction: [row] }))
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    row.text = "Shake before use";
+    for (const input of wireInputs({ ...tablet(), additionalInstruction: [row] }))
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+  });
+
+  it("accepts a complete explicit translation of a coded qualifier", () => {
+    const row = { text: "Shake gently before use", coding: [shake],
+      _text: withPrimitiveTranslation(undefined, "th", "เขย่าเบา ๆ ก่อนใช้") };
+    for (const input of wireInputs({ ...tablet(), additionalInstruction: [row] }))
+      expect(hasUntranslatedText(input, "TH_th")).toBe(false);
+  });
+
+  it("detects uncoded advice and respects its whole-text translation", () => {
+    const row = { text: "Use the blue bottle" };
+    for (const input of wireInputs({ ...tablet(), additionalInstruction: [row] }))
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    const translated = { ...row, _text: withPrimitiveTranslation(undefined, "th-TH", "ใช้ขวดสีฟ้า") };
+    for (const input of wireInputs({ ...tablet(), additionalInstruction: [translated] }))
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+  });
+
+  it("does not guess the language of uncoded authored text", () => {
+    const row = { text: "Use the blue bottle" };
+    expect(hasUntranslatedText({ ...tablet(), additionalInstruction: [row] }, "en")).toBe(true);
+    const annotated = { ...row, _text: withPrimitiveLanguage(undefined, "en") };
+    for (const input of wireInputs({ ...tablet(), additionalInstruction: [annotated] })) {
+      expect(hasUntranslatedText(input, "en-US")).toBe(false);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    }
+  });
+
+  it("uses compatible locale tags without confusing sibling regional translations", () => {
+    const row = { text: "Let the tablet dissolve slowly", coding: [{ system: SNOMED, code: "419443000" }],
+      _text: withPrimitiveTranslation(undefined, "en-US", "Let the tablet dissolve gradually") };
+    for (const input of wireInputs({ ...tablet(), additionalInstruction: [row] })) {
+      expect(hasUntranslatedText(input, "en-US")).toBe(false);
+      expect(hasUntranslatedText(input, "en-GB")).toBe(true);
+    }
+    row._text = withPrimitiveTranslation(row._text, "en", "Wait for the tablet to dissolve slowly");
+    expect(hasUntranslatedText({ ...tablet(), additionalInstruction: [row] }, "en-GB")).toBe(false);
+  });
+
+  it.each(["mysterious buzzing", "Pain while resting"])("detects the complete PRN reason: %s", text => {
+    const reason = { text, coding: [{ ...pain, i18n: { th: "ปวด" } }] };
+    for (const input of wireInputs({ ...tablet(), asNeeded: true, asNeededFor: [reason] }))
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    const translated = { ...reason, _text: withPrimitiveTranslation(undefined, "th", "อาการที่ระบุขณะพัก") };
+    for (const input of wireInputs({ ...tablet(), asNeeded: true, asNeededFor: [translated] }))
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+  });
+
+  it("checks every PRN reason, not only the first coded finding", () => {
+    const dosage = { ...tablet(), asNeeded: true, asNeededFor: [
+      { text: "Pain", coding: [pain] }, { text: "mysterious buzzing" }
+    ] };
+    for (const input of wireInputs(dosage)) expect(hasUntranslatedText(input, "th")).toBe(true);
+  });
+
+  it.each(["Take 1 tablet twice daily; use the blue bottle", "Take 1 tablet prn mysterious buzzing"])(
+    "retains untranslated parsed arguments or leftovers: %s", text => {
+      for (const input of inputs(text)) expect(hasUntranslatedText(input, "th")).toBe(true);
+    });
+
+  it("uses the graph's explicit source language for retained authored fragments", () => {
+    const parsed = parseSig("Take 1 tablet twice daily; use the blue bottle");
+    for (const input of [parsed, fresh(parsed.fhir), fresh(parsed.fhirNext)])
+      expect(hasUntranslatedText(input, "en-US")).toBe(false);
+  });
+
+  it("distinguishes generated member narratives from an independently rendered course header", () => {
+    const r5 = { ...tablet(), text: "untranslated generated narrative" };
+    const r6: FhirR6DosageInstruction = { renderedInstruction: "untranslated generated narrative",
+      step: [{ component: [{ ...tablet(), text: "another generated summary" }] }] };
+    // Arbitrary external text has no evidence of generation. The preview
+    // retains this literal input, whereas an agreed parser projection is replaced.
+    for (const input of [r5, [r5]]) {
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(r5.text);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    }
+    const generated = fresh(parseSig("Take 1 tablet orally twice daily").fhir);
+    for (const input of [generated[0], generated]) expect(hasUntranslatedText(input, "th")).toBe(false);
+    expect(formatSig(r6, "long", { locale: "th", realizationMode: "normalized" }))
+      .toContain("untranslated generated narrative");
+    expect(hasUntranslatedText(r6, "th")).toBe(true);
+  });
+
+  it("checks an independently authored source-only R6 instruction", () => {
+    const source: FhirR6DosageInstruction = { renderedInstruction: "Use the blue bottle" };
+    for (const input of [source, fromFhir(source)]) expect(hasUntranslatedText(input, "th")).toBe(true);
+    source._renderedInstruction = withPrimitiveTranslation(undefined, "th", "ใช้ขวดสีฟ้า");
+    for (const input of [source, fromFhir(source)]) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+    source._renderedInstruction = withPrimitiveLanguage(undefined, "en");
+    expect(hasUntranslatedText(source, "en-US")).toBe(false);
+    expect(hasUntranslatedText(source, "th")).toBe(true);
+  });
+
+  it("checks the selected boundary reference display without requiring identifier translations", () => {
+    const reference = { reference: "Appointment/next-infusion", display: "Your next infusion appointment" };
+    const source: FhirR6DosageInstruction = { step: [{ start: { contextReference: reference },
+      component: [tablet()] }] };
+    for (const input of [source, fresh(toFhirR5Dosages(source)), fromFhir(source)])
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    Object.assign(reference, { _display: withPrimitiveTranslation(undefined, "th", "นัดให้ยาครั้งถัดไปของคุณ") });
+    for (const input of [source, fresh(toFhirR5Dosages(source)), fromFhir(source)])
+      expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+    source.step![0].start = { contextReference: { reference: "Appointment/next-infusion",
+      identifier: { system: "urn:clinic:appointments", value: "next-infusion" } } };
+    expect(hasUntranslatedText(source, "th")).toBe(false);
+  });
+
+  it("reads a boundary description translation from its retained text companion", () => {
+    const boundary = { text: "At your next appointment" };
+    const source: FhirR6DosageInstruction = { step: [{ start: boundary, component: [tablet()] }] };
+    for (const input of [source, fresh(toFhirR5Dosages(source)), fromFhir(source)])
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    Object.assign(boundary, { _text: withPrimitiveTranslation(undefined, "th", "เมื่อถึงนัดครั้งถัดไปของคุณ") });
+    for (const input of [source, fresh(toFhirR5Dosages(source)), fromFhir(source)])
+      expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+  });
+
+  it("checks fallback conditional wording and honors its source or covering patient translation", () => {
+    const text = "Take 1 tablet if your clinician tells you to restart";
+    const graph = buildInstructionGraphExtension({ sourceText: text, sourceLocale: "en",
+      actions: parseInstructionActions("Take 1 tablet"), relations: [{
+        kind: AdviceRelation.If, toActionIndex: 0, text: "if your clinician tells you to restart"
+      }] })!;
+    const source: FhirDosage = { ...tablet(), extension: [graph] };
+    for (const input of wireInputs(source)) {
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+      expect(hasUntranslatedText(input, "en-US")).toBe(false);
+    }
+    source.patientInstruction = text;
+    source._patientInstruction = withPrimitiveTranslation(undefined, "th", "รับประทาน 1 เม็ดเมื่อแพทย์สั่งให้เริ่มยาใหม่");
+    for (const input of wireInputs(source)) expect(hasUntranslatedText(input, "th")).toBe(false);
+  });
+
+  it("checks the activity label retained by a structured timing extension", () => {
+    const activity = { text: "your weekly balance class" };
+    const source: FhirDosage = { ...tablet(), timing: { repeat: {
+      ...tablet().timing!.repeat, extension: [{ url: TIMING_ACTIVITY_WINDOW_EXTENSION_URL,
+        extension: [{ url: "relation", valueCode: "before" },
+          { url: "activity", valueCodeableConcept: activity }] }]
+    } } };
+    for (const input of wireInputs(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
+    Object.assign(activity, { _text: withPrimitiveTranslation(undefined, "th", "ชั้นฝึกการทรงตัวประจำสัปดาห์ของคุณ") });
+    for (const input of wireInputs(source)) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+  });
+
+  it.each([true, false])("checks a selected local timing display with code=%s", coded => {
+    const coding = { ...(coded ? { system: "urn:clinic:timing", code: "post-dialysis" } : {}),
+      display: "After dialysis" };
+    const source: FhirDosage = { ...tablet(), timing: { code: { coding: [coding] } } };
+    for (const input of wireInputs(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
+    Object.assign(coding, { _display: withPrimitiveTranslation(undefined, "th", "หลังฟอกไต") });
+    for (const input of wireInputs(source)) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+    source.timing!.code = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation",
+      code: "BID", display: "Twice daily" }] };
+    for (const input of wireInputs(source)) expect(hasUntranslatedText(input, "th")).toBe(false);
+  });
+
+  it("checks genuine patient instructions and their primitive translations", () => {
+    const dosage = { ...tablet(), patientInstruction: "Use the blue cup" };
+    for (const input of wireInputs(dosage)) expect(hasUntranslatedText(input, "th")).toBe(true);
+    const translated = { ...dosage,
+      _patientInstruction: withPrimitiveTranslation(undefined, "th", "ใช้แก้วสีฟ้า") };
+    for (const input of wireInputs(translated)) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+  });
+
+  it.each(["route", "method", "site"] as const)("preserves a qualified %s despite its code", field => {
+    const concept = field === "route" ? { text: "by mouth using the blue cup", coding: [{ system: SNOMED, code: "26643006" }] } :
+      field === "method" ? { text: "Apply using the blue applicator", coding: [{ system: SNOMED, code: "738991002" }] } :
+      { text: "left arm at the blue mark", coding: [{ system: SNOMED, code: "368208006" }] };
+    for (const input of wireInputs({ ...tablet(), [field]: concept }))
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    const translated = { ...concept, _text: withPrimitiveTranslation(undefined, "th", "คำแนะนำพร้อมรายละเอียดที่ระบุ") };
+    for (const input of wireInputs({ ...tablet(), [field]: translated }))
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+  });
+
+  it("checks later administrations in an R5 array or R6 step", () => {
+    const rows = [tablet(), { ...tablet(), patientInstruction: "Use the blue cup" }];
+    expect(hasUntranslatedText(rows, "th")).toBe(true);
+    expect(hasUntranslatedText({ step: [{ component: rows }] }, "th")).toBe(true);
+  });
+
+  it("accepts paired translations produced by combineMultilingualDosages", () => {
+    const combined = combineMultilingualDosages({
+      en: { ...tablet(), patientInstruction: "Use the blue cup" },
+      th: { ...tablet(), patientInstruction: "ใช้แก้วสีฟ้า" }
+    }, { pairedText: ["stages[0].administrations[0].patientInstruction"] });
+    expect(combined.ok).toBe(true);
+    if (!combined.ok) throw new Error("Expected paired text");
+    for (const input of [combined.fhir, combined.fhirNext])
+      for (const locale of ["en", "th"]) expect(hasUntranslatedText(input, locale)).toBe(false);
+  });
+
+  it("detects an untranslated measurement name without rejecting registered abbreviations", () => {
+    for (const input of inputs("Call your doctor if temperature is over 38 C or rash or itching persists")) {
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+      expect(hasUntranslatedText(input, "en")).toBe(false);
+    }
+    for (const input of inputs("Take 1 tablet by mouth daily, hold if SBP is below 100"))
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+  });
+
+  it.each(["course", "step", "component"] as const)("checks the %s safety action and its translation", owner => {
+    const policy = { ifExceeded: "Contact the clinic" };
+    const source: FhirR6DosageInstruction = { step: [{ component: [tablet()] }] };
+    if (owner === "course") source.safety = policy;
+    if (owner === "step") source.step![0].safety = policy;
+    if (owner === "component") source.step![0].component[0].safety = policy;
+    for (const input of [source, toFhirR5Dosages(source)]) expect(hasUntranslatedText(input, "th")).toBe(true);
+    Object.assign(policy, { _ifExceeded: withPrimitiveTranslation(undefined, "th", "ติดต่อคลินิก") });
+    for (const input of [source, toFhirR5Dosages(source)]) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+  });
+
+  it("retains authored limit text and accepts its explicit translation", () => {
+    const limit = { scope: "dosage" as const, valueInteger: 4, text: "Count the extra blue tablets too" };
+    const source: FhirR6DosageInstruction = { safety: { doseLimit: [limit] }, step: [{ component: [tablet()] }] };
+    expect(hasUntranslatedText(source, "th")).toBe(true);
+    Object.assign(limit, { _text: withPrimitiveTranslation(undefined, "th", "นับเม็ดสีฟ้าเพิ่มเติมด้วย") });
+    expect(hasUntranslatedText(source, "th")).toBe(false);
+  });
+
+  it("honors a supplied expression-description translation", () => {
+    const expression = { language: "text/fhirpath", expression: "dose.value",
+      description: "Use the selected blue cup" };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{
+      doseAndRate: [{ doseExpression: expression }]
+    }] }] };
+    expect(hasUntranslatedText(source, "th")).toBe(true);
+    Object.assign(expression, { _description: withPrimitiveTranslation(undefined, "th", "ใช้แก้วสีฟ้าที่เลือกไว้") });
+    expect(hasUntranslatedText(source, "th")).toBe(false);
+  });
+
+  it("checks the material identity alongside an already selected measured amount", () => {
+    const parsed = parseSig("Take 1 tablet");
+    const member = parsed.meta.canonical.course!.stages[0].administrations[0];
+    const argument = { role: "material", text: "200 mL custom liquid", normalized: "custom liquid",
+      quantity: { value: 200, unit: "mL" } };
+    member.syntax!.instructionGraph = {
+      actions: [{ force: "instruction", predicate: { lemma: "mix", semanticClass: "prepare" },
+        args: [argument], sourceText: "Mix 200 mL custom liquid", span: { start: 0, end: 24 }, sequenceIndex: 0 }],
+      sourceText: "Mix 200 mL custom liquid"
+    } as NonNullable<typeof member.syntax>["instructionGraph"];
+    expect(hasUntranslatedText(parsed, "th")).toBe(true);
+    Object.assign(argument, { i18n: { th: "ของเหลวที่กำหนด" } });
+    expect(hasUntranslatedText(parsed, "th")).toBe(false);
+    // A translated material name does not translate its independent unit.
+    argument.quantity.unit = "blue measuring scoop";
+    expect(hasUntranslatedText(parsed, "th")).toBe(true);
+    Object.assign(argument.quantity, { fieldMetadata: { unit: {
+      _valueString: withPrimitiveTranslation(undefined, "th", "ช้อนตวงสีฟ้า")
+    } } });
+    expect(hasUntranslatedText(parsed, "th")).toBe(false);
+  });
+
+  describe("authored quantity unit labels", () => {
+    const quantitySource = (amount: FhirR6DoseAndRate): FhirR6DosageInstruction => ({
+      step: [{ component: [{ route: { coding: [{ system: SNOMED, code: "26643006" }] },
+        timing: { repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } },
+        doseAndRate: [amount] }] }]
+    });
+    const unitViews = (source: FhirR6DosageInstruction): MultilingualDosageInput[] =>
+      [source, fresh(toFhirR5Dosages(source)), fromFhir(source)];
+    const slots: Array<[string, (q: FhirR6SimpleQuantity) => FhirR6DoseAndRate]> = [
+      ["doseQuantity", q => ({ doseQuantity: q })],
+      ["doseRange.low", q => ({ doseRange: { low: q, high: { value: 2, unit: "tab" } } })],
+      ["doseRange.high", q => ({ doseRange: { low: { value: 1, unit: "tab" }, high: q } })],
+      ["rateQuantity", q => ({ rateQuantity: q })],
+      ["rateRange.low", q => ({ rateRange: { low: q, high: { value: 2, unit: "mL/h" } } })],
+      ["rateRange.high", q => ({ rateRange: { low: { value: 1, unit: "mL/h" }, high: q } })],
+      ["rateRatio.numerator", q => ({ rateRatio: { numerator: q, denominator: { value: 1, unit: "h" } } })],
+      ["rateRatio.denominator", q => ({ rateRatio: { numerator: { value: 1, unit: "mg" }, denominator: q } })]
+    ];
+    it.each(slots)("detects an authored label in %s without rewriting it", (_slot, amount) => {
+      const source = quantitySource(amount({ value: 1, unit: "blue measuring scoop" }));
+      for (const input of unitViews(source)) {
+        const before = JSON.stringify(input);
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    });
+
+    it.each(["tab", "tablet", "mg", "mL", "mcg/kg/min", "scoop", "pump", "FTU"])(
+      "preserves registered units and shared metric notation: %s", unit => {
+        const source = quantitySource({ doseQuantity: { value: 1, unit } });
+        for (const input of unitViews(source)) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+      });
+
+    it.each(["% BSA", "tsp"])("keeps lexical meaning beyond the physical code: %s", unit => {
+      const source = quantitySource({ doseQuantity: { value: 1, unit } });
+      for (const input of unitViews(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
+      source.step![0].component![0].doseAndRate![0].doseQuantity!._unit =
+        withPrimitiveTranslation(undefined, "th", unit === "% BSA" ? "ร้อยละของพื้นที่ผิวกาย" : "ช้อนชา");
+      for (const input of unitViews(source)) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+    });
+
+    it("shares the existing Thai unit labels with dose wording", () => {
+      const source = quantitySource({ doseQuantity: { value: 1, unit: "scoop" } });
+      for (const locale of ["th", "th-TH"]) {
+        expect(hasUntranslatedText(source, locale)).toBe(false);
+        expect(formatSig(source, "long", { locale })).toContain("ช้อนตวง");
+      }
+      const authored = quantitySource({ doseQuantity: { value: 1, unit: "blue measuring scoop" } });
+      expect(formatSig(authored, "long", { locale: "th" })).toContain("blue measuring scoop");
+      expect(hasUntranslatedText(authored, "th")).toBe(true);
+    });
+
+    it("honors an explicit unit translation through native and fresh wire inputs", () => {
+      const quantity = { value: 1, unit: "blue measuring scoop",
+        _unit: withPrimitiveTranslation(undefined, "th", "ช้อนตวงสีฟ้า") };
+      for (const [slot, amount] of slots)
+        for (const input of unitViews(quantitySource(amount(quantity)))) {
+          const saved = JSON.stringify(input);
+          expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+          if (slot.startsWith("doseRange.")) {
+            const th = formatSig(importCanonicalCourse(input), "long", { locale: "th-TH", realizationMode: "normalized" });
+            expect(th).toContain(slot === "doseRange.low" ? "1 ช้อนตวงสีฟ้า – 2 เม็ด" : "1 เม็ด – 1 ช้อนตวงสีฟ้า");
+          }
+          if (slot.startsWith("rate")) {
+            const text = formatSig(importCanonicalCourse(input), "long", { locale: "th-TH", realizationMode: "normalized" });
+            expect(text).toContain("ช้อนตวงสีฟ้า");
+            if (slot === "rateRange.low") expect(text).toContain("1 ช้อนตวงสีฟ้า – 2 mL/h");
+            if (slot === "rateRange.high") expect(text).toContain("1 mL/h – 1 ช้อนตวงสีฟ้า");
+          }
+          expect(JSON.stringify(input)).toBe(saved);
+        }
+      for (const translated of ["low", "high"] as const) {
+        const label = "มิลลิลิตรต่อชั่วโมง";
+        const endpoint = (value: number, side: "low" | "high") => ({ value, unit: "mL/h",
+          ...(side === translated ? { _unit: withPrimitiveTranslation(undefined, "th", label) } : {}) });
+        const source = quantitySource({ rateRange: { low: endpoint(25, "low"), high: endpoint(50, "high") } });
+        for (const input of unitViews(source)) {
+          const saved = JSON.stringify(input);
+          const text = formatSig(importCanonicalCourse(input), "long", { locale: "th-TH", realizationMode: "normalized" });
+          expect(text).toContain(translated === "low" ? "25 " + label + " – 50 mL/h" : "25 mL/h – 50 " + label);
+          expect(JSON.stringify(input)).toBe(saved);
+        }
+      }
+    });
+
+    it("respects the authored unit's explicit language", () => {
+      const source = quantitySource({ doseQuantity: { value: 1, unit: "blue measuring scoop",
+        _unit: withPrimitiveLanguage(undefined, "en") } });
+      for (const input of unitViews(source)) {
+        expect(hasUntranslatedText(input, "en-US")).toBe(false);
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+      }
+    });
+
+    it("does not let a recognized unit code hide an authored qualifier", () => {
+      const source = quantitySource({ doseQuantity: { value: 1, unit: "blue measuring scoop",
+        system: "http://unitsofmeasure.org", code: "mL" } });
+      for (const input of unitViews(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
+    });
+  });
+
+  it("reuses the parsed canonical course without touching the projected dosage or source", () => {
+    const parsed = parseSig("1 tab po bid");
+    Object.defineProperty(parsed, "fhirNext", { get() { throw new Error("unnecessary projection"); } });
+    Object.defineProperty(parsed, "input", { get() { throw new Error("source reparsing"); } });
+    expect(hasUntranslatedText(parsed, "th")).toBe(false);
+  });
+
+  it("does not change caller-owned parsed or wire objects", () => {
+    for (const input of [...inputs("1 tab po prn pain"), ...wireInputs({
+      ...tablet(), additionalInstruction: [{ text: "Shake gently before use", coding: [shake] }]
+    })]) {
+      const before = JSON.stringify(input);
+      hasUntranslatedText(input, "en");
+      hasUntranslatedText(input, "th");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  describe("measurement and batch source wording", () => {
+    function measurement(name: string, unit?: string, i18n?: Record<string, string>,
+      sourceLocale?: string): FhirDosage {
+      const text = name + " > 38" + (unit ? " " + unit : "");
+      return { ...tablet(), extension: [buildInstructionGraphExtension({
+        sourceText: "Take 1 tablet if " + text, sourceLocale,
+        actions: parseInstructionActions("Take 1 tablet"), relations: [{
+          kind: AdviceRelation.If, toActionIndex: 0, text,
+          condition: { role: AdviceArgumentRole.Condition, text, normalized: text, i18n,
+            measurement: { kind: "measurement", name, operation: "gt", value: 38, unit, text } }
+        }]
+      })!] };
+    }
+
+    it("detects retained Thai measurement wording in native and fresh wire English output", () => {
+      const parsed = parseSig("รับประทาน 5 มล. ทุก 6 ชั่วโมง ถ้าไข้สูงกว่า 38 องศา ต่ออีก 2 วัน", { locale: "th" });
+      expect(formatSig(parsed.fhir, "long", { locale: "en" })).toContain("องศา");
+      for (const [label, input] of [
+        ["native", parsed], ["R5", fresh(toFhirR5Dosages(parsed.fhir))], ["R6", fresh(parsed.fhirNext)]
+      ] as const) {
+        expect(hasUntranslatedText(input, "en-US"), label).toBe(true);
+        // This clinical predicate has no retained graph source locale, including
+        // in the native result. A Thai parse option is not a wire language claim.
+        const administrations = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+        expect(administrations.some(a => a.syntax?.instructionGraph?.sourceLocale), label).toBe(false);
+        expect(hasUntranslatedText(input, "th-TH"), label).toBe(true);
+      }
+    });
+
+    it.each([
+      ["pulse", undefined, false],
+      ["ชีพจร", undefined, false],
+      ["sbp", undefined, false],
+      ["ชีพจร", "องศา", true],
+      ["ชีพจร", "มล.", true],
+      ["ชีพจร", "mL", false],
+      ["ชื่อเฉพาะ", undefined, true],
+      ["pulse", "custom scale", true],
+      ["sbp", "mmHg while standing", true]
+    ] as const)("checks measurement name=%s and retained unit=%s", (name, unit, expected) => {
+      const source = measurement(name, unit);
+      for (const input of wireInputs(source))
+        expect(hasUntranslatedText(input, "en")).toBe(expected);
+    });
+
+    it("keeps the existing neutral mmHg measurement symbol covered in either locale", () => {
+      const source = measurement("sbp", "mmHg");
+      for (const input of wireInputs(source)) {
+        for (const locale of ["en", "th"]) {
+          expect(formatSig(input, "long", { locale })).toContain("mmHg");
+          expect(hasUntranslatedText(input, locale), locale).toBe(false);
+        }
+      }
+    });
+
+    it("honors a supplied translation of the complete graph measurement", () => {
+      const source = measurement("ชื่อเฉพาะ", "หน่วยเฉพาะ",
+        { en: "your clinic measurement exceeds the prescribed threshold" });
+      for (const input of wireInputs(source))
+        expect(hasUntranslatedText(input, "en")).toBe(false);
+    });
+
+    it("keeps same-source measurement wording covered without guessing unknown source language", () => {
+      for (const input of wireInputs(measurement("ชื่อเฉพาะ", "หน่วยเฉพาะ", undefined, "th"))) {
+        expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+        expect(hasUntranslatedText(input, "en")).toBe(true);
+      }
+    });
+
+    it("uses the known source locale for actual native batch leftovers", () => {
+      const parsed = parseSig("1 teaspoon po q6h", { locale: "en", allowHouseholdVolumeUnits: false });
+      expect(parsed.meta.leftoverText).toContain("teaspoon");
+      expect(hasUntranslatedText(parsed, "en-US")).toBe(false);
+      expect(hasUntranslatedText(parsed, "th")).toBe(true);
+    });
+
+    it.each([
+      { locales: ["en", "en-US"], expected: false },
+      { locales: ["th"], expected: true },
+      { locales: [undefined], expected: true },
+      { locales: ["en", undefined], expected: true },
+      { locales: [] as Array<string | undefined>, expected: true }
+    ])("keeps batch leftover source ownership conservative for $locales", ({ locales, expected }) => {
+      const dosages = locales.map(sourceLocale => ({ ...tablet(), extension: [
+        buildInstructionGraphExtension({ sourceText: "Take 1 tablet", sourceLocale,
+          actions: parseInstructionActions("Take 1 tablet") })!
+      ] }));
+      const source: ParseBatchResult = {
+        input: "use the blue bottle", count: dosages.length, items: [], fhir: dosages,
+        fhirNext: { step: [{ component: dosages }] }, shortText: "", longText: "", warnings: [],
+        meta: { consumedTokens: [], leftoverText: "use the blue bottle", normalized: {},
+          canonical: { clauses: [], course: importCanonicalCourse(dosages) }, segments: [] }
+      };
+      expect(hasUntranslatedText(source, "en-US")).toBe(expected);
+    });
+  });
+
+  describe("FULL6203855486 selected wording owners", () => {
+    const nativeAndWire = (source: FhirDosage): MultilingualDosageInput[] =>
+      [...wireInputs(source), importCanonicalCourse(fresh(source))];
+    const referenceViews = (source: FhirR6DosageInstruction): MultilingualDosageInput[] =>
+      [fresh(source), fresh(toFhirR5Dosages(source)), importCanonicalCourse(fresh(source))];
+
+    it.each(["en", "th"])("preserves the public measurement-name string fallback in %s", locale => {
+      const name: string = resolveSigLocalization(locale)!.course!.measurementName("temperature");
+      expect(name.trim()).toBe("temperature");
+    });
+
+    it.each([
+      ["milligrams/kilogram", true], ["mg/kilogram", true], ["mg/kg", false]
+    ] as const)("audits the retained dimensional label %s", (unit, expected) => {
+      const source: FhirDosage = { ...tablet(), doseAndRate: [{
+        doseQuantity: { value: 1, unit, system: "http://unitsofmeasure.org", code: "mg/kg" }
+      }] };
+      for (const input of nativeAndWire(source)) {
+        expect(formatSig(input, "long", { locale: "th" })).toContain(unit);
+        expect(hasUntranslatedText(input, "th")).toBe(expected);
+      }
+      source.doseAndRate![0].doseQuantity!._unit = withPrimitiveLanguage(undefined, "en");
+      for (const input of nativeAndWire(source)) expect(hasUntranslatedText(input, "en")).toBe(false);
+    });
+
+    it.each([
+      ["200 mL custom liquid", true], ["200 mL", false]
+    ] as const)("checks a measured Material without normalized: %s", (text, expected) => {
+      const sourceText = "Mix with " + text;
+      const frame = parseInstructionActions("Mix 1 tablet")[0];
+      expect(frame).toBeDefined();
+      frame.args = [{ role: AdviceArgumentRole.Material, text, quantity: { value: 200, unit: "mL" } }];
+      frame.sourceText = sourceText;
+      frame.span = { start: 0, end: sourceText.length };
+      const graph = { sourceText, actions: [frame] };
+      const course = fresh(parseSig("1 tab").meta.canonical.course!);
+      course.stages[0].administrations[0].syntax!.instructionGraph = graph;
+      expect(hasUntranslatedText(course, "th")).toBe(expected);
+      for (const input of wireInputs({ ...tablet(), extension: [buildInstructionGraphExtension(graph)!] }))
+        expect(hasUntranslatedText(input, "th")).toBe(expected);
+      frame.args[0].i18n = { th: "ของเหลวเฉพาะ 200 มล." };
+      expect(hasUntranslatedText(course, "th")).toBe(false);
+    });
+
+    it.each(["route", "method", "site"] as const)("uses source locale for the selected %s wording", field => {
+      const text = field === "route" ? "by mouth using the blue cup" :
+        field === "method" ? "Take using the blue cup" : "left arm at the blue mark";
+      const concept = { text };
+      const source: FhirDosage = { ...tablet(), [field]: concept, extension: [
+        buildInstructionGraphExtension({ sourceText: "Take 1 tablet " + text, sourceLocale: "en",
+          actions: parseInstructionActions("Take 1 tablet") })!
+      ] };
+      for (const input of nativeAndWire(source)) {
+        expect(hasUntranslatedText(input, "en-US")).toBe(false);
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+      }
+      Object.assign(concept, { _text: withPrimitiveLanguage(undefined, "th") });
+      for (const input of nativeAndWire(source)) {
+        expect(hasUntranslatedText(input, "en")).toBe(true);
+        expect(hasUntranslatedText(input, "th")).toBe(false);
+      }
+    });
+
+    it("checks the selected site reference display and its primitive translation", () => {
+      const reference = { reference: "BodyStructure/forearm", display: "Left forearm at the blue mark" };
+      const source: FhirR6DosageInstruction = { step: [{ component: [{ ...tablet(), site: { reference } }] }] };
+      for (const input of referenceViews(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
+      Object.assign(reference, { _display: withPrimitiveTranslation(undefined, "th", "ท่อนแขนซ้ายตรงจุดสีฟ้า") });
+      for (const input of referenceViews(source)) expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+      source.step![0].component![0].site = { reference: { reference: "BodyStructure/forearm" } };
+      for (const input of referenceViews(source)) expect(hasUntranslatedText(input, "th")).toBe(false);
+    });
+
+    it.each([
+      { coding: [{ system: SNOMED, code: "368208006", display: "Left upper arm structure" }] },
+      { coding: [{ display: "Selected clinic site label",
+        _display: withPrimitiveTranslation(undefined, "th", "ตำแหน่งที่คลินิกเลือก") }] }
+    ])("does not audit an unused site reference when the selected concept supplies wording %#", concept => {
+      const source: FhirR6DosageInstruction = { step: [{ component: [{ ...tablet(), site: {
+        concept, reference: { reference: "BodyStructure/forearm", display: "Unused clinic site label" }
+      } }] }] };
+      for (const input of referenceViews(source)) expect(hasUntranslatedText(input, "th")).toBe(false);
+    });
+
+    it.each(["ordered", "calculated"])("recognizes the formatter's standard %s amount role", code => {
+      const source: FhirDosage = { ...tablet(), doseAndRate: [{
+        type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code,
+          display: code[0].toUpperCase() + code.slice(1) }] },
+        doseQuantity: { value: 1, unit: "tab" }
+      }] };
+      for (const input of nativeAndWire(source))
+        for (const locale of ["en", "th"]) expect(hasUntranslatedText(input, locale)).toBe(false);
+      source.doseAndRate![0].type!.text = "Dose selected for the loading phase";
+      for (const input of nativeAndWire(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
+      source.doseAndRate![0].type!._text = withPrimitiveTranslation(undefined, "th", "ขนาดยาที่เลือกสำหรับระยะเริ่มต้น");
+      for (const input of nativeAndWire(source)) expect(hasUntranslatedText(input, "th")).toBe(false);
+    });
+
+    it("keeps a custom role code subject to wording coverage", () => {
+      const source: FhirDosage = { ...tablet(), doseAndRate: [{
+        type: { coding: [{ system: "urn:clinic:amount-role", code: "ordered", display: "Ordered" }] },
+        doseQuantity: { value: 1, unit: "tab" }
+      }] };
+      for (const input of nativeAndWire(source)) expect(hasUntranslatedText(input, "th")).toBe(true);
+    });
+  });
+});
+
+describe("located PRN wording", () => {
+  const variants = [
+    ["left eye pain", "ปวดตาซ้าย", "22253000:363698007=1290031003", "left eye", "ตาซ้าย"],
+    ["right eye pain", "ปวดตาขวา", "22253000:363698007=1290032005", "right eye", "ตาขวา"],
+    ["pain in both eyes", "ปวดตาทั้งสองข้าง", "22253000:363698007=40638003", "both eyes", "ตาทั้งสองข้าง"],
+    ["eye pain", "ปวดตา", "41652007", "eye", "ปวดตา"]
+  ] as const;
+  const parseReason = (text: string, locale: string) => parseSig("1 tab po pc prn " + text,
+    { locale, smartMealExpansion: true, enableMealDashSyntax: true });
+
+  it.each(variants)("retains the same bilingual finding for %s / %s", (english, thai, code, enSite, thSite) => {
+    const a = parseReason(english, "en-US"), b = parseReason(thai, "th-TH");
+    for (const parsed of [a, b]) {
+      expect(parsed.count).toBe(1);
+      for (const input of [parsed, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+        const course = importCanonicalCourse("items" in input ? input.fhirNext : input);
+        const reason = course.stages[0].administrations[0].syntax?.prn?.reason;
+        expect(reason?.coding?.code).toBe(code);
+        const direct = importCanonicalCourse(input);
+        expect(direct.stages[0].administrations[0].syntax?.prn?.reason?.coding?.code).toBe(code);
+        expect(hasUntranslatedText(input, "en-US")).toBe(false);
+        expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+        // The parser batch supports import and audit; its native course is the formatter input.
+        const preview = "items" in input ? input.meta.canonical.course! : input;
+        const en = formatSig(preview, "long", { locale: "en" });
+        const th = formatSig(preview, "long", { locale: "th" });
+        expect(en).toMatch(new RegExp("\\bas needed for (?:" + enSite + " pain|pain (?:at|in) (?:the )?" + enSite + ")\\b", "iu"));
+        expect(th).toMatch(new RegExp("ใช้เมื่อปวด(?:ที่)?" + thai.slice("ปวด".length), "u"));
+        if (english === "eye pain") {
+          expect(en).not.toMatch(/\b(?:left|right|both|bilateral)\b/iu);
+          expect(th).not.toMatch(/ซ้าย|ขวา|ทั้งสอง|สองข้าง/u);
+        }
+      }
+      expect(formatSig(parsed.fhir, "long", { locale: "en" })).toContain(enSite);
+      expect(formatSig(parsed.fhir, "long", { locale: "th" })).toContain(thSite);
+    }
+    for (const [left, right] of [[a, b], [fresh(a.fhir), fresh(b.fhir)], [fresh(a.fhirNext), fresh(b.fhirNext)]]) {
+      const combined = combineMultilingualDosages({ "en-US": left, "th-TH": right });
+      expect(combined.ok).toBe(true);
+      if (combined.ok) {
+        expect(hasUntranslatedText(combined.fhir, "en-US")).toBe(false);
+        expect(hasUntranslatedText(combined.fhir, "th-TH")).toBe(false);
+      }
+    }
+  });
+
+  it.each([[0, 1], [0, 2], [0, 3], [1, 2], [1, 3], [2, 3]])(
+    "keeps finding variants %i and %i clinically distinct", (left, right) => {
+      const a = parseReason(variants[left][0], "en-US"), b = parseReason(variants[right][1], "th-TH");
+      const combined = combineMultilingualDosages({ "en-US": a, "th-TH": b });
+      expect(combined.ok).toBe(false);
+      if (!combined.ok) expect(combined.conflicts.some(conflict => conflict.reason === "different-meaning")).toBe(true);
+    });
+
+  it.each([
+    ["severe left eye pain", "22253000:363698007=1290031003"],
+    ["right eye pain", "22253000:363698007=1290031003"],
+    ["left eye pain", "41652007"]
+  ])("retains uncovered or inconsistent wording %s", (text, code) => {
+    const dosage = { ...tablet(), asNeeded: true,
+      asNeededFor: [{ text, coding: [{ system: SNOMED, code }] }] };
+    for (const input of wireInputs(dosage))
+      for (const locale of ["en-US", "th-TH"]) expect(hasUntranslatedText(input, locale)).toBe(true);
+  });
+});
+
+
+describe("selected rendering and translation obligations", () => {
+  it("preserves a caller's complete qualified Coding and reason translations", () => {
+    const definition = { text: "localized itching", i18n: { en: "localized itching", th: "อาการคันเฉพาะที่" },
+      coding: { system: SNOMED, code: "418363000:363698007=66480008", display: "Itching of left forearm",
+        i18n: { en: "Itching of left forearm", th: "คันบริเวณปลายแขนซ้าย" } } };
+    const saved = JSON.stringify(definition);
+    const parsed = parseSig("Apply 1 g daily prn localized itching", { locale: "en",
+      prnReasonMap: { "localized itching": definition } });
+    const prn = parsed.items[0].meta.canonical?.clauses[0].prn;
+    expect(prn?.reason?.coding?.i18n).toEqual(definition.coding.i18n);
+    expect(prn?.reasons?.[0].i18n).toEqual(definition.i18n);
+    expect(JSON.stringify(definition)).toBe(saved);
+    for (const input of [importCanonicalCourse(parsed), fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("อาการคันเฉพาะที่");
+    }
+  });
+
+  it("keeps inherited reason-text translations off the site-qualified Coding", () => {
+    const parsed = parseSig("Apply 1 g to left forearm daily prn itching");
+    const saved = JSON.stringify(parsed);
+    const prn = parsed.items[0].meta.canonical?.clauses[0].prn;
+    expect(prn?.reason?.coding?.code).toBe("418363000:363698007=66480008");
+    expect(prn?.reason?.coding?.i18n).toBeUndefined();
+    expect(prn?.reasons?.[0].coding?.i18n).toBeUndefined();
+    expect(prn?.reasons?.[0].i18n?.th).toBe("คัน");
+    for (const input of [importCanonicalCourse(parsed), fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("left forearm");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ปลายแขนซ้าย");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/\bas needed for itching(?: of| at| in| to)? (?:the )?left forearm\b/iu);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toMatch(/ใช้เมื่อคัน\s+บริเวณปลายแขนซ้าย/u);
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it.each([false, true])("audits the rendered site coding regardless of order: %s", reverse => {
+    const codings = [
+      { system: "urn:clinic:site", code: "local-eye", display: "Clinic target label" },
+      { system: SNOMED, code: "1290031003", display: "Structure of left eye" }
+    ];
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+      site: { coding: reverse ? codings.slice().reverse() : codings } };
+    const native = importCanonicalCourse(row), wire = projectCanonicalCourse(native);
+    for (const input of [native, fresh(wire.fhir), fresh(wire.fhirNext)]) {
+      const saved = JSON.stringify(input);
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(text).toContain("ตาซ้าย");
+      expect(text).not.toContain("Clinic target label");
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it.each([
+    { unit: "มล.", en: true, th: false },
+    { unit: "mL", en: false, th: false },
+    { unit: "มิลลิลิตร", en: true, th: false },
+    { unit: "millilitres", en: false, th: true },
+    { unit: "custom vial", en: true, th: true }
+  ])("audits the verbatim carrier-volume unit $unit", ({ unit, en, th }) => {
+    const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 500, unit: "mg" } }],
+      extension: [{ url: "urn:ezmedicationinput:StructureDefinition:medication-infusion-carrier-volume",
+        valueQuantity: { value: 100, unit, system: "http://unitsofmeasure.org", code: "mL" } }] };
+    const native = importCanonicalCourse(row), wire = projectCanonicalCourse(native);
+    for (const input of [native, fresh(wire.fhir), fresh(wire.fhirNext)]) {
+      const saved = JSON.stringify(input);
+      expect(importCanonicalCourse(input).stages[0].administrations[0].carrierVolume)
+        .toMatchObject({ value: 100, unit, code: "mL" });
+      for (const [locale, expected] of [["en", en], ["th", th]] as const) {
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain("100 " + unit);
+        expect(hasUntranslatedText(input, locale), locale).toBe(expected);
+      }
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+  });
+
+  it("retains an authored threshold when the registered adapter omits measurement realization", () => {
+    const locale = "qmf", original = getInstructionActionLocaleAdapter("en");
+    const text = "sbp > 140 mmHg";
+    const graph = { sourceText: "Contact clinic if " + text, sourceLocale: "en",
+      actions: parseInstructionActions("Contact clinic"), relations: [{
+        kind: AdviceRelation.If, toActionIndex: 0,
+        condition: { role: AdviceArgumentRole.Condition, text, normalized: text,
+          measurement: { kind: "measurement" as const, name: "sbp", operation: "gt" as const,
+            value: 140, unit: "mmHg", text } }
+      }] };
+    registerInstructionActionLocaleAdapter({ ...original, locale, renderConditionMeasurement: undefined });
+    try {
+      expect(realizeInstructionGraph(graph, locale)).toContain(text);
+      const row: FhirDosage = { ...tablet(), extension: [buildInstructionGraphExtension(graph)!] };
+      const native = importCanonicalCourse(row), wire = projectCanonicalCourse(native);
+      for (const input of [native, fresh(wire.fhir), fresh(wire.fhirNext)]) {
+        const saved = JSON.stringify(input);
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase())
+          .toContain(text.toLowerCase());
+        for (const standard of ["en", "th"]) {
+          const formatted = formatSig(input, "long", { locale: standard, realizationMode: "normalized" });
+          expect(formatted).toContain("140");
+          expect(formatted).toContain("mmHg");
+        }
+        expect(JSON.stringify(input)).toBe(saved);
+      }
+    } finally { registerInstructionActionLocaleAdapter({ ...original, locale }); }
+  });
+});
+
+
+it("keeps explicit Coding primitive translations ahead of reason fallback", () => {
+  const display = withPrimitiveTranslation(undefined, "th", "คันบริเวณปลายแขนซ้าย");
+  const definition = { text: "localized itching",
+    i18n: { en: "localized itching", th: "อาการคันเฉพาะที่" },
+    coding: { system: SNOMED, code: "418363000:363698007=66480008",
+      display: "localized itching", _display: display } };
+  const saved = JSON.stringify(definition);
+  const parsed = parseSig("Apply 1 g daily prn localized itching", { locale: "en",
+    prnReasonMap: { "localized itching": definition } });
+  const sourceReason = parsed.items[0].meta.canonical?.clauses[0].prn?.reason;
+  expect(sourceReason?.coding?._display).toEqual(display);
+  expect(sourceReason?.coding?.i18n?.th).toBe("คันบริเวณปลายแขนซ้าย");
+  expect(parsed.items[0].meta.canonical?.clauses[0].prn?.reasons?.[0].i18n?.th).toBe("อาการคันเฉพาะที่");
+  for (const input of [importCanonicalCourse(parsed), fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+    const before = JSON.stringify(input), course = importCanonicalCourse(input);
+    const projected = projectCanonicalCourse(course).fhir[0].asNeededFor?.[0];
+    expect(getPrimitiveTranslation(projected?.coding?.[0]._display, "th")).toBe("คันบริเวณปลายแขนซ้าย");
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+      .toContain("อาการคันเฉพาะที่");
+    expect(course.stages[0].administrations[0].amounts?.[0].quantity)
+      .toMatchObject({ value: 1, unit: "g" });
+    expect(JSON.stringify(input)).toBe(before);
+  }
+  expect(JSON.stringify(definition)).toBe(saved);
+});
+
+
+describe("authored headers and safety wording coverage", () => {
+  it("audits an independently authored course instruction without stages", () => {
+    const course = { kind: "course" as const, instruction: "Use the blue bottle", stages: [] };
+    const before = JSON.stringify(course);
+    expect(formatSig(course, "long", { locale: "th", realizationMode: "normalized" })).toContain("Use the blue bottle");
+    expect(hasUntranslatedText(course, "th")).toBe(true);
+    expect(JSON.stringify(course)).toBe(before);
+  });
+
+  it.each([false, true])("audits an independent header beside timing-only components: translated=%s", translated => {
+    const source: FhirR6DosageInstruction = {
+      renderedInstruction: "Use the blue bottle",
+      ...(translated ? { _renderedInstruction: withPrimitiveTranslation(undefined, "th", "ใช้ขวดสีฟ้า") } : {}),
+      step: [{ component: [{ timing: { repeat: { timeOfDay: ["08:00:00"] } } }] }]
+    };
+    for (const input of [source, importCanonicalCourse(source), fresh(toFhirR5Dosages(source))]) {
+      const before = JSON.stringify(input);
+      expect(hasUntranslatedText(input, "th")).toBe(!translated);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain(translated ? "ใช้ขวดสีฟ้า" : "Use the blue bottle");
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts?.length ?? 0).toBe(0);
+      expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it("does not audit the generated narrative as independent directions", () => {
+    const parsed = parseSig("Take 1 tablet orally twice daily");
+    for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("Take");
+    }
+    const coordinated = parseSig("Instill 1 drop in the left eye and right 2 drops daily, at 8 am");
+    const directR5 = fresh(coordinated.fhir), before = JSON.stringify(directR5);
+    for (const locale of ["en", "th"] as const) {
+      for (const style of ["short", "long"] as const) {
+        const text = formatSig(directR5, style, { locale, realizationMode: "normalized" });
+        expect(text).not.toMatch(/Current:|original directions:|ปัจจุบัน:|ข้อความเดิม:/u);
+        expect(text).toMatch(locale === "th" ? /1 หยด/u : /1 drop/u);
+        expect(text).toMatch(locale === "th" ? /2 หยด/u : /2 drop/u);
+        expect(text).toContain(locale === "th" ? "ตาซ้าย" : "left eye");
+        expect(text).toContain(locale === "th" ? "ตาขวา" : "right eye");
+        const directions = text.split(/;|[.,](?!\d)/u);
+        const leftDirections = directions.filter(part => part.includes(locale === "th" ? "ตาซ้าย" : "left eye"));
+        const rightDirections = directions.filter(part => part.includes(locale === "th" ? "ตาขวา" : "right eye"));
+        expect(leftDirections).toHaveLength(1);
+        expect(rightDirections).toHaveLength(1);
+        const dropAmounts = (direction: string) => Array.from(direction.matchAll(locale === "th"
+          ? /(?<![\d.,])([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*หยด/gu
+          : /(?<![\d.,])([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s+drops?\b/giu),
+        match => Number(match[1]));
+        expect(dropAmounts(leftDirections[0])).toStrictEqual([1]);
+        expect(dropAmounts(rightDirections[0])).toStrictEqual([2]);
+        const dailyAtEight = locale === "th" ? /วันละครั้ง\s+(?:เวลา\s+)?08:00(?![\d:])/u
+          : style === "long" ? /\bonce daily at 8:00 am\b/iu : /\b1x\/d\s+08:00(?![\d:])/u;
+        const clock = locale === "en" && style === "long" ? "8:00 am" : "08:00";
+        const clocks = /\d+:\d+(?::\d+)?(?:\s*[ap]m)?/giu;
+        expect(text.match(clocks)).toEqual([clock, clock]);
+        for (const direction of [leftDirections[0], rightDirections[0]]) {
+          expect(direction).toMatch(dailyAtEight);
+          expect(direction.match(clocks)).toEqual([clock]);
+        }
+      }
+    }
+    expect(hasUntranslatedText(directR5, "th")).toBe(false);
+    expect(JSON.stringify(directR5)).toBe(before);
+  });
+
+  it.each([
+    { owner: "course", translated: false }, { owner: "course", translated: true },
+    { owner: "step", translated: false }, { owner: "step", translated: true },
+    { owner: "component", translated: false }, { owner: "component", translated: true }
+  ])("uses the supplied safety action wording at $owner scope: translated=$translated", ({ owner, translated }) => {
+    const policy = { ifExceeded: "Contact the clinic",
+      ...(translated ? { _ifExceeded: withPrimitiveTranslation(undefined, "th", "ติดต่อคลินิก") } : {}) };
+    const source: FhirR6DosageInstruction = {
+      ...(owner === "course" ? { safety: policy } : {}),
+      step: [{ ...(owner === "step" ? { safety: policy } : {}),
+        component: [{ ...tablet(), ...(owner === "component" ? { safety: policy } : {}) }] }]
+    };
+    for (const input of [source, importCanonicalCourse(source), fresh(toFhirR5Dosages(source))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(hasUntranslatedText(input, "th")).toBe(!translated);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain(translated ? "ติดต่อคลินิก" : "Contact the clinic");
+      if (translated) expect(th).not.toContain("Contact the clinic");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Contact the clinic");
+      expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      const wire = projectCanonicalCourse(course).fhirNext;
+      const policies = [wire.safety, ...(wire.step ?? []).flatMap(step =>
+        [step.safety, ...step.component.map(component => component.safety)])];
+      const retained = policies.find(policy => policy?.ifExceeded === "Contact the clinic");
+      expect(retained?.ifExceeded).toBe("Contact the clinic");
+      if (translated) expect(getPrimitiveTranslation(retained?._ifExceeded, "th")).toBe("ติดต่อคลินิก");
+      // R6 dosdet-2 lifts sole-step safety; its retained owner must reopen as the same stage.
+      for (const recovered of [course, importCanonicalCourse(fresh(wire))]) {
+        expect(recovered.safety?.ifExceeded).toBe(owner === "course" ? "Contact the clinic" : undefined);
+        expect(recovered.stages[0].safety?.ifExceeded).toBe(owner === "step" ? "Contact the clinic" : undefined);
+        expect(recovered.stages[0].administrations[0].safety?.ifExceeded)
+          .toBe(owner === "component" ? "Contact the clinic" : undefined);
+        const member = recovered.stages[0].administrations[0];
+        const ownedSource = (owner === "course" ? recovered.provenance?.data.safety
+          : owner === "step" ? recovered.stages[0].provenance?.safety
+          : member.provenance?.data.safety ?? member.provenance?.retained?.safety) as typeof policy | undefined;
+        if (translated) expect(getPrimitiveTranslation(ownedSource?._ifExceeded, "th")).toBe("ติดต่อคลินิก");
+        if (translated) expect(formatSig(recovered, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain("ติดต่อคลินิก");
+      }
+      if (owner === "course") {
+        expect(th).toContain("ตลอดแผนการใช้ยานี้:");
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Across this course:");
+      } else if (owner === "step") {
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en).toContain("Within this stage: If the limit is exceeded: Contact the clinic");
+        expect(th).toContain("ในขั้นตอนนี้: หากเกินขีดจำกัด: " + (translated ? "ติดต่อคลินิก" : "Contact the clinic"));
+        expect(en.split("Contact the clinic")).toHaveLength(2);
+        expect(th.split(translated ? "ติดต่อคลินิก" : "Contact the clinic")).toHaveLength(2);
+      } else {
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en).toContain("If the limit is exceeded: Contact the clinic");
+        expect(th).toContain("หากเกินขีดจำกัด: " + (translated ? "ติดต่อคลินิก" : "Contact the clinic"));
+        expect(en).not.toMatch(/Across this course:|Within this stage:/u);
+        expect(th).not.toMatch(/ตลอดแผนการใช้ยานี้:|ในขั้นตอนนี้:/u);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+
+describe("selected state route and PRN wording audit", () => {
+  it.each([
+    { name: "คันช่องคลอด", locale: "en", coded: false, uncovered: true, text: "คันช่องคลอด" },
+    { name: "คันช่องคลอด", locale: "th", coded: false, uncovered: false, text: "คันช่องคลอด" },
+    { name: "vaginal itching", locale: "th", coded: false, uncovered: true, text: "vaginal itching" },
+    { name: "vaginal itching", locale: "en", coded: false, uncovered: false, text: "vaginal itching" },
+    { name: "คันช่องคลอด", locale: "en", coded: true, uncovered: false, text: "vaginal itching" }
+  ])("audits the actual state label: $name / $locale / coded=$coded", fixture => {
+    const row = tablet();
+    setDosageCondition(row, { kind: "state", name: fixture.name, text: fixture.name, expected: true,
+      ...(fixture.coded ? { finding: { system: SNOMED, code: "34363003" } } : {}) });
+    for (const input of wireInputs(row)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(hasUntranslatedText(input, fixture.locale)).toBe(fixture.uncovered);
+      expect(formatSig(input, "long", { locale: fixture.locale, realizationMode: "normalized" })).toContain(fixture.text);
+      expect(course.stages[0].administrations[0].predicate).toMatchObject({ kind: "state", name: fixture.name, expected: true });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    { code: "72607000", text: "intrathecal", uncovered: true },
+    { code: "72607000", text: undefined, uncovered: true },
+    { code: "26643006", text: undefined, uncovered: false }
+  ])("requires actual route wording in the requested locale: $code", fixture => {
+    const row: FhirDosage = { ...tablet(), route: {
+      ...(fixture.text ? { text: fixture.text } : {}), coding: [{ system: SNOMED, code: fixture.code }]
+    } };
+    for (const input of wireInputs(row)) {
+      const before = JSON.stringify(input);
+      expect(hasUntranslatedText(input, "th")).toBe(fixture.uncovered);
+      expect(hasUntranslatedText(input, "en")).toBe(false);
+      if (fixture.uncovered)
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("intrathecal");
+      expect(importCanonicalCourse(input).stages[0].administrations[0].route?.coding?.[0].code).toBe(fixture.code);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each([
+    { display: "คันแผล", en: "wound itching", th: "คันแผล", uncovered: false },
+    { display: "itching", en: "itching", th: "คัน", uncovered: false },
+    { display: undefined, en: "itching", th: "คัน", uncovered: false },
+    { display: "คันแผลรุนแรง", en: "คันแผลรุนแรง", th: "คันแผลรุนแรง", uncovered: true }
+  ])("keeps the complete supplied PRN display: $display", fixture => {
+    const row: FhirDosage = { ...tablet(), asNeeded: true, asNeededFor: [
+      { coding: [{ system: SNOMED, code: "418363000", ...(fixture.display ? { display: fixture.display } : {}) }] }
+    ] };
+    const native = importCanonicalCourse([row]), projection = projectCanonicalCourse(native);
+    for (const input of [native, fresh(projection.fhir), fresh(projection.fhirNext)]) {
+      const before = JSON.stringify(input);
+      for (const locale of ["en", "th"] as const) {
+        expect(hasUntranslatedText(input, locale)).toBe(fixture.uncovered);
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(fixture[locale]);
+        if (fixture.display === "itching" || fixture.display === undefined)
+          expect(formatSig(input, "long", { locale, realizationMode: "normalized" }))
+            .not.toContain(locale === "en" ? "wound" : "แผล");
+      }
+      const reason = projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].asNeededFor?.[0];
+      expect(reason?.coding?.[0].code).toBe("418363000");
+      expect(reason?.coding?.[0].display).toBe(fixture.display);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+
+describe("FULL621116 selected wording and authored translation obligations", () => {
+  const translated = (text: string) => withPrimitiveTranslation(undefined, "th", text);
+  const course = (component: NonNullable<NonNullable<FhirR6DosageInstruction["step"]>[number]["component"]>[number]): FhirR6DosageInstruction =>
+    ({ step: [{ component: [component] }] });
+  const views = (input: FhirR6DosageInstruction) => {
+    const native = importCanonicalCourse(input), projected = projectCanonicalCourse(native);
+    return [input, native, fresh(projected.fhir), fresh(projected.fhirNext)];
+  };
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4,
+    frequencyDefaults: { byFrequency: { "freq:2/d": ["08:00", "20:00"] } } };
+  const scheduled = (input: MultilingualDosageInput) => {
+    expect(nextDueDoses(input, query)).toEqual([
+      "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+      "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 4, unit: "tab" });
+  };
+
+  it.each(["display", "translation-only", "whole-concept"] as const)(
+    "retains the selected coded route translation: %s", kind => {
+      const source = course({ ...tablet(), route: {
+        ...(kind === "whole-concept" ? { text: "Clinic route wording", _text: translated("วิธีให้ยาตามคลินิก") } : {}),
+        coding: [{ system: SNOMED, code: "26643006",
+          ...(kind !== "translation-only" ? { display: "Oral route" } : {}),
+          _display: translated("ทางปากตามฉลากคลินิก") }]
+      } });
+      const seed = JSON.stringify(source);
+      for (const input of views(source)) {
+        const before = JSON.stringify(input);
+        for (const style of ["short", "long"] as const) {
+          expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
+            .toContain(kind === "whole-concept" ? "วิธีให้ยาตามคลินิก" : "ทางปากตามฉลากคลินิก");
+          expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" }))
+            .toContain(kind === "whole-concept" ? "Clinic route wording" : style === "short" ? "PO" : "orally");
+        }
+        expect(importCanonicalCourse(input).stages[0].administrations[0].route).toEqual(source.step![0].component![0].route);
+        expect(hasUntranslatedText(input, "th")).toBe(false);
+        scheduled(input);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(source)).toBe(seed);
+    });
+
+  it.each(["translated-description", "raw-description", "expression", "reference"] as const)(
+    "localizes only a selected expression description without changing its audit contract: %s", kind => {
+      const expression = {
+        language: "text/fhirpath", description: "See renal dosing protocol",
+        ...(kind !== "raw-description" ? { _description: translated("ดูแนวทางปรับขนาดยาตามการทำงานของไต") } : {}),
+        ...(kind === "expression" ? { expression: "dose.value" } : {}),
+        ...(kind === "reference" ? { reference: "urn:clinic:renal-dose" } : {})
+      };
+      const source = course({ doseAndRate: [{ doseExpression: expression }] }), seed = JSON.stringify(source);
+      const detail = kind === "expression" ? "dose.value" : kind === "reference" ? "urn:clinic:renal-dose" :
+        kind === "translated-description" ? "ดูแนวทางปรับขนาดยาตามการทำงานของไต" : "See renal dosing protocol";
+      for (const input of views(source)) {
+        const before = JSON.stringify(input);
+        for (const style of ["short", "long"] as const)
+          expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" })).toContain(detail);
+        expect(importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0].expression).toEqual(expression);
+        expect(hasUntranslatedText(input, "th")).toBe(kind === "raw-description");
+        expect(nextDueDoses(input, query)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toThrow(/calculated dose\/rate expression/);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(source)).toBe(seed);
+    });
+
+  it("renders the translated numeric limit note and preserves its original safety value", () => {
+    const limit = { scope: "dosage" as const, valueInteger: 4, text: "Count the extra blue tablets too",
+      _text: translated("นับเม็ดสีฟ้าเพิ่มเติมด้วย") };
+    const source: FhirR6DosageInstruction = { ...course(tablet()), safety: { doseLimit: [limit] } };
+    const seed = JSON.stringify(source);
+    for (const input of views(source)) {
+      const before = JSON.stringify(input);
+      for (const style of ["short", "long"] as const) {
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        expect(th).toContain("ให้ยา 4 ครั้ง (นับเม็ดสีฟ้าเพิ่มเติมด้วย)");
+        expect(th).not.toContain(limit.text);
+        expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" })).toContain(limit.text);
+      }
+      expect(importCanonicalCourse(input).safety?.limits?.[0]).toMatchObject({ scope: "dosage", count: 4, text: limit.text });
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      scheduled(input);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(source)).toBe(seed);
+  });
+
+  it.each(["authored-target", "translated-target", "registered-target"] as const)(
+    "audits the separately displayed PRN spatial target: %s", kind => {
+      const target = kind === "registered-target"
+        ? { text: "left eye", coding: [{ system: SNOMED, code: "1290031003", display: "Left eye" }] }
+        : { text: "the skin around the dressing",
+          ...(kind === "translated-target" ? { _text: translated("ผิวหนังรอบวัสดุปิดแผล") } : {}) };
+      const source = course({ ...tablet(), asNeeded: true, asNeededFor: [
+        { text: "Pain", _text: translated("ปวด"), coding: [pain],
+          extension: [{ url: "urn:ezmedicationinput:body-site-spatial-relation", extension: [
+            { url: "relationText", valueString: "around" }, { url: "target", valueCodeableConcept: target }
+          ] }] }
+      ] });
+      const seed = JSON.stringify(source);
+      for (const input of views(source)) {
+        const before = JSON.stringify(input);
+        for (const style of ["short", "long"] as const)
+          expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" })).toContain(
+            kind === "registered-target" ? "ตาซ้าย" : kind === "translated-target" ? "ผิวหนังรอบวัสดุปิดแผล" : target.text);
+        expect(hasUntranslatedText(input, "th")).toBe(kind === "authored-target");
+        expect(importCanonicalCourse(input).stages[0].administrations[0].asNeeded).toBe(true);
+        scheduled(input);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(source)).toBe(seed);
+    });
+
+  describe("FULL621167 PRN locale and separate administration target", () => {
+    it("keeps a reason supplied only by a qualified display translation", () => {
+      const source = "Pain at the drain site", target = "ปวดบริเวณสายระบาย";
+      for (const complete of [false, true]) {
+        const base = withPrimitiveTranslation(undefined, "en", source);
+        const coding = { system: SNOMED, code: "22253000",
+          _display: complete ? withPrimitiveTranslation(base, "th", target) : base };
+        for (const input of views(course({ ...tablet(), asNeeded: true, asNeededFor: [{ coding: [coding] }] }))) {
+          expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(complete ? target : source);
+          expect(hasUntranslatedText(input, "th")).toBe(!complete);
+        }
+      }
+    });
+
+    it.each(["whole-display", "concept-first", "qualified"] as const)(
+      "uses only complete PRN Coding translations: %s", kind => {
+        const label = kind === "qualified" ? "Pain at the drain site while standing" : "Pain at the drain site";
+        const concept = withPrimitiveTranslation(undefined, "en", label);
+        const source = course({ ...tablet(), asNeeded: true, asNeededFor: [{
+          text: label,
+          _text: kind === "concept-first" ? withPrimitiveTranslation(concept, "th", "ปวดบริเวณสายระบายตามคำสั่ง") : concept,
+          coding: [{ system: "urn:clinic:symptom", code: "drain-site-pain", display: "Pain at the Drain Site",
+            _display: translated("ปวดบริเวณสายระบาย") }]
+        }] });
+        const seed = JSON.stringify(source);
+        for (const input of views(source)) {
+          const before = JSON.stringify(input);
+          for (const style of ["short", "long"] as const) {
+            const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+            expect(th).toContain(kind === "qualified" ? label :
+              kind === "concept-first" ? "ปวดบริเวณสายระบายตามคำสั่ง" : "ปวดบริเวณสายระบาย");
+            if (kind !== "qualified") expect(th).not.toContain(label);
+          }
+          expect(hasUntranslatedText(input, "th")).toBe(kind === "qualified");
+          expect(hasUntranslatedText(input, "en")).toBe(false);
+          expect(importCanonicalCourse(input).stages[0].administrations[0].asNeeded).toBe(true);
+          scheduled(input);
+          expect(JSON.stringify(input)).toBe(before);
+        }
+        expect(JSON.stringify(source)).toBe(seed);
+      });
+
+    it.each(["regional", "regional-and-base", "base"] as const)(
+      "realizes the requested PRN regional translation with base fallback: %s", kind => {
+        const companion = kind === "regional" ? withPrimitiveTranslation(undefined, "th-TH", "ปวดบริเวณสายระบายเฉพาะที่") :
+          kind === "base" ? translated("ปวดบริเวณสายระบาย") :
+          withPrimitiveTranslation(translated("ปวดบริเวณสายระบาย"), "th-TH", "ปวดบริเวณสายระบายเฉพาะที่");
+        const source = course({ ...tablet(), asNeeded: true, asNeededFor: [{
+          text: "Pain at the drain site", _text: companion,
+          coding: [{ system: "urn:clinic:symptom", code: "drain-site-pain", display: "Pain at the drain site" }]
+        }] });
+        const seed = JSON.stringify(source);
+        for (const input of views(source)) {
+          const before = JSON.stringify(input);
+          for (const style of ["short", "long"] as const) {
+            const th = formatSig(input, style, { locale: "th-TH", realizationMode: "normalized" });
+            expect(th).toContain(kind === "base" ? "ปวดบริเวณสายระบาย" : "ปวดบริเวณสายระบายเฉพาะที่");
+            if (kind === "base") expect(th).not.toContain("ปวดบริเวณสายระบายเฉพาะที่");
+            expect(th).not.toContain("Pain at the drain site");
+          }
+          expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+          expect(importCanonicalCourse(input).stages[0].administrations[0].asNeeded).toBe(true);
+          scheduled(input);
+          expect(JSON.stringify(input)).toBe(before);
+        }
+        expect(JSON.stringify(source)).toBe(seed);
+      });
+
+    it.each(["authored-target", "translated-target", "registered-target"] as const)(
+      "audits the separate administration spatial target without a site concept: %s", kind => {
+        const target = kind === "registered-target"
+          ? { text: "left eye", coding: [{ system: SNOMED, code: "1290031003", display: "Left eye" }] }
+          : { text: "the blue dressing",
+            ...(kind === "translated-target" ? { _text: translated("วัสดุปิดแผลสีฟ้า") } : {}) };
+        const source = course({ ...tablet(), route: { coding: [{ system: SNOMED, code: "6064005" }] },
+          method: { coding: [{ system: SNOMED, code: "738991002" }] },
+          doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+          site: { extension: [{ url: "urn:ezmedicationinput:body-site-spatial-relation", extension: [
+            { url: "relationText", valueString: "around" }, { url: "target", valueCodeableConcept: target }
+          ] }] }
+        });
+        const seed = JSON.stringify(source);
+        for (const input of views(source)) {
+          const before = JSON.stringify(input), administration = importCanonicalCourse(input).stages[0].administrations[0];
+          expect(administration.target?.text).toBeUndefined();
+          expect(administration.target?.coding).toBeUndefined();
+          expect(administration.siteSpatialRelation).toMatchObject({ relationText: "around", targetText: target.text });
+          if (kind === "registered-target") expect(administration.siteSpatialRelation?.targetCoding)
+            .toMatchObject({ system: SNOMED, code: "1290031003" });
+          if (kind === "translated-target") expect(administration.siteSpatialRelation?.targetConcept).toEqual(target);
+          for (const style of ["short", "long"] as const)
+            expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" })).toContain(
+              kind === "registered-target" ? "ตาซ้าย" : kind === "translated-target" ? "วัสดุปิดแผลสีฟ้า" : target.text);
+          expect(hasUntranslatedText(input, "th")).toBe(kind === "authored-target");
+          expect(nextDueDoses(input, query)).toEqual([
+            "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+            "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+          ]);
+          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+            .toMatchObject({ totalUnits: 4, unit: "g" });
+          expect(JSON.stringify(input)).toBe(before);
+        }
+        expect(JSON.stringify(source)).toBe(seed);
+      });
+  });
+
+});
+
+describe("review621209 selected unit and route wording obligations", () => {
+  const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+    timeZone: "UTC", limit: 2, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+  const base = (): FhirDosage => ({ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    route: { coding: [{ system: SNOMED, code: "26643006" }] },
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } });
+  const independent = (row: FhirDosage): MultilingualDosageInput[] => {
+    const course = importCanonicalCourse(fresh(row)), projected = projectCanonicalCourse(course);
+    return [course, fresh(projected.fhir), fresh(projected.fhirNext)];
+  };
+  const clinical = (input: MultilingualDosageInput, unit = "tab") => {
+    const course = importCanonicalCourse(input), members = course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit });
+    expect(nextDueDoses(input, options)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 2, unit });
+    return members[0];
+  };
+  it.each(["day", "d", "clinic cycle"])("audits the actual maximum-period wording %s", unit => {
+    const row = base();
+    row.maxDosePerPeriod = [{ numerator: { value: 2, unit: "tab" }, denominator: {
+      value: 1, unit, ...(unit === "clinic cycle" ? {} : { system: "http://unitsofmeasure.org", code: "d" })
+    } }];
+    for (const input of independent(row)) {
+      const before = JSON.stringify(input), member = clinical(input);
+      expect(member.limits?.[0].period).toMatchObject({ value: 1, unit });
+      expect(hasUntranslatedText(input, "th")).toBe(unit === "clinic cycle");
+      for (const style of ["short", "long"] as const)
+        expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
+          .toContain(unit === "clinic cycle" ? "1 clinic cycle" : "1 วัน");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each(["code-only", "canonical", "qualified", "translated"])("audits the complete supplied route Coding %s", kind => {
+    const row = base(), coding = row.route!.coding![0];
+    if (kind !== "code-only") coding.display = kind === "canonical" ? "Oral route" : "Oral route using the supplied syringe";
+    if (kind === "translated") coding._display = withPrimitiveTranslation(undefined, "th", "ให้ยาทางปากด้วยกระบอกที่ให้มา");
+    for (const input of independent(row)) {
+      const before = JSON.stringify(input), member = clinical(input);
+      expect(member.route?.coding?.[0].code).toBe("26643006");
+      expect(hasUntranslatedText(input, "th")).toBe(kind === "qualified");
+      if (kind === "translated") for (const style of ["short", "long"] as const)
+        expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
+          .toContain("ให้ยาทางปากด้วยกระบอกที่ให้มา");
+      if (kind === "qualified") for (const style of ["short", "long"] as const)
+        expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" }))
+          .toContain("Oral route using the supplied syringe");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each(["หน่วยปลายนิ้ว", "FTU", "fingertip units"])("audits retained primary unit wording in English: %s", unit => {
+    const row = base(); row.doseAndRate![0].doseQuantity!.unit = unit;
+    for (const input of independent(row)) {
+      const before = JSON.stringify(input); clinical(input, unit);
+      expect(hasUntranslatedText(input, "en")).toBe(unit === "หน่วยปลายนิ้ว");
+      for (const style of ["short", "long"] as const)
+        expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" })).toContain(unit);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+  it.each([false, true])("uses the supplied primary-unit translation when selected: %s", translated => {
+    const row = base(), quantity = row.doseAndRate![0].doseQuantity!;
+    quantity.unit = "measuring scoop";
+    if (translated) quantity._unit = withPrimitiveTranslation(undefined, "th", "ช้อนตวงยา");
+    for (const input of independent(row)) {
+      const before = JSON.stringify(input), member = clinical(input, "measuring scoop");
+      expect(hasUntranslatedText(input, "th")).toBe(!translated);
+      if (translated) expect(getPrimitiveTranslation(
+        (member.amounts[0].quantity as FhirR6SimpleQuantity)._unit, "th")).toBe("ช้อนตวงยา");
+      for (const style of ["short", "long"] as const) {
+        const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+        expect(th).toContain(translated ? "ช้อนตวงยา" : "measuring scoop");
+        if (translated) expect(th).not.toContain("measuring scoop");
+        expect(formatSig(input, style, { locale: "en", realizationMode: "normalized" })).toContain("measuring scoop");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+
+describe("FULL621260 selected route and normalized unit owners", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2,
+    frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } } };
+  const row = (): FhirDosage => ({ doseAndRate: [{ doseQuantity: {
+    value: 5, unit: "mg", system: "http://unitsofmeasure.org", code: "mg"
+  } }], timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } });
+  const forms = (input: FhirDosage) => {
+    const course = importCanonicalCourse(fresh(input));
+    return [course, fresh([input]), fresh(projectCanonicalCourse(course).fhirNext)];
+  };
+  const clinical = (input: MultilingualDosageInput) => {
+    const member = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 5, unit: "mg", code: "mg" });
+    expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 10, unit: "mg" });
+    return member;
+  };
+  it.each([false, true])("keeps coded normalized unit identity beside selected translation: %s", translated => {
+    const input = row(), quantity = input.doseAndRate![0].doseQuantity!;
+    if (translated) quantity._unit = withPrimitiveTranslation(
+      withPrimitiveTranslation({ id: "unit-note" }, "en", "milligrams (mg)"), "th", "มิลลิกรัม (mg)");
+    const saved = fresh(input);
+    for (const value of forms(input)) {
+      const before = fresh(value); clinical(value);
+      const projected = projectCanonicalCourse(importCanonicalCourse(value)).fhir[0];
+      expect(projected.doseAndRate![0].doseQuantity).toEqual(quantity);
+      for (const locale of ["en", "th"]) {
+        const parsed = fromFhirDosage(fresh(projected), { locale, realizationMode: "normalized" });
+        expect(parsed.meta.normalized).toMatchObject({
+          unit: "mg", unitKind: "metric", unitSemantics: { unit: "mg", kind: "metric" }
+        });
+        if (translated) for (const style of ["short", "long"] as const) {
+          expect(formatSig(value, style, { locale, realizationMode: "normalized" }))
+            .toContain(locale === "en" ? "milligrams (mg)" : "มิลลิกรัม (mg)");
+        }
+        expect(parsed.fhir).toEqual(projected);
+      }
+      expect(value).toEqual(before);
+    }
+    expect(input).toEqual(saved);
+  });
+
+  it.each(["concept-untranslated", "concept-translated", "display-only", "canonical"] as const)(
+    "audits the selected complete route wording: %s", mode => {
+    const input = row(), text = mode === "canonical" ? "Intravenous route" : "intravenously through the central line";
+    input.route = { ...(mode === "display-only" ? {} : { text }), coding: [{
+      system: SNOMED, code: "47625008", display: text,
+      _display: withPrimitiveTranslation(undefined, "th", "เข้าหลอดเลือดดำผ่านสายส่วนกลาง")
+    }] };
+    if (mode === "concept-translated") input.route._text =
+      withPrimitiveTranslation(undefined, "th", "เข้าหลอดเลือดดำผ่านสายส่วนกลาง");
+    const saved = fresh(input);
+    for (const value of forms(input)) {
+      const before = fresh(value), member = clinical(value);
+      expect(member.route).toEqual(input.route);
+      expect(hasUntranslatedText(value, "th")).toBe(mode === "concept-untranslated");
+      for (const style of ["short", "long"] as const) {
+        const th = formatSig(value, style, { locale: "th", realizationMode: "normalized" });
+        if (mode === "concept-untranslated") expect(th).toContain(text);
+        else if (mode !== "canonical") expect(th).toContain("เข้าหลอดเลือดดำผ่านสายส่วนกลาง");
+        else expect(th).not.toContain("central line");
+      }
+      expect(value).toEqual(before);
+    }
+    expect(input).toEqual(saved);
+  });
+});
+
+describe("additional instruction whole-row graph ownership", () => {
+  it.each([
+    { tail: "before cover wound", translated: false, wording: "ก่อนปิดแผล" },
+    { tail: "after cover wound", translated: false, wording: "หลังปิดแผล" },
+    { tail: "before cover wound", translated: true, wording: "ก่อนปิดแผล" },
+    { tail: "after cover wound", translated: true, wording: "หลังปิดแผล" }
+  ])("audits the retained external tail $tail with complete translation=$translated", ({ tail, translated, wording }) => {
+    const graph: CanonicalInstructionGraph = {
+      sourceText: "wash hands if irritated, " + tail,
+      sourceLocale: "en",
+      actions: [{
+        force: AdviceForce.Sequence,
+        predicate: { lemma: "wash", semanticClass: "cleanse", display: "Wash", i18n: { th: "ล้าง" },
+          realizer: "site-relation", realizerConfig: { locales: { en: { directSiteObject: true } } },
+          codings: [{ system: SNOMED, code: "422152000", display: "Wash - dosing instruction imperative" },
+            { system: SNOMED, code: "785900008", display: "Rinse or wash" }] },
+        args: [{ role: AdviceArgumentRole.Site, text: "hands", normalized: "hands", conceptId: "hands",
+          coding: { system: SNOMED, code: "85562004", display: "Hand", i18n: { en: "hands", th: "มือ" } },
+          codings: [{ system: SNOMED, code: "85562004", display: "Hand", i18n: { en: "hands", th: "มือ" } }],
+          i18n: { en: "hands", th: "มือ" }, span: { start: 5, end: 10 } }],
+        span: { start: 0, end: 10 }, sourceText: "wash hands", sequenceIndex: 0,
+        authoredOccurrenceId: "0:10:wash"
+      }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "if irritated",
+        condition: { role: AdviceArgumentRole.Condition, text: "irritated", normalized: "Irritation",
+          coding: { system: SNOMED, code: "257553007", display: "Irritation" },
+          codings: [{ system: SNOMED, code: "257553007", display: "Irritation" }],
+          i18n: { th: "ระคายเคือง" }, span: { start: 14, end: 23 } },
+        span: { start: 11, end: 23 } }],
+      coverage: { understoodCharacters: 22, opaqueCharacters: 0, ratio: 1, complete: true }
+    };
+    const row: FhirDosage = {
+      extension: [buildInstructionGraphExtension(graph)],
+      patientInstruction: "wash hands if irritated",
+      additionalInstruction: [{ text: tail,
+        ...(translated ? { _text: withPrimitiveTranslation(undefined, "th", wording) } : {}) }]
+    };
+    const course = importCanonicalCourse(fresh(row)), projected = projectCanonicalCourse(course);
+    const options = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+      timeZone: "UTC", limit: 2 };
+    for (const input of [fresh(row), course, fresh(toFhirR5Dosages(projected.fhir)), fresh(projected.fhirNext)]) {
+      const before = JSON.stringify(input), imported = importCanonicalCourse(input);
+      const member = imported.stages[0].administrations[0], selected = member.syntax?.instructionGraph;
+      expect(selected?.coverage?.complete).toBe(true);
+      expect(selected?.actions).toHaveLength(1);
+      expect(selected?.actions[0]).toMatchObject({ predicate: { lemma: "wash" }, span: { start: 0, end: 10 } });
+      expect(selected?.relations).toHaveLength(1);
+      expect(selected?.relations?.[0]).toMatchObject({ kind: AdviceRelation.If, toActionIndex: 0,
+        span: { start: 11, end: 23 } });
+      expect(member.additionalInstructions?.[0].text).toBe(tail);
+      expect(nextDueDoses(input, options)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+        .toThrow("The prescribed quantity per administration is missing or contains alternative doses. Select the applicable dose before calculating supply.");
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai).toContain(translated ? wording : tail);
+      expect(thai).toContain("ล้างมือถ้าระคายเคือง.");
+      expect(hasUntranslatedText(input, "en")).toBe(false);
+      expect(hasUntranslatedText(input, "th")).toBe(!translated);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+});
+
+
+describe("FULL621331 selected wording owners", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+  const row = (unit = "mg"): FhirDosage => ({ doseAndRate: [{ doseQuantity: {
+    value: 2, unit, id: "authored-quantity"
+  } }], timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } });
+  const forms = (wire: FhirDosage | FhirR6DosageInstruction): MultilingualDosageInput[] => {
+    const course = importCanonicalCourse(fresh(wire)), projection = projectCanonicalCourse(course);
+    return [fresh(wire), course, fresh(projection.fhir), fresh(projection.fhirNext)];
+  };
+  const clinical = (input: MultilingualDosageInput, unit = "mg", supplyUnit = unit) => {
+    const member = importCanonicalCourse(input).stages[0].administrations[0];
+    expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit, id: "authored-quantity" });
+    expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(nextDueDoses(input, query)).toEqual(["2027-01-01T09:00:00+00:00", "2027-01-02T09:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 4, unit: supplyUnit });
+    return member;
+  };
+  const translated = (text: string) => withPrimitiveTranslation({ id: "supplied-translation" }, "th", text);
+  const routeLabel = "ให้ยาทางเฉพาะตามคำสั่งคลินิก";
+
+  it.each(["local", "no-code", "known", "distinct-text", "concept-translated"] as const)(
+    "preserves the selected route primitive wording for %s", mode => {
+      const source = row();
+      source.route = { coding: [{ system: mode === "known" ? SNOMED : "urn:clinic:route",
+        ...(mode === "no-code" ? {} : { code: mode === "known" ? "26643006" : "local-route" }),
+        _display: translated(routeLabel), id: "route-coding" }] };
+      if (mode === "distinct-text" || mode === "concept-translated") source.route.text = "via the blue clinic connector";
+      if (mode === "concept-translated") source.route._text = translated("ผ่านข้อต่อสีฟ้าของคลินิก");
+      const saved = fresh(source), expected = mode === "distinct-text" ? "via the blue clinic connector"
+        : mode === "concept-translated" ? "ผ่านข้อต่อสีฟ้าของคลินิก" : routeLabel;
+      for (const input of forms(source)) {
+        const before = JSON.stringify(input), member = clinical(input);
+        expect(member.route).toEqual(source.route);
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].route).toEqual(source.route);
+        for (const style of ["short", "long"] as const)
+          expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" })).toContain(expected);
+        expect(hasUntranslatedText(input, "th")).toBe(mode === "distinct-text");
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(source).toEqual(saved);
+    });
+
+  it.each([
+    ["coded-oral", { coding: [{ system: SNOMED, code: "26643006" }] }, false, "รับประทาน"],
+    ["text-otic", { text: "otic" }, true, "otic"],
+    ["coded-otic", { coding: [{ system: SNOMED, code: "10547007" }] }, false, "ที่หู"],
+    ["text-oral", { text: "oral" }, false, "รับประทาน"],
+    ["unknown-route", { text: "via the blue clinic connector" }, true, "via the blue clinic connector"]
+  ] as const)("audits the route actually selected for Thai rendering: %s", (_name, route, untranslated, wording) => {
+    const source = { ...row(), route: fresh(route) } as FhirDosage, saved = fresh(source);
+    for (const input of forms(source)) {
+      const before = JSON.stringify(input), member = clinical(input);
+      expect(member.route).toEqual(source.route);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(wording);
+      expect(hasUntranslatedText(input, "th")).toBe(untranslated);
+      expect(hasUntranslatedText(input, "en")).toBe(_name === "unknown-route");
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(source).toEqual(saved);
+  });
+
+  it.each([
+    ["tablets", "เม็ด", "เม็ด", "tab", false],
+    ["milligram", "มก.", "มิลลิกรัม", "mg", false],
+    ["units", "ยูนิต", "ยูนิต", "[iU]", false],
+    ["tablet", "เม็ด", "เม็ด", "tab", false],
+    ["blue measuring scoop", "blue measuring scoop", "blue measuring scoop", "blue measuring scoop", true]
+  ] as const)("shares the registered unit alias wording without changing %s", (unit, short, long, supplyUnit, untranslated) => {
+    const source = { ...row(unit), route: { coding: [{ system: SNOMED, code: "26643006" }] } }, saved = fresh(source);
+    for (const input of forms(source)) {
+      const before = JSON.stringify(input); clinical(input, unit, supplyUnit);
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].doseAndRate![0].doseQuantity)
+        .toEqual(source.doseAndRate![0].doseQuantity);
+      expect(formatSig(input, "short", { locale: "th", realizationMode: "normalized" })).toContain("2 " + short);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("2 " + long);
+      expect(hasUntranslatedText(input, "th")).toBe(untranslated);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(source).toEqual(saved);
+  });
+
+  it("keeps a supplied unit translation ahead of its alias label", () => {
+    const source = { ...row("tablets"), route: { coding: [{ system: SNOMED, code: "26643006" }] } };
+    source.doseAndRate![0].doseQuantity!._unit = translated("เม็ดยาตามฉลากคลินิก");
+    const saved = fresh(source);
+    for (const input of forms(source)) {
+      const before = JSON.stringify(input); clinical(input, "tablets", "tab");
+      expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].doseAndRate![0].doseQuantity)
+        .toEqual(source.doseAndRate![0].doseQuantity);
+      for (const style of ["short", "long"] as const)
+        expect(formatSig(input, style, { locale: "th", realizationMode: "normalized" })).toContain("2 เม็ดยาตามฉลากคลินิก");
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(source).toEqual(saved);
+  });
+
+  it("flags an untranslated site restriction retained by the English provider", () => {
+    const text = "ที่สายรัดเสียดสีผิวหนัง";
+    const restriction = { url: "urn:ezmedicationinput:StructureDefinition:medication-body-site-restriction", extension: [
+      { url: "relation", valueCode: "where" }, { url: "sourceText", valueString: text },
+      { url: "predicateText", valueString: text.slice(3) }, { url: "predicateForm", valueCode: "raw" }
+    ] };
+    const concept = { text: "left knee", coding: [{ system: SNOMED, code: "82169009", display: "Left knee" }],
+      extension: [restriction] };
+    const wire: FhirR6DosageInstruction = { step: [{ component: [{ ...row("g"), site: { concept },
+      route: { coding: [{ system: SNOMED, code: "6064005" }] } }] }] };
+    for (const input of forms(wire)) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(text);
+      expect(hasUntranslatedText(input, "en")).toBe(true);
+    }
+  });
+
+  it.each(["raw", "known", "provider", "none"] as const)("audits the actual site restriction realizer: %s", mode => {
+    const component = { ...row("g"), route: { coding: [{ system: SNOMED, code: "6064005" }] } };
+    const text = mode === "known" ? "itchy" : "the brace rubs the skin";
+    const restriction = { url: "urn:ezmedicationinput:StructureDefinition:medication-body-site-restriction", extension: [
+      { url: "relation", valueCode: "where" }, { url: "sourceText", valueString: "where " + text },
+      { url: "predicateText", valueString: text }, { url: "predicateForm", valueCode: mode === "known" ? "state" : "raw" },
+      ...(mode === "known" ? [{ url: "predicateLemma", valueString: "itching" }] : [])
+    ] };
+    const concept = { text: "left knee", coding: [{ system: SNOMED, code: "82169009", display: "Left knee" }],
+      ...(mode === "none" ? {} : { extension: [restriction] }) };
+    const source: FhirR6DosageInstruction = { step: [{ component: [{ ...component, site: { concept } }] }] };
+    const saved = fresh(source), provider = getInstructionActionLocaleAdapter("th");
+    if (mode === "provider") registerInstructionActionLocaleAdapter({ ...provider,
+      bodySiteRestriction: () => "ที่เครื่องพยุงเสียดสีผิวหนัง" });
+    try {
+      for (const input of forms(source)) {
+        const before = JSON.stringify(input), member = clinical(input, "g");
+        expect(member.target?.coding?.[0].code).toBe("82169009");
+        expect(projectCanonicalCourse(importCanonicalCourse(input)).fhir[0].site?.extension).toEqual(concept.extension);
+        if (mode !== "none") expect(member.syntax?.site?.restrictions).toMatchObject([
+          { relation: "where", sourceText: "where " + text, predicate: { text, form: mode === "known" ? "state" : "raw" } }
+        ]);
+        for (const style of ["short", "long"] as const) {
+          const th = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+          expect(th).toContain("เข่าซ้าย");
+          if (mode !== "none") expect(th).toContain(mode === "raw" ? "where the brace rubs the skin"
+            : mode === "known" ? "ที่คัน" : "ที่เครื่องพยุงเสียดสีผิวหนัง");
+        }
+        expect(hasUntranslatedText(input, "th")).toBe(mode === "raw");
+        expect(hasUntranslatedText(input, "en")).toBe(false);
+        expect(JSON.stringify(input)).toBe(before);
+      }
+    } finally { if (mode === "provider") registerInstructionActionLocaleAdapter(provider); }
+    expect(source).toEqual(saved);
+  });
+});
+
+
+describe("FULL621621 selected cycle-day translation coverage", () => {
+  it.each(["clinic", "registered"] as const)("audits the selected day-one event wording: %s", kind => {
+    const base = importCanonicalCourse(tablet());
+    const event = kind === "clinic"
+      ? { system: "urn:clinic:cycle", code: "full-flow", display: "First day of full menstrual flow" }
+      : { system: SNOMED, code: "769564007", display: "Onset of menstrual cycle (qualifier value)" };
+    const cycleDays = { days: [2, 3, 4], dayOneEvent: event, reason: "cycle-day eligibility", sourceText: "" };
+    const native = { ...base, stages: base.stages.map(stage => ({ ...stage,
+      administrations: stage.administrations.map(administration => ({ ...administration, cycleDays })) })) };
+    const projected = projectCanonicalCourse(native);
+    for (const value of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const saved = structuredClone(value), member = importCanonicalCourse(value).stages[0].administrations[0];
+      expect(member.cycleDays?.dayOneEvent).toMatchObject(event);
+      const th = formatSig(value, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toContain(kind === "clinic" ? "First day of full menstrual flow" : "วันแรกที่ประจำเดือนมา");
+      expect(th).toContain("วันที่ในรอบ 2-4");
+      expect(hasUntranslatedText(value, "th")).toBe(kind === "clinic");
+      expect(value).toStrictEqual(saved);
+    }
+  });
+});
+
+
+describe("FULL621755 public audit and selected provider parity", () => {
+  it("accepts a complete native-course literal in the public audit", () => {
+    expect(hasUntranslatedText({ kind: "course", stages: [] }, "th")).toBe(false);
+  });
+  it.each(["code-only", "qualified", "translated"] as const)("audits the displayed route Coding: %s", mode => {
+    const row: FhirDosage = { ...tablet(), route: { coding: [
+      { system: SNOMED, code: "26643006" },
+      ...(mode === "code-only" ? [] : [{ system: "urn:clinic:route", code: "clinic-oral",
+        display: "By mouth using the clinic cup",
+        ...(mode === "translated" ? { _display: withPrimitiveTranslation(undefined, "th", "ทางปากด้วยถ้วยของคลินิก") } : {}) }])
+    ] } };
+    const native = importCanonicalCourse(row), projected = projectCanonicalCourse(native);
+    for (const input of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const before = structuredClone(input);
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (mode === "qualified") expect(text).toContain("By mouth using the clinic cup");
+      if (mode === "translated") expect(text).toContain("ทางปากด้วยถ้วยของคลินิก");
+      expect(hasUntranslatedText(input, "th")).toBe(mode === "qualified");
+      expect(input).toStrictEqual(before);
+    }
+  });
+  it.each([
+    ["Pulse", "ชีพจร", false],
+    ["pulse", "ชีพจร", false],
+    ["CustomPulse", "CustomPulse", true]
+  ] as const)("uses the provider measurement-name lookup consistently for %s", (name, expected, uncovered) => {
+    const row = tablet();
+    setDosageCondition(row, { kind: "measurement", name, operation: "gt", value: 100, unit: "bpm", text: name + " > 100 bpm" });
+    const native = importCanonicalCourse(row), projected = projectCanonicalCourse(native);
+    for (const input of [native, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.predicate).toMatchObject({ kind: "measurement", name, operation: "gt", value: 100, unit: "bpm" });
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(expected + " > 100 bpm");
+      expect(hasUntranslatedText(input, "th")).toBe(uncovered);
+      expect(input).toStrictEqual(before);
+    }
+  });
+});
+
+import * as audit627701 from "../src";
+
+describe("FULL6277018727 selected wording audits", () => {
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+  const tabletAtEight = () => ({
+    method: { text: "Take" }, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: audit627701.FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } }
+  });
+  const thai = (label: string) => audit627701.withPrimitiveTranslation(undefined, "th", label)!;
+  function clinicalViews(source: audit627701.FhirR6DosageInstruction) {
+    const saved = structuredClone(source);
+    const all = [audit627701.importCanonicalCourse(fresh(source)),
+      fresh(audit627701.toFhirR5Dosages(source)), fresh(source)];
+    expect(source).toStrictEqual(saved);
+    return all;
+  }
+
+  it("B06 credits only selected route wording when source labels coincide", () => {
+    const display = "Intra-articular route", translated = "ฉีดเข้าข้อตามที่คลินิกระบุ";
+    const coding = [{ system: "http://snomed.info/sct", code: "12130007", display, _display: thai(translated) }];
+    const qualified = "Intra-articular route at the left knee";
+    const complete = "ฉีดเข้าข้อเข่าซ้าย";
+    for (const [route, text, missing] of [
+      [{ text: display, coding }, display, true],
+      [{ coding }, translated, false],
+      [{ text: qualified, coding }, qualified, true],
+      [{ text: qualified, _text: thai(complete), coding }, complete, false]
+    ] as const) {
+      const source = fresh({ step: [{ component: [{ route, doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }] }] }] });
+      for (const input of clinicalViews(source)) {
+        const saved = structuredClone(input);
+        const preview = audit627701.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(preview).toContain(text);
+        if (text !== translated) expect(preview).not.toContain(translated);
+        expect(audit627701.hasUntranslatedText(input, "th")).toBe(missing);
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  });
+
+  it("B08 recognizes companion-only safety responses at each original policy scope", () => {
+    const action = "โทรหาคลินิกก่อนรับประทานยาครั้งต่อไป";
+    for (const owner of ["member", "stage", "course"]) {
+      const safety = { _ifExceeded: thai(action) };
+      const member = { ...tabletAtEight(), ...(owner === "member" ? { safety } : {}) };
+      const step = { component: [member], ...(owner === "stage" ? { safety } : {}) };
+      const source = { step: [step], ...(owner === "course" ? { safety } : {}) };
+      for (const input of clinicalViews(source)) {
+        const saved = structuredClone(input);
+        expect(audit627701.hasUntranslatedText(input, "en")).toBe(true);
+        expect(audit627701.hasUntranslatedText(input, "th")).toBe(false);
+        const course = audit627701.importCanonicalCourse(input), stage = course.stages[0];
+        const first = stage.administrations[0];
+        expect([first.safety, stage.safety, course.safety].map(Boolean))
+          .toEqual([owner === "member", owner === "stage", owner === "course"]);
+        const response = owner === "member" ? first.safety : owner === "stage" ? stage.safety : course.safety;
+        expect(response?.ifExceeded).toBeUndefined();
+        expect(audit627701.formatSig(input, "long", { locale: "th", realizationMode: "normalized" }).split(action))
+          .toHaveLength(2);
+        expect(audit627701.nextDueDoses(input, query)).toEqual([
+          "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
+        ]);
+        expect(input).toStrictEqual(saved);
+      }
+    }
+    for (const _ifExceeded of [{ id: "annotation" }, thai("   ")]) {
+      const component = { ...tabletAtEight(), safety: { _ifExceeded } };
+      expect(audit627701.hasUntranslatedText({ step: [{ component: [component] }] }, "en")).toBe(false);
+    }
+    const fallback = { ...tabletAtEight(), safety: { _ifExceeded: thai(" "), ifExceeded: "Call the clinic" } };
+    expect(audit627701.hasUntranslatedText({ step: [{ component: [fallback] }] }, "th")).toBe(true);
+  });
+
+  it("B09 audits companion-only directions without inferring a dose or schedule", () => {
+    const label = "ใช้ขวดสีฟ้า";
+    for (const input of clinicalViews({ step: [{ component: [{ _text: thai(label) }] }] })) {
+      const before = structuredClone(input);
+      expect(audit627701.hasUntranslatedText(input, "en")).toBe(true);
+      expect(audit627701.hasUntranslatedText(input, "th")).toBe(false);
+      for (const style of ["short", "long"] as const)
+        expect(audit627701.formatSig(input, style, { locale: "th", realizationMode: "normalized" })).toBe(label);
+      const member = audit627701.importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.text).toBeUndefined();
+      expect(member.amounts ?? []).toStrictEqual([]);
+      expect(member.schedule).toBeUndefined();
+      expect(audit627701.nextDueDoses(input, query)).toStrictEqual([]);
+      expect(input).toStrictEqual(before);
+    }
+    for (const _text of [{ id: "annotation" }, thai("   ")])
+      expect(audit627701.hasUntranslatedText({ step: [{ component: [{ _text }] }] }, "en")).toBe(false);
+    const regional = audit627701.withPrimitiveTranslation(thai(label), "en-GB", "Use the blue bottle");
+    const wire = { step: [{ component: [{ _text: regional }] }] };
+    expect(audit627701.hasUntranslatedText(wire, "en-GB")).toBe(false);
+    expect(audit627701.formatSig(wire, "long", { locale: "en-GB", realizationMode: "normalized" }))
+      .toBe("Use the blue bottle");
+  });
+});
+
+import { cycleDayConstraintExtension as q628888Cycle } from "../src/fhir";
+
+describe("FULL6288888445 supplied clinical language", () => {
+  const en = { locale: "en", realizationMode: "normalized" } as const;
+  const th = { ...en, locale: "th" };
+  const daily = () => ({
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } }
+  });
+  const companion = (english: string, thai?: string) => {
+    const first = withPrimitiveTranslation(undefined, "en", english);
+    return thai ? withPrimitiveTranslation(first, "th", thai) : first;
+  };
+  function audit(wire: FhirR6DosageInstruction, translated: boolean) {
+    const before = structuredClone(wire), native = importCanonicalCourse(wire);
+    const saved = structuredClone(native);
+    for (const input of [wire, native]) {
+      expect(hasUntranslatedText(input, "en")).toBe(false);
+      expect(hasUntranslatedText(input, "th")).toBe(!translated);
+    }
+    expect(wire).toStrictEqual(before);
+    expect(native).toStrictEqual(saved);
+    return native;
+  }
+
+  it("B03 prefers supplied whole reason then compatible Coding over stock itching", () => {
+    for (const [language, whole, expected] of [
+      ["en-US", undefined, "itchy skin"], ["en-US", "itching after washing", "itching after washing"],
+      ["fr", undefined, "itching"]
+    ] as const) {
+      const reason = { text: "Itching of skin", coding: [{ system: SNOMED, code: "418363000", display: "Itching of skin",
+        _display: withPrimitiveTranslation(undefined, language, language === "fr" ? "démangeaisons" : "itchy skin") }],
+        ...(whole ? { _text: companion(whole) } : {}) };
+      const wire: FhirDosage = fresh({ ...daily(), asNeeded: true, asNeededFor: [reason] });
+      for (const input of [wire, importCanonicalCourse([wire])]) {
+        const before = structuredClone(input);
+        expect(formatSig(input, "short", en)).toContain("PRN " + expected);
+        expect(formatSig(input, "long", en)).toContain(expected);
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.syntax?.prn?.reason?.coding).toMatchObject(reason.coding[0]);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("B04 states the menstrual day-one definition once without hiding an independent restriction", () => {
+    const definition = "Count the first day of menstruation as day 1";
+    for (const suffix of ["", ".", ". Only while bleeding."]) {
+      const sourceText = definition + suffix;
+      const modifier = q628888Cycle({ days: [2, 3, 4],
+        cycleConcept: { system: "https://www.nlm.nih.gov/mesh", code: "D008597" },
+        dayOneEvent: { system: SNOMED, code: "769564007", display: "Onset of menstrual cycle (qualifier value)" },
+        dayOneSourceText: definition + ".", sourceText, reason: "missing-or-unresolved-cycle-anchor" });
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [{ ...daily(), modifierExtension: [modifier] }] }] });
+      const native = importCanonicalCourse(wire);
+      expect(native.stages[0].administrations[0].cycleDays).toMatchObject({
+        days: [2, 3, 4], dayOneSourceText: definition + ".", sourceText });
+      for (const input of [wire, native]) {
+        const before = structuredClone(input);
+        const text = formatSig(input, "long", en);
+        expect(text).toContain("On days 2-4 of the menstrual cycle");
+        expect(text.split(definition)).toHaveLength(2);
+        expect(text.split("Only while bleeding")).toHaveLength(suffix.includes("bleeding") ? 2 : 1);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("B12 audits a separate bottle direction beside one tablet at 08:00", () => {
+    const english = "Use the blue bottle", thai = "ใช้ขวดสีฟ้า";
+    for (const translated of [false, true]) {
+      const _text = companion(english, translated ? thai : undefined);
+      const native = audit(fresh({ step: [{ component: [{ ...daily(), _text }] }] }), translated);
+      const member = native.stages[0].administrations[0];
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d", clocks: ["08:00:00"] });
+      expect(formatSig(native, "long", en)).toContain(english);
+      expect(formatSig(native, "long", th)).toContain(translated ? thai : english);
+    }
+    const retained = { step: [{ component: [{ ...daily(), text: "One tablet daily at 08:00; use the blue bottle" }] }] };
+    expect(formatSig(retained, "long", th)).toContain("use the blue bottle");
+    expect(hasUntranslatedText(retained, "th")).toBe(true);
+    for (const text of ["One tablet daily at 08:00", "Take 1 tablet only while bleeding.", "Swallow whole"]) {
+      const raw = { step: [{ component: [{ ...daily(), text }] }] };
+      expect(formatSig(raw, "long", th)).toContain(text);
+      expect(hasUntranslatedText(raw, "th")).toBe(true);
+    }
+    const generated = fresh(parseSig("Take 1 tablet daily at 08:00").fhirNext);
+    expect(hasUntranslatedText(generated, "th")).toBe(false);
+  });
+
+  it("B13 audits the rescue-dose note without altering the four-administration cap", () => {
+    const english = "Count rescue doses too", thai = "นับยาที่ใช้บรรเทาอาการด้วย";
+    for (const translated of [false, true]) {
+      const limit = { scope: "dosage" as const, valueInteger: 4, _text: companion(english, translated ? thai : undefined) };
+      const native = audit({ safety: { doseLimit: [limit] }, step: [{ component: [daily()] }] }, translated);
+      expect(native.safety?.limits?.[0]).toMatchObject({ scope: "dosage", count: 4 });
+      expect(formatSig(native, "long", en)).toContain(english);
+      if (translated) expect(formatSig(native, "long", th)).toContain(thai);
+    }
+  });
+
+  it("B14 audits a companion-only loading role on a two-tablet dose", () => {
+    const english = "For the loading dose only", thai = "เฉพาะขนาดยาเริ่มต้น";
+    for (const translated of [false, true]) {
+      const type = { _text: companion(english, translated ? thai : undefined) };
+      const native = audit({ step: [{ component: [{
+        doseAndRate: [{ type, doseQuantity: { value: 2, unit: "tab" } }]
+      }] }] }, translated);
+      expect(native.stages[0].administrations[0].amounts?.[0]).toMatchObject({ role: type, quantity: { value: 2, unit: "tab" } });
+      expect(formatSig(native, "long", en)).toContain(english);
+      if (translated) expect(formatSig(native, "long", th)).toContain(thai);
+    }
+    const ordered = { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" }] };
+    expect(hasUntranslatedText({ step: [{ component: [{ doseAndRate: [
+      { type: ordered, doseQuantity: { value: 2, unit: "tab" } }
+    ] }] }] }, "th")).toBe(false);
+  });
+
+  it("B15 audits the appointment start description without assigning a date", () => {
+    const english = "At your next appointment", thai = "เมื่อถึงนัดครั้งถัดไป";
+    for (const translated of [false, true]) {
+      const start = { _text: companion(english, translated ? thai : undefined) };
+      const native = audit({ step: [{ start, component: [daily()] }] }, translated);
+      expect(native.stages[0].start).toMatchObject({ anchor: "unresolved", provenance: start });
+      expect(native.stages[0].start?.displacement).toBeUndefined();
+      expect(formatSig(native, "long", en)).toContain(english);
+      if (translated) expect(formatSig(native, "long", th)).toContain(thai);
+    }
+  });
+
+  it("B16 audits the renal protocol description while retaining expression and reference precedence", () => {
+    for (const translated of [false, true]) for (const detail of ["dose.value", "urn:clinic:renal-dose"]) {
+      const doseExpression = { language: "text/fhirpath", ...(detail === "dose.value" ? { expression: detail } : { reference: detail }),
+        _description: companion("See renal dosing protocol", translated ? "ดูแนวทางปรับขนาดยาตามการทำงานของไต" : undefined) };
+      const native = audit({ step: [{ component: [{ doseAndRate: [{ doseExpression }] }] }] }, translated);
+      expect(native.stages[0].administrations[0].amounts?.[0].expression).toEqual(doseExpression);
+      for (const locale of [en, th]) expect(formatSig(native, "long", locale)).toContain(detail);
+    }
+  });
+});
+
+it("INC6289986121 I01 distinguishes retained Thai unit rendering from a long-only override", async () => {
+  const { registerSigLocalization } = await import("../src");
+  const input: FhirR6DosageInstruction = { step: [{ component: [{
+    doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+    timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } }
+  }] }] };
+  const before = structuredClone(input);
+  const thai = resolveSigLocalization("th")!;
+  const options = { locale: "th", realizationMode: "normalized" as const };
+  const short = "1 เม็ด วันละครั้ง 08:00";
+  const long = "ใช้ครั้งละ 1 เม็ด วันละครั้ง เวลา 08:00.";
+  const supplied = "ใช้ยา 1 เม็ด วันละครั้ง เวลา 08:00.";
+  expect(formatSig(input, "short", options)).toBe(short);
+  expect(formatSig(input, "long", options)).toBe(long);
+  expect(hasUntranslatedText(input, "th")).toBe(false);
+
+  const calls: string[] = [];
+  try {
+    registerSigLocalization({
+      locale: "th", doseUnitLabels: thai.doseUnitLabels,
+      formatLong: context => {
+        calls.push("Thai long");
+        expect(context.defaultText).toBe(long);
+        expect(context.formatDefault("short")).toBe(short);
+        return supplied;
+      }
+    });
+    expect(formatSig(input, "short", options)).toBe(short);
+    expect(formatSig(input, "long", options)).toBe(supplied);
+    expect(hasUntranslatedText(input, "th")).toBe(false);
+    expect(formatSig(input, "short", { ...options, locale: "th-TH" })).toBe(short);
+    expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+    expect(calls).toEqual(["Thai long"]);
+  } finally {
+    registerSigLocalization(thai);
+  }
+
+  const locale = "x-628998-dose";
+  const alternate = { ...options, locale };
+  const externalLong = "Prendre 1 comprimé chaque jour à 08:00.";
+  const external = {
+    locale, doseUnitLabels: { tab: { short: "cp", long: "comprimé" } },
+    formatLong: () => { calls.push("external long"); return externalLong; }
+  };
+  registerSigLocalization(external);
+  expect(formatSig(input, "short", alternate)).toBe("1 tab 1x/d 08:00");
+  expect(formatSig(input, "long", alternate)).toBe(externalLong);
+  expect(hasUntranslatedText(input, locale)).toBe(true);
+  registerSigLocalization({
+    ...external,
+    formatDose: () => { calls.push("external amount"); return "1 cp"; }
+  });
+  expect(formatSig(input, "short", alternate)).toBe("1 tab 1x/d 08:00");
+  expect(hasUntranslatedText(input, locale)).toBe(true);
+  expect(calls).toEqual(["Thai long", "external long"]);
+  registerSigLocalization({
+    ...external, formatShort: () => { calls.push("external short"); return "1 cp par jour à 08:00"; }
+  });
+  expect(formatSig(input, "short", alternate)).toBe("1 cp par jour à 08:00");
+  expect(hasUntranslatedText(input, locale)).toBe(false);
+  expect(calls).toEqual(["Thai long", "external long", "external short"]);
+  expect(input).toStrictEqual(before);
+});
+
+describe("translation scope on detached clinical directions", () => {
+  const d = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const tr = (locale: string, text: string) => withPrimitiveTranslation(undefined, locale, text);
+  function check(extra: object, locale: string, expected: string, missing = false) {
+    const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [{ ...d, ...extra }] }] });
+    const saved = structuredClone(wire);
+    for (const input of [wire, fresh(importCanonicalCourse(wire)), fresh(toFhirR5Dosages(wire))]) {
+      expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(expected);
+      expect(hasUntranslatedText(input, locale)).toBe(missing);
+    }
+    expect(wire).toStrictEqual(saved);
+  }
+
+  it("retains a syringe technique behind a generic oral route translation", () => {
+    const oral = { system: SNOMED, code: "26643006" }, display = "Oral via an oral syringe";
+    check({ route: { text: "oral", _text: tr("th", "ทางปาก"), coding: [{ ...oral, display }] } }, "th", display, true);
+    for (const label of ["Oral route", display])
+      check({ route: { _text: tr("en", label), coding: [oral] } }, "th", "รับประทาน", label === display);
+  });
+
+  it("follows the selected uncoded eye when localizing a generic eye label", () => {
+    for (const text of ["right eye", "eye"]) {
+      const result = parseSig("Instill 1 drop into the left eye daily", {
+        siteCodeMap: { "left eye": { text, i18n: { en: "eye" } } }
+      });
+      const projected = projectCanonicalCourse(result.meta.canonical.course!);
+      for (const site of [projected.fhir[0].site, projected.fhirNext.step![0].component![0].site?.concept]) {
+        const selected = text === "eye" ? "left eye" : text;
+        expect(site?.text).toBe(selected);
+        expect(getPrimitiveTranslation(site?._text, "en")).toBe(selected);
+      }
+    }
+  });
+
+  it("preserves a shared numeric range for a dose override and distinct native endpoint labels", () => {
+    const endpoint = (value: number, label: string) => ({ value, unit: "tablet", _unit: tr("en", label) });
+    const wire: FhirDosage = fresh({ doseAndRate: [{ doseRange: {
+      low: endpoint(1, "clinic tablet"), high: endpoint(2, "clinic tablets")
+    } }] });
+    const native = importCanonicalCourse(wire);
+    for (const input of [wire, native, fresh(projectCanonicalCourse(native).fhirNext)]) {
+      for (const custom of [false, true]) {
+        const calls: unknown[] = [];
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized",
+          i18n: { formatDose(dose) {
+            calls.push(dose);
+            return custom && typeof dose !== "string" && dose.range ? "clinic interval" : undefined;
+          } } });
+        expect(calls).toMatchObject([{ range: { low: 1, high: 2 } }]);
+        if (custom) expect(text).toContain("clinic interval");
+        else {
+          expect(text).toContain("1 clinic tablet");
+          expect(text).toContain("2 clinic tablets");
+        }
+      }
+    }
+  });
+
+  it("keeps the translated technique only for equivalent route labels", () => {
+    const text = "Oral route", display = "Oral via an oral syringe", th = "ให้ทางปากด้วยกระบอกป้อนยา";
+    const oral = { system: SNOMED, code: "26643006", display: text };
+    const local = { system: "urn:clinic", code: "po", display: text, _display: tr("th", th) };
+    const qualified = { ...oral, _display: withPrimitiveTranslation(tr("en", display), "th", th) };
+    for (const coding of [[oral, local], [qualified, { ...local, display, _display: undefined }]]) {
+      check({ route: { text, coding } }, "th", th);
+      check({ route: { text, coding: coding.slice().reverse() } }, "th", th);
+    }
+    const straw = { ...local, display: "Oral through a straw", _display: undefined };
+    check({ route: { text, coding: [qualified, straw] } }, "th", straw.display, true);
+  });
+
+  it("translates the complete PRN finding even when the broad coding is shared", () => {
+    const reason = (code: string, th: string, en?: string) => ({ asNeeded: true,
+      asNeededFor: [{ _text: tr("th", th), coding: [{ system: SNOMED, code, _display: en && tr("en-GB", en) }] }] });
+    check(reason("418363000", "คันแผล"), "en-GB", "as needed for wound itching");
+    check(reason("418363000", "คัน"), "en-GB", "as needed for itching");
+    const th = "ปวดตรงแผลผ่าตัด", en = "pain at the incision";
+    check(reason("22253000", th, en), "en-GB", en);
+    check(reason("22253000", th, en), "th", th);
+    check(reason("22253000", th, "Pain"), "en-GB", th, true);
+    for (const translation of ["Pain", en]) {
+      const _text = withPrimitiveTranslation(tr("th", th), "en", translation);
+      check({ asNeeded: true, asNeededFor: [{ _text, coding: [{ system: SNOMED, code: "22253000" }] }] },
+        "en", translation === en ? en : th, translation !== en);
+    }
+  });
+
+  it("keeps a waking-hours restriction and translates only literal recurrence units", () => {
+    const repeat = { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day };
+    const bid = { system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "BID" };
+    const en = "twice daily while awake", th = "วันละสองครั้งขณะตื่น";
+    const timing = (label: string) => ({ repeat, code: { _text: tr("th", th),
+      coding: [{ ...bid, _display: tr("en-GB", label) }] } });
+    check({ timing: timing(en) }, "en-GB", en);
+    check({ timing: timing("twice daily") }, "en-GB", th, true);
+    for (const unit of ["fortnight", "weeks"]) {
+      const startOffset = { value: 1, unit, _unit: tr("th", "ช่วงสองสัปดาห์") };
+      check({ timing: { repeat: { ...repeat, periodUnit: FhirPeriodUnit.Month, startOffset } } },
+        "th", unit === "weeks" ? "1 สัปดาห์" : "1 ช่วงสองสัปดาห์");
+    }
+  });
+
+  it("recognizes ordered source fragments without admitting an independent direction", () => {
+    const parsed = parseSig("Take 1 tablet 30 minutes before or 1 hour after breakfast. " +
+      "If systolic BP is over 100, hold the before-breakfast dose and call the clinic. Swallow whole.");
+    for (const input of [fresh(parsed.fhir), fresh(parsed.fhirNext), fresh(importCanonicalCourse(parsed.fhir))]) {
+      const course = importCanonicalCourse(input);
+      expect(hasUntranslatedText(input, "en")).toBe(false);
+      const member = course.stages[0].administrations[1];
+      expect(member.patientInstruction).toContain("call the clinic");
+      member.patientInstruction += "; Use the blue vial";
+      expect(hasUntranslatedText(course, "en")).toBe(true);
+    }
+  });
+
+  it("audits patient wording independently of a separate Thai graph", () => {
+    const sourceText = "รับประทาน 1 เม็ด", patientInstruction = "Swallow with a full glass of water";
+    const extension = [buildInstructionGraphExtension({ sourceText, sourceLocale: "th",
+      actions: parseInstructionActions(sourceText) })!];
+    check({ extension }, "th", sourceText);
+    check({ extension, patientInstruction }, "th", patientInstruction, true);
+    const th = "กลืนพร้อมน้ำหนึ่งแก้ว";
+    check({ extension, patientInstruction, _patientInstruction: tr("th", th) }, "th", th);
+  });
+
+  it("audits a separate maximum against the amount renderer", async () => {
+    const { registerSigLocalization } = await import("../src");
+    const locale = "x-limit-cp", options = { locale };
+    const registration = { locale, doseUnitLabels: { tab: { short: "cp", long: "comprimé" } }, formatShort: () => "1 cp" };
+    const limited = { ...d, maxDosePerAdministration: { value: 2, unit: "tab" } };
+    registerSigLocalization(registration);
+    expect(formatSig(d, "short", options)).toBe("1 cp");
+    expect(hasUntranslatedText(d, locale)).toBe(false);
+    expect(formatSig(limited, "long", options)).toContain("2 tablets");
+    expect(hasUntranslatedText(limited, locale)).toBe(true);
+    registerSigLocalization({ ...registration, formatDose: () => "2 cp" });
+    expect(formatSig(limited, "long", options)).toContain("2 cp");
+    expect(hasUntranslatedText(limited, locale)).toBe(false);
+  });
+});
+
+describe("FULL6290763737 independent patient wording", () => {
+  const translated = (locale: string, text: string) => withPrimitiveTranslation(undefined, locale, text);
+  function views(component: FhirDosage) {
+    const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [component] }] });
+    return [wire, fresh(toFhirR5Dosages(wire)), importCanonicalCourse(wire)];
+  }
+
+  it("I01 does not let a shared dizziness label erase posture", () => {
+    const order = (text: string): FhirR6DosageInstruction => fresh({ step: [{ component: [{
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      condition: [{ text, extension: [{
+        url: "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+        extension: [{ url: "predicate", extension: [
+          { url: "kind", valueCode: "state" }, { url: "name", valueString: "dizziness" },
+          { url: "text", valueString: text }, { url: "expected", valueBoolean: true },
+          { url: "wording", extension: [
+            { url: "role", valueCode: "condition" }, { url: "text", valueString: "dizziness" }
+          ] }
+        ] }]
+      }] }]
+    }] }] });
+    const standing = order("dizziness while standing"), seated = order("dizziness while seated");
+    for (const [a, b] of [[standing, seated], [seated, standing]]) {
+      expect(compareDosages(a, fresh(a)).status).toBe("equivalent");
+      expect(compareDosages(a, b, { mode: "custom", policy: { unknownContent: "exact" } }).status).toBe("different");
+      expect(compareDosages(a, b)).toMatchObject({
+        status: "indeterminate", differences: [expect.objectContaining({ reason: "uncompared-modifier" })]
+      });
+    }
+  });
+
+  it("I06 keeps a landmark apart from a regional left-eye label", () => {
+    const landmark = "left eye below the blue mark", whole = "ตาซ้ายใต้จุดสีฟ้า";
+    for (const [text, label, expected] of [
+      [landmark, undefined, landmark], [landmark, whole, whole],
+      ["left eye", undefined, "ตาข้างซ้าย"], [undefined, undefined, "ตาข้างซ้าย"]
+    ] as const) {
+      const concept = { text, _text: label ? translated("th", label) : undefined,
+        coding: [{ system: SNOMED, code: "1290031003", display: "Left eye",
+          _display: translated("th-TH", "ตาข้างซ้าย") }] };
+      for (const input of views(fresh({ doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+        site: { concept }, timing: tablet().timing }))) {
+        const before = structuredClone(input);
+        for (const style of ["short", "long"] as const) {
+          const view = formatSig(input, style, { locale: "th-TH", realizationMode: "normalized" });
+          expect(view.split(expected)).toHaveLength(2);
+          expect(view).toMatch(/1\s*หยด/u);
+        }
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("B01 keeps an imported US PRN label and the stock English fallback for Britain", () => {
+    const reason = { text: "Itching of skin", coding: [{ system: SNOMED, code: "418363000",
+      display: "Itching of skin", _display: translated("en-US", "itchy skin") }] };
+    for (const input of views({ ...tablet(), asNeeded: true, asNeededFor: [reason] })) {
+      for (const locale of ["en-US", "en", "en-GB"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(locale === "en-GB" ? "as needed for itching" : "as needed for itchy skin");
+        expect(hasUntranslatedText(input, locale)).toBe(false);
+      }
+    }
+  });
+
+  it("B02 retains surgery ending as an unresolved event rather than the stock surgery boundary", () => {
+    const instructionConceptMap = { surgery: { code: "surgery", display: "surgery", role: AdviceArgumentRole.Activity } };
+    const base = "Take 1 tablet every 6 hours until surgery";
+    const plain = parseSig(base, { instructionConceptMap });
+    expect(plain.fhir[0].additionalInstruction?.[0].text).toBe("Until surgery");
+    const qualified = parseSig(base + " ends", { instructionConceptMap });
+    for (const input of [qualified.meta.canonical.course!, fresh(qualified.fhirNext), fresh(qualified.fhir)]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages[0].administrations[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(course.stages[0].administrations[0].phaseEnd).toMatchObject({ anchor: "unresolved", description: "until surgery ends" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/until surgery ends\b/i);
+    }
+  });
+
+  it("keeps the selected eye translation when a modifier provider declines with an empty string", () => {
+    const stock = getInstructionActionLocaleAdapter("th");
+    try {
+      registerInstructionActionLocaleAdapter({ ...stock, bodySiteNominalModifiers: () => "" });
+      const parsed = parseSig("Apply to the eye only", { siteCodeSelections: { canonical: "eye", resolution: {
+        coding: { system: SNOMED, code: "1290031003" }, text: "left eye", i18n: { th: "ตาซ้าย" }
+      } } });
+      const wire = projectCanonicalCourse(parsed.meta.canonical.course!);
+      for (const site of [wire.fhir[0].site, wire.fhirNext.step![0].component![0].site?.concept]) {
+        expect(site?.text).toBe("left eye only");
+        expect(getPrimitiveTranslation(site?._text, "th")).toBe("ตาซ้าย");
+      }
+    } finally {
+      registerInstructionActionLocaleAdapter(stock);
+    }
+  });
+
+  it("B08 keeps only when the prescriber narrows the eye to the left eye", () => {
+    for (const [label, expected] of [["ตาซ้าย", "ตาซ้ายเท่านั้น"], ["ตาซ้ายเท่านั้น", "ตาซ้ายเท่านั้น"],
+      ["บริเวณที่แพทย์ระบุ", "บริเวณที่แพทย์ระบุ"]]) {
+      const parsed = parseSig("Apply to the eye only", { siteCodeSelections: { canonical: "eye", resolution: {
+        coding: { system: SNOMED, code: "1290031003" }, text: "left eye", i18n: { th: label }
+      } } });
+      const wire = projectCanonicalCourse(parsed.meta.canonical.course!);
+      for (const site of [wire.fhir[0].site, wire.fhirNext.step![0].component![0].site?.concept]) {
+        expect(site?.text).toBe("left eye only");
+        expect(getPrimitiveTranslation(site?._text, "th")).toBe(expected);
+        expect(site?.coding?.[0].code).toBe("1290031003");
+      }
+    }
+  });
+
+  it("B09 and B11 flag companion-only reason and unit until each receives Thai wording", () => {
+    for (const supplied of [false, true]) {
+      const words = (en: string, th: string) => supplied ? withPrimitiveTranslation(translated("en", en), "th", th)
+        : translated("en", en);
+      for (const row of [
+        { ...tablet(), asNeeded: true, asNeededFor: [{ _text: words("Pain at the drain site", "ปวดบริเวณสายระบาย") }] },
+        { ...tablet(), doseAndRate: [{ doseQuantity: { value: 1, _unit: words("blue measuring scoop", "ช้อนตวงสีฟ้า") } }] }
+      ]) for (const input of views(row)) {
+        expect(hasUntranslatedText(input, "en")).toBe(false);
+        expect(hasUntranslatedText(input, "th")).toBe(!supplied);
+      }
+    }
+    for (const input of views({ ...tablet(), doseAndRate: [{ doseQuantity: { value: 1 } }] }))
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+  });
+
+  it("B10 distinguishes the authored while-awake restriction from BID itself", () => {
+    for (const [display, th, missing] of [
+      ["Twice daily", undefined, false], ["Twice daily while awake", undefined, true],
+      ["Twice daily while awake", "วันละสองครั้งเฉพาะเวลาตื่น", false]
+    ] as const) {
+      const coding = { system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation",
+        code: "BID", display, _display: th && translated("th", th) };
+      for (const input of views({ ...tablet(), timing: { code: { coding: [coding] } } })) {
+        expect(hasUntranslatedText(input, "th")).toBe(missing);
+        expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.code?.coding?.[0].code).toBe("BID");
+        for (const style of ["short", "long"] as const) {
+          const text = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+          if (display === "Twice daily") expect(text).not.toContain(display);
+          else expect(text.split(th ?? display)).toHaveLength(2);
+        }
+      }
+    }
+  });
+
+  it("B12 distinguishes the local raw loading-dose restriction in either Coding order", () => {
+    const standard = { system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" };
+    const loading = "Ordered for the loading dose only", thai = "สำหรับขนาดยาเริ่มต้นเท่านั้น";
+    for (const [display, th, missing] of [
+      ["Ordered", undefined, false], [loading, undefined, true], [loading, thai, false]
+    ] as const) {
+      const local = { system: "urn:clinic:amount-role", code: "ordered", display, _display: th && translated("th", th) };
+      for (const coding of [[standard, local], [local, standard]]) {
+        for (const input of views({ doseAndRate: [{ type: { coding }, rateQuantity: { value: 25, unit: "mL/h" } }] })) {
+          const before = structuredClone(input);
+          expect(hasUntranslatedText(input, "th")).toBe(missing);
+          for (const style of ["short", "long"] as const) {
+            const text = formatSig(input, style, { locale: "th", realizationMode: "normalized" });
+            expect(text).toMatch(/25\s*mL\/h/u);
+            if (display === loading) expect(text.split(th ?? loading)).toHaveLength(2);
+          }
+          expect(input).toStrictEqual(before);
+        }
+      }
+    }
+  });
+});
+
+describe("FULL6292439675 selected clinical wording", () => {
+  const en = { locale: "en", realizationMode: "normalized" } as const;
+  const th = { ...en, locale: "th" };
+  const gts = "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation";
+  const daily = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+  const dose = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const iv = { system: SNOMED, code: "47625008", display: "Intravenous route" };
+  const infusion = { doseAndRate: [{ doseQuantity: { value: 500, unit: "mL" } }] };
+  function labels(english: string, thai?: string) {
+    const first = withPrimitiveTranslation(undefined, "en-GB", english);
+    return thai ? withPrimitiveTranslation(first, "th", thai) : first;
+  }
+  function check(wire: FhirDosage | FhirR6DosageInstruction, inspect: (input: MultilingualDosageInput) => void) {
+    const before = structuredClone(wire), native = importCanonicalCourse(wire), snapshot = structuredClone(native);
+    inspect(wire);
+    inspect(native);
+    expect(native).toStrictEqual(snapshot);
+    expect(wire).toStrictEqual(before);
+  }
+
+  it("keeps a local IV technique and a native oral technique behind stock route labels", () => {
+    for (const translated of [false, true]) {
+      const route = "ทางหลอดเลือดดำ", push = route + "แบบดันยา";
+      const local = { system: "urn:clinic:route", code: "push", display: "IV push",
+        ...(translated ? { _display: withPrimitiveTranslation(undefined, "th", push) } : {}) };
+      const wire: FhirDosage = fresh({ ...infusion, timing: { repeat: daily }, route: {
+        coding: [local], _text: withPrimitiveTranslation(undefined, "th", route)
+      } });
+      check(wire, input => {
+        for (const style of ["short", "long"] as const) {
+          const text = formatSig(input, style, th);
+          expect(text).toContain(route);
+          expect(text.split(translated ? push : "IV push")).toHaveLength(2);
+        }
+        expect(hasUntranslatedText(input, "th")).toBe(!translated);
+      });
+    }
+    const syringe = "ให้ทางปากด้วยกระบอกป้อนยา";
+    const native = importCanonicalCourse({ ...dose, timing: { repeat: daily } });
+    const member = native.stages[0].administrations[0];
+    for (const text of ["oral", "by mouth with water"]) {
+      member.route = { text, coding: [{ system: SNOMED, code: "26643006", display: "Oral route", i18n: { th: syringe } }] };
+      expect(formatSig(native, "long", th)).toContain(text === "oral" ? syringe : text);
+    }
+  });
+
+  it("retains a qualified day-one definition and consumes only the selected repeat count", () => {
+    const qualified = "first day of full menstrual flow (not spotting)";
+    const dayOneEvent = { system: SNOMED, code: "769564007", _display: labels(qualified, "วันแรกที่ประจำเดือนมา") };
+    for (const tail of ["repeat for 3 cycles", "only while bleeding", "repeat for 4 cycles"]) {
+      const modifier = q628888Cycle({ days: [2, 3, 4], cycles: 3,
+        cycleConcept: { system: "https://www.nlm.nih.gov/mesh", code: "D008597" }, dayOneEvent,
+        sourceText: "On days 2–4 of the menstrual cycle, " + tail, reason: "missing-or-unresolved-cycle-anchor" });
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [
+        { ...dose, timing: { repeat: daily }, modifierExtension: [modifier] }
+      ] }] });
+      check(wire, input => {
+        const text = formatSig(input, "long", en);
+        expect(text.split("3 cycles")).toHaveLength(2);
+        if (tail !== "repeat for 3 cycles") expect(text).toContain(tail);
+        expect(formatSig(input, "long", th)).toContain(qualified);
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+      });
+    }
+  });
+
+  it("prefers the requested period-offset unit over its generic label", () => {
+    const startOffset = { value: 2, code: "h", unit: "h", _unit: labels("elapsed hours") };
+    const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [
+      { ...dose, timing: { repeat: { ...daily, startOffset } } }
+    ] }] });
+    check(wire, input => {
+      expect(formatSig(input, "long", { ...en, locale: "en-GB" })).toContain("2 elapsed hours");
+      expect(formatSig(input, "long", th)).toContain("2 ชั่วโมง");
+    });
+  });
+
+  it("audits the retained scalar when a Thai QD label covers only the cadence", () => {
+    const source = "Once daily after returning home from dialysis";
+    for (const label of ["วันละครั้ง", "วันละครั้งหลังกลับจากฟอกไต"]) {
+      const code = { coding: [{ system: gts, code: "QD" }], text: source, _text: withPrimitiveTranslation(undefined, "th", label) };
+      check(fresh({ ...dose, timing: { repeat: daily, code } }), input => {
+        const incomplete = label === "วันละครั้ง";
+        expect(formatSig(input, "long", th)).toContain(incomplete ? source : label);
+        expect(hasUntranslatedText(input, "th")).toBe(incomplete);
+      });
+    }
+  });
+
+  it("uses an equivalent sibling translation of the preferred BID restriction", () => {
+    const english = "Twice daily during waking hours", thai = "วันละสองครั้งเฉพาะเวลาตื่น";
+    const standard = { system: gts, code: "BID", display: english };
+    const local = { system: "urn:clinic", code: "awake", _display: labels(english, thai) };
+    for (const coding of [[standard, local], [local, standard]]) {
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [{ ...dose,
+        timing: { code: { coding }, repeat: { ...daily, frequency: 2 } } }] }] });
+      check(wire, input => {
+        expect(formatSig(input, "long", th)).toContain(thai);
+        expect(hasUntranslatedText(input, "th")).toBe(false);
+        expect(formatSig(input, "long", en).toLowerCase()).toContain(english.toLowerCase());
+      });
+    }
+  });
+
+  it("I03 preserves the waking-hours restriction on a display-less R6 BID Coding", () => {
+    const english = "Twice daily during waking hours", thai = "วันละสองครั้งเฉพาะเวลาตื่น";
+    for (const translated of [false, true]) {
+      const coding = { system: gts, code: "BID", _display: labels(english, translated ? thai : undefined) };
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [{ ...dose,
+        timing: { code: { coding: [coding] }, repeat: { ...daily, frequency: 2 } } }] }] });
+      check(wire, input => {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity?.value).toBe(1);
+        expect(member.schedule?.recurrence).toMatchObject({ ...daily, frequency: 2 });
+        const displayed = formatSig(input, "long", en).toLowerCase();
+        expect(displayed.split(english.toLowerCase())).toHaveLength(2);
+        expect(displayed.match(/twice daily/g)).toHaveLength(1);
+        expect(hasUntranslatedText(input, "th")).toBe(!translated);
+        expect(formatSig(input, "long", th)).toContain(translated ? thai : english);
+      });
+    }
+  });
+
+  it("I04 keeps the final supervised dose beside the exclusive day-three opening", () => {
+    const note = "At the end of day 2, after the final supervised dose.";
+    const contextCode = { coding: [{ system: "urn:ezmedicationinput:CodeSystem:course-phase-event",
+      code: "treatment-day-start" }] };
+    for (const described of [false, true]) {
+      const wire: FhirR6DosageInstruction = fresh({ step: [{
+        start: { contextCode, offsetDuration: { value: 0, unit: "d", code: "d" } },
+        end: { contextCode, offsetDuration: { value: 2, unit: "d", code: "d" },
+          ...(described ? { _text: labels(note) } : {}) },
+        component: [{ ...dose, timing: { repeat: { ...daily, timeOfDay: ["08:00:00"] } } }]
+      }] });
+      check(wire, input => {
+        const text = formatSig(input, "long", en);
+        expect(text).toContain("Days 1–2");
+        expect(text.split(note.slice(0, -1))).toHaveLength(described ? 2 : 1);
+        expect(nextDueDoses(input, { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
+          timeZone: "UTC", limit: 3 })).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+        const daytime = "2027-01-01T10:00:00Z";
+        expect(nextDueDoses(input, { orderedAt: daytime, from: daytime, timeZone: "UTC", limit: 3 }))
+          .toEqual(["2027-01-02T08:00:00+00:00"]);
+      });
+    }
+  });
+
+  it("I09 retains the clinic day-one rule when only its English companion is available", () => {
+    const english = "First day of full menstrual flow (not spotting).";
+    const thai = "วันแรกที่ประจำเดือนมาเต็มที่ (ไม่นับเลือดกะปริดกะปรอย)";
+    for (const event of [{ system: "urn:clinic:cycle", code: "full-flow" }, { system: SNOMED, code: "769564007" }])
+    for (const translated of [false, true]) {
+      const dayOneEvent = { ...event, _display: labels(english, translated ? thai : undefined) };
+      const modifier = q628888Cycle({ days: [1, 2, 3, 4, 5],
+        cycleConcept: { system: "https://www.nlm.nih.gov/mesh", code: "D008597" }, dayOneEvent,
+        sourceText: "", reason: "missing-or-unresolved-cycle-anchor" });
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [
+        { ...dose, timing: { repeat: daily }, modifierExtension: [modifier] }
+      ] }] });
+      check(wire, input => {
+        const text = formatSig(input, "long", th);
+        expect(text).toContain("1-5");
+        expect(text.split(translated ? thai : english.slice(0, -1))).toHaveLength(2);
+        expect(hasUntranslatedText(input, "th")).toBe(!translated);
+        expect(importCanonicalCourse(input).stages[0].administrations[0].cycleDays).toMatchObject({
+          days: [1, 2, 3, 4, 5], dayOneEvent });
+      });
+    }
+  });
+
+  it("I10 retains the R5 dialysis restriction supplied beside stock QD", () => {
+    const wording = "once daily on dialysis days";
+    const coding = { system: gts, code: "QD", display: "QD", _display: labels(wording) };
+    const wire: FhirDosage = fresh({ ...dose, timing: { repeat: daily, code: { coding: [coding] } } });
+    check(wire, input => {
+      const schedule = importCanonicalCourse(input).stages[0].administrations[0].schedule;
+      expect(schedule?.recurrence).toMatchObject(daily);
+      expect(schedule?.code?.coding?.[0]).toMatchObject(coding);
+      for (const style of ["short", "long"] as const)
+        expect(formatSig(input, style, { ...en, locale: "en-GB" }).toLowerCase().split(wording)).toHaveLength(2);
+      expect(formatSig(input, "long", { ...en, locale: "en-GB" }).toLowerCase().match(/once daily/g)).toHaveLength(1);
+      expect(formatSig(input, "long", th).toLowerCase()).toContain(wording);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    });
+  });
+
+  it("B05 distinguishes wound-care timing in a concept companion from the daily code", () => {
+    for (const [english, thai, missing] of [
+      [undefined, undefined, false], ["QD", undefined, false], ["After morning wound care.", undefined, true],
+      ["After morning wound care.", "หลังทำแผลตอนเช้า", false]
+    ] as const) {
+      const code = { coding: [{ system: gts, code: "QD" }], ...(english ? { _text: labels(english, thai) } : {}) };
+      const wire: FhirDosage = fresh({ ...dose, timing: { repeat: daily, code } });
+      check(wire, input => {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity?.value).toBe(1);
+        expect(member.schedule?.recurrence).toMatchObject(daily);
+        expect(member.schedule?.code).toMatchObject(code);
+        expect(hasUntranslatedText(input, "th")).toBe(missing);
+      });
+    }
+  });
+
+  it("FULL6293349824 I11 retains the existing line on a Thai infusion without a matching translation", () => {
+    const source = "through the existing IV line", th = "ผ่านสายให้น้ำเกลือเดิม";
+    for (const translated of [false, true]) for (const repeated of [false, true]) {
+      const coding = { ...iv, _display: labels(source, translated ? th : undefined) };
+      const route = { coding: [coding], ...(repeated ? { text: iv.display } : {}) };
+      const row = { ...infusion, route, timing: { repeat: daily } };
+      for (const wire of [fresh<FhirDosage>(row), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })]) {
+        check(wire, input => {
+          const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+          expect(text.split(translated ? th : source)).toHaveLength(2);
+          expect(text).toContain("500");
+          expect(hasUntranslatedText(input, "th")).toBe(!translated);
+        });
+      }
+    }
+  });
+
+  it("FULL6293349824 B12 checks a syringe direction supplied by the alternate route Coding", () => {
+    const en = "Oral via an oral syringe", th = "ให้ทางปากโดยใช้กระบอกป้อนยา";
+    const oral = { system: SNOMED, code: "26643006", display: "Oral route" };
+    for (const translated of [false, true]) {
+      const local = { system: "urn:clinic:routes", code: "oral", _display: labels(en, translated ? th : undefined) };
+      for (const coding of [[oral, local], [local, oral]]) {
+        const wire: FhirDosage = fresh({ ...dose, timing: { repeat: daily }, route: { coding } });
+        check(wire, input => {
+          expect(hasUntranslatedText(input, "th")).toBe(!translated);
+          expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+            .toContain(translated ? th : en);
+          expect(formatSig(input, "long", { locale: "en-GB", realizationMode: "normalized" })).toContain(en);
+        });
+      }
+    }
+  });
+
+  it("FULL6293349824 B13 distinguishes primitive-only instructions from empty metadata", () => {
+    const en = "Call the clinic if the rash spreads", th = "โทรติดต่อคลินิกถ้าผื่นลาม";
+    for (const [_text, missing] of [[labels(en), true], [labels(en, th), false], [{ id: "empty" }, false]] as const) {
+      const row = { ...dose, timing: { repeat: daily }, additionalInstruction: [{ _text }] };
+      for (const wire of [fresh<FhirDosage>(row), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })])
+        check(wire, input => {
+          expect(hasUntranslatedText(input, "th")).toBe(missing);
+          const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+          if ("id" in _text && _text.id === "empty") expect(thai).not.toContain(en);
+          else expect(thai.split(missing ? en : th)).toHaveLength(2);
+        });
+    }
+  });
+
+  it("B06 audits the selected existing-line IV qualification independently of its stock display", () => {
+    for (const [english, thai, missing] of [
+      [undefined, undefined, false], ["Intravenous route", undefined, false],
+      ["through the existing IV line", undefined, true],
+      ["through the existing IV line", "ผ่านสายให้น้ำเกลือเดิม", false]
+    ] as const) {
+      const coding = { ...iv, ...(english ? { _display: labels(english, thai) } : {}) };
+      const wire: FhirDosage = fresh({ ...infusion, route: { coding: [coding] }, timing: { repeat: daily } });
+      check(wire, input => {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 500, unit: "mL" });
+        expect(member.route?.coding?.[0]).toMatchObject(coding);
+        expect(hasUntranslatedText(input, "th")).toBe(missing);
+      });
+    }
+  });
+
+  it("B07 selects both translated hour labels for a 500 mL infusion lasting one to two hours", () => {
+    for (const [unit, lowThai, highThai, missing] of [
+      ["hours", true, true, false], ["hours", true, false, true], ["hours", false, true, true],
+      ["h", false, false, false]
+    ] as const) {
+      const endpoint = (value: number, translate: boolean) => ({ value, unit, code: "h",
+        system: "http://unitsofmeasure.org",
+        ...(translate ? { _unit: withPrimitiveTranslation(undefined, "th", "ชั่วโมง") } : {}) });
+      const valueRange = { low: endpoint(1, lowThai), high: endpoint(2, highThai) };
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [{
+        ...infusion, route: { coding: [iv] }, timing: { repeat: { ...daily, extension: [{
+          url: "urn:ezmedicationinput:StructureDefinition:timing-administration-duration", valueRange
+        }] } }
+      }] }] });
+      check(wire, input => {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity).toMatchObject({ value: 500, unit: "mL" });
+        expect(member.schedule?.recurrence?.occurrenceDurationRange).toMatchObject(valueRange);
+        expect(formatSig(input, "short", { ...th, locale: "th-TH" }))
+          .toContain("1" + (lowThai ? "ชั่วโมง" : unit) + "-2" + (highThai ? "ชั่วโมง" : unit));
+        expect(hasUntranslatedText(input, "th-TH")).toBe(missing);
+      });
+    }
+  });
+});
+
+describe("FULL6293349824 clinical timing and amount wording", () => {
+  const gts = "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation";
+  const daily = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+  const dose = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const morning = { ...dose, timing: { repeat: { ...daily, timeOfDay: ["08:00:00"] } } };
+  const en = { locale: "en", realizationMode: "normalized" } as const;
+  const th = { ...en, locale: "th" };
+  const label = (locale: string, text: string) => withPrimitiveTranslation(undefined, locale, text);
+  function check(wire: FhirDosage | FhirR6DosageInstruction, inspect: (value: MultilingualDosageInput) => void) {
+    const before = structuredClone(wire), native = importCanonicalCourse(wire), copy = structuredClone(native);
+    inspect(wire);
+    inspect(native);
+    expect(wire).toStrictEqual(before);
+    expect(native).toStrictEqual(copy);
+  }
+
+  it("I01 keeps the waking-hours instruction beside two administrations and their active window", () => {
+    for (const qualified of [true, false]) {
+      const display = qualified ? "Twice daily during waking hours" : "Twice daily";
+      const repeat = { ...daily, frequency: 2, startOffset: { value: 8, unit: "h", code: "h" } };
+      const code = { coding: [{ system: gts, code: "BID", display }] };
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [{ ...dose, timing: { code, repeat } }] }] });
+      check(wire, value => {
+        const member = importCanonicalCourse(value).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity?.value).toBe(1);
+        expect(member.schedule?.recurrence).toMatchObject(repeat);
+        for (const style of ["short", "long"] as const) {
+          const text = formatSig(value, style, en);
+          expect(text).toContain("2 administrations per 1 day");
+          expect(text).toContain("8 hours after the period begins");
+          expect(text.toLowerCase().split("twice daily")).toHaveLength(qualified ? 2 : 1);
+          if (qualified) expect(text.toLowerCase()).toContain(display.toLowerCase());
+        }
+        expect(hasUntranslatedText(value, "th")).toBe(qualified);
+      });
+    }
+  });
+
+  it("I02 keeps the supervised start and final instruction alongside treatment days two and three", () => {
+    const point = (value: number, text: string) => ({
+      contextCode: { coding: [{ system: "urn:ezmedicationinput:CodeSystem:course-phase-event",
+        code: "treatment-day-start" }] },
+      offsetDuration: { value, unit: "d", code: "d" }, _text: label("en", text)
+    });
+    const begin = "Begin with the first supervised dose", end = "Finish after the final appointment";
+    const wire: FhirR6DosageInstruction = fresh({ step: [{
+      start: point(1, begin), end: point(3, end), component: [morning]
+    }] });
+    check(wire, value => {
+      const text = formatSig(value, "long", en);
+      expect(text).toContain("Days 2–3");
+      expect(text.split(begin)).toHaveLength(2);
+      expect(text.split(end)).toHaveLength(2);
+      expect(text.indexOf(begin)).toBeLessThan(text.indexOf(end));
+      expect(text).toMatch(/1 tablet.*once daily.*8:00 am/iu);
+      const stage = importCanonicalCourse(value).stages[0];
+      expect(stage.start).toMatchObject({ anchor: "treatment-day-start", displacement: { value: 1, code: "d" } });
+      expect(stage.end).toMatchObject({ anchor: "treatment-day-start", displacement: { value: 3, code: "d" } });
+    });
+  });
+
+  it("I03 retains the separate supervision notes of an individual component with two resolved points", async () => {
+    const { encodeR6SourceMetadata } = await import("../src/dosage-course");
+    const begin = "Begin under supervision", end = "After the final supervised dose";
+    for (const described of [true, false]) {
+      const point = (value: number, text: string) => ({
+        contextCode: { coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] },
+        offsetDuration: { value, unit: "d", code: "d" }, ...(described ? { _text: label("en", text) } : {})
+      });
+      const marker = encodeR6SourceMetadata("urn:ezmedicationinput:StructureDefinition:medication-parallel-component-phase-origin",
+        { start: point(1, begin), end: point(2, end) }, "step");
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [
+        { ...morning, modifierExtension: [marker] }
+      ] }] });
+      check(wire, value => {
+        const member = importCanonicalCourse(value).stages[0].administrations[0];
+        expect(member.phaseStart).toMatchObject({ anchor: "treatment-start", displacement: { value: 1, code: "d" } });
+        expect(member.phaseEnd).toMatchObject({ anchor: "treatment-start", displacement: { value: 2, code: "d" } });
+        const text = formatSig(value, "long", en);
+        expect(text).toContain("1 day after treatment start");
+        expect(text).toContain("2 days after treatment start");
+        expect(text.split(begin)).toHaveLength(described ? 2 : 1);
+        expect(text.split(end)).toHaveLength(described ? 2 : 1);
+        if (described) expect(text.indexOf(begin)).toBeLessThan(text.indexOf(end));
+        expect(text).toMatch(/1 tablet.*once daily.*8:00 am/iu);
+      });
+    }
+  });
+
+  it("I08 preserves a complete Time under a coded prohibition and localizes only plain BID", async () => {
+    const { AdvicePolarity } = await import("../src");
+    for (const [time, translation, expected] of [
+      ["twice daily while awake", undefined, "twice daily while awake"],
+      ["twice daily while awake", "วันละ 2 ครั้งเฉพาะเวลาตื่น", "วันละ 2 ครั้งเฉพาะเวลาตื่น"],
+      ["BID", undefined, "วันละ 2 ครั้ง"]
+    ] as const) {
+      const sourceText = "Do not take " + time;
+      const graph: CanonicalInstructionGraph = fresh({
+        sourceText, sourceLocale: "en", actions: [{
+          force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
+          predicate: { lemma: "take", display: "Take", semanticClass: "administration", i18n: { th: "รับประทาน" } },
+          args: [{ role: AdviceArgumentRole.Time, text: time, coding: { system: gts, code: "BID" },
+            ...(translation ? { i18n: { th: translation } } : {}) }],
+          span: { start: 0, end: sourceText.length }, sourceText
+        }]
+      });
+      const before = structuredClone(graph);
+      const english = realizeInstructionGraph(graph, "en", { preferSourceText: false })!.toLowerCase();
+      // A complete same-language negation owns its original surface.
+      expect(english).toBe(sourceText.toLowerCase());
+      const action = { ...graph.actions[0], sourceText: "", span: { start: 0, end: 0 } };
+      const structured: CanonicalInstructionGraph = { sourceText: "", sourceLocale: "en", actions: [action] };
+      const realized = realizeInstructionGraph(structured, "en", { preferSourceText: false })!.toLowerCase();
+      expect(realized).toContain("do not take " + (time === "BID" ? "twice daily" : time));
+      expect(realized.split("twice daily")).toHaveLength(2);
+      expect(realizeInstructionGraph(structured, "th", { preferSourceText: false })!.split(expected)).toHaveLength(2);
+      const thai = realizeInstructionGraph(graph, "th", { preferSourceText: false })!;
+      expect(thai).toContain("ห้าม");
+      expect(thai.split(expected)).toHaveLength(2);
+      if (time === "BID") expect(thai).not.toContain("BID");
+      expect(graph).toStrictEqual(before);
+    }
+  });
+
+  it("I15 treats QD concept text as redundant without losing dialysis days or overriding an authored instruction", () => {
+    const restriction = "once daily on dialysis days", thai = "วันละครั้งเฉพาะวันที่ฟอกไต";
+    for (const translated of [false, true]) {
+      const source = label("en", restriction);
+      const coding = { system: gts, code: "QD", display: "QD",
+        _display: translated ? withPrimitiveTranslation(source, "th", thai) : source };
+      const code = { text: "QD", coding: [coding] };
+      const wire: FhirDosage = fresh({ ...dose, timing: { repeat: daily, code } });
+      check(wire, value => {
+        expect(importCanonicalCourse(value).stages[0].administrations[0].schedule?.recurrence).toMatchObject(daily);
+        for (const style of ["short", "long"] as const) {
+          expect(formatSig(value, style, en).toLowerCase().split(restriction)).toHaveLength(2);
+          expect(formatSig(value, style, th).split(translated ? thai : restriction)).toHaveLength(2);
+        }
+        expect(hasUntranslatedText(value, "th")).toBe(!translated);
+      });
+      const authored = "After returning home from dialysis";
+      const detailed: FhirDosage = fresh({ ...dose, timing: { repeat: daily, code: { ...code, text: authored } } });
+      const text = formatSig(detailed, "long", en);
+      expect(text.toLowerCase()).toContain(authored.toLowerCase());
+      expect(text.toLowerCase()).not.toContain(restriction);
+      expect(hasUntranslatedText(detailed, "th")).toBe(true);
+    }
+  });
+
+  it("B08 uses each selected local duration unit for a 500 mL infusion in both styles", () => {
+    for (const complete of [true, false]) {
+      const endpoint = (value: number, translated: boolean) => ({ value, unit: "clock hours",
+        system: "urn:clinic:duration", code: "clock-h", ...(translated ? { _unit: label("th-TH", "ชั่วโมง") } : {}) });
+      const valueRange = { low: endpoint(1, true), high: endpoint(2, complete) };
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [{
+        doseAndRate: [{ doseQuantity: { value: 500, unit: "mL" } }],
+        timing: { repeat: { ...daily, extension: [{
+          url: "urn:ezmedicationinput:StructureDefinition:timing-administration-duration", valueRange
+        }] } }
+      }] }] });
+      check(wire, value => {
+        const member = importCanonicalCourse(value).stages[0].administrations[0];
+        expect(member.schedule?.recurrence?.occurrenceDurationRange).toMatchObject(valueRange);
+        for (const style of ["short", "long"] as const) {
+          const text = formatSig(value, style, { ...th, locale: "th-TH" });
+          expect(text).toContain("500");
+          expect(text).toMatch(/1\s*ชั่วโมง/u);
+          expect(text).toMatch(complete ? /2\s*ชั่วโมง/u : /2\s*clock hours/u);
+        }
+        expect(hasUntranslatedText(value, "th-TH")).toBe(!complete);
+      });
+    }
+  });
+
+  it("B09 preserves the registered clause and one complete localized BID restriction without renderer probes", async () => {
+    const { registerSigLocalization } = await import("../src");
+    const locale = "th-TH-x-clinic", prefix = "วันละ 2 ครั้ง", thai = prefix + "เฉพาะเวลาตื่น";
+    const calls: string[] = [];
+    registerSigLocalization({ locale, formatLong(context) {
+      calls.push(context.defaultText);
+      return "คำแนะนำ " + context.defaultText;
+    } });
+    for (const translated of [thai, prefix]) {
+      const code = { coding: [{ system: gts, code: "BID", display: "Twice daily", _display: label(locale, translated) }] };
+      const wire: FhirDosage = fresh({ ...dose, timing: { repeat: { ...daily, frequency: 2 }, code } });
+      const before = structuredClone(wire);
+      calls.length = 0;
+      expect(hasUntranslatedText(wire, locale)).toBe(false);
+      expect(calls).toEqual([]);
+      for (const style of ["short", "long"] as const) {
+        const text = formatSig(wire, style, { ...th, locale });
+        expect(text).toContain(translated);
+        expect(text.split(prefix)).toHaveLength(2);
+        expect(text).toContain("1 เม็ด");
+        if (style === "long") expect(text).toBe("คำแนะนำ " + calls[0]);
+      }
+      expect(calls).toHaveLength(1);
+      expect(wire).toStrictEqual(before);
+    }
+  });
+
+  it("B10 limits regional tablet coverage to the selected amount renderer without calling it during audit", async () => {
+    const { registerSigLocalization } = await import("../src");
+    const locale = "th-TH-x-units", labels = resolveSigLocalization("th")!.doseUnitLabels;
+    const amount = (code: string, value: number) => ({
+      type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code }] },
+      doseQuantity: { value, unit: "tablet" }
+    });
+    const wire: FhirDosage = fresh({ doseAndRate: [amount("ordered", 1), amount("calculated", 2)],
+      timing: { repeat: daily } });
+    const before = structuredClone(wire);
+    let calls = 0;
+    for (const declared of [false, true]) {
+      registerSigLocalization({ locale, ...(declared ? { doseUnitLabels: labels } : {}),
+        formatDose(dose) {
+          calls++;
+          return typeof dose === "string" ? dose : String(dose.value) + (declared ? " เม็ด" : " tablet");
+        } });
+      calls = 0;
+      expect(hasUntranslatedText(wire, locale)).toBe(!declared);
+      expect(calls).toBe(0);
+      const text = formatSig(wire, "long", { ...th, locale });
+      expect(text).toContain(declared ? "1 เม็ด" : "1 tablet");
+      expect(text).toContain(declared ? "2 เม็ด" : "2 tablet");
+      expect(calls).toBe(2);
+    }
+    registerSigLocalization({ locale, formatLong: context => context.defaultText });
+    expect(hasUntranslatedText(wire, locale)).toBe(false);
+    expect(wire).toStrictEqual(before);
+  });
+
+  it("B11 flags a retained course-duration word without converting two fortnights into another unit", () => {
+    for (const unit of ["fortnights", "days"]) {
+      const wire: FhirDosage = fresh({ ...dose, timing: { repeat: { ...daily, boundsDuration: { value: 2, unit } } } });
+      check(wire, value => {
+        const member = importCanonicalCourse(value).stages[0].administrations[0];
+        expect(member.schedule?.recurrence).toMatchObject({ ...daily, courseLength: { value: 2, unit } });
+        const text = formatSig(value, "long", th);
+        expect(text).toContain("1 เม็ด");
+        expect(text).toContain("วันละครั้ง");
+        expect(text).toContain(unit === "days" ? "2 วัน" : "2 fortnights");
+        expect(hasUntranslatedText(value, "th")).toBe(unit === "fortnights");
+      });
+    }
+  });
+});
+
+describe("FULL6294756902 selected directions and translation coverage", () => {
+  const gts = "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation";
+  const daily = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+  const dose = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const morning = { ...dose, timing: { repeat: { ...daily, timeOfDay: ["08:00:00"] } } };
+  const en = { locale: "en", realizationMode: "normalized" } as const;
+  const th = { ...en, locale: "th" };
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4 };
+  const label = (english: string, thai?: string) => {
+    const source = withPrimitiveTranslation(undefined, "en", english);
+    return thai ? withPrimitiveTranslation(source, "th", thai) : source;
+  };
+  function check(wire: FhirDosage | FhirR6DosageInstruction, inspect: (input: MultilingualDosageInput) => void) {
+    const saved = structuredClone(wire), native = importCanonicalCourse(wire), prior = structuredClone(native);
+    inspect(wire);
+    inspect(native);
+    expect(wire).toStrictEqual(saved);
+    expect(native).toStrictEqual(prior);
+  }
+
+  it("FULL6300431421 I03 keeps waking hours beside a six-hour cadence", () => {
+    const wording = "Every six hours while awake";
+    const repeat = { frequency: 1, period: 6, periodUnit: FhirPeriodUnit.Hour };
+    for (const qualified of [false, true]) {
+      const coding = { system: gts, code: "Q6H", display: "Q6H",
+        ...(qualified ? { _display: label(wording) } : {}) };
+      const row = { ...dose, timing: { code: { coding: [coding] }, repeat } };
+      for (const wire of [fresh<FhirDosage>(row), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })]) {
+        check(wire, input => {
+          expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence).toMatchObject(repeat);
+          for (const style of ["short", "long"] as const) {
+            const text = formatSig(input, style, en);
+            expect(text.split(wording)).toHaveLength(qualified ? 2 : 1);
+            expect(text).toMatch(/\b(?:q6h|every 6 hours)\b/iu);
+          }
+          expect(hasUntranslatedText(input, "th")).toBe(qualified);
+          const start = "2027-01-01T07:00:00Z";
+          expect(nextDueDoses(input, { ...query, orderedAt: start, from: start, limit: 3 }))
+            .toEqual(["07", "13", "19"].map(hour => "2027-01-01T" + hour + ":00:00+00:00"));
+        });
+      }
+    }
+  });
+
+  it("FULL6300431421 I04 preserves the supervised-dose note beside a previous-phase offset", () => {
+    const note = "Two hours after the final supervised dose of phase 1";
+    const contextCode = { coding: [{ system: "urn:ezmedicationinput:CodeSystem:course-phase-event",
+      code: "previous-phase-end" }] };
+    for (const qualified of [false, true]) {
+      const wire: FhirR6DosageInstruction = fresh({ step: [
+        { component: [{ ...dose, timing: { repeat: { count: 1 } } }] },
+        { start: { contextCode, offsetDuration: { value: 2, unit: "h", code: "h" },
+          ...(qualified ? { _text: label(note + ".") } : {}) },
+          component: [{ ...dose, timing: { repeat: { count: 1 } } }] }
+      ] });
+      check(wire, input => {
+        expect(importCanonicalCourse(input).stages[1].start).toMatchObject({
+          anchor: "previous-phase-end", displacement: { value: 2, unit: "h" }
+        });
+        for (const style of ["short", "long"] as const) {
+          const text = formatSig(input, style, en);
+          expect(text.split("2 hours after the end of the previous phase")).toHaveLength(2);
+          expect(text.split(note)).toHaveLength(qualified ? 2 : 1);
+        }
+      });
+    }
+  });
+
+  it("FULL6300431421 I15 retains the side of a local eye selection in exported translations", () => {
+    const coding = { system: "urn:clinic:sites", code: "left-eye" };
+    for (const thai of ["ตา", "ตาซ้าย", "บริเวณที่แพทย์ระบุ"]) {
+      const parsed = parseSig("Instill 1 drop into the left eye daily", {
+        siteCodeSelections: { canonical: "left eye", resolution: { text: "left eye", coding, i18n: { th: thai } } }
+      });
+      const projection = projectCanonicalCourse(parsed.meta.canonical.course!);
+      for (const site of [projection.fhir[0].site, projection.fhirNext.step![0].component![0].site?.concept]) {
+        expect(site?.coding?.[0]).toMatchObject(coding);
+        expect(site?.text).toBe("left eye");
+        expect(getPrimitiveTranslation(site?._text, "th")).toBe(thai === "ตา" ? "ตาซ้าย" : thai);
+      }
+    }
+  });
+
+  it("FULL6300431421 B02 retains the whole left hand restriction when the modifier provider declines", () => {
+    const stock = getInstructionActionLocaleAdapter("en");
+    const row = { ...morning, site: { text: "left hand", _text: label("hand only"),
+      coding: [{ system: SNOMED, code: "85562004", display: "Hand" }] } };
+    const wire: FhirDosage = fresh(row);
+    try {
+      for (const accepted of [false, true]) {
+        const calls: string[] = [];
+        registerInstructionActionLocaleAdapter({ ...stock, bodySiteNominalModifiers(head, modifiers) {
+          calls.push(head + " " + modifiers.join(" "));
+          return accepted ? head + " alone" : "";
+        } });
+        check(wire, input => {
+          calls.length = 0;
+          const text = formatSig(input, "long", en);
+          expect(text).toContain(accepted ? "left hand alone" : "left hand only");
+          expect(calls).toContain("left hand only");
+        });
+      }
+    } finally {
+      registerInstructionActionLocaleAdapter(stock);
+    }
+  });
+
+  it("keeps the waking restriction from a clinic label beside standard BID in either order", () => {
+    const english = "Twice daily during waking hours";
+    const bid = { system: gts, code: "BID" };
+    const clinic = { system: "urn:clinic", code: "b2", _display: withPrimitiveTranslation(undefined, "en-GB", english) };
+    for (const coding of [[bid, clinic], [clinic, bid]]) {
+      const row = { ...dose, timing: { code: { coding }, repeat: { ...daily, frequency: 2 } } };
+      const r6 = { step: [{ component: [row] }] };
+      for (const input of [fresh(r6), fresh([row]), importCanonicalCourse(r6)]) {
+        const before = structuredClone(input);
+        expect(formatSig(input, "long", { ...en, locale: "en-GB" })).toContain(english);
+        expect(hasUntranslatedText(input, "en-GB")).toBe(false);
+        expect(formatSig(input, "long", th)).toContain(english);
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+        expect(importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence).toMatchObject({ frequency: 2 });
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("applies the loading qualification once to both volume and rate, or the rate alone", () => {
+    const english = "For the loading dose only", thai = "เฉพาะขนาดยาเริ่มต้น";
+    for (const paired of [false, true]) {
+      const amount = { type: { _text: label(english, thai) }, rateQuantity: { value: 25, unit: "mL/h" },
+        ...(paired ? { doseQuantity: { value: 100, unit: "mL" } } : {}) };
+      const wire = { step: [{ component: [{ doseAndRate: [amount] }] }] };
+      for (const input of [wire, importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
+        for (const language of [en, th]) {
+          const text = formatSig(input, "long", language);
+          const role = language === en ? english : thai;
+          expect(text.split(role)).toHaveLength(2);
+          if (paired) {
+            expect(text.indexOf(role)).toBeLessThan(text.indexOf("100"));
+            expect(text.indexOf("100")).toBeLessThan(text.indexOf("25"));
+          } else expect(text).not.toContain("100");
+          expect(text).toContain("25 mL/h");
+        }
+      }
+    }
+  });
+
+  it("keeps the central line when the Thai label supplies only the IV route", () => {
+    const english = "intravenously through the central line", complete = "เข้าหลอดเลือดดำผ่านสายส่วนกลาง";
+    const stock = { system: SNOMED, code: "47625008", display: "Intravenous route" };
+    for (const thai of ["เข้าหลอดเลือดดำ", complete]) {
+      for (const route of [{ text: english, _text: withPrimitiveTranslation(undefined, "th", thai), coding: [stock] },
+        { coding: [{ ...stock, _display: label(english, thai) }] }]) {
+        const row = { doseAndRate: [{ doseQuantity: { value: 100, unit: "mL" } }], route };
+        const wire = { step: [{ component: [row] }] };
+        for (const input of [fresh(wire), fresh([row]), importCanonicalCourse(wire)]) {
+          const text = formatSig(input, "long", th);
+          expect(text).toContain(thai === complete ? complete : english);
+          expect(hasUntranslatedText(input, "th")).toBe(thai !== complete);
+        }
+      }
+    }
+  });
+
+  it("selects the regional method display independently of the English renderer", () => {
+    const _display = withPrimitiveTranslation(label("Use"), "en-GB", "Swallow slowly");
+    const row = { ...dose, method: { coding: [{ system: "urn:clinic", code: "use", _display }] } };
+    check({ step: [{ component: [row] }] }, input => {
+      expect(formatSig(input, "long", { ...en, locale: "en-GB" })).toContain("Swallow slowly");
+      expect(formatSig(input, "long", en)).toContain("Use");
+    });
+  });
+
+  it("audits literal start and end offsets while localizing known time units", () => {
+    for (const key of ["startOffset", "endOffset"]) for (const unit of ["fortnight", "weeks"]) {
+      const repeat = { ...daily, periodUnit: FhirPeriodUnit.Month, [key]: { value: 1, unit } };
+      check({ step: [{ component: [{ ...dose, timing: { repeat } }] }] }, input => {
+        expect(formatSig(input, "long", th)).toContain(unit === "weeks" ? "1 สัปดาห์" : "1 fortnight");
+        expect(hasUntranslatedText(input, "th")).toBe(unit !== "weeks");
+      });
+    }
+  });
+
+  it("I02 keeps waking hours beside a regional stock BID translation", () => {
+    for (const display of ["Twice daily during waking hours", "Twice daily", undefined]) {
+      const coding = { system: gts, code: "BID", display,
+        _display: withPrimitiveTranslation(undefined, "en-GB", "Twice daily") };
+      const repeat = { ...daily, frequency: 2 };
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [{ ...dose, timing: {
+        code: { coding: [coding] }, repeat
+      } }] }] });
+      check(wire, input => {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity?.value).toBe(1);
+        expect(member.schedule?.recurrence).toMatchObject(repeat);
+        const text = formatSig(input, "long", { ...en, locale: "en-GB" }).toLowerCase();
+        expect(text.match(/twice daily/gu)).toHaveLength(1);
+        expect(text.split("during waking hours")).toHaveLength(display?.includes("waking") ? 2 : 1);
+      });
+    }
+  });
+
+  it("I03 keeps the final supervised dose at an elapsed two-day end", () => {
+    const note = "At the end of the second day, after the final supervised dose";
+    const contextCode = { coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] };
+    for (const described of [true, false]) {
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [morning],
+        end: { contextCode, offsetDuration: { value: 2, code: "d", unit: "d" },
+          ...(described ? { _text: label(note) } : {}) }
+      }] });
+      check(wire, input => {
+        const text = formatSig(input, "long", en);
+        expect(text).toContain("2 days after treatment start");
+        expect(text.split(note)).toHaveLength(described ? 2 : 1);
+        expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+        const daytime = "2027-01-01T10:00:00Z";
+        expect(nextDueDoses(input, { ...query, orderedAt: daytime, from: daytime }))
+          .toEqual(["2027-01-02T08:00:00+00:00", "2027-01-03T08:00:00+00:00"]);
+      });
+    }
+  });
+
+  it("I04 keeps the supervised day-two opening when a successor limits its scope", () => {
+    const note = "Start with the supervised dose";
+    const start = { contextCode: { coding: [
+      { system: "urn:ezmedicationinput:CodeSystem:course-phase-event", code: "treatment-day-start" }
+    ] }, offsetDuration: { value: 1, code: "d", unit: "d" }, _text: label(note) };
+    const evening = { ...dose, timing: { repeat: { ...daily, timeOfDay: ["18:00:00"] } } };
+    for (const successor of [true, false]) {
+      const wire: FhirR6DosageInstruction = fresh({ step: [
+        { start, component: [morning] }, ...(successor ? [{ component: [evening] }] : [])
+      ] });
+      check(wire, input => {
+        const text = formatSig(input, "long", en);
+        expect(text).toContain(successor ? "1 day after the start of the first treatment day" : "From day 2 onward");
+        expect(text.split(note)).toHaveLength(2);
+        expect(text.indexOf(note)).toBeLessThan(text.indexOf("8:00 am"));
+        if (successor) expect(text).toContain("6:00 pm");
+        expect(importCanonicalCourse(input).stages[0].end).toBeUndefined();
+      });
+    }
+  });
+
+  it("I05 shares one appointment selection between independent left and right eye plans", async () => {
+    const { setDosageAlternativeChoice } = await import("../src/dosage-course");
+    const plans = (eye: string) => ["standard", "early", "late"].map((slot, index) => {
+      const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+        timing: { repeat: { ...daily, count: 1, timeOfDay: [["08:00:00", "10:00:00", "16:00:00"][index]] } } };
+      setDosageAlternativeChoice(row, index === 0 ? { groupId: eye, branchId: "standard" }
+        : { groupId: eye, branchId: "clinic", nested: { groupId: "slot", branchId: slot } });
+      return { ...row, site: { concept: { text: eye + " eye" } } };
+    });
+    for (const paired of [true, false]) {
+      const component = [...plans("left"), ...(paired ? plans("right") : [])];
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component }] });
+      check(wire, input => {
+        const text = formatSig(input, "long", en);
+        if (!paired) {
+          expect(text).not.toContain(" only if ");
+          expect(text).toContain("10:00 am");
+          expect(text).toContain("4:00 pm");
+          return;
+        }
+        expect(text.match(/Choose one: /gu)).toHaveLength(3);
+        const prompt = text.match(/Choose one: \((\d+)\) or \((\d+)\) only if \((\d+)\) or \((\d+)\) or \((\d+)\) only if \((\d+)\)\./u);
+        expect(prompt).not.toBeNull();
+        const [, early, late, left, rightEarly, rightLate, right] = prompt!;
+        expect([rightEarly, rightLate]).toEqual([early, late]);
+        expect(new Set([early, late, left, right]).size).toBe(4);
+        expect(text.match(/ only if /gu)).toHaveLength(2);
+        for (const parent of [left, right]) {
+          // Each clinic arm groups its two members under the parent.
+          const prefix = "(" + parent + ") ((" + early + ") ";
+          expect(text.split(prefix)).toHaveLength(2);
+          const group = text.split(prefix)[1].split(") ((")[0];
+          const choices = group.split("(" + late + ") ");
+          expect(choices).toHaveLength(2);
+          expect(choices[0]).toContain("10:00 am");
+          expect(choices[1]).toContain("4:00 pm");
+        }
+        for (const [slot, clock] of [["early", "10"], ["late", "16"]]) {
+          const alternativeChoices = { left: "clinic", right: "clinic", slot };
+          expect(nextDueDoses(input, { ...query, alternativeChoices })).toEqual(
+            Array(2).fill("2027-01-01T" + clock + ":00:00+00:00"));
+          const at = "2027-01-01T" + clock + ":00:00+00:00";
+          const visits = nextDueDosesDetailed(input, { ...query, alternativeChoices });
+          expect(visits).toHaveLength(2);
+          expect(visits.map(dose => [dose.time, dose.administration.target?.text]))
+            .toEqual(expect.arrayContaining([[at, "left eye"], [at, "right eye"]]));
+        }
+      });
+    }
+  });
+
+  it("I15 keeps the dialysis-day companion behind a spelled-out stock QD concept", () => {
+    const restriction = "once daily on dialysis days", thai = "วันละครั้งเฉพาะวันที่ฟอกไต";
+    for (const translated of [false, true]) {
+      const coding = { system: gts, code: "QD", display: "Once daily",
+        _display: label(restriction, translated ? thai : undefined) };
+      const timing = { repeat: daily, code: { text: "Once daily", coding: [coding] } };
+      const wire: FhirDosage = fresh({ ...dose, timing });
+      check(wire, input => {
+        expect(formatSig(input, "long", en).toLowerCase().split(restriction)).toHaveLength(2);
+        expect(formatSig(input, "long", th).split(translated ? thai : restriction)).toHaveLength(2);
+        expect(hasUntranslatedText(input, "th")).toBe(!translated);
+      });
+      const text = "After returning home from dialysis";
+      const authored: FhirDosage = fresh({ ...dose, timing: { repeat: daily, code: { text, coding: [coding] } } });
+      expect(formatSig(authored, "long", en).toLowerCase()).toContain(text.toLowerCase());
+      expect(formatSig(authored, "long", en).toLowerCase()).not.toContain(restriction);
+    }
+  });
+
+  it("I16 audits the sole companion on a dressing target independently of the topical site", () => {
+    const english = "the skin around the dressing", thai = "ผิวหนังรอบวัสดุปิดแผล";
+    for (const translated of [false, true]) {
+      const target = { _text: label(english, translated ? thai : undefined) };
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [{
+        timing: { repeat: daily }, route: { coding: [{ system: SNOMED, code: "6064005" }] },
+        method: { coding: [{ system: SNOMED, code: "738991002" }] },
+        doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }],
+        site: { extension: [{ url: "urn:ezmedicationinput:body-site-spatial-relation", extension: [
+          { url: "relationText", valueString: "around" }, { url: "target", valueCodeableConcept: target }
+        ] }] }
+      }] }] });
+      check(wire, input => {
+        expect(importCanonicalCourse(input).stages[0].administrations[0].siteSpatialRelation?.targetConcept).toEqual(target);
+        expect(hasUntranslatedText(input, "en")).toBe(false);
+        expect(hasUntranslatedText(input, "th")).toBe(!translated);
+        expect(formatSig(input, "long", en)).toContain(english);
+        if (translated) expect(formatSig(input, "long", th)).toContain(thai);
+      });
+    }
+  });
+
+  it("I17 distinguishes two identical dialysis restrictions from two stock labels", () => {
+    for (const [text, missing] of [["Once daily on dialysis days", true], ["Once daily", false]] as const) {
+      const wire: FhirDosage = fresh({ ...dose, timing: { repeat: daily,
+        code: { text, coding: [{ system: gts, code: "QD", display: text }] } } });
+      check(wire, input => {
+        expect(formatSig(input, "long", en).toLowerCase()).toContain(text.toLowerCase());
+        expect(hasUntranslatedText(input, "th")).toBe(missing);
+      });
+    }
+  });
+
+  it("B09 preserves the left-eye-only focus on a coding-only Eye selection", () => {
+    for (const text of [undefined, "eye"]) {
+      const parsed = parseSig("Apply to the left eye only", { siteCodeSelections: { canonical: "left eye",
+        resolution: { ...(text ? { text } : {}), coding: { system: SNOMED, code: "81745001" }, i18n: { th: "ตา" } } } });
+      const projected = projectCanonicalCourse(parsed.meta.canonical.course!);
+      for (const site of [projected.fhir[0].site, projected.fhirNext.step![0].component![0].site?.concept]) {
+        expect(site?.coding?.[0].code).toBe("81745001");
+        expect(site?.text).toBe("left eye only");
+        expect(getPrimitiveTranslation(site?._text, "th")).toBe("ตาซ้ายเท่านั้น");
+      }
+    }
+  });
+
+  it("B10 renders a whole tablet at bedtime and its explicit clock once in rich directions", () => {
+    const action = parseSig("Swallow 1 tablet whole").fhir[0];
+    const wire: FhirDosage = fresh({ ...action,
+      timing: { repeat: { ...daily, when: ["HS"], timeOfDay: ["22:00:00"] } },
+      additionalInstruction: [{ coding: [{ system: SNOMED, code: "21029003", display: "At bedtime" }] }]
+    });
+    check(wire, input => {
+      for (const options of [en, th]) {
+        const text = formatSig(input, "long", options);
+        expect(text).toContain(options === en ? "whole" : "ทั้งเม็ด");
+        expect(text.split(options === en ? "bedtime" : "ก่อนนอน")).toHaveLength(2);
+        expect(text.split(options === en ? "10:00 pm" : "22:00")).toHaveLength(2);
+      }
+    });
+  });
+
+  it("B11 audits a literal milliliters endpoint independently of its shared UCUM code", () => {
+    const amount = (value: number, unit: string) => ({ value, unit, code: "mL", system: "http://unitsofmeasure.org" });
+    for (const unit of ["milliliters", "mL"]) {
+      const doseRange = { low: amount(2, unit), high: amount(4, "mL") };
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [
+        { timing: { repeat: daily }, doseAndRate: [{ doseRange }] }
+      ] }] });
+      check(wire, input => {
+        const range = importCanonicalCourse(input).stages[0].administrations[0].amounts?.[0].range;
+        expect(range).toMatchObject(doseRange);
+        const text = formatSig(input, "long", th);
+        if (unit === "milliliters") expect(text).toContain("2 milliliters – 4 mL");
+        else expect(text).toContain("2 ถึง 4 มิลลิลิตร");
+        expect(hasUntranslatedText(input, "th")).toBe(unit === "milliliters");
+      });
+    }
+  });
+
+  it("B12 audits an event supplied only on the selected boundary Coding display companion", () => {
+    const name = "First dressing change", thai = "การเปลี่ยนผ้าปิดแผลครั้งแรก";
+    for (const [_display, missing] of [[label(name), true], [label(name, thai), false], [undefined, false]] as const) {
+      const coding = { system: "urn:clinic:events", code: "change", _display };
+      const wire: FhirR6DosageInstruction = fresh({ step: [{
+        start: { contextCode: { coding: [coding] } }, component: [morning]
+      }] });
+      check(wire, input => {
+        if (_display) expect(formatSig(input, "long", en)).toContain(name);
+        if (_display && !missing) expect(formatSig(input, "long", th)).toContain(thai);
+        expect(hasUntranslatedText(input, "th")).toBe(missing);
+      });
+    }
+  });
+
+  it("FULL6296828592 B06 retains reason wording without promoting it to a refused site Coding", () => {
+    const result = parseSig("Apply 1 g to left forearm daily prn itching", {
+      siteCodeMap: { "left forearm": {
+        coding: { system: "urn:clinic:sites", code: "left-forearm" }
+      } }
+    });
+    const prn = result.items[0].meta.canonical?.clauses[0].prn;
+    expect(prn?.reason?.coding?.code).toBe("418363000");
+    expect(prn?.reasons?.[0].i18n?.th).toBe("คัน");
+    const projected = projectCanonicalCourse(result.meta.canonical.course!, { locale: "th" });
+    for (const row of [projected.fhir[0], projected.fhirNext.step![0].component![0]]) {
+      const focus = row.asNeededFor?.[0];
+      expect(getPrimitiveTranslation(focus?._text, "th")).toBe("คัน");
+      expect(focus?.coding?.[0].code).toBe("418363000");
+      expect(focus?.coding?.[0].display).toBeUndefined();
+      expect(focus?.coding?.[0]._display).toBeUndefined();
+    }
+    expect(prn?.reason?.coding?.i18n).toBeUndefined();
+    expect(prn?.reasons?.[0].coding?.i18n).toBeUndefined();
+  });
+
+  it("FULL6296828592 B07 keeps only on the selected whole left eye without changing the clinic code", () => {
+    const coding = { system: "urn:clinic:sites", code: "left-eye" };
+    for (const text of ["left eye", "left eye only", "affected area"]) {
+      const parsed = parseSig("Instill 1 drop into the left eye only daily", {
+        siteCodeSelections: { canonical: "left eye", resolution: { coding, i18n: { en: text } } }
+      });
+      const projection = projectCanonicalCourse(parsed.meta.canonical.course!);
+      for (const site of [projection.fhir[0].site, projection.fhirNext.step![0].component![0].site?.concept]) {
+        expect(site?.coding?.[0]).toMatchObject(coding);
+        expect(site?.text).toBe("left eye only");
+        expect(getPrimitiveTranslation(site?._text, "en")).toBe(text === "left eye" ? "left eye only" : text);
+      }
+    }
+  });
+
+  it.each([false, true])("FULL6296828592 I11 B10 retains syringe technique with generic route text %s", generic => {
+    const english = "Oral via an oral syringe", thai = "ให้ทางปากโดยใช้กระบอกป้อนยา";
+    const stock = { system: SNOMED, code: "26643006", display: "Oral route",
+      _display: label("Oral route", "รับประทาน") };
+    for (const translated of [false, true]) {
+      const specific = { system: "urn:clinic:routes", code: "oral", display: english,
+        ...(translated ? { _display: label(english, thai) } : {}) };
+      for (const coding of [[stock, specific], [specific, stock]]) {
+        const wire: FhirDosage = fresh({ ...dose, timing: { repeat: daily },
+          route: { ...(generic ? { text: "oral" } : {}), coding } });
+        check(wire, input => {
+          expect(formatSig(input, "long", en).toLowerCase().split(english.toLowerCase())).toHaveLength(2);
+          expect(formatSig(input, "long", th).split(translated ? thai : english)).toHaveLength(2);
+          expect(hasUntranslatedText(input, "th")).toBe(!translated);
+        });
+      }
+    }
+  });
+
+  it("FULL6296828592 B09 checks the actual short route text without a route code", () => {
+    const wire: FhirDosage = fresh({ ...dose, timing: { repeat: daily }, route: { text: "oral" } });
+    check(wire, input => {
+      const compact = formatSig(input, "short", th);
+      expect(compact).toMatch(/(?:^|\s)PO(?:\s|[.]|$)/u);
+      expect(compact).not.toMatch(/\boral\b/iu);
+      expect(formatSig(input, "long", th)).toContain("รับประทาน");
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+    });
+  });
+
+  it("FULL6296828592 B11 audits companion-only wording on the selected method", () => {
+    for (const translated of [false, true]) {
+      const local = { system: "urn:clinic:methods", code: "swallow",
+        _display: label("Swallow without chewing", translated ? "กลืนโดยไม่เคี้ยว" : undefined) };
+      const row = { ...dose, timing: { repeat: daily }, method: { coding: [local] } };
+      for (const wire of [fresh<FhirDosage>(row), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })]) {
+        check(wire, input => {
+          expect(formatSig(input, "long", en).split("Swallow without chewing")).toHaveLength(2);
+          const text = formatSig(input, "long", th);
+          expect(text.split(translated ? "กลืนโดยไม่เคี้ยว" : "Swallow without chewing")).toHaveLength(2);
+          if (translated) expect(text).not.toContain("Swallow without chewing");
+          expect(hasUntranslatedText(input, "en")).toBe(false);
+          expect(hasUntranslatedText(input, "th")).toBe(!translated);
+        });
+      }
+    }
+  });
+
+  it("FULL6296828592 distinguishes an anchored daily clock from two positions in both languages", () => {
+    for (const when of [EventTiming.Dinner, EventTiming["Before Sleep"]]) for (const frequency of [1, 2]) {
+      const wire: FhirDosage = fresh({ ...dose, timing: {
+        repeat: { ...daily, frequency, when: [when], timeOfDay: ["22:00:00"] }
+      } });
+      check(wire, input => {
+        const english = formatSig(input, "long", en);
+        const thai = formatSig(input, "long", th);
+        expect(english).toContain(when === EventTiming.Dinner ? "dinner" : "bedtime");
+        expect(thai).toContain(when === EventTiming.Dinner ? "อาหารเย็น" : "ก่อนนอน");
+        expect(english.split("10:00 pm")).toHaveLength(2);
+        expect(thai.split("22:00")).toHaveLength(2);
+        expect(english.includes(" and at 10:00 pm")).toBe(frequency === 2);
+        expect(thai.includes("และ เวลา 22:00")).toBe(frequency === 2);
+      });
+    }
+  });
+
+  it("B13 preserves the alternate scalar oral syringe technique behind a stock oral route", () => {
+    const english = "Oral via an oral syringe", thai = "ให้ทางปากโดยใช้กระบอกป้อนยา";
+    const stock = { system: SNOMED, code: "26643006", display: "Oral route" };
+    const tagged = { ...stock, display: english, _display: withPrimitiveLanguage(undefined, "en") };
+    for (const coding of [[tagged], [stock, { ...tagged, system: "urn:clinic:routes", code: "oral" }]]) {
+      const wire: FhirDosage = fresh({ ...dose, timing: { repeat: daily }, route: { coding } });
+      check(wire, input => {
+        expect(formatSig(input, "long", { ...en, locale: "en-GB" }).toLowerCase().split(english.toLowerCase()))
+          .toHaveLength(2);
+        expect(hasUntranslatedText(input, "en-GB")).toBe(false);
+        expect(hasUntranslatedText(input, "th")).toBe(true);
+      });
+    }
+    for (const translated of [false, true]) {
+      const alternate = { system: "urn:clinic:routes", code: "oral", display: english,
+        ...(translated ? { _display: label(english, thai) } : {}) };
+      const wire: FhirDosage = fresh({ ...dose, timing: { repeat: daily }, route: { coding: [stock, alternate] } });
+      check(wire, input => {
+        expect(formatSig(input, "long", en).toLowerCase().split(english.toLowerCase())).toHaveLength(2);
+        expect(formatSig(input, "long", th)).toContain(translated ? thai : english);
+        expect(hasUntranslatedText(input, "th")).toBe(!translated);
+      });
+    }
+    expect(hasUntranslatedText({ ...dose, timing: { repeat: daily }, route: { coding: [stock] } }, "th")).toBe(false);
+  });
+});
+
+describe("Thai written daily frequency", () => {
+  it("renders the full qualified dose frequency once in either style", () => {
+    for (const [frequency, code, label] of [
+      [2, "BID", "วันละสองครั้งเฉพาะเวลาตื่น"],
+      [3, "TID", "วันละสามครั้งหลังอาหาร"],
+      [4, "QID", "วันละสี่ครั้งเฉพาะเวลาตื่น"]
+    ] as const) {
+      const coding = { system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation",
+        code, display: code, _display: withPrimitiveTranslation(undefined, "th", label) };
+      const dosage: FhirDosage = { ...tablet(), timing: { code: { coding: [coding] },
+        repeat: { frequency, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+      for (const value of [fresh(dosage), importCanonicalCourse(dosage)]) {
+        expect(importCanonicalCourse(value).stages[0].administrations[0].schedule?.recurrence)
+          .toMatchObject({ frequency, period: 1, periodUnit: "d" });
+        for (const style of ["short", "long"] as const) {
+          const rendered = formatSig(value, style, { locale: "th-TH", realizationMode: "normalized" });
+          expect(rendered.split(label)).toHaveLength(2);
+          expect(rendered.split("วันละ")).toHaveLength(2);
+        }
+      }
+    }
+  });
+
+  it("keeps the qualified BID label once when the Coding alone supplies the cadence", () => {
+    const label = "วันละสองครั้งช่วงตื่น";
+    const component = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { code: { coding: [{ code: "BID",
+        system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation",
+        display: "Twice daily", _display: withPrimitiveTranslation(undefined, "th", label) }] } } };
+    const r6: FhirR6DosageInstruction = { step: [{ component: [component] }] };
+    for (const value of [fresh<FhirDosage>(component), fresh(r6), importCanonicalCourse(r6)]) {
+      expect(hasUntranslatedText(value, "th")).toBe(false);
+      for (const style of ["short", "long"] as const) {
+        const rendered = formatSig(value, style, { locale: "th" });
+        expect(rendered).toContain("1 เม็ด");
+        expect(rendered.split(label)).toHaveLength(2);
+        expect(rendered.split("วันละ")).toHaveLength(2);
+      }
+    }
+  });
+
+  it("preserves a separate two-times maximum on an independently supplied daily instruction", () => {
+    const label = "สูงสุดวันละสองครั้ง";
+    const coding = { system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation",
+      code: "QD", _display: withPrimitiveTranslation(undefined, "th", label) };
+    const dosage: FhirDosage = { ...tablet(), timing: { code: { coding: [coding] },
+      repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+    for (const style of ["short", "long"] as const) {
+      const rendered = formatSig(dosage, style, { locale: "th", realizationMode: "normalized" });
+      expect(rendered).toContain(label);
+      expect(rendered).toContain("วันละครั้ง");
+    }
+  });
+});
+
+describe("FULL6296828592 selected timing and instruction evidence", () => {
+  const en = { locale: "en", realizationMode: "normalized" } as const;
+  const th = { ...en, locale: "th" };
+  const daily = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+  const dose = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const morning = { ...dose, timing: { repeat: { ...daily, timeOfDay: ["08:00:00"] } } };
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4 };
+  const contextCode = { coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] };
+  const label = (english: string, thai: string) => withPrimitiveTranslation(
+    withPrimitiveTranslation(undefined, "en", english), "th", thai);
+  function inspect(wire: FhirR6DosageInstruction, test: (input: MultilingualDosageInput) => void) {
+    const saved = structuredClone(wire);
+    const native = importCanonicalCourse(wire), original = structuredClone(native);
+    test(wire);
+    test(native);
+    expect(wire).toStrictEqual(saved);
+    expect(native).toStrictEqual(original);
+  }
+
+  it("I02 keeps contact-lens removal beside the bedtime clock", () => {
+    const english = "At bedtime after removing contact lenses", thai = "ก่อนนอนหลังถอดคอนแทคเลนส์";
+    for (const mode of ["qualified", "bilingual", "plain"] as const) {
+      const companion = withPrimitiveTranslation(undefined, "en-GB", mode === "plain" ? "At bedtime" : english);
+      const coding = { system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "BED",
+        _display: mode === "bilingual" ? withPrimitiveTranslation(companion, "th", thai) : companion };
+      const component = { doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }],
+        timing: { code: { coding: [coding] }, repeat: { ...daily, timeOfDay: ["22:00:00"] } } };
+      inspect(fresh({ step: [{ component: [component] }] }), input => {
+        const text = formatSig(input, "long", { ...en, locale: "en-GB" });
+        expect(text.match(/10:00 pm/giu)).toHaveLength(1);
+        expect(text.toLowerCase().split(english.toLowerCase())).toHaveLength(mode === "plain" ? 1 : 2);
+        expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+          "2027-01-01T22:00:00+00:00", "2027-01-02T22:00:00+00:00"
+        ]);
+        const target = formatSig(input, "long", th);
+        if (mode !== "plain") expect(target.split(mode === "bilingual" ? thai : english)).toHaveLength(2);
+        expect(hasUntranslatedText(input, "th")).toBe(mode === "qualified");
+      });
+    }
+  });
+
+  const finalDose = "The final dose must be supervised", finalThai = "ให้ยาครั้งสุดท้ายภายใต้การดูแล";
+  it("I03 keeps the selected supervision note beside a 48–72 hour range", () => {
+    const hours = (value: number) => ({ value, code: "h", unit: "h", system: "http://unitsofmeasure.org" });
+    for (const described of [true, false]) {
+      const end = { contextCode, offsetRange: { low: hours(48), high: hours(72) },
+        ...(described ? { _text: label(finalDose, finalThai) } : {}) };
+      inspect(fresh({ step: [{ component: [morning], end }] }), input => {
+        expect(importCanonicalCourse(input).stages[0].end?.displacementRange).toMatchObject({
+          low: { value: 48, code: "h" }, high: { value: 72, code: "h" }
+        });
+        for (const [options, note, unit] of [[en, finalDose, "hours"], [th, finalThai, "ชั่วโมง"]] as const) {
+          const text = formatSig(input, "long", options);
+          expect(text).toContain("48 " + unit + " – 72 " + unit);
+          expect(text.split(note)).toHaveLength(described ? 2 : 1);
+        }
+      });
+    }
+  });
+
+  it("I04 retains supervision at a nominal upper limit with a dated successor", () => {
+    const end = { contextCode, offsetDuration: { value: 3, code: "d", unit: "d" }, _text: label(finalDose, finalThai) };
+    const next = { ...dose, timing: { repeat: { ...daily, timeOfDay: ["18:00:00"],
+      boundsPeriod: { start: "2027-01-02T18:00:00Z" } } } };
+    for (const dated of [true, false]) {
+      inspect(fresh({ step: [{ component: [morning], end }, ...(dated ? [{ component: [next] }] : [])] }), input => {
+        for (const [options, note, limit] of [[en, finalDose, "up to 3 days"], [th, finalThai, "ไม่เกิน 3 วัน"]] as const) {
+          const text = formatSig(input, "long", options);
+          expect(text.includes(limit)).toBe(dated);
+          expect(text.split(note)).toHaveLength(2);
+          if (dated) expect(text.indexOf(limit)).toBeLessThan(text.indexOf(note));
+        }
+        if (dated) expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00",
+          "2027-01-02T08:00:00+00:00", "2027-01-02T18:00:00+00:00", "2027-01-03T18:00:00+00:00"]);
+      });
+    }
+  });
+
+  type Field = import("../src").FhirExtension;
+  const str = (url: string, valueString: string): Field => ({ url, valueString });
+  const code = (url: string, valueCode: string): Field => ({ url, valueCode });
+  const group = (url: string, ...extension: Field[]): Field => ({ url, extension });
+  const translated = (locale: string, text: string) => group("translation", code("locale", locale), str("text", text));
+  function call(time?: Field, condition?: Field, inherited?: Field) {
+    const frame = group("action", code("force", "instruction"), str("predicateLemma", "call"),
+      str("predicateDisplay", "Call"), str("semanticClass", "communication"),
+      { url: "spanStart", valueInteger: 0 }, { url: "spanEnd", valueInteger: 15 }, str("sourceText", "Call the clinic"),
+      group("argument", code("role", "object"), str("text", "the clinic"), translated("th", "คลินิก")),
+      ...(inherited ? [inherited] : []), ...(time ? [time] : []));
+    const relations = condition ? [group("graphRelation", code("kind", "if"), { url: "toActionIndex", valueInteger: 0 },
+      condition)] : [];
+    const row = { ...morning, extension: [group("urn:ezmedicationinput:StructureDefinition:medication-instruction-graph",
+      code("sourceLocale", "en"), frame, ...relations)] };
+    const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [row] }] });
+    return [fresh([row]), wire, importCanonicalCourse(wire)];
+  }
+  for (const [id, source, partial, thai] of [
+    ["Meal with a separate place and day restriction", "15 minutes before breakfast at home on dialysis days",
+      "before breakfast at home", "15 นาทีก่อนอาหารเช้าที่บ้านเฉพาะวันที่ฟอกไต"],
+    ["I08", "15 minutes before breakfast on dialysis days", "before breakfast", "15 นาทีก่อนอาหารเช้าเฉพาะวันที่ฟอกไต"],
+    ["I09", "breakfast at home minus 15 minutes on dialysis days", "breakfast", "15 นาทีก่อนอาหารเช้าที่บ้านเฉพาะวันที่ฟอกไต"]
+  ]) {
+    it(id + " preserves the measured dialysis-day call when the translation gives only " + partial, () => {
+      const before = code("relation", "before");
+      for (const inherited of [true, false]) for (const label of ["อาหารเช้า", "15 นาทีก่อนอาหารเช้า", thai]) {
+        const complete = label === thai;
+        const time = group("argument", code("role", "time"), ...(inherited ? [] : [before]),
+          str("text", source), str("normalized", "CM"), group("quantity", { url: "value", valueDecimal: 15 },
+            str("unit", "min")), translated("en", partial), translated("th", label));
+        for (const input of call(time, undefined, inherited ? before : undefined)) {
+          const saved = structuredClone(input);
+          const member = importCanonicalCourse(input).stages[0].administrations[0];
+          const action = member.syntax!.instructionGraph!.actions[0];
+          expect(action.predicate.lemma).toBe("call");
+          expect(action.args[1]).toMatchObject({ normalized: "CM", text: source, quantity: { value: 15, unit: "min" } });
+          expect(action.args[1].relation ?? action.relation).toBe(AdviceRelation.Before);
+          const english = formatSig(input, "long", en), target = formatSig(input, "long", th);
+          expect(english.toLowerCase().split(source)).toHaveLength(2);
+          expect(target.split(complete ? thai : source)).toHaveLength(2);
+          expect(english.match(/15/gu)).toHaveLength(1);
+          expect(target.match(/15/gu)).toHaveLength(1);
+          expect(hasUntranslatedText(input, "th")).toBe(!complete);
+          expect(input).toStrictEqual(saved);
+        }
+      }
+    });
+  }
+
+  it("B02 keeps the translated temperature observation and its live comparison", () => {
+    const source = "temperature > 38 C measured orally", target = "อุณหภูมิที่วัดทางปาก";
+    const companion = withPrimitiveTranslation({ id: "temperature-note" }, "th", target);
+    const measurement = group("measurement", str("name", "temperature"), code("operation", "gt"),
+      { url: "value", valueDecimal: 38 }, str("unit", "C"), { ...str("text", source), _valueString: companion });
+    const condition = group("condition", code("role", "condition"), str("text", source), measurement);
+    for (const input of call(undefined, condition)) {
+      const original = structuredClone(input), course = importCanonicalCourse(input);
+      const leaf = course.stages[0].administrations[0].syntax!.instructionGraph!.relations![0].condition!;
+      expect(leaf).toMatchObject({ measurement: { operation: "gt", name: "temperature", value: 38, unit: "C", text: source } });
+      const text = formatSig(input, "long", th);
+      expect(text.split(target)).toHaveLength(2);
+      expect(text.match(/>\s*38\s*C/gu)).toHaveLength(1);
+      expect(text).not.toContain("measured orally");
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      const projected = projectCanonicalCourse(course);
+      for (const row of [projected.fhir[0], projected.fhirNext.step![0].component[0]]) {
+        const graph = row.extension?.find(field => field.url.endsWith("medication-instruction-graph"));
+        const predicate = graph?.extension?.find(field => field.url === "graphRelation")?.extension
+          ?.find(field => field.url === "condition");
+        const fields = predicate?.extension?.find(field => field.url === "measurement")?.extension;
+        expect(fields?.find(field => field.url === "operation")?.valueCode).toBe("gt");
+        expect(fields?.find(field => field.url === "value")?.valueDecimal).toBe(38);
+        expect(fields?.find(field => field.url === "unit")?.valueString).toBe("C");
+        expect(fields?.find(field => field.url === "text")).toMatchObject({ valueString: source, _valueString: companion });
+      }
+      expect(input).toStrictEqual(original);
+    }
+  });
+
+  it("B05 preserves the separate after-breakfast trigger on a stock driving warning", async () => {
+    const { AdviceModality, AdvicePolarity } = await import("../src");
+    const effect = "May cause drowsiness", guard = "If affected", drive = "do not drive or operate machinery";
+    const sourceText = effect + ". " + guard + ", " + drive;
+    const start = sourceText.indexOf(guard);
+    for (const trigger of ["time", "plain", "measurement"]) {
+      const timed = trigger === "time";
+      const graph: CanonicalInstructionGraph = { sourceLocale: "en", sourceText, actions: [{
+        force: AdviceForce.Warning, modality: AdviceModality.May, polarity: AdvicePolarity.Affirm,
+        predicate: { lemma: "cause", semanticClass: "effect" },
+        args: [{ role: AdviceArgumentRole.Object, text: "drowsiness", conceptId: "drowsiness" }],
+        sourceText: effect, span: { start: 0, end: effect.length }
+      }, {
+        force: AdviceForce.Warning, polarity: AdvicePolarity.Negate,
+        predicate: { lemma: "drive", semanticClass: "activity" },
+        args: [{ role: AdviceArgumentRole.Object, text: "or operate machinery", normalized: "or operate machinery" }],
+        sourceText: drive, span: { start: sourceText.indexOf(drive), end: sourceText.length }
+      }], relations: [{ kind: AdviceRelation.If, toActionIndex: 1, text: guard,
+        span: { start, end: start + guard.length },
+        condition: { role: AdviceArgumentRole.Condition, text: "affected",
+          measurement: trigger === "measurement" ? { kind: "measurement", name: "sbp", operation: "lt",
+            value: 90, unit: "mmHg", text: "SBP < 90 mmHg" } : undefined },
+        conditionTiming: timed ? { role: AdviceArgumentRole.Time, relation: AdviceRelation.After,
+          text: "breakfast", normalized: "CM", i18n: { en: "breakfast", th: "อาหารเช้า" } } : undefined }] };
+      const row = { ...morning, additionalInstruction: [{ coding: [{ system: SNOMED, code: "418954008" }] }], extension: [buildInstructionGraphExtension(graph)!] };
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [row] }] });
+      for (const input of [fresh([row]), wire, importCanonicalCourse(wire)]) {
+        const before = structuredClone(input);
+        const selected = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+        expect(selected.actions[1].predicate.lemma).toBe("drive");
+        expect(selected.relations![0].conditionTiming?.normalized).toBe(timed ? "CM" : undefined);
+        const english = formatSig(input, "long", en).toLowerCase(), thai = formatSig(input, "long", th);
+        expect(english.match(/drowsiness/gu)).toHaveLength(1);
+        expect(english.match(/do not drive/gu)).toHaveLength(1);
+        expect(english.split("do not drive or operate machinery")).toHaveLength(2);
+        expect(english.match(/if affected/gu)).toHaveLength(1);
+        expect(english.split("after breakfast")).toHaveLength(timed ? 2 : 1);
+        expect(thai.match(/ง่วงซึม/gu)).toHaveLength(1);
+        expect(thai.match(/ห้ามขับ/gu)).toHaveLength(1);
+        expect(thai.split("ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักร")).toHaveLength(2);
+        expect(thai.match(/มีอาการ/gu)).toHaveLength(1);
+        expect(thai.split("หลังอาหารเช้า")).toHaveLength(timed ? 2 : 1);
+        if (trigger === "measurement") {
+          for (const label of [english, thai]) {
+            expect(label.match(/90/g)).toHaveLength(1);
+            expect(label).toMatch(/(?:<|less than|ต่ำกว่า|น้อยกว่า)\s*90/iu);
+          }
+        }
+        if (timed) {
+          expect(english).toContain("if affected after breakfast");
+          expect(thai).toContain("มีอาการหลังอาหารเช้า");
+        }
+        expect(nextDueDoses(input, { ...query, limit: 1 })).toEqual(["2027-01-01T08:00:00+00:00"]);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("B08 shares one early or late appointment at root and inside a plan in either order", async () => {
+    const { setDosageAlternativeChoice } = await import("../src/dosage-course");
+    const appointment = (nested: boolean) => ["early", "late"].map((slot, index) => {
+      const member: FhirDosage = { ...dose,
+        timing: { repeat: { ...daily, count: 1, timeOfDay: [index ? "16:00:00" : "10:00:00"] } } };
+      const choice = { groupId: "slot", branchId: slot };
+      setDosageAlternativeChoice(member, nested ? { groupId: "plan", branchId: "clinic", nested: choice } : choice);
+      return member;
+    });
+    const standard: FhirDosage = { ...dose, timing: { repeat: { ...daily, count: 1, timeOfDay: ["08:00:00"] } } };
+    setDosageAlternativeChoice(standard, { groupId: "plan", branchId: "standard" });
+    for (const nestedFirst of [true, false]) {
+      const plan = [standard, ...appointment(true)], direct = appointment(false);
+      const component = nestedFirst ? [...plan, ...direct] : [...direct, ...plan];
+      inspect(fresh({ step: [{ component }] }), input => {
+        for (const [options, onlyIf] of [[en, " only if "], [th, " เฉพาะเมื่อ "]] as const) {
+          const text = formatSig(input, "long", options);
+          expect(text.split(onlyIf)).toHaveLength(2);
+          const joint = text.split(".").find(sentence => sentence.includes(onlyIf))!;
+          const appointments = joint.replace(/(?:only if|เฉพาะเมื่อ) \(\d+\)/gu, "").match(/\(\d+\)/gu)!;
+          expect(appointments).toHaveLength(4);
+          expect(appointments.slice(0, 2)).toEqual(appointments.slice(2));
+          expect(appointments[0]).not.toBe(appointments[1]);
+        }
+        for (const [slot, hour] of [["early", "10"], ["late", "16"]]) {
+          expect(nextDueDoses(input, { ...query, alternativeChoices: { plan: "clinic", slot } }))
+            .toEqual(Array(2).fill("2027-01-01T" + hour + ":00:00+00:00"));
+          expect(nextDueDoses(input, { ...query, alternativeChoices: { plan: "standard", slot } }))
+            .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T" + hour + ":00:00+00:00"]);
+        }
+      });
+    }
+  });
+});
+
+describe("FULL6302684421 clinical meaning and translation", () => {
+  const daily = { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day };
+  const doseAndRate = [{ doseQuantity: { value: 1, unit: "tab" } }];
+  const exact = { policy: { unknownContent: "exact" } } as const;
+  const en = { locale: "en", realizationMode: "normalized" } as const;
+  const th = { locale: "th", realizationMode: "normalized" } as const;
+  function guarded(extension: import("../src").FhirR6Extension[]): FhirR6DosageInstruction {
+    return fresh({ step: [{ component: [{ doseAndRate, timing: { repeat: daily },
+      condition: [{ text: "Monitoring", extension: [{
+        url: "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
+        extension: [{ url: "predicate", extension }]
+      }] }]
+    }] }] });
+  }
+
+  it("I01 keeps a one-sided eye pain Coding uncertain even when both labels agree", () => {
+    const order = (code?: string) => guarded([
+      { url: "kind", valueCode: "state" }, { url: "name", valueString: "eye pain" },
+      { url: "text", valueString: "eye pain" }, { url: "expected", valueBoolean: true },
+      { url: "wording", extension: [
+        { url: "role", valueCode: "condition" }, { url: "text", valueString: "eye pain" },
+        ...code ? [{ url: "coding", valueCoding: { system: "urn:clinic:eye-pain", code } }] : []
+      ] }
+    ]);
+    const left = order("left"), unspecified = order();
+    const saved = structuredClone([left, unspecified]);
+    for (const [a, b] of [[left, unspecified], [unspecified, left]]) {
+      expect(compareDosages(a, b).status).toBe("indeterminate");
+      expect(compareDosages(a, b, exact).status).toBe("different");
+    }
+    expect(compareDosages(left, order("left")).status).toBe("equivalent");
+    expect(compareDosages(left, order("right")).status).toBe("different");
+    expect([left, unspecified]).toStrictEqual(saved);
+  });
+
+  it("B05 accepts a complete registered operator but retains posture and the cutoff", () => {
+    const order = (text: string, value = 90) => guarded([
+      { url: "kind", valueCode: "measurement" }, { url: "name", valueString: "SBP" },
+      { url: "operation", valueCode: "lt" }, { url: "value", valueDecimal: value },
+      { url: "unit", valueString: "mmHg" }, { url: "text", valueString: text }
+    ]);
+    const symbol = order("SBP < 90 mmHg"), words = order("SBP below 90 mmHg");
+    expect(compareDosages(symbol, words).status).toBe("equivalent");
+    expect(compareDosages(words, symbol, exact).status).toBe("different");
+    expect(compareDosages(order("standing SBP < 90 mmHg"), order("seated SBP < 90 mmHg")).status)
+      .toBe("indeterminate");
+    expect(compareDosages(order("SBP below 90 mmHg while standing"), symbol).status).toBe("indeterminate");
+    expect(compareDosages(words, order("SBP < 100 mmHg", 100)).status).toBe("different");
+  });
+
+  it("I02 retains the scalar waking-hours restriction beside Q6H without changing its interval", () => {
+    const repeat = { frequency: 1, period: 6, periodUnit: FhirPeriodUnit.Hour };
+    const start = "2027-01-01T07:00:00Z";
+    for (const display of ["Every 6 hours while awake", "Every 6 hours", "Q6H"]) {
+      const qualified = display === "Every 6 hours while awake";
+      const coding = [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "Q6H", display }];
+      const row = { doseAndRate, timing: { repeat, code: { coding } } };
+      for (const wire of [fresh<FhirDosage>(row), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })]) {
+        for (const input of [wire, importCanonicalCourse(wire)]) {
+          const saved = structuredClone(input);
+          for (const style of ["short", "long"] as const) {
+            const text = formatSig(input, style, en);
+            expect(text.split("while awake")).toHaveLength(qualified ? 2 : 1);
+            expect(text).toMatch(/\b(?:q6h|every 6 hours)\b/iu);
+            if (!qualified) expect(text.match(/\b(?:q6h|every 6 hours)\b/giu)).toHaveLength(1);
+          }
+          expect(hasUntranslatedText(input, "th")).toBe(qualified);
+          expect(nextDueDoses(input, { orderedAt: start, from: start, timeZone: "UTC", limit: 3 }))
+            .toEqual(["07", "13", "19"].map(hour => "2027-01-01T" + hour + ":00:00+00:00"));
+          expect(input).toStrictEqual(saved);
+        }
+      }
+    }
+  });
+
+  it("I12 carries the authored left side through a local generic eye selection", () => {
+    const coding = { system: "urn:clinic:sites", code: "left-eye" };
+    for (const [text, thai, selected, translated] of [
+      ["eye", "ตา", "left eye", "ตาซ้าย"],
+      ["left eye", "ตาซ้าย", "left eye", "ตาซ้าย"],
+      ["the specified target", "บริเวณที่แพทย์ระบุ", "the specified target", "บริเวณที่แพทย์ระบุ"]
+    ]) {
+      const parsed = parseSig("Instill 1 drop into the left eye daily", {
+        siteCodeSelections: { canonical: "left eye", resolution: { text, coding, i18n: { th: thai } } }
+      });
+      const projection = projectCanonicalCourse(parsed.meta.canonical.course!);
+      for (const site of [projection.fhir[0].site, projection.fhirNext.step![0].component![0].site?.concept]) {
+        expect(site?.coding?.[0]).toMatchObject(coding);
+        expect(site?.text).toBe(selected);
+        expect(getPrimitiveTranslation(site?._text, "th")).toBe(translated);
+      }
+    }
+  });
+
+  it("B09 recognizes a registered English whole rate without licensing its wording in Thai", () => {
+    for (const unit of ["drops/min", "calibrated drops/min"]) {
+      const rateQuantity = { value: 30, unit, code: "[drp]/min", system: "http://unitsofmeasure.org" };
+      const amount = { doseQuantity: { value: 500, unit: "mL" }, rateQuantity };
+      const row = { timing: { repeat: daily }, doseAndRate: [amount] };
+      for (const wire of [fresh<FhirDosage>(row), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })]) {
+        for (const input of [wire, importCanonicalCourse(wire)]) {
+          expect(formatSig(input, "long", en)).toContain("30 " + unit);
+          expect(hasUntranslatedText(input, "en")).toBe(unit !== "drops/min");
+          expect(formatSig(input, "long", th)).toContain(unit);
+          expect(hasUntranslatedText(input, "th")).toBe(true);
+        }
+      }
+    }
+  });
+});

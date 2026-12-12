@@ -1,8 +1,10 @@
 import { isPreviousPhaseAnchor } from "../canonical/course";
+import { normalizeClock } from "../execution/calendar";
+import { eventAlternativeScheduleProjections } from "./coordination-scope";
 import { DOSE_TARGET_EVENT_MEMBERS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, isNextDayScheduleRule } from "../hpsg/lexical-classes";
 import { hasImplicitSingleCount, singleClockWithoutRecurrence, terminalAdministrationDelay, localTerminalPostAdministrationAction, hasContinuingRelativePhase } from "./grammar";
 import { applyAdministrationDurationSemantics } from "../hpsg/defaults";
-import { hasRecurringSchedule as hasIndependentRecurrence } from "../hpsg/projection";
+import { hasRecurringSchedule as hasIndependentRecurrence, selectedAdministrationTargetIndex } from "../hpsg/projection";
 import { EventTiming as SequenceEventTiming, FhirPeriodUnit } from '../types';
 import { equalStructuredValues, cloneStructuredValue } from '../stable-structure';
 import type { BoundaryPlan, BoundaryRelation } from '../hpsg/signature';
@@ -283,6 +285,7 @@ function hasPhaseRecurrence(schedule: CanonicalSigClause['schedule']): boolean {
   return hasIndependentRecurrence(schedule, false) || Boolean(schedule && (
     schedule.timingCode ||
     schedule.when?.some(event => event !== SequenceEventTiming.Immediate) ||
+    schedule.eventAlternatives?.some(alternative => alternative.when?.some(event => event !== SequenceEventTiming.Immediate)) ||
     schedule.timeOfDay?.length
   ));
 }
@@ -305,6 +308,53 @@ function isAdministrationRate(quantity: CanonicalSigClause["clinicalQuantity"]):
       quantity.denominators.some(term => term.dimension === "time"));
 }
 
+// Continuations retain the original administration's local lint coverage.
+// Only the new phase can supply its onset or end. An absent onset leaves
+// ordinary sequencing in charge of the transition.
+function isCourseBoundaryEvidence(item: CanonicalEvidence): boolean {
+  return item.rule === "hpsg.lex.instruction.eventCourseStart" ||
+    item.rule === "hpsg.lex.instruction.eventCourseEnd" ||
+    item.rule === "hpsg.lex.instruction.relativeCourseEnd";
+}
+
+function setContinuationBoundaries(
+  clause: CanonicalSigClause, target: CanonicalSigClause, targetStart: number, clauseStart: number
+): void {
+  const prior = clause.clinicalAdjuncts;
+  // Donor evidence remains inspectable, but its original clause no longer
+  // states the boundaries of a continued administration.
+  if (prior?.courseStart || prior?.courseEnd || target.clinicalAdjuncts?.courseStart ||
+      target.clinicalAdjuncts?.courseEnd) clause.sourceProjectionVerified = false;
+  if (prior?.courseStart) delete prior.courseStart;
+  if (prior?.courseEnd) delete prior.courseEnd;
+  if (prior?.evidence?.some(isCourseBoundaryEvidence)) {
+    clause.sourceProjectionVerified = false;
+    // The selected unresolved end has a readable instruction too. Its
+    // existing adjunct span identifies the corresponding occurrence.
+    if (clause.additionalInstructions?.length) {
+      for (const item of prior.evidence) {
+        if (!isCourseBoundaryEvidence(item) || item.clinicalKind !== "unresolved") continue;
+        const index = clause.additionalInstructions.findIndex(instruction =>
+          item.spans.some(span => span.text === instruction.text));
+        if (index >= 0) clause.additionalInstructions.splice(index, 1);
+      }
+      if (!clause.additionalInstructions.length) delete clause.additionalInstructions;
+    }
+    prior.evidence = prior.evidence.filter(item => !isCourseBoundaryEvidence(item));
+  }
+
+  const current = target.clinicalAdjuncts;
+  if (current?.courseStart)
+    (clause.clinicalAdjuncts ??= {}).courseStart = current.courseStart;
+  if (current?.courseEnd)
+    (clause.clinicalAdjuncts ??= {}).courseEnd = current.courseEnd;
+  for (const item of current?.evidence ?? []) if (isCourseBoundaryEvidence(item)) {
+    clause.sourceProjectionVerified = false;
+    const adjuncts: NonNullable<CanonicalSigClause["clinicalAdjuncts"]> = clause.clinicalAdjuncts ??= {};
+    appendEvidence(adjuncts.evidence ??= [], shiftEvidence(item, targetStart, clauseStart));
+  }
+}
+
 /** Inherit a source administration before selective target/clock partitioning. */
 export function scopeDelayedTargetAdministrations(
   states: readonly ParserState[], segments: readonly HpsgSigSegment[], graph: RegimenGraph
@@ -320,10 +370,28 @@ export function scopeDelayedTargetAdministrations(
     recipient.route = recipient.route ?? cloneInheritedValue(donor.route, donorStart, recipientStart);
     const localSchedule = recipient.schedule;
     const authoredCount = localSchedule?.count !== undefined && !hasImplicitSingleCount(recipient);
+    const alternatives = donor.schedule.eventAlternatives;
     recipient.schedule = {
-      ...cloneInheritedValue(donor.schedule, donorStart, recipientStart),
+      ...cloneInheritedValue(alternatives ? { ...donor.schedule, eventAlternatives: undefined } : donor.schedule,
+        donorStart, recipientStart),
       administrationOffsetMinutes: (donor.schedule.administrationOffsetMinutes ?? 0) + dependency.delayMinutes
     };
+    // A NEXT option carries a generated allowance and civil-day fence.
+    // A target with its own allowance inherits the onset and choice only.
+    // Leave local options and independently authored windows intact.
+    if (alternatives && !localSchedule?.eventAlternatives?.length &&
+        (authoredCount || localSchedule?.countMax !== undefined || localSchedule?.sharedCount)) {
+      if (alternatives.some(option => option.count !== undefined)) {
+        recipient.schedule.eventAlternatives = alternatives.map(({ count: _count, ...option }) => option);
+        states[dependency.to].eventAlternativeSource = states[dependency.from].eventAlternativeSource ?? alternatives[0];
+      } else recipient.schedule.eventAlternatives = [...alternatives];
+      if (donor.schedule.duration === 1 && donor.schedule.durationUnit === FhirPeriodUnit.Day &&
+          donor.schedule.evidence?.some(item => isNextDayScheduleRule(item.rule)) &&
+          !donor.schedule.evidence.some(item => (item.scheduleFields?.indexOf("duration") ?? -1) >= 0)) {
+        delete recipient.schedule.duration;
+        delete recipient.schedule.durationUnit;
+      }
+    } else if (alternatives) recipient.schedule.eventAlternatives = [...alternatives];
     if (localSchedule) {
       // The selected recipient keeps its local features; the donor supplies
       // missing schedule semantics. Undefined/default fields own no feature.
@@ -374,7 +442,6 @@ export function scopeSequentialPhaseSemantics(
   source: string,
   options?: ParseOptions
 ): InheritanceEvidence[] {
-  const applications: InheritanceEvidence[] = [];
   let derivedEnds: Map<NonNullable<CanonicalSigClause["schedule"]>, string> | undefined;
   for (let index = 0; index < states.length; index++) {
     const state = states[index], clause = state.primaryClause, schedule = clause.schedule;
@@ -431,6 +498,20 @@ export function scopeSequentialPhaseSemantics(
         note: "The relative interval locates one administration unless a recurrence is independently stated." });
     }
   }
+  // Materializing a standalone delayed dose or calendar window above
+  // never requires a predecessor. Only actual edges inherit phase facts.
+  return graph.sequences.length
+    ? inheritSequentialPhases(states, segments, graph, source, derivedEnds, options)
+    : [];
+}
+
+function inheritSequentialPhases(
+  states: readonly ParserState[], segments: readonly HpsgSigSegment[],
+  graph: RegimenGraph, source: string,
+  derivedEnds: ReadonlyMap<NonNullable<CanonicalSigClause["schedule"]>, string> | undefined,
+  options?: ParseOptions
+): InheritanceEvidence[] {
+  const applications: InheritanceEvidence[] = [];
   const relativePhaseStarts = new Map<number, { offset: number; civil: boolean } | null>();
   for (const edge of graph.sequences) {
     const prior = graph.phases[edge.from].members;
@@ -442,7 +523,9 @@ export function scopeSequentialPhaseSemantics(
       const followingEarlierClock = precedingClock &&
         followingSchedule?.timeOfDay?.some(clock => precedingClock > clock);
       const followingEvent = !followingSchedule?.timeOfDay?.length &&
-        followingSchedule?.when?.some(event => event !== SequenceEventTiming.Immediate);
+        (followingSchedule?.when?.some(event => event !== SequenceEventTiming.Immediate) ||
+          followingSchedule?.eventAlternatives?.some(alternative =>
+            alternative.when?.some(event => event !== SequenceEventTiming.Immediate)));
       if (precedingClock && states[prior[0]].primaryClause.prn?.enabled !== true &&
           (followingEvent || followingEarlierClock || hasIndependentRecurrence(followingSchedule, false))) {
         // The selected sequential construction kept this bare point before
@@ -722,20 +805,94 @@ export function scopeSequentialPhaseSemantics(
       }
     } else relativePhaseStarts.set(edge.to, null);
     const shared = schedules[0];
+    // A selected hold can project one authored choice into sibling states.
+    // Reassemble only a complete original set, using each daughter's current
+    // timing rather than restoring the source option's earlier offsets.
+    const projectedSource = states[prior[0]]?.eventAlternativeProjection;
+    let projectedAlternativeCount = 0;
+    const completeProjectedChoice = Boolean(projectedSource &&
+      prior.every((index, position) => {
+        const projection = states[index]?.eventAlternativeProjection, schedule = schedules[position];
+        const first = prior.findIndex(member =>
+          states[member]?.eventAlternativeProjection?.alternativeIndex === projection?.alternativeIndex);
+        if (projection?.alternativeIndex !== undefined && first === position) projectedAlternativeCount++;
+        const sibling = schedules[first];
+        return projection !== undefined && projection.source === projectedSource.source &&
+          projection.alternativeCount === projectedSource.alternativeCount &&
+          (projection.alternativeIndex === undefined ||
+            projection.alternativeIndex >= 0 && projection.alternativeIndex < projectedSource.alternativeCount) &&
+          schedule !== undefined && !schedule.eventAlternatives?.length &&
+          (projection.alternativeIndex === undefined || !schedule.timeOfDay?.length) &&
+          schedule.offset === sibling?.offset && schedule.offsetMin === sibling?.offsetMin &&
+          schedule.offsetMax === sibling?.offsetMax;
+      }) && projectedAlternativeCount === projectedSource.alternativeCount);
+    // The unindexed daughters are concurrent positions, not another choice.
+    // Keep only their current anchors; the source identity never restores old timing.
+    const independentIndex = completeProjectedChoice ? prior.findIndex(member =>
+      states[member]?.eventAlternativeProjection?.alternativeIndex === undefined) : -1;
+    const independent = independentIndex < 0 ? undefined : schedules[independentIndex];
+    let independentWhen = independent?.when, independentTimes = independent?.timeOfDay;
+    if (independent) for (let position = independentIndex + 1; position < prior.length; position++) {
+      if (states[prior[position]]?.eventAlternativeProjection?.alternativeIndex !== undefined) continue;
+      const schedule = schedules[position]!;
+      if (schedule.when?.length) {
+        if (independentWhen === independent.when) independentWhen = independent.when ? [...independent.when] : [];
+        for (const event of schedule.when) if (independentWhen!.indexOf(event) < 0) independentWhen!.push(event);
+      }
+      if (schedule.timeOfDay?.length) {
+        if (independentTimes === independent.timeOfDay) independentTimes = independent.timeOfDay ? [...independent.timeOfDay] : [];
+        for (const clock of schedule.timeOfDay) if (independentTimes!.indexOf(clock) < 0) independentTimes!.push(clock);
+      }
+    }
     // A recurring event and its offset form one donated anchor in both
     // explicit timing references and ordinary sequential ellipsis.
-    const recurringAnchors = shared?.when?.filter(event => event !== SequenceEventTiming.Immediate);
+    const recurringAnchors = (completeProjectedChoice ? independentWhen : shared?.when)
+      ?.filter(event => event !== SequenceEventTiming.Immediate);
+    const donorTimes = completeProjectedChoice ? independentTimes : shared?.timeOfDay;
+    const eventDonor = completeProjectedChoice ? independent : shared;
     const eventTiming = recurringAnchors?.length ? { when: recurringAnchors,
-      offset: shared?.offset, offsetMin: shared?.offsetMin, offsetMax: shared?.offsetMax } : undefined;
-    const sharedAnchors = schedules.every(schedule =>
-      sameSet(schedule?.when, shared?.when) &&
-      sameSet(schedule?.timeOfDay, shared?.timeOfDay) &&
+      offset: eventDonor?.offset, offsetMin: eventDonor?.offsetMin, offsetMax: eventDonor?.offsetMax } : undefined;
+    const eventAlternatives = completeProjectedChoice
+      ? Array.from({ length: projectedSource!.alternativeCount }, (_, alternativeIndex) => {
+        const index = prior.find(member =>
+          states[member]?.eventAlternativeProjection?.alternativeIndex === alternativeIndex)!;
+        const schedule = states[index].primaryClause.schedule!;
+        let when = schedule.when;
+        for (const member of prior) {
+          if (member === index ||
+              states[member]?.eventAlternativeProjection?.alternativeIndex !== alternativeIndex) continue;
+          // Allocate a union only for actual concurrent daughters of one option.
+          // A single daughter keeps its current anchor reference unchanged.
+          if (when === schedule.when) when = schedule.when ? [...schedule.when] : [];
+          for (const event of states[member].primaryClause.schedule?.when ?? [])
+            if (when!.indexOf(event) < 0) when!.push(event);
+        }
+        return { when, offset: schedule.offset,
+          offsetMin: schedule.offsetMin, offsetMax: schedule.offsetMax };
+      }) : shared?.eventAlternatives;
+    const eventChoiceSource = completeProjectedChoice ? projectedSource!.source
+      : states[prior[0]]?.eventAlternativeSource ?? eventAlternatives?.[0];
+    const alternativeAnchorCount = eventAlternatives?.[0]?.when?.filter(event => event !== SequenceEventTiming.Immediate).length ?? 0;
+    const sameAlternativeAnchorCount = eventAlternatives?.every(alternative =>
+      (alternative.when?.filter(event => event !== SequenceEventTiming.Immediate).length ?? 0) === alternativeAnchorCount) ?? true;
+    const sharedAnchors = schedules.every((schedule, position) =>
+      // Equal wording in independently authored choices is not one antecedent.
+      (completeProjectedChoice || (schedule?.eventAlternatives?.length ?? 0) === (eventAlternatives?.length ?? 0)) &&
+      (completeProjectedChoice || (schedule?.eventAlternatives?.every((alternative, index) => alternative === eventAlternatives?.[index] ||
+        eventChoiceSource !== undefined &&
+        (states[prior[position]]?.eventAlternativeSource ?? schedule.eventAlternatives?.[0]) === eventChoiceSource &&
+        sameSet(alternative.when, eventAlternatives?.[index].when) &&
+        alternative.offset === eventAlternatives?.[index].offset &&
+        alternative.offsetMin === eventAlternatives?.[index].offsetMin &&
+        alternative.offsetMax === eventAlternatives?.[index].offsetMax) ?? true)) &&
+      (completeProjectedChoice || sameSet(schedule?.when, shared?.when)) &&
+      (completeProjectedChoice || sameSet(schedule?.timeOfDay, shared?.timeOfDay)) &&
       equalStructuredValues(schedule?.clockWindow, shared?.clockWindow) &&
       equalStructuredValues(schedule?.eventWindow, shared?.eventWindow) &&
       equalStructuredValues(schedule?.activityTiming, shared?.activityTiming) &&
-      schedule?.offset === shared?.offset &&
-      schedule?.offsetMin === shared?.offsetMin &&
-      schedule?.offsetMax === shared?.offsetMax
+      (completeProjectedChoice || schedule?.offset === shared?.offset) &&
+      (completeProjectedChoice || schedule?.offsetMin === shared?.offsetMin) &&
+      (completeProjectedChoice || schedule?.offsetMax === shared?.offsetMax)
     );
     // The complete recurrence needs one unambiguous antecedent, independently
     // of whether the predecessor members happen to share their clock anchors.
@@ -743,11 +900,36 @@ export function scopeSequentialPhaseSemantics(
       frequency: shared?.frequency, frequencyMax: shared?.frequencyMax,
       ...(shared?.frequencyWithinDay ? { frequencyWithinDay: true as const } : undefined),
       period: shared?.period, periodMax: shared?.periodMax, periodUnit: shared?.periodUnit,
-      timingCode: shared?.timingCode, dayOfWeek: shared?.dayOfWeek,
+      timingCode: shared?.timingCode,
+      dayOfWeek: completeProjectedChoice ? projectedSource!.sourceDays : shared?.dayOfWeek,
       dayOfMonth: shared?.dayOfMonth, weekdayOrdinal: shared?.weekdayOrdinal
     };
+    // A selective hold can split only one alternative. Each resulting
+    // frequency is its local daily share. Count one complete alternative
+    // plus the independent positions, never both sides of the choice.
+    const projectedDaily = completeProjectedChoice && sameAlternativeAnchorCount && alternativeAnchorCount > 0 &&
+      schedules.every(schedule => schedule?.period === 1 && schedule.periodUnit === "d" &&
+        schedule.periodMax === undefined && schedule.frequencyMax === undefined &&
+        schedule.frequencyWithinDay === undefined && schedule.timingCode === undefined &&
+        schedule.frequency === (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) &&
+        schedule.frequency > 0);
+    if (projectedDaily) {
+      const independentCount = (recurringAnchors?.length ?? 0) + (donorTimes?.length ?? 0);
+      // Keep a shared local cadence when it already covers each whole option
+      // and the independent positions. Repartitioning it would add a timing
+      // code mask. Equal daughter frequencies alone do not prove this after a split.
+      if ((independentCount > 0 && independentCount !== alternativeAnchorCount) ||
+          schedules.some(schedule => schedule?.frequency !== alternativeAnchorCount))
+        cadence.frequency = alternativeAnchorCount + independentCount;
+    }
     const cadenceKeys = Object.keys(cadence) as (keyof typeof cadence)[];
-    const sharedCadence = schedules.every(schedule => cadenceKeys.every(key =>
+    // A branch-local hold can subtract weekdays from the projected schedule.
+    // The original cadence owns the new phase, while its chosen anchors keep
+    // their current offsets. Independently authored schedules must still agree.
+    const sharedCadence = schedules.every((schedule, position) => cadenceKeys.every(key =>
+      key === "frequency" && projectedDaily ? true :
+      key === "dayOfWeek" && completeProjectedChoice
+        ? sameSet(states[prior[position]].eventAlternativeProjection!.sourceDays, cadence.dayOfWeek) :
       key === "dayOfWeek" && schedule?.dayOfWeek !== undefined && cadence.dayOfWeek !== undefined
         ? sameSet(schedule.dayOfWeek, cadence.dayOfWeek)
         : equalStructuredValues(schedule?.[key], cadence[key])));
@@ -769,10 +951,11 @@ export function scopeSequentialPhaseSemantics(
       const fields: string[] = [];
       const donorStart = segments[prior[0]]?.start ?? 0;
       const recipientStart = segments[index]?.start ?? 0;
-      if (edge.relation.semanticLicense === 'dose-continuation' && clause.prn?.enabled &&
+      if (edge.relation.semanticLicense === 'dose-continuation' &&
+          (clause.prn?.enabled || edge.relation.repeatsAdministration) &&
           !clause.clinicalQuantity && !clause.evidence.some(item => item.lexicalCategory === 'dose' &&
             item.spans.some(span => span.start >= 0 && span.end <= clause.rawText.length))) {
-        // A PRN successor can omit the repeated administration, but only
+        // A PRN or Repeat successor can omit the repeated administration, but only
         // features shared by the whole predecessor phase have an antecedent.
         // In particular, never pick the last of several different doses.
         const antecedents = prior.map(member => states[member]?.primaryClause);
@@ -820,7 +1003,7 @@ export function scopeSequentialPhaseSemantics(
       // A local cadence owns compatibility of the complete recurring anchor set.
       // Both the timing anaphor and ordinary ellipsis use the same decision
       // before copying clocks or events and their offsets.
-      const donorAnchorCount = (shared?.timeOfDay?.length ?? 0) + (recurringAnchors?.length ?? 0);
+      const donorAnchorCount = (donorTimes?.length ?? 0) + (recurringAnchors?.length ?? 0) + alternativeAnchorCount;
       const calendarPeriod = schedule?.period ?? 1;
       const singleCalendarAnchor = donorAnchorCount === 1 &&
         Number.isInteger(calendarPeriod) && calendarPeriod > 0 &&
@@ -832,60 +1015,81 @@ export function scopeSequentialPhaseSemantics(
         ? schedule.dayOfWeek?.length || 1 : 1;
       // A weekly frequency counts the selected days; donor clocks count slots
       // within one such day. Leave every existing period/anchor guard intact.
-      const matchesSuccessorCadence = successorFrequency === undefined || (
+      const matchesSuccessorCadence = successorFrequency === undefined || sameAlternativeAnchorCount && (
         successorFrequency / selectedWeekdays === donorAnchorCount &&
         (singleCalendarAnchor || (schedule?.period === undefined || schedule.period === 1) &&
           (schedule?.periodUnit === undefined || schedule.periodUnit === 'd')) &&
         (schedule?.frequencyMax === undefined || schedule.frequencyMax / selectedWeekdays === donorAnchorCount)
       );
+      const hadRecurrence = Boolean(schedule && hasPhaseRecurrence(schedule));
       const onsetOnlyContinuation = edge.relation.semanticLicense === "dose-continuation" &&
         (schedule?.treatmentStartOffsetDays !== undefined || Boolean(schedule?.phaseStartReference)) &&
-        !clause.prn?.enabled && prior.length === 1 && schedule && !hasPhaseRecurrence(schedule) &&
+        !clause.prn?.enabled && prior.length === 1 && schedule && !hadRecurrence &&
         (shared?.count !== 1 || cadenceKeys.some(key => cadence[key] !== undefined)) &&
         (hasPhaseRecurrence(shared) || Boolean(shared?.activityTiming?.length));
-      if (schedule && (schedule.timingReference === "previous" || onsetOnlyContinuation) && sharedAnchors && sharedCadence && shared) {
-        // A timing anaphor or licensed onset-only dose continuation inherits
-        // recurrence, not the preceding phase's duration, count or dates.
-        // The onset-only construction has one complete cadence antecedent.
-        // Explicit local cadence/anchors remain local.
+      const inheritsReference = Boolean(schedule &&
+        (schedule.timingReference === "previous" || onsetOnlyContinuation) && sharedAnchors && sharedCadence && shared);
+      if (schedule && (inheritsReference ||
+          !schedule.calendarEvents?.length && hadRecurrence && sharedAnchors)) {
+        // A local event, activity or clock owns the entire anchor group. The
+        // same eligible donor anchors serve explicit reference and ellipsis.
         const hasLocalAnchor = Boolean(schedule.clockWindow || schedule.eventWindow || schedule.activityTiming?.length ||
-          schedule.when?.length || schedule.timeOfDay?.length);
-        const hasLocalCadence = cadenceKeys.some(key => schedule[key] !== undefined);
-        const recurrence = {
-          ...(hasLocalCadence ? undefined : cadence),
-          ...(hasLocalAnchor || !matchesSuccessorCadence ? undefined : eventTiming),
-          timeOfDay: hasLocalAnchor || !matchesSuccessorCadence ? undefined : shared.timeOfDay,
-          clockWindow: hasLocalAnchor ? undefined : shared.clockWindow,
-          eventWindow: hasLocalAnchor ? undefined : shared.eventWindow,
-          activityTiming: hasLocalAnchor ? undefined : shared.activityTiming
-        };
-        // ParserState setters may create own keys with an undefined value;
-        // only an actually defined local value can override inherited recurrence.
-        for (const key of Object.keys(recurrence) as (keyof typeof recurrence)[]) {
+          schedule.when?.length || schedule.timeOfDay?.length || schedule.eventAlternatives?.length);
+        const anchors = !hasLocalAnchor && matchesSuccessorCadence &&
+          (eventTiming || donorTimes?.length || eventAlternatives?.length)
+          ? { ...eventTiming, timeOfDay: donorTimes, eventAlternatives } : undefined;
+        // Only an explicit reference or licensed onset-only continuation
+        // inherits cadence/windows. Ordinary ellipsis retains its local cadence.
+        const recurrence: Partial<CanonicalScheduleExpr> | undefined = inheritsReference ? {
+          ...(cadenceKeys.some(key => schedule[key] !== undefined) ? undefined : cadence),
+          ...anchors,
+          clockWindow: hasLocalAnchor ? undefined : shared?.clockWindow,
+          eventWindow: hasLocalAnchor ? undefined : shared?.eventWindow,
+          activityTiming: hasLocalAnchor ? undefined : shared?.activityTiming
+        } : anchors;
+        let inheritedRecurrence = false;
+        if (recurrence) for (const key of Object.keys(recurrence) as (keyof typeof recurrence)[]) {
           const inherited = recurrence[key];
           if (schedule[key] === undefined && inherited !== undefined) {
-            (schedule as Record<string, unknown>)[key] = cloneStructuredValue(inherited);
+            if (key === "eventAlternatives") {
+              // Timing is inherited; the donor's finite allowance belongs to
+              // its own phase. Keep the authored choice identity separately.
+              schedule.eventAlternatives = recurrence.eventAlternatives!.map(alternative =>
+                alternative.count === undefined ? alternative : {
+                  when: alternative.when, offset: alternative.offset,
+                  offsetMin: alternative.offsetMin, offsetMax: alternative.offsetMax
+                });
+              states[index].eventAlternativeSource = eventChoiceSource;
+            } else {
+              (schedule as Record<string, unknown>)[key] = key === "timeOfDay"
+                ? [...recurrence.timeOfDay!] : cloneStructuredValue(inherited);
+            }
+            inheritedRecurrence = true;
+            if (!inheritsReference) fields.push(key);
           }
         }
-        // A selected recurrence supersedes the unowned single-dose default.
-        // A count with its own source daughter remains an independent bound.
-        if (hasImplicitSingleCount(clause)) delete schedule.count;
-        if (!hasLocalAnchor && schedule.timingReference === "previous" &&
-            (schedule.when?.length || schedule.timeOfDay?.length || schedule.clockWindow || schedule.eventWindow ||
-             schedule.activityTiming?.length)) {
-          delete schedule.timingReference;
-          // Only remove the exact typed reference advice after it is resolved.
-          // Without a predecessor the source preference stays readable/editable.
-          if (clause.additionalInstructions?.length) {
-            clause.additionalInstructions = clause.additionalInstructions.filter(instruction =>
-              !instruction.evidence?.some(item =>
-                (item.scheduleFields?.indexOf('timingReference') ?? -1) >= 0));
-            if (!clause.additionalInstructions.length) delete clause.additionalInstructions;
-          }
-          fields.push('timingReference');
-        } else fields.push('recurrence');
+        if (inheritsReference) {
+          // A selected recurrence supersedes the unowned single-dose default.
+          // A count with its own source daughter remains an independent bound.
+          if (inheritedRecurrence && hasImplicitSingleCount(clause)) delete schedule.count;
+          if (!hasLocalAnchor && schedule.timingReference === "previous" &&
+              (schedule.when?.length || schedule.timeOfDay?.length || schedule.clockWindow || schedule.eventWindow ||
+               schedule.activityTiming?.length || schedule.eventAlternatives?.length)) {
+            delete schedule.timingReference;
+            // Only remove the exact typed reference advice after it is resolved.
+            // Without a predecessor the source preference stays readable/editable.
+            if (clause.additionalInstructions?.length) {
+              clause.additionalInstructions = clause.additionalInstructions.filter(instruction =>
+                !instruction.evidence?.some(item =>
+                  (item.scheduleFields?.indexOf('timingReference') ?? -1) >= 0));
+              if (!clause.additionalInstructions.length) delete clause.additionalInstructions;
+            }
+            fields.push('timingReference');
+          } else fields.push('recurrence');
+        }
       }
-      if (!schedule || schedule.calendarEvents?.length || !hasPhaseRecurrence(schedule)) {
+      if (!schedule || schedule.calendarEvents?.length ||
+          !(hadRecurrence || inheritsReference && hasPhaseRecurrence(schedule))) {
         if (fields.length) {
           clause.evidence.push({
             rule: 'hpsg.cx.regimen.shared-administration-method',
@@ -905,22 +1109,6 @@ export function scopeSequentialPhaseSemantics(
         schedule.boundsStart = start;
         fields.push('boundsStart');
         materializeAnchoredScheduleWindow(schedule);
-      }
-      // An explicit local meal/event, activity or clock anchor owns the whole
-      // anchor group, so inherited anchors cannot create a mixed local/donor pair.
-      if (!schedule.when?.length && !schedule.timeOfDay?.length && !schedule.clockWindow &&
-          !schedule.eventWindow && !schedule.activityTiming?.length && sharedAnchors) {
-        if (eventTiming && matchesSuccessorCadence) for (const key of Object.keys(eventTiming) as (keyof typeof eventTiming)[]) {
-          const inherited = eventTiming[key];
-          if (schedule[key] === undefined && inherited !== undefined) {
-            (schedule as Record<string, unknown>)[key] = cloneStructuredValue(inherited);
-            fields.push(key);
-          }
-        }
-        if (shared?.timeOfDay?.length && matchesSuccessorCadence) {
-          schedule.timeOfDay = [...shared.timeOfDay];
-          fields.push('timeOfDay');
-        }
       }
       if (!fields.length) continue;
 
@@ -982,17 +1170,52 @@ export function regimenMemberSequences(graph: RegimenGraph): number[] {
  * @param graph Source-licensed phase relations before wire projection.
  */
 export function expandRegimenAdjustmentPhases(
-  states: ParserState[], segments: HpsgSigSegment[], graph: RegimenGraph
+  states: ParserState[], segments: HpsgSigSegment[], graph: RegimenGraph,
+  graphOrigins?: Map<ParserState, number>
 ): { states: ParserState[]; segments: HpsgSigSegment[]; graph: RegimenGraph } {
   if (!states.some(state => state.primaryClause.regimenAdjustment === "add" ||
       state.primaryClause.regimenAdjustment === "replace-target")) {
     return { states, segments, graph };
   }
+  return expandSelectedAdjustments(states, segments, graph, graphOrigins);
+}
+
+function expandSelectedAdjustments(
+  states: ParserState[], segments: HpsgSigSegment[], graph: RegimenGraph,
+  graphOrigins?: Map<ParserState, number>
+): { states: ParserState[]; segments: HpsgSigSegment[]; graph: RegimenGraph } {
+  // Reuse the existing selected-replacement copy owner. The caller supplies
+  // the original choice identity and branch index; no branch is renumbered.
+  const cloneProjectedReplacement = (
+    current: ParserState, projection: NonNullable<ParserState["eventAlternativeProjection"]>
+  ): ParserState => {
+    const replacement = new ParserState(current.input, current.tokens, current.customSiteHints);
+    Object.assign(replacement.primaryClause, cloneStructuredValue(current.primaryClause));
+    replacement.clauses.push(...cloneStructuredValue(current.clauses.slice(1)));
+    replacement.consumed = new Set(current.consumed);
+    replacement.warnings = [...current.warnings];
+    replacement.siteTokenIndices = new Set(current.siteTokenIndices);
+    replacement.siteLookupRequest = cloneStructuredValue(current.siteLookupRequest);
+    replacement.siteLookups = cloneStructuredValue(current.siteLookups);
+    replacement.prnReasonLookupRequest = cloneStructuredValue(current.prnReasonLookupRequest);
+    replacement.prnReasonLookupRequests = cloneStructuredValue(current.prnReasonLookupRequests);
+    replacement.prnReasonLookups = cloneStructuredValue(current.prnReasonLookups);
+    replacement.methodVerb = current.methodVerb;
+    replacement.productFormKey = current.productFormKey;
+    replacement.relativeAdministrationInterval = current.relativeAdministrationInterval;
+    replacement.relativePhaseStart = current.relativePhaseStart;
+    replacement.eventAlternativeProjection = projection;
+    replacement.primaryClause.sourceProjectionVerified = false;
+    const origin = graphOrigins?.get(current);
+    if (origin !== undefined) graphOrigins!.set(replacement, origin);
+    return replacement;
+  };
   const outputStates: ParserState[] = [];
   const outputSegments: HpsgSigSegment[] = [];
   const phases: RegimenPhase[] = [];
   for (const phase of graph.phases) {
     const members: number[] = [];
+    let projectedReplacements: ParserState[] | undefined;
     const adjustments = phase.members.filter(index =>
       states[index]?.primaryClause.regimenAdjustment === "add" ||
       states[index]?.primaryClause.regimenAdjustment === "replace-target");
@@ -1026,121 +1249,314 @@ export function expandRegimenAdjustmentPhases(
       const replacedClock = target.regimenAdjustment === "replace-target" &&
         target.schedule?.timeOfDay?.length === 1
         ? target.schedule.timeOfDay[0] : undefined;
+      const replacedClockValue = replacedClock ? normalizeClock(replacedClock) : undefined;
       const eventTarget = target.regimenAdjustment === "replace-target" &&
         target.schedule?.when?.length === 1 && !replacedClock ? target.schedule.when[0] : undefined;
       let replacedEvent: SequenceEventTiming | undefined;
+      let replacedAlternativeDonor: ParserState | undefined;
+      let replacedAlternativeEvents: Array<SequenceEventTiming | undefined> | undefined;
+      let replacedProjectedEvents: Array<{ state: ParserState; event: SequenceEventTiming }> | undefined;
+      const hasTargetOffset = target.schedule?.offset !== undefined ||
+        target.schedule?.offsetMin !== undefined || target.schedule?.offsetMax !== undefined;
+      const sameTargetOffset = (schedule: Pick<CanonicalScheduleExpr, "offset" | "offsetMin" | "offsetMax"> | undefined): boolean =>
+        schedule !== undefined && schedule.offset === target.schedule?.offset &&
+        schedule.offsetMin === target.schedule?.offsetMin && schedule.offsetMax === target.schedule?.offsetMax;
+      let selectExistingOffset = false;
+      const matchesReplacementOffset = (schedule: Pick<CanonicalScheduleExpr, "offset" | "offsetMin" | "offsetMax"> | undefined): boolean =>
+        !selectExistingOffset || sameTargetOffset(schedule);
       if (eventTarget && target.schedule) {
         const eventFamily = DOSE_TARGET_EVENT_MEMBERS.get(eventTarget) ??
           [...DOSE_TARGET_EVENT_MEMBERS.values()].find(members => members.indexOf(eventTarget) >= 0) ?? [eventTarget];
+        if (hasTargetOffset) {
+          // An offset already present on the named event selects that existing
+          // option. Otherwise it supplies the replacement's new timing; it must
+          // not discard the predecessor doses that the instruction changes.
+          const hasExactTargetEvent = previous.some(state => {
+            const schedule = state.primaryClause.schedule;
+            return (schedule?.when?.indexOf(eventTarget) ?? -1) >= 0 ||
+              schedule?.eventAlternatives?.some(option => (option.when?.indexOf(eventTarget) ?? -1) >= 0) === true;
+          });
+          const existingTargetOffset = (schedule: Pick<CanonicalScheduleExpr, "when" | "offset" | "offsetMin" | "offsetMax"> | undefined): boolean =>
+            sameTargetOffset(schedule) && schedule?.when?.some(event =>
+              hasExactTargetEvent ? event === eventTarget : eventFamily.indexOf(event) >= 0) === true;
+          selectExistingOffset = previous.some(state => {
+            const schedule = state.primaryClause.schedule;
+            return existingTargetOffset(schedule) || schedule?.eventAlternatives?.some(existingTargetOffset) === true;
+          });
+        }
         const matches: SequenceEventTiming[] = [];
-        for (const state of previous) for (const event of state.primaryClause.schedule?.when ?? []) {
-          if (eventFamily.indexOf(event) >= 0) matches.push(event);
+        for (const state of previous) {
+          const schedule = state.primaryClause.schedule;
+          if (!matchesReplacementOffset(schedule)) continue;
+          for (const event of schedule?.when ?? [])
+            if (eventFamily.indexOf(event) >= 0) matches.push(event);
         }
         const exact = matches.indexOf(eventTarget) >= 0 ? eventTarget :
           matches.length === 1 ? matches[0] : undefined;
         if (exact) {
           replacedEvent = exact;
           target.schedule.when = [exact];
-          const donor = previous.find(state =>
-            (state.primaryClause.schedule?.when?.indexOf(exact) ?? -1) >= 0)?.primaryClause.schedule;
-          if (donor) for (const field of ["offset", "offsetMin", "offsetMax"] as const) {
-            if (target.schedule[field] === undefined && donor[field] !== undefined) {
-              target.schedule[field] = donor[field];
+          const exactDonors = previous.filter(state => matchesReplacementOffset(state.primaryClause.schedule) &&
+            (state.primaryClause.schedule?.when?.indexOf(exact) ?? -1) >= 0);
+          const source = exactDonors[0]?.eventAlternativeProjection?.source;
+          if (source && exactDonors.every((state, index) =>
+              state.eventAlternativeProjection?.source === source &&
+              state.eventAlternativeProjection.alternativeIndex !== undefined &&
+              exactDonors.findIndex(other => other.eventAlternativeProjection?.alternativeIndex ===
+                state.eventAlternativeProjection!.alternativeIndex) === index)) {
+            // A second exact adjustment still selects the already projected
+            // daughters of one authored choice, with their original indices.
+            replacedProjectedEvents = exactDonors.map(state => ({ state, event: exact }));
+          } else {
+            const donor = exactDonors[0]?.primaryClause.schedule;
+            if (donor && target.schedule.offset === undefined &&
+                target.schedule.offsetMin === undefined && target.schedule.offsetMax === undefined)
+              for (const field of ["offset", "offsetMin", "offsetMax"] as const)
+                if (donor[field] !== undefined) target.schedule[field] = donor[field];
+          }
+        } else {
+          // A restricted nominal can identify one member in every option of
+          // the same authored choice. Preserve each option's relation/offset
+          // and its source identity rather than choosing one branch.
+          const candidates: Array<{ state: ParserState; events: Array<SequenceEventTiming | undefined> }> = [];
+          for (const state of previous) {
+            const alternatives = state.primaryClause.schedule?.eventAlternatives;
+            if (!alternatives?.length) continue;
+            const hasExact = alternatives.some(option => matchesReplacementOffset(option) &&
+              (option.when ?? []).indexOf(eventTarget) >= 0);
+            const selected = alternatives.map(option => matchesReplacementOffset(option)
+              ? (option.when ?? []).filter(event =>
+                hasExact ? event === eventTarget : eventFamily.indexOf(event) >= 0)
+              : []);
+            if (selected.some(events => events.length === 1) && selected.every(events => events.length <= 1))
+              candidates.push({ state, events: selected.map(events => events[0]) });
+          }
+          if (candidates.length === 1) {
+            const selected = candidates[0];
+            replacedAlternativeDonor = selected.state;
+            replacedAlternativeEvents = selected.events;
+            const alternatives = selected.state.primaryClause.schedule!.eventAlternatives!;
+            const source = selected.state.eventAlternativeSource ?? alternatives[0];
+            if (selected.events.every(event => event !== undefined)) {
+              target.schedule.eventAlternatives = alternatives.map((option, index) => {
+                // An old finite option count belongs to the preceding phase.
+                const { count: _count, ...continued } = option;
+                const replacement = { ...continued, when: [selected.events[index]!] };
+                if (hasTargetOffset) {
+                  delete replacement.offset;
+                  delete replacement.offsetMin;
+                  delete replacement.offsetMax;
+                }
+                for (const field of ["offset", "offsetMin", "offsetMax"] as const)
+                  if (target.schedule![field] !== undefined) replacement[field] = target.schedule![field];
+                return replacement;
+              });
+              delete target.schedule.when;
+              states[adjustments[0]].eventAlternativeSource = source;
+            } else {
+              // A named relation may select only some branches of the authored
+              // choice. Copy only those replacements, keeping their original
+              // branch indices while the continuation retains every other event.
+              projectedReplacements = [];
+              for (let alternativeIndex = 0; alternativeIndex < alternatives.length; alternativeIndex++) {
+                const event = selected.events[alternativeIndex];
+                if (event === undefined) continue;
+                const replacement = cloneProjectedReplacement(states[adjustments[0]], { source, alternativeIndex, alternativeCount: alternatives.length });
+                const schedule = replacement.primaryClause.schedule!;
+                const { count: _count, ...continued } = alternatives[alternativeIndex];
+                Object.assign(schedule, continued, { when: [event] });
+                if (hasTargetOffset) {
+                  delete schedule.offset;
+                  delete schedule.offsetMin;
+                  delete schedule.offsetMax;
+                  for (const field of ["offset", "offsetMin", "offsetMax"] as const)
+                    if (target.schedule[field] !== undefined) schedule[field] = target.schedule[field];
+                }
+                projectedReplacements.push(replacement);
+              }
+            }
+          } else if (!candidates.length && !previous.some(state =>
+              state.primaryClause.schedule?.eventAlternatives?.some(option => matchesReplacementOffset(option) &&
+                option.when?.some(event => eventFamily.indexOf(event) >= 0)))) {
+            // An earlier restricted adjustment may already have projected this
+            // choice. Its selected source and branch indices still identify the
+            // named positions; equal event labels alone do not establish a group.
+            const projected: Array<{ state: ParserState; event: SequenceEventTiming }> = [];
+            for (const state of previous) {
+              if (state.eventAlternativeProjection?.alternativeIndex === undefined ||
+                  !matchesReplacementOffset(state.primaryClause.schedule)) continue;
+              const events = (state.primaryClause.schedule?.when ?? []).filter(event => eventFamily.indexOf(event) >= 0);
+              if (events.length === 1) projected.push({ state, event: events[0] });
+            }
+            const source = projected[0]?.state.eventAlternativeProjection?.source;
+            if (source && projected.length === matches.length && projected.every((selected, index) =>
+                selected.state.eventAlternativeProjection!.source === source &&
+                projected.findIndex(other => other.state.eventAlternativeProjection!.alternativeIndex ===
+                  selected.state.eventAlternativeProjection!.alternativeIndex) === index)) {
+              replacedProjectedEvents = projected;
             }
           }
+        }
+        if (replacedProjectedEvents) {
+          const current = states[adjustments[0]];
+          projectedReplacements = replacedProjectedEvents.map(selected => {
+            const replacement = cloneProjectedReplacement(current, selected.state.eventAlternativeProjection!);
+            const schedule = replacement.primaryClause.schedule!;
+            schedule.when = [selected.event];
+            if (schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined)
+              for (const field of ["offset", "offsetMin", "offsetMax"] as const)
+                if (selected.state.primaryClause.schedule?.[field] !== undefined)
+                  schedule[field] = selected.state.primaryClause.schedule[field];
+            return replacement;
+          });
         }
       }
       // ADD continues every predecessor administration even when its new dose
       // has no unique antecedent. REPLACE may partition only a matched target.
       const continuesPredecessor = target.regimenAdjustment === "add" ||
-        Boolean(replacedEvent) ||
-        Boolean(replacedClock && previous.some(state =>
-          (state.primaryClause.schedule?.timeOfDay?.indexOf(replacedClock) ?? -1) >= 0));
+        Boolean(replacedEvent) || Boolean(replacedAlternativeDonor) || Boolean(replacedProjectedEvents) ||
+        Boolean(replacedClockValue && previous.some(state =>
+          state.primaryClause.schedule?.timeOfDay?.some(clock => normalizeClock(clock) === replacedClockValue)));
       if (continuesPredecessor) {
         for (const donorIndex of prior.members) {
           const donor = outputStates[donorIndex];
-          const clone = new ParserState(donor.input, donor.tokens, donor.customSiteHints);
-          Object.assign(clone.primaryClause, cloneStructuredValue(donor.primaryClause));
-          clone.consumed = new Set(donor.consumed);
-          clone.methodVerb = donor.methodVerb;
-          clone.productFormKey = donor.productFormKey;
-          clone.relativePhaseStart = states[adjustments[0]]?.relativePhaseStart;
-          clone.warnings = [...donor.warnings];
-          delete clone.primaryClause.regimenAdjustment;
-          const schedule = clone.primaryClause.schedule;
-          if (schedule && replacedClock && target.regimenAdjustment === "replace-target") {
-            const oldClocks = schedule.timeOfDay ?? [];
-            if (oldClocks.indexOf(replacedClock) >= 0) {
-              const remaining = oldClocks.filter(clock => clock !== replacedClock);
-              if (!remaining.length && !schedule.when?.length) continue;
-              schedule.timeOfDay = remaining;
-              if (schedule.frequency === oldClocks.length && schedule.period === 1 &&
-                  schedule.periodUnit === 'd') {
-                schedule.frequency = remaining.length;
-                // The surviving partition has its own cadence; the donor's
-                // coded frequency no longer describes this administration.
-                delete schedule.timingCode;
+          const removedEvent = (matchesReplacementOffset(donor.primaryClause.schedule) ? replacedEvent : undefined) ??
+            replacedProjectedEvents?.find(selected => selected.state === donor)?.event;
+          const alternatives = donor.primaryClause.schedule?.eventAlternatives;
+          const alternativeSource = donor.eventAlternativeSource ?? alternatives?.[0];
+          const events = donor === replacedAlternativeDonor ? replacedAlternativeEvents : undefined;
+          // Partition the complete daily positions before removing an
+          // independent event, just as for a clock or a selected meal.
+          const continuedOptions = alternatives && target.schedule &&
+              (events || removedEvent && donor.primaryClause.schedule?.when?.some(event => event === removedEvent) ||
+                replacedClockValue && donor.primaryClause.schedule?.timeOfDay?.some(
+                clock => normalizeClock(clock) === replacedClockValue))
+            ? eventAlternativeScheduleProjections(donor.primaryClause.schedule!,
+                `event-count:${donorIndex + 1}`, selectedAdministrationTargetIndex(donor.primaryClause),
+                { target: target.schedule, events, projected: projectedReplacements })
+            : undefined;
+          for (const projection of continuedOptions ?? [undefined]) {
+            // Empty options contribute no unaffected administration; surviving
+            // daughters retain the original alternative index, including gaps.
+            if (projection && !projection.schedule.when?.length && !projection.schedule.timeOfDay?.length) continue;
+            const clone = new ParserState(donor.input, donor.tokens, donor.customSiteHints);
+            Object.assign(clone.primaryClause, cloneStructuredValue(projection
+              ? { ...donor.primaryClause, schedule: projection.schedule }
+              : donor.primaryClause));
+            clone.consumed = new Set(donor.consumed);
+            clone.methodVerb = donor.methodVerb;
+            clone.productFormKey = donor.productFormKey;
+            clone.eventAlternativeSource = donor.eventAlternativeSource;
+            clone.eventAlternativeProjection = donor.eventAlternativeProjection;
+            // The new phase owns its allowance, while the original source
+            // daughter still identifies the same choice across both phases.
+            if (!projection && alternatives && clone.primaryClause.schedule) {
+              clone.primaryClause.schedule.eventAlternatives = alternatives.map(({ count: _count, ...option }) => option);
+              clone.eventAlternativeSource = alternativeSource;
+            }
+            if (projection) {
+              clone.primaryClause.sourceProjectionVerified = false;
+              clone.eventAlternativeProjection = { source: alternativeSource!,
+                alternativeIndex: projection.alternativeIndex, alternativeCount: alternatives!.length };
+            }
+            clone.relativePhaseStart = states[adjustments[0]]?.relativePhaseStart;
+            clone.warnings = [...donor.warnings];
+            delete clone.primaryClause.regimenAdjustment;
+            setContinuationBoundaries(clone.primaryClause, target, segments[adjustments[0]]?.start ?? 0,
+              outputSegments[donorIndex]?.start ?? 0);
+            const schedule = clone.primaryClause.schedule;
+            if (schedule && replacedClock && target.regimenAdjustment === "replace-target") {
+              const oldClocks = schedule.timeOfDay ?? [];
+              const remaining = oldClocks.filter(clock => normalizeClock(clock) !== replacedClockValue);
+              if (remaining.length !== oldClocks.length) {
+                if (!remaining.length && !schedule.when?.length && !schedule.eventAlternatives?.length) continue;
+                schedule.timeOfDay = remaining;
+                const events = schedule.when?.length ?? 0;
+                if (!schedule.eventAlternatives?.length && schedule.frequency === oldClocks.length + events &&
+                    schedule.frequencyMax === undefined && schedule.periodMax === undefined &&
+                    schedule.period === 1 && schedule.periodUnit === 'd') {
+                  schedule.frequency = remaining.length + events;
+                  // The surviving partition has its own cadence; the donor's
+                  // coded frequency no longer describes this administration.
+                  delete schedule.timingCode;
+                }
               }
             }
-          }
-          if (schedule && replacedEvent && target.regimenAdjustment === "replace-target") {
-            const oldEvents = schedule.when ?? [];
-            if (oldEvents.indexOf(replacedEvent) >= 0) {
-              const remaining = oldEvents.filter(event => event !== replacedEvent);
-              if (!remaining.length && !schedule.timeOfDay?.length) continue;
-              schedule.when = remaining;
-              if (schedule.frequency === oldEvents.length && schedule.period === 1 &&
-                  schedule.periodUnit === 'd') {
-                schedule.frequency = remaining.length;
-                // The surviving partition has its own cadence; the donor's
-                // coded frequency no longer describes this administration.
-                delete schedule.timingCode;
+            if (schedule && removedEvent && target.regimenAdjustment === "replace-target") {
+              const oldEvents = schedule.when ?? [];
+              if (oldEvents.indexOf(removedEvent) >= 0) {
+                const remaining = oldEvents.filter(event => event !== removedEvent);
+                if (!remaining.length && !schedule.timeOfDay?.length && !schedule.eventAlternatives?.length) continue;
+                schedule.when = remaining;
+                const clocks = schedule.timeOfDay?.length ?? 0;
+                if (!schedule.eventAlternatives?.length && schedule.frequency === oldEvents.length + clocks &&
+                    schedule.frequencyMax === undefined && schedule.periodMax === undefined &&
+                    schedule.period === 1 && schedule.periodUnit === 'd') {
+                  schedule.frequency = remaining.length + clocks;
+                  // The surviving partition has its own cadence; the donor's
+                  // coded frequency no longer describes this administration.
+                  delete schedule.timingCode;
+                }
               }
             }
-          }
-          if (schedule) {
-            // The new phase keeps prior recurrence but owns its complete
-            // course window, including open ranges and endpoint qualifiers.
-            Object.assign(schedule, {
-              duration: target.schedule?.duration,
-              durationMax: target.schedule?.durationMax,
-              durationUnit: target.schedule?.durationUnit,
-              durationMaxUnit: target.schedule?.durationMaxUnit,
-              durationComparator: target.schedule?.durationComparator,
-              durationMaxComparator: target.schedule?.durationMaxComparator,
-              durationIsRange: target.schedule?.durationIsRange,
+            if (schedule) {
+              // A continuation keeps recurrence, not the preceding phase's
+              // finite count. Shared administration identity remains unchanged.
+              delete schedule.count;
+              delete schedule.countMax;
+              if (schedule.sharedCount) {
+                delete schedule.sharedCount.count;
+                delete schedule.sharedCount.countMax;
+              }
+              // The new phase keeps prior recurrence but owns its complete
+              // course window, including open ranges and endpoint qualifiers.
+              Object.assign(schedule, {
+                duration: target.schedule?.duration,
+                durationMax: target.schedule?.durationMax,
+                durationUnit: target.schedule?.durationUnit,
+                durationMaxUnit: target.schedule?.durationMaxUnit,
+                durationComparator: target.schedule?.durationComparator,
+                durationMaxComparator: target.schedule?.durationMaxComparator,
+                durationIsRange: target.schedule?.durationIsRange,
+              });
+              delete schedule.boundsStart; delete schedule.boundsEnd; delete schedule.calendarEvents;
+              // Cloned continuation daughters take the explicit onset of THIS
+              // phase, not the donor's old onset. Step.start is executable
+              // only when all new phase members agree on that source feature.
+              delete schedule.treatmentStartOffsetDays;
+              delete schedule.phaseStartReference;
+              if (target.schedule?.treatmentStartOffsetDays !== undefined) {
+                schedule.treatmentStartOffsetDays = target.schedule.treatmentStartOffsetDays;
+              }
+              if (target.schedule?.phaseStartReference)
+                schedule.phaseStartReference = target.schedule.phaseStartReference;
+              if (target.schedule?.boundsStart) schedule.boundsStart = target.schedule.boundsStart;
+              if (target.schedule?.boundsEnd) schedule.boundsEnd = target.schedule.boundsEnd;
+            }
+            clone.primaryClause.evidence.push({
+              rule: target.regimenAdjustment === "replace-target"
+                ? "hpsg.regimen.targeted-replacement-continuation"
+                : "hpsg.regimen.explicit-addition-continuation",
+              spans: [],
+              note: target.regimenAdjustment === "replace-target"
+                ? "The typed restricted adjustment retains this unaffected predecessor administration."
+                : "The typed ADD operation continues this preceding administration in the new phase."
             });
-            delete schedule.boundsStart; delete schedule.boundsEnd; delete schedule.calendarEvents;
-            // Cloned continuation daughters take the explicit onset of THIS
-            // phase, not the donor's old onset. Step.start is executable
-            // only when all new phase members agree on that source feature.
-            delete schedule.treatmentStartOffsetDays;
-            delete schedule.phaseStartReference;
-            if (target.schedule?.treatmentStartOffsetDays !== undefined) {
-              schedule.treatmentStartOffsetDays = target.schedule.treatmentStartOffsetDays;
-            }
-            if (target.schedule?.phaseStartReference)
-              schedule.phaseStartReference = target.schedule.phaseStartReference;
-            if (target.schedule?.boundsStart) schedule.boundsStart = target.schedule.boundsStart;
-            if (target.schedule?.boundsEnd) schedule.boundsEnd = target.schedule.boundsEnd;
+            members.push(outputStates.length);
+            // The diagnostic graph can come from an earlier coordinated
+            // preparation even though the clock belongs to this donor.
+            const origin = graphOrigins?.get(donor);
+            if (origin !== undefined) graphOrigins!.set(clone, origin);
+            outputStates.push(clone); outputSegments.push(outputSegments[donorIndex]);
           }
-          clone.primaryClause.evidence.push({
-            rule: target.regimenAdjustment === "replace-target"
-              ? "hpsg.regimen.targeted-replacement-continuation"
-              : "hpsg.regimen.explicit-addition-continuation",
-            spans: [],
-            note: target.regimenAdjustment === "replace-target"
-              ? "The typed restricted adjustment retains this unaffected predecessor administration."
-              : "The typed ADD operation continues this preceding administration in the new phase."
-          });
-          members.push(outputStates.length);
-          outputStates.push(clone); outputSegments.push(outputSegments[donorIndex]);
         }
       }
     }
     for (const index of phase.members) {
-      members.push(outputStates.length);
-      outputStates.push(states[index]); outputSegments.push(segments[index]);
+      for (const member of index === adjustments[0] && projectedReplacements ? projectedReplacements : [states[index]]) {
+        members.push(outputStates.length);
+        outputStates.push(member); outputSegments.push(segments[index]);
+      }
     }
     phases.push({ ...phase, members });
   }

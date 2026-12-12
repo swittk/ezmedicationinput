@@ -252,19 +252,22 @@ export function buildCanonicalSigClauses(
 export function shiftCanonicalSigClauses(
   clauses: CanonicalSigClause[],
   offset: number,
-  shiftedSpans: WeakSet<object> = new WeakSet<object>()
+  shiftedSpans: WeakSet<object> = new WeakSet<object>(),
+  graphOrigin = offset
 ): void {
+  let origin = offset;
   const shiftSpan = (span: TextRange | undefined): void => {
     if (!span || shiftedSpans.has(span)) return;
     shiftedSpans.add(span);
-    span.start += offset;
-    span.end += offset;
+    span.start += origin;
+    span.end += origin;
   };
   const shiftInstructionConditionSpans = (condition: CanonicalInstructionCondition | undefined): void => {
     if (!condition) return;
+    shiftSpan(condition.span);
     if ("operator" in condition) {
       for (const operand of condition.operands) shiftInstructionConditionSpans(operand);
-    } else shiftSpan(condition.span);
+    }
   };
   const shiftEvidenceSpans = (evidence: CanonicalEvidence[] | undefined): void => {
     for (const entry of evidence ?? []) for (const span of entry.spans) shiftSpan(span);
@@ -300,6 +303,7 @@ export function shiftCanonicalSigClauses(
     shiftSiteRestrictions(clause.site?.restrictions);
     const adjuncts = clause.clinicalAdjuncts;
     for (const range of adjuncts?.localRanges ?? []) shiftSpan(range);
+    for (const range of adjuncts?.conditionTarget?.sourceActionRanges ?? []) shiftSpan(range);
     shiftEvidenceSpans(adjuncts?.evidence);
     shiftSpan(adjuncts?.treatmentPause?.range);
 
@@ -319,6 +323,7 @@ export function shiftCanonicalSigClauses(
     }
 
     const graph = clause.instructionGraph;
+    origin = graphOrigin;
     shiftSpan(graph?.primaryAdministrationSpan);
     for (const action of graph?.actions ?? []) {
       shiftSpan(action.span);
@@ -332,6 +337,7 @@ export function shiftCanonicalSigClauses(
       shiftSpan(relation.conditionTiming?.span);
     }
 
+    origin = offset;
     for (const instruction of clause.additionalInstructions ?? []) {
       shiftEvidenceSpans(instruction.evidence);
       // Actions also referenced in a graph share their frame objects.

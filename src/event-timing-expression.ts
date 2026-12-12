@@ -1,54 +1,35 @@
 import { isAdviceConditionCue } from "./advice-locale-adapter";
 import { EVENT_TIMING_TOKENS } from "./maps";
-import { INSTRUCTION_NOMINAL_ARTICLES, FIXED_EVENT_PHRASES, EVENT_ARTICLE_TOKENS,
-  ACTION_DIRECTIVE_PREFIXES, AS_NEEDED_LEAD_PHRASES, CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
+import { INSTRUCTION_NOMINAL_ARTICLES, EVENT_ARTICLE_TOKENS,
+  directivesStartingWith, AS_NEEDED_LEAD_PHRASES, CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
   MAXIMUM_COUNT_LEAD_FIRST_TOKENS, PRN_LEADS, PRN_STANDALONE_REASON_LEADS, DOSE_FRACTION_ARTICLES, LIST_SEPARATORS,
   DOSE_TARGET_SLOT_HEADS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_QUANTIFIERS,
-  MEAL_TIMING_BY_RELATION, coordinationConnectorKind, normalizeTokenLower, sequenceConnectorEnd } from "./hpsg/lexical-classes";
+  MEAL_TIMING_BY_RELATION, coordinationConnectorKind, normalizeTokenLower, sequenceConnectorEnd,
+  MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression, eventTimingExpressionAt } from "./hpsg/lexical-classes";
 import { LexKind, type LexToken } from "./lexer/token-types";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveAdviceRelationSurface } from "./relation-terminology";
 import { medicationInstructionActionSpanLimit, resolveMedicationInstructionAction } from "./instruction-action-terminology";
 import { resolveCompoundAdviceNominalAt, resolveCompoundAdviceNominalEndingAt } from "./advice";
 import { AdviceArgumentRole, AdviceRelation, EventTiming, type ParseOptions } from "./types";
 import { medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
+export { MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression, eventTimingExpressionAt } from "./hpsg/lexical-classes";
+export type { EventTimingExpression } from "./hpsg/lexical-classes";
 
-export interface EventTimingExpression {
-  timing: EventTiming;
-  length: number;
+export interface MedicationDoseSlotEventSelection {
+  timing?: EventTiming;
+  restrictive?: boolean;
+  relation?: AdviceRelation;
 }
-
-export const MAX_EVENT_TIMING_EXPRESSION_PARTS = 1 + Math.max(
-  1,
-  ...Array.from(FIXED_EVENT_PHRASES.keys()).map((phrase) => phrase.split(/\s+/u).length)
-);
-
-/** Resolve the most specific canonical event expression at `start`. */
-export function resolveEventTimingExpression(
-  parts: readonly string[],
-  start = 0,
-  endExclusive = parts.length
-): EventTimingExpression | undefined {
-  const articleLength = INSTRUCTION_NOMINAL_ARTICLES.has(parts[start] ?? "") ? 1 : 0;
-  const nominalStart = start + articleLength;
-  const available = Math.max(0, Math.min(endExclusive, parts.length) - nominalStart);
-  if (!available) return undefined;
-  const longest = Math.min(MAX_EVENT_TIMING_EXPRESSION_PARTS - 1, available);
-  for (let length = longest; length >= 2; length -= 1) {
-    const timing = FIXED_EVENT_PHRASES.get(parts.slice(nominalStart, nominalStart + length).join(" "));
-    if (timing) return { timing, length: length + articleLength };
-  }
-  const direct = EVENT_TIMING_TOKENS[parts[nominalStart] ?? ""];
-  return direct ? { timing: direct, length: 1 + articleLength } : undefined;
-}
-
 
 /** A dose head owns its complete registered event modifiers. Return the
  * selected nominal end so an adjacent calendar daughter can keep its own role.
  * Withholding valence can also select the whole-medication noun without an event. */
 export function medicationDoseSlotNominalEnd(
-  words: readonly string[], options?: ParseOptions, requireEvent = true
+  words: readonly string[], options?: ParseOptions, requireEvent = true, selectedEvent?: MedicationDoseSlotEventSelection
 ): number | undefined {
   let head = false, event = false, pendingMember = false;
+  let singleEvent: EventTiming | undefined, simple = true, restrictive = false;
+  let singleRelation: AdviceRelation | undefined;
   let completeEnd: number | undefined;
   for (let index = 0; index < words.length;) {
     const word = words[index];
@@ -59,6 +40,15 @@ export function medicationDoseSlotNominalEnd(
       index++;
     } else if (DOSE_TARGET_NOMINAL_MODIFIERS.has(word) || DOSE_TARGET_QUANTIFIERS.has(word) ||
         concept?.code === "product") {
+      if (selectedEvent) {
+        if (DOSE_TARGET_QUANTIFIERS.has(word)) simple = false;
+        else if (DOSE_TARGET_NOMINAL_MODIFIERS.has(word) && !INSTRUCTION_NOMINAL_ARTICLES.has(word)) {
+          // This registered non-article modifier restricts one complete dose
+          // nominal. Multiple modifiers do not gain a partial label.
+          if (restrictive) simple = false;
+          restrictive = true;
+        }
+      }
       index++;
     } else {
       // A selected food/material noun keeps its role even when its surface is
@@ -68,6 +58,11 @@ export function medicationDoseSlotNominalEnd(
       const eventStart = relationHasGrammarFeature(relation, "timeComplement") ? index + 1 : index;
       const selected = resolveEventTimingExpression(words, eventStart);
       if (selected) {
+        if (selectedEvent) {
+          if (singleEvent) simple = false;
+          singleEvent = selected.timing;
+          singleRelation = eventStart > index ? relation : undefined;
+        }
         event = true;
         pendingMember = false;
         index = eventStart + selected.length;
@@ -79,6 +74,11 @@ export function medicationDoseSlotNominalEnd(
     }
     if (head && (!requireEvent || event) && !pendingMember) completeEnd = index;
   }
+  if (selectedEvent) {
+    selectedEvent.timing = simple && completeEnd === words.length ? singleEvent : undefined;
+    selectedEvent.restrictive = selectedEvent.timing && restrictive ? true : undefined;
+    selectedEvent.relation = selectedEvent.timing ? singleRelation : undefined;
+  }
   return completeEnd;
 }
 
@@ -88,15 +88,6 @@ export function isMedicationDoseSlotNominal(words: readonly string[], options?: 
   return words.length > 0 && medicationDoseSlotNominalEnd(words, options) === words.length;
 }
 
-export function eventTimingExpressionAt(tokens: readonly LexToken[], start: number, consumed?: ReadonlySet<number>): EventTimingExpression | undefined {
-  const parts: string[] = [];
-  for (let offset = 0; offset < MAX_EVENT_TIMING_EXPRESSION_PARTS; offset++) {
-    const token = tokens[start + offset];
-    if (!token || consumed?.has(token.index)) break;
-    parts.push(normalizeTokenLower(token));
-  }
-  return resolveEventTimingExpression(parts);
-}
 
 /** The complete registered nominal has the same owner at a relation lead and
  * at a contained event token. Caller meanings retain their exact precedence. */
@@ -172,7 +163,7 @@ export function isAccompanimentClauseBoundary(
       CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(word) || isAdviceConditionCue(word) ||
       sequenceConnectorEnd(tokens, index) !== undefined ||
       resolveMedicationInstructionAction(word) ||
-      ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.parts[0] === word)) return true;
+      directivesStartingWith(word).length > 0) return true;
   // Complete registered multiword actions are lexical boundaries.
   // Bound the vocabulary lookup; never parse the trailing clause.
   const end = Math.min(tokens.length, index + medicationInstructionActionSpanLimit(word));

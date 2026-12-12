@@ -1,4 +1,4 @@
-import type { CanonicalAdditionalInstructionExpr, CanonicalEvidence, CanonicalLexicalCategory } from "./types";
+import type { CanonicalAdditionalInstructionExpr, CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
 import { getProceduralActionProgram, selectedPreparationAmount } from "./hpsg/procedural-context";
 import type { InstructionActionProgram } from "./instruction-action-parser";
@@ -164,7 +164,8 @@ function recordEvidence(
   startIndex: number,
   endIndex: number,
   scheduleFields?: CanonicalScheduleSemanticField[],
-  lexicalCategory?: CanonicalLexicalCategory
+  lexicalCategory?: CanonicalLexicalCategory,
+  coordination?: CanonicalSourceSpan["coordination"]
 ): void {
   const clause = state.primaryClause;
   if (!clause.evidence) {
@@ -183,6 +184,7 @@ function recordEvidence(
     ]
   };
   if (lexicalCategory) evidence.lexicalCategory = lexicalCategory;
+  if (coordination) evidence.spans[0].coordination = coordination;
   if (scheduleFields?.length) evidence.scheduleFields = [...scheduleFields];
   clause.evidence.push(evidence);
 }
@@ -282,6 +284,7 @@ function cleanupClause(state: ParserState): void {
       schedule.offsetMin === undefined &&
       schedule.offsetMax === undefined &&
       !schedule.activityTiming?.length &&
+      !schedule.eventAlternatives?.length &&
       schedule.eventWindow === undefined &&
       schedule.occurrenceCap === undefined &&
       !schedule.maxDosePerPeriod?.length && !schedule.maxDosePerAdministration?.length &&
@@ -440,8 +443,7 @@ function finalizeClause(
     clause,
     options,
     semanticOwnershipRanges,
-    proceduralProgram.frames,
-    proceduralProgram.opaqueSpans
+    proceduralProgram
   );
   const graph = clause.instructionGraph;
   if (graph && clause.dose && !graph.primaryOwnership?.dose) {
@@ -537,7 +539,9 @@ function parseTypedClauseSign(
   state: ParserState,
   rawTokens: LexToken[],
   options: ParseOptions | undefined,
-  project: boolean
+  project: boolean,
+  inheritedAdministration?: true,
+  inheritedSite?: CanonicalSiteExpr
 ) {
   return parseHpsgClause({
     state,
@@ -549,6 +553,8 @@ function parseTypedClauseSign(
     dateSpans: findMedicationDateListSpans(state.input, options),
     limit: state.tokens.length,
     clinicalCache: {},
+    inheritedAdministration,
+    inheritedSite,
     deps: {
       addDayOfWeekList,
       addWhen,
@@ -576,22 +582,32 @@ export function parseClauseState(
   options?: ParseOptions,
   customSiteHints = buildCustomSiteHints(options?.siteCodeMap),
   plannedProgram?: InstructionActionProgram,
-  rawTokens = lexInput(input, options)
+  rawTokens = lexInput(input, options),
+  inheritedAdministration?: true,
+  inheritedSite?: CanonicalSiteExpr
 ): ParserState {
   const tokens = annotateLexTokens(rawTokens);
   const state = new ParserState(input, tokens, customSiteHints);
   if (plannedProgram) getProceduralActionProgram({ state, options }, plannedProgram);
 
-  const sign = parseTypedClauseSign(state, rawTokens, options, true);
+  const sign = parseTypedClauseSign(state, rawTokens, options, true, inheritedAdministration, inheritedSite);
 
   applyHpsgDefaultConstraints(state, tokens, options, { setRoute });
   seedKnownRouteFromSurface(state);
   seedKnownSiteCoding(state);
   const schedule = sign?.synsem.head.schedule;
-  finalizeClause(
-    state,
-    options,
-    schedule?.attachmentClass !== "procedure" ? schedule?.sourceRanges : undefined
-  );
+  let semanticOwnershipRanges = schedule?.attachmentClass !== "procedure" ? schedule?.sourceRanges : undefined;
+  const clinical = state.primaryClause.clinicalAdjuncts;
+  if (clinical?.courseStart || clinical?.courseEnd) {
+    let selectedRanges: TextRange[] | undefined;
+    for (const evidence of clinical.evidence ?? []) {
+      if (evidence.clinicalKind !== "course-boundary") continue;
+      // The selected boundary owns its event nominal. A verb inside that
+      // daughter cannot be recovered as an independent commanded action.
+      (selectedRanges ??= semanticOwnershipRanges?.slice() ?? []).push(...evidence.spans);
+    }
+    semanticOwnershipRanges = selectedRanges ?? semanticOwnershipRanges;
+  }
+  finalizeClause(state, options, semanticOwnershipRanges);
   return state;
 }

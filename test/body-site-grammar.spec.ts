@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { RouteCode } from "../src/types";
 import {
   resolveBodySitePhrase, resolveBodySiteRestrictionPredicate,
-  formBodySiteRestriction, realizeBodySiteRestriction
+  formBodySiteRestriction, realizeBodySiteRestriction, composeBodySiteNominalModifiers
 } from "../src/body-site-grammar";
 import { formatCanonicalClause } from "../src/format";
 import { buildBodySiteSpatialRelationExtension, parseBodySiteSpatialRelationExtension } from "../src/body-site-spatial";
@@ -23,7 +23,7 @@ import {
   type HpsgFeatureValue
 } from "../src/hpsg/type-system";
 import { parseSig } from "./helpers/r5-parser";
-import { buildBodySiteTopographicalModifierCoding, formatSig, fromFhirDosage, toDosageDetails, toFhirR5Dosages, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/index";
+import { parseSig as parseNativeSig, importCanonicalCourse, projectCanonicalCourse, buildBodySiteTopographicalModifierCoding, formatSig, fromFhirDosage, toDosageDetails, toFhirR5Dosages, getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter } from "../src/index";
 
 function featureGraphHasType(
   value: HpsgFeatureValue,
@@ -550,6 +550,49 @@ describe("review semantic site identity and route labels", () => {
 
 
 import * as bodySitePublic from "../src/index";
+
+describe("body site multiplicity with registered wording", () => {
+  const count = bodySitePublic.getBodySiteAdministrationTargetCount;
+
+  it("observes each provider lookup after a default result, including a later error", () => {
+    const native = getInstructionActionLocaleAdapter("en");
+    expect(count("both eyes")).toBe(2);
+    const failure = new Error("site lookup failed");
+    let fail = false;
+    try {
+      registerInstructionActionLocaleAdapter({ ...native, bodySiteObject(features) {
+        if (fail) throw failure;
+        return native.bodySiteObject!(features);
+      } });
+      expect(count("both eyes")).toBe(2);
+      fail = true;
+      expect(() => count("both eyes")).toThrow(failure);
+      expect(count({ text: "both eyes", administrationTargetCount: 2 })).toBe(2);
+    } finally { registerInstructionActionLocaleAdapter(native); }
+    expect(count("both eyes")).toBe(2);
+  });
+
+  it("honors a replacement made inside a coded spatial lookup", () => {
+    const native = getInstructionActionLocaleAdapter("en");
+    const site = { coding: [{ code: "69536005:106233006=26216008", system: "http://snomed.info/sct" }] };
+    const calls: string[] = [];
+    try {
+      registerInstructionActionLocaleAdapter({ ...native, bodySiteSpatialText(...args) {
+        calls.push("first");
+        registerInstructionActionLocaleAdapter({ ...native, bodySiteSpatialText(...next) {
+          calls.push("next");
+          return native.bodySiteSpatialText!(...next);
+        } });
+        count(site);
+        return native.bodySiteSpatialText!(...args);
+      } });
+      expect(count(site)).toBeUndefined();
+      expect(count(site)).toBeUndefined();
+      expect(calls).toEqual(["first", "next", "next"]);
+    } finally { registerInstructionActionLocaleAdapter(native); }
+  });
+});
+
 describe("declared bilateral anatomy survives compatible authored wording", () => {
   // Anatomical multiplicity does not apportion a bare imported administration total.
   it.each([
@@ -828,10 +871,12 @@ describe("reviewd548 precise site identity and modifiers", () => {
     const sourceSite = "back of " + whole + " only";
     const selectedSite = "dorsum of " + whole;
     const source = "Apply 1 g to " + sourceSite + " daily";
-    const parsed = bodySitePublic.parseSig(source, { siteCodeSelections: {
+    const options = { siteCodeSelections: {
       text: sourceSite, resolution: { text: selectedSite,
         coding: { system: snomed, code: selectedCode, display: selectedSite } }
-    } });
+    } };
+    const savedOptions = JSON.stringify(options);
+    const parsed = bodySitePublic.parseSig(source, options);
     expect(parsed.input).toBe(source);
     for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
       const course = bodySitePublic.importCanonicalCourse(input);
@@ -846,6 +891,29 @@ describe("reviewd548 precise site identity and modifiers", () => {
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Apply 1 g once daily to the " + selectedSite + " only.");
     }
+    const stock = getInstructionActionLocaleAdapter("en");
+    try {
+      registerInstructionActionLocaleAdapter({ ...stock, bodySiteNominalModifiers: undefined });
+      const fallback = bodySitePublic.parseSig(source, options);
+      const saved = JSON.stringify(fallback);
+      expect(resolveBodySitePhrase(sourceSite)?.nominalModifiers).toEqual(["only"]);
+      for (const input of [
+        fallback.meta.canonical.course!,
+        JSON.parse(JSON.stringify(bodySitePublic.toFhirR5Dosages(fallback.fhir, fallback.course))),
+        JSON.parse(JSON.stringify(fallback.fhirNext))
+      ]) {
+        const course = bodySitePublic.importCanonicalCourse(input);
+        const row = bodySitePublic.projectCanonicalCourse(course).fhir[0];
+        expect(row.site?.text).toBe(selectedSite + " only");
+        expect(row.site?.coding?.[0]).toMatchObject({ system: snomed, code: selectedCode });
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe("Apply 1 g once daily to the " + selectedSite + " only.");
+        expect(course.instruction).toBe(source);
+        expect(course.stages[0].administrations[0].siteSpatialRelation?.sourceText).toBe(sourceSite);
+      }
+      expect(JSON.stringify(fallback)).toBe(saved);
+    } finally { registerInstructionActionLocaleAdapter(stock); }
+    expect(JSON.stringify(options)).toBe(savedOptions);
   });
   it.each([
     ["abdomen", "Use 1 g around the abdomen."],
@@ -899,6 +967,71 @@ describe("review5564 selected anatomy and localized focus", () => {
       const actions = bodySitePublic.parseInstructionActions(source);
       expect(bodySitePublic.realizeInstructionGraph({ sourceText: source, sourceLocale: "en", actions }, "th"))
         .toBe("ทำความสะอาดตาซ้าย [only]");
+      expect(composeBodySiteNominalModifiers("ตาซ้าย", ["only"])).toBe("ตาซ้าย [only]");
+      registerInstructionActionLocaleAdapter({ ...stock, bodySiteNominalModifiers: undefined });
+      expect(composeBodySiteNominalModifiers("ตาซ้าย", ["only"])).toBeUndefined();
+    } finally { registerInstructionActionLocaleAdapter(stock); }
+  });
+
+  it("retains inherited side and selected focus without the modifier wording capability", () => {
+    const source = "Apply 1 g to left hand twice daily";
+    const options = { siteCodeSelections: {
+      text: "left hand", resolution: { text: "hand only", coding: { system: snomed, code: "85562004" } }
+    } };
+    const savedOptions = JSON.stringify(options), stock = getInstructionActionLocaleAdapter("en");
+    try {
+      registerInstructionActionLocaleAdapter({ ...stock, bodySiteNominalModifiers: undefined });
+      const parsed = bodySitePublic.parseSig(source, options), saved = JSON.stringify(parsed);
+      expect(parsed.input).toBe(source);
+      for (const input of [
+        parsed.meta.canonical.course!,
+        JSON.parse(JSON.stringify(bodySitePublic.toFhirR5Dosages(parsed.fhir, parsed.course))),
+        JSON.parse(JSON.stringify(parsed.fhirNext))
+      ]) {
+        const before = JSON.stringify(input), course = bodySitePublic.importCanonicalCourse(input);
+        const row = bodySitePublic.projectCanonicalCourse(course).fhir[0];
+        expect(course.instruction).toBe(source);
+        expect(row.site?.text).toBe("left hand only");
+        expect(row.site?.coding).toEqual([{ system: snomed, code: "85562004" }]);
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+        expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+          .toBe("Apply 1 g twice daily to the left hand only.");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain("มือซ้ายเท่านั้น");
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+      expect(JSON.stringify(options)).toBe(savedOptions);
+    } finally { registerInstructionActionLocaleAdapter(stock); }
+  });
+
+  it("retains authored focus beside selected Thai anatomy without the modifier capability", () => {
+    const source = "Instill 1 drop in the left eye only at bedtime";
+    const options = { siteCodeSelections: { text: "left eye only", resolution: {
+      text: "ตาซ้าย", coding: { system: snomed, code: "1290031003" }
+    } } };
+    const savedOptions = JSON.stringify(options), stock = getInstructionActionLocaleAdapter("th");
+    try {
+      registerInstructionActionLocaleAdapter({ ...stock, bodySiteNominalModifiers: undefined });
+      const parsed = bodySitePublic.parseSig(source, options), saved = JSON.stringify(parsed);
+      for (const input of [parsed.meta.canonical.course!,
+        JSON.parse(JSON.stringify(bodySitePublic.toFhirR5Dosages(parsed.fhir, parsed.course))),
+        JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+        const before = JSON.stringify(input), course = bodySitePublic.importCanonicalCourse(input);
+        const row = bodySitePublic.projectCanonicalCourse(course).fhir[0];
+        expect(course.instruction).toBe(source);
+        expect(row.site?.text).toContain("only");
+        expect(row.site?.coding?.[0]).toMatchObject({ system: snomed, code: "1290031003" });
+        expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "drop" });
+        expect(row.timing?.repeat?.when).toEqual(["HS"]);
+        for (const locale of ["en", "th"]) {
+          expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toMatch(/only|เท่านั้น/u);
+        }
+        expect(JSON.stringify(input)).toBe(before);
+      }
+      expect(JSON.stringify(parsed)).toBe(saved);
+      expect(JSON.stringify(options)).toBe(savedOptions);
     } finally { registerInstructionActionLocaleAdapter(stock); }
   });
 
@@ -1193,5 +1326,118 @@ describe("body-site code label lookup", () => {
       request.originalCoding.system === "urn:clinic:site" ? "selected label" : undefined
     })).toBe("selected label");
     expect(getBodySiteText("723979003", { siteTextResolvers: () => "selected label" })).toBe("left buttock");
+  });
+});
+
+describe("complete unresolved anatomical nominal ownership", () => {
+  it.each([false, true])("retains a complete known symptom as a governed Site with provider=%s", provider => {
+    const source = "Apply 1 g to eczema twice daily";
+    const requests: string[] = [];
+    const coding = { system: "urn:clinic:site", code: "ECZEMA", display: "Clinic eczema site" };
+    const parsed = parseNativeSig(source, provider ? {
+      siteCodeResolvers: request => {
+        requests.push(request.canonical);
+        return request.canonical === "eczema" ? { text: "clinic eczema site", coding } : undefined;
+      }
+    } : undefined), original = JSON.stringify(parsed);
+    if (provider) expect(requests).toContain("eczema");
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "g" });
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      if (provider) expect(rows[0].site?.coding).toContainEqual(coding);
+      else {
+        expect(rows[0].site?.text).toBe("eczema");
+        expect(rows[0].site?.coding ?? []).toHaveLength(0);
+      }
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.toLowerCase()).toContain("eczema");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("does not select a lone modifier from a governed unknown anatomical phrase", () => {
+    const source = "Apply a thin ribbon of ointment to the lower conjunctival sac of the left eye at bedtime";
+    const phrase = "lower conjunctival sac of the left eye";
+    const parsed = parseNativeSig(source), snapshot = JSON.stringify(parsed);
+    const outputs: Array<{ en: string; th: string }> = [];
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const saved = JSON.stringify(input), course = importCanonicalCourse(input);
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      if (rows[0].site) {
+        expect(rows[0].site.text).toContain(phrase);
+        expect(rows[0].site.coding ?? []).toHaveLength(0);
+      }
+      expect(rows[0].timing?.repeat?.when).toEqual(["HS"]);
+      expect(rows[0].doseAndRate).toBeUndefined();
+      const action = course.stages[0].administrations[0].syntax?.instructionGraph?.actions
+        .find(frame => frame.predicate.lemma === "apply");
+      const manner = action?.args.find(argument => argument.role === "manner");
+      expect(manner).toMatchObject({
+        conceptId: "thin-ribbon-manner", coding: {
+          system: "urn:ezmedicationinput:CodeSystem:medication-instruction-concept",
+          code: "thin-ribbon-manner"
+        }
+      });
+      expect(manner?.quantity).toBeUndefined();
+      expect(action?.args.find(argument => argument.role === "site")?.text).toContain(phrase);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      for (const text of [en, th]) {
+        expect(text.toLowerCase().split(phrase)).toHaveLength(2);
+        expect(text).not.toContain("to the lower;");
+      }
+      expect(en).toContain("Apply ointment in a thin ribbon");
+      expect(th).toContain("ทาขี้ผึ้งเป็นแถบบางๆ");
+      expect(en).not.toContain(". Thin ribbon.");
+      expect(th).not.toContain("Thin ribbon");
+      outputs.push({ en, th });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(saved);
+    }
+    expect(outputs[1]).toEqual(outputs[0]);
+    expect(outputs[2]).toEqual(outputs[0]);
+    expect(JSON.stringify(parsed)).toBe(snapshot);
+  });
+});
+
+
+describe("FULL6208297780 complete symptom before route", () => {
+  it.each([false, true])("keeps the complete selected nominal with whole provider=%s", provider => {
+    const source = "Apply 1 g to eczema topically twice daily";
+    const coding = { system: "urn:clinic:site", code: "COMPLETE" };
+    const parsed = parseNativeSig(source, provider ? { siteCodeMap: {
+      "eczema topically": { text: "clinic selected complete site", coding }
+    } } : undefined), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course))),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const [row] = projectCanonicalCourse(course).fhir;
+      expect(row.site?.text).toBe(provider ? "clinic selected complete site" : "eczema");
+      expect(row.site?.coding ?? []).toEqual(provider ? [coding] : []);
+      expect(row.route?.coding?.[0].code).toBe(RouteCode["Topical route"]);
+      expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "g" });
+      expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(provider ? "clinic selected complete site" : "eczema");
+        expect(text).not.toContain("eczema topically");
+      }
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
   });
 });

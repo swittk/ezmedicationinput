@@ -22,6 +22,10 @@ export function flattenLocaleAliases(aliases: Record<string, string[]> | undefin
 }
 
 export function normalizeLocaleTag(locale: string | undefined): string | undefined {
+  if (typeof locale === "string" && locale.length === 2) {
+    const first = locale.charCodeAt(0), second = locale.charCodeAt(1);
+    if (first >= 97 && first <= 122 && second >= 97 && second <= 122) return locale;
+  }
   const normalized = locale?.trim().toLowerCase().replace(/_/gu, "-");
   return normalized || undefined;
 }
@@ -87,25 +91,30 @@ export function localizedValue(
   locale: string | undefined
 ): string | undefined {
   if (!i18n) return undefined;
-  const chain = localeFallbackChain(locale);
-  for (const candidate of chain) {
-    for (const key of Object.keys(i18n)) {
-      if (normalizeLocaleTag(key) !== candidate) continue;
-      const value = i18n[key]?.trim();
-      if (value) return value;
-    }
-  }
-  const target = chain[0];
+  const target = normalizeLocaleTag(locale);
   if (!target) return undefined;
-  for (const key of Object.keys(i18n)) {
+  const base = baseLanguageTagFromNormalized(target);
+  let baseValue: string | undefined, compatibleValue: string | undefined;
+  // Preserve key order within each priority while examining a key once.
+  // A later exact label always wins over an earlier fallback.
+  for (const key in i18n) {
     const normalizedKey = normalizeLocaleTag(key);
-    if (!normalizedKey || normalizedKey === target) continue;
-    if (target.startsWith(`${normalizedKey}-`) || normalizedKey.startsWith(`${target}-`)) {
+    if (!normalizedKey) continue;
+    if (normalizedKey === target) {
       const value = i18n[key]?.trim();
       if (value) return value;
+    } else if (base !== target && normalizedKey === base) {
+      if (baseValue === undefined) {
+        const value = i18n[key]?.trim();
+        if (value) baseValue = value;
+      }
+    } else if (compatibleValue === undefined &&
+        (target.startsWith(normalizedKey + "-") || normalizedKey.startsWith(target + "-"))) {
+      const value = i18n[key]?.trim();
+      if (value) compatibleValue = value;
     }
   }
-  return undefined;
+  return baseValue ?? compatibleValue;
 }
 
 export function localizedConfig<T>(
@@ -174,6 +183,8 @@ export interface CourseLanguage {
   readonly exceptWeekdays: string;
   readonly choicePrefix: string;
   readonly stageSeparator: string;
+  /** Contextual sequence wording; authored/custom text is never inflected. */
+  sequentialPhase?(text: string, style: "short" | "long", generatedPrimary: boolean): string;
   readonly doseLabel: string;
   amountRoleLabel(kind: "dose" | "rate" | "rateRange", role: "ordered" | "calculated" | undefined, sourceRole: string): string;
   applicationSites(count: number): string;
@@ -193,6 +204,8 @@ export interface CourseLanguage {
   readonly maxAdministrationLabel: string;
   readonly maxLifetimeLabel: string;
   readonly maxPeriodLabel: string;
+  /** Compose the localized limit and period in the language pack's word order. */
+  limitPeriod?(value: string, period: string, style: "short" | "long"): string;
   readonly maxDosageLabel: string;
   readonly courseLimitsLabel: string;
   readonly stageLimitsLabel: string;
@@ -202,9 +215,16 @@ export interface CourseLanguage {
   namedCycleTiming?(cycle: string, days: string, startDay?: number, maxTreatmentDays?: number): string;
   cycleDayOneDefinition?(event: string): string;
   weekdayName(day: string): string;
+  /** Observation wording with the established source-name fallback. */
   measurementName(name: string): string;
+  /** The same provider's registered wording before its source-name fallback. */
+  lookupMeasurementName?(name: string): string | undefined;
   conditionFindingName?(fallback: string, translations?: Readonly<Record<string, string>>, label?: string): string;
+  /** Optional finite negation of the provider's own selected finding label. */
+  negateConditionFinding?(name: string, words: CourseLanguage): string | undefined;
   joinList(items: readonly string[]): string;
+  /** Registered verbatim labels for coverage checks; no renderer probe is needed. */
+  readonly timeUnitLabels?: Readonly<Record<string, string | readonly string[]>>;
   timeUnit(unit: string, value: number | undefined): string | undefined;
   expression(kind: "dose" | "rate", detail: string | undefined): string;
   upTo(value: string): string;
@@ -220,7 +240,8 @@ export interface CourseLanguage {
   calendarWindow(start?: string, end?: string): string;
   calendarEvents(events: readonly string[]): string;
   reviewTiming(source?: string, boundary?: "end"): string;
-  dayRange(first: number, last: number): string;
+  /** Optional relative NEXT wording; authored absolute bounds stay authoritative. */
+  dayRange(first: number, last: number, context?: "next-day"): string;
   fromDay(first: number): string;
   throughDay(last: number): string;
   noDoseDays(first: number, last: number): string;
@@ -228,5 +249,5 @@ export interface CourseLanguage {
   phaseCount(count: number): string;
   unresolvedPhaseCount: string;
   repeatCount(count: number): string;
-  repeatCycle(interval: string, exact: boolean, count?: number): string;
+  repeatCycle(interval: string, exact: boolean, count?: number, pause?: string): string;
 }

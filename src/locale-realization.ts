@@ -22,6 +22,7 @@ const DEFAULT_PROFILE: LocaleRealizationProfile = {
 
 const PROFILES = source.locales as Record<string, Partial<LocaleRealizationProfile>>;
 const TIME_ARGUMENTS = source.timeArguments as Record<string, Record<string, string>>;
+const MEDICATION_DOSE_SLOT_NOMINALS = source.medicationDoseSlotNominals as Record<string, Record<string, string>>;
 
 export function localeRealizationProfile(locale: string | undefined): LocaleRealizationProfile {
   const configured = localizedConfig(PROFILES, locale);
@@ -29,8 +30,15 @@ export function localeRealizationProfile(locale: string | undefined): LocaleReal
 }
 
 export function joinLocalizedTokens(locale: string | undefined, parts: Array<string | undefined>): string {
-  const separator = localeRealizationProfile(locale).tokenSeparator;
-  return parts.filter((part): part is string => Boolean(part?.length)).join(separator);
+  const separator = localizedConfig(PROFILES, locale)?.tokenSeparator ?? DEFAULT_PROFILE.tokenSeparator;
+  let joined = "";
+  for (const part of parts) if (part?.length) joined += joined ? separator + part : part;
+  return joined;
+}
+
+/** Labels for an already selected complete medication dose-slot nominal. */
+export function medicationDoseSlotNominalLabels(event: string): Readonly<Record<string, string>> | undefined {
+  return MEDICATION_DOSE_SLOT_NOMINALS[event];
 }
 
 export function localizedTimeArgument(value: string, locale: string | undefined): string | undefined {

@@ -78,9 +78,16 @@ export interface HpsgEvidence {
   rule: string;
   /** Canonical provenance comes from the typed lexical sign, not its rule ID. */
   lexicalCategory?: CanonicalLexicalCategory;
+  /** Selected connective retained for canonical graph projection. */
+  coordination?: HpsgCoordinationMarkerFeature["coordination"];
   tokenIndices: number[];
+  /** Route lexical evidence identifies a registered constituent at a chart split. */
+  routeLexeme?: RouteCode;
+  configuredRoute?: true;
   /** Lexical evidence that a schedule field is an inferred, construction-local default. */
   scheduleDefault?: "daily-frequency" | "weekday-recurrence";
+  /** Positions joined inside one selected clock or event sign, without a separate connector daughter. */
+  conjunctivePositionCount?: number;
   /** Exact typed schedule fields contributed by this lexical evidence. */
   scheduleFields?: CanonicalScheduleSemanticField[];
 }
@@ -205,10 +212,21 @@ export interface HpsgConditionFeature {
  * sign. This is distinct from HpsgConditionFeature, which scopes procedural
  * instruction programs such as "if irritation occurs, stop use".
  */
+/** Selected procedural meaning travels with its lexical predicate daughter. */
+export interface HpsgInstructionPredicateSelection {
+  condition: Extract<CanonicalInstructionCondition, { text: string }>;
+  /** A bare nominal may share the following source-final aspect. */
+  bareNominal?: boolean;
+  closingAspect?: Extract<CanonicalInstructionCondition, { text: string }>["aspect"];
+  /** Actual suffix licensed by the same locale morphology as closingAspect. */
+  closingAspectSuffix?: string;
+}
+
 /** A predicate daughter can require a measurement head from an adjacent
  * coordinate. Only the HPSG coordination construction may discharge it. */
 export type HpsgGuardExpression =
-  | { kind: "predicate"; value: MedicationCondition; dayInvariant?: true }
+  | { kind: "predicate"; value: MedicationCondition; dayInvariant?: true;
+      instruction?: HpsgInstructionPredicateSelection }
   | { kind: "measurement-complement"; operation: "gt" | "ge" | "lt" | "le" | "eq";
       value: number; unit?: string; text: string }
   | { kind: "coordination"; operator: "all" | "any"; parts: HpsgGuardExpression[] }
@@ -220,10 +238,13 @@ export interface HpsgGuardFeature {
   operator?: "all" | "any" | "not";
   marker?: "if" | "only-if" | "unless";
   intervalEligibility?: true;
+  observationDuration?: true;
   licensesBareIf?: true;
 }
 
 export interface HpsgClinicalAdjunctFeature {
+  courseStart?: CanonicalClinicalAdjuncts["courseStart"];
+  courseEnd?: CanonicalClinicalAdjuncts["courseEnd"];
   treatmentPause?: CanonicalClinicalAdjuncts["treatmentPause"];
   condition?: MedicationCondition;
   /** Day-domain meaning retained separately for typed anaphoric complements. */
@@ -336,6 +357,7 @@ declare module "../types" {
 }
 
 export interface HpsgScheduleFeature {
+  eventAlternatives?: CanonicalScheduleExpr["eventAlternatives"];
   cycleDayConstraint?: CanonicalCycleDayConstraint;
   /** Typed whole-course interval for a recurring active/rest construction. */
   repeatCycle?: FhirQuantity;
@@ -438,6 +460,8 @@ export interface HpsgSign {
   fs: HpsgFeatureNode;
   /** Immediate phrase-construction provenance for non-lexical signs. */
   construction?: HpsgConstruction;
+  /** Clause-local start of an exact schedule daughter selected by this sign. */
+  ownedScheduleDaughterStart?: number;
   consumedTokenIndices: number[];
   siteTokenIndices?: number[];
   warnings?: string[];
@@ -451,11 +475,18 @@ export interface HpsgLexicalRule<TContext> {
   match(context: TContext, start: number): HpsgSign[];
 }
 
+/** Existing chart packing for a completed mother before its derivation is
+ * materialized. The accepting rule returns that same meaning and rank. */
+export type HpsgMotherAcceptance = (
+  type: HpsgType, start: number, end: number, synsem: HpsgSynsem,
+  consumedTokenCount: number, score: number, evidenceCount: number
+) => boolean;
+
 export interface HpsgPhraseRule<TContext> {
   id: string;
   left?: HpsgType;
   right?: HpsgType;
-  combine(context: TContext, left: HpsgSign, right: HpsgSign): HpsgSign | undefined;
+  combine(context: TContext, left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance): HpsgSign | undefined;
 }
 
 export interface HpsgGrammar<TContext> {
@@ -508,7 +539,11 @@ export function lexicalSign(args: {
     case "dose-sign": evidence.lexicalCategory = "dose"; break;
     case "method-sign": evidence.lexicalCategory = "method"; break;
     case "prn-sign": evidence.lexicalCategory = "prn"; break;
-    case "connector-sign": evidence.lexicalCategory = "connector"; break;
+    case "connector-sign":
+      evidence.lexicalCategory = "connector";
+      if (args.synsem.cont.coordinationMarker)
+        evidence.coordination = args.synsem.cont.coordinationMarker.coordination;
+      break;
   }
   // Each lexical schedule sign declares the typed features it contributes.
   // Coordination must NEVER guess those features from the production name.
@@ -579,6 +614,8 @@ export interface Proposal {
   relation?: RegimenRelation;
   /** Typed boundary license to inherit a following sibling's course duration. */
   inheritFollowingDuration?: boolean;
+  /** The repeated operation introduces the successor's recurring cadence. */
+  repeatHeadEnd?: number;
   /** Typed construction license, never inferred from its display rule id. */
   semanticLicense?: "dose-continuation" | "target-transition" | "delayed-target" | "event-timing-ellipsis" | "additive-timing" | "interval-origin" | "withholding-target";
   evidence: Evidence[];
@@ -653,6 +690,7 @@ export interface BoundaryRelation {
   connectorKind: CoordinationConnectorKind;
   rule: string;
   semanticLicense?: Proposal["semanticLicense"];
+  repeatsAdministration?: true;
   complementCondition?: MedicationCondition;
   /** The selected antecedent is invariant within its calendar day. */
   complementDayConstant?: boolean;

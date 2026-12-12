@@ -1,14 +1,18 @@
-import { getRelationLocalePhrases } from "../../relation-terminology";
+import { eventOffsetOperatorNames, getRelationLocalePhrases } from "../../relation-terminology";
+import { EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES } from "../../hpsg/lexical-classes";
+import lexicalSource from "../../hpsg/lexical-classes.json";
 import { mergeLexicalSourceSpan } from "../surface";
 import { LexKind, type LexToken } from "../token-types";
 
-const COMPACT_MERIDIEM = /^@?([0-9]{1,2})(?:[:.]([0-9]{2}))?\s*(am|pm)$/iu;
+export const englishScriptBoundary = /[A-Za-z]/u;
+
+const COMPACT_MERIDIEM = /^@?([0-9]{1,2})(?:[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?)?\s*(a\.?m\.?|p\.?m\.?)$/iu;
 
 /** English compact meridiem spellings contribute an explicit canonical clock.
  * Numeric validation and conversion remain in the shared clock grammar. */
 export function englishCompactClockLexeme(value: string): string | undefined {
   const match = COMPACT_MERIDIEM.exec(value);
-  return match ? `${match[1]}:${match[2] ?? "00"} ${match[3].toLowerCase()}` : undefined;
+  return match ? `${match[1]}:${match[2] ?? "00"}${match[3] === undefined ? "" : ":" + match[3]} ${match[4].replace(/\./g, "").toLowerCase()}` : undefined;
 }
 
 const RELATION_PHRASES = new Map<string, Array<{ parts: string[]; canonical: string }>>();
@@ -17,9 +21,34 @@ for (const phrase of getRelationLocalePhrases("en")) {
   if (entries) entries.push(phrase);
   else RELATION_PHRASES.set(phrase.parts[0], [phrase]);
 }
+for (const word of eventOffsetOperatorNames())
+  RELATION_PHRASES.set(word, [{ parts: [word], canonical: word }]);
+// These English event spellings use the same provider cursor and source-span
+// projection as other registered phrases; shared grammar sees canonical codes.
+for (const [surface, canonical] of [
+  ["before-breakfast", "acm"], ["after-breakfast", "pcm"],
+  ["before-lunch", "acd"], ["after-lunch", "pcd"],
+  ["before-dinner", "acv"], ["after-dinner", "pcv"]
+]) RELATION_PHRASES.set(surface, [{ parts: [surface], canonical }]);
 
-/** Match one registered phrase at the current provider cursor. Selected
- * canonical members retain precedence; the merged token keeps the full source. */
+// Phase words and connectors use the same provider cursor and canonical-token projection.
+// A complete registered Activity still takes precedence in shared composition.
+for (const inventory of [lexicalSource.workflowEventPhaseVerbs, lexicalSource.workflowEventPhaseConnectors,
+    lexicalSource.actionCoordinationConnectors]) {
+  for (const word of inventory) if (!RELATION_PHRASES.has(word))
+    RELATION_PHRASES.set(word, [{ parts: [word], canonical: word }]);
+}
+
+// Window vocabulary uses this same registered cursor. Shared window
+// composition requires canonical daughters and never recognizes raw words.
+for (const definition of lexicalSource.administrationWindowInstructions) {
+  for (const word of definition.parts) if (!RELATION_PHRASES.has(word))
+    RELATION_PHRASES.set(word, [{ parts: [word], canonical: word }]);
+}
+
+/** Match registered phrases and English grammar particles at the provider
+ * cursor. Particles keep their literal spelling, including authored labels;
+ * selected canonical members retain precedence and source spans. */
 export function englishRelationPhraseAt(
   tokens: readonly LexToken[], cursor: number, input: string
 ): { token: LexToken; length: number } | undefined {
@@ -29,10 +58,23 @@ export function englishRelationPhraseAt(
       const member = tokens[cursor + offset];
       return member?.kind === LexKind.Word && (member.canonical ?? member.lower) === part;
     }));
-  return phrase ? {
+  if (!phrase) {
+    if (token.canonical || !EVENT_PREPOSITIONS.has(token.lower) && !INSTRUCTION_NOMINAL_ARTICLES.has(token.lower)) return undefined;
+    return { token: { ...token, eventAdjunctParticle: true }, length: 1 };
+  }
+  if (phrase.parts.length === 1) {
+    // An external pack can supply a different analysis of the same source word.
+    const { sourceStart, sourceEnd, surfaceIndices } = token;
+    const sourceText = input.slice(sourceStart, sourceEnd);
+    return { token: {
+      original: sourceText, lower: sourceText.toLowerCase(), canonical: phrase.canonical,
+      index: -1, kind: LexKind.Word, sourceStart, sourceEnd, surfaceIndices, sourceText, derived: true
+    }, length: 1 };
+  }
+  return {
     token: mergeLexicalSourceSpan(tokens, cursor, cursor + phrase.parts.length - 1, input, phrase.canonical),
     length: phrase.parts.length
-  } : undefined;
+  };
 }
 
 export function applyEnglishLocaleLexicon(tokens: readonly LexToken[], input: string): LexToken[] {
@@ -41,13 +83,20 @@ export function applyEnglishLocaleLexicon(tokens: readonly LexToken[], input: st
     const token = tokens[cursor];
     const phrase = englishRelationPhraseAt(tokens, cursor, input);
     if (phrase) {
-      result.push({ ...phrase.token, index: result.length });
+      // Phrase projection owns its token, including single-word particles.
+      phrase.token.index = result.length;
+      result.push(phrase.token);
       cursor += phrase.length - 1;
       continue;
     }
     const clock = token.canonical ? undefined : englishCompactClockLexeme(token.lower);
-    result.push(clock ? { ...token, canonical: clock, kind: LexKind.TimeLike, index: result.length }
-      : { ...token, index: result.length });
+    const next = { ...token };
+    if (clock) {
+      next.canonical = clock;
+      next.kind = LexKind.TimeLike;
+    }
+    next.index = result.length;
+    result.push(next);
   }
   return result;
 }

@@ -1,8 +1,9 @@
 import { getMedicationLexerLocalePack as getBoundedLexerPack, registerMedicationLexerLocalePack as registerBoundedLexerPack } from "../src/lexer/locale";
-import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig as parseClockRegressionSig } from "../src/index";
+import { formatSig, calculateTotalUnits, importCanonicalCourse, nextDueDoses, toFhirR5Dosages, parseSig as parseClockRegressionSig } from "../src/index";
 import { describe, expect, it } from "vitest";
 import { normalizeBodySiteKey } from "../src/maps";
 import { lexInput } from "../src/lexer/lex";
+import { doseRangeNumberAt, parseClockAt } from "../src/hpsg/lexical-classes";
 import { annotateLexTokens, ConnectorRole, resolveDayMeaning, TokenWordClass } from "../src/lexer/meaning";
 import { scanSurfaceTokens } from "../src/lexer/surface";
 import { LexKind, SurfaceTokenKind } from "../src/lexer/token-types";
@@ -79,25 +80,50 @@ describe("lex normalization", () => {
       expect(source.slice(unit.sourceStart, unit.sourceEnd)).toBe(surface + "ครึ่ง");
     });
 
-  it("keeps a Thai fraction with a registered household dose unit in one administration", () => {
-    const source = "รับประทาน ๑/๒ ช้อนชา วันละครั้ง", parsed = parseClockRegressionSig(source);
+  it.each([
+    { surface: "ช้อนชา", unit: "tsp", cadence: "วันละครั้ง", frequency: 1 },
+    { surface: "ช้อนโต๊ะ", unit: "tbsp", cadence: "วันละ 2 ครั้ง", frequency: 2 },
+  ])("keeps a Thai slash fraction with its complete $surface unit", ({ surface, unit, cadence, frequency }) => {
+    const source = `รับประทาน ๑/๒ ${surface} ${cadence}`;
+    const tokens = lexInput(source, { locale: "th" });
+    expect(tokens[1]).toMatchObject({ value: 0.5, sourceText: "๑/๒" });
+    expect(tokens[2]).toMatchObject({ original: surface, sourceText: surface });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    const parsed = parseClockRegressionSig(source);
     const original = JSON.stringify(parsed);
-    for (const token of lexInput(source))
-      expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    const timing = {
+      from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC",
+      durationValue: 4, durationUnit: "d" as const,
+    };
     for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
       const before = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
-      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 0.5, unit: "tsp" });
-      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(members[0].amounts).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 0.5, unit });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency, period: 1, periodUnit: "d" });
       expect(course.instruction).toBe(source);
+      expect(calculateTotalUnits({ dosage: input, ...timing })).toMatchObject({ totalUnits: frequency * 2, unit });
       expect(JSON.stringify(input)).toBe(before);
     }
     expect(JSON.stringify(parsed)).toBe(original);
     const disabled = parseClockRegressionSig(source, { allowHouseholdVolumeUnits: false });
-    expect(disabled.meta.canonical.clauses.every(clause => clause.dose?.unit !== "tsp")).toBe(true);
-    expect(disabled.fhir.every(row => row.doseAndRate?.every(dose => dose.doseQuantity?.unit !== "tsp") ?? true)).toBe(true);
+    expect(disabled.meta.canonical.clauses[0].dose?.value).toBe(0.5);
+    expect(disabled.meta.canonical.clauses.every(clause => clause.dose?.unit !== unit)).toBe(true);
+    expect(disabled.fhir.every(row => row.doseAndRate?.every(dose => dose.doseQuantity?.unit !== unit) ?? true)).toBe(true);
     expect(disabled.input).toBe(source);
+  });
+
+  it("retains the fractional endpoint of a Thai spoon dose range", () => {
+    const parsed = parseClockRegressionSig("กิน ๑/๒ ถึง ๑ ช้อนชา วันละครั้ง");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].range).toMatchObject({
+        low: { value: 0.5, unit: "tsp" }, high: { value: 1, unit: "tsp" },
+      });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    }
   });
 
   it.each(["ครึ่งชั่วโมง", "ครึ่งชีวิต"])(
@@ -120,6 +146,22 @@ describe("lex normalization", () => {
       { original: "ระหว่าง", canonical: undefined },
       { original: "ออกกำลังกาย", canonical: "exercise" }
     ]);
+
+    const clocks = lexInput("ระหว่าง 8 โมง ถึง 10 โมง", { locale: "th" });
+    expect(clocks[0]?.original).toBe("ระหว่าง");
+    expect(clocks[0]?.canonical).toBeUndefined();
+    expect(clocks.find((token) => token.original === "ถึง")?.canonical).toBeUndefined();
+  });
+
+  it("selects the Thai range relation after folding the lower duration fraction", () => {
+    const source = "ระหว่าง ๑ วันครึ่ง ถึง ๒ วัน";
+    const [head, lower, lowerUnit, bridge, upper] = lexInput(source, { locale: "th" });
+    expect(head).toMatchObject({ original: "ระหว่าง", canonical: "between" });
+    expect(lower).toMatchObject({ original: "๑", value: 1.5 });
+    expect(lowerUnit).toMatchObject({ original: "วันครึ่ง", canonical: "day" });
+    expect(bridge).toMatchObject({ original: "ถึง", canonical: "and" });
+    expect(source.slice(bridge.sourceStart, bridge.sourceEnd)).toBe("ถึง");
+    expect(upper).toMatchObject({ original: "๒", value: 2 });
   });
 
   it("recognizes compact Thai day ranges with the longer จนถึง connector", () => {
@@ -491,6 +533,7 @@ describe("compact slash clock lists", () => {
     { source: "Take 1 tablet at 8 AM/ 8 PM", atoms: ["AM", "PM"], clocks: ["08:00:00", "20:00:00"] },
     { source: "Take 1 tablet at 8 AM /8 PM", atoms: ["AM", "PM"], clocks: ["08:00:00", "20:00:00"] },
     { source: "Take 1 tablet at 8 AM / 8 PM", atoms: ["AM", "PM"], clocks: ["08:00:00", "20:00:00"] },
+    { source: "กิน 1 เม็ด เวลา 8 AM/ 8 PM", atoms: ["AM", "PM"], clocks: ["08:00:00", "20:00:00"] },
     { source: "รับประทาน 1 เม็ด เวลา 08.00/20.00", atoms: ["08.00", "20.00"], clocks: ["08:00:00", "20:00:00"] },
     { source: "Take 1 tablet at 08:00 / 20:00", atoms: ["08:00", "20:00"], clocks: ["08:00:00", "20:00:00"] },
     { source: "Take 1 tablet at 08:00/ 20:00", atoms: ["08:00", "20:00"], clocks: ["08:00:00", "20:00:00"] },
@@ -548,25 +591,30 @@ describe("compact slash clock lists", () => {
 
 
 describe("reviewd548 compact quantity ranges", () => {
-  it.each(["Take 1-2 1/2 tablets daily", "Take 1 - 2 1 / 2 tablets daily", "กิน 1-2 1/2 เม็ด วันละครั้ง"])(
-    "retains the mixed upper dose and the daily cadence in %s", source => {
-      const tokens = lexInput(source);
-      expect(tokens.find(token => token.kind === LexKind.NumberRange)).toMatchObject({ low: 1, high: 2.5 });
-      for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
-      const parsed = reviewedClockSig(source);
-      const timing = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC" };
-      for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
-        const members = reviewedClockCourse(input).stages[0].administrations;
-        expect(members).toHaveLength(1);
-        expect(members[0].amounts?.[0].range).toMatchObject({
-          low: { value: 1, unit: "tab" }, high: { value: 2.5, unit: "tab" },
-        });
-        expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
-        expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
-          .toMatchObject({ totalUnits: 5, unit: "tab", quantityKind: "maximum" });
-      }
+  it.each([
+    ["Take 1-2 1/2 tablets daily", 2.5],
+    ["Take 1 - 2 1 / 2 tablets daily", 2.5],
+    ["กิน 1-2 1/2 เม็ด วันละครั้ง", 2.5],
+    ["Take 1-2 and a half tablets daily", 2.5],
+    ["Take 1–2 and a quarter tablets daily", 2.25],
+    ["กิน 1-2 และ ครึ่ง เม็ด วันละครั้ง", 2.5],
+  ])("retains the mixed upper dose and the daily cadence in %s", (source, high) => {
+    const tokens = lexInput(source);
+    expect(tokens.find(token => token.kind === LexKind.NumberRange)).toMatchObject({ low: 1, high });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    const parsed = reviewedClockSig(source);
+    const timing = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = reviewedClockCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].range).toMatchObject({
+        low: { value: 1, unit: "tab" }, high: { value: high, unit: "tab" },
+      });
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2 * high, unit: "tab", quantityKind: "maximum" });
     }
-  );
+  });
 
   it.each(["1-2tabs", "1- 2tabs"])("retains the ordinary dose range in %s", amount => {
     const source = "Take " + amount + " daily", tokens = lexInput(source), parsed = reviewedClockSig(source);
@@ -604,6 +652,22 @@ describe("integer slash doses retain quantity ownership", () => {
         .toMatchObject([{ value: 1, unit: "tab" }, { value: 2, unit: "tab" }]);
       expect(members.map(member => member.schedule?.recurrence?.clocks))
         .toEqual([["08:00:00"], ["20:00:00"]]);
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 8 AM/2 tablets at 8 PM",
+    "Take 1 tablet at 08:00/2tabs at 8 PM",
+    "กิน 1 เม็ด เวลา 08:00/๒เม็ด เวลา 20:00",
+    "กิน 1 เม็ด เวลา 08:00/ 2เม็ด เวลา 20:00",
+  ])("retains an independently authored second dose in %s", source => {
+    const parsed = reviewedClockSig(source);
+    for (const token of lexInput(source)) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity))
+        .toMatchObject([{ value: 1, unit: "tab" }, { value: 2, unit: "tab" }]);
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
     }
   });
 
@@ -647,6 +711,150 @@ describe("integer slash doses retain quantity ownership", () => {
   });
 });
 
+describe("dose ranges after a clock slash", () => {
+  it.each([
+    ...[
+      ...["/", " /", "/ ", " / "].map(separator => `Take 1 tablet at 08:00${separator}1-2tabs at 20:00`),
+      "กิน 1 เม็ด เวลา 08:00/1-2 เม็ด เวลา 20:00",
+      ...["/", " /", "/ ", " / "].map(separator => `กิน 1 เม็ด เวลา 08:00${separator}1-2เม็ด เวลา 20:00`),
+      "กิน 1 เม็ด เวลา 08:00/๑–๒เม็ด เวลา 20:00",
+    ].map(source => ({ source, low: 1, high: 2 })),
+    { source: "Take 1 tablet at 08:00/1 1/2–2 tablets at 20:00", low: 1.5, high: 2 },
+    { source: "Take 1 tablet at 08:00/ 1 1/2–2 1/2 tablets at 20:00", low: 1.5, high: 2.5 },
+    { source: "กิน 1 เม็ด เวลา 08:00/1 1/2–2 เม็ด เวลา 20:00", low: 1.5, high: 2 },
+    { source: "Take 1 tablet at 08:00/1.25 to 1.5 tablets at 20:00", low: 1.25, high: 1.5 },
+    { source: "รับประทาน 1 เม็ด เวลา 08:00/๐.๕-๑ เม็ด เวลา 20:00", low: 0.5, high: 1 },
+    { source: "รับประทาน 1 เม็ด เวลา 08:00/๑.๕–๒.๕ เม็ด เวลา 20:00", low: 1.5, high: 2.5 },
+    { source: "Take 1 tablet at 08:00/one half to one tablet at 20:00", low: 0.5, high: 1 },
+    { source: "Take 1 tablet at 08:00/ half to one tablet at 20:00", low: 0.5, high: 1 },
+    { source: "Take 1 tablet at 08:00/1/2 to one tablet at 20:00", low: 0.5, high: 1 },
+    { source: "Take 1 tablet at 08:00/1 1/2 to 2 1/2 tablets at 20:00", low: 1.5, high: 2.5 },
+    { source: "Take 1 tablet at 08:00/1 1 / 2 to 2 tablets at 20:00", low: 1.5, high: 2 },
+    { source: "Take 1 tablet at 08:00/ between one half and one tablet at 20:00", low: 0.5, high: 1 },
+    { source: "Take 1 tablet at 08:00/one to one and a half tablets at 20:00", low: 1, high: 1.5 },
+    { source: "กิน 1 เม็ด เวลา 08:00/หนึ่ง ครึ่ง ถึง หนึ่ง เม็ด เวลา 20:00", low: 0.5, high: 1 },
+    { source: "กิน 1 เม็ด เวลา 08:00/ 1 1/2 ถึง 2 เม็ด เวลา 20:00", low: 1.5, high: 2 },
+    { source: "Take 1 tablet at 08:00/1-2 and a half tablets at 20:00", low: 1, high: 2.5 },
+    { source: "Take 1 tablet at 08:00/ 1-2 and a quarter tablets at 20:00", low: 1, high: 2.25 },
+    { source: "Take 1 tablet at 08:00 /1-2 1/2 tablets at 20:00", low: 1, high: 2.5 },
+    { source: "Take 1 tablet at 08:00/1-2 1 / 2 tablets at 20:00", low: 1, high: 2.5 },
+    { source: "กิน 1 เม็ด เวลา 08:00/1-2 และ ครึ่ง เม็ด เวลา 20:00", low: 1, high: 2.5 },
+    { source: "กิน ๑ เม็ด เวลา 08:00/๑-๒ ๑/๒ เม็ด เวลา 20:00", low: 1, high: 2.5 },
+  ])("preserves both timed doses in $source", ({ source, low, high }) => {
+    const tokens = lexInput(source);
+    expect(tokens.find(token => token.sourceText === "08:00")).toMatchObject({ kind: LexKind.TimeLike });
+    const slash = tokens.findIndex(token => token.sourceText === "/");
+    expect(tokens[slash]).toMatchObject({ original: "/" });
+    expect(doseRangeNumberAt(tokens, slash + 1, tokens.length)).toMatchObject({ range: { low, high } });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+
+    const parsed = reviewedClockSig(source);
+    const timing = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+    const expected = ["01", "02"].flatMap(day => ["08", "20"].map(hour => `2026-12-${day}T${hour}:00:00+00:00`));
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[1].amounts?.[0].range)
+        .toMatchObject({ low: { value: low, unit: "tab" }, high: { value: high, unit: "tab" } });
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual(expected);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2 * (1 + high), unit: "tab", quantityKind: "maximum" });
+    }
+  });
+
+  it.each([["1/2", 0.5], ["1", 1]])("uses the registered range connector after %s", (amount, low) => {
+    const saved = getBoundedLexerPack("en")!;
+    registerBoundedLexerPack({ ...saved, apply: (tokens, input) =>
+      saved.apply(tokens, input).map(token => token.lower === "clinicthrough"
+        ? { ...token, canonical: "to" } : token) });
+    try {
+      const source = `Take 1 tablet at 08:00/${amount} clinicthrough two tablets at 20:00`;
+      const tokens = lexInput(source);
+      expect(tokens.find(token => token.sourceText === "08:00")).toMatchObject({ kind: LexKind.TimeLike });
+      const slash = tokens.findIndex(token => token.sourceText === "/");
+      expect(tokens[slash]).toMatchObject({ original: "/" });
+      expect(doseRangeNumberAt(tokens, slash + 1, tokens.length)).toMatchObject({ range: { low, high: 2 } });
+    } finally { registerBoundedLexerPack(saved); }
+  });
+
+  it("requires an authored medication unit to admit a written range at the slash", () => {
+    const source = "Take 1 tablet at 08:00/one half to one at 20:00";
+    expect(lexInput(source).some(token => token.sourceText === "/")).toBe(false);
+  });
+
+  it("retains authored decimal amounts with an attached liquid unit", () => {
+    const parsed = reviewedClockSig("Take 2 mL at 08:00/1.5–2.5mL at 20:00");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+      expect(members[1].amounts?.[0].range)
+        .toMatchObject({ low: { value: 1.5, unit: "mL" }, high: { value: 2.5, unit: "mL" } });
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+    }
+  });
+});
+
+describe("fractional doses after a clock slash", () => {
+  it.each([
+    ["Take 1 tablet at 08:00/half tablet at 20:00", 0.5, "tab"],
+    ["Take 1 tablet at 08:00/ half a tablet at 20:00", 0.5, "tab"],
+    ["Take 1 tablet at 08:00/quarter of a tablet at 20:00", 0.25, "tab"],
+    ["กิน 1 เม็ด เวลา 08:00/ครึ่งเม็ด เวลา 20:00", 0.5, "tab"],
+    ["กิน 1 เม็ด เวลา 08:00/ ครึ่งเม็ด เวลา 20:00", 0.5, "tab"],
+    ["กิน 1 เม็ด เวลา 08:00 /ครึ่งเม็ด เวลา 20:00", 0.5, "tab"],
+    ["กิน 1 เม็ด เวลา 08:00 / ครึ่ง เม็ด เวลา 20:00", 0.5, "tab"],
+    ["กิน 1 ช้อนชา เวลา 08:00/ครึ่งช้อนชา เวลา 20:00", 0.5, "tsp"],
+    ["Take 1 tablet at 08:00/1/2 tablet at 20:00", 0.5, "tab"],
+    ["Take 1 tablet at 08:00 / 1/2 tablet at 20:00", 0.5, "tab"],
+    ["Take 1 tablet at 08:00/1/4tab at 20:00", 0.25, "tab"],
+    ["Take 1 mL at 08:00/1/2 mL at 20:00", 0.5, "mL"],
+    ["กิน 1 เม็ด เวลา 08:00/1/2เม็ด เวลา 20:00", 0.5, "tab"],
+    ["กิน 1 เม็ด เวลา 08:00/ 1/2เม็ด เวลา 20:00", 0.5, "tab"],
+    ["กิน 1 เม็ด เวลา 08:00/๑/๒ เม็ด เวลา 20:00", 0.5, "tab"],
+    ["Take 1 tablet at 08:00/1 / 2 tablet at 20:00", 0.5, "tab"],
+    ["Take 1 tablet at 08:00/1 /2 tablet at 20:00", 0.5, "tab"],
+    ["Take 1 tablet at 08:00/1/ 2 tablet at 20:00", 0.5, "tab"],
+    ["Take 1 tablet at 08:00/ 1 / 4 tablet at 20:00", 0.25, "tab"],
+    ["กิน 1 เม็ด เวลา 08:00/ ๑/๒ เม็ด เวลา 20:00", 0.5, "tab"],
+    ["กิน 1 เม็ด เวลา 08:00/๑ / ๒เม็ด เวลา 20:00", 0.5, "tab"],
+    ["กิน 1 เม็ด เวลา 08:00/๑/ ๒ เม็ด เวลา 20:00", 0.5, "tab"],
+    ["Take 1 tablet at 08:00/1 1/2 tablet at 20:00", 1.5, "tab"],
+    ["Take 1 tablet at 08:00/ 1 1 / 2 tablet at 20:00", 1.5, "tab"],
+    ["Take 1 tablet at 08:00 / 1 1/2 tablet at 20:00", 1.5, "tab"],
+    ["Take 1 mL at 08:00/2 1/4mL at 20:00", 2.25, "mL"],
+    ["กิน 1 เม็ด เวลา 08:00/1 1/2 เม็ด เวลา 20:00", 1.5, "tab"],
+    ["กิน 1 เม็ด เวลา 08:00/1 1/2เม็ด เวลา 20:00", 1.5, "tab"],
+    ["กิน 1 เม็ด เวลา 08:00/ ๑ ๑/๒เม็ด เวลา 20:00", 1.5, "tab"],
+    ["กิน 1 ช้อนชา เวลา 08:00/1 1/2 ช้อนชา เวลา 20:00", 1.5, "tsp"],
+    ["Take 1 tablet at 08:00/one half tablet at 20:00", 0.5, "tab"],
+    ["Take 1 tablet at 08:00/ one and a half tablets at 20:00", 1.5, "tab"],
+    ["Take 1 mL at 08:00/one quarter of a mL at 20:00", 0.25, "mL"],
+    ["กิน 1 เม็ด เวลา 08:00/หนึ่ง ครึ่ง เม็ด เวลา 20:00", 0.5, "tab"],
+    ["กิน 1 เม็ด เวลา 08:00/หนึ่ง และ ครึ่ง เม็ด เวลา 20:00", 1.5, "tab"],
+  ])("keeps both independently timed amounts in %s", (source, eveningAmount, unit) => {
+    const tokens = lexInput(source);
+    expect(tokens.find(token => token.sourceText === "08:00")).toMatchObject({ kind: LexKind.TimeLike });
+    expect(tokens.find(token => token.sourceText === "/")).toMatchObject({ original: "/" });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+
+    const parsed = reviewedClockSig(source);
+    const timing = { from: "2026-12-01T00:00:00Z", orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC" };
+    const due = ["01", "02"].flatMap(day => ["08", "20"].map(hour => `2026-12-${day}T${hour}:00:00+00:00`));
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = reviewedClockCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity))
+        .toMatchObject([{ value: 1, unit }, { value: eveningAmount, unit }]);
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+      expect(nextDueDoses(input, { ...timing, limit: 4 })).toEqual(due);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2 * (1 + eveningAmount), unit, quantityKind: "scheduled" });
+    }
+  });
+});
+
 describe("decimal slash doses retain quantity ownership", () => {
   it.each([" /2.50", "/2.50", " / 2.50", "/ 2.50"])(
     "retains the second measured administration after %s", boundary => {
@@ -684,14 +892,24 @@ describe("decimal slash doses retain quantity ownership", () => {
     const inputs: string[] = [];
     registerBoundedLexerPack({ ...saved, apply: (tokens, input) => {
       inputs.push(input);
-      return saved.apply(tokens, input).map(token => token.lower === "clinicdose"
-        ? { ...token, canonical: "mL" } : token);
+      return saved.apply(tokens, input).map(token => {
+        if (token.lower === "clinicdose") return { ...token, canonical: "mL" };
+        if (token.lower === "clinicamount") return { ...token, kind: LexKind.Number, value: 2.5 };
+        return token;
+      });
     } });
     try {
-      const source = "Take 5 mL at 08:00 /2.50 clinicdose at bedtime";
-      expect(lexInput(source).find(token => token.original === "2.50"))
-        .toMatchObject({ kind: LexKind.Number, value: 2.5 });
-      expect(inputs.filter(input => input === source)).toHaveLength(1);
+      for (const [separator, amount] of [[" /", "2.50"], ["/", "clinicamount"]]) {
+        const source = "Take 5 mL at 08:00" + separator + amount + " clinicdose at bedtime";
+        const tokens = lexInput(source);
+        expect(tokens.some(token => token.sourceText === "08:00")).toBe(true);
+        expect(tokens.some(token => token.sourceText === "/")).toBe(true);
+        expect(tokens.find(token => token.sourceText === amount))
+          .toMatchObject({ kind: LexKind.Number, value: 2.5 });
+        for (const token of tokens)
+          expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+        expect(inputs.filter(input => input === source)).toHaveLength(1);
+      }
     } finally { registerBoundedLexerPack(saved); }
   });
 
@@ -926,5 +1144,244 @@ describe("complete registered Thai relation phrases", () => {
     const tokens = lexInput(source);
     expect(tokens[0]).toMatchObject({ original: prefix, canonical, sourceStart: 0, sourceEnd: prefix.length });
     for (const token of tokens) expect(source.slice(token.sourceStart, token.sourceEnd)).toBe(token.original);
+  });
+});
+
+
+describe("PR16 fraction with a registered slash unit", () => {
+  it.each(["1/2mg/kg", "1/2 mg/kg"])("retains both timed weight-normalized doses in %s", suffix => {
+    const source = `Give 1 mg/kg at 08:00/${suffix} at 20:00`;
+    const parsed = parseClockRegressionSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity))
+        .toMatchObject([{ value: 1, unit: "mg/kg" }, { value: 0.5, unit: "mg/kg" }]);
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+    }
+    const tokens = lexInput(source);
+    expect(tokens.find(token => token.sourceText === "1/2")).toMatchObject({ kind: LexKind.Number, value: 0.5, fractionNumeral: true });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+  });
+
+  it("retains an ordinary two-clock list beside the same registered unit", () => {
+    const source = "Give 1 mg/kg at 08:00/20:00";
+    const parsed = parseClockRegressionSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "mg/kg" });
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
+    }
+  });
+
+  it("requires the complete attached unit suffix before admitting a fraction", () => {
+    for (const suffix of ["mg/kgx", "mg/kg/20:00"]) {
+      const source = `Give 1 mg/kg at 08:00/1/2${suffix} at 20:00`;
+      const tokens = lexInput(source);
+      expect(tokens.some(token => token.kind === LexKind.Number && token.fractionNumeral && token.value === 0.5)).toBe(false);
+      for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    }
+  });
+});
+
+
+describe("PR16 registered clock before a slash-unit dose", () => {
+  it.each([
+    { clock: "08.30", suffix: "20mg/kg" }, { clock: "08.30", suffix: "20 mg/kg" },
+    { clock: "08:30", suffix: "20mg/kg" }, { clock: "08:30", suffix: "20 mg/kg" }
+  ])("preserves $clock and the independent amount in $suffix", ({ clock, suffix }) => {
+    const source = `Give 1 mg/kg at ${clock}/${suffix} at 20:00`;
+    const parsed = parseClockRegressionSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity))
+        .toMatchObject([{ value: 1, unit: "mg/kg" }, { value: 20, unit: "mg/kg" }]);
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:30:00"], ["20:00:00"]]);
+    }
+    const tokens = lexInput(source);
+    expect(tokens.some(token => token.fractionNumeral && token.sourceText?.startsWith(clock + "/"))).toBe(false);
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+  });
+});
+
+
+describe("PR16 reviewed fraction continuations at a clock divider", () => {
+  it.each([
+    { source: "1 tablet at 08:00/1 and 1/2 tablets at 20:00", evening: 1.5, unit: "tab" },
+    { source: "1 tablet at 08:00/1 and a half tablets at 20:00", evening: 1.5, unit: "tab" },
+    { source: "1 mg/kg at 08:00/1 /2mg/kg at 20:00", evening: 0.5, unit: "mg/kg" },
+    { source: "1 mg/kg at 08:00/1 /2 mg/kg at 20:00", evening: 0.5, unit: "mg/kg" }
+  ])("retains independent quantities and clocks in $source", ({ source, evening, unit }) => {
+    const parsed = parseClockRegressionSig(source);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity))
+        .toMatchObject([{ value: 1, unit }, { value: evening, unit }]);
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    const tokens = lexInput(source);
+    expect(tokens.find(token => token.sourceText === "08:00")).toMatchObject({ kind: LexKind.TimeLike });
+    expect(tokens.find(token => token.sourceText === "/")).toMatchObject({ original: "/" });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+  });
+
+  it("does not consume an incomplete compound suffix as a separated fraction dose", () => {
+    for (const suffix of ["mg/kgx", "mg/kg/20:00"]) {
+      const source = `1 mg/kg at 08:00/1 /2${suffix} at 20:00`;
+      const tokens = lexInput(source);
+      expect(tokens.some(token => token.fractionNumeral && token.value === 0.5)).toBe(false);
+      for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    }
+  });
+});
+
+
+describe("configured compound units in the clock-slash range lookahead", () => {
+  it("shares the configured unit policy with the separated upper fraction", () => {
+    const source = "Take 1 mg/kg at 08:00/1/4 to 1 /2clinicdose/kg at 20:00";
+    const options: ParseOptions = { unitMap: { "clinicdose/kg": "mg/kg" } };
+    const tokens = lexInput(source, options);
+    expect(tokens.find(token => token.sourceText === "08:00")).toMatchObject({ kind: LexKind.TimeLike });
+    const slash = tokens.findIndex(token => token.sourceText === "/");
+    expect(tokens[slash]).toMatchObject({ original: "/" });
+    expect(doseRangeNumberAt(tokens, slash + 1, tokens.length)).toMatchObject({ range: { low: 0.25, high: 0.5 } });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    expect(options).toEqual({ unitMap: { "clinicdose/kg": "mg/kg" } });
+  });
+});
+
+
+describe("compact range after a clock with a slash-bearing unit", () => {
+  it("retains both independent doses and the complete range unit", () => {
+    const source = "Give 1 mg/kg at 08:00/1-2mg/kg at 20:00";
+    const parsed = parseClockRegressionSig(source), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(2);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "mg/kg" });
+      expect(members[1].amounts?.[0].range).toMatchObject({
+        low: { value: 1, unit: "mg/kg" }, high: { value: 2, unit: "mg/kg" }
+      });
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    const tokens = lexInput(source);
+    expect(tokens.find(token => token.kind === LexKind.NumberRange)).toMatchObject({ low: 1, high: 2, sourceText: "1-2" });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+
+  it("requires the complete registered unit before admitting the attached range", () => {
+    const source = "Give 1 mg/kg at 08:00/1-2mg/kgx at 20:00";
+    const tokens = lexInput(source);
+    expect(tokens.some(token => token.sourceText === "/" && token.sourceStart === source.indexOf("/1-2"))).toBe(false);
+    expect(tokens.some(token => token.kind === LexKind.NumberRange)).toBe(false);
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+  });
+});
+
+
+describe("FULL6202827684 registered clock operands", () => {
+  it("requires a complete registered suffix for an otherwise bare whole hour", () => {
+    const tokens = lexInput("8 นาฬิกา");
+    expect(parseClockAt(tokens, 0)).toMatchObject({ value: "08:00:00", tokens });
+    expect(parseClockAt(tokens, 0, 1)).toBeUndefined();
+    expect(parseClockAt(tokens, 0, tokens.length, new Set([tokens[1].index]))).toBeUndefined();
+    expect(parseClockAt(lexInput("8"), 0)).toBeUndefined();
+    expect(parseClockAt(lexInput("24 นาฬิกา"), 0)).toBeUndefined();
+  });
+
+  it("keeps the provider clock before the complete registered compound dose", () => {
+    const source = "Take 1 mg/kg at 8am/2mg/kg at 8pm";
+    const parsed = parseClockRegressionSig(source), saved = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity))
+        .toMatchObject([{ value: 1, unit: "mg/kg" }, { value: 2, unit: "mg/kg" }]);
+      expect(members.map(member => member.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["20:00:00"]]);
+      expect(calculateTotalUnits({ dosage: input, patientWeightKg: 70, durationValue: 1, durationUnit: "d",
+        from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC" }))
+        .toMatchObject({ totalUnits: 210, unit: "mg" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    const tokens = lexInput(source);
+    expect(tokens.filter(token => token.original === "mg/kg")).toHaveLength(2);
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+
+  it("retains the existing provider two-clock list with one compound dose", () => {
+    const parsed = parseClockRegressionSig("Take 1 mg/kg at 8am/8pm");
+    for (const input of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "mg/kg" });
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
+    }
+  });
+});
+
+describe("FULL6203456970 registered suffix in a slash clock list", () => {
+  it("retains both clocks and one tablet from the complete Thai clock suffix", () => {
+    const source = "รับประทาน 1 เม็ด เวลา 08:00/20 นาฬิกา";
+    const parsed = parseClockRegressionSig(source), saved = JSON.stringify(parsed);
+    const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC" };
+    for (const input of [parsed.meta.canonical.course!,
+      JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext))), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
+      expect(nextDueDoses(input, { ...query, limit: 4 })).toEqual([
+        "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
+        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 1, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(saved);
+  });
+});
+
+describe("ordinary compact fractional lower dose ranges", () => {
+  it("uses the existing measured range owner without requiring a preceding whole number", () => {
+    const source = "Take 1/2-1 tablet at 20:00";
+    const tokens = lexInput(source);
+    const lower = tokens.findIndex(token => token.sourceText === "1/2");
+    expect(lower).toBeGreaterThanOrEqual(0);
+    expect(doseRangeNumberAt(tokens, lower, tokens.length)).toMatchObject({ range: { low: 0.5, high: 1 } });
+    for (const token of tokens) expect(token.sourceText).toBe(source.slice(token.sourceStart, token.sourceEnd));
+    const parsed = parseClockRegressionSig(source);
+    for (const input of [parsed.meta.canonical.course!,
+      structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].range).toMatchObject({
+        low: { value: 0.5, unit: "tab" }, high: { value: 1, unit: "tab" }
+      });
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
+      const due = nextDueDoses(input, {
+        from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 1
+      });
+      expect(due).toEqual(["2027-01-04T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, from: "2027-01-04T00:00:00Z",
+        orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", durationValue: 14, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 14, unit: "tab", quantityKind: "maximum" });
+      expect(course.instruction).toBe(source);
+      for (const locale of ["en", "th"]) {
+        expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain("0.5");
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
   });
 });

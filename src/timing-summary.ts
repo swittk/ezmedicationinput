@@ -1,8 +1,49 @@
+import type { CanonicalAdministration } from "./canonical/course";
+import { normalizeClock } from "./execution/calendar";
 import type { CanonicalScheduleExpr, FormatOptions } from "./types";
 import { EventTiming, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions } from "./types";
 import { TIMING_ABBREVIATIONS } from "./maps";
-import { compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA } from "./hpsg/lexical-classes";
+import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA, positionQualifiesClock } from "./hpsg/lexical-classes";
 import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
+
+/** Count distinct clocks and daily events separately. A clock can
+ * qualify an event. A PRN ceiling or event list need not use every opportunity. */
+export function dailyClockConflict(member: CanonicalAdministration | undefined): string | undefined {
+  if (!member || member.asNeeded) return undefined;
+  const excess = excessDailyPositions(member);
+  if (excess === "clocks")
+    return "Unresolved schedule (frequency-clock-count-conflict). More distinct clocks than prescribed daily doses. Confirm the times or daily count before execution.";
+  if (excess === "events")
+    return "Unresolved schedule (frequency-clock-count-conflict). More distinct daily events than prescribed doses. Confirm the events or daily count before execution.";
+  return undefined;
+}
+
+function excessDailyPositions(member: CanonicalAdministration): "clocks" | "events" | undefined {
+  const timing = member.schedule, repeat = timing?.recurrence;
+  if (!repeat?.frequency || (repeat.clocks?.length ?? 0) + (repeat.anchors?.length ?? 0) <= repeat.frequency ||
+      repeat.period !== 1 || repeat.periodUnit !== "d" ||
+      repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
+      repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
+      timing?.explicitEvents?.length) return undefined;
+  if (repeat.clocks && repeat.clocks.length > repeat.frequency) {
+    const times = new Set<string>();
+    for (const time of repeat.clocks) {
+      times.add(normalizeClock(time));
+      if (times.size > repeat.frequency) return "clocks";
+    }
+  }
+  if (repeat.anchors && repeat.anchors.length > repeat.frequency) {
+    // Use the same daily positions as frequency inference. "With breakfast"
+    // and "after breakfast" are distinct, while an unqualified AC is not
+    // a fixed list of three independent meals.
+    const events = new Set<EventTiming>();
+    for (const anchor of repeat.anchors) {
+      if (INFERABLE_DAILY_EVENT_TIMINGS.has(anchor)) events.add(anchor);
+      if (events.size > repeat.frequency) return "events";
+    }
+  }
+  return undefined;
+}
 
 /** Resolve authored event-relative offsets without changing their stored sign. */
 export function signedTimingEventOffset(code: string, offset: number): number {
@@ -104,11 +145,7 @@ export const TIMING_CODE_HOURLY_PERIODS: Readonly<Record<string, number>> = {
   Q1H: 1, Q2H: 2, Q3H: 3, Q4H: 4, Q6H: 6, Q8H: 8
 };
 
-/** Exact elapsed scales used to compare a numeric cadence, without assigning
- * calendar-month lengths or choosing clinic clocks. */
-export const FIXED_TIMING_PERIOD_SECONDS: Readonly<Record<string, number>> = {
-  s: 1, min: 60, h: 3600, d: 86400, wk: 604800,
-};
+export { FIXED_TIMING_PERIOD_SECONDS } from "./hpsg/lexical-classes";
 
 /** Exact grouping on treatment days within a whole civil-day interval.
  * Preview and execution retain their own behavior outside this shared scope. */
@@ -275,6 +312,27 @@ const MEAL_TIMING_DETAILS: Partial<Record<EventTiming, { relation: MealRelation;
 /** A named meal is an event anchor, distinct from a coarse morning/evening daypart. */
 export function isSpecificMealTimingEvent(code: EventTiming): boolean {
   return MEAL_TIMING_DETAILS[code] !== undefined;
+}
+
+/** Equal authored endpoints describe one fixed cadence. Neither a true
+ * range nor a measured event displacement proves a single clock position. */
+export function isUnshiftedSingleDailyPosition(
+  timing: { frequency?: number; frequencyMax?: number; period?: number; periodMax?: number;
+    periodUnit?: string; offset?: number; offsetMin?: number; offsetMax?: number }
+): boolean {
+  return timing.frequency === 1 && (timing.frequencyMax === undefined || timing.frequencyMax === timing.frequency) &&
+    timing.periodUnit === FhirPeriodUnit.Day && (timing.period ?? 1) === 1 &&
+    (timing.periodMax === undefined || timing.periodMax === timing.period) &&
+    (timing.offset === undefined || timing.offset === 0) &&
+    (timing.offsetMin === undefined && timing.offsetMax === undefined ||
+      timing.offsetMin === 0 && timing.offsetMax === 0);
+}
+
+/** The explicit time of a single daily meal dose takes precedence over
+ * the institution's meal hours. Bedtime retains its daypart requirement. */
+export function isSingleDailyClockAnchor(anchor: EventTiming, clock: string): boolean {
+  if (anchor === EventTiming["Before Sleep"]) return positionQualifiesClock(EventTiming.Night, clock);
+  return isSpecificMealTimingEvent(anchor);
 }
 
 const MEAL_ORDER: Record<MealName, number> = {

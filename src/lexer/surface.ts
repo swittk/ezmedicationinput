@@ -1,9 +1,52 @@
+import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { isWhitespaceChar } from "../utils/text";
 import { LexKind, SurfaceToken, SurfaceTokenKind, type LexToken } from "./token-types";
-import { splitMedicationScriptRuns } from "./surface-segmenter";
+import { isMedicationAbbreviationPeriod, splitMedicationScriptRuns } from "./surface-segmenter";
 
 const SEPARATOR_CHARS = new Set([",", ";", "(", ")"]);
 const PUNCTUATION_CHARS = new Set(["\\", "+", "&"]);
+
+const ORDINAL_TOKEN = new RegExp("^[0-9]+(?:" + lexicalVocabulary.compactLexicalFeatures.ordinalSuffixes.join("|") + ")$", "i");
+
+export function classifyLexKind(value: string): {
+  kind: LexKind;
+  value?: number;
+  low?: number;
+  high?: number;
+} {
+  const lower = value.toLowerCase();
+
+  if (/^(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)$/.test(lower)) {
+    return { kind: LexKind.Number, value: parseFloat(value) };
+  }
+
+  const rangeMatch = lower.match(/^((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))[-–—]((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))$/);
+  if (rangeMatch) {
+    return {
+      kind: LexKind.NumberRange,
+      low: parseFloat(rangeMatch[1]),
+      high: parseFloat(rangeMatch[2])
+    };
+  }
+
+  if (ORDINAL_TOKEN.test(lower)) {
+    return { kind: LexKind.Ordinal };
+  }
+
+  if (/^@?\d{1,2}(?:[:.]\d{2}(?::\d{2}(?:\.\d+)?)?)?$/.test(lower)) {
+    return { kind: LexKind.TimeLike };
+  }
+
+  if (lower === "," || lower === ";" || lower === "." || lower === "!" || lower === "?") {
+    return { kind: LexKind.Separator };
+  }
+
+  if (lower === "@" || lower === "&" || lower === "+") {
+    return { kind: LexKind.Punctuation };
+  }
+
+  return { kind: LexKind.Word };
+}
 
 function pushSingleScriptRun(
   tokens: SurfaceToken[],
@@ -69,19 +112,6 @@ function isNumericTokenBoundary(input: string, index: number): boolean {
     char === "≥" || char === "≤" || char === "<" || char === ">" || char === "=";
 }
 
-function isAsciiLetter(char: string): boolean {
-  return (char >= "A" && char <= "Z") || (char >= "a" && char <= "z");
-}
-
-function asciiLetterRunLength(input: string, start: number, step: -1 | 1): number {
-  let length = 0;
-  for (let index = start; index >= 0 && index < input.length; index += step) {
-    if (!isAsciiLetter(input[index])) break;
-    length += 1;
-  }
-  return length;
-}
-
 export function isSentenceBoundaryChar(input: string, index: number): boolean {
   const char = input[index];
   if (char === "!" || char === "?") {
@@ -106,20 +136,7 @@ export function isSentenceBoundaryChar(input: string, index: number): boolean {
         /[-–—]/u.test(before) && rangeLeft >= 0 && /\p{Decimal_Number}/u.test(input[rangeLeft]))) {
     return false;
   }
-  // Keep clinical dotted abbreviations intact (O.D., I.U., b.i.d.). A period
-  // between complete multi-letter clinical terms remains visible to the
-  // clause grammar even without whitespace (e.g. BID.OS).
-  if (
-    isAsciiLetter(before) &&
-    isAsciiLetter(after) &&
-    asciiLetterRunLength(input, index - 1, -1) === 1 &&
-    asciiLetterRunLength(input, index + 1, 1) === 1
-  ) {
-    return false;
-  }
-  const preceding = input.slice(Math.max(0, index - 3), index);
-  if (!isAsciiLetter(after) && /[A-Za-z]\.[A-Za-z]$/.test(preceding)) return false;
-  return true;
+  return !isMedicationAbbreviationPeriod(input, index);
 }
 
 

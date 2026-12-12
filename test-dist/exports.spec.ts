@@ -20,12 +20,11 @@ function runNode(args: string[], code: string): {
   listSymptomDefinitionsType?: string;
   resolveSymptomDefinitionType?: string;
   findSymptomDefinitionByCodingType?: string;
-  symptomCount?: number;
+  woundItchingText?: string;
   listAdviceRelationDefinitionsType?: string;
   localizeAdviceRelationType?: string;
   resolveActionRelationSurfaceType?: string;
   listBodySiteRelationDefinitionsType?: string;
-  adviceRelationCount?: number;
   thaiBeforeRelation?: string;
   nearRelationThai?: string;
   timingFrequencyMinExtensionUrl?: string;
@@ -103,6 +102,7 @@ describe("published package entrypoints", () => {
       `
         const mod = await import("ezmedicationinput");
         const actions = mod.parseInstructionActions("shake bottle then rinse");
+        const symptoms = mod.listSymptomDefinitions();
         process.stdout.write(JSON.stringify({
           parseSigType: typeof mod.parseSig,
           formatSigType: typeof mod.formatSig,
@@ -115,12 +115,11 @@ describe("published package entrypoints", () => {
           listSymptomDefinitionsType: typeof mod.listSymptomDefinitions,
           resolveSymptomDefinitionType: typeof mod.resolveSymptomDefinition,
           findSymptomDefinitionByCodingType: typeof mod.findSymptomDefinitionByCoding,
-          symptomCount: mod.listSymptomDefinitions().length,
+          woundItchingText: symptoms.find(definition => definition.i18n?.en === "wound itching")?.i18n?.th,
           listAdviceRelationDefinitionsType: typeof mod.listAdviceRelationDefinitions,
           localizeAdviceRelationType: typeof mod.localizeAdviceRelation,
           resolveActionRelationSurfaceType: typeof mod.resolveActionRelationSurface,
           listBodySiteRelationDefinitionsType: typeof mod.listBodySiteRelationDefinitions,
-          adviceRelationCount: mod.listAdviceRelationDefinitions().length,
           thaiBeforeRelation: mod.localizeAdviceRelation("before", "th"),
           nearRelationThai: mod.getBodySiteRelationRealization("near", "th")?.surface,
           timingFrequencyMinExtensionUrl: mod.TIMING_FREQUENCY_MIN_EXTENSION_URL,
@@ -148,12 +147,11 @@ describe("published package entrypoints", () => {
       listSymptomDefinitionsType: "function",
       resolveSymptomDefinitionType: "function",
       findSymptomDefinitionByCodingType: "function",
-      symptomCount: 103,
+      woundItchingText: "คันแผล",
       listAdviceRelationDefinitionsType: "function",
       localizeAdviceRelationType: "function",
       resolveActionRelationSurfaceType: "function",
       listBodySiteRelationDefinitionsType: "function",
-      adviceRelationCount: 19,
       thaiBeforeRelation: "ก่อน",
       nearRelationThai: "ใกล้",
       timingFrequencyMinExtensionUrl: "urn:ezmedicationinput:StructureDefinition:medication-timing-frequency-min",

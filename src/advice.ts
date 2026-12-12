@@ -14,15 +14,17 @@ import {
   AdviceModality,
   AdvicePolarity,
   AdviceRelation,
+  EventTiming,
   FhirCoding,
   MedicationInstructionActionDefinition,
+  RouteCode,
   TextRange
 } from "./types";
 import { normalizeLoosePhraseKey } from "./utils/text";
 import { equalStructuredValues } from "./stable-structure";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { getMedicationInstructionAction, medicationInstructionActionCodings, resolveMedicationInstructionAction } from "./instruction-action-terminology";
-import { getMedicationInstructionConcept, medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { getMedicationInstructionConcept, isMedicationDosageFormConcept, medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { composeLocalizedRecords, localizedValue } from "./localization";
 import { getAdviceLocaleAdapter, matchAdviceSiteCoordination } from "./advice-locale-adapter";
 import { joinLocalizedTokens } from "./locale-realization";
@@ -83,7 +85,7 @@ function preservesAdviceTranslations(
 /** Text, source spans and retained Element annotations are not typed argument facts. */
 export function hasAdviceArgumentFacts(argument: AdviceArgument): boolean {
   return Boolean(argument.conceptId !== undefined || argument.relation !== undefined ||
-    argument.administrationTargetCount !== undefined || argument.quantity || argument.coding ||
+    argument.administrationTargetCount !== undefined || argument.quantity || argument.clockAlternatives?.length || argument.coding ||
     argument.codings?.length || argument.components?.length || argument.i18n || argument.sourceRelationCoding);
 }
 
@@ -96,6 +98,7 @@ export function preservesAdviceArgumentFacts(selected: AdviceArgument, actual: A
       !preservesAdviceCoding(selected.coding, actual.coding) ||
       !preservesAdviceCodings(selected.codings, actual.codings) ||
       !preservesAdviceCoding(selected.sourceRelationCoding, actual.sourceRelationCoding) ||
+      selected.clockAlternatives && !equalStructuredValues(selected.clockAlternatives, actual.clockAlternatives) ||
       !preservesAdviceComponents(selected.components, actual.components) ||
       !preservesAdviceTranslations(selected.i18n, actual.i18n)) return false;
   const quantity = selected.quantity;
@@ -134,7 +137,11 @@ export function correspondingAdviceArguments(
  * Preserve selected typed facts while a caller licenses the same occurrence/head.
  * Source/value correspondence and provisional opaque valence remain caller-owned.
  */
-export function preservesAdviceFrameFacts(selected: AdviceFrame, actual: AdviceFrame): boolean {
+export function preservesAdviceFrameFacts(
+  selected: AdviceFrame,
+  actual: AdviceFrame,
+  matchesOccurrence?: (selected: AdviceArgument, actual: AdviceArgument) => boolean
+): boolean {
   const predicate = selected.predicate;
   const candidate = actual.predicate;
   if ((selected.polarity ?? AdvicePolarity.Affirm) !== (actual.polarity ?? AdvicePolarity.Affirm) ||
@@ -154,7 +161,9 @@ export function preservesAdviceFrameFacts(selected: AdviceFrame, actual: AdviceF
       !preservesAdviceCoding(selected.sourceRelationCoding, actual.sourceRelationCoding)) return false;
   for (let index = 0; index < selected.args.length; index += 1) {
     const argument = selected.args[index];
-    if (!hasAdviceArgumentFacts(argument)) continue;
+    const hasFacts = hasAdviceArgumentFacts(argument);
+    // The caller can also require correspondence for arguments without typed facts.
+    if (!hasFacts && !matchesOccurrence) continue;
     let ordinal = 0;
     for (let prior = 0; prior < index; prior += 1) {
       if (selected.args[prior].role === argument.role) ordinal += 1;
@@ -163,7 +172,8 @@ export function preservesAdviceFrameFacts(selected: AdviceFrame, actual: AdviceF
     for (const value of actual.args) {
       if (value.role !== argument.role) continue;
       if (ordinal-- !== 0) continue;
-      matched = preservesAdviceArgumentFacts(argument, value);
+      matched = (!hasFacts || preservesAdviceArgumentFacts(argument, value)) &&
+        (!matchesOccurrence || matchesOccurrence(argument, value));
       break;
     }
     if (!matched) return false;
@@ -359,6 +369,8 @@ type AdviceMatcherSource =
 
 interface AdviceCodingRuleSource {
   id: string;
+  /** Complete selected event alternatives share this meaning in either order. */
+  eventAlternative?: { first: string; second: string; neutralWording?: { text: string; thai: string } };
   definition: AdviceDefinitionSource;
   frames: AdviceFrameTemplateSource[];
   matcher: AdviceMatcherSource;
@@ -366,7 +378,9 @@ interface AdviceCodingRuleSource {
 
 interface AdviceCodingRule {
   id: string;
+  composition?: "mixed" | "only";
   definition: AdditionalInstructionDefinition;
+  eventAlternativeWording?: Pick<AdditionalInstructionDefinition, "text" | "i18n">;
   frames: AdviceFrameTemplate[];
   matcher: AdviceMatcher;
 }
@@ -377,6 +391,7 @@ interface AdviceRulesSource {
 
 export interface ParsedAdditionalInstruction {
   text?: string;
+  i18n?: Record<string, string>;
   coding?: FhirCoding & { i18n?: Record<string, string> };
   frames: AdviceFrame[];
 }
@@ -625,7 +640,7 @@ function buildAdviceFrameTemplateArgument(
     text: source.text,
     normalized: normalizeAdditionalInstructionKey(source.text),
     conceptId: source.conceptId,
-    relation: role === AdviceArgumentRole.Free ? relation : undefined,
+    relation: role === AdviceArgumentRole.Free || role === AdviceArgumentRole.Condition ? relation : undefined,
     coding: codings?.[0], codings,
     i18n: concept ? { en: concept.display, ...concept.i18n } : undefined
   };
@@ -745,16 +760,30 @@ function buildAdviceCodingRule(source: AdviceCodingRuleSource): AdviceCodingRule
     const normalized = normalizeAdditionalInstructionKey(thaiVerbSuffix);
     if (normalized) matcher = { anyOf: [matcher, { normalizedTexts: [normalized] }] };
   }
-  return {
+  const rule: AdviceCodingRule = {
     id: source.id,
+    composition: adviceMatcherRequiresComposedFrames(matcher)
+      ? adviceMatcherHasPositiveLexicalEvidence(matcher) ? "mixed" : "only" : undefined,
     definition: createDefinitionFromSource(source.definition),
     frames,
     matcher
   };
+  const neutralWording = source.eventAlternative?.neutralWording;
+  if (neutralWording) rule.eventAlternativeWording = {
+    text: neutralWording.text, i18n: { th: neutralWording.thai }
+  };
+  return rule;
 }
 
 const ADDITIONAL_INSTRUCTION_RULES: AdviceCodingRule[] = [];
+const COMPOSED_ADVICE_RULES: AdviceCodingRule[] = [];
+const REGISTERED_ADVICE_BY_SYSTEM = new Map<string, Map<string, AdviceCodingRule>>();
 const REGISTERED_ADVICE_BY_TEXT = new Map<string, AdviceCodingRule>();
+const REGISTERED_ADVICE_BY_EVENT_ALTERNATIVE = new Map<string, AdviceCodingRule>();
+
+function eventAlternativeKey(first: string, second: string): string {
+  return first < second ? first + "|" + second : second + "|" + first;
+}
 
 function registerAdviceTexts(rule: AdviceCodingRule, matcher: AdviceMatcher): void {
   if ("normalizedTexts" in matcher) {
@@ -770,7 +799,22 @@ function registerAdviceTexts(rule: AdviceCodingRule, matcher: AdviceMatcher): vo
 for (const sourceRule of ADVICE_RULES.rules) {
   const rule = buildAdviceCodingRule(sourceRule);
   ADDITIONAL_INSTRUCTION_RULES.push(rule);
+  // Preserve declaration order for both the composed matcher and the first
+  // exact system/code match. A mixed lexical and frame rule still participates.
+  if (rule.composition) COMPOSED_ADVICE_RULES.push(rule);
+  const coding = rule.definition.coding;
+  if (coding?.system !== undefined && coding.code !== undefined) {
+    let system = REGISTERED_ADVICE_BY_SYSTEM.get(coding.system);
+    if (!system) REGISTERED_ADVICE_BY_SYSTEM.set(coding.system, system = new Map());
+    if (!system.has(coding.code)) system.set(coding.code, rule);
+  }
   registerAdviceTexts(rule, rule.matcher);
+  if (sourceRule.eventAlternative) {
+    const { first, second } = sourceRule.eventAlternative;
+    const key = eventAlternativeKey(first, second);
+    if (!REGISTERED_ADVICE_BY_EVENT_ALTERNATIVE.has(key))
+      REGISTERED_ADVICE_BY_EVENT_ALTERNATIVE.set(key, rule);
+  }
 }
 
 function frameHasArgConcept(frame: AdviceFrame, matcher: AdviceArgConceptMatcher): boolean {
@@ -879,52 +923,97 @@ function materialReferent(frame: AdviceFrame): AdviceArgument | undefined {
   );
 }
 
-function referentIdentity(argument: AdviceArgument): string {
+function referentIdentity(argument: AdviceArgument, locale?: string): string {
   const text = normalizeLoosePhraseKey(argument.text || argument.normalized || "");
   // Remove only non-contrasting articles. Distinct ordinals and other/another
   // remain part of the identity: a first capsule is not a second tablet.
-  return getAdviceLocaleAdapter(inferMedicationLocale(text)).referentIdentity?.(text) ?? text;
+  return getAdviceLocaleAdapter(locale ?? inferMedicationLocale(text)).referentIdentity?.(text) ?? text;
+}
+
+/** A selected uncoded reference keeps its own source identity. Registered
+ * wording is available only after the material-reference proof below. */
+function registeredMedicationMaterialReference(argument: AdviceArgument, locale?: string): Readonly<Record<string, string>> | undefined {
+  if (argument.role !== AdviceArgumentRole.Object || argument.relation || argument.conceptId ||
+      argument.coding || argument.codings?.length || argument.components?.length || argument.quantity) return undefined;
+  const text = normalizeLoosePhraseKey(argument.text);
+  if (argument.normalized !== undefined && normalizeLoosePhraseKey(argument.normalized) !== text) return undefined;
+  const labels = getAdviceLocaleAdapter(locale ?? inferMedicationLocale(argument.text)).medicationConditions
+    ?.medicationTargetReferences?.get(text);
+  return labels && preservesAdviceTranslations(argument.i18n, labels) ? labels : undefined;
+}
+
+function completeMedicationMaterial(argument: AdviceArgument): boolean {
+  if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme) return false;
+  if (argument.conceptId) return argument.conceptId === "product" || argument.conceptId === "medication-dose" ||
+    isMedicationDosageFormConcept(argument.conceptId);
+  if (argument.coding || argument.codings?.length) return false;
+  const heads = argument.components?.filter(component => component.role === "head");
+  const coding = heads?.length === 1 ? heads[0].coding : undefined;
+  return Boolean(coding?.code && isMedicationDosageFormConcept(
+    getMedicationInstructionConcept(coding.code, coding.system)?.code));
 }
 
 function framesShareMaterialReferent(
   left: AdviceFrame,
   right: AdviceFrame,
-  allFrames: readonly AdviceFrame[]
+  allFrames: readonly AdviceFrame[],
+  locale?: string
 ): boolean {
   const a = materialReferent(left);
   const b = materialReferent(right);
   // A body-site argument is not an administered medication referent.
   if (a?.role === AdviceArgumentRole.Site || b?.role === AdviceArgumentRole.Site) return false;
   if (!a && !b) return true;
-  if (a && b) {
+  const aReference = a && registeredMedicationMaterialReference(a, locale);
+  const bReference = b && registeredMedicationMaterialReference(b, locale);
+  if (a && b && !aReference && !bReference) {
     if (a.conceptId && b.conceptId && a.conceptId !== b.conceptId) return false;
-    const leftKey = referentIdentity(a);
-    const rightKey = referentIdentity(b);
+    const leftKey = referentIdentity(a, locale);
+    const rightKey = referentIdentity(b, locale);
     // Two objects of the same drug class or SNOMED product type are not
     // necessarily the same physical medication; require explicit identity.
     return Boolean(leftKey && leftKey === rightKey);
   }
-  const explicitFrame = a ? left : right;
-  const impliedFrame = a ? right : left;
-  const explicitReferent = a ?? b;
-  if (!explicitReferent || explicitFrame.span.end > impliedFrame.span.start) return false;
-  const key = referentIdentity(explicitReferent);
-  // Pronoun-free ellipsis may inherit an earlier material only if no
-  // intervening action has introduced a distinct explicit material.
+  const explicitFrame = a && !aReference ? left : b && !bReference ? right : undefined;
+  const impliedFrame = explicitFrame === left ? right : left;
+  const explicitReferent = explicitFrame === left ? a : b;
+  if (!explicitFrame || !explicitReferent || explicitFrame.span.end > impliedFrame.span.start) return false;
+  // A registered reference needs a complete selected medication; an arbitrary
+  // earlier object or two unbound pronouns cannot supply that identity.
+  if ((aReference || bReference) && !completeMedicationMaterial(explicitReferent)) return false;
+  const key = referentIdentity(explicitReferent, locale);
+  // Both omitted-object ellipsis and the registered reference use the same
+  // ordered proof, with no intervening distinct explicit material.
   return !allFrames.some((frame) => {
     if (frame === left || frame === right ||
         frame.span.start < explicitFrame.span.end ||
         frame.span.end > impliedFrame.span.start) return false;
     const other = materialReferent(frame);
-    return Boolean(other && (other.role === AdviceArgumentRole.Site ||
-      referentIdentity(other) !== key));
+    return Boolean(other && !registeredMedicationMaterialReference(other, locale) &&
+      (other.role === AdviceArgumentRole.Site || referentIdentity(other, locale) !== key));
   });
+}
+
+/** Enrich only the output-owned selected action program. This function is
+ * pure: the parser installs the returned arguments on its own frame, and the
+ * original reference, provider objects and complete nominal remain untouched. */
+export function boundAdviceMaterialReferenceArguments(
+  frame: AdviceFrame, allFrames: readonly AdviceFrame[], locale?: string
+): AdviceArgument[] | undefined {
+  const reference = materialReferent(frame);
+  const labels = reference && registeredMedicationMaterialReference(reference, locale);
+  if (!reference || !labels || preservesAdviceTranslations(labels, reference.i18n) ||
+      !allFrames.some(candidate => candidate !== frame && framesShareMaterialReferent(candidate, frame, allFrames, locale)))
+    return undefined;
+  return frame.args.map(argument => argument === reference
+    ? { ...argument, i18n: { ...labels, ...argument.i18n } } : argument);
 }
 
 /** Select the actual witness for shared-reference constraints. */
 function matchingFramesShareReferent(
   frames: readonly AdviceFrame[],
-  members: readonly AdviceMatcher[]
+  members: readonly AdviceMatcher[],
+  locale?: string
 ): AdviceFrame[] | undefined {
   const frameMatchers = members.filter(
     (item): item is AdviceMatcherFrame => "frame" in item
@@ -938,7 +1027,7 @@ function matchingFramesShareReferent(
     if (index === options.length) return true;
     for (const candidate of options[index]) {
       if (selected.some((frame) =>
-        frame === candidate || !framesShareMaterialReferent(frame, candidate, frames)
+        frame === candidate || !framesShareMaterialReferent(frame, candidate, frames, locale)
       )) continue;
       selected.push(candidate);
       if (select(index + 1)) return true;
@@ -953,21 +1042,23 @@ function matchesAdviceMatcher(
   frames: readonly AdviceFrame[],
   normalizedText: string,
   matcher: AdviceMatcher,
-  supporting?: AdviceFrame[]
+  supporting?: AdviceFrame[],
+  locale?: string
 ): boolean {
   if ("allOf" in matcher) {
     const initialLength = supporting?.length ?? 0;
-    for (const item of matcher.allOf) {
+    for (let i = 0; i < matcher.allOf.length; i++) {
+      const item = matcher.allOf[i];
       // Direct frame daughters are selected together below, retaining the
       // exact shared-reference witness rather than all independent matches.
       if (matcher.sharedReferent && "frame" in item) continue;
-      if (!matchesAdviceMatcher(frames, normalizedText, item, supporting)) {
+      if (!matchesAdviceMatcher(frames, normalizedText, item, supporting, locale)) {
         if (supporting) supporting.length = initialLength;
         return false;
       }
     }
     if (matcher.sharedReferent) {
-      const selected = matchingFramesShareReferent(frames, matcher.allOf);
+      const selected = matchingFramesShareReferent(frames, matcher.allOf, locale);
       if (!selected) {
         if (supporting) supporting.length = initialLength;
         return false;
@@ -977,18 +1068,20 @@ function matchesAdviceMatcher(
     return true;
   }
   if ("anyOf" in matcher) {
-    for (const item of matcher.anyOf) {
-      if (matchesAdviceMatcher(frames, normalizedText, item, supporting)) return true;
+    for (let i = 0; i < matcher.anyOf.length; i++) {
+      const item = matcher.anyOf[i];
+      if (matchesAdviceMatcher(frames, normalizedText, item, supporting, locale)) return true;
     }
     return false;
   }
   if ("not" in matcher) {
     // A negative guard licenses the rule but never suppresses an actual action.
-    return !matchesAdviceMatcher(frames, normalizedText, matcher.not);
+    return !matchesAdviceMatcher(frames, normalizedText, matcher.not, undefined, locale);
   }
   if ("frame" in matcher || "argConcept" in matcher) {
     let found = false;
-    for (const frame of frames) {
+    for (let i = 0; i < frames.length; i++) {
+      const frame = frames[i];
       if ("frame" in matcher ? frameMatches(frame, matcher.frame) : frameHasArgConcept(frame, matcher.argConcept)) {
         if (!supporting) return true;
         supporting.push(frame);
@@ -997,10 +1090,7 @@ function matchesAdviceMatcher(
     }
     return found;
   }
-  for (const value of matcher.normalizedTexts) {
-    if (normalizedText === value) return true;
-  }
-  return false;
+  return matcher.normalizedTexts.indexOf(normalizedText) >= 0;
 }
 
 function adviceMatcherRequiresComposedFrames(matcher: AdviceMatcher): boolean {
@@ -1017,17 +1107,19 @@ function adviceMatcherRequiresComposedFrames(matcher: AdviceMatcher): boolean {
  * clinical instructions after FHIR projection.
  */
 export function matchComposedAdviceCodings(
-  frames: readonly AdviceFrame[]
+  frames: readonly AdviceFrame[], locale?: string
 ): AdditionalInstructionDefinition[] {
   if (!frames.length) return [];
-  return ADDITIONAL_INSTRUCTION_RULES
-    .filter((rule) => adviceMatcherRequiresComposedFrames(rule.matcher) &&
-      matchesAdviceMatcher(frames, "", rule.matcher))
-    .map((rule) => ({
+  const results: AdditionalInstructionDefinition[] = [];
+  for (const rule of COMPOSED_ADVICE_RULES) {
+    if (!matchesAdviceMatcher(frames, "", rule.matcher, undefined, locale)) continue;
+    results.push({
       ...rule.definition,
       coding: rule.definition.coding ? { ...rule.definition.coding } : undefined,
       i18n: rule.definition.i18n ? { ...rule.definition.i18n } : undefined
-    }));
+    });
+  }
+  return results;
 }
 
 /** A rule may be licensed by an exact lexical constituent OR composed frames.
@@ -1057,8 +1149,7 @@ export function composedAdviceCodingDefinition(
   code: string
 ): AdditionalInstructionDefinition | undefined {
   const rule = findRuleByCoding(system, code);
-  return rule && adviceMatcherRequiresComposedFrames(rule.matcher) &&
-    !adviceMatcherHasPositiveLexicalEvidence(rule.matcher) ? rule.definition : undefined;
+  return rule?.composition === "only" ? rule.definition : undefined;
 }
 
 /** Retain the selected occurrences whose complete qualifiers are represented by
@@ -1102,17 +1193,29 @@ export function adviceTemplateRepresentedActions(
   return represented;
 }
 
-function findRuleByCoding(system: string, code: string): AdviceCodingRule | undefined {
-  for (const rule of ADDITIONAL_INSTRUCTION_RULES) {
-    if (rule.definition.coding?.system !== system) {
-      continue;
-    }
-    if (rule.definition.coding?.code !== code) {
-      continue;
-    }
-    return rule;
+/** Localized stock warnings use one clause per template frame with the
+ * condition at the end of its clause. Only that exact registered wording
+ * and a single matching guard license adding Time at this position. */
+export function localizedStockGuardClause(
+  coding: Pick<FhirCoding, "system" | "code" | "_system">, locale: string, wording: string, relation: AdviceRelation
+): { clauses: string[]; index: number } | undefined {
+  const system = codingSystemWithSnomedDefault(coding);
+  const rule = coding.code && system !== undefined && findRuleByCoding(system, coding.code);
+  if (!rule || localizedValue(rule.definition.i18n, locale) !== wording) return undefined;
+  let index = -1;
+  for (let i = 0; i < rule.frames.length; i++) {
+    const frame = rule.frames[i];
+    if (frame.relation !== relation || !frame.args.some(arg => arg.role === AdviceArgumentRole.Condition)) continue;
+    if (index >= 0) return undefined;
+    index = i;
   }
-  return undefined;
+  if (index < 0) return undefined;
+  const clauses = wording.split("; ");
+  return clauses.length === rule.frames.length ? { clauses, index } : undefined;
+}
+
+function findRuleByCoding(system: string, code: string): AdviceCodingRule | undefined {
+  return REGISTERED_ADVICE_BY_SYSTEM.get(system)?.get(code);
 }
 
 /**
@@ -1122,14 +1225,15 @@ function findRuleByCoding(system: string, code: string): AdviceCodingRule | unde
  */
 export function composedCodedAdviceActions(
   frames: readonly AdviceFrame[],
-  coding: Pick<FhirCoding, "system" | "code" | "_system"> | undefined
+  coding: Pick<FhirCoding, "system" | "code" | "_system"> | undefined,
+  locale?: string
 ): AdviceFrame[] {
   const system = codingSystemWithSnomedDefault(coding);
   if (!coding?.code || system === undefined) return [];
   const rule = findRuleByCoding(system, coding.code);
   if (!rule) return [];
   const supporting: AdviceFrame[] = [];
-  if (!matchesAdviceMatcher(frames, "", rule.matcher, supporting)) return [];
+  if (!matchesAdviceMatcher(frames, "", rule.matcher, supporting, locale)) return [];
   return supporting.filter((frame, index) => supporting.indexOf(frame) === index);
 }
 
@@ -1189,25 +1293,26 @@ function instantiateTemplateFrames(
         createArgument(
           templateArg.role,
           templateArg.text,
-          normalizeAdditionalInstructionKey(templateArg.text),
+          templateArg.normalized,
           templateArg.conceptId
         )
       );
     }
-    frames.push(
-      createFrame(
-        sourceText,
-        span,
-        template.force,
-        template.predicate.lemma,
-        template.predicate.semanticClass,
-        args,
-        index,
-        template.relation,
-        template.polarity,
-        template.modality
-      )
+    const frame = createFrame(
+      sourceText,
+      span,
+      template.force,
+      template.predicate.lemma,
+      template.predicate.semanticClass,
+      args,
+      index,
+      template.relation,
+      template.polarity,
+      template.modality
     );
+    // Materialize the stock predicate already established by its declaration.
+    Object.assign(frame.predicate, template.predicate);
+    frames.push(frame);
     index += 1;
   }
   return frames;
@@ -1447,6 +1552,11 @@ function canonicalCompoundAdviceNominal(
   if (!token?.canonical || token.canonical.indexOf(" ") < 0) return undefined;
   const surface = normalizeAdditionalInstructionKey(token.canonical);
   return CONCEPTS_BY_SURFACE[surface] ? resolveAdviceNominalArgument(surface) : undefined;
+}
+
+/** The exact registered grammar extent, without an input-dependent search limit. */
+export function compoundAdviceNominalSpanLimit(): number {
+  return MAX_CONCEPT_WORDS;
 }
 
 /** A complete compound nominal retains its lexical owner when its final word
@@ -2535,6 +2645,7 @@ export function isStockAdditionalInstructionWording(
 ): boolean {
   const normalize = (value: string | undefined) => value?.trim().replace(/[.!?]+$/u, "")
     .replace(/,/gu, ";").toLowerCase();
+  if (!text || text === definition.text || text === definition.coding?.display) return true;
   const wording = normalize(text);
   return !wording || wording === normalize(definition.text) || wording === normalize(definition.coding?.display);
 }
@@ -2544,19 +2655,30 @@ export function isStockAdditionalInstructionWording(
 export function resolveRegisteredAdditionalInstruction(
   sourceText: string,
   span: TextRange,
-  selectedAction: MedicationInstructionActionDefinition | undefined
+  selectedAction: MedicationInstructionActionDefinition | undefined,
+  eventAlternative?: readonly [EventTiming, EventTiming]
 ): ParsedAdditionalInstruction | undefined {
   // Templates describe stock actions. A caller-selected definition retains
   // its own predicate and arguments even when its surface completes stock advice.
   if (selectedAction && selectedAction !== getMedicationInstructionAction(selectedAction.code)) return undefined;
-  const rule = REGISTERED_ADVICE_BY_TEXT.get(normalizeAdditionalInstructionKey(cleanFreeText(sourceText)));
+  const rule = REGISTERED_ADVICE_BY_TEXT.get(normalizeAdditionalInstructionKey(cleanFreeText(sourceText))) ??
+    (eventAlternative && REGISTERED_ADVICE_BY_EVENT_ALTERNATIVE.get(
+      eventAlternativeKey(eventAlternative[0], eventAlternative[1])));
   // A complete registered literal needs no synthetic action. A template still
   // requires the selected stock head before it can supply predicate/arguments.
-  return rule && (selectedAction || !rule.frames.length) ? {
-    text: rule.definition.text ?? sourceText,
-    coding: cloneDefinitionCoding(rule.definition.coding, rule.definition.i18n),
+  if (!rule || !selectedAction && rule.frames.length) return undefined;
+  // An event pair proves timing, not an oral administration. Use the selected
+  // action's route capability before adding the registered oral wording.
+  const wording = eventAlternative && rule.eventAlternativeWording &&
+    selectedAction?.verbRouteHint !== RouteCode["Oral route"]
+    ? rule.eventAlternativeWording : rule.definition;
+  const instruction: ParsedAdditionalInstruction = {
+    text: wording.text ?? sourceText,
+    coding: cloneDefinitionCoding(rule.definition.coding, wording.i18n),
     frames: instantiateTemplateFrames(rule.frames, sourceText, span)
-  } : undefined;
+  };
+  if (wording !== rule.definition) instruction.i18n = wording.i18n;
+  return instruction;
 }
 
 export function findAdditionalInstructionDefinitionByCoding(
@@ -2601,6 +2723,65 @@ export function additionalInstructionFallbackText(
 ): string | undefined {
   return concept.text ?? (!selectedCoding?.display
     ? concept.coding?.find(coding => coding.display)?.display : undefined);
+}
+
+/** Read the existing typed templates without constructing source-bound frames. */
+export function additionalInstructionHasAdministrationAmount(system: string, code: string): boolean {
+  const frames = findRuleByCoding(system, code)?.frames;
+  if (!frames) return false;
+  for (let index = 0; index < frames.length; index++) {
+    const frame = frames[index];
+    if (frame.predicate.semanticClass !== "administration" || frame.polarity === AdvicePolarity.Negate) continue;
+    for (let argIndex = 0; argIndex < frame.args.length; argIndex++) {
+      if (frame.args[argIndex].role === AdviceArgumentRole.Amount) return true;
+    }
+  }
+  return false;
+}
+
+/** Compare the existing materialized template without allocating source-bound frames. */
+export function additionalInstructionFramesMatchTemplate(
+  frames: readonly AdviceFrame[],
+  system: string,
+  code: string,
+  sourceText: string,
+  span: TextRange
+): boolean {
+  const templates = findRuleByCoding(system, code)?.frames;
+  if (!templates || frames.length !== templates.length) return false;
+  for (let index = 0; index < templates.length; index++) {
+    const frame = frames[index], template = templates[index];
+    if (frame.force !== template.force || frame.polarity !== template.polarity ||
+        frame.modality !== template.modality || frame.relation !== template.relation ||
+        frame.sequenceIndex !== index || frame.sourceText !== sourceText ||
+        !equalStructuredValues(frame.span, span) ||
+        !equalStructuredValues(frame.predicate, template.predicate) ||
+        frame.args.length !== template.args.length) return false;
+    // A qualified supplied frame must not become a code-only stock row.
+    for (const key in frame) {
+      if (frame[key as keyof AdviceFrame] === undefined) continue;
+      switch (key) {
+        case "force": case "polarity": case "modality": case "relation":
+        case "sequenceIndex": case "sourceText": case "span": case "predicate": case "args":
+          break;
+        default: return false;
+      }
+    }
+    for (let argumentIndex = 0; argumentIndex < template.args.length; argumentIndex++) {
+      const argument = frame.args[argumentIndex], expected = template.args[argumentIndex];
+      // instantiateTemplateFrames deliberately materializes these four fields;
+      // the private template's extra concept facts belong to representation proof.
+      if (argument.role !== expected.role || argument.text !== expected.text ||
+          argument.normalized !== expected.normalized || argument.conceptId !== expected.conceptId)
+        return false;
+      for (const key in argument) {
+        if (argument[key as keyof AdviceArgument] === undefined) continue;
+        if (key !== "role" && key !== "text" && key !== "normalized" && key !== "conceptId")
+          return false;
+      }
+    }
+  }
+  return true;
 }
 
 export function buildAdditionalInstructionFramesFromCoding(

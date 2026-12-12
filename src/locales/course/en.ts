@@ -26,9 +26,18 @@ const UNITS: Readonly<Record<string, readonly [string, string]>> = {
 };
 const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   bp: "BP", sbp: "SBP", dbp: "DBP", hr: "HR", spo2: "SpO2",
+  pulse: "pulse", ชีพจร: "pulse", temperature: "temperature",
 };
 export const ENGLISH_COURSE: CourseLanguage = {
   conditionFindingName: (fallback, translations, label) => translations?.en ?? label?.toLowerCase() ?? fallback,
+  negateConditionFinding(name, words) {
+    // Inheriting a different finding renderer or prefix leaves that wording
+    // with its provider. Only the stock finite predicate takes do-support.
+    if (words.conditionFindingName !== ENGLISH_COURSE.conditionFindingName ||
+        words.notPrefix !== ENGLISH_COURSE.notPrefix) return undefined;
+    const lead = "you have ";
+    return name.startsWith(lead) ? "you do not have " + name.slice(lead.length) : undefined;
+  },
   cycleDayOneDefinition: event => `Count ${event} as day 1`,
   namedCycleTiming: (cycle, days, startDay, maximum) => {
     const clauses: string[] = [];
@@ -55,6 +64,12 @@ export const ENGLISH_COURSE: CourseLanguage = {
   exceptWeekdays: "except ",
   choicePrefix: "Choose one: ",
   stageSeparator: " then ",
+  sequentialPhase(text, style, generatedPrimary) {
+    if (style === "short" || this.stageSeparator !== " then ") return this.stageSeparator + text;
+    return generatedPrimary
+      ? " Then " + text.charAt(0).toLowerCase() + text.slice(1)
+      : " Then: " + text;
+  },
   doseLabel: "Dose: ",
   applicationSites: (count) => "across " + count + " sites",
   amountRoleLabel: (kind, role, sourceRole) => {
@@ -71,17 +86,21 @@ export const ENGLISH_COURSE: CourseLanguage = {
   cycleStart: "each cycle start",
   incompleteInterpretation: "INCOMPLETE medication interpretation — safety restrictions require review",
   retainedStructure: "Structured FHIR data is retained",
-  maxAdministrationLabel: "max per administration: ",
-  maxLifetimeLabel: "max lifetime: ",
-  maxPeriodLabel: "max per period: ",
-  maxDosageLabel: "max per dosage: ",
+  maxAdministrationLabel: "maximum per administration: ",
+  maxLifetimeLabel: "maximum lifetime: ",
+  maxPeriodLabel: "maximum: ",
+  limitPeriod: (value, period, style) =>
+    style === "short" ? value + " / " + period : value + " per " + period,
+  maxDosageLabel: "maximum per dosage: ",
   courseLimitsLabel: "Across this course: ",
   stageLimitsLabel: "Within this stage: ",
   ifLimitExceeded: (action) => "If the limit is exceeded: " + action,
   eventWindow: (start, end) => `between ${start.replace(/^(?:with |at |in the )/u, "")} and ${end.replace(/^(?:with |at |in the )/u, "")}`,
   weekdayName: (day) => ENGLISH_DAY_NAMES[day] ?? day,
   measurementName: (name) => MEASUREMENT_NAMES[name] ?? name,
+  lookupMeasurementName: (name) => MEASUREMENT_NAMES[name],
   joinList: (items) => joinLocalizedList(items,"and"),
+  timeUnitLabels: UNITS,
   timeUnit: (unit, value) => UNITS[unit]?.[value === 1 ? 0 : 1],
   expression: (kind, detail) => `unevaluated ${kind} expression${detail ? ": " + detail : ""}`,
   upTo: (value) => "up to " + value,
@@ -105,7 +124,9 @@ export const ENGLISH_COURSE: CourseLanguage = {
   reviewTiming: (source, boundary) => boundary === "end"
     ? "End timing requires review" + (source ? ": " + source : "")
     : (source ? "Timing requires review: " + source : "Stage timing requires review"),
-  dayRange: (first, last) => `Days ${first}–${last}`,
+  dayRange: (first, last, context) => first === last
+    ? first === 2 && context === "next-day" ? "On the next day (day 2 only)" : "On day " + first + " only"
+    : `Days ${first}–${last}`,
   fromDay: (first) => `From day ${first} onward`,
   throughDay: (last) => `Through day ${last}`,
   noDoseDays: (first, last) => `No doses on days ${first}–${last}.`,
@@ -113,12 +134,13 @@ export const ENGLISH_COURSE: CourseLanguage = {
   unresolvedPhaseCount: "Phase repetition count is unspecified",
   phaseCount: (count) => `Perform this phase ${count} ${count === 1 ? "time" : "times"}`,
   repeatCount: (count) => `for ${count} ${count === 1 ? "cycle" : "cycles"}`,
-  repeatCycle: (interval, exact, count) => {
+  repeatCycle: (interval, exact, count, pause) => {
     if (count === 1) return exact ? `Perform this schedule for 1 cycle total (cycle interval: ${interval}).`
       : `1 cycle total; repeat-cycle interval: ${interval}.`;
     const iterations = count === undefined ? "" : ` for ${count} cycles total, including the first cycle`;
     return exact
-      ? `Repeat this schedule every ${interval}${iterations} (offsets are measured from each cycle start).`
+      ? pause ? `Then stop for ${pause}. Repeat this schedule every ${interval}${iterations}.`
+        : `Repeat this schedule every ${interval}${iterations} (offsets are measured from each cycle start).`
       : `Repeat-cycle interval: ${interval}${iterations}.`;
   },
 };
@@ -137,17 +159,7 @@ export const ENGLISH_CLAUSE_TIMING = {
 // exact label licenses their route meaning; a longer phrase retains its text.
 const EXACT_ONLY_ROUTE_ABBREVIATIONS = new Set(["in", "top"]);
 
-/** English route labels retain their existing lexical specificity in every locale. */
-export function routeCodeFromDisplayText(text: string | undefined, includeOtic: boolean): RouteCode | undefined {
-  if (!text) {
-    return undefined;
-  }
-  const normalized = text.trim().toLowerCase().replace(/\s+/gu, " ").replace(/^via /u, "");
-  if (!normalized) {
-    return undefined;
-  }
-  const registered = DEFAULT_ROUTE_SYNONYMS[normalized]?.code;
-  if (registered && (includeOtic || registered !== RouteCode["Otic route"])) return registered;
+function qualifiedRouteHeadCode(normalized: string): RouteCode | undefined {
   // Match the route head of a qualified label; anatomical modifiers cannot
   // replace it with another route. Longest registered heads retain specificity.
   const qualifier = normalized.search(/[,;:(]/u);
@@ -157,25 +169,40 @@ export function routeCodeFromDisplayText(text: string | undefined, includeOtic: 
     const head = routeHead.slice(0, end);
     if (EXACT_ONLY_ROUTE_ABBREVIATIONS.has(head)) continue;
     const code = DEFAULT_ROUTE_SYNONYMS[head]?.code;
-    if (code) return includeOtic || code !== RouteCode["Otic route"] ? code : undefined;
+    if (code) return code;
   }
   return undefined;
 }
 
-/** Retain authored route detail while leaving recognized route grammar in its owner. */
-export function retainedRouteDisplayText(text: string | undefined, code?: RouteCode): {
+export interface RetainedRouteDisplay {
   text: string;
   kind: "technique" | "qualified" | "authored";
-} | undefined {
-  const label = text?.trim().replace(/\s+/gu, " ");
+}
+
+type RouteDisplayMatch = { code?: RouteCode } & (RetainedRouteDisplay | { kind?: undefined });
+
+/** Classify a display label once for both route grammar and authored wording. */
+export function matchRouteDisplay(
+  text: string | undefined, suppliedCode: RouteCode | undefined, includeOtic: boolean,
+  codingDisplay?: string
+): RouteDisplayMatch | undefined {
+  const label = (codingDisplay ?? text)?.trim().replace(/\s+/gu, " ");
   if (!label) return undefined;
+  if (codingDisplay !== undefined && suppliedCode)
+    return { code: suppliedCode, text: label, kind: "qualified" };
   const normalized = label.toLowerCase();
   const registered = DEFAULT_ROUTE_SYNONYMS[normalized];
+  const head = normalized.startsWith("via ") ? normalized.slice(4) : normalized;
+  const direct = (head === normalized ? registered : DEFAULT_ROUTE_SYNONYMS[head])?.code;
+  // Omit an inferred otic route from Thai grammar while retaining its label.
+  // An excluded exact match can still expose a registered qualified head.
+  const admitted = !includeOtic && direct === RouteCode["Otic route"] ? undefined : direct;
+  const selected = admitted ?? qualifiedRouteHeadCode(head);
+  const code = !includeOtic && selected === RouteCode["Otic route"] ? undefined : selected;
   if (registered) return registered.text === ROUTE_TEXT[registered.code]
-    ? undefined : { text: label, kind: "technique" };
-  const recognized = routeCodeFromDisplayText(label, true);
-  const identity = code ?? recognized;
-  if (!identity) return { text: label, kind: "authored" };
-  if (normalized === ROUTE_TEXT[identity]?.toLowerCase()) return undefined;
-  return { text: label, kind: recognized === identity ? "qualified" : "authored" };
+    ? { code } : { code, text: label, kind: "technique" };
+  const recognized = direct ?? selected;
+  const identity = suppliedCode ?? recognized;
+  if (identity && normalized === ROUTE_TEXT[identity]?.toLowerCase()) return { code };
+  return { code, text: label, kind: identity && recognized === identity ? "qualified" : "authored" };
 }

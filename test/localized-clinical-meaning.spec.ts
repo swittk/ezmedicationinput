@@ -101,7 +101,7 @@ describe("typed dose and timing localization", () => {
   it("dispatches a labelled same-unit range without a target scope to the registered formatter", () => {
     const range = { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } };
     const source = wire({ doseAndRate: [{
-      type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" }] },
+      type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "calculated" }] },
       doseRange: range
     }] });
     const original = resolveSigLocalization("en")!;
@@ -112,7 +112,7 @@ describe("typed dose and timing localization", () => {
         return "REGISTERED[" + original.formatDose!(dose, style, scope) + "]";
       } });
       for (const input of views(source)) {
-        expect(normalized(input)).toContain("Ordered dose: REGISTERED[1 to 2 tablets]");
+        expect(normalized(input)).toContain("Calculated dose: REGISTERED[1 to 2 tablets]");
         expect(normalized(input, "th")).toContain("1 ถึง 2 เม็ด");
       }
       expect(calls).toEqual(Array.from({ length: 4 }, () => ({
@@ -133,7 +133,7 @@ describe("typed dose and timing localization", () => {
       short: "1 mg", long: "1 mg", perTarget: false }
   ])("retains native dose scope when the override declines a labelled $name", fixture => {
     const doseAndRate = [{
-      type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "ordered" }] },
+      type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type", code: "calculated" }] },
       ...fixture.amount
     }];
     const source = wire({ doseAndRate, site: { concept: { text: "both nostrils" } },
@@ -148,7 +148,7 @@ describe("typed dose and timing localization", () => {
         const text = formatSig(input, style, { locale: "en", realizationMode: "normalized", i18n: {
           formatDose: (dose, _style, scope) => { calls.push({ dose, scope }); return undefined; }
         } });
-        expect(text).toContain("Ordered dose: " + fixture[style]);
+        expect(text).toContain("Calculated dose: " + fixture[style]);
         expect(text.includes("each nostril")).toBe(fixture.perTarget);
       }
       expect(projectCanonicalCourse(importCanonicalCourse(input)).fhirNext.step[0].component[0].doseAndRate)
@@ -1396,24 +1396,27 @@ describe("composed PRN wording without coded anatomy", () => {
   );
 
   it.each([
-    ["รับประทาน 1 เม็ด ทุก 6 ชั่วโมง เมื่อปวดที่เข่าซ้าย", "ปวดที่เข่าซ้าย", "22253000"],
-    ["รับประทาน 1 เม็ด เมื่อปวดรอบเข่าซ้าย", "ปวดรอบเข่าซ้าย", "22253000"],
-    ["1 tab po prn pain at clinician-marked area", "pain at clinician-marked area", "22253000"],
-    ["1 tab po prn itch at treated crease", "itch at treated crease", "418363000"]
-  ])("keeps the already composed reason %s complete without inventing anatomy coding", (source, reasonText, focusCode) => {
+    ["รับประทาน 1 เม็ด ทุก 6 ชั่วโมง เมื่อปวดที่เข่าซ้าย", "ปวดที่เข่าซ้าย", "22253000", "82169009"],
+    ["รับประทาน 1 เม็ด เมื่อปวดรอบเข่าซ้าย", "ปวดรอบเข่าซ้าย", "22253000", ""],
+    ["1 tab po prn pain at clinician-marked area", "pain at clinician-marked area", "22253000", ""],
+    ["1 tab po prn itch at treated crease", "itch at treated crease", "418363000", ""]
+  ])("keeps the already composed reason %s complete with only registered anatomy coding", (source, reasonText, focusCode, siteCode) => {
     const parsed = parseSig(source, { locale: "en" }), saved = JSON.stringify(parsed);
     const reason = parsed.fhir[0].asNeededFor![0];
     expect(reason.text).toBe(reasonText);
-    expect(reason.coding![0].code).toBe(focusCode);
-    expect(reason.coding![0].display).toBeUndefined();
+    // Thai left knee is now independently registered; opaque site controls
+    // retain only their known symptom focus.
+    expect(reason.coding![0].code).toBe(siteCode ? focusCode + ":363698007=" + siteCode : focusCode);
+    expect(reason.coding![0].display).toBe(siteCode ? reasonText : undefined);
     expect(getPrimitiveTranslation(reason._text, "th")).toBeUndefined();
     expect(getPrimitiveTranslation(reason.coding![0]._display, "th")).toBeUndefined();
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
       const before = JSON.stringify(input);
       for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const) {
         const text = normalized(input, locale, style);
-        expect(text).toContain(reasonText);
-        expect(text.split(reasonText)).toHaveLength(2);
+        const expected = siteCode && locale === "en" ? "pain at left knee" : reasonText;
+        expect(text).toContain(expected);
+        expect(text.split(expected)).toHaveLength(2);
       }
       expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
       expect(JSON.stringify(input)).toBe(before);
@@ -1545,9 +1548,9 @@ describe("registered symptom predicates before located-reason composition", () =
   });
 
   it.each([
-    ["มีอาการปวดที่หูซ้าย", "left ear", "89644007"],
-    ["มีอาการปวดที่เข่าซ้าย", "เข่าซ้าย", undefined]
-  ])("retains the independently located reason %s after the same state lead", (text, site, siteCode) => {
+    ["มีอาการปวดที่หูซ้าย", "left ear", "89644007", "pain at left ear"],
+    ["มีอาการปวดที่เข่าซ้าย", "เข่าซ้าย", "82169009", "pain at left knee"]
+  ])("retains the independently located reason %s after the same state lead", (text, site, siteCode, english) => {
     const source = "รับประทาน 1 เม็ด เมื่อ" + text;
     const state = parseClauseState(source, { locale: "en" });
     expect(state.prnReasonLookupRequest).toMatchObject({ text, sourceText: text, headCanonical: "ปวด", locativeSiteCanonical: site });
@@ -1559,7 +1562,7 @@ describe("registered symptom predicates before located-reason composition", () =
       system: SNOMED, code: siteCode ? "22253000:363698007=" + siteCode : "22253000"
     });
     for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
-      expect(normalized(input, "en")).toContain(siteCode ? "pain at left ear" : text);
+      expect(normalized(input, "en")).toContain(english);
       if (siteCode) expect(normalized(input, "en")).not.toContain(text);
       expect(normalized(input, "th")).toContain(text);
       expect(projectCanonicalCourse(importCanonicalCourse(input), { locale: "en" }).fhir[0].asNeededFor![0]).toEqual(reason);
@@ -2279,7 +2282,7 @@ describe("resolved PRN sites before boundary and ellipsis", () => {
 describe("connectorless PRN existing partial and resolved sites", () => {
   it.each([
     ["1 tab po prn pain behind left ear", "89644007", "22253000:363698007=89644007", "pain behind left ear"],
-    ["1 tab po เมื่อปวดเข่าซ้าย", undefined, "22253000", "ปวดเข่าซ้าย"],
+    ["1 tab po เมื่อปวดเข่าซ้าย", "82169009", "22253000:363698007=82169009", "ปวดเข่าซ้าย"],
     ["1 tab po เมื่อคันหูซ้าย", "89644007", "418363000:363698007=89644007", "คันหูซ้าย"]
   ])("retains the existing connectorless interpretation in %s", (source, siteCode, reasonCode, authoredReason) => {
     const request = parseClauseState(source).prnReasonLookupRequest!;

@@ -1,3 +1,4 @@
+import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { TIMING_ACTIVITY_WINDOW_EXTENSION_URL } from "../fhir";
 /**
  * Direct CanonicalCourse -> R5 writer.
@@ -18,7 +19,7 @@ import type {
   CanonicalSigClause,
 } from "../types";
 import type { CanonicalCourse, CanonicalAdministration, CanonicalMeasure } from "../canonical/course";
-import { administrationHasAmountFacts } from "../canonical/course";
+import { administrationHasAmountFacts, courseNeedsAuthoredHeader } from "../canonical/course";
 import type { FhirProjectionOptions } from "../fhir";
 import {
   administrationToR5,
@@ -57,10 +58,10 @@ import type { CanonicalStage } from "../canonical/course";
 import { administrationFromR5, stageFromFields, amountFromWire, administrationFromR6, boundaryFromR6, safetyFromWire, doseLimitFromWire, measureFromWire, removeLiftedPartialMaximumMirrors } from "./canonical-course";
 import { hashStructuredValue } from "../stable-structure";
 import { COURSE_CYCLE_COUNT_EXTENSION_URL, getCourseCycleCount, setCourseCycleCount, getCourseTrackCycles } from "../dosage-course";
-import { FHIR_TRANSLATION_EXTENSION_URL } from "../fhir-translations";
+import { FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveTranslations } from "../fhir-translations";
 import { R6_DRAFT_STEPS_SOURCE_URL, retainedDraftStepIndices } from "./canonical-course";
 import { quantityFromR5, quantityForR5, getQuantityComparator } from "../fhir-quantity-operator";
-import { DOSAGE_RECONCILIATION_SOURCE_URL, DOSAGE_RECONCILIATION_WARNING_URL, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, compactCourseMarker, decodeR5RetainedFields, encodeR5RetainedFields, matchingProjectionFingerprint, matchesOffsetCadence, matchesDosageProjectionFingerprint, dosageTextFingerprint, getFreshDoseSource, getDosageSourceProjectionFingerprint, isRenderedInstructionMarker, hasUnrecognizedEditMetadata, localReconciliationSource, retainedCourseStepSource, executablePhaseMetadata, equivalentProjection, r6StepMetadata, reconcileR5SafetySnapshot, retainedDoseRateMatches, decodeCourseDetails, sourceWithoutNestedHistory, retainField, liveDosageProjection, getDosageAlternativeChoice, getDosageExcludedDates, type DosageAlternativeChoice } from "../dosage-course";
+import { DOSAGE_RECONCILIATION_SOURCE_URL, DOSAGE_RECONCILIATION_WARNING_URL, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, compactCourseMarker, decodeR5RetainedFields, encodeR5RetainedFields, matchingProjectionFingerprint, matchesOffsetCadence, matchesDosageProjectionFingerprint, dosageTextFingerprint, getFreshDoseSource, getDosageSourceProjectionFingerprint, DOSAGE_RENDERED_INSTRUCTION_R5_URL, isRenderedInstructionMarker, hasUnrecognizedEditMetadata, localReconciliationSource, retainedCourseStepSource, executablePhaseMetadata, equivalentProjection, r6StepMetadata, reconcileR5SafetySnapshot, retainedDoseRateMatches, decodeCourseDetails, sourceWithoutNestedHistory, retainField, liveDosageProjection, getDosageAlternativeChoice, getDosageExcludedDates, type DosageAlternativeChoice } from "../dosage-course";
 
 /** A compiler already supplies unit names; only projection adds standard
  * vocabulary coding. Existing source codes remain authoritative. */
@@ -358,7 +359,8 @@ export function projectNativeR5Course(
     cycleMembers = new Set();
     for (const cycle of course.trackCycles) for (const member of cycle.members) cycleMembers.add(member);
   }
-  const headerCovered = course.instruction !== undefined && course.provenance?.sourceTextAgreed === true;
+  const headerCovered = course.instruction !== undefined &&
+    (course.provenance?.sourceTextAgreed === true || course.provenance?.format === "syntax");
   if (headerCovered && header.extension?.length && course.stages.some(stage => stage.administrations.length)) {
     // The existing instruction baseline owns header coverage in R5. Do not
     // duplicate its compact native proof in retained shared-course metadata.
@@ -370,7 +372,9 @@ export function projectNativeR5Course(
     if (kept.length) header.extension = kept;
     else delete header.extension;
   }
-  const sourceAgreement = course.provenance?.format !== "r6" && course.provenance?.sourceTextVerified !== false;
+  const sourceAgreement = course.provenance?.format !== "r6" && course.provenance?.sourceTextVerified !== false &&
+    (course.provenance?.sourceTextVerified === true || course.instruction === undefined ||
+      !courseNeedsAuthoredHeader(course, course.instruction));
   let rowSources: Array<DosageSourceTextBaseline | undefined> | undefined;
   const hasHeader = Object.keys(header).length > 0;
   let hasAdministrations = false, hasSourceText = false;
@@ -1103,6 +1107,8 @@ function restoreComponentDelta(
  * malformed/undefined fields. This is source metadata, not new parsing. */
 function instructionBaseline(marker: FhirExtension | undefined): {
   instruction: string | undefined;
+  hasInstruction: boolean;
+  directFingerprints: boolean;
   rows: Array<{ projection?: string; text?: string }>;
   complete: boolean;
   sourceAgreement?: boolean;
@@ -1113,7 +1119,12 @@ function instructionBaseline(marker: FhirExtension | undefined): {
     instructionSeen = false,
     complete = true;
   const rows: Array<{ projection?: string; text?: string }> = [];
-  for (const item of marker?.extension ?? []) {
+  let hasInstruction = false, directFingerprints = false;
+  const fields = marker?.extension;
+  if (fields) for (let index = 0; index < fields.length; index++) {
+    const item = fields[index];
+    if (item.url === "instruction" && typeof item.valueString === "string") hasInstruction = true;
+    if (item.url === "projectionFingerprint" || item.url === "textFingerprint") directFingerprints = true;
     if (item.url === "sourceAgreement" && typeof item.valueBoolean === "boolean") sourceAgreement = item.valueBoolean;
     if (item.url === "sourceTextAgreed" && typeof item.valueBoolean === "boolean") sourceTextAgreed = item.valueBoolean;
     if (item.url === "instruction" && !instructionSeen) {
@@ -1123,7 +1134,9 @@ function instructionBaseline(marker: FhirExtension | undefined): {
     if (item.url !== "row") continue;
     const row: { projection?: string; text?: string } = {};
     let seen = 0;
-    for (const field of item.extension ?? []) {
+    const parts = item.extension;
+    if (parts) for (let pos = 0; pos < parts.length; pos++) {
+      const field = parts[pos];
       if (field.url === "projectionFingerprint" && !(seen & 1)) {
         seen |= 1;
         row.projection = field.valueString;
@@ -1132,10 +1145,33 @@ function instructionBaseline(marker: FhirExtension | undefined): {
         row.text = field.valueString;
       }
     }
-    if (!row.projection || !row.text) complete = false;
+    if (typeof row.projection !== "string" || !row.projection ||
+        typeof row.text !== "string" || !row.text) complete = false;
     rows.push(row);
   }
-  return { instruction, rows, complete: complete && rows.length > 0, sourceAgreement, sourceTextAgreed };
+  return { instruction, rows, hasInstruction, directFingerprints, complete: complete && rows.length > 0, sourceAgreement, sourceTextAgreed };
+}
+
+/** Called after the source edit and agreement checks. With a single
+ * baseline, those checks already verified the member text and projection.
+ * Fresh parser rows and mixed baselines still require independent proof. */
+export function hasUneditedSingleMemberHeader(row: FhirDosage): boolean {
+  if (!row.extension) return false;
+  let marker: FhirExtension | undefined, graph = false;
+  for (let index = 0; index < row.extension.length; index++) {
+    const field = row.extension[index];
+    if (field.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL && !graph) graph = true;
+    else if (!marker && field.url === DOSAGE_RENDERED_INSTRUCTION_R5_URL) marker = field;
+    else return false;
+  }
+  if (!graph || !marker) return false;
+  // The baseline reader already visits every supplied row and identifies
+  // its first text and projection. Reuse that proof for the header.
+  const baseline = instructionBaseline(marker);
+  if (!baseline.hasInstruction || !baseline.complete || baseline.rows.length !== 1 || baseline.sourceAgreement === false) return false;
+  const member = baseline.rows[0];
+  return !baseline.directFingerprints && !getFreshDoseSource(row) ||
+    member.text === dosageTextFingerprint(row) && matchesDosageProjectionFingerprint(row, member.projection);
 }
 
 /** A returned draft baseline identifies the complete lifted membership list.
@@ -2508,7 +2544,11 @@ export function courseFromR5(
   let unverifiedAuthoredRows: Set<FhirDosage | EzDosage> | undefined;
   for (let index = 0; index < dosages.length; index++) {
     const dosage = dosages[index];
-    const unownedText = !hasInstructionBaseline && dosage.text?.trim() && !getFreshDoseSource(dosage);
+    // Companion translations can own directions without a scalar source value.
+    // The existing reader excludes ID-only and empty translation annotations.
+    const unownedText = !hasInstructionBaseline &&
+      (dosage.text?.trim() || dosage._text && getPrimitiveTranslations(dosage._text)) &&
+      !getFreshDoseSource(dosage);
     if (!hasInstructionBaseline && !dosage.extension?.length) {
       if (unownedText) (unverifiedAuthoredRows ??= new Set()).add(dosage);
       continue;
@@ -2553,7 +2593,7 @@ export function courseFromR5(
   const currentInstruction = replacementInstruction ?? preservedInstruction;
   const unchangedBaseline = instructionStillMatches && savedInstruction !== undefined && replacementInstruction === undefined;
   const membersCovered = unchangedBaseline && snapshot.sourceAgreement !== false;
-  const headerCovered = membersCovered || unchangedBaseline && snapshot.sourceTextAgreed === true;
+  let headerCovered = membersCovered || unchangedBaseline && snapshot.sourceTextAgreed === true;
   const instructionSource =
     instructionMarker && (!instructionStillMatches ||
       replacementInstruction !== undefined && replacementInstruction !== savedInstruction ||
@@ -2700,8 +2740,14 @@ export function courseFromR5(
   if (currentInstruction !== undefined) header.renderedInstruction = currentInstruction;
   else {
     delete header.renderedInstruction;
-    if (effectiveDosages.length === 1 && effectiveDosages[0].text)
-      header.renderedInstruction = effectiveDosages[0].text;
+    if (effectiveDosages.length === 1 && effectiveDosages[0].text) {
+      const row = effectiveDosages[0];
+      header.renderedInstruction = row.text;
+      // This header is a copy of the single member, not an independent
+      // direction. Its translations also cover the copy on re-export.
+      if (!header._renderedInstruction && row._text && getPrimitiveTranslations(row._text))
+        headerCovered = true;
+    }
   }
   // Whole-course and parser source proofs have already been selected above.
   // A fresh unmarked member's wording remains authored source beside its facts.

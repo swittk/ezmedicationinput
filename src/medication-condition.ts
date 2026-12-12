@@ -19,9 +19,18 @@ export interface CountedAdviceSituation {
 }
 
 export interface MedicationConditionLexicalFeatures {
+  /** Complete object references; medication meaning still requires a selected action and dose target. */
+  medicationTargetReferences?: ReadonlyMap<string, Readonly<Record<string, string>>>;
+  sharedAspectName?(subject: string, suffix: string): string;
+  /** Nominal in a complete negative condition statement. */
+  absentStateName?(text: string): string | undefined;
   countedAdviceSituation?(source: string): CountedAdviceSituation | undefined;
   operators: ReadonlyArray<{ operation: "ge" | "le" | "gt" | "lt"; pattern: RegExp }>;
   stateLeads: readonly RegExp[];
+  /** Additional morphology only for a completely resolved registered finding. */
+  registeredStateLeads?: readonly RegExp[];
+  /** Registered subject/copula forms that do not add a finding qualifier. */
+  registeredStatePresenceLeads?: readonly RegExp[];
   /** A predicate-initial qualifier that selects a registered nonfinite activity. */
   activityConcernLead?: RegExp;
   /** A predicate-final qualifier that selects an administration activity. */
@@ -64,6 +73,8 @@ export interface MedicationConditionLexicalFeatures {
   contextDayGuard: RegExp;
   contextDayNominal: RegExp;
   measurement: RegExp;
+  /** Complete comparison at the start of qualified wording, without its trailing qualifier. */
+  leadingMeasurement?: RegExp;
   headlessMeasurement: RegExp;
   measurementChange: RegExp;
   observationWindow: RegExp;
@@ -79,10 +90,39 @@ export function medicationConditionLexicalFeatures(locale?: string): MedicationC
     getAdviceLocaleAdapter("en").medicationConditions!;
 }
 
+const MEASUREMENT_UNIT_ALIASES = new Map<string, string>(
+  Object.keys(lexicalSource.measurementUnitAliases).map(name =>
+    [name.toLowerCase(), (lexicalSource.measurementUnitAliases as Record<string, string>)[name]])
+);
+
+/** Preserve authored unit spelling on the wire. Compare localized unit
+ * labels only where the stock vocabulary supplies an equivalent symbol. */
+export function measurementUnitIdentity(unit: string | undefined): string | undefined {
+  return unit ? MEASUREMENT_UNIT_ALIASES.get(unit.toLowerCase()) ?? unit : unit;
+}
+
 const MEASUREMENT_NAME_ALIASES = new Map<string, string>(
   Object.keys(lexicalSource.measurementNameAliases).map(name =>
     [name, (lexicalSource.measurementNameAliases as Record<string, string>)[name]])
 );
+/** Resolve only registered names. Unknown observation keys retain their spelling. */
+function registeredMeasurementName(name: string): string | undefined {
+  const key = name.toLowerCase();
+  return MEASUREMENT_NAME_ALIASES.get(key) ?? (MEASUREMENT_OBSERVATION_ALIASES.has(key) ? key : undefined);
+}
+
+export function isMeasurementName(label: string, name: string): boolean {
+  const key = label.trim().toLowerCase();
+  return key === name.toLowerCase() ||
+    (MEASUREMENT_NAME_ALIASES.get(key) ?? key) === registeredMeasurementName(name);
+}
+
+const MEASUREMENT_OBSERVATION_ALIASES = new Map<string, string[]>();
+MEASUREMENT_NAME_ALIASES.forEach((name, alias) => {
+  const aliases = MEASUREMENT_OBSERVATION_ALIASES.get(name);
+  if (aliases) aliases.push(alias);
+  else MEASUREMENT_OBSERVATION_ALIASES.set(name, [alias]);
+});
 
 function canonicalOperator(value: string, lexicon: MedicationConditionLexicalFeatures): "gt" | "ge" | "lt" | "le" | "eq" {
   const term = value.toLowerCase().replace(/\s+/gu, " ").trim();
@@ -91,10 +131,20 @@ function canonicalOperator(value: string, lexicon: MedicationConditionLexicalFea
 }
 
 /** Remove registered state leads without interpreting the remaining predicate. */
-export function normalizeMedicationConditionStateText(value: string, lexicon: MedicationConditionLexicalFeatures): string {
+export function normalizeMedicationConditionStateText(value: string, lexicon: MedicationConditionLexicalFeatures,
+  registeredFinding = false): string {
   let result = value.trim();
+  if (registeredFinding) for (const prefix of lexicon.registeredStateLeads ?? []) result = result.replace(prefix, "");
   for (const prefix of lexicon.stateLeads) result = result.replace(prefix, "");
   return result.replace(/[\s,.;]+$/gu, "").trim();
+}
+
+/** Only registered presence grammar is covered by the finding alone. */
+export function medicationConditionStateWordingCovered(value: string, nominal: string,
+  lexicon: MedicationConditionLexicalFeatures): boolean {
+  let result = value.trim();
+  for (const prefix of lexicon.registeredStatePresenceLeads ?? []) result = result.replace(prefix, "");
+  return result.replace(/[\s,.;]+$/gu, "").trim() === nominal;
 }
 
 export interface MedicationGuardLeadLexeme {
@@ -126,6 +176,19 @@ export function medicationGuardLeadLexeme(source: string, licensedConsequent = f
     ...(lead === explicit && lexicon.intervalEligibilityLead?.test(lead[0]) ? { intervalEligibility: true as const } : {}),
     ...(lead === circumstance ? { circumstantial: true as const } : {}) };
 
+}
+
+/** One ordinal expansion for the schedule recognizer and complete display coverage. */
+export function appendCycleDays(
+  days: number[], list: string, dayParts: RegExp | "" | undefined
+): string | undefined {
+  const seen = new Set<number>();
+  for (const part of list.match(dayParts || /\d{1,3}(?:\s*[-–]\s*\d{1,3})?/gu) ?? []) {
+    const [first, last = first] = (part.match(/\d{1,3}/gu) ?? []).map(Number);
+    if (first < 1 || last < first || last > 366) { return 'invalid-cycle-day-range'; }
+    for (let d = first; d <= last; d++) if (!seen.has(d)) { seen.add(d); days.push(d); }
+  }
+  return undefined;
 }
 
 /** The cycle schedule and adjacent guards use the same provider-owned cap span. */
@@ -177,7 +240,7 @@ export function medicationConditionAtomLexeme(input: string, lexicon = medicatio
   const state = normalizeMedicationConditionStateText(text, lexicon);
   const predicate: MedicationCondition = state && !lexicon.stateNoise.test(state) &&
       !lexicon.approvalPredicate.test(state)
-    ? { kind: "state", name: state.toLowerCase(), expected: true, text }
+    ? { kind: "state", name: state.replace(/\s+/gu, " ").toLowerCase(), expected: true, text }
     : { kind: "text", text };
   return { expression: { kind: "predicate", value: predicate } };
 }
@@ -256,7 +319,20 @@ export function evaluateMedicationCondition(
 ): boolean | undefined {
   switch (condition.kind) {
     case "measurement": {
-      const value = observed[condition.name];
+      let value = observed[condition.name];
+      // Keep exact caller values authoritative. Only an absent canonical key
+      // falls back to that measurement's registered source names.
+      if (value === undefined) {
+        const key = registeredMeasurementName(condition.name);
+        if (key === undefined) return undefined;
+        if (key !== condition.name) value = observed[key];
+        const aliases = MEASUREMENT_OBSERVATION_ALIASES.get(key);
+        if (value === undefined && aliases) for (const alias of aliases) {
+          if (alias === condition.name) continue;
+          value = observed[alias];
+          if (value !== undefined) break;
+        }
+      }
       if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
       switch (condition.operation) {
         case "gt": return value > condition.value;

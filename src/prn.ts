@@ -1,17 +1,17 @@
 import { getInstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
-import { CanonicalPrnReasonExpr, type BodySiteSpatialRelation, type SymptomDefinition } from "./types";
+import { CanonicalPrnReasonExpr, type BodySiteSpatialRelation, type FhirCoding, type SymptomDefinition } from "./types";
 import { baseLanguageTag, localizedValue } from "./localization";
 import { inferMedicationLocale } from "./locale-detection";
 import { joinLocalizedTokens, localeRealizationProfile } from "./locale-realization";
 import { ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, PRN_REASON_SITE_CONNECTORS } from "./hpsg/lexical-classes";
 import { lexInput } from "./lexer/lex";
-import { DEFAULT_SYMPTOM_ENTRIES, normalizeSymptomKey, resolveSymptomDefinition } from "./symptom-terminology";
+import { DEFAULT_SYMPTOM_ENTRIES, defaultSymptomTextTranslations, defaultSymptomDefinitionByCoding, findSymptomDefinitionByCoding, matchesDefaultSymptomWording, normalizeSymptomKey, readDefaultSymptomDefinition, resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveBodySitePhrase, withoutBodySiteNominalArticles, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bodySiteWordingIncludesTarget, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { getBodySiteText } from "./body-site-lookup";
 import { parseSnomedFindingSitePostcoordinationCode } from "./snomed-postcoordination";
 import { getBodySiteRelationRealization, getRelationLocaleLexemeAliases, normalizeBodySiteRelation } from "./relation-terminology";
-import { medicationConditionLexicalFeatures, normalizeMedicationConditionStateText } from "./medication-condition";
+import { medicationConditionLexicalFeatures, normalizeMedicationConditionStateText, medicationConditionStateWordingCovered } from "./medication-condition";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "./snomed";
 
 
@@ -78,14 +78,18 @@ export function getPreferredCanonicalPrnReasonText(
 }
 
 /** Match the complete registered symptom, allowing only its existing predicative state lead. */
-export function resolveWholePrnSymptom(text: string | undefined): SymptomDefinition | undefined {
+export function resolveWholePrnSymptom(
+  text: string | undefined,
+  lookup: (surface: string) => Readonly<SymptomDefinition> | undefined = resolveSymptomDefinition
+): SymptomDefinition | undefined {
   if (!text) return undefined;
-  let definition = resolveSymptomDefinition(text);
+  let definition = lookup(text);
   if (!definition) {
-    // A registered state lead can wrap the same complete symptom label.
-    const stateText = normalizeMedicationConditionStateText(text,
-      medicationConditionLexicalFeatures(inferMedicationLocale(text, "en")));
-    if (stateText !== text) definition = resolveSymptomDefinition(stateText);
+    // Identifying a finding does not make an onset qualifier presence wording.
+    const lexicon = medicationConditionLexicalFeatures(inferMedicationLocale(text, "en"));
+    const stateText = normalizeMedicationConditionStateText(text, lexicon, true);
+    if (stateText !== text && medicationConditionStateWordingCovered(text, stateText, lexicon))
+      definition = lookup(stateText);
   }
   return definition;
 }
@@ -93,22 +97,62 @@ export function resolveWholePrnSymptom(text: string | undefined): SymptomDefinit
 /** A Coding label describes its focus, not an independently authored
  * complete reason. Only the same complete display/stock label can provide
  * fallback wording or translation. */
-function prnReasonCodingCoversText(reason: CanonicalPrnReasonExpr): boolean {
+export function prnReasonCodingCoversText(
+  reason: CanonicalPrnReasonExpr, wholeSymptom?: Readonly<SymptomDefinition> | null
+): boolean {
   const coding = reason.coding;
   if (!coding) return false;
   const text = reason.text?.trim();
   if (!text || coding.display && normalizeSymptomKey(text) === normalizeSymptomKey(coding.display))
     return true;
-  const definition = resolveWholePrnSymptom(text);
+  const definition = wholeSymptom === undefined
+    ? resolveWholePrnSymptom(text, readDefaultSymptomDefinition) : wholeSymptom;
+  return wholeSymptomMatchesStockCoding(coding, definition);
+}
+
+function wholeSymptomMatchesStockCoding(
+  coding: NonNullable<CanonicalPrnReasonExpr["coding"]>, definition: Readonly<SymptomDefinition> | null | undefined
+): boolean {
+  const system = codingSystemWithSnomedDefault(coding);
   return Boolean(definition?.coding?.code && definition.coding.code === coding.code &&
-    codingSystemWithSnomedDefault(definition.coding) === codingSystemWithSnomedDefault(coding));
+    codingSystemWithSnomedDefault(definition.coding) === system &&
+    system && coding.code && matchesDefaultSymptomWording(system, coding.code,
+      definition.text ?? definition.coding.display ?? ""));
 }
 
 export function getPrnReasonTextFallbackI18n(
-  reason: CanonicalPrnReasonExpr
+  reason: CanonicalPrnReasonExpr, locale?: string
 ): Record<string, string> | undefined {
   const i18n = reason.coding?.i18n;
-  return i18n && prnReasonCodingCoversText(reason) ? i18n : undefined;
+  // Consult stock labels only after the requested locale has missed the
+  // supplied wording. A US label can satisfy en without blocking en-GB.
+  if (locale && reason.coding?.code && !localizedValue(i18n, locale)) {
+    const labels = defaultSymptomTextTranslations(codingSystemWithSnomedDefault(reason.coding),
+      reason.coding.code, reason.text?.trim() || reason.coding.display?.trim());
+    if (localizedValue(labels, locale)) return labels;
+  }
+  const text = reason.text?.trim(), display = reason.coding?.display;
+  if (i18n && (!text || display && normalizeSymptomKey(text) === normalizeSymptomKey(display))) return i18n;
+  // Resolve only after the direct display fast path, then reuse this actual
+  // definition for stock coverage, whole wording and inherited-site fallback.
+  const registered = resolveWholePrnSymptom(reason.text, readDefaultSymptomDefinition);
+  if (i18n && reason.coding && wholeSymptomMatchesStockCoding(reason.coding, registered)) return i18n;
+  if (reason.text) {
+    if (registered?.i18n && (!reason.coding?.code ||
+        registered.coding?.code === reason.coding.code &&
+        codingSystemWithSnomedDefault(registered.coding) === codingSystemWithSnomedDefault(reason.coding))) return {
+      ...registered.i18n, [inferMedicationLocale(reason.text, "en")]: reason.text
+    };
+  }
+  // An inherited site qualifies the finding, not the authored focus label.
+  // Recover only that complete registered label's text translation.
+  const finding = codingSystemWithSnomedDefault(reason.coding) === SNOMED_SYSTEM
+    ? parseSnomedFindingSitePostcoordinationCode(reason.coding?.code) : undefined;
+  if (!reason.text || !registered?.i18n || registered.coding?.code !== finding?.focusCode ||
+      codingSystemWithSnomedDefault(registered.coding) !== SNOMED_SYSTEM) return undefined;
+  // This is fallback translation of the authored focus, not permission to
+  // replace its selected wording with another same-language registered alias.
+  return { ...registered.i18n, [inferMedicationLocale(reason.text, "en")]: reason.text };
 }
 
 export function getLocalizedCanonicalPrnReasonText(
@@ -118,21 +162,30 @@ export function getLocalizedCanonicalPrnReasonText(
   conjunction?: string,
   realizeReason?: (reason: CanonicalPrnReasonExpr, localizedText: string | undefined) => string | undefined
 ): string | undefined {
+  const list = reasons?.length ? reasons : reason ? [reason] : undefined;
+  if (!list) return undefined;
   const targetLocale = baseLanguageTag(locale) ?? locale.toLowerCase();
   const localized = (item: CanonicalPrnReasonExpr | undefined): string | undefined => {
     if (!item) return undefined;
     const translated = localizedValue(item.i18n, locale) ??
-      localizedValue(getPrnReasonTextFallbackI18n(item), locale);
+      localizedValue(getPrnReasonTextFallbackI18n(item, locale), locale);
     if (translated) return translated;
     const text = item.text?.trim();
     if (text && inferMedicationLocale(text, "en") === targetLocale) return text;
     const display = item.coding?.display?.trim();
+    const complete = resolveCompletePrnWording(item);
+    if (complete && !complete.site) {
+      const translated = localizedValue(complete.symptom.i18n, locale);
+      if (translated) return translated;
+      if (display && inferMedicationLocale(display, "en") === targetLocale && prnReasonCodingCoversText(item))
+        return getInstructionActionLocaleAdapter(locale).fallbackConceptDisplay?.(display) ?? display;
+      const wording = targetLocale === "en" ? complete.symptom.text ?? complete.symptom.coding?.display : undefined;
+      if (wording) return getInstructionActionLocaleAdapter(locale).fallbackConceptDisplay?.(wording) ?? wording;
+    }
     if (display && prnReasonCodingCoversText(item))
       return getInstructionActionLocaleAdapter(locale).fallbackConceptDisplay?.(display) ?? display;
     return text;
   };
-  const list = reasons?.length ? reasons : reason ? [reason] : [];
-  if (!list.length) return undefined;
   const texts = list.map(realizeReason ? item => realizeReason(item, localized(item)) : localized)
     .filter((value): value is string => Boolean(value?.trim()));
   if (!texts.length) return undefined;
@@ -154,7 +207,7 @@ export interface LocatedPrnWording {
 /** Check complete constituent wording against typed finding facts. Unknown
  * heads remain authored text; a Coding alone never proves that text's meaning. */
 export function resolveLocatedPrnWording(
-  reason: CanonicalPrnReasonExpr, text: string | undefined
+  reason: CanonicalPrnReasonExpr, text: string | undefined, opaqueHeadOnly = false
 ): LocatedPrnWording | undefined {
   if (!text) return undefined;
   const coding = reason.coding;
@@ -169,13 +222,13 @@ export function resolveLocatedPrnWording(
   const adapter = getInstructionActionLocaleAdapter(locale);
   const separator = localeRealizationProfile(locale).tokenSeparator;
   const source = normalizeSymptomKey(text);
-  const stateText = (value: string): string => {
-    for (const prefix of medicationConditionLexicalFeatures(locale).stateLeads)
+  const stateText = (value: string, lexicon = medicationConditionLexicalFeatures(locale)): string => {
+    for (const prefix of lexicon.stateLeads)
       value = value.replace(prefix, "").trim();
     return value;
   };
   const symptom = (head: string): SymptomDefinition | undefined => {
-    const definition = resolveSymptomDefinition(head) ?? resolveSymptomDefinition(stateText(head));
+    const definition = resolveWholePrnSymptom(head);
     return definition?.coding?.code && definition.coding.code === focusCode &&
       (definition.coding.system ?? SNOMED_SYSTEM) === focusSystem ? definition : undefined;
   };
@@ -206,7 +259,15 @@ export function resolveLocatedPrnWording(
     return knownTarget && targetMatches(knownTarget) && translatedTarget &&
       normalizeSymptomKey(translatedTarget) === withoutBodySiteNominalArticles(value) ? knownTarget : undefined;
   };
-  const result = (head: string, site: ResolvedBodySitePhrase, spatial = site.spatialRelation): LocatedPrnWording => {
+  const result = (head: string, site: ResolvedBodySitePhrase, spatial = site.spatialRelation,
+    coversHead = true): LocatedPrnWording | undefined => {
+    if (opaqueHeadOnly) {
+      // Explicit pairing can supply an unknown name, not remove wording around
+      // a recognized symptom. Keep this constraint at the existing head owner.
+      const predicate = separator + stateText(head) + separator;
+      if (DEFAULT_SYMPTOM_ENTRIES.some(({ terms }) => terms.some(term =>
+        predicate.includes(separator + normalizeSymptomKey(term) + separator)))) return undefined;
+    }
     const supplied = reason.spatialRelation;
     // The existing target owner reconciles selected coding with compatible
     // finer wording. Raw generic text cannot erase selected laterality, and
@@ -219,20 +280,24 @@ export function resolveLocatedPrnWording(
     const covers = !supplied || Boolean(spatial && suppliedTargetCoding?.code &&
       relationKey(spatial.relationText) === relationKey(supplied.relationText) &&
       bodySiteWordingIncludesTarget(site.displayText, suppliedTargetCoding, site.coding ?? spatial.targetCoding));
-    return { symptom: symptom(head), site, spatialRelation: spatial, coversSpatialRelation: covers };
+    return { symptom: coversHead ? symptom(head) : undefined, site, spatialRelation: spatial, coversSpatialRelation: covers };
   };
   const entry = DEFAULT_SYMPTOM_ENTRIES.find(value =>
     value.definition.coding?.code === focusCode &&
     (value.definition.coding?.system ?? SNOMED_SYSTEM) === focusSystem);
   if (entry) {
-    const predicate = stateText(source);
+    const lexicon = medicationConditionLexicalFeatures(locale);
+    const predicate = stateText(source, lexicon);
     for (const term of entry.terms) {
       const key = normalizeSymptomKey(term);
       for (const first of [true, false]) {
         const rest = remainder(predicate, key, first);
         if (!rest) continue;
         const site = location(rest);
-        if (site) return result(key, site);
+        // State leads can identify the finding without covering an onset.
+        // Keep the resolved anatomy even when the whole head must stay authored.
+        if (site) return result(key, site, site.spatialRelation, source === predicate ||
+          medicationConditionStateWordingCovered(source, predicate, lexicon));
       }
     }
   }
@@ -276,4 +341,58 @@ export function resolveLocatedPrnWording(
     if (rest) return result(rest, span.site, span.spatial);
   }
   return undefined;
+}
+
+/** Complete registered symptom and anatomy, without an independent qualifier. */
+export function resolveCompletePrnWording(
+  reason: CanonicalPrnReasonExpr, wholeSymptom?: Readonly<SymptomDefinition> | null
+): { symptom: SymptomDefinition; site?: ResolvedBodySitePhrase } | undefined {
+  const coding = reason.coding;
+  const text = reason.text?.trim() || coding?.display?.trim();
+  const registered = wholeSymptom === undefined ? resolveWholePrnSymptom(text) : wholeSymptom;
+  if (registered && (!coding?.code || registered.coding?.code === coding.code &&
+      codingSystemWithSnomedDefault(registered.coding) === codingSystemWithSnomedDefault(coding)))
+    return { symptom: registered };
+  const located = resolveLocatedPrnWording(reason, text);
+  if (!located?.symptom || !located.coversSpatialRelation || located.spatialRelation || reason.spatialRelation)
+    return undefined;
+  const finding = codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
+    ? parseSnomedFindingSitePostcoordinationCode(coding?.code) : undefined;
+  // Broader/finer anatomy cannot silently make separately authored sides equal.
+  if (!finding || located.site.coding?.code !== finding.siteCode) return undefined;
+  return { symptom: located.symptom, site: located.site };
+}
+
+/** An observation key identifies a finding, but may omit a qualification
+ * supplied on the state itself. Only a complete alias covers that wording. */
+export function retainedStateQualifier(
+  name: string, text: string, coding: FhirCoding | undefined, definition: SymptomDefinition, expected: boolean
+): string | undefined {
+  if (!text || text === name) return undefined;
+  const source = text.trim();
+  if (!source || source === name) return undefined;
+  const absent = !expected && medicationConditionLexicalFeatures(inferMedicationLocale(source)).absentStateName?.(source);
+  const selected = resolveMedicationConditionFinding(absent || source, coding);
+  return selected && selected.text === definition.text ? undefined : source;
+}
+
+/** A named state retains its complete registered meaning before coarse Coding.
+ * Opaque names decline without invoking located wording or a provider. */
+export function resolveMedicationConditionFinding(
+  name: string, coding: FhirCoding | undefined
+): SymptomDefinition | undefined {
+  if (!coding?.code) return undefined;
+  const text = name.trim();
+  if (!text || text === coding.code) {
+    const system = codingSystemWithSnomedDefault(coding);
+    return system === undefined ? undefined : findSymptomDefinitionByCoding(system, coding.code);
+  }
+  const registered = resolveWholePrnSymptom(text);
+  if (!registered) {
+    const system = codingSystemWithSnomedDefault(coding);
+    return system === undefined ? undefined : defaultSymptomDefinitionByCoding(system, coding.code, text);
+  }
+  if (!registered.coding?.code || registered.coding.code !== coding.code ||
+      codingSystemWithSnomedDefault(registered.coding) !== codingSystemWithSnomedDefault(coding)) return undefined;
+  return registered;
 }

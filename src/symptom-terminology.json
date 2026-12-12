@@ -34,6 +34,7 @@
     {
       "names": [
         "headache",
+        "headaches",
         "head pain"
       ],
       "definition": {
@@ -568,7 +569,30 @@
         "itch",
         "itching",
         "itchiness",
-        "itchy",
+        "itchy"
+      ],
+      "definition": {
+        "coding": {
+          "system": "http://snomed.info/sct",
+          "code": "418363000",
+          "display": "Itching of skin",
+          "i18n": {
+            "en": "itching",
+            "th": "คัน"
+          }
+        },
+        "text": "Itching",
+        "aliases": [
+          "คัน"
+        ],
+        "i18n": {
+          "en": "itching",
+          "th": "คัน"
+        }
+      }
+    },
+    {
+      "names": [
         "wound itch",
         "wound itchiness",
         "itchy wound",
@@ -581,16 +605,20 @@
         "coding": {
           "system": "http://snomed.info/sct",
           "code": "418363000",
-          "display": "Itching of skin"
+          "display": "Itching of skin",
+          "i18n": {
+            "en": "itching",
+            "th": "คัน"
+          }
         },
-        "text": "Itching",
+        "text": "Wound itching",
         "aliases": [
-          "คัน",
           "คันแผล",
           "แผลคัน"
         ],
         "i18n": {
-          "th": "คัน"
+          "en": "wound itching",
+          "th": "คันแผล"
         }
       }
     },
@@ -1274,6 +1302,10 @@
         ],
         "i18n": {
           "th": "ตกขาว"
+        },
+        "conditionI18n": {
+          "en": "you have vaginal discharge",
+          "th": "ตกขาว"
         }
       }
     },
@@ -1315,6 +1347,10 @@
           "คันช่องคลอด"
         ],
         "i18n": {
+          "th": "คันช่องคลอด"
+        },
+        "conditionI18n": {
+          "en": "you have vaginal itching",
           "th": "คันช่องคลอด"
         }
       }
@@ -2447,6 +2483,10 @@
           "มีเลือดออกผิดปกติทางช่องคลอด"
         ],
         "i18n": {
+          "th": "เลือดออกผิดปกติทางช่องคลอด"
+        },
+        "conditionI18n": {
+          "en": "you have abnormal vaginal bleeding",
           "th": "เลือดออกผิดปกติทางช่องคลอด"
         }
       }

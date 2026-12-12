@@ -1,4 +1,4 @@
-import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { ParserState } from "./parser-state";
 import { mergeI18nRecords } from "./fhir-translations";
 import {
@@ -9,7 +9,9 @@ import {
   SiteCodeSuggestion,
   SiteCodeSuggestionsResult
 } from "./types";
-import { objectEntries } from "./utils/object";
+import { objectEntries, objectFromEntries } from "./utils/object";
+import { baseLanguageTag } from "./localization";
+import { getInstructionActionLocaleAdapter, siteTranslationWording } from "./instruction-action-locale-adapter";
 import { lexInput } from "./lexer/lex";
 import { composeBodySiteNominalModifiers, resolveBodySitePhrase } from "./body-site-grammar";
 import { bodySiteTextWithInheritedLaterality } from "./body-site-target";
@@ -71,13 +73,20 @@ function runSiteCodingResolutionSync(
     }
   }
 
+  const suppliedI18n = resolution?.i18n;
   const defaultDefinition = canonical ? DEFAULT_BODY_SITE_SNOMED[canonical] : undefined;
   if (!resolution && defaultDefinition) {
-    resolution = defaultDefinition;
+    // A typed ellipsis may already select the complete registered nominal while
+    // the lookup retains its shorter authored source. Preserve that proven
+    // wording only for stock fallback; explicit provider resolutions own theirs.
+    resolution = internal.siteText && internal.siteText !== request.text &&
+      normalizeBodySiteKey(internal.siteText) === canonical
+      ? { ...defaultDefinition, text: internal.siteText } : defaultDefinition;
   }
 
   if (resolution) {
-    applySiteDefinition(internal, resolution);
+    applySiteDefinition(internal, resolution, suppliedI18n);
+    if (suppliedI18n) internal.siteSource = selection || customDefinition ? "selection" : "resolver";
   } else {
     internal.siteCoding = undefined;
   }
@@ -142,13 +151,20 @@ async function runSiteCodingResolutionAsync(
     }
   }
 
+  const suppliedI18n = resolution?.i18n;
   const defaultDefinition = canonical ? DEFAULT_BODY_SITE_SNOMED[canonical] : undefined;
   if (!resolution && defaultDefinition) {
-    resolution = defaultDefinition;
+    // A typed ellipsis may already select the complete registered nominal while
+    // the lookup retains its shorter authored source. Preserve that proven
+    // wording only for stock fallback; explicit provider resolutions own theirs.
+    resolution = internal.siteText && internal.siteText !== request.text &&
+      normalizeBodySiteKey(internal.siteText) === canonical
+      ? { ...defaultDefinition, text: internal.siteText } : defaultDefinition;
   }
 
   if (resolution) {
-    applySiteDefinition(internal, resolution);
+    applySiteDefinition(internal, resolution, suppliedI18n);
+    if (suppliedI18n) internal.siteSource = selection || customDefinition ? "selection" : "resolver";
   } else {
     internal.siteCoding = undefined;
   }
@@ -258,7 +274,9 @@ function pickSiteSelection(
   return undefined;
 }
 
-function applySiteDefinition(internal: ParserState, definition: BodySiteDefinition): void {
+function applySiteDefinition(
+  internal: ParserState, definition: BodySiteDefinition, suppliedI18n: BodySiteDefinition["i18n"]
+): void {
   const priorSiteText = internal.siteText;
   const coding = definition.coding;
   const selectedI18n = mergeI18nRecords(definition.i18n, coding?.i18n);
@@ -270,18 +288,30 @@ function applySiteDefinition(internal: ParserState, definition: BodySiteDefiniti
         i18n: selectedI18n
       }
     : undefined;
-  const selectedText = bodySiteTextWithInheritedLaterality(definition, internal.siteLookupRequest?.canonical);
+  // A local identifier is retained on export. Only its registered nominal
+  // can establish compatibility with the side on the original anatomy.
+  const local = coding?.system && coding.system !== SNOMED_SYSTEM;
+  const selectedText = bodySiteTextWithInheritedLaterality(
+    definition.text, local ? undefined : coding, internal.siteLookupRequest?.canonical);
   const modifiers = internal.siteLookupRequest?.nominalModifiers;
   const selectedWords = modifiers?.length && selectedText
     ? new Set(lexInput(selectedText).map(token => token.canonical ?? token.lower)) : undefined;
   if (modifiers?.length && internal.siteLookupRequest?.text &&
       !modifiers.every(modifier => selectedWords?.has(modifier))) {
-    const focusedText = selectedText && composeBodySiteNominalModifiers(
-      selectedText, modifiers.filter(modifier => !selectedWords?.has(modifier))
-    );
-    internal.siteText = focusedText
-      ? resolveBodySitePhrase(focusedText)?.displayText ?? focusedText
-      : internal.siteLookupRequest.text;
+    const remainingModifiers = modifiers.filter(modifier => !selectedWords?.has(modifier));
+    const focusedText = selectedText && composeBodySiteNominalModifiers(selectedText, remainingModifiers);
+    // Without the optional wording capability, retain both the selected anatomy
+    // and its already recognized modifiers as authored words.
+    const authored = internal.siteLookupRequest.text;
+    if (focusedText) internal.siteText = resolveBodySitePhrase(focusedText)?.displayText ?? focusedText;
+    else if (!selectedText || normalizeBodySiteKey(selectedText) === internal.siteLookupRequest.canonical)
+      internal.siteText = authored;
+    else {
+      const sourceWords = lexInput(authored);
+      const suffix = remainingModifiers.map(modifier =>
+        sourceWords.find(word => (word.canonical ?? word.lower) === modifier)?.original ?? modifier);
+      internal.siteText = [selectedText, ...suffix].join(" ");
+    }
   } else if (selectedText) {
     internal.siteText = selectedText;
   } else if (internal.siteLookupRequest?.text) {
@@ -291,9 +321,52 @@ function applySiteDefinition(internal: ParserState, definition: BodySiteDefiniti
   // Its authored modifiers and spatial relation remain with their own owners.
   if (selectedI18n ||
       normalizeBodySiteKey(internal.siteText ?? "") !== normalizeBodySiteKey(priorSiteText ?? "")) {
-    // Coded selections carry their wording with the coding; uncoded selections
-    // retain the same complete supplied wording on the site itself.
-    internal.siteI18n = internal.siteCoding ? undefined : selectedI18n;
+    // Whole provider wording belongs to the selected Site. A Coding display
+    // remains its own annotation and cannot become the complete nominal.
+    // Only the supplied label's registered wording provider may realize its
+    // inherited side. A missing capability retains the complete label.
+    // A local identifier stays on the Site. Its selected nominal supplies
+    // the anatomical head for a registered whole-label translation.
+    const selectedSite = suppliedI18n && selectedText
+      ? resolveBodySitePhrase(selectedText) : undefined;
+    const selectedHead = selectedSite?.resolutionCanonical;
+    const translationHead = local && selectedText || selectedHead && splitBodySiteLaterality(selectedHead)
+      ? selectedHead : internal.siteLookupRequest?.canonical;
+    const wholeI18n = suppliedI18n
+      ? objectFromEntries(objectEntries(suppliedI18n).map(([locale, text]) => {
+        const adapter = getInstructionActionLocaleAdapter(locale);
+        const registered = adapter.locale === (baseLanguageTag(locale) ?? locale.toLowerCase());
+        const wording = registered && siteTranslationWording(adapter);
+        let wholeText = wording
+          ? bodySiteTextWithInheritedLaterality(
+            text, local ? undefined : coding, translationHead, wording) ?? text
+          : text;
+        if (registered && modifiers?.length && adapter.bodySiteNominalModifiers) {
+          const selected = resolveBodySitePhrase(wholeText, undefined, { allowTerminalModifierInheritance: true });
+          // With no selected scalar, a coding for the same broader head
+          // carries the source side into this whole-label comparison.
+          const head = internal.siteLookupRequest?.canonical;
+          const inherited = !selectedText && head && splitBodySiteLaterality(head);
+          const sided = inherited && head && coding?.code && (coding.system ?? SNOMED_SYSTEM) === SNOMED_SYSTEM &&
+            DEFAULT_BODY_SITE_SNOMED[inherited.baseText]?.coding?.code === coding.code
+            ? DEFAULT_BODY_SITE_SNOMED[head]?.coding : undefined;
+          // A local identifier does not replace the typed anatomy of a
+          // selection without a scalar label. Match its wording to that head.
+          const anatomy = head ? DEFAULT_BODY_SITE_SNOMED[head]?.coding : undefined;
+          const sourceCoding = selectedSite?.coding ||
+            sided || (!selectedText && coding?.system && coding.system !== SNOMED_SYSTEM && anatomy) ||
+            coding || anatomy;
+          // Only a recognized label for the same anatomy omits these source-owned
+          // modifiers. Complete or opaque provider wording retains its authority.
+          if (selected?.coding?.code && sourceCoding?.code === selected.coding.code &&
+              (sourceCoding.system ?? SNOMED_SYSTEM) === (selected.coding.system ?? SNOMED_SYSTEM)) {
+            const remaining = modifiers.filter(modifier => (selected.nominalModifiers?.indexOf(modifier) ?? -1) < 0);
+            if (remaining.length) wholeText = adapter.bodySiteNominalModifiers(wholeText, remaining) || wholeText;
+          }
+        }
+        return [locale, wholeText];
+      })) : suppliedI18n;
+    internal.siteI18n = wholeI18n ?? (internal.siteCoding ? undefined : selectedI18n);
   }
   if (definition.administrationTargetCount !== undefined) {
     internal.siteAdministrationTargetCount = definition.administrationTargetCount;

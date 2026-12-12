@@ -4,7 +4,10 @@ import { parseSig as parsePublicSig, getDosageCondition, toFhirR5Dosages, evalua
   importCanonicalCourse, calculateTotalUnits } from "../src/index";
 import * as structuredValues from "../src/stable-structure";
 import { parseHpsgChart } from "../src/hpsg/chart";
-import { connectorLexicalRule, methodLexicalRule, productLexicalRule } from "../src/hpsg/rules/core-rules";
+import { combineSigns } from "../src/hpsg/unification";
+import * as unification from "../src/hpsg/unification";
+import { connectorLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "../src/hpsg/rules/core-rules";
+import { RouteCode } from "../src/types";
 import { parseSig } from "./helpers/r5-parser";
 import {
   HPSG_TYPE_SYSTEM,
@@ -48,6 +51,26 @@ function clinicalRuleContext(input: string) {
     }
   };
 }
+
+it("keeps a registered full route ahead of its shorter lexical alternative", () => {
+  const source = "via intravenous central line";
+  const ordinary = RouteCode["Intravenous route"];
+  const central = RouteCode["Intravenous central route (qualifier value)"];
+  const buildContext = () => ({ ...clinicalRuleContext(source), options: { routeMap: { "intravenous central line": central } } });
+  const context = buildContext();
+  const signs = routeLexicalRule().match(context, 0);
+  expect(signs[0].synsem.head.route?.code).toBe(central);
+  expect(signs[0].span.end).toBe(context.tokens.length);
+  expect(signs.some(sign => sign.span.end === 2 && sign.synsem.head.route?.code === ordinary)).toBe(true);
+  for (const ctx of [context, buildContext()]) {
+    const [exact] = routeLexicalRule(2).match(ctx, 0);
+    expect(exact.span).toEqual({ start: 0, end: 2 });
+    expect(exact.synsem.head.route?.code).toBe(ordinary);
+  }
+  const interrupted = buildContext();
+  interrupted.state.consumed.add(interrupted.tokens[2].index);
+  expect(routeLexicalRule().match(interrupted, 0).map(sign => sign.span.end)).toEqual([2]);
+});
 
 function firstLexicalMatch(
   rule: ReturnType<typeof medicationGuardLexicalRule>,
@@ -401,11 +424,91 @@ describe("HPSG structural equality hygiene", () => {
     expect(result.best).toBe(complete);
   });
 
+  it("ranks adjacent mothers by the exact consumed union when daughter evidence overlaps", () => {
+    const context = clinicalRuleContext("1 tab daily");
+    const left = lexicalSign({ type: "dose-sign", rule: "test.dose", tokens: context.tokens.slice(0, 2),
+      consumedTokenIndices: [0, 1, 2],
+      synsem: { head: { dose: { value: 1, unit: "tab" } }, valence: {}, cont: {} } });
+    const right = lexicalSign({ type: "schedule-sign", rule: "test.daily", tokens: context.tokens.slice(2),
+      synsem: { head: { schedule: { frequency: 1, period: 1, periodUnit: "d" } }, valence: {}, cont: {} } });
+    expect(left.span.end).toBe(right.span.start);
+    const ordinary = combineSigns(left, right, context.deps, "test.join");
+    expect(ordinary).toBeDefined();
+    expect(ordinary!.consumedTokenIndices).toEqual([0, 1, 2]);
+    const incumbent = { ...ordinary!, score: ordinary!.score + 1 };
+    const offeredCounts: number[] = [];
+    const result = parseHpsgChart(context, {
+      lexicalRules: [{ id: "test.words", type: "dose-sign", match: (_context, start) =>
+        start === 0 ? [incumbent, left] : start === 2 ? [right] : [] }],
+      phraseRules: [{ id: "test.join", combine: (ctx, first, second, acceptMother) => {
+        if (first !== left || second !== right) return undefined;
+        return combineSigns(first, second, ctx.deps, "test.join",
+          (type, start, end, synsem, consumedCount, score, evidenceCount) => {
+            offeredCounts.push(consumedCount);
+            return acceptMother!(type, start, end, synsem, consumedCount, score, evidenceCount);
+          });
+      } }]
+    });
+    expect(offeredCounts).toEqual([3]);
+    expect(result.signs).toContain(incumbent);
+    expect(result.best).toBe(incumbent);
+  });
+
+  it("retains distinct meanings and incumbents until a preferred mother materializes", () => {
+    const tokens = tokenize("1 tab");
+    const makeSign = (rule: string, start: number, end: number, value: number, score = 1) =>
+      lexicalSign({ type: "dose-sign", rule, tokens: tokens.slice(start, end), score,
+        synsem: { head: { dose: { value, unit: "tab" } }, valence: {}, cont: {} } });
+    const incumbents = Array.from({ length: 9 }, (_, index) =>
+      makeSign("test.incumbent", 0, 2, index + 1));
+    const first = makeSign("test.first", 0, 1, 20);
+    const second = makeSign("test.second", 1, 2, 21);
+    const proposals = [
+      { value: 1, score: 0 },
+      { value: 10, score: 1 },
+      { value: 1, score: 20 },
+      { value: 2, score: 30, failsMaterialization: true },
+      { value: 2, score: 0 }
+    ];
+    const admitted: boolean[] = [];
+    const materialized: number[] = [];
+    const hash = vi.spyOn(structuredValues, "hashStructuredValue").mockReturnValue(7);
+    let result: ReturnType<typeof parseHpsgChart>;
+    try {
+      result = parseHpsgChart({ tokens }, {
+        lexicalRules: [{ id: "test.words", type: "dose-sign", match: (_context, start) =>
+          start === 0 ? [...incumbents, first] : [second] }],
+        phraseRules: proposals.map(proposal => ({ id: "test.proposal", combine: (_context, left, right, acceptMother) => {
+          if (left !== first || right !== second) return undefined;
+          const synsem = proposal.value <= incumbents.length ? incumbents[proposal.value - 1].synsem
+            : { ...incumbents[0].synsem, head: { dose: { value: proposal.value, unit: "tab" } } };
+          const accepted = acceptMother!("dose-sign", 0, 2, synsem, 2, proposal.score, 1);
+          admitted.push(accepted);
+          if (!accepted || proposal.failsMaterialization) return undefined;
+          materialized.push(proposal.value);
+          return makeSign("test.materialized", 0, 2, proposal.value, proposal.score);
+        } }))
+      });
+    } finally {
+      hash.mockRestore();
+    }
+    expect(admitted).toEqual([false, true, true, true, false]);
+    expect(materialized).toEqual([10, 1]);
+    const packed = result!.signs.filter(sign => sign.span.start === 0 && sign.span.end === 2);
+    expect(packed).toHaveLength(10);
+    expect(packed.find(sign => sign.synsem.head.dose?.value === 1)?.score).toBe(20);
+    expect(packed).not.toContain(incumbents[0]);
+    expect(packed).toContain(incumbents[1]);
+    expect(packed.some(sign => sign.synsem.head.dose?.value === 10)).toBe(true);
+  });
+
   it("keeps distinct doses on a hash collision while packing equivalent derivations", () => {
     const tokens = tokenize("1 tab");
     const one = lexicalSign({ type: "dose-sign", rule: "test.dose.one", tokens,
       synsem: { head: { dose: { value: 1, unit: "tab" } }, valence: {}, cont: {} } });
-    const alternatives = [2, 3, 4].map(value => lexicalSign({
+    // Cross the chart's promotion threshold before inserting the last
+    // distinct dose and the higher-scoring equivalent.
+    const alternatives = [2, 3, 4, 5, 6, 7, 8, 9].map(value => lexicalSign({
       type: "dose-sign", rule: "test.dose.alternative", tokens,
       synsem: { head: { dose: { value, unit: "tab" } }, valence: {}, cont: {} }
     }));
@@ -419,6 +522,7 @@ describe("HPSG structural equality hygiene", () => {
           start === 0 ? [one, ...alternatives, equivalent] : [] }],
         phraseRules: []
       });
+      expect(hash).toHaveBeenCalled();
     } finally {
       hash.mockRestore();
     }
@@ -455,8 +559,8 @@ describe("HPSG medication guard semantic authority", () => {
     const guard = parseMedicationGuard(source)!;
     expect(guard.condition).toMatchObject({ kind: "any", conditions: [
       { kind: "all", conditions: [
-        { kind: "measurement", name: "systolic bp", operation: "gt", value: 100, unit: "mmHg" },
-        { kind: "measurement", name: "systolic bp", operation: "lt", value: 140, unit: "mmHg" }
+        { kind: "measurement", name: "sbp", operation: "gt", value: 100, unit: "mmHg" },
+        { kind: "measurement", name: "sbp", operation: "lt", value: 140, unit: "mmHg" }
       ] },
       { kind: "measurement", name: "heart rate", operation: "lt", value: 60, unit: "bpm" }
     ] });
@@ -509,7 +613,7 @@ describe("conditional predicate negation is a typed HPSG constituent", () => {
     const guard = parseMedicationGuard(source)!;
     expect(guard.condition).toMatchObject({ kind: "all", conditions: [
       { kind: "not", condition: { kind: "state", name: "fasting" } },
-      { kind: "measurement", name: "systolic bp", operation: "gt", value: 100 }
+      { kind: "measurement", name: "sbp", operation: "gt", value: 100 }
     ] });
     expect(evaluateMedicationCondition(guard.condition, { fasting: false, "systolic bp": 110 })).toBe(true);
     expect(evaluateMedicationCondition(guard.condition, { fasting: true, "systolic bp": 110 })).toBe(false);
@@ -591,4 +695,24 @@ describe("review691 repeated exception guards and Thai weekday exclusions", () =
     expect(parsed.meta.canonical.clauses[0].rawText).toBe(source);
     expect(JSON.stringify(parsed)).toBe(before);
   });
+});
+
+it("preserves early chart admission with an unused configured route", () => {
+  const source = "Take 1 tablet daily";
+  const expected = parsePublicSig(source);
+  const original = unification.combineSigns;
+  const admissions: boolean[] = [];
+  const spy = vi.spyOn(unification, "combineSigns").mockImplementation((...args) => {
+    if (args[3] === "hpsg.phrase.unify-adjacent") admissions.push(typeof args[4] === "function");
+    return original(...args);
+  });
+  try {
+    const parsed = parsePublicSig(source, { routeMap: { "peripheral line": RouteCode["Intravenous route"] } });
+    expect(parsed.fhir).toEqual(expected.fhir);
+    expect(parsed.meta.canonical.course).toEqual(expected.meta.canonical.course);
+    expect(admissions.length).toBeGreaterThan(0);
+    expect(admissions.every(Boolean)).toBe(true);
+  } finally {
+    spy.mockRestore();
+  }
 });

@@ -1,5 +1,5 @@
-import type { CanonicalTrackCycle } from "./canonical/course";
-import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
+import type { CanonicalChoice, CanonicalTrackCycle } from "./canonical/course";
+import { buildConditionExtension, parseConditionExtension, isModeledConditionExtension, hasCodingMetadata, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { appendClinicalConditionText, resolveCourseLanguage } from "./i18n";
 import { inferMedicationLocale } from "./locale-detection";
 import {courseFromR5} from "./adapters/r5-course";
@@ -13,7 +13,7 @@ import { findSymptomDefinitionByCoding } from "./symptom-terminology";
 import { getDoseQuantityUnit } from "./maps";
 import { DOSAGE_DETAILS_R5_URL, TIMING_OFFSETS_BRIDGE_SHAPE, DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, quantityFromR5, quantityForR6, quantityForR5 as generalQuantityForR5, simpleQuantityForR5, quantityAnnotationExtensions, retainField, readRetainedField, restoreRetainedField } from "./fhir-quantity-operator";
 export { retainField, readRetainedField } from "./fhir-quantity-operator";
-import { FhirDayOfWeek, FhirDosage, FhirExtension, FhirR6Extension, FhirQuantity, FhirRatio, FhirR6Dosage, FhirR6DosageCondition, FhirR6DosageInstruction, FhirR6DosageStep, FhirR6DosageInstructionInput, FhirR6DosageSafety, FhirR6DoseLimit, FhirR6Quantity, FhirR6TimingRepeat, FhirTimingRepeat, MedicationCondition, EzDosage, EzCourseMetadata, EzCourseStep } from "./types";
+import { FhirDayOfWeek, FhirDosage, FhirExtension, FhirR6Extension, FhirQuantity, FhirRatio, FhirR6Dosage, FhirR6DosageCondition, FhirR6DosageInstruction, FhirR6DosageStep, FhirR6DosageInstructionInput, FhirR6DosageSafety, FhirR6DoseLimit, FhirR6Quantity, FhirR6TimingRepeat, FhirTimingRepeat, MedicationCondition, CanonicalInstructionCondition, EzDosage, EzCourseMetadata, EzCourseStep } from "./types";
 
 /** R5 and R6 tim-8 requires the lower-count Element beside countMax, not a numeric
  * minimum. Preserve authored companions; an absent minimum remains unknown. */
@@ -295,9 +295,7 @@ export const DOSAGE_ALTERNATIVE_CHOICE_URL =
   "urn:ezmedicationinput:StructureDefinition:medication-alternative-choice";
 
 /** Group identity is course-local; a branch may contain multiple dosages. */
-export interface DosageAlternativeChoice {
-  groupId: string;
-  branchId: string;
+export interface DosageAlternativeChoice extends CanonicalChoice {
   selectionBehavior: "exactly-one";
 }
 
@@ -308,17 +306,37 @@ export interface DosageAlternativeChoice {
 export function getDosageAlternativeChoice(
   dosage: Pick<FhirR6Dosage, "modifierExtension">
 ): DosageAlternativeChoice | undefined {
-  let fields:FhirR6Extension[]|undefined;
-  for(const marker of dosage.modifierExtension??[])if(marker.url===DOSAGE_ALTERNATIVE_CHOICE_URL){fields=marker.extension;break;}
-  if(!fields)return undefined;
-  let groupId:string|undefined,branchId:string|undefined,behavior:string|undefined,seen=0;
-  for(const field of fields)switch(field.url){
-    case "groupId":if(!(seen&1)){seen|=1;groupId=field.valueString;}break;
-    case "branchId":if(!(seen&2)){seen|=2;branchId=field.valueString;}break;
-    case "selectionBehavior":if(!(seen&4)){seen|=4;behavior=field.valueCode;}break;
+  for (const marker of dosage.modifierExtension ?? [])
+    if (marker.url === DOSAGE_ALTERNATIVE_CHOICE_URL) return alternativeChoiceFromExtension(marker);
+  return undefined;
+}
+
+function alternativeChoiceFromExtension(marker: FhirR6Extension): DosageAlternativeChoice | undefined {
+  const fields = marker.extension;
+  if (!fields) return undefined;
+  let groupId: string | undefined, branchId: string | undefined, behavior: string | undefined, seen = 0;
+  let nested: DosageAlternativeChoice | undefined;
+  for (const field of fields) switch (field.url) {
+    case "groupId": if (!(seen & 1)) { seen |= 1; groupId = field.valueString; } break;
+    case "branchId": if (!(seen & 2)) { seen |= 2; branchId = field.valueString; } break;
+    case "selectionBehavior": if (!(seen & 4)) { seen |= 4; behavior = field.valueCode; } break;
+    case "nested":
+      if (!(seen & 8)) { seen |= 8; nested = alternativeChoiceFromExtension(field); } break;
   }
-  return groupId&&branchId&&behavior==="exactly-one"
-    ?{groupId,branchId,selectionBehavior:behavior}:undefined;
+  if (!groupId || !branchId || behavior !== "exactly-one" || (seen & 8) && !nested) return undefined;
+  const choice: DosageAlternativeChoice = { groupId, branchId, selectionBehavior: behavior };
+  if (nested) choice.nested = nested;
+  return choice;
+}
+
+function alternativeChoiceExtension(choice: CanonicalChoice, url = DOSAGE_ALTERNATIVE_CHOICE_URL): FhirR6Extension {
+  const fields: FhirR6Extension[] = [
+    { url: "groupId", valueString: choice.groupId },
+    { url: "branchId", valueString: choice.branchId },
+    { url: "selectionBehavior", valueCode: "exactly-one" }
+  ];
+  if (choice.nested) fields.push(alternativeChoiceExtension(choice.nested, "nested"));
+  return { url, extension: fields };
 }
 
 /** Assign membership already established by the typed regimen graph.
@@ -348,7 +366,20 @@ export function setDosageAlternativeChoice(
       const bit = child.url === "groupId" ? 1 : child.url === "branchId" ? 2 :
         child.url === "selectionBehavior" ? 4 : 0;
       let next = child;
-      if (bit && !(seen & bit)) {
+      if (child.url === "nested") {
+        if (!choice.nested || (seen & 8)) {
+          fields ??= children.slice(0, childIndex);
+          retireNested = true;
+          continue;
+        }
+        seen |= 8;
+        const member = { ...child, url: DOSAGE_ALTERNATIVE_CHOICE_URL };
+        const holder: Pick<FhirR6Dosage, "modifierExtension" | "extension"> = { modifierExtension: [member] };
+        setDosageAlternativeChoice(holder, { ...choice.nested, selectionBehavior: "exactly-one" });
+        const selected = holder.modifierExtension![0];
+        next = selected === member ? child : { ...selected, url: "nested" };
+        if (holder.extension?.length) retireNested = true;
+      } else if (bit && !(seen & bit)) {
         seen |= bit;
         const value = bit === 1 ? choice.groupId : bit === 2 ? choice.branchId : choice.selectionBehavior;
         const previous = bit === 4 ? child.valueCode : child.valueString;
@@ -363,11 +394,15 @@ export function setDosageAlternativeChoice(
       if (next !== child) fields ??= children.slice(0, childIndex);
       fields?.push(next);
     }
-    if (seen !== 7) {
+    if ((seen & 7) !== 7) {
       fields ??= children.slice();
       if (!(seen & 1)) fields.push({ url: "groupId", valueString: choice.groupId });
       if (!(seen & 2)) fields.push({ url: "branchId", valueString: choice.branchId });
       if (!(seen & 4)) fields.push({ url: "selectionBehavior", valueCode: choice.selectionBehavior });
+    }
+    if (choice.nested && !(seen & 8)) {
+      fields ??= children.slice();
+      fields.push(alternativeChoiceExtension(choice.nested, "nested"));
     }
     if (retireNested) (retired ??= []).push(marker);
     if (fields) {
@@ -377,11 +412,7 @@ export function setDosageAlternativeChoice(
   }
   if (choice && !found) {
     updated ??= original?.slice() ?? [];
-    updated.push({ url: DOSAGE_ALTERNATIVE_CHOICE_URL, extension: [
-      { url: "groupId", valueString: choice.groupId },
-      { url: "branchId", valueString: choice.branchId },
-      { url: "selectionBehavior", valueCode: choice.selectionBehavior },
-    ] });
+    updated.push(alternativeChoiceExtension(choice));
   }
   if (updated) dosage.modifierExtension = updated.length ? updated : undefined;
   if (retired) dosage.extension = [...(dosage.extension ?? []), {
@@ -395,17 +426,29 @@ export function setDosageAlternativeChoice(
  * StructureDefinition independently of the parser's permissive read path.
  */
 export function buildDosageAlternativeChoiceStructureDefinition() {
-  const slice = (name: string, code: "string" | "code", fixedCode?: string) => [
-    { id: "Extension.extension:" + name, path: "Extension.extension",
-      sliceName: name, min: 1, max: "1", type: [{ code: "Extension" }] },
-    { id: "Extension.extension:" + name + ".extension",
-      path: "Extension.extension.extension", max: "0" },
-    { id: "Extension.extension:" + name + ".url",
-      path: "Extension.extension.url", fixedUri: name },
-    { id: "Extension.extension:" + name + ".value[x]",
-      path: "Extension.extension.value[x]", min: 1, max: "1",
-      type: [{ code }], ...(fixedCode ? { fixedCode } : {}) }
-  ];
+  const fields = (id: string, path: string) => {
+    const slice = (name: string, code: "string" | "code", fixedCode?: string) => [
+      { id: id + ".extension:" + name, path: path + ".extension",
+        sliceName: name, min: 1, max: "1", type: [{ code: "Extension" }] },
+      { id: id + ".extension:" + name + ".extension",
+        path: path + ".extension.extension", max: "0" },
+      { id: id + ".extension:" + name + ".url",
+        path: path + ".extension.url", fixedUri: name },
+      { id: id + ".extension:" + name + ".value[x]",
+        path: path + ".extension.value[x]", min: 1, max: "1",
+        type: [{ code }], ...(fixedCode ? { fixedCode } : {}) }
+    ];
+    return [...slice("groupId", "string"), ...slice("branchId", "string"),
+      ...slice("selectionBehavior", "code", "exactly-one")];
+  };
+  // Recursive complex content stays inside the one modifier definition. The
+  // invariant applies the same typed membership rules at every nested level.
+  const nestedMembership = "repeat(extension.where(url = 'nested')).all(" +
+    "value.empty() and extension.where(url = 'nested').count() <= 1 and " +
+    "extension.where(url = 'groupId').count() = 1 and extension.where(url = 'groupId').value.ofType(string).exists() and " +
+    "extension.where(url = 'branchId').count() = 1 and extension.where(url = 'branchId').value.ofType(string).exists() and " +
+    "extension.where(url = 'selectionBehavior').count() = 1 and extension.where(url = 'selectionBehavior').value.ofType(code) = 'exactly-one' and " +
+    "extension.all(url = 'groupId' or url = 'branchId' or url = 'selectionBehavior' or url = 'nested'))";
   return {
     resourceType: "StructureDefinition" as const,
     id: "medication-alternative-choice",
@@ -413,7 +456,7 @@ export function buildDosageAlternativeChoiceStructureDefinition() {
     name: "MedicationAlternativeChoice",
     title: "Medication alternative choice membership",
     status: "draft" as const,
-    description: "Identifies a dosage as one branch in a course-local exactly-one choice. All dosages sharing a branch belong to the same option; ignoring the modifier would incorrectly administer mutually exclusive options concurrently.",
+    description: "Identifies a dosage as one branch in a course-local exactly-one choice. All dosages sharing a branch belong to the same option. Optional nested membership requires an additional choice inside that selected branch; ignoring the modifier would incorrectly administer mutually exclusive options concurrently.",
     kind: "complex-type" as const,
     abstract: false,
     type: "Extension",
@@ -422,13 +465,24 @@ export function buildDosageAlternativeChoiceStructureDefinition() {
     context: [{ type: "element" as const, expression: "Dosage" }],
     differential: { element: [
       { id: "Extension", path: "Extension", isModifier: true,
-        isModifierReason: "Changes concurrent dosage components into exclusive selectable branches." },
+        isModifierReason: "Changes concurrent dosage components into exclusive selectable branches.",
+        constraint: [{ key: "choice-nested-membership", severity: "error",
+          human: "Every nested choice has one groupId, branchId and exactly-one selectionBehavior, and at most one further nested choice.",
+          expression: nestedMembership }] },
       { id: "Extension.extension", path: "Extension.extension",
         slicing: { discriminator: [{ type: "value", path: "url" }],
           ordered: false, rules: "closed" } },
-      ...slice("groupId", "string"),
-      ...slice("branchId", "string"),
-      ...slice("selectionBehavior", "code", "exactly-one"),
+      ...fields("Extension", "Extension"),
+      { id: "Extension.extension:nested", path: "Extension.extension",
+        sliceName: "nested", min: 0, max: "1", type: [{ code: "Extension" }] },
+      { id: "Extension.extension:nested.extension", path: "Extension.extension.extension",
+        slicing: { discriminator: [{ type: "value", path: "url" }], ordered: false, rules: "closed" } },
+      ...fields("Extension.extension:nested", "Extension.extension"),
+      { id: "Extension.extension:nested.extension:nested", path: "Extension.extension.extension",
+        sliceName: "nested", min: 0, max: "1", type: [{ code: "Extension" }] },
+      { id: "Extension.extension:nested.extension:nested.url", path: "Extension.extension.extension.url", fixedUri: "nested" },
+      { id: "Extension.extension:nested.url", path: "Extension.extension.url", fixedUri: "nested" },
+      { id: "Extension.extension:nested.value[x]", path: "Extension.extension.value[x]", max: "0" },
       { id: "Extension.url", path: "Extension.url", fixedUri: DOSAGE_ALTERNATIVE_CHOICE_URL },
       { id: "Extension.value[x]", path: "Extension.value[x]", max: "0" }
     ] }
@@ -472,7 +526,7 @@ function replacementExtensions(
 
 const CONDITION_FIELDS={
   measurement:new Set(["kind","name","operation","value","unit","text"]),
-  state:new Set(["kind","name","text","expected","finding"]),
+  state:new Set(["kind","name","text","expected","finding","wording"]),
   text:new Set(["kind","text"]),
   not:new Set(["kind","condition"]),
   multiple:new Set(["kind","conditions"])
@@ -496,10 +550,13 @@ function isMedicationCondition(value: unknown, depth = 0): value is MedicationCo
         typeof candidate.text === "string" && candidate.text.length > 0;
     case "state": {
       const finding = candidate.finding as { system?: unknown; code?: unknown } | null | undefined;
+      const wording = candidate.wording as { role?: unknown; text?: unknown; aspect?: unknown } | null | undefined;
       return hasOnlyKeys(candidate, CONDITION_FIELDS.state) &&
         typeof candidate.name === "string" && candidate.name.length > 0 &&
         typeof candidate.text === "string" && candidate.text.length > 0 &&
         typeof candidate.expected === "boolean" &&
+        (wording === undefined || wording !== null && wording.role === "condition" &&
+          typeof wording.text === "string" && (wording.aspect === undefined || wording.aspect === "persists" || wording.aspect === "worsens")) &&
         (finding === undefined || finding !== null && typeof finding.system === "string" && typeof finding.code === "string");
     }
     case "text":
@@ -809,7 +866,9 @@ export function conditionToR6(condition: MedicationCondition, context?: {
       details: { text: condition.name, ...(condition.finding ? { coding: [condition.finding] } : {}) },
       operation: "eq",
       valueBoolean: condition.expected,
-      text: condition.text
+      text: condition.text,
+      ...(condition.wording ? { extension: [{ url: DOSAGE_CONDITION_R6_LOGIC_URL,
+        extension: [encodeConditionPredicate(condition)] }] } : {})
     };
   }
   // FHIR R6 condition[] is OR. A whole Boolean expression must stay ONE
@@ -819,7 +878,7 @@ export function conditionToR6(condition: MedicationCondition, context?: {
     const sourceLocale = context?.extension?.find(value => value.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL)
       ?.extension?.find(value => value.url === "sourceLocale")?.valueCode;
     const locale = context?.locale ?? sourceLocale ?? inferMedicationLocale(context?.text || conditionSourceText(condition));
-    text = appendClinicalConditionText("", condition, resolveCourseLanguage(locale));
+    text = appendClinicalConditionText("", condition, resolveCourseLanguage(locale), locale);
   }
   return {
     code: { coding: [{ system: INTERNAL_CONDITION_CODE_SYSTEM, code: "expression",
@@ -1515,7 +1574,9 @@ function projectionFingerprintValue(
   if (Array.isArray(value)) {
     updateProjectionFingerprint(state, "[");
     const childContext = context === "coding-list" ? "coding-item" : "general";
-    for (const part of value) projectionFingerprintValue(state, part, childContext,mode);
+    for (let index = 0; index < value.length; index++) {
+      projectionFingerprintValue(state, value[index], childContext, mode);
+    }
     updateProjectionFingerprint(state, "]");
     return;
   }
@@ -1532,21 +1593,32 @@ function projectionFingerprintValue(
       if(keys[1]>keys[2]){const second=keys[1];keys[1]=keys[2];keys[2]=second;}
       if(keys[0]>keys[1]){const first=keys[0];keys[0]=keys[1];keys[1]=first;}
     }else if(keys.length>3)keys.sort();
-    for (const key of keys) {
+    for (let index = 0; index < keys.length; index++) {
+      const key = keys[index];
       const part = record[key];
       if (part === undefined || Array.isArray(part) && part.length === 0) continue;
       // Validator-added coding versions do not alter an instruction. This is
       // the same tolerated metadata class as the legacy exact comparator.
       if (context === "coding-item" && mode!=="exact" && (key === "version" || mode==="match"&&key==="system")) continue;
-      updateProjectionFingerprint(state, key.length + ":" + key);
+      updateProjectionFingerprint(state, String(key.length));
+      updateProjectionFingerprint(state, ":");
+      updateProjectionFingerprint(state, key);
       projectionFingerprintValue(state, part,
         key === "coding" ? "coding-list" : "general",mode);
     }
     updateProjectionFingerprint(state, "}");
     return;
   }
+  fingerprintPrimitive(state, value);
+}
+
+function fingerprintPrimitive(state: ProjectionFingerprintState, value: unknown): void {
   const primitive = String(value);
-  updateProjectionFingerprint(state, typeof value + primitive.length + ":" + primitive + ";");
+  updateProjectionFingerprint(state, typeof value);
+  updateProjectionFingerprint(state, String(primitive.length));
+  updateProjectionFingerprint(state, ":");
+  updateProjectionFingerprint(state, primitive);
+  updateProjectionFingerprint(state, ";");
 }
 
 // Exact persisted hashes use eight bytes. Reuse their hexadecimal digits
@@ -1565,7 +1637,8 @@ function finishProjectionFingerprint(state:ProjectionFingerprintState):string {
 
 export function compactProjectionFingerprint(value: unknown): string {
   const state = { first: 0x811c9dc5, second: 0x9e3779b9 };
-  projectionFingerprintValue(state, value);
+  if (typeof value === "string") fingerprintPrimitive(state, value);
+  else projectionFingerprintValue(state, value);
   return finishProjectionFingerprint(state);
 }
 
@@ -1599,6 +1672,10 @@ export function dosageClinicalProjectionFingerprint(dosage: FhirDosage | EzDosag
 }
 
 export function matchesDosageProjectionFingerprint(dosage: FhirDosage | EzDosage | FhirR6Dosage, expected: string | undefined): boolean {
+  // Reuse only the same immutable row's already verified saved projection.
+  // A cached false may instead reflect source disagreement, so it is not a hash result.
+  if (expected !== undefined && SAVED_PROJECTION_MATCHES.get(dosage) === true &&
+      expected === getDosageSourceProjectionFingerprint(dosage)) return true;
   return expected === (expected?.startsWith("clinical-v2:")
     ? dosageClinicalProjectionFingerprint(dosage) : dosageProjectionFingerprint(dosage));
 }
@@ -1670,14 +1747,49 @@ function dosageProjectionHash(dosage: FhirDosage | EzDosage | FhirR6Dosage, clin
 
 /** Source text can be retained without claiming it agrees with current
  * external clinical fields. The compact annotation is local to every row. */
-export function getDosageSourceTextFingerprint(dosage: Pick<FhirR6Dosage, "extension">): string | undefined {
-  for (const marker of dosage.extension ?? []) {
-    if (marker.url !== DOSAGE_RENDERED_INSTRUCTION_R5_URL) continue;
-    const text = marker.extension?.find(field => field.url === "textFingerprint")?.valueString ??
-      marker.extension?.find(field => field.url === "row")?.extension?.find(field => field.url === "textFingerprint")?.valueString;
-    if (text !== undefined) return text;
+export function dosageNarrativeEvidence(dosage: Pick<FhirR6Dosage, "extension">): {
+  text?: string; agreement?: boolean; coverageOnly: boolean
+} {
+  let text: string | undefined, agreement: boolean | undefined, coverageOnly = false;
+  const markers = dosage.extension;
+  if (markers) for (let i = 0; i < markers.length; i++) {
+    const marker = markers[i];
+    if (marker.url !== DOSAGE_RENDERED_INSTRUCTION_R5_URL || !marker.extension) continue;
+    let top: FhirR6Extension | undefined, topAgreement: FhirR6Extension | undefined;
+    let row: FhirR6Extension | undefined, covered = false;
+    const fields = marker.extension;
+    for (let j = 0; j < fields.length; j++) {
+      const field = fields[j];
+      if (field.url === "textFingerprint") top ??= field;
+      else if (field.url === "sourceAgreement") topAgreement ??= field;
+      else if (field.url === "row") row ??= field;
+      else if (field.url === "sourceTextAgreed" && typeof field.valueBoolean === "boolean") covered = true;
+    }
+    // Narrative fingerprints prefer the header. Replay permission prefers
+    // the first member. Coverage alone does not license clinical replay.
+    let member: FhirR6Extension | undefined, memberAgreement: FhirR6Extension | undefined;
+    const parts = row?.extension;
+    if (parts) for (let j = 0; j < parts.length; j++) {
+      const field = parts[j];
+      if (field.url === "textFingerprint") member ??= field;
+      else if (field.url === "sourceAgreement") memberAgreement ??= field;
+      else if (field.url === "sourceTextAgreed" && typeof field.valueBoolean === "boolean") covered = true;
+    }
+    text ??= top?.valueString ?? member?.valueString;
+    if (agreement === undefined) {
+      agreement = memberAgreement?.valueBoolean ?? topAgreement?.valueBoolean;
+      if (agreement === undefined && covered) {
+        agreement = false;
+        coverageOnly = true;
+      }
+    }
+    if (text !== undefined && agreement !== undefined) break;
   }
-  return undefined;
+  return { text, agreement, coverageOnly };
+}
+
+export function getDosageSourceTextFingerprint(dosage: Pick<FhirR6Dosage, "extension">): string | undefined {
+  return dosageNarrativeEvidence(dosage).text;
 }
 /** The original clinical baseline stays bound to its original narrative across saves. */
 export function getDosageSourceProjectionFingerprint(dosage: Pick<FhirR6Dosage, "extension">): string | undefined {
@@ -1703,14 +1815,30 @@ export function retainedSourceProjectionFingerprint(dosage: FhirDosage | EzDosag
 export function dosageHasAgreedSourceText(
   dosage: FhirDosage | EzDosage | FhirR6Dosage
 ): boolean {
-  for (const marker of dosage.extension ?? []) {
-    if (marker.url !== DOSAGE_RENDERED_INSTRUCTION_R5_URL) continue;
-    const fields = marker.extension?.find(field => field.url === "row")?.extension ?? marker.extension;
-    const covered = fields?.find(field => field.url === "sourceTextAgreed")?.valueBoolean;
-    if (covered !== undefined) {
-      const text = fields?.find(field => field.url === "textFingerprint")?.valueString;
-      return covered && text !== undefined && text === dosageTextFingerprint(dosage);
+  // A row, when present, owns the coverage pair ahead of header fields.
+  // Preserve first occurrence even when the field has annotations only.
+  const extensions = dosage.extension;
+  if (!extensions?.length) return false;
+  for (let index = 0; index < extensions.length; index++) {
+    const marker = extensions[index];
+    if (marker.url !== DOSAGE_RENDERED_INSTRUCTION_R5_URL || !marker.extension) continue;
+    let fields = marker.extension;
+    let covered: FhirR6Extension | undefined, text: FhirR6Extension | undefined;
+    let local = false;
+    for (let n = 0; n < fields.length; n++) {
+      const field = fields[n];
+      if (!local && field.url === "row") {
+        local = true;
+        if (field.extension) {
+          fields = field.extension;
+          n = -1;
+          covered = text = undefined;
+        }
+      } else if (field.url === "sourceTextAgreed") covered ??= field;
+      else if (field.url === "textFingerprint") text ??= field;
     }
+    if (covered?.valueBoolean !== undefined)
+      return covered.valueBoolean && text?.valueString !== undefined && text.valueString === dosageTextFingerprint(dosage);
   }
   const agreement = getDosageSourceTextAgreement(dosage, false);
   if (agreement === false) return false;
@@ -1722,24 +1850,9 @@ export function dosageHasAgreedSourceText(
 export function getDosageSourceTextAgreement(
   dosage: Pick<FhirR6Dosage, "extension" | "text">, acceptTextEdits = true
 ): boolean | undefined {
-  for (const marker of dosage.extension ?? []) {
-    if (marker.url !== DOSAGE_RENDERED_INSTRUCTION_R5_URL) continue;
-    const row = marker.extension?.find(field => field.url === "row");
-    const agreement = row?.extension?.find(field => field.url === "sourceAgreement")?.valueBoolean ??
-      marker.extension?.find(field => field.url === "sourceAgreement")?.valueBoolean;
-    if (agreement === undefined) {
-      // Coverage alone never licenses clinical source replay.
-      if (row?.extension?.some(field => field.url === "sourceTextAgreed" && typeof field.valueBoolean === "boolean") ||
-          marker.extension?.some(field => field.url === "sourceTextAgreed" && typeof field.valueBoolean === "boolean")) return false;
-      continue;
-    }
-    if (agreement || !acceptTextEdits) return agreement;
-    const text = getDosageSourceTextFingerprint(dosage);
-    // Current text can own its explicit replacement without certifying the
-    // original serialized instruction graph. Replay callers reject edits.
-    return text !== undefined && text !== dosageTextFingerprint(dosage) ? true : false;
-  }
-  return undefined;
+  const { agreement, text, coverageOnly } = dosageNarrativeEvidence(dosage);
+  if (agreement !== false || coverageOnly || !acceptTextEdits) return agreement;
+  return text !== undefined && text !== dosageTextFingerprint(dosage);
 }
 /** Source ownership of an immutable parser row. These flags identify the
  * original HPSG projection; no clinical values are copied or watched. */
@@ -1892,7 +2005,7 @@ export function withDosageEditProvenance<T extends FhirDosage|EzDosage>(
 ): T[] {
   if (!dosages.length) return [];
   const children: FhirExtension[] = instruction !== undefined ? [{ url: "instruction", valueString: instruction }] : [];
-  if (!sourceAgreement || rowSources) children.push({ url: "sourceAgreement", valueBoolean: sourceAgreement });
+  if (!sourceAgreement || rowSources || headerCovered) children.push({ url: "sourceAgreement", valueBoolean: sourceAgreement });
   if (headerCovered) children.push({ url: "sourceTextAgreed", valueBoolean: true });
   const result: T[] = new Array(dosages.length);
   const placeMarker = (row: T, marker: FhirExtension | undefined, baseline: FhirExtension[],
@@ -2467,8 +2580,6 @@ export function retainedDoseRateMatches(
   return matches;
 }
 
-const CONFLICTING_PHASE_CONTEXT = "conflicting-phase";
-
 /** Phase fields whose disagreement can change administration or supply.
  * IDs and non-modifier annotations remain editable without blocking execution.
  * @param step Local phase metadata without dosage components.
@@ -2477,28 +2588,6 @@ export function executablePhaseMetadata(step: NonNullable<CompactCourseRow["step
   const { start, end, count, safety } = step;
   return { start, end, count, safety };
 }
-
-/** Identify unavailable or contradictory context before numeric execution.
- * Parsing, formatting and editing continue to preserve all surviving data.
- * @param course Reconstructed course with typed context markers on its components.
- */
-export function getCourseContextIssue(
-  course: FhirR6DosageInstruction
-): "missing-course-context" | "conflicting-course-phase" | undefined {
-  let missing = false;
-  for (const step of course.step ?? []) for (const component of step.component) {
-    for (const extension of component.modifierExtension ?? []) {
-      if (extension.url !== DOSAGE_DETAILS_R5_URL) continue;
-      for (const child of extension.extension ?? []) {
-        if (child.url !== "missingContext") continue;
-        if (child.valueString === CONFLICTING_PHASE_CONTEXT) return "conflicting-course-phase";
-        if (child.valueString !== undefined) missing = true;
-      }
-    }
-  }
-  return missing ? "missing-course-context" : undefined;
-}
-
 
 /**
  * Shared typed extension codec for local missing fields and course metadata.
@@ -2514,6 +2603,7 @@ interface BridgeField {
   repeated?: boolean;
   extension?: boolean;
   quantity?: true | "simple";
+  instructionCondition?: boolean;
 }
 type BridgeShape = Readonly<Record<string, BridgeField>>;
 
@@ -2682,7 +2772,8 @@ const PREDICATE: Record<string, BridgeField> = {
   kind: { value: "valueCode" }, name: { value: "valueString" },
   operation: { value: "valueCode" }, value: { value: "valueDecimal" },
   unit: { value: "valueString" }, text: { value: "valueString" },
-  expected: { value: "valueBoolean" }, finding: { value: "valueCoding" }
+  expected: { value: "valueBoolean" }, finding: { value: "valueCoding" },
+  wording: { instructionCondition: true }
 };
 PREDICATE.condition = { fields: PREDICATE };
 PREDICATE.conditions = { fields: PREDICATE, repeated: true };
@@ -2737,6 +2828,8 @@ function encodeFields(
         children.push({ url: key, extension: [
           (snapshot ? cloneStructuredValue(extension) : extension) as FhirExtension,
         ] });
+      } else if (field.instructionCondition) {
+        children.push({ ...buildConditionExtension(item as CanonicalInstructionCondition), url: key });
       } else if (field.fields) {
         children.push({ url: key, extension: encodeFields(item as object, field.fields, snapshot, preserveQuantityWire) });
       } else if (field.quantity) {
@@ -2801,6 +2894,8 @@ function decodeFields(
       const extensions = child.extension && !preserveQuantityWire
         ? quantityAnnotationExtensions(child.extension, "r6") : child.extension;
       value = extensions?.[0] && cloneStructuredValue(extensions[0]);
+    } else if (field.instructionCondition) {
+      value = parseConditionExtension(child as FhirExtension);
     } else if (field.fields) {
       // Older saved rateRatio bridges used FHIR Extension.valueRatio.
       // New nested field shapes take precedence when both are present.
@@ -2867,6 +2962,47 @@ function encodeConditionPredicate(condition: MedicationCondition): FhirExtension
  */
 function decodeConditionPredicate(node: FhirR6Extension): unknown {
   return node.extension && node.valueString === undefined ? decodeFields(node.extension, PREDICATE) : undefined;
+}
+
+
+/** The R6 condition owner selects one predicate; every unconsumed field,
+ * duplicate or annotation keeps the entire occurrence under unknown policy. */
+export function isModeledR6ConditionLogic(extension: FhirR6Extension): boolean {
+  if (extension.url !== DOSAGE_CONDITION_R6_LOGIC_URL ||
+      hasOtherOwnField(extension, "extension") || extension.extension?.length !== 1) return false;
+  const predicate = extension.extension[0];
+  if (predicate.url !== "predicate") return false;
+  const modeled = (node: FhirR6Extension): boolean => {
+    if (hasOtherOwnField(node, "extension") || !node.extension) return false;
+    for (let index = 0; index < node.extension.length; index++) {
+      const child = node.extension[index];
+      // The existing decoder below owns declaration membership.
+      const field = PREDICATE[child.url];
+      if (!field) return false;
+      if (!field.repeated) for (let prior = 0; prior < index; prior++)
+        if (node.extension[prior].url === child.url) return false;
+      if (field.fields) {
+        if (!modeled(child)) return false;
+      } else if (field.instructionCondition) {
+        if (!isModeledConditionExtension(child as FhirExtension)) return false;
+      } else if (!field.value || child[field.value] === undefined ||
+          Object.keys(child).some(key => key !== "url" && key !== field.value) ||
+          field.value === "valueCoding" && hasCodingMetadata(child.valueCoding, true)) return false;
+    }
+    return true;
+  };
+  return modeled(predicate) && isMedicationCondition(decodeConditionPredicate(predicate));
+}
+
+/** An enclosing label can narrow the observation independently of the
+ * predicate. Only its own wording or the generated label is redundant. */
+export function conditionLogicCoversWording(condition: MedicationCondition, text: string): boolean {
+  if (condition.kind === "measurement" || condition.kind === "state" || condition.kind === "text")
+    return condition.text?.trim() === text;
+  if (condition.kind !== "not" && condition.conditions.length === 1 &&
+      conditionLogicCoversWording(condition.conditions[0], text)) return true;
+  const locale = inferMedicationLocale(text);
+  return appendClinicalConditionText("", condition, resolveCourseLanguage(locale), locale).trim() === text;
 }
 
 /** Preserve unmatched step metadata as structured source, not JSON text.

@@ -763,7 +763,7 @@ describe("round63 imported member preview ownership", () => {
         expect(rendered).toContain(directions);
         expect(rendered).toContain("Apply 2 patches");
         expect(rendered).toContain("left arm");
-        expect(rendered).toContain("max per administration: 2 patch");
+        expect(rendered).toContain("maximum per administration: 2 patch");
       }
       expect(input).toEqual(original);
     }
@@ -3409,7 +3409,7 @@ describe("round37 interchange phase, limit and source ownership", () => {
       expect(text).toContain("1 g");
       expect(text).toContain("8:00 am");
       expect(text).toContain("across 3 sites");
-      expect(text).toContain("max per period: 2 g / 1 d");
+      expect(text).toContain("maximum: 2 g per 1 day");
       expect(text).toContain(source);
     }
     expect(input).toEqual(before);
@@ -3788,8 +3788,8 @@ describe("round39 external interchange ownership and positional primitives", () 
     expect(preview).toMatch(/\b1 tablet\b/);
     expect(preview).toContain("once daily");
     expect(preview).toContain("2 tab");
-    expect(preview).toContain(scope === "administration" ? "max per administration" :
-      scope === "lifetime" ? "max lifetime" : "max per period");
+    expect(preview).toContain(scope === "administration" ? "maximum per administration" :
+      scope === "lifetime" ? "maximum lifetime" : "maximum");
     expect(row.text).toBe(originalText);
     expect(importCanonicalCourse(row).stages[0].administrations[0].limits![0].amount).toEqual(q(2));
   });
@@ -4458,7 +4458,7 @@ describe("round42 interop current public contracts", () => {
     expect(imported.longText).toBe(direct);
     for (const preview of [imported.shortText, imported.longText, direct]) {
       expect(preview).toContain(text);
-      expect(preview).toContain("max per administration: 10 mL");
+      expect(preview).toContain("maximum per administration: 10 mL");
     }
     const r6 = toDosageDetails([row]), returned = toFhirR5Dosages(r6)[0];
     expect(importCanonicalCourse(row).stages[0].administrations[0].amounts).toBeUndefined();
@@ -4618,12 +4618,12 @@ describe("round43 live editable exclusions and safety metadata", () => {
     const imported = fromFhirDosage(row, options);
     for (const text of [formatSig(row, "short", options), formatSig(row, "long", options),
       imported.shortText, imported.longText]) {
-      expect(text).toContain("max per administration: 2 tab");
+      expect(text).toContain("maximum per administration: 2 tab");
       expect(text).toMatch(/1 tab(?:let)?/u);
     }
     expect(JSON.stringify(row)).toBe(before);
     expect(formatSig(row, "long", { locale: "en", realizationMode: "roundtrip" }).split("; original directions: "))
-      .toEqual(["Current: Use 1 tablet once daily; max per administration: 2 tab", row.text]);
+      .toEqual(["Current: Use 1 tablet once daily; maximum per administration: 2 tablets", row.text]);
   });
 
   it.each([false, true])("keeps period text at its own Ratio-list position (reordered %s)", reordered => {
@@ -4795,7 +4795,7 @@ describe("round44 interop ownership", () => {
     row.text = "Use the dextrose carrier per the agreed infusion plan";
     const authored = persist(row);
     expect(dosageMatchesSavedProjection(row)).toBe(false);
-    const expected = "Infuse 20 mg once over 2 hours; max per period: 100 mg / 1 d; Rate: 100 mL dextrose / 2 h";
+    const expected = "Infuse 20 mg once over 2 hours; maximum: 100 mg per 1 day; Rate: 100 mL dextrose / 2 h";
     for (const realizationMode of ["normalized", "roundtrip"] as const) {
       const preview = "Current: " + expected + "; original directions: " + row.text;
       expect(formatSig(row, "long", { locale: "en", realizationMode })).toBe(preview);
@@ -5077,7 +5077,7 @@ describe("round45 public interop preservation", () => {
         expect(text).not.toContain(locale === "en" ? "below" : "ใต้หู");
         expect(text).toContain("1 g");
         expect(text).toContain(locale === "en" ? "8:00 am" : "08:00");
-        expect(text).toContain("max per period: 2 g / 1 d");
+        expect(text).toContain(locale === "en" ? "maximum: 2 g per 1 day" : "สูงสุด 2 gต่อ 1 วัน");
         expect(text).toContain(source.text!);
       }
     }
@@ -6417,5 +6417,62 @@ describe("review89 declared R6 opaque extension choice", () => {
       expect(projected.fhirNext.step![0].component[0].extension).toContainEqual(extension);
     }
     expect(source).toEqual(before);
+  });
+});
+
+
+describe("FULL621260 supplied compound operator annotations", () => {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+  it.each(["all", "any", "not"] as const)("retains the complete %s operator and unknown children in fresh FHIR", operator => {
+    const operatorField: FhirExtension = { url: "operator", valueCode: operator, _valueCode: {
+      id: "operator-value", extension: [{ url: "urn:clinic:operator-note", valueString: "Keep this operator note" }]
+    } };
+    const unknown: FhirExtension = { url: "urn:clinic:condition-note",
+      extension: [{ url: "note", valueString: "Keep this condition note" }] };
+    const leaf = (text: string): FhirExtension => ({ url: "condition", extension: [
+      { url: "role", valueCode: "condition" }, { url: "text", valueString: text }
+    ] });
+    const marker: FhirExtension = { url: MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL, extension: [
+      { url: "sourceText", valueString: operator === "all" ? "Call if dizzy and nauseated" :
+        operator === "any" ? "Call if dizzy or nauseated" : "Call if not dizzy" }, { url: "sourceLocale", valueCode: "en" },
+      { url: "action", extension: [
+        { url: "force", valueCode: AdviceForce.Instruction }, { url: "predicateLemma", valueString: "call" },
+        { url: "predicateDisplay", valueString: "Call" }, { url: "sourceText", valueString: "Call" },
+        { url: "spanStart", valueInteger: 0 }, { url: "spanEnd", valueInteger: 4 }
+      ] },
+      { url: "graphRelation", extension: [
+        { url: "kind", valueCode: "if" }, { url: "toActionIndex", valueInteger: 0 },
+        { url: "condition", extension: [operatorField, leaf("dizzy"),
+          ...(operator === "not" ? [] : [leaf("nauseated")]), unknown] }
+      ] }
+    ] };
+    const input: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 5, unit: "mg" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } },
+      extension: [marker] };
+    const saved = fresh(input), native = importCanonicalCourse(fresh(input));
+    for (const value of [native, fresh([input]), fresh(projectCanonicalCourse(native).fhirNext)]) {
+      const before = fresh(value), course = importCanonicalCourse(value), member = course.stages[0].administrations[0];
+      const graph = member.syntax!.instructionGraph!, condition = graph.relations![0].condition!;
+      expect(condition).toMatchObject({ operator });
+      if ("operator" in condition) {
+        expect(condition.operands).toHaveLength(operator === "not" ? 1 : 2);
+        expect(condition.sourceExtensions).toContainEqual(operatorField);
+        expect(condition.sourceExtensions).toContainEqual(unknown);
+      }
+      const written = buildInstructionGraphExtension(graph)!;
+      const fields = written.extension!.find(child => child.url === "graphRelation")!.extension!
+        .find(child => child.url === "condition")!.extension!;
+      expect(fields.find(child => child.url === "operator")).toEqual(operatorField);
+      expect(fields.filter(child => child.url === unknown.url)).toEqual([unknown]);
+      expect(member.amounts![0].quantity).toMatchObject({ value: 5, unit: "mg" });
+      expect(nextDueDoses(value, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: value, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 10, unit: "mg" });
+      for (const locale of ["en", "th"]) for (const style of ["short", "long"] as const)
+        expect(formatSig(value, style, { locale, realizationMode: "normalized" })).toContain("5");
+      expect(value).toEqual(before);
+    }
+    expect(input).toEqual(saved);
   });
 });

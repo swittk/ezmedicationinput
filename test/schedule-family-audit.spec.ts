@@ -2362,6 +2362,61 @@ describe("explicit daily clock windows constrain an interval rather than becomin
 
 });
 
+describe("FULL6207383981 registered suffix clock windows", () => {
+  const options = {
+    from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 4
+  };
+  it.each([
+    ["th", "รับประทาน 1 เม็ด วันละครั้ง ระหว่าง 8 นาฬิกา และ 20 นาฬิกา"],
+    ["th", "รับประทาน 1 เม็ด วันละครั้ง ระหว่าง 08:00 และ 20:00"],
+    ["en", "Take 1 tablet once daily between 08:00 and 20:00"]
+  ])("keeps one daily dose within the complete window in %s: %s", (locale, source) => {
+    const parsed = parseSig(source, { locale }), original = JSON.stringify(parsed);
+    for (const input of [parsed.meta.canonical.course!,
+      structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(members[0].schedule?.recurrence).toMatchObject({
+        frequency: 1, period: 1, periodUnit: "d",
+        clockWindow: { start: "08:00:00", end: "20:00:00", endInclusive: true }
+      });
+      expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(nextDueDoses(input, options)).toEqual([
+        "2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00",
+        "2027-01-06T08:00:00+00:00", "2027-01-07T08:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 4, unit: "tab", quantityKind: "scheduled" });
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toContain("once daily only between 08:00 and 20:00");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+        .toContain("วันละครั้ง เฉพาะช่วงเวลา 08:00–20:00");
+      expect(course.instruction).toBe(source);
+      expect(JSON.stringify(input)).toBe(before);
+    }
+    expect(JSON.stringify(parsed)).toBe(original);
+  });
+  it("keeps an actual suffix-clock list as two administrations", () => {
+    const source = "รับประทาน 1 เม็ด เวลา 8 นาฬิกา และ 20 นาฬิกา";
+    const parsed = parseSig(source, { locale: "th" });
+    for (const input of [parsed.meta.canonical.course!,
+      structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)), structuredClone(parsed.fhirNext)]) {
+      const course = importCanonicalCourse(input), member = course.stages[0].administrations[0];
+      expect(member.schedule?.recurrence?.clockWindow).toBeUndefined();
+      expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
+      expect(nextDueDoses(input, options)).toEqual([
+        "2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00",
+        "2027-01-05T08:00:00+00:00", "2027-01-05T20:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 4, durationUnit: "d" }))
+        .toMatchObject({ totalUnits: 8, unit: "tab" });
+      expect(course.instruction).toBe(source);
+    }
+  });
+});
+
 describe("typed activity-day complement ownership", () => {
   const orderedAt = "2026-11-02T00:00:00+07:00";
   const options = {

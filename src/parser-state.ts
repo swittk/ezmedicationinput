@@ -9,6 +9,7 @@ import {
   CanonicalDoseRange,
   CanonicalPrnReasonExpr,
   CanonicalSigClause,
+  CanonicalScheduleExpr,
   EventTiming,
   FhirCoding,
   FhirDayOfWeek,
@@ -54,6 +55,17 @@ export class ParserState {
   relativeAdministrationInterval?: { value: number; unit: FhirPeriodUnit };
   /** Selected civil onset, lowered into the existing native boundary owner. */
   relativePhaseStart?: CanonicalBoundary;
+  /** Authored choice identity when inherited timing omits phase-local bounds. */
+  eventAlternativeSource?: NonNullable<CanonicalScheduleExpr["eventAlternatives"]>[number];
+  /** Parse-only identity retained when a named target partitions event options. */
+  eventAlternativeProjection?: {
+    source: NonNullable<CanonicalScheduleExpr["eventAlternatives"]>[number];
+    alternativeIndex?: number;
+    /** Complete authored option count; cloned daughters keep this cardinality. */
+    alternativeCount: number;
+    /** Recurrence before a targeted weekday hold partitions its options. */
+    sourceDays?: CanonicalScheduleExpr["dayOfWeek"];
+  };
   clauses: CanonicalSigClause[];
   private clause: CanonicalSigClause;
 

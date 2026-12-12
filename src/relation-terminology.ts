@@ -58,6 +58,8 @@ export interface AdviceRelationDefinition {
   relation: AdviceRelation;
   semanticClass: string;
   grammar: AdviceRelationGrammarFeatures;
+  /** Scoped to a complete event-relative duration constituent. */
+  eventOffsetSurfaces?: string[];
   actionSurfaces: string[];
   adviceSurfaces: string[];
   sequenceMarkerSurfaces: string[];
@@ -93,6 +95,7 @@ interface SourceAdviceRelation {
   relation: string;
   semanticClass?: string;
   grammar?: AdviceRelationGrammarFeatures;
+  eventOffsetSurfaces?: string[];
   actionSurfaces?: string[];
   adviceSurfaces?: string[];
   sequenceMarkerSurfaces?: string[];
@@ -196,6 +199,7 @@ const ADVICE_DEFINITIONS: AdviceRelationDefinition[] = (rawSource.adviceRelation
     relation,
     semanticClass: entry.semanticClass?.trim() || "relation",
     grammar: { ...(entry.grammar ?? {}) },
+    ...(entry.eventOffsetSurfaces ? { eventOffsetSurfaces: [...entry.eventOffsetSurfaces] } : {}),
     actionSurfaces: [...(entry.actionSurfaces ?? [])],
     adviceSurfaces: [...(entry.adviceSurfaces ?? [])],
     sequenceMarkerSurfaces: [...(entry.sequenceMarkerSurfaces ?? [])],
@@ -207,6 +211,7 @@ const ADVICE_DEFINITIONS: AdviceRelationDefinition[] = (rawSource.adviceRelation
 });
 
 const ADVICE_BY_RELATION = new Map<AdviceRelation, AdviceRelationDefinition>();
+const EVENT_OFFSET_RELATION_BY_SURFACE = new Map<string, AdviceRelation>();
 const ACTION_RELATION_INDEX = new Map<string, AdviceRelation[]>();
 const ADVICE_RELATION_BY_SURFACE = new Map<string, AdviceRelation>();
 const ACTION_SEQUENCE_MARKERS_INTERNAL = new Set<string>();
@@ -260,6 +265,8 @@ function registerLocaleLexeme(
 for (const definition of ADVICE_DEFINITIONS) {
   if (ADVICE_BY_RELATION.has(definition.relation)) throw new Error(`Duplicate AdviceRelation ${definition.relation}`);
   ADVICE_BY_RELATION.set(definition.relation, definition);
+  for (const surface of definition.eventOffsetSurfaces ?? [])
+    EVENT_OFFSET_RELATION_BY_SURFACE.set(normalize(surface), definition.relation);
   for (const surface of definition.actionSurfaces) {
     pushRelationCandidate(ACTION_RELATION_INDEX, surface, definition.relation);
   }
@@ -453,7 +460,13 @@ const BODY_SITE_BY_SURFACE = new Map<string, BodySiteRelationDefinition>();
 const BODY_SITE_BY_CANONICAL = new Map<string, BodySiteRelationDefinition>();
 const BODY_SITE_LOCATIVE_RELATIONS_INTERNAL = new Set<BodySiteLocativeRelation>();
 const BODY_SITE_LOCATIVE_RELATION_ALIASES_INTERNAL = new Map<string, string>();
-const BODY_SITE_LOCATIVE_RELATION_PHRASES_INTERNAL = new Map<string, string>();
+interface LocativePhrase {
+  readonly parts: readonly string[];
+  readonly canonical: string;
+}
+const locativePhrases = new Map<string, LocativePhrase[]>();
+export const LOCATIVE_PHRASES_BY_FIRST: ReadonlyMap<string, readonly LocativePhrase[]> = locativePhrases;
+const locativeParts: string[][] = [];
 const BODY_SITE_SPATIAL_RELATION_CODINGS_INTERNAL = new Map<string, FhirCoding>();
 const BODY_SITE_LOCATIVE_LEAD_TOKENS_INTERNAL = new Set<string>();
 
@@ -474,7 +487,13 @@ for (const definition of BODY_SITE_DEFINITIONS) {
       const parts = alias.split(/\s+/u);
       BODY_SITE_LOCATIVE_LEAD_TOKENS_INTERNAL.add(parts[0]);
       if (parts.length === 1) BODY_SITE_LOCATIVE_RELATION_ALIASES_INTERNAL.set(alias, definition.canonical);
-      else BODY_SITE_LOCATIVE_RELATION_PHRASES_INTERNAL.set(alias, definition.canonical);
+      else if (!existing) {
+        locativeParts.push(parts);
+        const phrase = { parts, canonical: definition.canonical };
+        const group = locativePhrases.get(parts[0]);
+        if (group) group.push(phrase);
+        else locativePhrases.set(parts[0], [phrase]);
+      }
     }
     if (definition.coding) BODY_SITE_SPATIAL_RELATION_CODINGS_INTERNAL.set(alias, cloneCoding(definition.coding)!);
   }
@@ -516,8 +535,7 @@ export const BODY_SITE_LOCATIVE_RELATIONS: ReadonlySet<BodySiteLocativeRelation>
   BODY_SITE_LOCATIVE_RELATIONS_INTERNAL;
 export const BODY_SITE_LOCATIVE_RELATION_ALIASES: ReadonlyMap<string, string> =
   BODY_SITE_LOCATIVE_RELATION_ALIASES_INTERNAL;
-export const BODY_SITE_LOCATIVE_RELATION_PHRASES: ReadonlyMap<string, string> =
-  BODY_SITE_LOCATIVE_RELATION_PHRASES_INTERNAL;
+export const BODY_SITE_LOCATIVE_RELATION_TOKEN_PARTS: readonly (readonly string[])[] = locativeParts;
 export const BODY_SITE_SPATIAL_RELATION_CODINGS: ReadonlyMap<string, FhirCoding> =
   BODY_SITE_SPATIAL_RELATION_CODINGS_INTERNAL;
 export const BODY_SITE_LOCATIVE_LEAD_TOKENS: ReadonlySet<string> =
@@ -587,4 +605,13 @@ export function getRelationSplitPrefixes(locale: string): string[] {
     }
   }
   return Array.from(result).sort((left, right) => right.length - left.length);
+}
+
+/** Providers select canonical operators before the grammar binds a duration. */
+export function eventOffsetOperatorNames(): IterableIterator<string> {
+  return EVENT_OFFSET_RELATION_BY_SURFACE.keys();
+}
+
+export function resolveEventOffsetRelationSurface(canonical: string | undefined): AdviceRelation | undefined {
+  return canonical === undefined ? undefined : EVENT_OFFSET_RELATION_BY_SURFACE.get(normalize(canonical));
 }

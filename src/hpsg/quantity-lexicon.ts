@@ -1,13 +1,14 @@
 import { LexKind } from "../lexer/token-types";
+import lexicalVocabulary from "./lexical-classes.json";
 import type { Token } from "../parser-state";
 import type { CanonicalDoseRange, ParseOptions } from "../types";
 import { normalizeUnit } from "../unit-lexicon";
 import { isMedicationAdministrationMethod } from "./method-lexicon";
 import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
 import {
-  normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
+  quantityTokenAvailable, normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
   additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt, compactMillionDoseNumber,
-  DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_UNIT_CONNECTORS, COMPOUND_DOSE_UNITS,
+  DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_UNIT_CONNECTORS, type COMPOUND_DOSE_UNITS,
   ACTION_SEQUENCE_MARKERS, HARD_SEGMENT_BOUNDARY_TOKENS, coordinationConnectorKind, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS
 } from "./lexical-classes";
 
@@ -21,11 +22,7 @@ export interface QuantityLexicalContext {
   clinicalCache?: { quantityLookahead?: ReadonlyMap<number, readonly HpsgSign[]> };
 }
 
-export function quantityTokenAvailable(context: QuantityLexicalContext, index: number): boolean {
-  const token = context.tokens[index];
-  return Boolean(token && index < (context.limit ?? context.tokens.length) &&
-    !context.state?.consumed.has(token.index));
-}
+export { quantityTokenAvailable } from "./lexical-classes";
 
 export function doseNumberValue(token: Token | undefined): number | undefined {
   if (!token) return undefined;
@@ -59,10 +56,16 @@ export function doseUnitIndexAfter(context: QuantityLexicalContext, start: numbe
 }
 
 const compoundDoseUnitsByHead = new Map<string, typeof COMPOUND_DOSE_UNITS>();
-for (const definition of COMPOUND_DOSE_UNITS) {
+// Build this data index without depending on the grammar module's initialization.
+for (const definition of lexicalVocabulary.compoundDoseUnits) {
   const definitions = compoundDoseUnitsByHead.get(definition.head) ?? [];
   definitions.push(definition);
   compoundDoseUnitsByHead.set(definition.head, definitions);
+}
+
+/** Reuse the declared head index before entering context-dependent compound matching. */
+export function hasCompoundDoseUnitHead(lower: string): boolean {
+  return compoundDoseUnitsByHead.has(lower);
 }
 
 /** Explicit compound medication units share one declared lexical span. Context-

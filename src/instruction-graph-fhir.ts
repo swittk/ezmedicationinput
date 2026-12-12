@@ -2,6 +2,7 @@ import { equalStructuredValues } from "./stable-structure";
 import { DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, QUANTITY_OPERATOR_SOURCE_URL, quantityCodingForWire, quantityFromWire, quantityAnnotationExtensions, quantityPrimitiveForR5, simpleQuantityForR5 } from "./fhir-quantity-operator";
 import {
   AdviceArgument,
+  AdviceClockLimit,
   AdviceArgumentRole,
   AdviceForce,
   AdviceFrame,
@@ -14,11 +15,15 @@ import {
   CanonicalInstructionRelation,
   CanonicalSourceSpan,
   FhirCoding,
+  FhirR6Coding,
+  FhirR6PrimitiveElement,
   FhirExtension,
   FhirR6Extension
 } from "./types";
 import {
+  getPrimitiveTranslation,
   getPrimitiveTranslations,
+  buildTranslationPrimitiveElement,
   mergeTranslationPrimitiveElement
 } from "./fhir-translations";
 import relationTerms from "./relation-terminology.json";
@@ -95,8 +100,8 @@ function readCoding(value: FhirCoding | undefined): FhirCoding | undefined {
   if (!value) return undefined;
   const translations = getPrimitiveTranslations(value._display);
   if (!translations) return value;
-  const coding = { ...value };
-  coding.i18n = { ...value.i18n, ...translations };
+  const coding = Object.assign({}, value);
+  coding.i18n = value.i18n ? Object.assign({}, value.i18n, translations) : translations;
   return coding;
 }
 
@@ -132,7 +137,8 @@ function addFieldSources(parts: FhirExtension[], sources: FhirExtension[] | unde
   for (const source of quantityAnnotationExtensions(sources, "r5")) {
     // Uninterpreted repeated components retain their own occurrence; they do
     // not annotate the first independently understood component.
-    if (source.url === "component" || source.url === "predicateComponent") { parts.push(source); continue; }
+    if (source.url === "component" || source.url === "predicateComponent" ||
+        source.url === "beforeClockOption" || source.url === "afterClockOption" || source.url === "clockWindowOption") { parts.push(source); continue; }
     let index = -1;
     const optionalField = source.url === "normalized" || source.url === "conceptId" || source.url === "quantity";
     const translation = source.url === "translation" || source.url === "predicateTranslation";
@@ -166,31 +172,12 @@ function addFieldSources(parts: FhirExtension[], sources: FhirExtension[] | unde
   }
 }
 
-function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
-  const nested: FhirExtension[] = [];
-  add(nested, valueCode("role", argument.role));
-  const sourceRelation = addRelation(nested, "relation", argument.relation, argument.sourceRelationCoding);
-  add(nested, valueString("text", argument.text || undefined));
-  add(nested, valueString("normalized", argument.normalized));
-  add(nested, valueString("conceptId", argument.conceptId));
-  add(nested, valueInteger("administrationTargetCount", argument.administrationTargetCount));
-  add(nested, valueCoding("coding", argument.coding));
-  for (const coding of argument.codings ?? []) {
-    nested.push({ url: "argumentCoding", valueCoding: wireCoding(coding) });
-  }
-  for (const component of argument.components ?? []) {
-    const parts: FhirExtension[] = [
-      { url: "role", valueCode: component.role },
-      { url: "text", valueString: component.text }
-    ];
-    add(parts, valueCoding("coding", component.coding));
-    addFieldSources(parts, component.sourceExtensions);
-    nested.push({ ...(component.sourceId ? { id: component.sourceId } : {}), url: "component", extension: parts });
-  }
-  if (argument.span) {
-    add(nested, valueInteger("spanStart", argument.span.start));
-    add(nested, valueInteger("spanEnd", argument.span.end));
-  }
+function clockLimitExtension(limit: AdviceClockLimit): FhirExtension {
+  const url = limit.relation === AdviceRelation.Before ? "beforeClockOption" : "afterClockOption";
+  return { ...limit.source, url, valueTime: limit.time };
+}
+
+function appendArgumentQuantity(nested: FhirExtension[], argument: Pick<AdviceArgument, "quantity">): void {
   if (argument.quantity) {
     const quantity: FhirExtension[] = [];
     let displacedFields: FhirExtension[] | undefined;
@@ -251,8 +238,56 @@ function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
       quantity.push(...(simpleQuantityForR5({ comparator: argument.quantity.comparator,
         _comparator: argument.quantity.comparatorElement, extension: extensions })?.extension ?? []));
     }
-    nested.push({ url: "quantity", extension: quantity });
+    const wrapper: FhirExtension = { url: "quantity", extension: quantity };
+    if (argument.quantity.id !== undefined) wrapper.id = argument.quantity.id;
+    nested.push(wrapper);
   }
+}
+
+function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
+  const nested: FhirExtension[] = [];
+  add(nested, valueCode("role", argument.role));
+  const sourceRelation = addRelation(nested, "relation", argument.relation, argument.sourceRelationCoding);
+  add(nested, valueString("text", argument.text || undefined));
+  add(nested, valueString("normalized", argument.normalized));
+  if (argument.clockAlternatives) for (const option of argument.clockAlternatives) {
+    const first = clockLimitExtension(option);
+    if (!option.quantity && !option.and?.length && !option.windowId && !option.windowExtensions) nested.push(first);
+    else {
+      // Each measure immediately follows the limit it qualifies. A bare
+      // option keeps the original simple valueTime representation.
+      const extension = [first];
+      if (option.quantity) appendArgumentQuantity(extension, option);
+      for (const limit of option.and ?? []) {
+        extension.push(clockLimitExtension(limit));
+        if (limit.quantity) appendArgumentQuantity(extension, limit);
+      }
+      if (option.windowExtensions) extension.push(...option.windowExtensions);
+      const field: FhirExtension = { url: "clockWindowOption", extension };
+      if (option.windowId) field.id = option.windowId;
+      nested.push(field);
+    }
+  }
+  add(nested, valueString("conceptId", argument.conceptId));
+  add(nested, valueInteger("administrationTargetCount", argument.administrationTargetCount));
+  add(nested, valueCoding("coding", argument.coding));
+  for (const coding of argument.codings ?? []) {
+    nested.push({ url: "argumentCoding", valueCoding: wireCoding(coding) });
+  }
+  for (const component of argument.components ?? []) {
+    const parts: FhirExtension[] = [
+      { url: "role", valueCode: component.role },
+      { url: "text", valueString: component.text }
+    ];
+    add(parts, valueCoding("coding", component.coding));
+    addFieldSources(parts, component.sourceExtensions);
+    nested.push({ ...(component.sourceId ? { id: component.sourceId } : {}), url: "component", extension: parts });
+  }
+  if (argument.span) {
+    add(nested, valueInteger("spanStart", argument.span.start));
+    add(nested, valueInteger("spanEnd", argument.span.end));
+  }
+  if (argument.quantity) appendArgumentQuantity(nested, argument);
   for (const locale of Object.keys(argument.i18n ?? {})) {
     const translated = argument.i18n?.[locale];
     if (!translated) continue;
@@ -403,6 +438,7 @@ function appendGraphSourceSpans(
       { url: "text", valueString: span.text }
     ];
     for (const tokenIndex of span.tokenIndices ?? []) fields.push({ url: "tokenIndex", valueInteger: tokenIndex });
+    if (span.coordination) add(fields, valueCode("coordination", span.coordination));
     addFieldSources(fields, span.sourceExtensions);
     nested.push({ url, ...(span.sourceId !== undefined ? { id: span.sourceId } : {}), extension: fields });
   }
@@ -463,6 +499,7 @@ export function buildInstructionGraphExtension(
     add(relationNested, valueString("text", relation.text));
     if (relation.condition) relationNested.push(buildConditionExtension(relation.condition));
     if (relation.conditionTiming) relationNested.push({ ...buildArgumentExtension(relation.conditionTiming), url: "conditionTiming" });
+    add(relationNested, valueBoolean("targetBindingComplete", relation.targetBindingComplete));
     if (relation.span) {
       add(relationNested, valueInteger("spanStart", relation.span.start));
       add(relationNested, valueInteger("spanEnd", relation.span.end));
@@ -503,33 +540,55 @@ function firstRelation(coding:FhirCoding|undefined,raw:string|undefined):AdviceR
 function parseTranslationNode(extension: FhirExtension): { locale?: string; text?: string; source: boolean } {
   let locale: FhirExtension | undefined, text: FhirExtension | undefined;
   let source = hasFieldMetadata(extension, "extension");
-  for (const node of extension.extension ?? []) switch (node.url) {
-    case "locale":
-      if (!locale) locale = node;
-      if (hasFieldMetadata(node, "valueCode")) source = true;
-      break;
-    case "text":
-      if (!text) text = node;
-      if (hasFieldMetadata(node, "valueString")) source = true;
-      break;
-    default: source = true;
+  const fields = extension.extension;
+  if (fields) for (let index = 0; index < fields.length; index++) {
+    const node = fields[index];
+    switch (node.url) {
+      case "locale":
+        if (!locale) locale = node;
+        if (hasFieldMetadata(node, "valueCode")) source = true;
+        break;
+      case "text":
+        if (!text) text = node;
+        if (hasFieldMetadata(node, "valueString")) source = true;
+        break;
+      default: source = true;
+    }
   }
   return { locale: locale?.valueCode, text: text?.valueString, source };
 }
-function hasFieldMetadata(field: FhirExtension, valueKey: string): boolean {
+function hasFieldMetadata(field: FhirExtension | FhirR6Extension, valueKey: string): boolean {
   for (const key in field) if (key !== "url" && key !== valueKey) return true;
   return false;
 }
 
-function hasCodingMetadata(coding: FhirCoding | undefined): boolean {
+export function hasCodingMetadata(coding: FhirCoding | FhirR6Coding | undefined, modeledDisplay = false): boolean {
   if (!coding) return false;
   for (const key in coding) {
     switch (key) {
       case "system": case "version": case "code": case "display": case "userSelected": case "i18n": break;
+      case "_display": if (modeledDisplay && isModeledDisplayTranslation(coding._display)) break;
       default: return true;
     }
   }
   return false;
+}
+
+
+/** The established translation codec must account for the complete companion.
+ * A recognized translation never licenses unrelated annotation siblings. */
+function isModeledDisplayTranslation(element: FhirR6PrimitiveElement | undefined): boolean {
+  if (!element || Object.keys(element).some(key => key !== "extension")) return false;
+  const rebuilt = buildTranslationPrimitiveElement(getPrimitiveTranslations(element));
+  if (!rebuilt || !equalStructuredValues(element, rebuilt)) return false;
+  for (const entry of element.extension ?? []) {
+    if (hasFieldMetadata(entry, "extension")) return false;
+    for (const field of entry.extension ?? []) {
+      const valueKey = Object.keys(field).find(key => key.startsWith("value"));
+      if (!valueKey || hasFieldMetadata(field, valueKey)) return false;
+    }
+  }
+  return true;
 }
 
 /** Keep only recognized-field metadata; the typed quantity owns its value. */
@@ -539,84 +598,91 @@ function quantityFieldMetadata(field: FhirExtension | undefined, valueKey: "valu
   return metadata;
 }
 
-function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefined {
-  let role:FhirExtension|undefined,text:FhirExtension|undefined,relation:FhirExtension|undefined,
-    relationCoding:FhirExtension|undefined,normalized:FhirExtension|undefined,concept:FhirExtension|undefined,
-    coding:FhirExtension|undefined,administrationTargetCount:FhirExtension|undefined,
-    spanStart:FhirExtension|undefined,spanEnd:FhirExtension|undefined,
-    quantity:FhirExtension|undefined;
-  const codings:FhirCoding[]=[],components:NonNullable<AdviceArgument["components"]>=[];
-  let i18n:Record<string,string>|undefined,sourceExtensions:FhirExtension[]|undefined;
-  let codingSources: FhirExtension[] | undefined;
-  for(const entry of extension.extension??[])switch(entry.url){
-    case "role":
-      if(!role)role=entry;
-      if(hasFieldMetadata(entry,"valueCode"))(sourceExtensions??=[]).push(entry);
-      break;
-    case "text":
-      if(!text)text=entry;
-      if(hasFieldMetadata(entry,"valueString"))(sourceExtensions??=[]).push(entry);
-      break;
-    case "relation":
-      if(!relation)relation=entry;
-      if(hasFieldMetadata(entry,"valueCode"))(sourceExtensions??=[]).push(entry);
-      break;
-    case "relationCoding":
-      if(!relationCoding)relationCoding=entry;
-      if(hasFieldMetadata(entry,"valueCoding"))(sourceExtensions??=[]).push(entry);
-      break;
-    case "normalized":
-      if(!normalized)normalized=entry;
-      if(hasFieldMetadata(entry,"valueString"))(sourceExtensions??=[]).push(entry);
-      break;
-    case "conceptId":
-      if(!concept)concept=entry;
-      if(hasFieldMetadata(entry,"valueString"))(sourceExtensions??=[]).push(entry);
-      break;
-    case "coding":
-      if(!coding)coding=entry;
-      if(hasFieldMetadata(entry,"valueCoding")||hasCodingMetadata(entry.valueCoding))(sourceExtensions??=[]).push(entry);
-      break;
-    case "administrationTargetCount":
-      if(!administrationTargetCount)administrationTargetCount=entry;
-      if(hasFieldMetadata(entry,"valueInteger"))(sourceExtensions??=[]).push(entry);
-      break;
-    case "spanStart":
-      if(!spanStart)spanStart=entry;
-      if(hasFieldMetadata(entry,"valueInteger"))(sourceExtensions??=[]).push(entry);
-      break;
-    case "spanEnd":
-      if(!spanEnd)spanEnd=entry;
-      if(hasFieldMetadata(entry,"valueInteger"))(sourceExtensions??=[]).push(entry);
-      break;
-    case "quantity":
-      if(!quantity)quantity=entry;
-      if(hasFieldMetadata(entry,"extension"))(sourceExtensions??=[]).push(entry);
-      break;
-    case "argumentCoding": {
-      const value = readCoding(entry.valueCoding);
-      if (value) {
-        if (codingSources || hasFieldMetadata(entry, "valueCoding")) {
-          if (!codingSources) {
-            codingSources = [];
-            for (const coding of codings) codingSources.push({ url: "argumentCoding", valueCoding: coding });
-          }
-          codingSources.push(entry);
-        }
-        codings.push(value);
+function parseArgumentQuantity(quantity: FhirExtension): AdviceArgument["quantity"] {
+  let value: FhirExtension | undefined,
+    low: FhirExtension | undefined,
+    high: FhirExtension | undefined,
+    unit: FhirExtension | undefined;
+  let comparatorExtensions: FhirR6Extension[] | undefined;
+  const quantityFields = quantity.extension;
+  if (quantityFields)
+    for (let quantityIndex = 0; quantityIndex < quantityFields.length; quantityIndex++) {
+      const field = quantityFields[quantityIndex];
+      switch (field.url) {
+        case "value":
+          if (!value) value = field;
+          break;
+        case "low":
+          if (!low) low = field;
+          break;
+        case "high":
+          if (!high) high = field;
+          break;
+        case "unit":
+          if (!unit) unit = field;
+          break;
+        default:
+          // The quantity decoder owns operators; unfamiliar annotations remain
+          // retained data beside them and must survive a graph rebuild.
+          (comparatorExtensions ??= []).push(field);
+          break;
       }
-      break;
     }
-    case "translation": {
-      const value = parseTranslationNode(entry);
-      if (value.locale && value.text) (i18n ??= {})[value.locale] = value.text;
-      if (value.source) (sourceExtensions ??= []).push(entry);
-      break;
-    }
-    case "component":{
-      let componentRole:FhirExtension|undefined,componentText:FhirExtension|undefined,componentCoding:FhirExtension|undefined;
-      let componentSource:FhirExtension[]|undefined;
-      for(const part of entry.extension??[])switch(part.url){
+  const amount = value?.valueDecimal,
+    lower = low?.valueDecimal,
+    upper = high?.valueDecimal,
+    units = unit?.valueString;
+  const valueMetadata = quantityFieldMetadata(value, "valueDecimal"),
+    lowMetadata = quantityFieldMetadata(low, "valueDecimal"),
+    highMetadata = quantityFieldMetadata(high, "valueDecimal"),
+    unitMetadata = quantityFieldMetadata(unit, "valueString");
+  let fieldMetadata: NonNullable<AdviceArgument["quantity"]>["fieldMetadata"];
+  if (valueMetadata || lowMetadata || highMetadata || unitMetadata) {
+    fieldMetadata = {};
+    if (valueMetadata) fieldMetadata.value = valueMetadata;
+    if (lowMetadata) fieldMetadata.low = lowMetadata;
+    if (highMetadata) fieldMetadata.high = highMetadata;
+    if (unitMetadata) fieldMetadata.unit = unitMetadata;
+  }
+  const current = comparatorExtensions ? quantityFromWire({ extension: comparatorExtensions }) : undefined;
+  const comparator = current?.comparator,
+    comparatorElement = current?._comparator;
+  comparatorExtensions = current?.extension;
+  if (
+    amount !== undefined ||
+    lower !== undefined ||
+    upper !== undefined ||
+    units !== undefined ||
+    comparator !== undefined ||
+    comparatorElement ||
+    comparatorExtensions?.length ||
+    fieldMetadata
+  ) {
+    const parsed: NonNullable<AdviceArgument["quantity"]> = {
+      value: amount,
+      range: lower !== undefined || upper !== undefined ? { low: lower, high: upper } : undefined,
+      unit: units
+    };
+    if (quantity.id !== undefined) parsed.id = quantity.id;
+    if (comparator) parsed.comparator = comparator;
+    if (comparatorElement) parsed.comparatorElement = comparatorElement;
+    if (comparatorExtensions) parsed.comparatorExtensions = comparatorExtensions;
+    if (fieldMetadata) parsed.fieldMetadata = fieldMetadata;
+    return parsed;
+  }
+  return undefined;
+}
+
+function parseArgumentComponent(entry: FhirExtension): NonNullable<AdviceArgument["components"]>[number] | undefined {
+  let componentRole: FhirExtension | undefined,
+    componentText: FhirExtension | undefined,
+    componentCoding: FhirExtension | undefined;
+  let componentSource: FhirExtension[] | undefined;
+  const componentFields = entry.extension;
+  if (componentFields)
+    for (let componentIndex = 0; componentIndex < componentFields.length; componentIndex++) {
+      const part = componentFields[componentIndex];
+      switch (part.url) {
         case "role":
           if (!componentRole) componentRole = part;
           if (hasFieldMetadata(part, "valueCode")) (componentSource ??= []).push(part);
@@ -627,19 +693,191 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
           break;
         case "coding":
           if (!componentCoding) componentCoding = part;
-          if (hasFieldMetadata(part, "valueCoding") || hasCodingMetadata(part.valueCoding)) (componentSource ??= []).push(part);
+          if (hasFieldMetadata(part, "valueCoding") || hasCodingMetadata(part.valueCoding))
+            (componentSource ??= []).push(part);
           break;
-        default:(componentSource??=[]).push(part);break;
+        default:
+          (componentSource ??= []).push(part);
+          break;
       }
-      const value=componentRole?.valueCode,body=componentText?.valueString;
-      if((value==="head"||value==="qualifier"||value==="amount")&&body!==undefined){
-        const term=readCoding(componentCoding?.valueCoding);
-        components.push({role:value,text:body,...(term?{coding:term}:{}),
-          ...(entry.id?{sourceId:entry.id}:{}),...(componentSource?{sourceExtensions:componentSource}:{})});
-      } else (sourceExtensions ??= []).push(entry);
-      break;
     }
-    default:(sourceExtensions??=[]).push(entry);break;
+  const value = componentRole?.valueCode,
+    body = componentText?.valueString;
+  if ((value === "head" || value === "qualifier" || value === "amount") && body !== undefined) {
+    const term = readCoding(componentCoding?.valueCoding);
+    const component: NonNullable<AdviceArgument["components"]>[number] = { role: value, text: body };
+    if (term) component.coding = term;
+    if (entry.id) component.sourceId = entry.id;
+    if (componentSource) component.sourceExtensions = componentSource;
+    return component;
+  }
+  return undefined;
+}
+
+function parsePredicateComponent(
+  field: FhirExtension
+): NonNullable<AdviceFrame["predicate"]["semanticComponents"]>[number] | undefined {
+  let role: FhirExtension | undefined, coding: FhirExtension | undefined, componentSource: FhirExtension[] | undefined;
+  for (const part of field.extension ?? [])
+    switch (part.url) {
+      case "role":
+        if (!role) role = part;
+        if (hasFieldMetadata(part, "valueCode")) (componentSource ??= []).push(part);
+        break;
+      case "coding":
+        if (!coding) coding = part;
+        if (hasFieldMetadata(part, "valueCoding") || hasCodingMetadata(part.valueCoding))
+          (componentSource ??= []).push(part);
+        break;
+      default:
+        (componentSource ??= []).push(part);
+        break;
+    }
+  const value = role?.valueCode,
+    code = readCoding(coding?.valueCoding);
+  if (
+    (value === "activity" ||
+      value === "technique" ||
+      value === "target-state" ||
+      value === "target-site" ||
+      value === "target-object" ||
+      value === "operation" ||
+      value === "orientation" ||
+      value === "mechanism" ||
+      value === "situation") &&
+    code?.system &&
+    code.code
+  ) {
+    const component: NonNullable<AdviceFrame["predicate"]["semanticComponents"]>[number] = { role: value, coding: code };
+    if (field.id) component.sourceId = field.id;
+    if (componentSource) component.sourceExtensions = componentSource;
+    return component;
+  }
+  return undefined;
+}
+
+function parseClockLimit(entry: FhirExtension): AdviceClockLimit | undefined {
+  if (!entry.valueTime || entry.url !== "beforeClockOption" && entry.url !== "afterClockOption") return undefined;
+  const relation = entry.url === "beforeClockOption" ? AdviceRelation.Before : AdviceRelation.After;
+  const limit: AdviceClockLimit = { relation, time: entry.valueTime };
+  if (hasFieldMetadata(entry, "valueTime")) limit.source = entry;
+  return limit;
+}
+
+function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefined {
+  let role:FhirExtension|undefined,text:FhirExtension|undefined,relation:FhirExtension|undefined,
+    relationCoding:FhirExtension|undefined,normalized:FhirExtension|undefined,concept:FhirExtension|undefined,
+    coding:FhirExtension|undefined,administrationTargetCount:FhirExtension|undefined,
+    spanStart:FhirExtension|undefined,spanEnd:FhirExtension|undefined,
+    quantity:FhirExtension|undefined;
+  const codings: FhirCoding[] = [];
+  let components: AdviceArgument["components"];
+  let clockAlternatives: AdviceArgument["clockAlternatives"];
+  let i18n:Record<string,string>|undefined,sourceExtensions:FhirExtension[]|undefined;
+  let codingSources: FhirExtension[] | undefined;
+  const fields = extension.extension;
+  if (fields) for (let index = 0; index < fields.length; index++) {
+    const entry = fields[index];
+    switch (entry.url) {
+      case "role":
+        if(!role)role=entry;
+        if(hasFieldMetadata(entry,"valueCode"))(sourceExtensions??=[]).push(entry);
+        break;
+      case "text":
+        if(!text)text=entry;
+        if(hasFieldMetadata(entry,"valueString"))(sourceExtensions??=[]).push(entry);
+        break;
+      case "relation":
+        if(!relation)relation=entry;
+        if(hasFieldMetadata(entry,"valueCode"))(sourceExtensions??=[]).push(entry);
+        break;
+      case "relationCoding":
+        if(!relationCoding)relationCoding=entry;
+        if(hasFieldMetadata(entry,"valueCoding"))(sourceExtensions??=[]).push(entry);
+        break;
+      case "normalized":
+        if(!normalized)normalized=entry;
+        if(hasFieldMetadata(entry,"valueString"))(sourceExtensions??=[]).push(entry);
+        break;
+      case "conceptId":
+        if(!concept)concept=entry;
+        if(hasFieldMetadata(entry,"valueString"))(sourceExtensions??=[]).push(entry);
+        break;
+      case "coding":
+        if(!coding)coding=entry;
+        if(hasFieldMetadata(entry,"valueCoding")||hasCodingMetadata(entry.valueCoding))(sourceExtensions??=[]).push(entry);
+        break;
+      case "administrationTargetCount":
+        if(!administrationTargetCount)administrationTargetCount=entry;
+        if(hasFieldMetadata(entry,"valueInteger"))(sourceExtensions??=[]).push(entry);
+        break;
+      case "spanStart":
+        if(!spanStart)spanStart=entry;
+        if(hasFieldMetadata(entry,"valueInteger"))(sourceExtensions??=[]).push(entry);
+        break;
+      case "spanEnd":
+        if(!spanEnd)spanEnd=entry;
+        if(hasFieldMetadata(entry,"valueInteger"))(sourceExtensions??=[]).push(entry);
+        break;
+      case "quantity":
+        if(!quantity)quantity=entry;
+        if(hasFieldMetadata(entry,"extension"))(sourceExtensions??=[]).push(entry);
+        break;
+      case "argumentCoding": {
+        const value = readCoding(entry.valueCoding);
+        if (value) {
+          if (codingSources || hasFieldMetadata(entry, "valueCoding")) {
+            if (!codingSources) {
+              codingSources = [];
+              for (let codingIndex = 0; codingIndex < codings.length; codingIndex++)
+                codingSources.push({ url: "argumentCoding", valueCoding: codings[codingIndex] });
+            }
+            codingSources.push(entry);
+          }
+          codings.push(value);
+        }
+        break;
+      }
+      case "translation": {
+        const value = parseTranslationNode(entry);
+        if (value.locale && value.text) (i18n ??= {})[value.locale] = value.text;
+        if (value.source) (sourceExtensions ??= []).push(entry);
+        break;
+      }
+      case "beforeClockOption": case "afterClockOption": case "clockWindowOption": {
+        let option: NonNullable<AdviceArgument["clockAlternatives"]>[number] | undefined;
+        if (entry.url === "clockWindowOption") {
+          let sources: FhirExtension[] | undefined;
+          let selected: AdviceClockLimit | undefined;
+          for (const part of entry.extension ?? []) {
+            if (selected && part.url === "quantity") {
+              const quantity = parseArgumentQuantity(part);
+              if (quantity) {
+                selected.quantity = quantity;
+                selected = undefined;
+                continue;
+              }
+            }
+            const limit = selected = parseClockLimit(part);
+            if (!limit) (sources ??= []).push(part);
+            else if (!option) option = limit;
+            else (option.and ??= []).push(limit);
+          }
+          if (option && entry.id) option.windowId = entry.id;
+          if (option && sources) option.windowExtensions = sources;
+        } else option = parseClockLimit(entry);
+        if (option) (clockAlternatives ??= []).push(option);
+        else (sourceExtensions ??= []).push(entry);
+        break;
+      }
+      case "component": {
+        const component = parseArgumentComponent(entry);
+        if (component) (components ??= []).push(component);
+        else (sourceExtensions ??= []).push(entry);
+        break;
+      }
+      default:(sourceExtensions??=[]).push(entry);break;
+    }
   }
   if(!role?.valueCode)return undefined;
   // Typed argument facts remain usable when their lexical label is absent.
@@ -652,50 +890,17 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     result.administrationTargetCount=administrationTargetCount.valueInteger;
   if(extension.id!==undefined)result.sourceId=extension.id;
   if(relationCoding?.valueCoding)result.sourceRelationCoding=readCoding(relationCoding.valueCoding);
-  if(components.length)result.components=components;
-  if (codingSources) for (const field of codingSources) (sourceExtensions ??= []).push(field);
+  if (components) result.components = components;
+  if (clockAlternatives) result.clockAlternatives = clockAlternatives;
+  if (codingSources) for (let index = 0; index < codingSources.length; index++)
+    (sourceExtensions ??= []).push(codingSources[index]);
   sourceExtensions = retainIncompleteSpanFields(spanStart, spanEnd, sourceExtensions);
   if(sourceExtensions)result.sourceExtensions=sourceExtensions;
   if(spanStart?.valueInteger!==undefined&&spanEnd?.valueInteger!==undefined)
     result.span={start:spanStart.valueInteger,end:spanEnd.valueInteger};
-  if(quantity){
-    let value:FhirExtension|undefined,low:FhirExtension|undefined,high:FhirExtension|undefined,unit:FhirExtension|undefined;
-    let comparatorExtensions:FhirR6Extension[]|undefined;
-    for(const field of quantity.extension??[])switch(field.url){
-      case "value":if(!value)value=field;break;case "low":if(!low)low=field;break;
-      case "high":if(!high)high=field;break;case "unit":if(!unit)unit=field;break;
-      default:
-        // The quantity decoder owns operators; unfamiliar annotations remain
-        // retained data beside them and must survive a graph rebuild.
-        (comparatorExtensions??=[]).push(field);break;
-    }
-    const amount=value?.valueDecimal,lower=low?.valueDecimal,upper=high?.valueDecimal,units=unit?.valueString;
-    const valueMetadata=quantityFieldMetadata(value,"valueDecimal"),lowMetadata=quantityFieldMetadata(low,"valueDecimal"),
-      highMetadata=quantityFieldMetadata(high,"valueDecimal"),unitMetadata=quantityFieldMetadata(unit,"valueString");
-    let fieldMetadata: NonNullable<AdviceArgument["quantity"]>["fieldMetadata"];
-    if (valueMetadata || lowMetadata || highMetadata || unitMetadata) {
-      fieldMetadata = {};
-      if (valueMetadata) fieldMetadata.value = valueMetadata;
-      if (lowMetadata) fieldMetadata.low = lowMetadata;
-      if (highMetadata) fieldMetadata.high = highMetadata;
-      if (unitMetadata) fieldMetadata.unit = unitMetadata;
-    }
-    const current=comparatorExtensions?quantityFromWire({extension:comparatorExtensions}):undefined;
-    const comparator=current?.comparator,comparatorElement=current?._comparator;
-    comparatorExtensions=current?.extension;
-    if (amount !== undefined || lower !== undefined || upper !== undefined || units !== undefined ||
-        comparator !== undefined || comparatorElement || comparatorExtensions?.length || fieldMetadata) {
-      const parsed: NonNullable<AdviceArgument["quantity"]> = {
-        value: amount,
-        range: lower !== undefined || upper !== undefined ? { low: lower, high: upper } : undefined,
-        unit: units
-      };
-      if (comparator) parsed.comparator = comparator;
-      if (comparatorElement) parsed.comparatorElement = comparatorElement;
-      if (comparatorExtensions) parsed.comparatorExtensions = comparatorExtensions;
-      if (fieldMetadata) parsed.fieldMetadata = fieldMetadata;
-      result.quantity = parsed;
-    }
+  if (quantity) {
+    const parsed = parseArgumentQuantity(quantity);
+    if (parsed) result.quantity = parsed;
   }
   if(i18n)result.i18n=i18n;
   return result;
@@ -711,9 +916,11 @@ function parseRealizerLocale(extension:FhirExtension):{
     implicit:FhirExtension|undefined,direct:FhirExtension|undefined,
     directDose:FhirExtension|undefined,durationPrefix:FhirExtension|undefined,proceduralDurationPrefix:FhirExtension|undefined;
   let routePhrases:Record<string,string>|undefined;
-  const activities:string[]=[],sites:string[]=[];
+  let activities:string[]|undefined,sites:string[]|undefined;
   let annotated = hasFieldMetadata(extension, "extension");
-  for(const field of extension.extension??[]) {
+  const fields = extension.extension;
+  if (fields) for (let index = 0; index < fields.length; index++) {
+    const field = fields[index];
     const valueKey = field.extension ? "extension" : field.valueBoolean !== undefined ? "valueBoolean"
       : field.valueCode !== undefined ? "valueCode" : "valueString";
     if (hasFieldMetadata(field, valueKey)) annotated = true;
@@ -734,8 +941,8 @@ function parseRealizerLocale(extension:FhirExtension):{
       if(route!==undefined&&text!==undefined)(routePhrases??={})[route]=text;
       break;
     }
-    case "suppressActivityConcept":if(field.valueString)activities.push(field.valueString);break;
-    case "suppressSiteConcept":if(field.valueString)sites.push(field.valueString);break;
+    case "suppressActivityConcept":if(field.valueString)(activities??=[]).push(field.valueString);break;
+    case "suppressSiteConcept":if(field.valueString)(sites??=[]).push(field.valueString);break;
     default: annotated = true; break;
     }
   }
@@ -745,9 +952,10 @@ function parseRealizerLocale(extension:FhirExtension):{
     implicitMedicationObject:implicit?.valueBoolean,directSiteObject:direct?.valueBoolean,
     directDose:directDose?.valueBoolean,routePhrases,administrationDurationPrefix:durationPrefix?.valueString,
     proceduralDurationPrefix:proceduralDurationPrefix?.valueString,
-    suppressActivityConcepts:activities.length?activities:undefined,suppressSiteConcepts:sites.length?sites:undefined};
+    suppressActivityConcepts:activities,suppressSiteConcepts:sites};
   if (finite?.valueString !== undefined) config.finiteUnmodalLabel = finite.valueString;
-  return {locale:locale.valueCode,...(annotated ? { source: extension } : {}),config};
+  return annotated ? { locale: locale.valueCode, source: extension, config }
+    : { locale: locale.valueCode, config };
 }
 function parseActionExtension(extension:FhirExtension):AdviceFrame|undefined {
   let lemma:FhirExtension|undefined,start:FhirExtension|undefined,end:FhirExtension|undefined,
@@ -756,13 +964,17 @@ function parseActionExtension(extension:FhirExtension):AdviceFrame|undefined {
     modality:FhirExtension|undefined,relation:FhirExtension|undefined,relationCoding:FhirExtension|undefined,
     display:FhirExtension|undefined,semanticClass:FhirExtension|undefined,realizer:FhirExtension|undefined,
     sequence:FhirExtension|undefined,legacyFallback:FhirExtension|undefined;
-  const args:AdviceArgument[]=[],codings:FhirCoding[]=[],legacyActivities:string[]=[];
-  const semanticComponents:NonNullable<AdviceFrame["predicate"]["semanticComponents"]>=[];
+  const args:AdviceArgument[]=[],codings:FhirCoding[]=[];
+  let legacyActivities:string[]|undefined;
+  let semanticComponents:AdviceFrame["predicate"]["semanticComponents"];
   let translations:Record<string,string>|undefined;
   let locales:NonNullable<AdviceFrame["predicate"]["realizerConfig"]>["locales"]|undefined;
   let sourceExtensions:FhirExtension[]|undefined;
   let codingSources: FhirExtension[] | undefined;
-  for(const field of extension.extension??[])switch(field.url){
+  const fields = extension.extension;
+  if (fields) for (let index = 0; index < fields.length; index++) {
+    const field = fields[index];
+    switch(field.url){
     case "predicateLemma":
       if(!lemma)lemma=field;
       if(hasFieldMetadata(field,"valueString"))(sourceExtensions??=[]).push(field);
@@ -856,7 +1068,7 @@ function parseActionExtension(extension:FhirExtension):AdviceFrame|undefined {
     case "predicateRealizerThaiSuppressActivityConcept": {
       const fallback = field.url === "predicateRealizerThaiFallbackObject";
       if (fallback) { if (!legacyFallback) legacyFallback = field; }
-      else if (field.valueString) legacyActivities.push(field.valueString);
+      else if (field.valueString) (legacyActivities??=[]).push(field.valueString);
       // The normalized locale field owns both the value and its annotations.
       // Keeping a second active legacy field would let it override that owner.
       if (hasFieldMetadata(field, "valueString")) (sourceExtensions ??= []).push({
@@ -867,41 +1079,31 @@ function parseActionExtension(extension:FhirExtension):AdviceFrame|undefined {
       });
       break;
     }
-    case "predicateComponent":{
-      let role:FhirExtension|undefined,coding:FhirExtension|undefined,componentSource:FhirExtension[]|undefined;
-      for(const part of field.extension??[])switch(part.url){
-        case "role":
-          if(!role)role=part;
-          if(hasFieldMetadata(part,"valueCode"))(componentSource??=[]).push(part);
-          break;
-        case "coding":
-          if(!coding)coding=part;
-          if(hasFieldMetadata(part,"valueCoding")||hasCodingMetadata(part.valueCoding))(componentSource??=[]).push(part);
-          break;
-        default:(componentSource??=[]).push(part);break;
-      }
-      const value=role?.valueCode,code=readCoding(coding?.valueCoding);
-      if((value==="activity"||value==="technique"||value==="target-state"||value==="target-site"||
-        value==="target-object"||value==="operation"||value==="orientation"||value==="mechanism"||value==="situation")&&code?.system&&code.code)
-        semanticComponents.push({role:value,coding:code,...(field.id?{sourceId:field.id}:{}),
-          ...(componentSource?{sourceExtensions:componentSource}:{})});
-      else (sourceExtensions??=[]).push(field);
+    case "predicateComponent": {
+      const component = parsePredicateComponent(field);
+      if (component) (semanticComponents ??= []).push(component);
+      else (sourceExtensions ??= []).push(field);
       break;
     }
     default:(sourceExtensions??=[]).push(field);break;
+    }
   }
   if(!lemma?.valueString||start?.valueInteger===undefined||end?.valueInteger===undefined||(!source||(source.valueString===undefined&&source._valueString===undefined))||!force?.valueCode)return undefined;
-  if(legacyFallback?.valueString||legacyActivities.length){
+  if(legacyFallback?.valueString||legacyActivities?.length){
     locales??={};locales.th={...locales.th,fallbackObject:legacyFallback?.valueString??locales.th?.fallbackObject,
-      suppressActivityConcepts:legacyActivities.length?legacyActivities:locales.th?.suppressActivityConcepts};
+      suppressActivityConcepts:legacyActivities?.length?legacyActivities:locales.th?.suppressActivityConcepts};
   }
+  const predicate: AdviceFrame["predicate"] = {
+    lemma:lemma.valueString,display:display?.valueString,i18n:translations,
+    semanticClass:semanticClass?.valueString,realizer:realizer?.valueCode as AdviceFrame["predicate"]["realizer"],
+    realizerConfig:locales?{locales}:undefined,codings
+  };
+  if (semanticComponents) predicate.semanticComponents = semanticComponents;
   const frame:AdviceFrame = {force:force.valueCode as AdviceForce,origin:origin?.valueCode as AdviceFrame["origin"],
     confidence:confidence?.valueDecimal,polarity:polarity?.valueCode as AdvicePolarity,
     polaritySource:polaritySource?.valueCode==="shared"?"shared":undefined,
     modality:modality?.valueCode as AdviceModality,relation:firstRelation(relationCoding?.valueCoding,relation?.valueCode),
-    predicate:{lemma:lemma.valueString,display:display?.valueString,i18n:translations,
-      semanticClass:semanticClass?.valueString,realizer:realizer?.valueCode as AdviceFrame["predicate"]["realizer"],
-      realizerConfig:locales?{locales}:undefined,codings,...(semanticComponents.length?{semanticComponents}:{})},
+    predicate,
     args,span:{start:start.valueInteger,end:end.valueInteger},sourceText:source.valueString??"",sequenceIndex:sequence?.valueInteger};
   if(extension.id!==undefined)frame.sourceId=extension.id;
   if(relationCoding?.valueCoding)frame.sourceRelationCoding=readCoding(relationCoding.valueCoding);
@@ -922,36 +1124,220 @@ function retainIncompleteSpanFields(
   return source;
 }
 
-function buildConditionExtension(condition: CanonicalInstructionCondition): FhirExtension {
-  if ("operator" in condition) return {url: "condition", extension: [
-    {url: "operator", valueCode: condition.operator},
-    ...condition.operands.map(buildConditionExtension)
-  ]};
+export function buildConditionExtension(condition: CanonicalInstructionCondition): FhirExtension {
+  if ("operator" in condition) {
+    const fields: FhirExtension[] = [{url: "operator", valueCode: condition.operator}];
+    add(fields, valueString("text", condition.text));
+    if (condition.span) {
+      add(fields, valueInteger("spanStart", condition.span.start));
+      add(fields, valueInteger("spanEnd", condition.span.end));
+    }
+    for (const operand of condition.operands) fields.push(buildConditionExtension(operand));
+    addFieldSources(fields, condition.sourceExtensions);
+    return {url: "condition", ...(condition.sourceId !== undefined ? {id: condition.sourceId} : {}), extension: fields};
+  }
+  const aspectSource = condition.sourceExtensions?.find(field => field.url === "aspect" &&
+    (field.valueCode === "persists" || field.valueCode === "worsens"));
   const leaf = buildArgumentExtension(condition);
   const nested = leaf.extension ?? [];
-  if (condition.aspect) nested.push({url: "aspect", valueCode: condition.aspect});
+  if (condition.aspect) {
+    const index = aspectSource ? nested.findIndex(field => field.url === "aspect" &&
+      field.valueCode === aspectSource.valueCode) : -1;
+    if (index >= 0) nested[index] = { ...nested[index], valueCode: condition.aspect };
+    else nested.push({url: "aspect", valueCode: condition.aspect});
+  }
+  if (condition.measurement) {
+    const measurement = condition.measurement;
+    const sourceIndex = nested.findIndex(field => field.url === "measurement");
+    const source = sourceIndex >= 0 ? nested[sourceIndex] : undefined;
+    const sourceText = source?.extension?.find(field => field.url === "text");
+    const fields: FhirExtension[] = [
+      { url: "name", valueString: measurement.name },
+      { url: "operation", valueCode: measurement.operation },
+      { url: "value", valueDecimal: measurement.value }
+    ];
+    // An imported display fallback is not a supplied primitive value.
+    if (!source || sourceText?.valueString !== undefined)
+      add(fields, valueString("text", measurement.text || undefined));
+    add(fields, valueString("unit", measurement.unit));
+    addFieldSources(fields, source?.extension);
+    const node: FhirExtension = { ...source, url: "measurement", extension: fields };
+    if (sourceIndex >= 0) nested[sourceIndex] = node;
+    else nested.push(node);
+  }
   return {...leaf, url: "condition", extension: nested};
 }
 
-function parseConditionExtension(extension: FhirExtension): CanonicalInstructionCondition | undefined {
+/** The retained measurement.text companion belongs to this observation,
+ * not to its enclosing predicate or any other Boolean daughter. */
+export function measurementTextTranslation(condition: CanonicalInstructionCondition, locale: string): string | undefined {
+  if ("operator" in condition || !condition.measurement) return undefined;
+  const node = condition.sourceExtensions?.find(field => field.url === "measurement");
+  const text = node?.extension?.find(field => field.url === "text");
+  return getPrimitiveTranslation(text?._valueString, locale)?.trim() || undefined;
+}
+
+export function parseConditionExtension(extension: FhirExtension): CanonicalInstructionCondition | undefined {
   const operator = extension.extension?.find(child => child.url === "operator")?.valueCode;
   if (operator === "all" || operator === "any" || operator === "not") {
     const operands: CanonicalInstructionCondition[] = [];
+    let text: string | undefined, start: number | undefined, end: number | undefined;
+    let spanStart: FhirExtension | undefined, spanEnd: FhirExtension | undefined;
+    let sourceExtensions: FhirExtension[] | undefined;
     for (const field of extension.extension ?? []) {
-      if (field.url !== "condition") continue;
+      if (field.url === "text") {
+        text ??= field.valueString;
+        if (hasFieldMetadata(field, "valueString")) (sourceExtensions ??= []).push(field);
+        continue;
+      }
+      if (field.url === "spanStart") {
+        if (start == null) { start = field.valueInteger; spanStart = field; }
+        if (hasFieldMetadata(field, "valueInteger")) (sourceExtensions ??= []).push(field);
+        continue;
+      }
+      if (field.url === "spanEnd") {
+        if (end == null) { end = field.valueInteger; spanEnd = field; }
+        if (hasFieldMetadata(field, "valueInteger")) (sourceExtensions ??= []).push(field);
+        continue;
+      }
+      if (field.url === "operator") {
+        if (hasFieldMetadata(field, "valueCode")) (sourceExtensions ??= []).push(field);
+        continue;
+      }
+      if (field.url !== "condition") {
+        (sourceExtensions ??= []).push(field);
+        continue;
+      }
       const child = parseConditionExtension(field);
       if (!child) return undefined;
       operands.push(child);
     }
-    if (operator === "not") return operands.length === 1 ? {operator, operands: [operands[0]]} : undefined;
-    return operands.length > 1 ? {operator, operands} : undefined;
+    sourceExtensions = retainIncompleteSpanFields(spanStart, spanEnd, sourceExtensions);
+    const source = {} as Extract<CanonicalInstructionCondition, { operator: string }>;
+    if (extension.id !== undefined) source.sourceId = extension.id;
+    if (text !== undefined) source.text = text;
+    if (start !== undefined && end !== undefined) source.span = {start, end};
+    if (sourceExtensions) source.sourceExtensions = sourceExtensions;
+    if (operator === "not") {
+      if (operands.length !== 1) return undefined;
+      source.operator = operator;
+      source.operands = [operands[0]];
+      return source;
+    }
+    if (operands.length <= 1) return undefined;
+    source.operator = operator;
+    source.operands = operands;
+    return source;
   }
-  const aspect = extension.extension?.find(child => child.url === "aspect")?.valueCode;
+  const aspectField = extension.extension?.find(child => child.url === "aspect");
+  const aspect = aspectField?.valueCode;
   const leaf = parseArgumentExtension(aspect === "persists" || aspect === "worsens"
     ? {...extension, extension: extension.extension?.filter(child => child.url !== "aspect")} : extension);
-  return leaf?.role === AdviceArgumentRole.Condition
-    ? {...leaf, ...(aspect === "persists" || aspect === "worsens" ? {aspect} : {})}
-    : undefined;
+  if (leaf?.role !== AdviceArgumentRole.Condition) return undefined;
+  // The argument decoder just created this private record. Complete it in
+  // place; its nested wire references keep their established ownership.
+  const condition: Extract<CanonicalInstructionCondition, AdviceArgument> = leaf;
+  if (aspect === "persists" || aspect === "worsens") {
+    condition.aspect = aspect;
+    if (aspectField && hasFieldMetadata(aspectField, "valueCode"))
+      (condition.sourceExtensions ??= []).push(aspectField);
+  }
+  const node = extension.extension?.find(field => field.url === "measurement");
+  if (node) {
+    let name: string | undefined, operation: string | undefined, value: number | undefined;
+    let unit: string | undefined, text: string | undefined;
+    let retainSource = hasFieldMetadata(node, "extension");
+    for (const field of node.extension ?? []) {
+      switch (field.url) {
+        case "name": name ??= field.valueString;
+          retainSource ||= hasFieldMetadata(field, "valueString"); break;
+        case "operation": operation ??= field.valueCode;
+          retainSource ||= hasFieldMetadata(field, "valueCode"); break;
+        case "value": value ??= field.valueDecimal;
+          retainSource ||= hasFieldMetadata(field, "valueDecimal"); break;
+        case "unit": unit ??= field.valueString;
+          retainSource ||= hasFieldMetadata(field, "valueString"); break;
+        case "text": text ??= field.valueString;
+          retainSource ||= hasFieldMetadata(field, "valueString"); break;
+        default: retainSource = true;
+      }
+    }
+    if (name !== undefined && value !== undefined &&
+        (operation === "gt" || operation === "ge" || operation === "lt" ||
+         operation === "le" || operation === "eq" || operation === "ne")) {
+      const measurement = { kind: "measurement", name, operation, value } as NonNullable<typeof condition.measurement>;
+      if (unit !== undefined) measurement.unit = unit;
+      measurement.text = text ?? leaf.text;
+      condition.measurement = measurement;
+      if (!retainSource && text !== undefined) {
+        const source = condition.sourceExtensions?.filter(field => field !== node);
+        condition.sourceExtensions = source?.length ? source : undefined;
+      }
+    }
+  }
+  return condition;
+}
+
+
+/** Only codec-reconstructed condition fields may leave the opaque source lane.
+ * Unknown children and annotations remain source, even when decoding succeeds. */
+export function isModeledConditionExtension(extension: FhirExtension): boolean {
+  const annotated = (field: FhirExtension): boolean => {
+    const valueKey = field.extension !== undefined ? "extension"
+      : Object.keys(field).find(key => key.startsWith("value"));
+    if (!valueKey || hasFieldMetadata(field, valueKey)) return true;
+    if (field.extension !== undefined)
+      return !Array.isArray(field.extension) || field.extension.some(annotated);
+    return hasCodingMetadata(field.valueCoding, true);
+  };
+  if (annotated(extension)) return false;
+  const condition = parseConditionExtension(extension);
+  if (!condition) return false;
+  const modeledCoding = (field: FhirExtension): boolean =>
+    field.valueCoding !== undefined && !hasFieldMetadata(field, "valueCoding") &&
+    !hasCodingMetadata(field.valueCoding, true);
+  const retained = (value: CanonicalInstructionCondition): boolean => {
+    if ("operator" in value)
+      return Boolean(value.sourceExtensions?.length || value.operands.some(retained));
+    if (value.sourceExtensions?.some(field => {
+      // The writer needs the original node to distinguish an absent text
+      // primitive from the inherited condition label. Verify its fields below.
+      if (field.url === "measurement" && value.measurement && field.extension?.every(child =>
+          child.url === "name" || child.url === "operation" || child.url === "value" || child.url === "unit"))
+        return false;
+      return field.url !== "coding" && field.url !== "argumentCoding" || !modeledCoding(field);
+    })) return true;
+    return Boolean(value.components?.some(part => part.sourceExtensions?.some(field =>
+        field.url !== "coding" || !modeledCoding(field))) ||
+      value.quantity?.fieldMetadata || value.quantity?.comparatorElement ||
+      value.quantity?.comparatorExtensions?.length);
+  };
+  if (retained(condition)) return false;
+  const fields = extension.extension;
+  const rebuilt = buildConditionExtension(condition).extension;
+  if (equalStructuredValues(fields, rebuilt)) return true;
+  return !!fields && !!rebuilt && sameModeledConditionFields(fields, rebuilt);
+}
+
+function sameModeledConditionFields(fields: readonly FhirExtension[], rebuilt: readonly FhirExtension[]): boolean {
+  if (fields.length !== rebuilt.length) return false;
+  // Compare named occurrences in the same order within each group. Recurse
+  // only into modeled wrappers; operands and translations retain their order.
+  const byName = new Map<string, FhirExtension[]>();
+  for (const field of rebuilt) {
+    const group = byName.get(field.url);
+    if (group) group.push(field);
+    else byName.set(field.url, [field]);
+  }
+  for (let index = fields.length - 1; index >= 0; index--) {
+    const field = fields[index];
+    const expected = byName.get(field.url)?.pop();
+    if (!expected) return false;
+    if ((field.url === "condition" || field.url === "measurement") && field.extension && expected.extension) {
+      if (!sameModeledConditionFields(field.extension, expected.extension)) return false;
+    } else if (!equalStructuredValues(field, expected)) return false;
+  }
+  return true;
 }
 
 function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelation|undefined {
@@ -960,6 +1346,7 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   let sourceExtensions:FhirExtension[]|undefined;
   let condition: CanonicalInstructionCondition | undefined;
   let conditionTiming: AdviceArgument | undefined;
+  let targetBindingComplete: FhirExtension | undefined;
   for(const field of extension.extension??[])switch(field.url){
     case "kindCoding":
       if(!coding)coding=field;
@@ -986,9 +1373,14 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
       if(!text)text=field;
       if(hasFieldMetadata(field,"valueString"))(sourceExtensions??=[]).push(field);
       break;
+    case "targetBindingComplete":
+      targetBindingComplete ??= field;
+      if (hasFieldMetadata(field, "valueBoolean")) (sourceExtensions ??= []).push(field);
+      break;
     case "conditionTiming": {
       const argument = conditionTiming ? undefined : parseArgumentExtension(field);
-      if (argument?.role === AdviceArgumentRole.Activity && argument.relation) conditionTiming = argument;
+      if ((argument?.role === AdviceArgumentRole.Activity || argument?.role === AdviceArgumentRole.Time) &&
+          argument.relation) conditionTiming = argument;
       else (sourceExtensions ??= []).push(field);
       break;
     }
@@ -1004,17 +1396,25 @@ function parseGraphRelation(extension:FhirExtension):CanonicalInstructionRelatio
   const relation=getGraphRelationByCoding(value)??firstRelation(undefined,kind?.valueCode);
   if(!relation||to?.valueInteger===undefined)return undefined;
   sourceExtensions = retainIncompleteSpanFields(start, end, sourceExtensions);
-  return {kind:relation,...(value ? {sourceKindCoding:readCoding(value)} : {}),fromActionIndex:from?.valueInteger,toActionIndex:to.valueInteger,text:text?.valueString,
-    ...(condition ? { condition } : {}),
-    ...(conditionTiming ? { conditionTiming } : {}),
-    ...(extension.id !== undefined ? {sourceId:extension.id} : {}),
-    ...(sourceExtensions ? {sourceExtensions} : {}),
-    span:start?.valueInteger!==undefined&&end?.valueInteger!==undefined?{start:start.valueInteger,end:end.valueInteger}:undefined};
+  const result = {kind: relation} as CanonicalInstructionRelation;
+  if (value) result.sourceKindCoding = readCoding(value);
+  result.fromActionIndex = from?.valueInteger;
+  result.toActionIndex = to.valueInteger;
+  result.text = text?.valueString;
+  if (condition) result.condition = condition;
+  if (conditionTiming) result.conditionTiming = conditionTiming;
+  if (targetBindingComplete?.valueBoolean !== undefined) result.targetBindingComplete = targetBindingComplete.valueBoolean;
+  if (extension.id !== undefined) result.sourceId = extension.id;
+  if (sourceExtensions) result.sourceExtensions = sourceExtensions;
+  result.span = start?.valueInteger !== undefined && end?.valueInteger !== undefined
+    ? {start: start.valueInteger, end: end.valueInteger} : undefined;
+  return result;
 }
 function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | undefined {
   let start: FhirExtension | undefined, end: FhirExtension | undefined, text: FhirExtension | undefined;
   let sourceExtensions: FhirExtension[] | undefined;
   let tokens: number[] | undefined;
+  let coordination: CanonicalSourceSpan["coordination"];
   for (const field of extension.extension ?? []) {
     let valueKey: string | undefined;
     switch (field.url) {
@@ -1025,6 +1425,12 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | u
         if (field.valueInteger !== undefined) (tokens ??= []).push(field.valueInteger);
         valueKey = "valueInteger";
         break;
+      case "coordination":
+        if (field.valueCode === "conjunction" || field.valueCode === "disjunction") {
+          coordination ??= field.valueCode;
+          valueKey = "valueCode";
+        }
+        break;
     }
     if (!valueKey || hasFieldMetadata(field, valueKey)) (sourceExtensions ??= []).push(field);
   }
@@ -1032,6 +1438,7 @@ function parseGraphSourceSpan(extension: FhirExtension): CanonicalSourceSpan | u
     return undefined;
   const span: CanonicalSourceSpan = { start: start.valueInteger, end: end.valueInteger, text: text.valueString };
   if (tokens) span.tokenIndices = tokens;
+  if (coordination) span.coordination = coordination;
   if (extension.id !== undefined) span.sourceId = extension.id;
   if (sourceExtensions) span.sourceExtensions = sourceExtensions;
   return span;
@@ -1040,7 +1447,9 @@ function parseGraphCoverage(extension: FhirExtension): CanonicalInstructionCover
   let known: FhirExtension | undefined, opaque: FhirExtension | undefined,
     ratio: FhirExtension | undefined, complete: FhirExtension | undefined;
   let sourceExtensions: FhirExtension[] | undefined;
-  for (const field of extension.extension ?? []) {
+  const fields = extension.extension;
+  if (fields) for (let index = 0; index < fields.length; index++) {
+    const field = fields[index];
     let valueKey: string | undefined;
     switch (field.url) {
       case "understoodCharacters": known ??= field; valueKey = "valueInteger"; break;
@@ -1096,16 +1505,55 @@ function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGr
   return ownership;
 }
 
+// Decoding is a pure projection of the immutable extension, shared by
+// both wire versions. Keep language providers, source agreement and timed
+// execution outside this memo. A detached copy gets its own first read.
+// A chart can keep thousands of wire objects alive. Rotate after a small
+// working set so those objects cannot retain a second, chart-sized graph.
+const graphMemoCapacity = 32;
+let decodedGraphs = new WeakMap<FhirExtension, CanonicalInstructionGraph>();
+let decodedGraphCount = 0;
+
 /** One traversal per known graph/action/argument node. Repeated children retain
  * order, first scalar fields retain ownership, and unknown metadata remains
- * outside interpreted clinical meaning. No indexed heap copies or cached
- * input identities are needed to read the same mutable external input again.
+ * outside interpreted clinical meaning.
  * Infer the complete input array so a union of R5/R6 arrays retains its own
  * element types until the existing URL discriminator selects this graph. */
 export function parseInstructionGraphExtension<T extends readonly Pick<FhirExtension,"url">[]>(extensions:T|undefined):CanonicalInstructionGraph|undefined {
   let graph:FhirExtension|undefined;
-  for(const item of extensions??[])if(item.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL){graph=item as FhirExtension;break;}
-  if(!graph)return undefined;
+  if (extensions) for (let index = 0; index < extensions.length; index++) {
+    const item = extensions[index];
+    if (item.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) { graph = item as FhirExtension; break; }
+  }
+  if (!graph) return undefined;
+  const cached = decodedGraphs.get(graph);
+  if (cached) return cached;
+  const decoded = readInstructionGraph(graph);
+  if (decoded) {
+    if (decodedGraphCount === graphMemoCapacity) {
+      decodedGraphs = new WeakMap();
+      decodedGraphCount = 0;
+    }
+    decodedGraphs.set(graph, decoded);
+    decodedGraphCount++;
+  }
+  return decoded;
+}
+
+/** The execution view only uses graphs with a timed primary. Locate its
+ * ownership before decoding actions, regardless of wire field order. */
+export function readRoundGraph(source: FhirExtension | FhirR6Extension): CanonicalInstructionGraph | undefined {
+  const graph = source as FhirExtension;
+  for (const field of graph.extension ?? []) if (field.url === "primaryOwnership") {
+    const owner = parsePrimaryOwnership(field);
+    return owner?.administrationActionIndex === undefined ? undefined : readInstructionGraph(graph, owner);
+  }
+  return undefined;
+}
+
+function readInstructionGraph(
+  graph: FhirExtension, timedOwner?: CanonicalInstructionGraph["primaryOwnership"]
+): CanonicalInstructionGraph | undefined {
   const actions: AdviceFrame[] = [];
   let relations: CanonicalInstructionRelation[] | undefined;
   let opaque: CanonicalSourceSpan[] | undefined;
@@ -1113,59 +1561,72 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
   let coverage:FhirExtension|undefined,start:FhirExtension|undefined,end:FhirExtension|undefined,
     ownership:FhirExtension|undefined,sourceProjection:FhirExtension|undefined,
     source:FhirExtension|undefined,locale:FhirExtension|undefined,sourceExtensions:FhirExtension[]|undefined;
-  for(const field of graph.extension??[])switch(field.url){
-    case "action":{const action=parseActionExtension(field);if(action)actions.push(action);break;}
-    case "graphRelation": {
-      const relation = parseGraphRelation(field);
-      if (relation) (relations ??= []).push(relation);
-      else (sourceExtensions ??= []).push(field);
-      break;
+  const fields = graph.extension;
+  if (fields) for (let index = 0; index < fields.length; index++) {
+    const field = fields[index];
+    switch (field.url) {
+      case "action": {
+        const action = parseActionExtension(field);
+        if (!action) break;
+        // Indices count decoded actions. Without a primary Time neither a
+        // subsequent action nor graph-level advice can restrict the rounds.
+        if (timedOwner?.administrationActionIndex === actions.length &&
+            !action.args.some(arg => arg.role === AdviceArgumentRole.Time)) return undefined;
+        actions.push(action);
+        break;
+      }
+      case "graphRelation": {
+        const relation = parseGraphRelation(field);
+        if (relation) (relations ??= []).push(relation);
+        else (sourceExtensions ??= []).push(field);
+        break;
+      }
+      case "opaque": case "connector": {
+        const span = parseGraphSourceSpan(field);
+        if (span) (field.url === "opaque" ? (opaque ??= []) : (connectors ??= [])).push(span);
+        else (sourceExtensions ??= []).push(field);
+        break;
+      }
+      case "coverage":if(!coverage)coverage=field;break;
+      case "primaryAdministrationStart":
+        if (!start) {
+          start = field;
+          if (hasFieldMetadata(field, "valueInteger")) (sourceExtensions ??= []).push(field);
+        }
+        break;
+      case "primaryAdministrationEnd":
+        if (!end) {
+          end = field;
+          if (hasFieldMetadata(field, "valueInteger")) (sourceExtensions ??= []).push(field);
+        }
+        break;
+      case "primaryOwnership":if(!ownership)ownership=field;break;
+      case "sourceText":
+        if (!source) {
+          source = field;
+          if (hasFieldMetadata(field, "valueString")) (sourceExtensions ??= []).push(field);
+        }
+        break;
+      case "sourceProjectionVerified":
+        if (!sourceProjection) {
+          sourceProjection = field;
+          if (field.valueBoolean !== false || hasFieldMetadata(field, "valueBoolean"))
+            (sourceExtensions ??= []).push(field);
+        }
+        break;
+      case "sourceLocale":
+        if (!locale) {
+          locale = field;
+          if (hasFieldMetadata(field, "valueCode")) (sourceExtensions ??= []).push(field);
+        }
+        break;
+      default:(sourceExtensions??=[]).push(field);
     }
-    case "opaque": case "connector": {
-      const span = parseGraphSourceSpan(field);
-      if (span) (field.url === "opaque" ? (opaque ??= []) : (connectors ??= [])).push(span);
-      else (sourceExtensions ??= []).push(field);
-      break;
-    }
-    case "coverage":if(!coverage)coverage=field;break;
-    case "primaryAdministrationStart":
-      if (!start) {
-        start = field;
-        if (hasFieldMetadata(field, "valueInteger")) (sourceExtensions ??= []).push(field);
-      }
-      break;
-    case "primaryAdministrationEnd":
-      if (!end) {
-        end = field;
-        if (hasFieldMetadata(field, "valueInteger")) (sourceExtensions ??= []).push(field);
-      }
-      break;
-    case "primaryOwnership":if(!ownership)ownership=field;break;
-    case "sourceText":
-      if (!source) {
-        source = field;
-        if (hasFieldMetadata(field, "valueString")) (sourceExtensions ??= []).push(field);
-      }
-      break;
-    case "sourceProjectionVerified":
-      if (!sourceProjection) {
-        sourceProjection = field;
-        if (field.valueBoolean !== false || hasFieldMetadata(field, "valueBoolean"))
-          (sourceExtensions ??= []).push(field);
-      }
-      break;
-    case "sourceLocale":
-      if (!locale) {
-        locale = field;
-        if (hasFieldMetadata(field, "valueCode")) (sourceExtensions ??= []).push(field);
-      }
-      break;
-    default:(sourceExtensions??=[]).push(field);
   }
   if (!actions.length && !opaque) return undefined;
   const parsedCoverage = coverage ? parseGraphCoverage(coverage) : undefined;
   if (coverage && !parsedCoverage) (sourceExtensions ??= []).push(coverage);
-  const parsedOwnership = ownership ? parsePrimaryOwnership(ownership) : undefined;
+  const parsedOwnership = timedOwner ?? (ownership ? parsePrimaryOwnership(ownership) : undefined);
   if (ownership && !parsedOwnership) (sourceExtensions ??= []).push(ownership);
   sourceExtensions = retainIncompleteSpanFields(start, end, sourceExtensions);
   const result: CanonicalInstructionGraph = {

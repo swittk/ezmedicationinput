@@ -5,7 +5,9 @@ import { listMedicationInstructionActions } from "../instruction-action-terminol
 import { listMedicationInstructionConcepts } from "../instruction-concept-terminology";
 import { getRelationLocaleSuggestionLexemes } from "../relation-terminology";
 import { LexToken } from "./token-types";
-import { applyEnglishLocaleLexicon } from "./locales/en";
+import lexicalSource from "../hpsg/lexical-classes.json";
+import { setMedicationScriptBoundaries } from "./surface-segmenter";
+import { applyEnglishLocaleLexicon, englishScriptBoundary } from "./locales/en";
 import {
   applyThaiLocaleLexicon,
   listThaiMedicationLocaleLexemes
@@ -18,12 +20,22 @@ export interface MedicationLocaleLexeme {
 
 export interface MedicationLexerLocalePack {
   locale: string;
-  apply(tokens: readonly LexToken[], input: string): LexToken[];
+  /** A bounded suffix probe retains original offsets but needs no full-input date scan. */
+  apply(tokens: readonly LexToken[], input: string, clockSuffixProbe?: boolean): LexToken[];
   /** Provider-owned canonical token completion retained by vocabulary replacements. */
   completeTokens?(tokens: readonly LexToken[], input: string): LexToken[];
   listLexemes?(): MedicationLocaleLexeme[];
+  /** Raw suffix inventory for this provider's bounded surface lookahead.
+   * Its apply/completeTokens owner supplies clockSuffixLength on selected tokens.
+   * Omit to inherit; an explicit undefined restores an empty inventory. */
+  clockSuffixSequences?: readonly (readonly string[])[];
   /** Canonical support heads that can join an adjacent medication method. */
   joinedMethodAuxiliaries?: readonly string[];
+  /** Match one UTF-16 unit for adjacent script boundaries without segmenting words.
+   * Actual segmenters take priority. Omission inherits, explicit undefined clears. */
+  scriptBoundary?: RegExp;
+  /** One letter in a dotted abbreviation. Omission inherits, explicit undefined clears. */
+  dottedAbbreviationLetter?: RegExp;
   /** Word boundaries require this pack before advice can select lexical heads. */
   requiresWordSegmentation?: boolean;
   defaultCalendars?: string[];
@@ -45,8 +57,13 @@ export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePac
     ? pack.joinedMethodAuxiliaries : previous?.joinedMethodAuxiliaries;
   // A saved pack can restore absent date fields explicitly; only omission inherits.
   const retainDates = !("dateLexicon" in pack) && !("dateLexicalFeatures" in pack);
+  const scriptBoundary = "scriptBoundary" in pack ? pack.scriptBoundary : previous?.scriptBoundary;
+  const dottedAbbreviationLetter = "dottedAbbreviationLetter" in pack
+    ? pack.dottedAbbreviationLetter : previous?.dottedAbbreviationLetter;
   LOCALE_PACKS.set(locale, { ...pack, locale,
+    scriptBoundary, dottedAbbreviationLetter,
     completeTokens: pack.completeTokens ?? previous?.completeTokens,
+    clockSuffixSequences: "clockSuffixSequences" in pack ? pack.clockSuffixSequences : previous?.clockSuffixSequences,
     joinedMethodAuxiliaries,
     requiresWordSegmentation: pack.requiresWordSegmentation ?? previous?.requiresWordSegmentation,
     defaultCalendars: pack.defaultCalendars ?? previous?.defaultCalendars,
@@ -55,6 +72,8 @@ export function registerMedicationLexerLocalePack(pack: MedicationLexerLocalePac
       ? compileMedicationDateLexicon(pack.dateLexicon)
       : pack.dateLexicalFeatures ?? (retainDates ? previous?.dateLexicalFeatures : undefined)
   });
+  if (scriptBoundary !== previous?.scriptBoundary || dottedAbbreviationLetter !== previous?.dottedAbbreviationLetter)
+    setMedicationScriptBoundaries(LOCALE_PACKS.values());
   if (joinedMethodAuxiliaries !== previous?.joinedMethodAuxiliaries) {
     JOINED_METHOD_LOCALES.clear();
     for (const [registeredLocale, registeredPack] of LOCALE_PACKS) {
@@ -90,12 +109,13 @@ function cloneAndReindex(tokens: readonly LexToken[]): LexToken[] {
 export function applyLocaleLexicon(
   tokens: readonly LexToken[],
   input: string,
-  locale?: string
+  locale?: string,
+  clockSuffixProbe = false
 ): LexToken[] {
   const resolvedLocale = baseLanguageTag(locale) ?? inferMedicationLocale(input, "en");
   const pack = getMedicationLexerLocalePack(resolvedLocale) ?? getMedicationLexerLocalePack("en");
   if (!pack) return cloneAndReindex(tokens);
-  const applied = pack.apply(tokens, input);
+  const applied = clockSuffixProbe ? pack.apply(tokens, input, true) : pack.apply(tokens, input);
   return pack.completeTokens && pack.completeTokens !== pack.apply
     ? pack.completeTokens(applied, input) : applied;
 }
@@ -129,11 +149,13 @@ export function listMedicationLocaleLexemes(locale: string): MedicationLocaleLex
 }
 
 registerMedicationLexerLocalePack({
-  locale: "en", apply: applyEnglishLocaleLexicon, completeTokens: applyEnglishLocaleLexicon
+  locale: "en", scriptBoundary: englishScriptBoundary, dottedAbbreviationLetter: englishScriptBoundary,
+  apply: applyEnglishLocaleLexicon, completeTokens: applyEnglishLocaleLexicon
 });
 
 registerMedicationLexerLocalePack({
   locale: "th",
+  clockSuffixSequences: lexicalSource.clockSuffixSequences,
   joinedMethodAuxiliaries: ["use"],
   requiresWordSegmentation: true,
   defaultCalendars: ["buddhist", "gregory"],

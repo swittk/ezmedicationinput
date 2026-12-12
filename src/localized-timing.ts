@@ -1,7 +1,13 @@
-import { CanonicalScheduleExpr, EventTiming, FhirPeriodUnit } from "./types";
+import { CanonicalAdditionalInstructionExpr, CanonicalScheduleExpr, EventTiming, FhirPeriodUnit } from "./types";
+import { EVENT_TIMING_TOKENS } from "./maps";
+import { positionQualifiesClock } from "./hpsg/lexical-classes";
+import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
 import {
   getMealTimingGroup,
+  isSingleDailyClockAnchor,
+  isUnshiftedSingleDailyPosition,
   inferDailyOccurrenceCount,
+  timingPreviewDescriptor,
   type MealTimingGroup,
   type TimingSummaryOptions
 } from "./timing-summary";
@@ -36,6 +42,7 @@ export function filterLocalizedWhenEvents(
   schedule: CanonicalScheduleExpr | undefined
 ): EventTiming[] {
   const unique = uniqueWhenEvents(schedule);
+  if (!unique.length) return unique;
   const specificAfter = new Set<EventTiming>();
   const specificBefore = new Set<EventTiming>();
   const specificWith = new Set<EventTiming>();
@@ -102,14 +109,32 @@ function applyLocalizedEventOffset(
   return grammar.formatEventOffset(phrase, schedule, event, mealGroup);
 }
 
+function temporalInstructionPosition(instruction: CanonicalAdditionalInstructionExpr): EventTiming | undefined {
+  const concept = getMedicationInstructionConcept(instruction.coding!.code!, instruction.coding!.system);
+  return concept && EVENT_TIMING_TOKENS[concept.code];
+}
+
 export function collectLocalizedWhenPhrases(
   schedule: CanonicalScheduleExpr | undefined,
   grammar: LocalizedTimingGrammar,
-  options?: TimingSummaryOptions
+  options?: TimingSummaryOptions,
+  inlineQualifiers?: ReadonlyMap<CanonicalAdditionalInstructionExpr, string>
 ): string[] {
-  const filtered = filterLocalizedWhenEvents(schedule);
+  // The caller has already resolved Timing.code into effective event positions.
+  // A complete inline Time owns only the same unshifted typed position.
+  let eventSchedule = schedule;
+  if (inlineQualifiers?.size && schedule?.when?.length &&
+      schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined) {
+    const covered = new Set<EventTiming>();
+    for (const instruction of inlineQualifiers.keys()) {
+      const position = temporalInstructionPosition(instruction);
+      if (position) covered.add(position);
+    }
+    if (covered.size) eventSchedule = { ...schedule, when: schedule.when.filter(event => !covered.has(event)) };
+  }
+  const filtered = filterLocalizedWhenEvents(eventSchedule);
   if (!filtered.length) {
-    return [];
+    return filtered;
   }
 
   const mealGroup = getMealTimingGroup(filtered, options);
@@ -176,6 +201,53 @@ function isBedtimeOnlyWhen(
 ): boolean {
   const filtered = filterLocalizedWhenEvents(schedule);
   return filtered.length === 1 && filtered[0] === EventTiming["Before Sleep"];
+}
+
+/** Only an inline qualifier and one explicit clock describe the same selected
+ * position. Independent event phrases remain in the caller's existing list. */
+export function appendLocalizedClockAndQualifiers(
+  events: string[], qualifiers: ReadonlyMap<CanonicalAdditionalInstructionExpr, string> | undefined,
+  timingText: string | undefined, clock: string | undefined, schedule: CanonicalScheduleExpr,
+  independent?: ReadonlyMap<CanonicalAdditionalInstructionExpr, string>
+): void {
+  // One supplied clock can be only one part of a multi-dose day. Join
+  // only an unshifted qualifier for the sole daily position.
+  const bareBedtime = schedule.timingTextIsLiteral && schedule.timingCode === EventTiming["Before Sleep"] &&
+    timingText === schedule.timingCode;
+  // A separately worded instruction can still carry the typed anchor of
+  // one daily clock. Join only the two schedule labels, leaving its full
+  // instruction in the independent advice shared by both language packs.
+  const separate = !qualifiers?.size && independent?.size === 1 && events.length === 1 &&
+    schedule.when?.length === 1 && !timingText;
+  // An unshifted meal or bedtime on a single daily clock describes that
+  // dose. Only join the bare anchor, never an independent instruction.
+  if (clock && schedule.timeOfDay?.length === 1 && schedule.when?.length === 1 &&
+      events.length === 1 && !timingText && !qualifiers?.size &&
+      isUnshiftedSingleDailyPosition(schedule) && isSingleDailyClockAnchor(schedule.when[0], schedule.timeOfDay[0])) {
+    events[0] += " " + clock;
+    return;
+  }
+  const candidate = separate ? independent : !events.length ? qualifiers : undefined;
+  if (clock && schedule.timeOfDay?.length === 1 && (!timingText || bareBedtime) && candidate?.size === 1 &&
+      (isUnshiftedSingleDailyPosition(schedule) ||
+        schedule.frequency === undefined && schedule.frequencyMax === undefined && schedule.periodMax === undefined &&
+        schedule.offset === undefined && schedule.offsetMin === undefined && schedule.offsetMax === undefined &&
+        inferExplicitDailyFrequency(schedule) === 1)) {
+    const [instruction, phrase] = candidate.entries().next().value!;
+    const position = temporalInstructionPosition(instruction);
+    const when = schedule.when?.length ? schedule.when : schedule.timingCode && !bareBedtime
+      ? timingPreviewDescriptor(schedule.timingCode)?.when : undefined;
+    const anchor = when?.length === 1 ? when[0] : bareBedtime && !when?.length ? EventTiming["Before Sleep"] : undefined;
+    if (position && (!separate || position === anchor) && (!bareBedtime || position === EventTiming["Before Sleep"]) &&
+        positionQualifiesClock(position, schedule.timeOfDay[0], anchor)) {
+      if (separate) events[0] += " " + clock;
+      else events.push(phrase + " " + clock);
+      return;
+    }
+  }
+  if (qualifiers) events.push(...qualifiers.values());
+  if (timingText) events.push(timingText);
+  if (clock) events.push(clock);
 }
 
 export function combineLocalizedFrequencyAndEvents(

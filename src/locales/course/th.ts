@@ -24,6 +24,7 @@ const UNITS: Readonly<Record<string, string>> = {
 };
 const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   bp: "BP", sbp: "SBP", dbp: "DBP", hr: "HR", spo2: "SpO2",
+  pulse: "ชีพจร", ชีพจร: "ชีพจร",
 };
 export const THAI_COURSE: CourseLanguage = {
   conditionFindingName: (fallback, translations) => translations?.th ?? fallback,
@@ -53,6 +54,10 @@ export const THAI_COURSE: CourseLanguage = {
   exceptWeekdays: "ยกเว้น",
   choicePrefix: "เลือกอย่างใดอย่างหนึ่ง: ",
   stageSeparator: " จากนั้น ",
+  sequentialPhase(text, style) {
+    return style === "long" && this.stageSeparator === " จากนั้น "
+      ? " จากนั้น" + text : this.stageSeparator + text;
+  },
   doseLabel: "ขนาดยาต่อครั้ง: ",
   applicationSites: (count) => "รวม " + count + " จุด",
   amountRoleLabel: (kind, role, sourceRole) => {
@@ -68,19 +73,21 @@ export const THAI_COURSE: CourseLanguage = {
   cycleStart: "จุดเริ่มต้นของแต่ละรอบ",
   incompleteInterpretation: "ข้อมูลบางส่วนเท่านั้น — ต้องตรวจสอบข้อจำกัดการใช้ยา",
   retainedStructure: "Structured FHIR data is retained",
-  // Preserve the established output surface. These technical fallback labels
-  // can later be translated here without touching clinical interpretation.
-  maxAdministrationLabel: "max per administration: ",
-  maxLifetimeLabel: "max lifetime: ",
-  maxPeriodLabel: "max per period: ",
-  maxDosageLabel: "max per dosage: ",
+  maxAdministrationLabel: "สูงสุดต่อครั้ง: ",
+  maxLifetimeLabel: "สูงสุดตลอดชีวิต: ",
+  maxPeriodLabel: "สูงสุด ",
+  limitPeriod: (value, period, style) =>
+    style === "short" ? value + " / " + period : value + "ต่อ " + period,
+  maxDosageLabel: "สูงสุดตลอดคำสั่งการใช้ยานี้: ",
   courseLimitsLabel: "ตลอดแผนการใช้ยานี้: ",
   stageLimitsLabel: "ในขั้นตอนนี้: ",
   ifLimitExceeded: (action) => "หากเกินขีดจำกัด: " + action,
   eventWindow: (start, end) => `ระหว่าง${start.replace(/^พร้อม/u, "")}ถึง${end.replace(/^พร้อม/u, "")}`,
   weekdayName: (day) => THAI_DAY_NAMES[day] ?? day,
   measurementName: (name) => MEASUREMENT_NAMES[name] ?? name,
+  lookupMeasurementName: (name) => MEASUREMENT_NAMES[name],
   joinList: (items) => joinLocalizedList(items,"และ"),
+  timeUnitLabels: UNITS,
   timeUnit: (unit) => UNITS[unit],
   expression: (kind, detail) => `unevaluated ${kind} expression${detail ? ": " + detail : ""}`,
   upTo: (value) => "ไม่เกิน " + value,
@@ -110,7 +117,9 @@ export const THAI_COURSE: CourseLanguage = {
   reviewTiming: (source, boundary) => boundary === "end"
     ? "ต้องตรวจสอบเวลาสิ้นสุด" + (source ? ": " + source : "")
     : (source ? "ต้องตรวจสอบช่วงเวลา: " + source : "ต้องตรวจสอบช่วงเวลาการใช้ยา"),
-  dayRange: (first, last) => `วันที่ ${first}–${last}`,
+  dayRange: (first, last, context) => first === last
+    ? first === 2 && context === "next-day" ? "ในวันถัดไป (เฉพาะวันที่ 2)" : "เฉพาะวันที่ " + first
+    : `วันที่ ${first}–${last}`,
   fromDay: (first) => `ตั้งแต่วันที่ ${first} เป็นต้นไป`,
   throughDay: (last) => `ถึงวันที่ ${last}`,
   noDoseDays: (first, last) => `งดยาในวันที่ ${first}–${last}.`,
@@ -118,12 +127,13 @@ export const THAI_COURSE: CourseLanguage = {
   unresolvedPhaseCount: "ยังไม่ระบุจำนวนครั้งที่ทำซ้ำระยะนี้",
   phaseCount: (count) => `ทำขั้นตอนนี้ทั้งหมด ${count} ครั้ง`,
   repeatCount: (count) => `จำนวน ${count} รอบ`,
-  repeatCycle: (interval, exact, count) => {
+  repeatCycle: (interval, exact, count, pause) => {
     if (count === 1) return exact ? `ใช้แผนการใช้ยานี้รวม 1 รอบ (ระยะรอบการใช้ยา: ${interval}).`
       : `รวม 1 รอบ; ระยะรอบการใช้ยา: ${interval}.`;
     const iterations = count === undefined ? "" : ` รวม ${count} รอบ (นับรวมรอบแรก)`;
     return exact
-      ? `ทำซ้ำแผนการใช้ยานี้ทุก ${interval}${iterations} (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).`
+      ? (pause ? `จากนั้นเว้นยา ${pause} แล้วทำซ้ำ` : "ทำซ้ำแผนการใช้ยานี้") +
+        `ทุก ${interval}${iterations} (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).`
       : `ระยะรอบการใช้ยา: ${interval}${iterations}.`;
   },
 };

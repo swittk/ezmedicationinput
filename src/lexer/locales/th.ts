@@ -27,13 +27,15 @@ import { getMedicationInstructionAction } from "../../instruction-action-termino
 import instructionConceptSource from "../../instruction-concept-terminology.json";
 import adviceRulesSource from "../../advice-rules.json";
 import meaningTerminologySource from "../meaning-terminology.json";
+import lexicalSource from "../../hpsg/lexical-classes.json";
 import { LexKind, LexToken } from "../token-types";
 import { registerIntlMedicationSurfaceSegmenter } from "../surface-segmenter";
 import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt,
   ACTION_SEQUENCE_MARKERS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS } from "../../hpsg/lexical-classes";
 
-registerIntlMedicationSurfaceSegmenter("th", /[\u0E00-\u0E7F]/u);
+registerIntlMedicationSurfaceSegmenter("th", /[\u0E00-\u0E7F]/u,
+  /^[\u0E01-\u0E3A\u0E40-\u0E4E]$/);
 
 /**
  * Locale-aware lexical normalization belongs between surface segmentation and
@@ -67,6 +69,9 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "ช่องคลอด": "vagina",
 
   // grammar / relations
+  // This surface is both a locative lead and a complete site reference.
+  // Retain the lead key; the argument owner resolves its nominal use.
+  "บริเวณ": "บริเวณ",
   "ทุก": "every",
   "และ": "and",
   "หรือ": "or",
@@ -120,6 +125,8 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "สิบสอง": "twelve",
 
   // cadence / event timing
+  "ลบ": "minus",
+  "บวก": "plus",
   "ครั้ง": "times",
   "จำนวน": "total",
   "เช้า": "morning",
@@ -174,23 +181,35 @@ interface DeclarativeTerminologySource {
   }>;
   concepts?: Array<{
     code?: string;
+    role?: string;
     aliases?: string[];
+    verbalAliases?: string[];
     localeAliases?: Record<string, string[]>;
     i18n?: Record<string, string>;
   }>;
 }
 
+const THAI_GRAMMAR_PREFIXES = getRelationSplitPrefixes("th");
 const DECLARATIVE_THAI_CANONICAL: Record<string, string> = {};
 const DECLARATIVE_LOCALE_CANONICAL: Record<string, string> = {};
 const DECLARATIVE_LOCALE_PHRASES: LocalePhrase[] = [];
 function registerDeclarativeThaiAliases(
-  entries: Array<{ code?: string; aliases?: string[]; i18n?: Record<string, string> }> | undefined
+  entries: Array<{ code?: string; role?: string; aliases?: string[]; verbalAliases?: string[]; i18n?: Record<string, string> }> | undefined
 ): void {
   for (const entry of entries ?? []) {
     if (!entry.code) continue;
     const candidates = entry.aliases ?? [];
     for (const candidate of candidates) {
       const normalized = candidate.trim().toLowerCase();
+      // A declared verbal form keeps its composable action and site tokens.
+      // The argument owner still resolves the complete Activity source span.
+      if ((entry.verbalAliases?.indexOf(normalized) ?? -1) >= 0) continue;
+      // A Time alias composed from a registered relation and another alias
+      // of the same concept keeps both lexical daughters. Direct concept
+      // resolution still accepts the complete registered surface.
+      if (entry.role === "time" && THAI_GRAMMAR_PREFIXES.some(prefix =>
+          normalized.startsWith(prefix) && candidates.indexOf(normalized.slice(prefix.length)) >= 0 &&
+          relationHasGrammarFeature(resolveActionRelationSurface(THAI_LEXEME_ALIASES[prefix]), "timeComplement"))) continue;
       if (
         normalized && /[\u0E00-\u0E7F]/.test(normalized) &&
         DECLARATIVE_THAI_CANONICAL[normalized] === undefined
@@ -256,6 +275,10 @@ function registerDeclarativeAdviceStyleAliases(): void {
 }
 registerDeclarativeAdviceStyleAliases();
 
+const UNIT_DENOMINATOR_LEXEMES = new Set(lexicalSource.occurrenceCapPeriodPhrases
+  .filter(definition => definition.unitDenominator && definition.parts.length === 1)
+  .map(definition => definition.parts[0]));
+
 function canonicalLocaleLexeme(value: string): string | undefined {
   return THAI_LEXEME_ALIASES[value] ?? DECLARATIVE_THAI_CANONICAL[value] ?? DECLARATIVE_LOCALE_CANONICAL[value];
 }
@@ -263,6 +286,8 @@ function canonicalLocaleLexeme(value: string): string | undefined {
 interface LocalePhrase {
   parts: readonly string[];
   canonical: string;
+  unitDenominator?: true;
+  explicitFrequency?: true;
 }
 
 interface UnitTerminologySource {
@@ -362,6 +387,10 @@ const THAI_WEEKDAY_RECURRENCE_PHRASES: LocalePhrase[] = [];
 const THAI_PHRASES: readonly LocalePhrase[] = [
   ...THAI_WEEKDAY_RECURRENCE_PHRASES,
   ...getRelationLocalePhrases("th"),
+  { parts: ["ข้าง", "ซ้าย"], canonical: "left" },
+  { parts: ["ข้าง", "ขวา"], canonical: "right" },
+  { parts: ["ซ้าย"], canonical: "left" },
+  { parts: ["ขวา"], canonical: "right" },
   { parts: ["วัน", "นัด", "ครั้ง", "ถัด", "ไป"], canonical: "next-appointment" },
   { parts: ["นัด", "ครั้ง", "ถัด", "ไป"], canonical: "next-appointment" },
   { parts: ["วัน", "นัด", "ครั้ง", "หน้า"], canonical: "next-appointment" },
@@ -382,23 +411,25 @@ const THAI_PHRASES: readonly LocalePhrase[] = [
   { parts: ["น้ำ", "สะอาด"], canonical: "clean-water" },
   { parts: ["เล็ก", "น้อย"], canonical: "small" },
   { parts: ["รับ", "ประทาน"], canonical: "take" },
-  { parts: ["วัน", "ละ", "ครั้ง"], canonical: "daily" },
+  { parts: ["วัน", "ละ", "ครั้ง"], canonical: "daily", explicitFrequency: true },
   { parts: ["ทำความ", "สะอาด"], canonical: "clean" },
   { parts: ["ทุก", "สัปดาห์"], canonical: "weekly" },
   { parts: ["ทุก", "เดือน"], canonical: "monthly" },
   { parts: ["ทุก", "วัน"], canonical: "daily" },
   // Keep the distributive ละ with ต่อ + period, not as an orphan count token.
-  { parts: ["ต่อ", "สัปดาห์", "ละ"], canonical: "weekly" },
-  { parts: ["ต่อ", "เดือน", "ละ"], canonical: "monthly" },
-  { parts: ["ต่อ", "วัน", "ละ"], canonical: "daily" },
-  { parts: ["ต่อ", "สัปดาห์"], canonical: "weekly" },
-  { parts: ["ต่อ", "เดือน"], canonical: "monthly" },
-  { parts: ["ต่อ", "วัน"], canonical: "daily" },
+  { parts: ["ต่อ", "สัปดาห์", "ละ"], canonical: "weekly", unitDenominator: true },
+  { parts: ["ต่อ", "เดือน", "ละ"], canonical: "monthly", unitDenominator: true },
+  { parts: ["ต่อ", "วัน", "ละ"], canonical: "daily", unitDenominator: true },
+  { parts: ["ต่อ", "ชั่วโมง", "ละ"], canonical: "hourly", unitDenominator: true },
+  { parts: ["ต่อ", "สัปดาห์"], canonical: "weekly", unitDenominator: true },
+  { parts: ["ต่อ", "เดือน"], canonical: "monthly", unitDenominator: true },
+  { parts: ["ต่อ", "วัน"], canonical: "daily", unitDenominator: true },
+  { parts: ["ต่อ", "ชั่วโมง"], canonical: "hourly", unitDenominator: true },
   { parts: ["สวน", "ล้าง"], canonical: "douche" },
-  { parts: ["ชั่วโมง", "ละ"], canonical: "hourly" },
-  { parts: ["สัปดาห์", "ละ"], canonical: "weekly" },
-  { parts: ["เดือน", "ละ"], canonical: "monthly" },
-  { parts: ["วัน", "ละ"], canonical: "daily" }
+  { parts: ["ชั่วโมง", "ละ"], canonical: "hourly", unitDenominator: true },
+  { parts: ["สัปดาห์", "ละ"], canonical: "weekly", unitDenominator: true },
+  { parts: ["เดือน", "ละ"], canonical: "monthly", unitDenominator: true },
+  { parts: ["วัน", "ละ"], canonical: "daily", unitDenominator: true }
 ];
 
 
@@ -415,32 +446,45 @@ for (const phrases of [DECLARATIVE_LOCALE_PHRASES, THAI_PHRASES]) {
   }
 }
 
-const THAI_GRAMMAR_PREFIXES = getRelationSplitPrefixes("th");
+const THAI_UNTIL_RELATION_SUFFIXES = Object.keys(THAI_LEXEME_ALIASES)
+  .filter(surface => resolveActionRelationSurface(THAI_LEXEME_ALIASES[surface]) === "until")
+  .sort((left, right) => right.length - left.length);
 
 /** Intermediate locale passes reuse unchanged readonly lexical objects.
  * Only final normalization emits independently owned tokens before reindexing;
  * avoiding repeated spreads is safe because no intermediate pass mutates them.
  */
-function splitThaiGrammarPrefixTokens(tokens: readonly LexToken[]): LexToken[] {
-  const result: LexToken[] = [];
-  for (const token of tokens) {
+function splitThaiGrammarPrefixTokens(tokens: readonly LexToken[]): readonly LexToken[] {
+  let result: LexToken[] | undefined;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
     if (token.kind !== LexKind.Word || isKnownThaiDomainTerm(token.lower)) {
-      result.push(token);
+      result?.push(token);
       continue;
     }
-    const prefix = THAI_GRAMMAR_PREFIXES.find((candidate) =>
+    let prefix = THAI_GRAMMAR_PREFIXES.find((candidate) =>
       token.lower.startsWith(candidate) && token.lower.length > candidate.length
     );
     if (!prefix) {
-      result.push(token);
+      // ICU may join the end of a registered nominal to the next Until
+      // linker. Refine that pair only; other relation owners stay unchanged.
+      const suffix = THAI_UNTIL_RELATION_SUFFIXES.find(candidate =>
+        token.lower.endsWith(candidate) && token.lower.length > candidate.length &&
+        isKnownThaiDomainTerm(token.lower.slice(0, -candidate.length)));
+      if (suffix) prefix = token.lower.slice(0, -suffix.length);
+    }
+    if (!prefix) {
+      result?.push(token);
       continue;
     }
     const remainder = token.lower.slice(prefix.length);
     const remainderCanonical = canonicalLocaleLexeme(remainder);
     if (!isKnownThaiDomainTerm(remainder) && !remainderCanonical) {
-      result.push(token);
+      result?.push(token);
       continue;
     }
+    // Everything before the first split still belongs to the readonly input.
+    result ??= tokens.slice(0, index);
     const splitAt = token.sourceStart + prefix.length;
     result.push({
       ...token,
@@ -463,7 +507,7 @@ function splitThaiGrammarPrefixTokens(tokens: readonly LexToken[]): LexToken[] {
       derived: true
     });
   }
-  return result;
+  return result ?? tokens;
 }
 
 function thaiSlashStartBefore(tokens: readonly LexToken[], end: number): number | undefined {
@@ -544,48 +588,40 @@ function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: str
   result.push(numeric);
 }
 
-function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string): LexToken[] {
-  const result: LexToken[] = [];
+function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string): readonly LexToken[] {
+  let result: LexToken[] | undefined;
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
-    const numericParts = splitThaiCompactNumericToken(token, input);
+    const numericParts = splitThaiCompactNumericToken(tokens, index, input);
     if (numericParts) {
+      result ??= tokens.slice(0, index);
       for (const part of numericParts) appendThaiQuantityToken(result, part, input);
       continue;
     }
-    if (token.kind !== LexKind.Word || !token.lower.startsWith("ละ") || token.lower.length <= 2) {
-      appendThaiQuantityToken(result, token, input);
-      continue;
+    const prefix = token.kind !== LexKind.Word ? undefined : token.lower.startsWith("ละ") ? "ละ" :
+      token.lower.startsWith("ครึ่ง") ? "ครึ่ง" : undefined;
+    if (prefix && token.lower.length > prefix.length) {
+      const unitSurface = token.lower.slice(prefix.length);
+      const canonicalUnit = canonicalLocaleLexeme(unitSurface) ?? normalizeUnit(unitSurface);
+      if (canonicalUnit && DOSE_UNIT_CANONICALS.has(canonicalUnit.toLowerCase())) {
+        result ??= tokens.slice(0, index);
+        const splitAt = token.sourceStart + prefix.length;
+        appendThaiQuantityToken(result, fragmentToken(token, input, token.sourceStart, splitAt), input);
+        const unit = fragmentToken(token, input, splitAt, token.sourceEnd);
+        unit.canonical = canonicalUnit;
+        appendThaiQuantityToken(result, unit, input);
+        continue;
+      }
     }
-    const unitSurface = token.lower.slice(2);
-    const canonicalUnit = canonicalLocaleLexeme(unitSurface);
-    if (!canonicalUnit || !DOSE_UNIT_CANONICALS.has(canonicalUnit.toLowerCase())) {
-      appendThaiQuantityToken(result, token, input);
-      continue;
+    if (!result) {
+      // A later fold can reach back across a point or an edge slash.
+      // Preserve the entire prefix before emitting the first such token.
+      if (token.original !== "." && !token.original.startsWith("/") && !token.original.endsWith("/")) continue;
+      result = tokens.slice(0, index);
     }
-    const splitAt = token.sourceStart + 2;
-    appendThaiQuantityToken(result, {
-      ...token,
-      surfaceIndices: [...token.surfaceIndices],
-      original: token.original.slice(0, 2),
-      lower: "ละ",
-      canonical: undefined,
-      sourceEnd: splitAt,
-      sourceText: token.original.slice(0, 2),
-      derived: true
-    }, input);
-    appendThaiQuantityToken(result, {
-      ...token,
-      surfaceIndices: [...token.surfaceIndices],
-      original: token.original.slice(2),
-      lower: unitSurface,
-      canonical: canonicalUnit,
-      sourceStart: splitAt,
-      sourceText: token.original.slice(2),
-      derived: true
-    }, input);
+    appendThaiQuantityToken(result, token, input);
   }
-  return result;
+  return result ?? tokens;
 }
 
 const THAI_EXCLUDED_WEEKDAY = new RegExp("^เว้น\\s*วัน\\s*(" +
@@ -622,6 +658,7 @@ function knownDomainCompoundAt(
     return undefined;
   }
   let bestEnd = -1;
+  let bestIsSymptom = false;
   const maxEnd = Math.min(tokens.length - 1, start + 7);
   for (let end = start + 1; end <= maxEnd; end += 1) {
     const previous = tokens[end - 1];
@@ -639,6 +676,19 @@ function knownDomainCompoundAt(
       .replace(/\s+ๆ/gu, "ๆ");
     if (isKnownThaiDomainTerm(sourceText)) {
       bestEnd = end;
+      bestIsSymptom = Boolean(DEFAULT_SYMPTOM_DEFINITIONS[sourceText.toLowerCase()]);
+    } else if (bestIsSymptom) {
+      // A shorter stock symptom must not swallow the beginning of a longer
+      // registered anatomy. Keep the symptom and complete site as daughters.
+      for (let split = start + 1; split <= bestEnd; split++) {
+        const head = input.slice(first.sourceStart, tokens[split - 1].sourceEnd).toLowerCase();
+        const site = input.slice(tokens[split].sourceStart, current.sourceEnd).toLowerCase();
+        if (!DEFAULT_SYMPTOM_DEFINITIONS[head] || !DEFAULT_BODY_SITE_SNOMED[site]?.coding?.code) continue;
+        return {
+          token: mergeSourceSpan(tokens, start, split - 1, input, canonicalLocaleLexeme(head)),
+          length: split - start
+        };
+      }
     }
   }
   if (bestEnd < 0) {
@@ -710,13 +760,16 @@ function mergePhrase(
   phrase: LocalePhrase,
   input: string
 ): LexToken {
-  return mergeSourceSpan(
+  const token = mergeSourceSpan(
     tokens,
     start,
     start + phrase.parts.length - 1,
     input,
     phrase.canonical
   );
+  if (phrase.unitDenominator) token.unitDenominator = true;
+  if (phrase.explicitFrequency) token.explicitFrequency = true;
+  return token;
 }
 
 export interface MedicationLocaleLexeme {
@@ -806,11 +859,22 @@ function isClinicalNumericUnit(canonical: string | undefined): boolean {
   ));
 }
 
-function hasClinicalCompactNumericNeighbor(original: string): boolean {
-  const nonNumericParts = original
+function hasClinicalCompactNumericNeighbor(tokens: readonly LexToken[], start: number, input: string): boolean {
+  const token = tokens[start];
+  const nonNumericParts = token.original
     .split(/[0-9๐-๙]+(?:\.[0-9๐-๙]+)?/u)
     .filter(Boolean);
-  return nonNumericParts.some(part => isClinicalNumericUnit(canonicalLocaleLexeme(part)));
+  if (nonNumericParts.some(part => isClinicalNumericUnit(canonicalLocaleLexeme(part) ?? normalizeUnit(part)))) return true;
+  const suffix = nonNumericParts[nonNumericParts.length - 1];
+  if (!suffix || !token.original.endsWith(suffix) ||
+      tokens[start + 1]?.sourceStart !== token.sourceEnd) return false;
+  // ICU can leave the beginning of a complete registered unit attached to
+  // the amount. Reuse the bounded compound lookup on that exact suffix;
+  // an incomplete unit fragment never licenses numeric splitting by itself.
+  const unitTokens = [fragmentToken(token, input, token.sourceEnd - suffix.length, token.sourceEnd),
+    ...tokens.slice(start + 1, start + 8)];
+  const compound = knownDomainCompoundAt(unitTokens, 0, input)?.token;
+  return Boolean(compound && isClinicalNumericUnit(canonicalLocaleLexeme(compound.lower) ?? normalizeUnit(compound.lower)));
 }
 
 function fragmentToken(token: LexToken, input: string, start: number, end: number, value?: number): LexToken {
@@ -895,15 +959,18 @@ function thaiNumericTokenAt(
  * consume the resulting daughters.
  */
 function splitThaiCompactNumericToken(
-  token: LexToken,
+  tokens: readonly LexToken[],
+  start: number,
   input: string
 ): LexToken[] | undefined {
+  const token = tokens[start];
   if (
     token.kind !== LexKind.Word ||
     !/[\u0E00-\u0E7F]/u.test(token.original) ||
     !/[0-9๐-๙]/u.test(token.original) ||
     (medicationNumberValue(token.original) === undefined &&
-     !hasClinicalCompactNumericNeighbor(token.original))
+     !hasClinicalCompactNumericNeighbor(tokens, start, input) &&
+     !/^[0-9๐-๙]+(?:\.[0-9๐-๙]+)?[-–—][0-9๐-๙]+(?:\.[0-9๐-๙]+)?$/u.test(token.original))
   ) {
     return undefined;
   }
@@ -999,8 +1066,10 @@ function foldThaiPostunitFraction(
 ): boolean {
   if (end < 2) return false;
   const whole = tokens[end - 2], unit = tokens[end - 1];
-  const unitCanonical = normalizeUnit(unit.canonical ?? unit.lower);
-  if (!unitCanonical || !DOSE_UNIT_CANONICALS.has(unitCanonical.toLowerCase()) ||
+  const surface = unit.canonical ?? unit.lower;
+  const elapsed = INSTRUCTION_DURATION_UNITS.has(surface);
+  const unitCanonical = elapsed ? surface : normalizeUnit(surface);
+  if (!unitCanonical || !elapsed && !DOSE_UNIT_CANONICALS.has(unitCanonical.toLowerCase()) ||
       !/^\s*$/u.test(input.slice(unit.sourceEnd, fraction.sourceStart))) return false;
   if (following) {
     const next = following.canonical ?? following.lower;
@@ -1017,25 +1086,55 @@ function foldThaiPostunitFraction(
   const word = whole.canonical ?? whole.lower;
   const qualified = whole.kind === LexKind.Word
     ? doseComparatorNumberAt(tokens, end - 2, end - 1, word) : undefined;
-  const cardinal = whole.kind === LexKind.Number ? whole.value : qualified?.value ?? DOSE_NUMBER_WORDS.get(word);
+  // A compact elapsed range shares its unit. The following fraction
+  // completes only the upper endpoint, retaining the written lower bound.
+  const range = elapsed && whole.kind === LexKind.NumberRange;
+  if (range && (whole.low === undefined || whole.low <= 0 || whole.high === undefined || whole.high < whole.low)) return false;
+  const cardinal = range ? whole.high : whole.kind === LexKind.Number ? whole.value : qualified?.value ?? DOSE_NUMBER_WORDS.get(word);
   const part = DOSE_FRACTION_WORDS.get(fraction.canonical ?? fraction.lower);
   if (cardinal === undefined || !Number.isInteger(cardinal) || cardinal <= 0 ||
       qualified?.rawUnit || part === undefined) return false;
 
   const value = cardinal + part;
-  tokens[end - 2] = { ...whole, kind: qualified ? LexKind.Word : LexKind.Number,
-    canonical: (qualified?.comparator ?? "") + value, value: qualified ? undefined : value, derived: true };
+  tokens[end - 2] = range
+    ? { ...whole, high: value, canonical: whole.low + "-" + value, derived: true }
+    : { ...whole, kind: qualified ? LexKind.Word : LexKind.Number,
+      canonical: (qualified?.comparator ?? "") + value, value: qualified ? undefined : value, derived: true };
   const original = input.slice(unit.sourceStart, fraction.sourceEnd);
   tokens[end - 1] = { ...unit, canonical: unitCanonical, original, lower: original.toLowerCase(), sourceEnd: fraction.sourceEnd,
     sourceText: original, surfaceIndices: [...new Set(unit.surfaceIndices.concat(fraction.surfaceIndices))], derived: true };
   return true;
 }
 
-export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: string): LexToken[] {
+function thaiRangeNumber(token: LexToken): boolean {
+  if (token.kind === LexKind.Number) return token.value !== undefined && token.value > 0;
+  const word = token.canonical ?? token.lower;
+  return (DOSE_NUMBER_WORDS.get(word) ?? DOSE_FRACTION_WORDS.get(word) ?? 0) > 0;
+}
+
+/** A numeric duration licenses the range sense of the ambiguous Thai relation. */
+function completeThaiDurationRange(tokens: LexToken[], start: number): void {
+  const lowerComplement = tokens[start + 2];
+  if (!lowerComplement) return;
+  const repeatedUnit = INSTRUCTION_DURATION_UNITS.has(lowerComplement.canonical ?? lowerComplement.lower);
+  const connectorIndex = start + (repeatedUnit ? 3 : 2);
+  const connector = tokens[connectorIndex];
+  const upper = tokens[connectorIndex + 1];
+  const unit = tokens[connectorIndex + 2];
+  if (!connector || !upper || !unit) return;
+  const bridge = connector.canonical ?? connector.lower;
+  const pairedWith = bridge === "with" && connector.lower === "กับ";
+  if ((bridge !== "and" && !pairedWith && !RANGE_CONNECTORS.has(bridge)) || !thaiRangeNumber(upper) ||
+      !INSTRUCTION_DURATION_UNITS.has(unit.canonical ?? unit.lower)) return;
+  tokens[start].canonical = "between";
+  connector.canonical = "and";
+}
+
+export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: string, clockSuffixProbe = false): LexToken[] {
   // Only numeric dates with adjoining digits and / or - can need the
   // structural numeric-date token split. Ordinary Thai SIGs skip the date
   // list scanner; English textual dates contain no numeric token cuts here.
-  const dateBounded = /[0-9๐-๙][/-][0-9๐-๙]/u.test(input)
+  const dateBounded = !clockSuffixProbe && /[0-9๐-๙][/-][0-9๐-๙]/u.test(input)
     ? splitTokensAtRecognizedThaiDateBoundaries(tokens, input, { locale: "th" })
     : tokens;
   const prepared = splitThaiGrammarPrefixTokens(splitThaiQuantityTokens(dateBounded, input));
@@ -1105,10 +1204,33 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
   }
 
   let end = 0;
+  let durationRangeStarts: number[] | undefined;
   for (let index = 0; index < normalized.length; index += 1) {
     const token = normalized[index], dot = normalized[index + 1];
     if (token.lower === "ครึ่ง" && foldThaiPostunitFraction(normalized, end, token, dot, input)) continue;
+    if (token.lower === "ระหว่าง" && token.canonical === undefined && dot && thaiRangeNumber(dot))
+      (durationRangeStarts ??= []).push(end);
     token.index = end;
+    // This provider owns raw suffix recognition; shared readers consume only its extent.
+    const originalLower = token.original.toLowerCase();
+    const canonical = token.canonical ?? token.lower;
+    for (const suffix of lexicalSource.clockSuffixSequences) {
+      if (index + suffix.length > normalized.length ||
+          originalLower !== suffix[0] && canonical !== suffix[0]) continue;
+      let matched = true;
+      for (let offset = 1; offset < suffix.length; offset++) {
+        const member = normalized[index + offset], part = suffix[offset];
+        if (member.original.toLowerCase() !== part && (member.canonical ?? member.lower) !== part) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) {
+        token.clockSuffixLength = suffix.length;
+        break;
+      }
+    }
+    if (token.canonical && UNIT_DENOMINATOR_LEXEMES.has(token.lower)) token.unitDenominator = true;
     if (/[\u0E00-\u0E7F]/u.test(token.original)) token.compactEventCoordination = true;
     if (dot?.original === "." && token.sourceEnd === dot.sourceStart) {
       const dotted = canonicalLocaleLexeme(token.lower + ".");
@@ -1117,5 +1239,8 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     normalized[end++] = token;
   }
   normalized.length = end;
+  // Complete the range after the existing post-unit fraction fold, which
+  // may move the connector and change the lower amount.
+  if (durationRangeStarts) for (const start of durationRangeStarts) completeThaiDurationRange(normalized, start);
   return normalized;
 }

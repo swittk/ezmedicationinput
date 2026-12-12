@@ -3,7 +3,7 @@ import { resolveMedicationInstructionActionForMethod, selectMedicationInstructio
  * course. No FHIR serialization or reconstruction occurs in this module.
  * Source grammar is interpreted once; numerical execution consumes only
  * these normalized facts and preserves syntax as read-only evidence. */
-import type { CanonicalSigClause, CanonicalCalendarEventExpr, CanonicalPrnReasonExpr, ParseOptions } from "../types";
+import type { CanonicalSigClause, CanonicalCalendarEventExpr, CanonicalPrnReasonExpr, FhirR6Coding, FhirR6PrimitiveElement, ParseOptions } from "../types";
 import type {
   CanonicalAdministration,
   CanonicalAmount,
@@ -14,12 +14,12 @@ import type {
   CanonicalStage,
   CanonicalBoundary,
 } from "./course";
-import { hasAmountRole, administrationHasAmountFacts, administrationHasDatedStart, earliestCalendarOpening, isPreviousPhaseAnchor } from "./course";
+import { primaryAdministrationAmount, administrationHasAmountFacts, administrationHasDatedStart, earliestCalendarOpening, isPreviousPhaseAnchor } from "./course";
 import type { CanonicalParallelRegimen, RegimenPosition } from "../regimen/parallel-course";
 import { resolveBodySiteTargetText, getBodySiteAdministrationTargetCount, doseAllocationForTargets } from "../body-site-target";
 import { getBodySiteText } from "../body-site-lookup";
 import {
-  routeCodeFromCodings, getDoseQuantityUnit, getStandardDoseUnitCoding,
+  routeCodeFromCodings, routeDisplayForFormat, getDoseQuantityUnit, getStandardDoseUnitCoding,
   DEFAULT_PRN_REASON_DEFINITIONS, findPrnReasonDefinitionByCoding, normalizePrnReasonKey
 } from "../maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../snomed";
@@ -29,6 +29,8 @@ import type { RouteCode } from "../types";
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { additionalInstructionFallbackText, selectAdditionalInstructionCoding } from "../advice";
 import { equalStructuredValues } from "../stable-structure";
+import { getPrimitiveTranslation } from "../fhir-translations";
+import { hasNativeRouteWording, resolveSigWordingLocale } from "../i18n";
 
 const quantity = (
   value: number | undefined,
@@ -165,53 +167,53 @@ export function administrationFromClause(
   // execution cannot turn the retained ending words into an unbounded course.
   const relativeEnd = clause.clinicalAdjuncts?.evidence?.find(
     item => item.rule === "hpsg.lex.instruction.relativeCourseEnd");
+  phaseStart = clause.clinicalAdjuncts?.courseStart ?? phaseStart;
   let recurrence: CanonicalRecurrence | undefined;
   if (s) {
     const ranged = s.durationIsRange === true ||
       s.durationMax !== undefined && (s.durationMax !== s.duration || s.durationMaxComparator !== undefined ||
         s.durationMaxUnit !== undefined && s.durationMaxUnit !== s.durationUnit);
-    recurrence = Object.assign({
+    // Populate the newly owned recurrence directly. The ES6 spread expansion
+    // otherwise creates and copies several intermediate records for this view.
+    // Keep each conditional field and each own undefined field in wire order.
+    recurrence = {
       count: s.count,
       countMax: s.countMax,
       frequency: s.frequency,
-    }, s.frequencyWithinDay ? { frequencyWithinDay: true as const } : {}, {
-      frequencyMax: s.frequencyMax,
-      period: s.period,
-      periodMax: s.periodMax,
-      periodUnit: s.periodUnit,
-      occurrenceDuration: s.administrationDuration,
-      occurrenceDurationMax: s.administrationDurationMax,
-      occurrenceDurationUnit: s.administrationDurationUnit,
-      occurrenceDurationComparator: s.administrationDurationComparator,
-      occurrenceDurationRange: s.administrationDurationRange,
-      ...(ranged
-        ? {
-            courseLengthRange: {
-              low: quantity(s.duration, s.durationUnit, s.durationComparator),
-              high: quantity(s.durationMax, s.durationMaxUnit ?? s.durationUnit, s.durationMaxComparator),
-            },
-          }
-        : { courseLength: quantity(s.duration, s.durationUnit, s.durationComparator) }),
-      calendarWindow:
-        s.boundsStart || s.boundsEnd
-          ? {
-              ...(s.boundsStart ? { start: s.boundsStart } : {}),
-              ...(s.boundsEnd ? { end: s.boundsEnd } : {}),
-            }
-          : undefined,
-      clocks: s.timeOfDay,
-      anchors: s.when,
-      dayOfWeek: s.dayOfWeek,
-      offset: s.offset,
-      offsetMin: s.offsetMin,
-      offsetMax: s.offsetMax,
-      monthDays: s.dayOfMonth,
-      weekdayOrdinal: s.weekdayOrdinal,
-      activityTiming: s.activityTiming,
-      clockWindow: s.clockWindow,
-      eventWindow: s.eventWindow,
-      occurrenceCap: s.occurrenceCap,
-    });
+    };
+    if (s.frequencyWithinDay) recurrence.frequencyWithinDay = true;
+    recurrence.frequencyMax = s.frequencyMax;
+    recurrence.period = s.period;
+    recurrence.periodMax = s.periodMax;
+    recurrence.periodUnit = s.periodUnit;
+    recurrence.occurrenceDuration = s.administrationDuration;
+    recurrence.occurrenceDurationMax = s.administrationDurationMax;
+    recurrence.occurrenceDurationUnit = s.administrationDurationUnit;
+    recurrence.occurrenceDurationComparator = s.administrationDurationComparator;
+    recurrence.occurrenceDurationRange = s.administrationDurationRange;
+    if (ranged) recurrence.courseLengthRange = {
+      low: quantity(s.duration, s.durationUnit, s.durationComparator),
+      high: quantity(s.durationMax, s.durationMaxUnit ?? s.durationUnit, s.durationMaxComparator),
+    };
+    else recurrence.courseLength = quantity(s.duration, s.durationUnit, s.durationComparator);
+    if (s.boundsStart || s.boundsEnd) {
+      const window: NonNullable<CanonicalRecurrence["calendarWindow"]> = {};
+      if (s.boundsStart) window.start = s.boundsStart;
+      if (s.boundsEnd) window.end = s.boundsEnd;
+      recurrence.calendarWindow = window;
+    } else recurrence.calendarWindow = undefined;
+    recurrence.clocks = s.timeOfDay;
+    recurrence.anchors = s.when;
+    recurrence.dayOfWeek = s.dayOfWeek;
+    recurrence.offset = s.offset;
+    recurrence.offsetMin = s.offsetMin;
+    recurrence.offsetMax = s.offsetMax;
+    recurrence.monthDays = s.dayOfMonth;
+    recurrence.weekdayOrdinal = s.weekdayOrdinal;
+    recurrence.activityTiming = s.activityTiming;
+    recurrence.clockWindow = s.clockWindow;
+    recurrence.eventWindow = s.eventWindow;
+    recurrence.occurrenceCap = s.occurrenceCap;
     if (s.sharedCount) recurrence.sharedCount = s.sharedCount;
     if (
       recurrence.frequency === undefined &&
@@ -261,8 +263,8 @@ export function administrationFromClause(
     onsetDays: s?.treatmentStartOffsetDays,
     onsetReference: s?.phaseStartReference,
   }, phaseStart ? { phaseStart } : {}, {
-    phaseEnd: relativeEnd ? { anchor: "unresolved" as const,
-      description: relativeEnd.spans.map(span => span.text).join(" ") } : undefined,
+    phaseEnd: clause.clinicalAdjuncts?.courseEnd ?? (relativeEnd ? { anchor: "unresolved" as const,
+      description: relativeEnd.spans.map(span => span.text).join(" ") } : undefined),
     syntax: clause,
     text,
     patientInstruction: clause.patientInstruction,
@@ -447,6 +449,11 @@ export function courseFromPartialParallel(
         // Keep the authored clause in syntax; only this owned execution window
         // receives the calendar end inferred within its independent track.
         applyParallelCalendarEnd(a, item.effectiveBoundsEnd);
+        // An external event locates a phase without replacing its selected
+        // predecessor. The event alone supplies no completion for that track.
+        if (a.phaseStart?.anchor === "coded-event" && index > 0 && priorEnd > priorStart &&
+            (isPreviousPhaseAnchor(item.phaseStart?.anchor) || isPreviousPhaseAnchor(a.onsetReference) ||
+             phase.kind === "relative" && !item.phaseStart && a.onsetDays === undefined)) dependsOnPrevious = true;
         if (!a.phaseStart) {
           if (a.onsetReference === "treatment-day-start") a.phaseStart = boundaryForOnset(a);
           else if (isPreviousPhaseAnchor(a.onsetReference) && index > 0) {
@@ -606,18 +613,21 @@ function additionalInstructionsForAdministration(a: CanonicalAdministration): Ca
       codingSystemWithSnomedDefault(code) === codingSystemWithSnomedDefault(original.coding) &&
       code?.display === original.coding?.display && code?.version === original.coding?.version;
   };
-  return a.additionalInstructions.map((instruction, index) => {
+  const result: NonNullable<CanonicalSigClause["additionalInstructions"]> = [];
+  for (let index = 0; index < a.additionalInstructions.length; index++) {
+    const instruction = a.additionalInstructions[index];
     const coding = selectAdditionalInstructionCoding(instruction.coding);
     const text = additionalInstructionFallbackText(instruction, coding);
     const view = { text, coding };
-    const original = source?.[index];
-    if (matches(view, original)) return original!;
-    // Reordering/removing an earlier instruction must not attach its source
-    // language evidence to another instruction. Compare typed identities only
-    // after the ordinary same-order path has failed.
-    for (const item of source ?? []) if (matches(view, item)) return item;
-    return view;
-  });
+    let original = source?.[index];
+    // After a removal or a reorder, only reuse evidence for the same typed instruction.
+    if (source && !matches(view, original)) {
+      original = undefined;
+      for (const item of source) if (matches(view, item)) { original = item; break; }
+    }
+    result.push(original ?? view);
+  }
+  return result;
 }
 
 /** Correct only a recognized label that contradicts the live symptom code.
@@ -645,13 +655,27 @@ function prnReasonForDisplay(reason: CanonicalPrnReasonExpr | undefined): Canoni
 /** The grammar's compact dose range has one shared unit and no endpoint
  * operators. Rich native ranges must retain each independently authored
  * endpoint instead of compressing them into a misleading scalar-unit view. */
-export function doseRangeNeedsEndpointPreview(range: CanonicalRange): boolean {
+export function compactDoseRange(range: CanonicalRange): boolean {
   const low = range.low, high = range.high;
-  if (low?.comparator || high?.comparator) return true;
+  if (low?.comparator || high?.comparator) return false;
+  return low?.value === undefined || high?.value === undefined ||
+    (low.unit || getDoseQuantityUnit(low)) === (high.unit || getDoseQuantityUnit(high));
+}
+
+/** Endpoint labels can differ without changing the shared clinical unit. */
+export function doseRangeNeedsEndpointPreview(range: CanonicalRange, locale?: string): boolean {
+  return !compactDoseRange(range) || doseRangeLabelsDiffer(range, locale);
+}
+
+function doseRangeLabelsDiffer(range: CanonicalRange, locale?: string): boolean {
+  const low = range.low, high = range.high;
   if (low?.value === undefined || high?.value === undefined) return false;
   const lowUnit = low.unit || getDoseQuantityUnit(low);
   const highUnit = high.unit || getDoseQuantityUnit(high);
-  return lowUnit !== highUnit;
+  const lowTranslation = getPrimitiveTranslation((low as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit, locale);
+  const highTranslation = getPrimitiveTranslation((high as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit, locale);
+  return (lowTranslation?.trim() ? lowTranslation : lowUnit) !==
+    (highTranslation?.trim() ? highTranslation : highUnit);
 }
 
 /** Project native live facts back into the existing grammar realization view.
@@ -676,85 +700,47 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     result.sourceHasStructuredEvents = a.provenance.sourceHasStructuredEvents;
   if (a.provenance?.sourceHasStructuredSite !== undefined)
     result.sourceHasStructuredSite = a.provenance.sourceHasStructuredSite;
-  const r=a.schedule?.recurrence;
-  const length=r?.courseLength??a.anchoredLength?.quantity;
-  const range=r?.courseLengthRange??a.anchoredLength?.range;
-  // The compact dose has no role or multiple-amount representation. Native
-  // amounts remain complete; presentation labels these independent entries.
-  const value=a.amounts?.length===1 && !hasAmountRole(a.amounts[0].role) ? a.amounts[0] : undefined;
+  // A single untyped or ordered amount supplies the compact dose. Native
+  // role coding remains complete; multiple amounts keep independent labels.
+  const value=primaryAdministrationAmount(a);
   if(value?.quantity){
-    const unitIdentity = a.target || a.siteReference || value.quantity.unit == null
+    const unitElement = (value.quantity as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit;
+    const translatedUnit = unitElement && getPrimitiveTranslation(unitElement,
+      resolveSigWordingLocale(options?.locale, options?.i18n));
+    const unitIdentity = a.target || a.siteReference || value.quantity.unit == null || translatedUnit?.trim()
       ? getDoseQuantityUnit(value.quantity) || undefined : undefined;
-    result.dose={value:value.quantity.value,unit:value.quantity.unit ?? unitIdentity,unitIdentity};
+    result.dose={value:value.quantity.value,
+      unit:translatedUnit?.trim() ? translatedUnit : value.quantity.unit ?? unitIdentity,unitIdentity};
     if (base?.dose?.defaulted) {
       result.dose.defaulted = true;
       result.dose.defaultedUnit = base.dose.defaultedUnit;
     }
     if(value.quantity.comparator)result.dose.comparator=value.quantity.comparator;
-  }else if(value?.range && !doseRangeNeedsEndpointPreview(value.range))result.dose={range:{low:value.range.low?.value,high:value.range.high?.value},
-    unit: getDoseQuantityUnit(value.range.low?.value !== undefined ? value.range.low : value.range.high) ||
-      getDoseQuantityUnit(value.range.high?.value !== undefined ? value.range.high : value.range.low) || undefined};
-  else result.dose=undefined;
+  }else if(value?.range && compactDoseRange(value.range)){
+    const endpoint = value.range.low?.value !== undefined ? value.range.low : value.range.high;
+    const locale = resolveSigWordingLocale(options?.locale, options?.i18n);
+    const distinctLabels = doseRangeLabelsDiffer(value.range, locale);
+    const translatedUnit = distinctLabels ? undefined : getPrimitiveTranslation(
+      (endpoint as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit, locale);
+    const unitIdentity = getDoseQuantityUnit(endpoint) ||
+      getDoseQuantityUnit(value.range.high?.value !== undefined ? value.range.high : value.range.low) || undefined;
+    result.dose={range:{low:value.range.low?.value,high:value.range.high?.value},
+      unit: translatedUnit?.trim() ? translatedUnit : unitIdentity};
+    if (distinctLabels || translatedUnit?.trim()) result.dose.unitIdentity = unitIdentity;
+  }else result.dose=undefined;
   if (result.dose && a.doseAllocation !== undefined) result.dose.allocation = a.doseAllocation;
   if(a.schedule){
-    const schedule:NonNullable<CanonicalSigClause["schedule"]>=base?.schedule?Object.assign({},base.schedule):{};
-    schedule.count=r?.count;schedule.countMax=r?.countMax;
-    if(r?.sharedCount)schedule.sharedCount=r.sharedCount;
-    else if(schedule.sharedCount)delete schedule.sharedCount;
-    schedule.frequency=r?.frequency;schedule.frequencyMax=r?.frequencyMax;
-    if(r?.frequencyWithinDay)schedule.frequencyWithinDay=true;
-    else if(schedule.frequencyWithinDay)delete schedule.frequencyWithinDay;
-    schedule.period=r?.period;schedule.periodMax=r?.periodMax;schedule.periodUnit=r?.periodUnit;
-    schedule.administrationDuration=r?.occurrenceDuration;schedule.administrationDurationMax=r?.occurrenceDurationMax;
-    schedule.administrationDurationUnit=r?.occurrenceDurationUnit;
-    schedule.administrationDurationComparator=r?.occurrenceDurationComparator;
-    schedule.administrationDurationRange=r?.occurrenceDurationRange;
-    schedule.duration=length?.value??range?.low?.value;schedule.durationMax=range?.high?.value;
-    schedule.durationIsRange=range ? true : undefined;
-    const duration = length ?? (range?.low?.value !== undefined ? range.low : range?.high);
-    schedule.durationUnit=getQuantityDurationUnit(duration);
-    schedule.durationMaxUnit=getQuantityDurationUnit(range?.high);
-    schedule.durationUnitLabel=duration?.unit ?? (!schedule.durationUnit ? duration?.code : undefined);
-    schedule.durationMaxUnitLabel=range?.high?.unit ?? (!schedule.durationMaxUnit ? range?.high?.code : undefined);
-    schedule.durationComparator=length?.comparator??range?.low?.comparator;
-    schedule.durationMaxComparator=range?.high?.comparator;
-    schedule.boundsStart=r?.calendarWindow?.start;schedule.boundsEnd=r?.calendarWindow?.end;
-    if (a.schedule.explicitEvents?.length || base?.schedule?.calendarEvents)
-      schedule.calendarEvents=calendarEventsForAdministration(a);
-    schedule.timeOfDay=r?.clocks;schedule.when=r?.anchors;schedule.dayOfWeek=r?.dayOfWeek;
-    schedule.dayOfMonth=r?.monthDays;schedule.weekdayOrdinal=r?.weekdayOrdinal as typeof schedule.weekdayOrdinal;
-    schedule.activityTiming=r?.activityTiming;schedule.eventWindow=r?.eventWindow;schedule.clockWindow=r?.clockWindow;
-    schedule.occurrenceCap=r?.occurrenceCap;schedule.offset=r?.offset;schedule.offsetMin=r?.offsetMin;schedule.offsetMax=r?.offsetMax;
-    schedule.administrationOffsetMinutes=a.delayMinutes;schedule.cycleDayConstraint=a.cycleDays;
-    let limits:NonNullable<typeof schedule.maxDosePerPeriod>|undefined;
-    let administrationLimits: typeof schedule.maxDosePerAdministration;
-    // Incomplete quantities remain native limits and part of the default preview;
-    // the compact callback fields describe only supplied numeric values.
-    for(const limit of a.limits??[]){
-      if (limit.scope === "administration" && limit.amount?.value !== undefined) {
-        (administrationLimits ??= []).push({ amount: limit.amount.value, unit: limit.amount.unit ?? limit.amount.code ?? "",
-          amountComparator: limit.amount.comparator });
-      }
-      if(limit.scope!=="period"||limit.amount?.value===undefined||limit.period?.value===undefined)continue;
-      (limits??=[]).push({amount:limit.amount.value,unit:limit.amount.unit??limit.amount.code??"",
-        amountComparator:limit.amount.comparator,period:limit.period.value,
-        periodUnit:(getQuantityDurationUnit(limit.period)??limit.period.code??limit.period.unit) as NonNullable<typeof schedule.periodUnit>,periodComparator:limit.period.comparator});
-    }
-    schedule.maxDosePerPeriod=limits;
-    if (administrationLimits) schedule.maxDosePerAdministration=administrationLimits;
-    else delete schedule.maxDosePerAdministration;
-    const coding = preferredTimingCoding(a.schedule);
-    const displayOnly = !coding && a.schedule.code?.text === undefined ? codeLessTimingDisplay(a.schedule) : undefined;
-    const literalTimingText = coding ? !isPreviewTimingCoding(coding) : displayOnly !== undefined;
-    schedule.timingCode = literalTimingText ? undefined : timingCodeMeaning(coding) ?? a.schedule.code?.text;
-    schedule.timingText = coding
-      ? a.schedule.code?.text ?? (literalTimingText ? coding.display ?? coding.code : undefined)
-      : displayOnly;
-    schedule.timingTextIsLiteral = literalTimingText ? true : undefined;
-    result.schedule=schedule;
-  }else result.schedule=a.delayMinutes !== undefined ? { administrationOffsetMinutes: a.delayMinutes } : undefined;
-  result.clinicalAdjuncts=Object.assign({},base?.clinicalAdjuncts,{condition:a.predicate,
-    calendarDayCondition:a.calendarPredicate,excludedDates:a.excludedDates,excludedWeekdays:a.excludedWeekdays});
+    result.schedule = scheduleForAdministration(a, a.schedule);
+  } else {
+    // Cycle eligibility is a modifier in its own right, even without a Timing.
+    result.schedule = a.delayMinutes !== undefined ? { administrationOffsetMinutes: a.delayMinutes } : undefined;
+    if (a.cycleDays) (result.schedule ??= {}).cycleDayConstraint = a.cycleDays;
+  }
+  result.clinicalAdjuncts=base?.clinicalAdjuncts?Object.assign({},base.clinicalAdjuncts):{};
+  result.clinicalAdjuncts.condition=a.predicate;
+  result.clinicalAdjuncts.calendarDayCondition=a.calendarPredicate;
+  result.clinicalAdjuncts.excludedDates=a.excludedDates;
+  result.clinicalAdjuncts.excludedWeekdays=a.excludedWeekdays;
   if (a.conditionTarget) result.clinicalAdjuncts.conditionTarget = a.conditionTarget;
   if (a.conditionAllocationUnresolved) result.clinicalAdjuncts.conditionTarget = {
     ...result.clinicalAdjuncts.conditionTarget, allocationUnresolved: true
@@ -762,29 +748,134 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   result.patientInstruction=a.patientInstruction;
   if (a.additionalInstructions || base?.additionalInstructions)
     result.additionalInstructions=additionalInstructionsForAdministration(a);
-  result.prn=a.asNeeded===false?undefined:a.asNeeded?Object.assign({},base?.prn,{enabled:true}):base?.prn;
-  if (result.prn && a.provenance?.sourceTextVerified === false) {
-    const prn = result.prn;
-    let reasons = prn.reasons;
-    for (let index = 0; index < (prn.reasons?.length ?? 0); index++) {
-      const original = prn.reasons![index], current = prnReasonForDisplay(original)!;
-      if (current === original) continue;
-      if (reasons === prn.reasons) reasons = prn.reasons!.slice();
-      reasons![index] = current;
-    }
-    const reason = prn.reason === prn.reasons?.[0] ? reasons?.[0] : prnReasonForDisplay(prn.reason);
-    if (reason !== prn.reason || reasons !== prn.reasons)
-      result.prn = Object.assign({}, prn, { reason, reasons });
-  }
+  if (a.asNeeded === false) result.prn=undefined;
+  else if (a.asNeeded) {
+    result.prn=base?.prn?Object.assign({},base.prn):{enabled:true};
+    result.prn.enabled=true;
+  } else result.prn=base?.prn;
+  if (result.prn && a.provenance?.sourceTextVerified === false)
+    result.prn = reconciledPreviewReasons(result.prn);
   const routeCode = routeCodeFromCodings(a.route?.coding);
   if(a.route){
-    const routeText = a.route.text ?? (!routeCode
-      ? a.route.coding?.find(coding => coding.display)?.display : undefined);
-    const same=routeCode===base?.route?.code&&routeText===base?.route?.text;
-    result.route=Object.assign({},same?base?.route:undefined,{code:routeCode,text:routeText});
+    const routeDisplay = routeDisplayForFormat(a.route, routeCode,
+      resolveSigWordingLocale(options?.locale, options?.i18n), hasNativeRouteWording);
+    const routeText = typeof routeDisplay === "string" ? routeDisplay : undefined;
+    const codingDisplay = typeof routeDisplay === "object" ? routeDisplay.codingDisplay : undefined;
+    const same=routeCode===base?.route?.code&&routeText===base?.route?.text&&
+      codingDisplay===base?.route?.codingDisplay;
+    result.route=same&&base?.route?Object.assign({},base.route):{};
+    result.route.code=routeCode;
+    result.route.text=routeText;
+    if (codingDisplay !== undefined) result.route.codingDisplay=codingDisplay;
   }else result.route=undefined;
+  if (a.target || a.siteReference || a.siteSpatialRelation) applyAdministrationSite(result, a, options);
+  else result.site = undefined;
+  const methodCode=selectMedicationInstructionMethodCoding(a.method?.coding, options);
+  if(a.method){
+    const liveMethod={text:a.method.text,coding:methodCode};
+    const text=resolveMedicationInstructionActionForMethod(liveMethod, options)?.display ??
+      a.method.text ?? methodCode?.display ?? a.method.coding?.find(coding => coding.display)?.display;
+    const same=text===base?.method?.text&&methodCode?.code===base?.method?.coding?.code;
+    result.method=same&&base?.method?Object.assign({},base.method):{};
+    result.method.text=text;
+    if(methodCode)result.method.coding=methodCode;
+  }else result.method=undefined;
+  return result;
+}
+
+/** Recover the display recurrence only for a member that supplies timing.
+ * Leave the no-Timing delay and cycle-day modifiers with the caller. */
+function scheduleForAdministration(
+  a: CanonicalAdministration, timing: NonNullable<CanonicalAdministration["schedule"]>
+): NonNullable<CanonicalSigClause["schedule"]> {
+  const base = a.syntax;
+  const r=timing.recurrence;
+  const length=r?.courseLength??a.anchoredLength?.quantity;
+  const range=r?.courseLengthRange??a.anchoredLength?.range;
+  type ClauseSchedule = NonNullable<CanonicalSigClause["schedule"]>;
+  const duration = length ?? (range?.low?.value !== undefined ? range.low : range?.high);
+  const durationUnit = getQuantityDurationUnit(duration);
+  const durationMaxUnit = getQuantityDurationUnit(range?.high);
+  let limits:NonNullable<ClauseSchedule["maxDosePerPeriod"]>|undefined;
+  let administrationLimits: ClauseSchedule["maxDosePerAdministration"];
+  // Incomplete quantities remain native limits and part of the default preview;
+  // the compact callback fields describe only supplied numeric values.
+  for(const limit of a.limits??[]){
+    if (limit.scope === "administration" && limit.amount?.value !== undefined) {
+      (administrationLimits ??= []).push({ amount: limit.amount.value, unit: limit.amount.unit ?? limit.amount.code ?? "",
+        amountComparator: limit.amount.comparator });
+    }
+    if(limit.scope!=="period"||limit.amount?.value===undefined||limit.period?.value===undefined)continue;
+    (limits??=[]).push({amount:limit.amount.value,unit:limit.amount.unit??limit.amount.code??"",
+      amountComparator:limit.amount.comparator,period:limit.period.value,
+      periodUnit:(getQuantityDurationUnit(limit.period)??limit.period.code??limit.period.unit) as NonNullable<ClauseSchedule["periodUnit"]>,periodComparator:limit.period.comparator});
+  }
+  const coding = preferredTimingCoding(timing);
+  const displayOnly = !coding && timing.code?.text === undefined ? codeLessTimingDisplay(timing) : undefined;
+  const literalTimingText = coding ? !isPreviewTimingCoding(coding) : displayOnly !== undefined;
+  // Keep the fixed fields together, including own properties whose value is undefined.
+  const fields: ClauseSchedule = {
+    count: r?.count, countMax: r?.countMax,
+    frequency: r?.frequency, frequencyMax: r?.frequencyMax,
+    period: r?.period, periodMax: r?.periodMax, periodUnit: r?.periodUnit,
+    administrationDuration: r?.occurrenceDuration, administrationDurationMax: r?.occurrenceDurationMax,
+    administrationDurationUnit: r?.occurrenceDurationUnit,
+    administrationDurationComparator: r?.occurrenceDurationComparator,
+    administrationDurationRange: r?.occurrenceDurationRange,
+    duration: length?.value ?? range?.low?.value, durationMax: range?.high?.value,
+    durationIsRange: range ? true : undefined, durationUnit, durationMaxUnit,
+    durationUnitLabel: duration?.unit ?? (!durationUnit ? duration?.code : undefined),
+    durationMaxUnitLabel: range?.high?.unit ?? (!durationMaxUnit ? range?.high?.code : undefined),
+    durationComparator: length?.comparator ?? range?.low?.comparator,
+    durationMaxComparator: range?.high?.comparator,
+    boundsStart: r?.calendarWindow?.start, boundsEnd: r?.calendarWindow?.end,
+    timeOfDay: r?.clocks, when: r?.anchors, dayOfWeek: r?.dayOfWeek,
+    dayOfMonth: r?.monthDays, weekdayOrdinal: r?.weekdayOrdinal as ClauseSchedule["weekdayOrdinal"],
+    activityTiming: r?.activityTiming, eventWindow: r?.eventWindow, clockWindow: r?.clockWindow,
+    occurrenceCap: r?.occurrenceCap, offset: r?.offset, offsetMin: r?.offsetMin, offsetMax: r?.offsetMax,
+    administrationOffsetMinutes: a.delayMinutes, cycleDayConstraint: a.cycleDays,
+    maxDosePerPeriod: limits,
+    timingCode: literalTimingText ? undefined : timingCodeMeaning(coding) ?? timing.code?.text,
+    timingText: coding
+      ? timing.code?.text ?? (literalTimingText ? coding.display ?? coding.code : undefined)
+      : displayOnly,
+    timingTextIsLiteral: literalTimingText ? true : undefined
+  };
+  const calendar = timing.explicitEvents?.length || base?.schedule?.calendarEvents;
+  let schedule = fields;
+  if (r?.sharedCount || r?.frequencyWithinDay || calendar || administrationLimits) {
+    // Conditional fields belong at their original positions for provider callbacks.
+    schedule = Object.assign({}, base?.schedule);
+    const copy = <K extends keyof ClauseSchedule>(key: K) => { schedule[key] = fields[key]; };
+    for (const key of Object.keys(fields) as (keyof ClauseSchedule)[]) {
+      copy(key);
+      if (key === "countMax" && r?.sharedCount) schedule.sharedCount = r.sharedCount;
+      if (key === "frequencyMax" && r?.frequencyWithinDay) schedule.frequencyWithinDay = true;
+      if (key === "boundsEnd" && calendar) schedule.calendarEvents = calendarEventsForAdministration(a);
+      if (key === "maxDosePerPeriod" && administrationLimits) schedule.maxDosePerAdministration = administrationLimits;
+    }
+  } else if (base?.schedule) {
+    schedule = Object.assign({}, base.schedule, fields);
+  }
+  if (base?.schedule) {
+    if (!r?.sharedCount && schedule.sharedCount) delete schedule.sharedCount;
+    if (!r?.frequencyWithinDay && schedule.frequencyWithinDay) delete schedule.frequencyWithinDay;
+    if (!administrationLimits) delete schedule.maxDosePerAdministration;
+  }
+  return schedule;
+}
+
+function applyAdministrationSite(
+  result: CanonicalSigClause, a: CanonicalAdministration, options?: ParseOptions
+): void {
+  const base = a.syntax;
   // Retain the complete concept while sharing the interchange site selector.
   const targetCode = selectPreferredSiteCoding(a.target);
+  const siteReference = a.siteReference as (typeof a.siteReference & { _display?: FhirR6PrimitiveElement });
+  const siteReferenceText = siteReference
+    ? getPrimitiveTranslation(siteReference._display,
+      resolveSigWordingLocale(options?.locale, options?.i18n)) ?? siteReference.display
+    : undefined;
   if(a.target){
     const changedCode=base?.site?.coding?.code!==targetCode?.code ||
       (base?.site?.coding?.system??SNOMED_SYSTEM)!==(targetCode?.system??SNOMED_SYSTEM);
@@ -795,24 +886,42 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
       a.target.text === undefined
       ? resolveBodySiteTargetText(a.target) : a.target.text;
     const text = resolvedText ?? (targetCode?.code ? getBodySiteText(targetCode) ?? targetCode.display : undefined) ??
-      a.siteReference?.display;
+      siteReferenceText;
     // A decoded restriction belongs to the live site, independently of
     // whether its optional text was supplied or derived from that code.
-    result.site=Object.assign({},changedCode?undefined:base?.site,{text,administrationTargetCount:a.targetCount});
-    if(targetCode?.code)result.site.coding=Object.assign({},targetCode,{code:targetCode.code});
-  }else if(a.siteReference?.display)result.site={text:a.siteReference.display,administrationTargetCount:a.targetCount};
+    result.site=!changedCode&&base?.site?Object.assign({},base.site):{};
+    result.site.text=text;
+    result.site.administrationTargetCount=a.targetCount;
+    if (targetCode?.code) {
+      // The unchanged selected coding already has its display translations
+      // decoded in the source clause. Carry them with its live companion.
+      const selected = result.site.coding;
+      const coding: FhirR6Coding & { code: string } = Object.assign({}, targetCode, { code: targetCode.code });
+      if (coding._display && selected?.i18n && selected.display === targetCode.display)
+        coding.i18n = selected.i18n;
+      result.site.coding = coding;
+    }
+  }else if(siteReferenceText)result.site={
+    text:siteReferenceText,
+    administrationTargetCount:a.targetCount
+  };
   else result.site=undefined;
   if (a.siteSpatialRelation) (result.site ??= {}).spatialRelation = a.siteSpatialRelation;
-  const methodCode=selectMedicationInstructionMethodCoding(a.method?.coding, options);
-  if(a.method){
-    const liveMethod={text:a.method.text,coding:methodCode};
-    const text=resolveMedicationInstructionActionForMethod(liveMethod, options)?.display ??
-      a.method.text ?? methodCode?.display ?? a.method.coding?.find(coding => coding.display)?.display;
-    const same=text===base?.method?.text&&methodCode?.code===base?.method?.coding?.code;
-    result.method=Object.assign({},same?base?.method:undefined,{text});
-    if(methodCode)result.method.coding=methodCode;
-  }else result.method=undefined;
-  return result;
+}
+
+function reconciledPreviewReasons(
+  prn: NonNullable<CanonicalSigClause["prn"]>
+): NonNullable<CanonicalSigClause["prn"]> {
+  let reasons = prn.reasons;
+  for (let index = 0; index < (prn.reasons?.length ?? 0); index++) {
+    const original = prn.reasons![index], current = prnReasonForDisplay(original)!;
+    if (current === original) continue;
+    if (reasons === prn.reasons) reasons = prn.reasons!.slice();
+    reasons![index] = current;
+  }
+  const reason = prn.reason === prn.reasons?.[0] ? reasons?.[0] : prnReasonForDisplay(prn.reason);
+  return reason === prn.reason && reasons === prn.reasons
+    ? prn : Object.assign({}, prn, { reason, reasons });
 }
 
 /** Compose the already-scoped administrations into a single clinical course.
@@ -848,7 +957,7 @@ export function courseFromAdministrations(
           a.delayMinutes === minutes &&
           // An independently stated origin owns the member delay. Promoting
           // it here would consume it before the contextual boundary replaces it.
-          a.onsetDays === undefined && !a.onsetReference &&
+          !a.phaseStart && a.onsetDays === undefined && !a.onsetReference &&
           // Even an end-only calendar window keeps its own recurrence origin.
           // Leave the elapsed delay on that member so its grid moves with it.
           !a.schedule?.recurrence?.calendarWindow &&
@@ -874,16 +983,27 @@ export function courseFromAdministrations(
     if (relative) start = clinicalBoundary({ unit: "d", value: onset! });
     else if (start) administrations = administrations.map((a) => ({ ...a, delayMinutes: undefined }));
     const reference = first.onsetReference;
+    const independentOpening = (a: CanonicalAdministration) =>
+      a.phaseStart?.anchor === "coded-event" || a.phaseStart?.anchor === "unresolved";
     if (reference && administrations.every(a => a.onsetReference === reference && a.onsetDays === onset))
       start = boundaryForOnset(first);
     else if (administrations.some(a => a.onsetReference || !relative && a.onsetDays !== undefined))
       // A non-shared relation remains a member boundary; do not erase it or
       // silently apply one member's contextual origin to its companions.
-      administrations = administrations.map(a => a.onsetReference
+      // An event opening and the preceding pause constrain the same member.
+      // Keep the event as its explicit boundary and the offset independently.
+      administrations = administrations.map(a => independentOpening(a) ? a : a.onsetReference
         ? { ...a, phaseStart: boundaryForOnset(a) }
         : a.onsetDays !== undefined && a.onsetDays >= 0 && Number.isFinite(a.onsetDays)
           ? { ...a, phaseOrigin: { value: a.onsetDays, unit: "d" } } : a);
-    if (first.phaseStart && administrations.every(a => equalStructuredValues(a.phaseStart, first.phaseStart))) {
+    // A common pause already has a stage owner. Keep an unresolved or coded
+    // constraint on the member, without serializing that pause twice.
+    if (start && administrations.some(independentOpening))
+      administrations = administrations.map(a => independentOpening(a)
+        ? { ...a, onsetReference: undefined, onsetDays: undefined } : a);
+    if (first.phaseStart && (!independentOpening(first) || !start &&
+        !administrations.some(a => a.onsetReference || a.onsetDays !== undefined)) &&
+        administrations.every(a => equalStructuredValues(a.phaseStart, first.phaseStart))) {
       // An agreed selected civil boundary owns the whole phase. Keep mixed
       // member boundaries local instead of borrowing another member's onset.
       start = first.phaseStart;
