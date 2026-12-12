@@ -1126,8 +1126,24 @@ function matchProceduralActionAt(
       // finding's tokens a second role as a medication indication.
       const finding = frame.predicate.semanticClass === "observe" && frame.args.some(arg =>
         arg.role === AdviceArgumentRole.Object && arg.relation === AdviceRelation.For);
+      // A provider's entire direct Object is one nominal. A bare Repeat
+      // head could reanalyse its internal words as independent dose, time
+      // or indication daughters. A Dose spanning that same Object remains
+      // available, including when the schedule follows the Object.
+      const closedObject = context.options?.instructionConceptMap && head &&
+        frame.predicate.semanticClass === "repeat" && frame.args.some(arg => {
+          if (arg.role !== AdviceArgumentRole.Object || arg.relation || !arg.span || !arg.conceptId ||
+              resolveMedicationInstructionConcept(arg.text, context.options) ===
+                resolveMedicationInstructionConcept(arg.text)) return false;
+          const start = frameStart + head.length;
+          return context.tokens[start]?.sourceStart !== arg.span.start ||
+            !DOSE_COMPLEMENT_RULE.match(context, start).some(sign => sign.synsem.head.dose &&
+              context.tokens[sign.span.end - 1]?.sourceEnd === arg.span!.end &&
+              (head.definition.definesDose ||
+                !isExplicitPrnClauseLead(context.tokens, sign.span.end, context.state.consumed)));
+        });
       if (head?.definition.procedural && head.definition.code === frame.predicate.lemma &&
-          !completeMedicalAdviceHead && !finding) {
+          !completeMedicalAdviceHead && !finding && !closedObject) {
         const actionHead = lexicalSign({
           type: "instruction-sign", rule: "hpsg.cx.action-head",
           tokens: context.tokens.slice(frameStart, frameStart + head.length),

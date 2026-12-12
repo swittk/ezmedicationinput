@@ -127,6 +127,7 @@ import {
   argumentFromConceptDefinition,
   isClinicalContact,
   medicationInstructionConceptSpanLimit,
+  registeredConceptSurfaceState,
   resolveMedicationInstructionConcept,
   modalRepeat, isElapsedRepeatReference,
   repeatObject, repeatMedicationReference, isMedicationDosageFormConcept,
@@ -1908,7 +1909,20 @@ function possibleMeasuredRepeatObject(
   if (frame.polarity === AdvicePolarity.Negate ||
       !(frame.args.length === 2 && (isElapsedRepeatReference(frame.args[1]) || isLocalRepeatEvent(frame.args[1])) ||
         frame.args.length === 1)) return;
-  return embeddedRepeatMeasure(frame.args[0], parts, start, input, options)?.amount;
+  const object = frame.args[0];
+  // A registered measure immediately before an indication can close a
+  // dependent Repeat. Record its complete Amount for review. Without that
+  // adjunct the coextensive Dose remains an independent reading.
+  if (options?.instructionConceptMap && object.coding && object.span &&
+      object.role === AdviceArgumentRole.Object && object.span.start === parts[start]?.sourceStart) {
+    const end = partIndexAfterAbsoluteSourceEnd(parts, object.span.end, 0, start);
+    if (end === undefined || !isExplicitPrnClauseLead(parts, end)) return;
+    const amount = parseQuantityArgument(parts, start, end, input, 0, options);
+    if (amount?.quantity?.unit && amount.span?.start === object.span.start && amount.span.end === object.span.end)
+      return amount;
+    return;
+  }
+  return embeddedRepeatMeasure(object, parts, start, input, options)?.amount;
 }
 
 function embeddedRepeatMeasure(
@@ -2886,8 +2900,8 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // including an unclassified single Object. Publish them before a governed
   // complement or intrinsic directive needs the actual argument occurrence.
   if (object && !object.span && (object.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(object) ||
-      c.definition.semanticClass === "repeat" && c.amount?.quantity?.unit && object.coding &&
-        repeatObject(object))) {
+      c.definition.semanticClass === "repeat" && object.coding && repeatObject(object) &&
+        (c.amount?.quantity?.unit || c.options?.instructionConceptMap))) {
     const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
     object = { ...object, span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) };
   }
@@ -5017,6 +5031,25 @@ function appendFrameTemporalTail(
   return { semanticEnd, temporalIndex, temporalRelation, nextTimes, courseCompanion };
 }
 
+// A configured Repeat Object may contain relation, timing or PRN words.
+// Only a following daughter can introduce an independent adjunct. Follow
+// the provider's lexical prefixes, including contiguous Thai surfaces.
+function repeatObjectEnd(parts: Lexeme[], start: number, limit: number, input: string, options?: ParseOptions): number {
+  let end = start;
+  if (!options?.instructionConceptMap) return end;
+  for (let cursor = start + 1; cursor <= limit; cursor++) {
+    const text = sourceFor(parts, start, cursor, input);
+    const canonical = canonicalTokenRange(parts, start, cursor);
+    const raw = registeredConceptSurfaceState(text, options);
+    const normalized = text === canonical ? raw : registeredConceptSurfaceState(canonical, options);
+    if (!raw && !normalized) break;
+    if ((raw === 2 || normalized === 2) &&
+        resolveMedicationInstructionConcept(raw === 2 ? text : canonical, options)?.role === AdviceArgumentRole.Object)
+      end = cursor;
+  }
+  return end;
+}
+
 function buildActionFrame(
   parts: Lexeme[],
   segmentStart: number,
@@ -5052,7 +5085,9 @@ function buildActionFrame(
   const selectedDoseSlot: { time?: DoseSlotTimeCandidate } | undefined =
     isMedicationWithholdingHeadCandidate(definition, polarity === AdvicePolarity.Negate) ||
       definition.semanticClass === "repeat" && polarity !== AdvicePolarity.Negate ? {} : undefined;
-  const relIndex = relationIndex(parts, argumentStart, argumentLimit, options, false,
+  const relationStart = definition.semanticClass === "repeat"
+    ? repeatObjectEnd(parts, argumentStart, argumentLimit, input, options) : argumentStart;
+  const relIndex = relationIndex(parts, relationStart, argumentLimit, options, false,
     definition.argumentParser === "amount-material-destination", selectedDoseSlot);
   const rawRelation = relIndex >= 0
     ? actionArgumentRelation(
@@ -7065,8 +7100,10 @@ export function instructionActionLexicalCandidates(
     }
     // An exact registered nominal is one lexical alternative even when one
     // of its words also names an action. Its complete provider meaning wins.
-    const wholeNominal = argumentStart < end
-      ? resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, end), options) : undefined;
+    const objectEnd = definition.semanticClass === "repeat"
+      ? repeatObjectEnd(parts, argumentStart, end, sourceText, options) : argumentStart;
+    const wholeNominal = argumentStart < end && (objectEnd === end ||
+      resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, end), options));
     // A coordinator cannot begin an unregistered direct nominal with no left
     // member. Retain its separate opaque-tail alternative before closing the
     // bare head below; a complete configured nominal keeps its own precedence.
@@ -7123,7 +7160,7 @@ export function instructionActionLexicalCandidates(
     let courseDurationEnd = argumentStart;
     let cadenceBoundary: number | undefined;
     let repeatNeed: number | undefined, repeatIntervalEnd: number | undefined;
-    if (!wholeNominal) for (let index = argumentStart; index < end; index++) {
+    if (!wholeNominal) for (let index = objectEnd; index < end; index++) {
       // An explicit PRN and an elapsed complement select distinct
       // arguments of Repeat, in either order. The full registered
       // nominal retains lexical priority over an internal lead.
@@ -7132,7 +7169,8 @@ export function instructionActionLexicalCandidates(
         if (!PRN_STANDALONE_REASON_LEADS.has(lower) && isExplicitPrnClauseLead(parts, index)) {
           // A dose-licensing Repeat may already have completed its
           // measured nominal. PRN cannot extend that same Amount.
-          if (repeatIntervalEnd === index || measured?.unit && definition.definesDose &&
+          if (objectEnd > argumentStart && objectEnd === index || repeatIntervalEnd === index ||
+              measured?.unit && definition.definesDose &&
               measured.end === index && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
             end = index;
             break;

@@ -13,7 +13,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { selectedRelativeClockChoice, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { selectedRelativeClockChoice, ownsProcedureIndication, selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A refinement keeps the coordination selected by its lexical heads. */
@@ -582,7 +582,8 @@ export function selectedReviewOnlyFollowUp(
         repeatMedicationReference(action.args[0]) &&
         (timedNominalRepeat(action) || action.args.some(isIndicatedRepeatEvent))) return true;
     if (embedded && nominalRepeat(action) &&
-        (action.args.some(isCadenceArgument) || action.args.some(isLocalRepeatEvent))) return true;
+        (action.args.some(isCadenceArgument) || action.args.some(isLocalRepeatEvent) ||
+          action.args.length === 2 && ownsProcedureIndication(action, action.args[1]))) return true;
     const possibleAmount = !!embedded && (action.args.length === 1 || !!cadence || !!prnTime ||
       action.args.length === 2 && (isElapsedRepeatReference(action.args[1]) || guarded && isRepeatTime(action.args[1])));
     if (possibleAmount && (prnTime || modal && action.args.length === 1 ||
