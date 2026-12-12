@@ -2,7 +2,7 @@ import { relationHasGrammarFeature } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
 import { selectedActionOrigin } from "./action-binding";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgSign } from "./signature";
+import type { HpsgSign, HpsgSynsem } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
@@ -395,6 +395,81 @@ function reexpressedDirective(bare: HpsgSign, starts: Daughters): boolean {
   return false;
 }
 
+/** A governor and its selected Time nominal form one local argument.
+ * Leave coordination, competing outer scopes and all attachments between
+ * complete arguments to the productions. A separate calendar governor can
+ * license the weekday after the final selected Time. */
+function selectedTimeIntervals(context: HpsgClauseContext, starts: Daughters,
+  member: { start: number; end: number; origin: AdviceFrame }, lo: Int32Array, hi: Int32Array): HpsgSign[] | undefined {
+  const { tokens } = context, { start, end, origin } = member;
+  let lastTime = 0;
+  for (const arg of origin.args) {
+    if (!arg.span || arg.role !== AdviceArgumentRole.Time && arg.role !== AdviceArgumentRole.Site) return;
+    if (arg.role === AdviceArgumentRole.Time) lastTime = Math.max(lastTime, arg.span.end);
+  }
+  if (!lastTime) return;
+  let bound: HpsgSign[] | undefined, through = start;
+  for (let i = start; i < end; i++) {
+    const row = starts[i];
+    if (!row) continue;
+    const previous = through;
+    let governor = false, point: HpsgSign | undefined, competing = false;
+    for (const { sign } of row) {
+      if (!sign) continue;
+      through = Math.max(through, sign.span.end);
+      if (i === start || previous > i) continue;
+      const { head, valence, cont } = sign.synsem;
+      if (cont.eventSyntax?.kind === "head" && sign.span.end === i + 1) governor = true;
+      const t = valence.temporal;
+      if (sign.span.end > i + 1 && head.schedule && (t?.eventAnchors?.length === 1 || t?.clocks?.length === 1) &&
+          origin.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span &&
+            arg.span.start >= tokens[i + 1].sourceStart && arg.span.end === tokens[sign.span.end - 1].sourceEnd)) {
+        if (point) competing = true;
+        point = sign;
+      }
+    }
+    if (!governor || competing || i + 1 >= end) continue;
+    if (!point && tokens[i].sourceStart >= lastTime) {
+      const day = starts[i + 1];
+      const nominal = day?.length === 1 ? day[0].sign : undefined;
+      if (nominal?.type === "schedule-sign" && nominal.synsem.head.schedule?.dayOfWeek?.length === 1 &&
+          nominal.synsem.valence.temporal?.constraints?.length === 1) point = nominal;
+    }
+    if (!point || through > point.span.end) continue;
+    const complete = point.span.end;
+    let local = true;
+    for (let j = i; j < complete; j++) for (const { sign } of starts[j] ?? []) {
+      if (!sign) continue;
+      const { head, valence: v } = sign.synsem;
+      if (sign.span.end > complete || head.dose || head.route || head.method || v.site || v.prn ||
+          v.instructionActions?.length || v.instructionWithholding?.length) local = false;
+    }
+    if (!local) continue;
+    lo.fill(i, i + 1, complete);
+    hi.fill(complete, i + 1, complete);
+    through = complete;
+    (bound ??= []).push(point);
+  }
+  return bound;
+}
+
+/** A calendar restriction may distribute over multiple administrations.
+ * The selected daughter still carries its original value and source in
+ * every member in which that Action occurs. */
+function retainsSelectedTime(s: HpsgSynsem, point: HpsgSign): boolean {
+  const source = point.synsem.valence.temporal!, selected = s.valence.temporal;
+  if (!selected) return false;
+  const event = source.eventAnchors?.[0], clock = source.clocks?.[0], day = source.constraints?.[0];
+  if (event) return !!selected.eventAnchors?.some(a => a.event === event.event &&
+    a.sourceRange.start === event.sourceRange.start && a.sourceRange.end === event.sourceRange.end);
+  if (clock) return !!selected.clocks?.some(c => c.sourceRange.start === clock.sourceRange.start &&
+    c.sourceRange.end === clock.sourceRange.end && c.values.length === clock.values.length &&
+    c.values.every((value, i) => value === clock.values[i]));
+  return !!day && !!selected.constraints?.some(c => c.sourceRange.end === day.sourceRange.end &&
+    c.value.dayOfWeek?.[0] === day.value.dayOfWeek?.[0] &&
+    c.value.sourceRanges?.some(r => r.start === day.sourceRange.start && r.end === day.sourceRange.end));
+}
+
 /** A finite directive can already select the complete source of its
  * arguments while its lexical daughters still expose shorter derivations.
  * Keep every internal analysis and every ordering of complete projections.
@@ -402,7 +477,7 @@ function reexpressedDirective(bare: HpsgSign, starts: Daughters): boolean {
  * are still resolved by the native cross-head productions. */
 export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Daughters) {
   const { tokens, limit } = context;
-  const selected: { start: number; end: number; origin: AdviceFrame }[] = [];
+  const selected: { start: number; end: number; origin: AdviceFrame; timed?: HpsgSign[] }[] = [];
   let terminal = false;
   for (let start = 0; start < limit;) {
     const origin = directiveOrigin(starts[start], tokens[start].sourceStart, true);
@@ -441,9 +516,11 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
   if (selected.length < 2) return;
   const lo = new Int32Array(limit + 1), hi = new Int32Array(limit + 1);
   hi.fill(limit);
-  for (const { start, end } of selected) {
+  for (const member of selected) {
+    const { start, end } = member;
     lo.fill(start, start + 1, end);
     hi.fill(end, start + 1, end);
+    member.timed = selectedTimeIntervals(context, starts, member, lo, hi);
   }
   // Defer unprojected occurrences only at the exterior boundary. Their
   // lexical signs remain live for all internal deductions. Require the
@@ -481,7 +558,7 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     },
     unrestricted(start: number, end: number): boolean {
       for (const member of selected) {
-        if (start < member.end && end > member.start && (start < member.start || end > member.end)) return false;
+        if (start < member.end && end > member.start && (member.timed || start < member.start || end > member.end)) return false;
       }
       return true;
     },
@@ -504,6 +581,8 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
               action.span.end !== origin.span.end) return false;
           for (const arg of origin.args) if (arg.span && !action.args.some(a => a === arg ||
               a.role === arg.role && a.span?.start === arg.span!.start && a.span.end === arg.span!.end)) return false;
+          const points = selected[j].timed;
+          if (points) for (const point of points) if (!retainsSelectedTime(s, point)) return false;
           prior = j;
           if (j === cursor) cursor++;
         }
