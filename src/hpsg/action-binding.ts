@@ -117,7 +117,12 @@ export function registerActionLexicalValence(
 /** A procedure may select an Amount without introducing a Dose. Only
  * the very argument licensed by this head carries that distinction. */
 export function selectedProcedureAmount(frame: AdviceFrame): AdviceArgument | undefined {
-  const amount = frame.args[0]?.role === AdviceArgumentRole.Time ? frame.args[1] : frame.args[0];
+  // A lexical provider can publish a selected point or list of
+  // points before its own Amount. Stop at the first other role.
+  let index = 0;
+  while (index < frame.args.length && (frame.args[index].role === AdviceArgumentRole.Time ||
+      isIndicatedRepeatEvent(frame.args[index]))) index++;
+  const amount = frame.args[index];
   if (amount?.role !== AdviceArgumentRole.Amount || !amount.quantity?.unit) return;
   const origin = selectedActionOrigin(frame), license = actionLexicalValences.get(origin);
   return license && !license.dose && origin.args.indexOf(amount) >= 0 ? amount : undefined;
@@ -386,8 +391,8 @@ export function repeatIndicationWithCadence(
     prn.instructionArguments?.some(argument => argument.role === AdviceArgumentRole.Manner &&
       argument.span?.start === span.start && argument.span.end === span.end) &&
     (interval && (span.end <= interval.sourceRange.start || interval.sourceRange.end <= span.start) ||
-      action.args.some(arg => isElapsedRepeatReference(arg) && arg.span?.end === action.span.end &&
-        action.span.end <= span.start) ||
+      action.args.some(arg => (isElapsedRepeatReference(arg) || isIndicatedRepeatEvent(arg)) &&
+        arg.span?.end === action.span.end && action.span.end <= span.start) ||
       temporal?.independentCadence && temporal.recurrenceRanges?.some(time =>
         span.end <= time.start || antecedent.head.schedule?.when?.[0] === EventTiming.Immediate &&
           end <= time.start && time.end <= span.start) ||
@@ -430,6 +435,12 @@ export function selectedPrnRepeatTime(action: AdviceFrame): AdviceArgument | und
   if (index === 1 || index === 2) {
     const prior = action.args[index - 1];
     if (isElapsedRepeatReference(prior) || isCadenceArgument(prior)) return prior;
+  }
+  if (index >= 2) {
+    const prior = action.args[index - 1];
+    if (isIndicatedRepeatEvent(prior)) return prior;
+    if (prior.role === AdviceArgumentRole.Amount && isIndicatedRepeatEvent(action.args[index - 2]))
+      return action.args[index - 2];
   }
   if (index <= 1 && time && (isCadenceArgument(time) || isElapsedRepeatReference(time))) return time;
   for (const event of binding.events) {
@@ -537,7 +548,8 @@ export function selectedActionAdjunctDaughters(
       guard.frames.length === 1 && guard.targetStart === repeat.span.start && guard.targetEnd === repeat.span.end &&
       guard.targetEnd <= guard.sourceStart &&
       selectedActionOccurrences([repeat]).current(guard.frames[0]) === repeat ? guard : undefined;
-    const eventCourse = repeat && (activity || need && repeat.args.some(isLocalRepeatEvent) ||
+    const eventCourse = repeat && (activity ||
+      (need || selectedPrnRepeatTime(repeat)) && repeat.args.some(isIndicatedRepeatEvent) ||
       repeat.args.some(isCadenceArgument) && (need || repeat.args.some(isLocalRepeatEvent))) ? repeat : undefined;
     const localCourse = courseClaim && procedure && indication?.span &&
       procedure.args.indexOf(indication) >= 0 && courseClaim.selectedScope === "procedure" &&

@@ -26,7 +26,7 @@ import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { cadenceTimeArgument, isLocalRepeatEvent } from "./hpsg/cadence-argument";
+import { cadenceTimeArgument, isIndicatedRepeatEvent, isLocalRepeatEvent } from "./hpsg/cadence-argument";
 import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
@@ -7056,6 +7056,22 @@ export function instructionActionLexicalCandidates(
           if (repeatIntervalEnd === index) {
             end = index;
             break;
+          }
+          // A selected clock or event closes the same valence as
+          // an elapsed interval. Its following PRN is a separate
+          // daughter, outside the point and the direct nominal.
+          if (index > argumentStart && !definition.definesDose &&
+              !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+            const complete = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
+              options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+            const args = complete?.frame.args;
+            if (args && args.length >= 2 && args.some(arg => isIndicatedRepeatEvent(arg) &&
+                arg.span?.end === parts[index - 1].sourceEnd) &&
+                args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Amount)) {
+              completedValence = complete;
+              end = index;
+              break;
+            }
           }
           repeatNeed = index;
         }
