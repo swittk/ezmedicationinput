@@ -46,8 +46,46 @@ describe("one authored trailing event choice across eye doses", () => {
     const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
     expect(en.match(/Choose one:/g)).toHaveLength(1);
     expect(th.match(/เลือกอย่างใดอย่างหนึ่ง:/g)).toHaveLength(1);
+    for (const [label, left, right] of [
+      [en, /1 drop [^;()]+ in the left eye/g, /2 drops [^;()]+ in the right eye/g],
+      [th, /ตาซ้าย ครั้งละ 1 หยด/g, /ตาขวา ครั้งละ 2 หยด/g]
+    ] as const) {
+      const options = label.match(/\([^()]+\)/g)!;
+      expect(options).toHaveLength(2);
+      for (const option of options) {
+        expect(option.match(left)).toHaveLength(1);
+        expect(option.match(right)).toHaveLength(1);
+      }
+    }
     expect(JSON.stringify(input)).toBe(savedInput);
     expect(JSON.stringify(parsed)).toBe(savedParsed);
+  });
+
+  it("holds both distinct site doses across all their daily clocks", () => {
+    const left = "Instill 1 drop in the left eye twice daily at 8 am and 8 pm";
+    const right = "2 drops in the right eye twice daily at 8 am and 8 pm";
+    const hold = ". Hold both doses if eye pain.";
+    const parsed = parseSig(left + " and " + right + hold);
+    expect(parsed.warnings.join(" ")).not.toContain("Unresolved medication-condition target");
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      for (const pain of [false, true]) {
+        const options = { ...query, limit: 4, evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { "eye pain": pain }) };
+        const due = nextDueDosesDetailed(input, options);
+        expect(due.map(dose => [dose.time.slice(11, 16), dose.administration.target?.coding?.[0].code,
+          dose.administration.amounts[0].quantity?.value])).toEqual(pain ? [] : [
+          ["08:00", "1290031003", 1], ["08:00", "1290032005", 2],
+          ["20:00", "1290031003", 1], ["20:00", "1290032005", 2]
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: pain ? 0 : 6, unit: "drop" });
+      }
+    }
+    for (const other of [" or " + right, " and " + right.replace("right", "left")]) {
+      const ambiguous = parseSig(left + other + hold);
+      expect(ambiguous.warnings.join(" ")).toContain("Unresolved medication-condition target");
+      expect(ambiguous.meta.canonical.course!.stages[0].administrations.every(item => !item.predicate)).toBe(true);
+    }
   });
 
   it("keeps independently authored identical choices independent", () => {

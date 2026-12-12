@@ -2103,8 +2103,21 @@ export function scopeMedicationConditionTargets(
         unresolved = true;
         continue;
       }
-      // A row split by an earlier calendar rule is not an anatomical pair.
-      // Only actual conjunctive site owners can supply the site-count alternative.
+      // Two explicitly coordinated site doses are also a pair. Each can
+      // have its own clocks. A split calendar row or exclusive choice
+      // supplies no evidence of a second concurrent site.
+      if (member.quantifier === "both" && !conjunctiveSiteTargets && administrations === 2 &&
+          selected.length === 2 && !projectedOpportunities && paths) {
+        const [left, right] = selected;
+        const source = planSegmentIndex(plan, segments[left]);
+        const edge = source === undefined ? undefined : paths.get(source)?.[0];
+        if (edge?.kind === "coordination" && edge.connectorKind === "conjunction" &&
+            edge.to === planSegmentIndex(plan, segments[right])) {
+          const first = states[left].primaryClause, second = states[right].primaryClause;
+          conjunctiveSiteTargets = Boolean(first.dose && second.dose && targetKey(first) && targetKey(second) &&
+            !sameSite(first.site, second.site));
+        }
+      }
       if (member.quantifier === 'both' && (!consistentOpportunities || opportunities !== 2) &&
           (!conjunctiveSiteTargets || !consistentAdministrations || administrations !== 2)) {
         unresolved = true;
