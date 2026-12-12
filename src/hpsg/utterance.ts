@@ -7853,6 +7853,25 @@ function localRangesOutsideSharedPredicate(original: HpsgSign, adjunct: HpsgSign
   return predicate?.predicate ? (original.synsem.cont.clinicalAdjunct?.localRanges ?? []).filter(range =>
     range.start < predicate.sourceStart || predicate.sourceEnd < range.end) : [];
 }
+/** A marked manipulation can name its own stated amount. Keep both
+ * associations local when this selects only the adjacent recipient.
+ * Equal amounts and uncertain comparisons do not prove unique scope. */
+function measuredManipulationSelectsEdge(
+  adjunct: HpsgSign, members: readonly HpsgUtteranceMember[], edge: number, from: number, to: number
+): boolean {
+  const actions = adjunct.synsem.valence.instructionActions;
+  if (from === to || actions?.length !== 1 || !markedInstructionWarning(adjunct)) return false;
+  const action = actions[0], argument = action.args[0];
+  if (action.predicate.semanticClass !== "manipulate" || action.polarity !== AdvicePolarity.Negate ||
+      action.force !== AdviceForce.Warning || action.args.length !== 1 ||
+      argument.role !== AdviceArgumentRole.Amount || !argument.quantity || !argument.span) return false;
+  for (let i = from; i <= to; i++) {
+    const dose = members[i].synsem.head.dose;
+    if (!dose || sameScalarTargetDose(argument.quantity, dose) !== (i === edge)) return false;
+  }
+  return true;
+}
+
 function extendSelectedScope(
   members: HpsgUtteranceMember[], scope: HpsgUtteranceAdjunct,
   from: number, to: number, context: HpsgClauseContext
@@ -7867,6 +7886,9 @@ function extendSelectedScope(
     const actions = recipient.synsem.valence.instructionActions;
     const links = recipient.synsem.valence.instructionCoordinations;
     const scoped = scope.synsem.valence.instructionActions;
+    if (scoped?.length === 1 && actions?.length &&
+        measuredManipulationSelectsEdge(adjunct, members, scope.from, from, to) &&
+        selectedActionOccurrences(actions).current(scoped[0])) return scope;
     if (links?.length && actions && scoped?.length && markedInstructionWarning(adjunct)) {
       const selected = selectedActionOccurrences(actions);
       const carried = selectedActionOccurrences(scoped);
@@ -11127,6 +11149,8 @@ function extend(
       else { domainEnd = link.from; break; }
     }
   }
+  if (distribute && entirePhrase && measuredManipulationSelectsEdge(adjunct, value.members, edge,
+      domainStart, domainEnd)) domainStart = domainEnd = edge;
   let targetHasBoth = false;
   if (targets) {
     for (let i = 0; i < targets.length; i++) if (targets[i].quantifier === "both") { targetHasBoth = true; break; }
