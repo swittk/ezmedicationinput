@@ -1808,6 +1808,7 @@
   ],
   "eventOffsetUnresolvedConnectors": ["of"],
   "calendarEventDeterminers": ["each"],
+  "recurringEventRestrictors": ["only"],
   "eventPrepositions": [
     "in",
     "at",
@@ -3803,6 +3804,8 @@
           "oral",
           "orally",
           "by mouth",
+          "ทาง ปาก",
+          "ทางปาก",
           "per os",
           "oral route"
         ]

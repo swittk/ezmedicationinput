@@ -32,7 +32,7 @@ import { activityEventNominalAt, clinicalDurationAt, type HpsgClauseContext, typ
 import { doseNumberValue, hasPrecedingMedicationAmount, medicationAmountAt, quantityTokenAvailable } from "./quantity-lexicon";
 import { actionArgumentSpan, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
 import {
-  RELATIONAL_MEAL_HEADS, CALENDAR_EVENT_DETERMINERS, EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
+  RELATIONAL_MEAL_HEADS, RECURRING_EVENT_RESTRICTORS, CALENDAR_EVENT_DETERMINERS, EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
   ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
 } from "./lexical-classes";
 import {
@@ -561,6 +561,15 @@ export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         { kind: "head", heads: [{ start, end: start + 1, ...(relation ? { relation } : { argumentRelation: resolveActionRelationSurface(lower) ?? adviceRelation }),
           ...(EVERY_INTERVAL_TOKENS_DATA.has(lower)
             ? { recurring: CALENDAR_EVENT_DETERMINERS.has(lower) ? "calendar" as const : true as const } : {}) }] }));
+    // A restrictive determiner can select a recurring Event head. Keep the
+    // entire determiner in its Time range. Bare Only, Only if and Only once
+    // still require their own complements.
+    if (RECURRING_EVENT_RESTRICTORS.has(lower) && quantityTokenAvailable(context, start + 1)) {
+      const next = normalizeTokenLower(context.tokens[start + 1]);
+      if (EVENT_PREPOSITIONS.has(next) && EVERY_INTERVAL_TOKENS_DATA.has(next))
+        signs.push(eventLexeme(context, start, start + 2, "event-head-sign",
+          { kind: "head", heads: [{ start, end: start + 2, recurring: "calendar" }] }));
+    }
     if (adviceRelation === AdviceRelation.On)
       signs.push(eventLexeme(context, start, start + 1, "event-head-sign",
         { kind: "head", heads: [{ start, end: start + 1, nominalRelation: AdviceRelation.On }] }));

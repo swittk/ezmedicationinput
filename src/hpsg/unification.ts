@@ -8890,6 +8890,47 @@ function coordinatedProcedureCadence(
     valence: { ...selected.valence, temporal: next.valence.temporal } };
 }
 
+/** A measured limit and an Until result can bound the same administration.
+ * The disjunction is between stopping criteria. A still unknown stopping
+ * point cannot be replaced by the fixed duration or by a second dose. */
+function selectAlternativeCourseEnd(
+  left: HpsgSign, right: HpsgSign, s: HpsgSynsem, context: HpsgUnificationContext
+): HpsgSynsem {
+  const marker = s.cont.coordinationMarker, link = marker?.sourceRange;
+  const durations = s.valence.temporal?.durations, schedule = s.head.schedule;
+  const duration = durations?.[0];
+  const binding = s.head.dose?.actionBinding, action = s.valence.instructionActions?.[0];
+  if (!link || marker?.implicit || marker?.coordination !== "disjunction" || !context.sourceText ||
+      !duration || duration.kind !== "duration" || durations?.length !== 1 ||
+      left.tokens[left.tokens.length - 1]?.sourceStart !== link.start ||
+      left.tokens[left.tokens.length - 1].sourceEnd !== link.end ||
+      left.tokens[left.tokens.length - 2]?.sourceEnd !== duration.sourceRange.end ||
+      !schedule?.duration || !schedule.durationUnit ||
+      s.cont.clinicalAdjunct?.courseEnd || s.cont.utterance || !s.head.method ||
+      s.head.method.headClass !== "administration" || !binding || binding.preparation || binding.administration ||
+      !action || s.valence.instructionActions?.length !== 1 || action.polarity || action.modality ||
+      binding.frame !== action || action.args.indexOf(binding.argument) < 0 ||
+      !selectedActionOwnsMethod(action, s.head.method) || !binding.argument.span ||
+      binding.argument.span.end > duration.sourceRange.start || left.span.end !== right.span.start ||
+      action.span.end !== right.tokens[right.tokens.length - 1]?.sourceEnd) return s;
+  const result = action.args.find(arg => arg.role === AdviceArgumentRole.Result &&
+    arg.relation === AdviceRelation.Until && arg.span && arg.span.start >= link.end &&
+    arg.span.end === action.span.end);
+  if (!result?.span || right.type !== "instruction-sign" ||
+      right.evidence[0]?.rule !== "hpsg.lex.action.resultComplement" ||
+      right.tokens[1]?.sourceStart !== result.span.start ||
+      right.synsem.valence.instructionActions?.length !== 1 ||
+      !right.synsem.valence.instructionActions.some(owner =>
+      selectedActionOrigin(owner) === selectedActionOrigin(action) && owner.args.indexOf(result) >= 0) ||
+      !left.synsem.head.dose?.actionBinding || !left.synsem.head.schedule?.duration) return s;
+  const range = { start: link.start, end: result.span.end };
+  const clinicalAdjunct = mergeClinicalAdjunct(s.cont.clinicalAdjunct, {
+    courseEnd: { anchor: "unresolved", description: context.sourceText(range.start, range.end) },
+    localRanges: [range], evidence: [{ rule: "hpsg.cx.administration.alternative-end", kind: "course-boundary", ranges: [range] }]
+  });
+  return { ...s, cont: { ...s.cont, coordinationMarker: undefined, clinicalAdjunct } };
+}
+
 function finalizeCombinedSynsem(
   left: HpsgSign,
   right: HpsgSign,
@@ -8913,6 +8954,8 @@ function finalizeCombinedSynsem(
     synsem = completePreparedMaterialClock(left, right, synsem, context.sourceText);
   if (operation === "unify" && synsem.cont.eventSelections?.length && synsem.head.schedule?.when?.length &&
       !selectedEventImmediacyCompatible(left, right, synsem)) return undefined;
+  if (operation === "unify" && synsem.cont.coordinationMarker?.coordination === "disjunction" && synsem.head.schedule?.duration)
+    synsem = selectAlternativeCourseEnd(left, right, synsem, context);
   if (operation === "unify" && synsem.cont.instructionRelationMarkers?.[0]?.kind === AdviceRelation.Until)
     synsem = selectTerminalTimeArgument(left, right, synsem, context.sourceText, context.sourceTokens);
   if ((operation === "unify" || operation === "coordinate-actions") &&
