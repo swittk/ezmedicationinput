@@ -205,6 +205,7 @@ interface Administration {
   end: number;
   daughters: HpsgSign[];
   owner?: AdviceFrame;
+  alternateAmounts?: HpsgSign[];
   marker?: HpsgSign;
   link?: Boundary;
   time?: HpsgSign;
@@ -638,6 +639,14 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
       const amount = previous?.daughters[0];
       if (amount && i > amount.span.start && amount.span.end === sign.span.end &&
           amount.synsem.head.dose!.unit === dose.unit && !dose.actionBinding) continue;
+      // A directive and the Method inside it may both select the
+      // same Amount. Retain their distinct frame and argument identities.
+      if (previous && amount && !method && amount.span.start === i && amount.span.end === sign.span.end &&
+          dose.actionBinding && amount.synsem.head.dose?.actionBinding &&
+          equalStructuredValues(dose.actionBinding.argument, amount.synsem.head.dose.actionBinding.argument)) {
+        (previous.alternateAmounts ??= []).push(sign);
+        continue;
+      }
       const start = method?.span.start ?? i, binding = dose.actionBinding;
       const actions = method?.synsem.valence.instructionActions;
       const owner = actions?.length === 1 ? selectedActionOrigin(actions[0]) : undefined;
@@ -750,8 +759,19 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       break search;
     }
   }
+  // A marker can also begin an instruction containing the Method
+  // and its Amount. Both left edges compete inside the same operand.
+  let intro = begin;
   if (begin) for (let i = 0; i < begin; i++) {
-    if (starts[i]?.some(({ sign }) => sign && sign.span.end > begin)) return;
+    for (const { sign } of starts[i] ?? []) if (sign && sign.span.end > begin) {
+      if (i !== begin - 1 || sign.type !== "instruction-sign" ||
+          !starts[i]?.some(({ sign: marker }) => marker?.type === "connector-sign" && marker.span.end === begin) ||
+          !starts[begin]?.some(({ sign: head }) => head?.synsem.head.method &&
+            starts[head.span.end]?.some(({ sign: amount }) => amount?.span.end === sign.span.end &&
+              amount.synsem.head.dose?.actionBinding &&
+              amount.synsem.head.dose.actionBinding.frame === head.synsem.valence.instructionActions?.[0]))) return;
+      intro = i;
+    }
   }
   if (!starts[begin]?.some(({ sign }) => sign?.synsem.head.method || sign?.synsem.head.dose)) return;
   const lexical = lexicalArguments(context, starts, begin, unify);
@@ -760,6 +780,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   const projection = closed ?? measured;
   if (!projection) return;
   const { members, relation, mixed } = projection;
+  if (intro < begin && closed) return;
   const partition = lexical?.partition;
   const phases = partition || relation === "independent" || relation === "sequence";
   let end = projection.end;
@@ -836,6 +857,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       cells[i] = member;
     }
   }
+  if (intro < begin) cells[intro] = members[0];
   function fills(member: Administration, actual: HpsgSynsem): boolean {
     // A recurring daypart and its meal must select one occurrence.
     // Apply the utterance relation before the operand can distribute
@@ -847,7 +869,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         c.sourceRange.start <= tokens[d.span.start].sourceStart && c.sourceRange.end >= tokens[d.span.end - 1].sourceEnd);
       const schedule = d.synsem.head.schedule;
       if (closed) return !schedule || realizes(d.synsem, actual, member.owner, true, true);
-      if (!schedule) return realizes(d.synsem, actual, member.owner, true, true);
+      if (!schedule) return realizes(d.synsem, actual, member.owner, true, true) ||
+        d === member.daughters[0] && member.alternateAmounts?.some(other =>
+          realizes(other.synsem, actual, selectedActionOrigin(other.synsem.head.dose!.actionBinding!.frame), true, true));
       if (schedule.dayOfWeek) return schedule.dayOfWeek.every(day => (actual.head.schedule?.dayOfWeek?.indexOf(day) ?? -1) >= 0);
       // The selected Time can acquire further arguments. Its actual
       // source still belongs to this same measured recipient.
@@ -982,7 +1006,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (stop <= begin || start >= end) return true;
       if (core >= 0 && start >= core) return true;
       if (precedesTime(stop) && (start === begin || tails[start] === final)) return true;
-      if (start < begin) return stop >= end;
+      if (start < intro) return stop >= end;
+      if (start === intro && intro < begin) return stop <= members[0].end || stop >= end || !!tails[stop];
       const member = cells[start] ?? tails[start];
       if (!member) return false;
       // The coordinator can select a measured core before the rest
@@ -1011,7 +1036,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if ((!domain.provisional || competing) && (!completed(left) || !completed(right))) return false;
       if (core >= 0 && start >= core) return true;
       if (start === begin && precedesTime(split) && right.span.end >= end) return true;
-      if (start < begin) return split <= begin || split >= end;
+      if (start < intro) return split <= begin || split >= end;
+      if (start === intro && intro < begin && split === begin) return true;
       if (start >= end) return true;
       if (split >= end) return !targeted || start === begin;
       if (targeted && right.span.end > end) return false;
