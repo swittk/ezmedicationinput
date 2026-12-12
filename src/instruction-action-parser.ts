@@ -29,6 +29,7 @@ import { hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/qua
 import { cadenceTimeArgument, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
 import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
+import { isAdviceConditionCue } from "./advice-locale-adapter";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
   maximumDosePerPeriodAt, maximumConstituentAt,
@@ -2771,9 +2772,21 @@ function resolveDefaultDirectObjectTimeOrSlot(
     // All three daughters keep their own spans. An unrecognized interval
     // between them is still part of the open nominal.
     const measured = definitionCanRepresentPrimaryAdministration(c.definition) ? amountSpan : undefined;
-    const manner = measured && measured.end < offset + parts[quantifier - 1].sourceEnd
-      ? terminalMannerArgument(parts, argumentStart, quantifier, input, offset, options) : undefined;
-    const boundary = manner?.start ?? quantifier;
+    // The count of a quantified Event cannot also extend the
+    // direct nominal. Only an independently marked count qualifies.
+    let position = quantifier;
+    if (repeat && quantifier < index) {
+      for (let i = argumentStart + 1; i < quantifier; i++) {
+        const count = countFrequencyNominalAt({ tokens: parts, options, limit: quantifier }, i);
+        if (count?.end === quantifier && count.schedule.count) {
+          position = i;
+          break;
+        }
+      }
+    }
+    const manner = measured && measured.end < offset + parts[position - 1].sourceEnd
+      ? terminalMannerArgument(parts, argumentStart, position, input, offset, options) : undefined;
+    const boundary = manner?.start ?? position;
     // A direct count of an unmeasured procedural Object cannot
     // supply a Dose. Its quantified Event stays a complete Time
     // even in the absence of an explicit indication.
@@ -2794,6 +2807,13 @@ function resolveDefaultDirectObjectTimeOrSlot(
                 c.relationTimes?.length || c.relation === AdviceRelation.With && c.relationTargetEnd > c.relIndex + 1) ||
             end === c.segmentEnd && PRN_STANDALONE_REASON_LEADS.has(key(parts[end])) && !durationNominalAt(parts, end))) {
       const recurring = recurringEventTime(parts, quantifier, end, input, offset, options, repeat);
+      if (recurring && position < quantifier) {
+        // Only the complete wording realizes both the count and
+        // the position. Clocks keep their own subsequent spans.
+        const time = recurring[0], start = parts[position].sourceStart;
+        const span = { start: offset + start, end: time.span!.end };
+        recurring[0] = { ...time, text: input.slice(start, span.end - offset), span, i18n: undefined };
+      }
       if (recurring) return { matched: true, objectEnd: boundary, measuredManner: manner?.argument,
         selectedMeasuredDoseSlot: false, typedLocalTimes: recurring };
     }
@@ -8748,6 +8768,20 @@ export function instructionActionLexicalCandidates(
       const nominal = cadenceBoundaryNominalAt({ tokens: parts, options }, index);
       if (!nominal) continue;
       const cadenceEnd = nominal.end;
+      // A complete marked count and the quantified Event form one
+      // Time. Keep the local indication outside that whole constituent.
+      if (index > argumentStart && cadenceEnd < end && dependentRepeat && !prefix?.modality &&
+          prefix?.polarity !== AdvicePolarity.Negate && nominal.eventStart !== undefined &&
+          nominal.eventStart > index + 1 && nominal.schedule.frequency &&
+          EVERY_INTERVAL_TOKENS.has(key(parts[nominal.eventStart - 1]))) {
+        const indication = indicatedRepeatTimeEnd(parts, cadenceEnd) ??
+          (repeatPurposeAt(parts, cadenceEnd) || isAdviceConditionCue(key(parts[cadenceEnd])) ? cadenceEnd : undefined);
+        if (indication && indication < end &&
+            recurringEventAt(parts, nominal.eventStart - 1, end, sourceText, 0, options, true)?.end === cadenceEnd) {
+          end = indication;
+          break;
+        }
+      }
       // A numeral can precede a separately quantified Event or
       // a registered direct Object. Neither licenses taking that
       // same numeral as the frequency of a shorter nominal.

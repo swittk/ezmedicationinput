@@ -36,6 +36,7 @@ import {
   resolveEventTimingExpression,
   eventTimingNominalFacts,
   qualifiedMealStateNominalEnd,
+  isAccompanimentClauseBoundary,
   type EventTimingExpression
 } from "../../event-timing-expression";
 import {
@@ -1386,6 +1387,14 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     const wordFrequency = WORD_FREQUENCIES[lower];
     if (wordFrequency) {
+      // A complete counted Event supplies the period. The same
+      // count cannot also introduce an implicit daily schedule.
+      if (FREQUENCY_SIMPLE_WORDS[lower] !== undefined && context.tokens[start + 1] &&
+          EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(context.tokens[start + 1]))) {
+        const counted = independentCountFrequencyAt(context, start);
+        if (counted?.eventStart === start + 2 && !counted.unresolved &&
+            isAccompanimentClauseBoundary(context.tokens, counted.end, context.state?.consumed, false)) return [];
+      }
       if (beginsCadenceFirstFrequency) {
         return [];
       }
