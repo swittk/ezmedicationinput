@@ -63,3 +63,78 @@ it("keeps the course bound and the two local activity windows on alternative app
     registerInstructionActionLocaleAdapter(original);
   }
 });
+
+it("places a coordinated bedtime on the same alternative as its selected activity", () => {
+  const original = getInstructionActionLocaleAdapter("en");
+  registerInstructionActionLocaleAdapter({
+    ...original,
+    applyPositiveModality(text, frame, modality) {
+      return original.applyPositiveModality(text, frame, modality);
+    }
+  });
+  try {
+    const p = parseSig("Pour 2 mL into the palm; rinse with water and apply to the wound after use " +
+      "or apply to the scalp before use and before bed", { locale: "en" });
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext,
+      toFhirR5Dosages(p.fhir, p.course), toFhirR5Dosages(p.fhirNext)]) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(input))).stages[0].administrations;
+      expect(rows.map(m => [m.target?.text, m.schedule?.recurrence?.activityTiming?.[0]?.relation,
+        m.schedule?.recurrence?.anchors])).toEqual([
+        [undefined, undefined, undefined], ["wound", "after", undefined],
+        ["scalp", "before", undefined], ["scalp", undefined, ["HS"]]
+      ]);
+      expect(rows[0].choice).toBeUndefined();
+      expect(rows[1].choice?.groupId).toBeTruthy();
+      expect(rows[2].choice?.groupId).toBe(rows[1].choice?.groupId);
+      expect(rows[2].choice?.branchId).not.toBe(rows[1].choice?.branchId);
+      expect(rows[3].choice).toEqual(rows[2].choice);
+    }
+  } finally {
+    registerInstructionActionLocaleAdapter(original);
+  }
+});
+
+it("keeps an earlier prohibition over both sites when a second timing follows", () => {
+  for (const source of ["Do not apply to the scalp before use and before bed",
+    "Do not apply to the wound or apply to the scalp before use and before bed"]) {
+    const p = parseSig(source, { locale: "en" });
+    const rows = p.meta.canonical.course!.stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].target).toBeUndefined();
+    expect(rows[0].schedule?.recurrence?.anchors).toBeUndefined();
+    expect(p.longText.toLowerCase()).toContain("do not apply");
+  }
+});
+
+it.each([
+  ["Instill 1 drop in the left eye before use and at bedtime", 1],
+  ["หยอดตาซ้าย 1 หยดก่อนนอนและก่อนใช้", 0]
+] as const)("keeps the selected eye and drop on both time positions in %s", (source, bedtime) => {
+  const p = parseSig(source);
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext,
+    toFhirR5Dosages(p.fhir, p.course), toFhirR5Dosages(p.fhirNext)]) {
+    const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations;
+    expect(rows.map(row => [row.target?.text, row.amounts?.[0]?.quantity?.value]))
+      .toEqual([["left eye", 1], ["left eye", 1]]);
+    const fixed = rows[bedtime].schedule?.recurrence, relative = rows[1 - bedtime].schedule?.recurrence;
+    expect(fixed?.anchors).toEqual(["HS"]);
+    expect(fixed?.activityTiming).toBeUndefined();
+    expect(relative?.activityTiming).toMatchObject([{ relation: "before", activity: { text: "use" } }]);
+    expect(relative?.anchors).toBeUndefined();
+  }
+});
+
+it("does not duplicate a shared cadence or carry a site across an explicit change of eye", () => {
+  for (const source of ["Twice daily apply to the scalp before use and at bedtime",
+    "Apply to the scalp before use and at bedtime twice daily",
+    "Instill 1 drop in the left eye before use and at bedtime in the right eye"]) {
+    const p = parseSig(source, { locale: "en" });
+    const rows = p.meta.canonical.course!.stages[0].administrations;
+    expect(rows.filter(m => m.schedule?.recurrence?.frequency === 2).length).toBeLessThanOrEqual(1);
+    expect(rows.filter(m => m.target?.text === "left eye" && m.schedule?.recurrence?.anchors?.some(a => a === "HS")))
+      .toHaveLength(0);
+    expect(p.longText.toLowerCase()).toContain(source.includes("eye") ? "right eye" : "twice daily");
+  }
+});
