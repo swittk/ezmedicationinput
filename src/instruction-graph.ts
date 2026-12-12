@@ -29,7 +29,8 @@ import { resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { hasCustomLocaleDetector, inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import { conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity, isMeasurementName, medicationConditionStateWordingCovered } from "./medication-condition";
+import { getPrimitiveTranslation } from "./fhir-translations";
+import { conditionNegationPrefixLength, conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity, isMeasurementName, medicationConditionStateWordingCovered } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
   instructionArgumentNeedsAuthoredDirections,
@@ -3509,6 +3510,20 @@ function compoundGuardCoverage(
   condition: Extract<CanonicalInstructionCondition, { operator: string }>, body: string, locale: string,
   translated = false, requireComparisons = false
 ): { wording: boolean; aspects: boolean } {
+  // A negator owns one complete operand. Any words outside that
+  // operand are still authored restrictions on the parent.
+  if (condition.operator === "not") {
+    const length = conditionNegationPrefixLength(body, medicationConditionLexicalFeatures(locale));
+    const child = condition.operands[0];
+    if (length === undefined || !child) return { wording: false, aspects: false };
+    let part = body.slice(length).trim();
+    if (part.startsWith("(") && part.endsWith(")")) part = part.slice(1, -1).trim();
+    if ("operator" in child) return compoundGuardCoverage(child, part, locale, translated, requireComparisons);
+    const wording = requireComparisons && child.measurement
+      ? measurementConditionWordingCovered(child, locale, part, true)
+      : selectedConditionCoversBody(child, part, locale);
+    return { wording, aspects: !child.aspect || conditionBodyHasAspect(part, child.aspect, locale) };
+  }
   // Selected spans also support lists separated by punctuation or spaces.
   // Require exact leaves and only connective material between them.
   const span = condition.span;
@@ -3531,7 +3546,7 @@ function compoundGuardCoverage(
   }
   const terms = conditionSourceLexemes(body, 0, body.length, medicationConditionLexicalFeatures(locale));
   let wording = true, aspects = true;
-  if (terms.length !== condition.operands.length * 2 - 1 || condition.operator === "not")
+  if (terms.length !== condition.operands.length * 2 - 1)
     return { wording: false, aspects: false };
   for (let i = 0; i < condition.operands.length; i++) {
     const child = condition.operands[i], term = terms[2 * i];
@@ -3550,10 +3565,21 @@ function compoundGuardCoverage(
   return { wording, aspects };
 }
 
+/** A translation belongs to the complete current parent text. A stale
+ * retained primitive cannot authorize a changed clinical restriction. */
+export function compoundWordingTranslation(
+  condition: CanonicalInstructionCondition | undefined, locale: string
+): string | undefined {
+  if (!condition || !("operator" in condition) || !condition.text) return;
+  const field = condition.sourceExtensions?.find(entry =>
+    entry.url === "text" && entry.valueString === condition.text);
+  return getPrimitiveTranslation(field?._valueString, locale)?.trim() || undefined;
+}
+
 export function retainedCompoundWording(
   condition: CanonicalInstructionCondition | undefined, locale?: string
 ): string | undefined {
-  if (!condition || !("operator" in condition) || condition.operator === "not") return undefined;
+  if (!condition || !("operator" in condition)) return undefined;
   const text = condition.text?.trim();
   if (!text || compoundGuardCoverage(condition, text, locale ?? inferMedicationLocale(text)).wording) return undefined;
   return text;
@@ -3621,8 +3647,9 @@ function localizeConditionRelationText(
   const node = selectedInlineBody === undefined && retainedCompoundWording(relation.condition, sourceLocale);
   const compound = node && (!relation.text ||
     extendsInstructionWording(node, conditionRelationBody(relation.text, relation.kind) ?? "")) ? node : undefined;
+  const translated = compound && compoundWordingTranslation(relation.condition, targetLocale);
   const text = compound ? targetAdapter.joinConditionLead(
-    localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, compound)
+    localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, translated || compound)
     : selectedInlineBody === undefined ? trimSemanticText(relation.text ?? "")
     : targetAdapter.joinConditionLead(localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, selectedInlineBody);
   if (!text && !relation.condition) return undefined;
@@ -3666,7 +3693,8 @@ function localizeConditionRelationText(
       const sourceBody = compound || conditionRelationBody(text, relation.kind);
       if (sourceBody) {
         const comparisons = instructionConditionHasMeasurement(condition);
-        const coverage = compoundGuardCoverage(condition, sourceBody, sourceLocale, false, comparisons);
+        const coverage = compoundGuardCoverage(condition, translated || sourceBody, translated ? targetLocale : sourceLocale,
+          Boolean(translated), comparisons);
         if (coverage.aspects && (!comparisons || coverage.wording)) return retained;
       }
       const measured = realizeCodedCondition(condition, targetLocale);

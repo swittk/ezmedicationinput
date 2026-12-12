@@ -45,7 +45,7 @@ import {
 } from "../timing-summary";
 import { AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
 import { inferMedicationLocale } from "../locale-detection";
-import { measurementConditionWordingCovered, retainedCompoundWording } from "../instruction-graph";
+import { compoundWordingTranslation, measurementConditionWordingCovered, retainedCompoundWording } from "../instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, FhirCodeableConcept, FhirCoding, MedicationCondition
 } from "../types";
@@ -878,13 +878,19 @@ export function adviceUsesStockWording(row: CanonicalConcept): boolean {
 }
 
 function sameInstructionCondition(left: CanonicalInstructionCondition, right: CanonicalInstructionCondition,
-  state?: ComparisonState, path = "condition"): boolean {
+  state: ComparisonState | undefined, path: string, primaryLocale?: string, otherLocale?: string): boolean {
   if ("operator" in left || "operator" in right) {
     if (!("operator" in left) || !("operator" in right) || left.operator !== right.operator ||
-        left.operands.length !== right.operands.length ||
-        left.text !== right.text && retainedCompoundWording(left) !== retainedCompoundWording(right)) return false;
+        left.operands.length !== right.operands.length) return false;
+    if (left.text !== right.text) {
+      const a = retainedCompoundWording(left, primaryLocale);
+      const b = retainedCompoundWording(right, otherLocale);
+      if (a !== b && (!a || !b || compoundWordingTranslation(left, otherLocale || inferMedicationLocale(b)) !== b &&
+          compoundWordingTranslation(right, primaryLocale || inferMedicationLocale(a)) !== a)) return false;
+    }
     for (let index = 0; index < left.operands.length; index++)
-      if (!sameInstructionCondition(left.operands[index], right.operands[index], state, comparisonPath(state, path, "operands", index))) return false;
+      if (!sameInstructionCondition(left.operands[index], right.operands[index], state,
+          comparisonPath(state, path, "operands", index), primaryLocale, otherLocale)) return false;
     return true;
   }
   return left.aspect === right.aspect &&
@@ -939,7 +945,9 @@ export function administrationDifference(
           const other = right[index];
           return relation.kind === other.kind && relation.fromActionIndex === other.fromActionIndex &&
             relation.toActionIndex === other.toActionIndex &&
-            equivalent(relation.condition, other.condition, (a, b) => sameInstructionCondition(a, b, state, comparisonPath(state, path, "instructionGraph.condition"))) &&
+            equivalent(relation.condition, other.condition, (a, b) => sameInstructionCondition(a, b, state,
+              comparisonPath(state, path, "instructionGraph.condition"), wording.primaryLocale || leftGraph?.sourceLocale,
+              wording.otherLocale || rightGraph?.sourceLocale)) &&
             equivalent(relation.conditionTiming, other.conditionTiming, (a, b) => sameArgumentMeaning(a, b, state, comparisonPath(state, path, "instructionGraph.conditionTiming")));
         })))
     return differenceAt(state, comparisonPath(state, path, "instructionGraph"), leftGraph, rightGraph);

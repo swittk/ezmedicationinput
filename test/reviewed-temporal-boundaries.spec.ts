@@ -6020,3 +6020,73 @@ describe("Scope of a following administration or prohibition", () => {
     }
   );
 });
+
+describe("Counted continuations and qualified conditions", () => {
+  it.each(["2 more times", "two additional times", "2 further doses", "2 more doses"])(
+    "binds the exact number of further occurrences in repeat %s", count => {
+      const source = "Take 1 tablet now, then repeat " + count + " every 6 hours";
+      for (const input of views(parseSig(source))) {
+        const stages = importCanonicalCourse(input).stages;
+        expect(stages).toHaveLength(2);
+        const continuation = stages[1].administrations[0];
+        expect(continuation.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+        expect(continuation.schedule?.recurrence).toMatchObject({ count: 2, period: 6, periodUnit: "h" });
+        expect(nextDueDoses(input, query)).toEqual([
+          "2027-01-01T00:00:00+00:00", "2027-01-01T06:00:00+00:00", "2027-01-01T12:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }).totalUnits).toBe(3);
+      }
+    }
+  );
+
+  it("preserves the eye while limiting the number of repeats", () => {
+    const source = "Instill 1 drop into the right eye now, then repeat 2 more times every 6 hours";
+    for (const input of views(parseSig(source))) {
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }).totalUnits).toBe(3);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en.match(/right eye/gi)).toHaveLength(2);
+    }
+  });
+
+  it.each(["not", "any"] as const)("keeps independently qualified %s wording and accepts its own FHIR translation", operator => {
+    const dizziness = { role: AdviceArgumentRole.Condition, text: "dizziness",
+      coding: { system: "http://snomed.info/sct", code: "404640003" }, i18n: { th: "เวียนศีรษะ" } };
+    const nausea = { ...dizziness, text: "nausea", coding: { ...dizziness.coding, code: "422587007" }, i18n: { th: "คลื่นไส้" } };
+    const body = operator === "not" ? "not dizziness" : "dizziness or nausea";
+    const en = body + " after dialysis";
+    const th = (operator === "not" ? "ไม่เวียนศีรษะ" : "เวียนศีรษะหรือคลื่นไส้") + "หลังฟอกไต";
+    const rows = (text?: string, locale = "en", translation?: string, differentOperand = false) => {
+      const parent = { text, sourceExtensions: translation ? [{ url: "text", valueString: text,
+        _valueString: withPrimitiveTranslation(undefined, "th", translation) }] : undefined };
+      const graph: CanonicalInstructionGraph = {
+        sourceLocale: locale, sourceText: "", actions: [{
+          force: AdviceForce.Instruction, predicate: { lemma: "call", semanticClass: "communication", display: "Call" },
+          sourceText: "", args: [], span: { start: 0, end: 0 }
+        }], relations: [{ kind: AdviceRelation.If, toActionIndex: 0,
+          condition: operator === "not"
+            ? { ...parent, operator, operands: [differentOperand ? nausea : dizziness] }
+            : { ...parent, operator, operands: [dizziness, differentOperand ? dizziness : nausea] }
+        }]
+      };
+      const raw = [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } },
+        extension: [buildInstructionGraphExtension(graph)!] }];
+      const course = importCanonicalCourse(raw);
+      const projected = projectCanonicalCourse(course);
+      return [fresh(course), fresh(toFhirR5Dosages(projected.fhirNext)), fresh(projected.fhirNext)];
+    };
+    const qualified = rows(en), restated = rows(body), omitted = rows();
+    const translated = rows(en, "en", th), peer = rows(th, "th");
+    const changed = rows(th.replace("หลัง", "ก่อน"), "th"), wrong = rows(th, "th", undefined, true);
+    for (let i = 0; i < qualified.length; i++) {
+      expect(compareDosages(qualified[i], restated[i]).status).toBe("different");
+      expect(compareDosages(restated[i], omitted[i]).status).toBe("equivalent");
+      expect(compareDosages(translated[i], peer[i]).status).toBe("equivalent");
+      expect(compareDosages(peer[i], translated[i], { primaryLocale: "th", otherLocale: "en" }).status).toBe("equivalent");
+      expect(compareDosages(translated[i], changed[i]).status).toBe("different");
+      expect(compareDosages(translated[i], wrong[i]).status).toBe("different");
+      expect(formatSig(qualified[i], "long", { locale: "en", realizationMode: "normalized" })).toContain(en);
+      expect(formatSig(translated[i], "long", { locale: "th", realizationMode: "normalized" })).toContain(th);
+    }
+  });
+});
