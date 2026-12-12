@@ -63,12 +63,8 @@ function singleConditionMatch(pattern: RegExp): RegExp {
 
 const ADAPTERS = new Map<string, AdviceLocaleAdapter>();
 const STOCK_WORDING_ADAPTERS = new Map<string, AdviceLocaleAdapter>();
-let adapterRevision = 0;
-
-/** Revision of the registered lexical capabilities used by derived caches. */
-export function adviceLocaleAdapterRevision(): number {
-  return adapterRevision;
-}
+/** A custom site coordinator may change or throw on every read. */
+export let hasCustomSiteCoordination = false;
 
 export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void {
   const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
@@ -143,7 +139,13 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
     referentIdentity: adapter.referentIdentity ?? previous?.referentIdentity,
     siteCoordination: adapter.siteCoordination ?? previous?.siteCoordination
   });
-  adapterRevision++;
+  hasCustomSiteCoordination = false;
+  for (const current of ADAPTERS.values()) {
+    if (current.siteCoordination !== STOCK_WORDING_ADAPTERS.get(current.locale)?.siteCoordination) {
+      hasCustomSiteCoordination = true;
+      break;
+    }
+  }
 }
 
 export function getAdviceLocaleAdapter(locale: string): AdviceLocaleAdapter {

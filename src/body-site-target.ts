@@ -1,8 +1,9 @@
 import { getDoseUnitKind } from "./unit-lexicon";
 import { BODY_SITE_ATTRIBUTIVE_LATERALITY } from "./hpsg/lexical-classes";
 import { getPrimitiveTranslation } from "./fhir-translations";
-import { adviceLocaleAdapterRevision } from "./advice-locale-adapter";
-import { instructionActionLocaleAdapterRevision, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
+import { hasCustomLocaleDetector } from "./locale-detection";
+import { hasCustomSiteCoordination } from "./advice-locale-adapter";
+import { hasCustomSiteWording, type InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import { composeBodySiteNominalModifiers, lookupBodySiteDefinition, resolveBodySitePhrase, type ResolvedBodySitePhrase } from "./body-site-grammar";
 import { bilateralBodySiteSourceBaseText, bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
@@ -547,14 +548,7 @@ export function resolveBodySiteTargetText(
     if (compatible !== undefined) return compatible;
   }
   if (coding?.code) {
-    // Coded text includes provider-owned wording, so a replacement invalidates
-    // this cache even though the terminology identity is unchanged.
-    const revision = instructionActionLocaleAdapterRevision();
-    if (revision !== defaultCodedSiteTextRevision) {
-      defaultCodedSiteTexts.clear();
-      defaultCodedSiteTextRevision = revision;
-    }
-    const cacheKey = options?.siteCodeMap ? undefined :
+    const cacheKey = !nativeTargetVocabulary(options) ? undefined :
       (codingSystemWithSnomedDefault(coding) ?? "") + "\0" + coding.code;
     let resolved: string | undefined;
     if (cacheKey !== undefined && defaultCodedSiteTexts.has(cacheKey)) {
@@ -654,14 +648,14 @@ export function parseBodySiteAdministrationTargetCountExtension(
   return undefined;
 }
 
-/** Default body-site grammar is stable between registrations; keyed text/context results are
- * inexpensive immutable facts. Custom maps deliberately bypass this cache,
- * and changing an imported object's text creates a different key (no stale
- * object-identity memoization). Limit memory to a small bounded vocabulary. */
-const defaultTargetCounts=new Map<string,number>();
-let defaultTargetCountRevision = -1;
+/** Both decoding a spatial label and inferring multiplicity may invoke
+ * registered callbacks. Only retain and consult the stock vocabulary.
+ * A provider can re-register itself during a lookup, so decide at entry. */
+function nativeTargetVocabulary(options?: BodySiteTargetCountOptions): boolean {
+  return !options?.siteCodeMap && !hasCustomLocaleDetector && !hasCustomSiteCoordination && !hasCustomSiteWording;
+}
+const defaultTargetCounts = new Map<string, number>();
 const defaultCodedSiteTexts = new Map<string, string | undefined>();
-let defaultCodedSiteTextRevision = -1;
 const TARGET_COUNT_CACHE_LIMIT=2048;
 export function getBodySiteAdministrationTargetCount(
   site: string | SiteLike | FhirR6CodeableConcept | undefined,
@@ -707,14 +701,7 @@ function inferredBodySiteTargetCount(
   site:string|SiteLike|FhirR6CodeableConcept,options?:BodySiteTargetCountOptions
 ):number|undefined {
   const text = resolveBodySiteTargetText(site, options);
-  const key=text && !options?.siteCodeMap?(options?.bodySiteContext??"")+"\u0000"+text:undefined;
-  if (key !== undefined) {
-    const revision = adviceLocaleAdapterRevision();
-    if (revision !== defaultTargetCountRevision) {
-      defaultTargetCounts.clear();
-      defaultTargetCountRevision = revision;
-    }
-  }
+  const key = text && nativeTargetVocabulary(options) ? (options?.bodySiteContext ?? "") + "\u0000" + text : undefined;
   const known = key === undefined ? undefined : defaultTargetCounts.get(key);
   let count: number | undefined;
   if (known !== undefined) count = known || undefined;

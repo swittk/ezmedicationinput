@@ -282,17 +282,29 @@ export function localizedTemporalInstruction(
 }
 
 const ADAPTERS = new Map<string, InstructionActionLocaleAdapter>();
-let adapterRevision = 0;
+/** Check the callbacks used to resolve anatomy and coded labels. Translation
+ * of an already selected site runs separately at display time. */
+export let hasCustomSiteWording = false;
 
 export function registerInstructionActionLocaleAdapter(adapter: InstructionActionLocaleAdapter): void {
   const locale = baseLanguageTag(adapter.locale) ?? adapter.locale.toLowerCase();
   // Wording replacements retain omitted optional language capabilities.
   ADAPTERS.set(locale, { ...ADAPTERS.get(locale), ...adapter, locale });
-  adapterRevision += 1;
-}
-
-export function instructionActionLocaleAdapterRevision(): number {
-  return adapterRevision;
+  hasCustomSiteWording = false;
+  for (const current of ADAPTERS.values()) {
+    const stock = current.locale === EN_ADAPTER.locale ? EN_ADAPTER
+      : current.locale === TH_ADAPTER.locale ? TH_ADAPTER : undefined;
+    if (!stock || current.bodySiteObject !== stock.bodySiteObject ||
+        current.bodySiteDisplay !== stock.bodySiteDisplay ||
+        current.bodySiteLaterality !== stock.bodySiteLaterality ||
+        current.bodySiteSpatialText !== stock.bodySiteSpatialText ||
+        current.bodySiteNominalModifiers !== stock.bodySiteNominalModifiers ||
+        current.bodySiteRestriction !== stock.bodySiteRestriction ||
+        current.composeAttributiveSite !== stock.composeAttributiveSite) {
+      hasCustomSiteWording = true;
+      break;
+    }
+  }
 }
 
 export function registeredInstructionActionLocaleAdapters(): IterableIterator<InstructionActionLocaleAdapter> {

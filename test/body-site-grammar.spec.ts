@@ -550,6 +550,49 @@ describe("review semantic site identity and route labels", () => {
 
 
 import * as bodySitePublic from "../src/index";
+
+describe("body site multiplicity with registered wording", () => {
+  const count = bodySitePublic.getBodySiteAdministrationTargetCount;
+
+  it("observes each provider lookup after a default result, including a later error", () => {
+    const native = getInstructionActionLocaleAdapter("en");
+    expect(count("both eyes")).toBe(2);
+    const failure = new Error("site lookup failed");
+    let fail = false;
+    try {
+      registerInstructionActionLocaleAdapter({ ...native, bodySiteObject(features) {
+        if (fail) throw failure;
+        return native.bodySiteObject!(features);
+      } });
+      expect(count("both eyes")).toBe(2);
+      fail = true;
+      expect(() => count("both eyes")).toThrow(failure);
+      expect(count({ text: "both eyes", administrationTargetCount: 2 })).toBe(2);
+    } finally { registerInstructionActionLocaleAdapter(native); }
+    expect(count("both eyes")).toBe(2);
+  });
+
+  it("honors a replacement made inside a coded spatial lookup", () => {
+    const native = getInstructionActionLocaleAdapter("en");
+    const site = { coding: [{ code: "69536005:106233006=26216008", system: "http://snomed.info/sct" }] };
+    const calls: string[] = [];
+    try {
+      registerInstructionActionLocaleAdapter({ ...native, bodySiteSpatialText(...args) {
+        calls.push("first");
+        registerInstructionActionLocaleAdapter({ ...native, bodySiteSpatialText(...next) {
+          calls.push("next");
+          return native.bodySiteSpatialText!(...next);
+        } });
+        count(site);
+        return native.bodySiteSpatialText!(...args);
+      } });
+      expect(count(site)).toBeUndefined();
+      expect(count(site)).toBeUndefined();
+      expect(calls).toEqual(["first", "next", "next"]);
+    } finally { registerInstructionActionLocaleAdapter(native); }
+  });
+});
+
 describe("declared bilateral anatomy survives compatible authored wording", () => {
   // Anatomical multiplicity does not apportion a bare imported administration total.
   it.each([
