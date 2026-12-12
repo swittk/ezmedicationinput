@@ -100,3 +100,23 @@ export function signedPrefixSpanFrontier(
   }
   return (start: number, end: number) => start <= prefixEnd || start >= observedStart || nextTwo[start] > end;
 }
+
+/** A scope-introducing edge can mark its still-local right product.
+ * Keep both the body and its marked form reachable inside that branch;
+ * neither can cross the next actual scope introduction on its own. */
+export function signedBranchScopeFrontier(
+  boundaries: readonly { start: number; end: number }[], terminal: number
+) {
+  if (!boundaries.length) return undefined;
+  const anchored = new Map<number, number>();
+  for (let i = 0; i < boundaries.length; i++) {
+    const edge = boundaries[i], stop = boundaries[i + 1]?.start ?? terminal;
+    if (edge.start < 0 || edge.start >= edge.end || edge.end >= stop) return undefined;
+    anchored.set(edge.start, stop);
+    anchored.set(edge.end, stop);
+  }
+  return (start: number, end: number) => {
+    const stop = anchored.get(start);
+    return stop !== undefined && end <= stop;
+  };
+}
