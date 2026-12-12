@@ -5527,6 +5527,35 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       // carry a selected choice, but cannot introduce its missing alias.
       const firstChoice = outerChoice && outerChoice.sign && independentSuccessor(starts, outerChoice.sign, true);
       const choiceEnd = firstChoice ? tokenSpanForSource(context, firstChoice.span)?.end : undefined;
+      // An open alternative farther right may still assign the alias of
+      // a complete local constituent. Close that dependency only when
+      // every later overt choice has a unique signed recipient extent.
+      let latestChoiceEnd = choiceEnd;
+      if (support && outerChoice && outerChoice.sign) {
+        for (let at = outerChoice.sign.span.end; latestChoiceEnd !== undefined && at < support.first; at++) {
+          let candidate: HpsgSign | undefined;
+          for (const { sign } of starts[at] ?? []) {
+            if (!sign || sign.type !== "connector-sign") continue;
+            if (sign.synsem.valence.instructionCondition?.alternative ||
+                sign.synsem.cont.coordinationMarker?.implicit && sign.synsem.cont.coordinationMarker.coordination === "disjunction") {
+              latestChoiceEnd = undefined;
+              break;
+            }
+            if (sign.synsem.cont.coordinationMarker?.coordination !== "disjunction") continue;
+            if (candidate && candidate !== sign) { latestChoiceEnd = undefined; break; }
+            candidate = sign;
+          }
+          if (!candidate || latestChoiceEnd === undefined) continue;
+          const actor = independentSuccessor(starts, candidate, true);
+          const port = actor && nominal(actor);
+          if (!port || port.role !== first.role || port.relation !== first.relation) {
+            latestChoiceEnd = undefined;
+            break;
+          }
+          latestChoiceEnd = tokenSpanForSource(context, actor!.span)?.end;
+        }
+      }
+
       const entrances = new Map<number, HpsgSign>();
       const bodies = new Set<number>();
       if (support) for (const link of [connector, marker, ...linkedOwners.map(owner => owner.marker)]) {
@@ -5554,7 +5583,8 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
           if (!support) return true;
           if (!start && choiceEnd !== undefined && end >= choiceEnd && end < support.first &&
               type === "utterance-phrase") return recipientScope({ synsem }) && coordinatedPreparation({ synsem }, true) === 1;
-          if (end !== limit && end !== support.first) return true;
+          const closedChoiceExtent = latestChoiceEnd !== undefined && end >= latestChoiceEnd && end < support.first;
+          if (!closedChoiceExtent && end !== limit && end !== support.first) return true;
           const withSupport = end === limit;
           if (!start && type === "utterance-phrase")
             return recipientScope({ synsem }) && coordinatedPreparation({ synsem }, true) === (withSupport ? 2 : 1);
@@ -5576,6 +5606,23 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
             // terminal owner and still satisfy this native scope demand.
             if (pending?.kind === "alternative" && !pending.implicit && !pending.condition &&
                 support.hasSelectedHead(right)) return false;
+          }
+          if (support && latestChoiceEnd !== undefined && right.span.end >= latestChoiceEnd &&
+              (!left.span.start || bodies.has(left.span.start))) {
+            const rightBody = right.synsem.cont.utterance, pending = rightBody?.pending;
+            if (pending?.kind === "coordination" && !pending.implicit && !pending.condition &&
+                rightBody?.members[0]?.choice) {
+              const leftBody = left.synsem.cont.utterance;
+              // An AND can transport an existing choice alias, but it
+              // cannot introduce one on a separate signed recipient.
+              // The certified exterior leaves no later OR that can
+              // establish that missing alias.
+              if (leftBody) {
+                for (const member of leftBody.members)
+                  if (!member.choice && member.synsem.valence.site?.actionOwner &&
+                      !member.synsem.head.dose?.actionBinding?.preparation) return false;
+              } else if (left.synsem.valence.site?.actionOwner && !left.synsem.head.dose?.actionBinding?.preparation) return false;
+            }
           }
           // With a signed body to the left, the terminal Time belongs to
           // the independent right member. A flat procedural modifier can
