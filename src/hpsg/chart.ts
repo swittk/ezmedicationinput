@@ -35,6 +35,7 @@ interface LocalChartDomains {
   completeProduct?(inventory: readonly (readonly LiveDaughter[] | undefined)[],
     uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined): HpsgSign | undefined;
   admits(start: number, end: number): boolean;
+  deferred?: ReadonlySet<HpsgSign>;
   admitsStaged?(start: number, end: number): boolean;
   owns(root: HpsgSign): boolean;
   /** Every subspan of this interval retains ordinary local competition. */
@@ -1187,7 +1188,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   ownedSource: (sign: HpsgSign) => number,
   projectRootRanks: boolean,
   prefer: (candidate: HpsgSign, incumbent: HpsgSign | undefined) => boolean,
-  admitsStaged?: LocalChartDomains["admitsStaged"]
+  sections?: LocalChartDomains
 ): HpsgChartParseResult {
   let best: HpsgSign | undefined;
   const visited: HpsgSign[] = [];
@@ -1197,7 +1198,8 @@ function selectStagedBest<TContext extends HpsgChartContext>(
         compareAgendaOrder(orders.get(sign)!.first, orders.get(best)!.first) < 0) best = sign;
   };
   for (const sign of signs) visit(sign);
-  const forest = constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders, projectRootRanks, admitsStaged);
+  const forest = constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders, projectRootRanks,
+    sections?.admitsStaged, sections?.deferred);
   let sourceUpper: number | undefined;
   forest.selectComplete(visit, upper => {
     if (!best || !closedRoot(best, limit) || !best.synsem.cont.utterance ||
@@ -1864,7 +1866,6 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       for (const sign of signs) if (prefer(sign, best)) best = sign;
       if (best && closedRoot(best, limit) && closes(best)) return { signs, best };
     }
-    return selectStagedBest(context, grammar, stagedRules, signs, limit, orders, ownedSource, projectRootRanks, prefer,
-      sections?.admitsStaged);
+    return selectStagedBest(context, grammar, stagedRules, signs, limit, orders, ownedSource, projectRootRanks, prefer, sections);
   }
 }

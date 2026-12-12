@@ -81,7 +81,7 @@ export function completeSpanPaths<T>(
 export function constraintForest<TContext>(context: TContext, grammar: HpsgGrammar<TContext>,
   stagedRules: ReadonlySet<HpsgPhraseRule<TContext>>, native: HpsgSign[], limit: number,
   compare: CompareDerivation, orders: WeakMap<HpsgSign, SignAgendaOrder>, projectRootRanks = false,
-  admits?: (start: number, end: number) => boolean) {
+  admits?: (start: number, end: number) => boolean, deferredLeaves?: ReadonlySet<HpsgSign>) {
   const stats = { filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, goalNodes: 0, restarts: 0,
@@ -121,6 +121,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     };
     const sharedSources = production.ranking?.sharedSources?.(native, features);
     for (const sign of native) {
+      if (deferredLeaves?.has(sign)) continue;
       const active = production.classify(context, sign, nodes.length, features, sharedSources);
       if (!active) continue;
       const node = { id: nodes.length, start: sign.span.start, end: sign.span.end, active, leaf: sign, edges: [] };

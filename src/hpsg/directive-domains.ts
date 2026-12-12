@@ -357,6 +357,44 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
   };
 }
 
+/** A complete lexical sign and its explicit argument construction can
+ * share one actual occurrence. A locative must be a selected destination,
+ * never an independently chosen treatment Site. A Manner must be the very
+ * same argument of that occurrence. Keep every explicit carrier. */
+function reexpressedDirective(bare: HpsgSign, starts: Daughters): boolean {
+  const { start, end } = bare.span;
+  const s = bare.synsem, action = s.valence.instructionActions![0];
+  for (const { sign } of starts[start] ?? []) {
+    if (!sign || sign.type !== "clause-sign" || sign.span.end !== end ||
+        sign.score <= bare.score || sign.consumedTokenIndices.length !== end - start ||
+        sign.warnings?.length || sign.selectedScheduleDaughters?.length) continue;
+    const { head, valence: v, cont, nonlocal } = sign.synsem;
+    if (v.instructionActions?.length !== 1 || v.instructionActions[0] !== action ||
+        v.instructionDirectives?.length !== 1 || v.instructionDirectives[0].frame !== action ||
+        head.method || head.schedule || head.route || head.dose?.actionBinding !== s.head.dose?.actionBinding ||
+        v.prn || cont.utterance || cont.guard || cont.clinicalAdjunct || cont.coordinationMarker ||
+        cont.instructionRelationMarkers?.length || nonlocal?.scopeRequirements?.length) continue;
+    let covered = true;
+    for (const arg of action.args) {
+      if (arg.role === AdviceArgumentRole.Manner) {
+        const manner = v.instructionManners?.[0];
+        if (manner?.frame !== action || manner.argument !== arg || manner.instruction !== v.instructions?.[0])
+          covered = false;
+      } else if (arg.role === AdviceArgumentRole.Amount) {
+        if (head.dose?.actionBinding?.argument !== arg) covered = false;
+      } else {
+        const site = v.site;
+        if (site?.actionOwner !== action || site.administrationOwner || site.treatmentLocus || site.coordination ||
+            !site.range || !arg.span || arg.span.start > site.range.start || arg.span.end !== site.range.end ||
+            !arg.coding?.code || arg.coding.code !== site.coding?.code || arg.coding.system !== site.coding.system ||
+            arg.relation !== site.locativeGovernor) covered = false;
+      }
+    }
+    if (covered) return true;
+  }
+  return false;
+}
+
 /** A finite directive can already select the complete source of its
  * arguments while its lexical daughters still expose shorter derivations.
  * Keep every internal analysis and every ordering of complete projections.
@@ -407,11 +445,35 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     lo.fill(start, start + 1, end);
     hi.fill(end, start + 1, end);
   }
+  // Defer unprojected occurrences only at the exterior boundary. Their
+  // lexical signs remain live for all internal deductions. Require the
+  // explicit higher-ranked witness in the settled chart before accepting.
+  let deferred: Set<HpsgSign> | undefined;
+  for (const { start, end, origin } of selected) {
+    if (origin.args.length === 0 || !origin.args.some(a =>
+        a.role === AdviceArgumentRole.Manner || a.role === AdviceArgumentRole.Destination) ||
+        origin.args.some(a => !a.span || a.role !== AdviceArgumentRole.Manner && a.role !== AdviceArgumentRole.Site &&
+          a.role !== AdviceArgumentRole.Destination && a.role !== AdviceArgumentRole.Amount)) continue;
+    for (const { sign } of starts[start] ?? []) {
+      if (!sign || sign.span.end !== end || sign.type !== "instruction-sign" || sign.warnings?.length ||
+          sign.selectedScheduleDaughters?.length || sign.consumedTokenIndices.length !== end - start) continue;
+      const { head, valence: v, cont } = sign.synsem;
+      if (v.instructionActions?.length !== 1 || v.instructionActions[0] !== origin ||
+          head.method || head.schedule || head.route || v.site || v.temporal || v.instructionManners || v.instructions ||
+          v.prn || cont.utterance || cont.clinicalAdjunct || cont.coordinationMarker || cont.instructionRelationMarkers ||
+          head.dose && (head.dose.actionBinding?.frame !== origin || head.dose.actionBinding.preparation !== "amount" ||
+            head.dose.actionBinding.administration || head.dose.actionBinding.nominal)) continue;
+      (deferred ??= new Set()).add(sign);
+    }
+  }
   function admits(start: number, end: number): boolean {
     return start >= lo[end] && end <= hi[start];
   }
   return {
     admits,
+    admitsDaughters: deferred ? (left: HpsgSign, right: HpsgSign) =>
+      !deferred.has(left) && !deferred.has(right) : undefined,
+    deferred,
     // The sole implicit terminator closes the final member's source.
     // Let the utterance construction attach it to the complete body.
     admitsStaged(start: number, end: number): boolean {
@@ -424,6 +486,7 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       return true;
     },
     owns(root: HpsgSign): boolean {
+      if (deferred) for (const bare of deferred) if (!reexpressedDirective(bare, starts)) return false;
       // A distributed calendar can repeat a predicate across members.
       // Each occurrence must retain its own selected origin and source.
       let cursor = 0;
