@@ -27,7 +27,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem, localPreparationSchedule } from "./unification";
+import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
@@ -14447,7 +14447,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   if (starts[0]?.[0].sign?.type !== "medication-guard-phrase" || context.clinicalCache.procedureSpans?.pending?.length) return;
   const { tokens, limit } = context;
   const members: { start: number; end: number; head: HpsgSign; amount: HpsgSign; guards: HpsgSign[];
-    choice?: HpsgSign; elapsed?: HpsgSign }[] = [];
+    choice?: HpsgSign; elapsed?: HpsgSign; bound?: HpsgSign }[] = [];
   let choices = 0, overlapping = false, measuredDirectives = 0;
   let start = 0;
   while (start < limit) {
@@ -14546,6 +14546,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
         selectedActionOrigin(binding.administration ?? binding.frame) !== selectedActionOrigin(action)) return;
     let end = amount.span.end, furthest = 0;
     let choice: HpsgSign | undefined, elapsed: HpsgSign | undefined;
+    let endpoint: HpsgSign | undefined, bound: HpsgSign | undefined;
     while (end < limit) {
       const link = soleGuardLeaf(starts, end);
       if (link && marker(link)?.kind === "independent") break;
@@ -14568,16 +14569,47 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
                     a.span.start === tokens[event.daughters[0].nominal.start].sourceStart) &&
                   a.span.end === event.source.end);
             })) continue;
-        if (choice || edge?.kind !== "alternative" || edge.condition || edge.implicit) return;
+        // An overt disjunction after a duration can join two stopping
+        // criteria. Require the actual Result argument and keep the
+        // connector, nominal and all its local instruction readings.
+        if (choice && !edge && choice.span.end === end && !sign.synsem.valence.instructionCondition) {
+          const range = choice.synsem.cont.coordinationMarker?.sourceRange;
+          if (!range || !sign.synsem.cont.instructionRelationMarkers?.some(marker =>
+              marker.kind === AdviceRelation.Until && marker.sourceRange.start === tokens[end].sourceStart)) return;
+          for (const row of starts[end] ?? []) {
+            if (!row.sign || !selectedCourseEndResult(action, range, row.sign)) continue;
+            if (endpoint) return;
+            endpoint = row.sign;
+          }
+          if (!endpoint) return;
+          for (let k = amount.span.end; k < choice.span.start; k++) for (const row of starts[k] ?? []) {
+            const duration = row.sign?.synsem.valence.temporal?.durations;
+            if (row.sign?.type !== "schedule-sign" || row.sign.span.end !== choice.span.start ||
+                duration?.length !== 1 || duration[0].kind !== "duration" ||
+                duration[0].sourceRange.start !== tokens[k].sourceStart ||
+                duration[0].sourceRange.end !== tokens[choice.span.start - 1].sourceEnd ||
+                !row.sign.synsem.head.schedule?.duration || !row.sign.synsem.head.schedule.durationUnit) continue;
+            if (bound) return;
+            bound = row.sign;
+          }
+          if (!bound) return;
+          choice = undefined;
+          continue;
+        }
+        if (endpoint || choice || edge?.kind !== "alternative" || edge.condition || edge.implicit) return;
         choice = sign;
       }
       end++;
     }
+    if (endpoint && (endpoint.span.end !== end || !bound || binding.frame !== action ||
+        binding.administration || action.args.indexOf(binding.argument) < 0)) return;
     if (instruction && (choice || !other || other.span.end !== tokens[end - 1].sourceEnd ||
         instruction.span.end >= end)) return;
     // The directive and its enclosed Method must select the same
     // Time. A following cadence outside the Action is no such witness.
-    if (other && !choice && guards.every(g => g.synsem.valence.instructionCondition?.clinicalGuard) &&
+    if (endpoint && other && instruction && guards.every(g => g.synsem.valence.instructionCondition?.clinicalGuard))
+      measuredDirectives++;
+    else if (other && !choice && guards.every(g => g.synsem.valence.instructionCondition?.clinicalGuard) &&
         other.predicate.lemma === action.predicate.lemma && action.span.start === tokens[body].sourceStart &&
         other.span.start === tokens[body - 1].sourceStart && end > amount.span.end &&
         action.span.end > tokens[end - 1].sourceStart && action.args.some(time =>
@@ -14615,6 +14647,15 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
           }
         }
         if (valence.prn || valence.instructionCondition && index !== start) return;
+        if (endpoint && bound) {
+          if (sign === endpoint || sign.type === "connector-sign" &&
+              (index === bound.span.end || index === endpoint.span.start)) continue;
+          // A bare number remains in competition with its signed
+          // schedule. The actual selected duration is checked below.
+          if (index === bound.span.start && sign.type === "dose-sign" &&
+              !h.dose?.unit && !h.dose?.actionBinding && !h.dose?.range && !h.dose?.comparator &&
+              h.dose?.value === bound.synsem.head.schedule!.duration && sign.span.end < bound.span.end) continue;
+        }
         // A quantified Duration can also be an elapsed complement. Its
         // selected Action must own that very argument. Keep both it and
         // the Schedule reading in the member chart for normal competition.
@@ -14661,7 +14702,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     }
     if (furthest > tokens[end - 1].sourceEnd) return;
     if (choice) choices++;
-    members.push({ start, end, head, amount, guards, choice, elapsed });
+    members.push({ start, end, head, amount, guards, choice, elapsed, bound });
     if (end === limit) break;
     start = soleGuardLeaf(starts, end)!.span.end;
     if (start === limit) return;
@@ -14907,6 +14948,14 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
               item.sourceRange.start !== (branch ? tokens[choice!.span.end].sourceStart : start) ||
               item.sourceRange.end !== tokens[(!branch && choice ? choice.span.start : arm.end) - 1].sourceEnd ||
               guard.targetEnd > item.sourceRange.end) return false;
+          if (arm.bound) {
+            const schedule = arm.bound.synsem.head.schedule!;
+            const duration = arm.bound.synsem.valence.temporal!.durations![0];
+            if (s.cont.clinicalAdjunct?.courseEnd?.anchor !== "unresolved" ||
+                s.head.schedule?.duration !== schedule.duration ||
+                s.head.schedule?.durationUnit !== schedule.durationUnit ||
+                !s.valence.temporal?.durations?.some(d => d === duration)) return false;
+          }
           if ((choices || overlapping) && (binding.preparation || guard.sourceStart !== start ||
               guard.targetStart !== origin.span.start || guard.targetEnd !== item.sourceRange.end)) return false;
           // An overt PRN has its own source range. Require the same

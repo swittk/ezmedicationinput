@@ -9017,6 +9017,21 @@ function coordinatedProcedureCadence(
     valence: { ...selected.valence, temporal: next.valence.temporal } };
 }
 
+/** The actual Result argument of this administration, selected by the
+ * complement after the disjunction. A connector alone cannot witness it. */
+export function selectedCourseEndResult(action: AdviceFrame, link: TextRange, right: HpsgSign) {
+  const result = action.args.find(arg => arg.role === AdviceArgumentRole.Result &&
+    arg.relation === AdviceRelation.Until && arg.span && arg.span.start >= link.end &&
+    arg.span.end === action.span.end);
+  if (!result?.span || right.type !== "instruction-sign" ||
+      right.evidence[0]?.rule !== "hpsg.lex.action.resultComplement" ||
+      right.tokens[1]?.sourceStart !== result.span.start ||
+      right.synsem.valence.instructionActions?.length !== 1 ||
+      !right.synsem.valence.instructionActions.some(owner =>
+      selectedActionOrigin(owner) === selectedActionOrigin(action) && owner.args.indexOf(result) >= 0)) return;
+  return result;
+}
+
 /** A measured limit and an Until result can bound the same administration.
  * The disjunction is between stopping criteria. A still unknown stopping
  * point cannot be replaced by the fixed duration or by a second dose. */
@@ -9040,16 +9055,8 @@ function selectAlternativeCourseEnd(
       !selectedActionOwnsMethod(action, s.head.method) || !binding.argument.span ||
       binding.argument.span.end > duration.sourceRange.start || left.span.end !== right.span.start ||
       action.span.end !== right.tokens[right.tokens.length - 1]?.sourceEnd) return s;
-  const result = action.args.find(arg => arg.role === AdviceArgumentRole.Result &&
-    arg.relation === AdviceRelation.Until && arg.span && arg.span.start >= link.end &&
-    arg.span.end === action.span.end);
-  if (!result?.span || right.type !== "instruction-sign" ||
-      right.evidence[0]?.rule !== "hpsg.lex.action.resultComplement" ||
-      right.tokens[1]?.sourceStart !== result.span.start ||
-      right.synsem.valence.instructionActions?.length !== 1 ||
-      !right.synsem.valence.instructionActions.some(owner =>
-      selectedActionOrigin(owner) === selectedActionOrigin(action) && owner.args.indexOf(result) >= 0) ||
-      !left.synsem.head.dose?.actionBinding || !left.synsem.head.schedule?.duration) return s;
+  const result = selectedCourseEndResult(action, link, right);
+  if (!result?.span || !left.synsem.head.dose?.actionBinding || !left.synsem.head.schedule?.duration) return s;
   const range = { start: link.start, end: result.span.end };
   const clinicalAdjunct = mergeClinicalAdjunct(s.cont.clinicalAdjunct, {
     courseEnd: { anchor: "unresolved", description: context.sourceText(range.start, range.end) },
