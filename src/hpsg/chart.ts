@@ -197,6 +197,19 @@ function terminalApplication(s: HpsgSynsem, receiver: import("../types").AdviceF
     selected?.length === 1 && selectedActionOrigin(selected[0]) === selectedActionOrigin(last);
 }
 
+/** A treatment locus may have a lexical concept without an anatomy code.
+ * Require the actual lexical head inside the selected Site argument. */
+function selectedTreatmentNominal(site: HpsgSynsem["valence"]["site"], arg: import("../types").AdviceArgument): boolean {
+  const range = site?.range, span = arg.span, request = site?.lookupRequest;
+  return !!site?.treatmentLocus && site.source === "text" && !site.coding && !site.spatialRelation &&
+    !!arg.conceptId && arg.conceptId === site.text && arg.normalized === site.text &&
+    !!site.locativeGovernor && site.actionOwner?.relation === site.locativeGovernor &&
+    (arg.administrationTargetCount ?? 1) === (site.administrationTargetCount ?? 1) &&
+    !!range && !!span && !!request && !request.isProbe && !!request.sourceText &&
+    request.range?.start === range.start && request.range.end === range.end &&
+    arg.text.length === span.end - span.start && arg.text.slice(range.start - span.start) === request.sourceText;
+}
+
 export function ownedClinicalSourceRanges(
   sign: HpsgSign, includeIntrinsicHeads = true
 ): Array<{ start: number; end: number }> {
@@ -336,8 +349,9 @@ export function ownedClinicalSourceRanges(
                 // Site of this very application. Both select the same
                 // governor and right edge. Keep any distinct identification
                 // or structured argument for independent adjudication.
-                !arg.coding && !arg.codings?.length && !arg.conceptId && !arg.components?.length &&
-                !arg.quantity && !arg.relationAlternatives?.length && !!valence.site?.coding?.code &&
+                !arg.coding && !arg.codings?.length && !arg.components?.length &&
+                !arg.quantity && !arg.relationAlternatives?.length &&
+                valence.site && (!arg.conceptId && !!valence.site.coding?.code || selectedTreatmentNominal(valence.site, arg)) &&
                 !valence.site.coordination && !valence.site.destination && !valence.site.locationOnly &&
                 (!valence.site.spatialRelation || selectedSpatialApplication(valence.site, arg)) &&
                 !valence.site.restrictions?.length &&
