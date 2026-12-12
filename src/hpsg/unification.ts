@@ -3593,6 +3593,14 @@ function opaqueApplication(frame: AdviceFrame, options?: ParseOptions): boolean 
 }
 
 // An unmeasured preparation can be complete with its own Manner.
+// An observation can stand alone. An activity that also accepts an
+// Amount needs its actual Object before it can own a local cadence.
+function procedureObjectHead(frame: AdviceFrame): boolean {
+  return frame.predicate.semanticClass === "observe" ||
+    frame.predicate.semanticClass === "activity" && frame.args[0]?.role === AdviceArgumentRole.Object &&
+      !!frame.args[0].span;
+}
+
 // A head that also accepts an Amount stays open while bare. A dose
 // or administration license still requires the independent owner proof.
 function independentProcedureNominal(frame: AdviceFrame, options?: ParseOptions, withTime = false): boolean {
@@ -3600,20 +3608,18 @@ function independentProcedureNominal(frame: AdviceFrame, options?: ParseOptions,
   // The same ownership applies to a procedural Object with a
   // licensed local Duration. It cannot donate part of its cadence.
   const timed = frame.args[0]?.role === AdviceArgumentRole.Object && selectedActionLocalDuration(frame);
-  // A monitoring directive has its own recurrence even without a
-  // duration. Its object cannot select an administration by itself.
-  const observation = frame.predicate.semanticClass === "observe" &&
+  const direct = procedureObjectHead(frame) &&
     frame.args.every(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Manner ||
       arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Duration &&
         arg.relation === AdviceRelation.For && arg.quantity ||
       isIndicatedRepeatEvent(arg) || withTime && isCadenceArgument(arg));
-  if ((observation || timed && frame.args.indexOf(timed) >= 0) && (withTime || !frame.args.some(isCadenceArgument))) {
+  if ((direct || timed && frame.args.indexOf(timed) >= 0) && (withTime || !frame.args.some(isCadenceArgument))) {
     const definition = frameActionDefinition(frame, options);
     return !!definition?.procedural && !definition.primaryAdministrationHead && !definition.administrationMethod &&
       // A procedure can license Amounts without defining a Dose.
       // Only a head that actually parses Amounts can also establish
       // their absence when its definition allows a Dose.
-      (observation ? !definition.definesDose || definition.acceptsAmount === true &&
+      (direct ? !definition.definesDose || definition.acceptsAmount === true &&
         !frame.args.some(arg => arg.role === AdviceArgumentRole.Amount)
         : !definition.definesDose && !definition.acceptsAmount);
   }
@@ -10148,7 +10154,7 @@ function finalizeCombinedSynsem(
       // still discharge the timing preceding that delimiter.
       for (let i = 1; i < retained.length; i++) {
         const first = retained[i - 1], next = retained[i];
-        const procedure = first.predicate.semanticClass === "observe" && independentProcedureNominal(first, context.options, true) ||
+        const procedure = procedureObjectHead(first) && independentProcedureNominal(first, context.options, true) ||
           first.predicate.semanticClass === "repeat" &&
             (timedNominalRepeat(first) || ownsObjectCadence(first, left, right, context));
         if (!procedure || !synsem.valence.instructionDirectives?.some(d => d.frame === next && !d.dependent &&
@@ -10272,9 +10278,9 @@ function finalizeCombinedSynsem(
         return undefined;
     }
     const procedure = independentProcedureNominal(owner, context.options, true);
-    const observation = procedure && owner.predicate.semanticClass === "observe";
+    const directProcedure = procedure && procedureObjectHead(owner);
     const pointOwner = nominalCadence || guardedCadence || indicatedTime && isCadenceArgument(indicatedTime) ||
-      observation && owner.args.some(isCadenceArgument);
+      directProcedure && owner.args.some(isCadenceArgument);
     // An intervening course between the Repeat's cadence and point
     // must be selected by that same occurrence. A surface span alone
     // cannot discharge the duration daughter.
@@ -10338,7 +10344,7 @@ function finalizeCombinedSynsem(
     // order relative to its point. A separate predicate or medication
     // boundary ends that local scope.
     const localProcedure = procedure &&
-      (observation && owner.args.length > 0 || owner.args.some(isCadenceArgument) ||
+      (directProcedure && owner.args.length > 0 || owner.args.some(isCadenceArgument) ||
        retained.length === 1 && !synsem.head.dose && !synsem.head.method &&
         temporal?.independentCadence && synsem.valence.instructionManners?.some(m =>
           m.frame === owner && owner.args.indexOf(m.argument) >= 0));

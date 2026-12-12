@@ -20,6 +20,7 @@ import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierH
 import { lateralBodySiteDefinition } from "../../body-site-target";
 import { SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../../snomed";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
+import { directiveSurfaceLicensed } from "../../instruction-action-parser";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { resolveSymptomDefinition } from "../../symptom-terminology";
 import {
@@ -280,6 +281,14 @@ function coordinationStartsAction(context: HpsgClauseContext, index: number): bo
   );
 }
 
+function actionStartsAtSiteBoundary(token: Token, lower: string, context: HpsgClauseContext): boolean {
+  const action = resolveMedicationInstructionAction(lower, context.options);
+  if (!action) return false;
+  if (!action.directiveOnlyAliases || action.directiveOnlyAliases.indexOf(lower) < 0) return true;
+  const position = context.tokens[token.index] === token ? token.index : context.tokens.indexOf(token);
+  return position >= 0 && directiveSurfaceLicensed(context.tokens, position);
+}
+
 function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMarker = false, routePresent?: boolean): boolean {
   const lower = normalizeTokenLower(token);
   if (SITE_MULTIPLICITY_WORDS.has(lower)) {
@@ -299,7 +308,7 @@ function siteBoundary(token: Token, context: HpsgClauseContext, allowRelativeMar
     (!allowRelativeMarker && (SITE_RELATIVE_MARKERS.has(token.lower) || SITE_RELATIVE_MARKERS.has(lower))) ||
     SITE_SCOPE_BOUNDARY_WORDS.has(lower) ||
     INSTRUCTION_START_WORDS.has(lower) ||
-    resolveMedicationInstructionAction(lower, context.options) ||
+    actionStartsAtSiteBoundary(token, lower, context) ||
     productRouteHint(lower) ||
     TIMING_ABBREVIATIONS[lower] ||
     WORD_FREQUENCIES[lower] ||

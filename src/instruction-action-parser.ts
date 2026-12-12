@@ -211,6 +211,12 @@ function actionAtDirectiveBoundary(parts: Lexeme[], index: number): boolean {
     ACTION_SEQUENCE_MARKERS.has(key(previous)) || ACTION_COORDINATION_CONNECTORS.has(key(previous));
 }
 
+/** A directive-only surface can exclude a competing nominal only at
+ * an occurrence where the same grammar would license that directive. */
+export function directiveSurfaceLicensed(parts: Lexeme[], index: number): boolean {
+  return actionAtDirectiveBoundary(parts, index) || actionDirectiveLicenseAt(parts, index) === true;
+}
+
 function directivePrefixIsLicensed(
   parts: Lexeme[], start: number, prefix: (typeof ACTION_DIRECTIVE_PREFIXES)[number]
 ): boolean {
@@ -423,7 +429,7 @@ export function actionMatchAt(
           if (!accepted) continue;
         }
         if ((definition.directiveOnlyAliases?.indexOf(normalizeActionSurface(selectedSurface)) ?? -1) >= 0 &&
-            !actionAtDirectiveBoundary(parts, index) && !actionDirectiveLicenseAt(parts, index)) continue;
+            !directiveSurfaceLicensed(parts, index)) continue;
         // A recognized nominal owns its modifier, even when the modifier is
         // also a verb: "contact lenses" is an object, "open wounds" a site,
         // and "double vision" is diplopia, not an instruction to double a dose.
@@ -3507,10 +3513,11 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       objectEnd = timeStart;
     }
   }
-  // A recipient followed by a measured delay owns that delay. Its
-  // governor distinguishes when to contact from how long the action lasts.
+  // A measured delay after the recipient or the object of an activity
+  // specifies when to act. Retain the governor on its own duration.
   if (duration?.quantity && durationIndex === relIndex + 1 && relIndex > argumentStart &&
-      c.definition.argumentParserConfig?.directObjectCategory === "recipient" &&
+      (c.definition.argumentParserConfig?.directObjectCategory === "recipient" ||
+        c.definition.procedural && c.definition.semanticClass === "activity") &&
       (c.relation === AdviceRelation.After || c.relation === AdviceRelation.In))
     duration.relation ??= c.relation;
   if (duration && relationHasGrammarFeature(c.relation, "includeDuration")) duration.relation ??= c.relation;
@@ -3590,6 +3597,17 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   if (object?.role === AdviceArgumentRole.Object && !object.span) {
     const bounds = semanticArgumentBounds(parts, argumentStart, objectEnd);
     object = { ...object, span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) };
+  }
+  // An activity that also accepts a dose has one direct complement.
+  // A count inside a longer nominal belongs to that object. Only a
+  // complete, unit-bearing measure can occupy the slot as an Amount.
+  if (c.definition.procedural && c.definition.definesDose && c.amount?.span &&
+      object?.role === AdviceArgumentRole.Object && object.span &&
+      object.span.start <= c.amount.span.start && c.amount.span.end <= object.span.end) {
+    if (!hasAdviceArgumentFacts(object) && c.amount.quantity?.unit &&
+        c.amount.span.start === object.span.start && c.amount.span.end === object.span.end)
+      object = c.amount;
+    return { ownsAmount: true, args: parsedArgs(object, duration, localTime, ...(localTimes ?? [])) };
   }
   return { args: parsedArgs(object, duration, localTime, ...(localTimes ?? [])) };
 };
@@ -7603,7 +7621,17 @@ export function instructionActionLexicalCandidates(
       // an independent verbal reading. Keep that head in the inventory.
       const amountUnit = competingHead && !nextHead.prefix && primaryAmount?.unit &&
         index > doseStart && nextHead.argumentStart === primaryAmount.end;
-      const nominalHead = amountUnit || repeatedTask || directActivity || materialModifier || competingHead && actionCandidateIsNominalComplement(parts, index, definition,
+      // A determiner can introduce an activity's direct object with a
+      // repeated procedure as modifier. A new imperative remains available
+      // outside the determined nominal or before a separate dose.
+      const repeatedObject = competingHead && !nextHead.prefix && definition.procedural &&
+        definition.semanticClass === "activity" && index === argumentStart + 1 &&
+        INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[argumentStart])) &&
+        nextHead.match.definition.semanticClass === "repeat" && nextHead.argumentStart < end &&
+        parts[nextHead.argumentStart].kind === LexKind.Word && !heads[nextHead.argumentStart] &&
+        !actionAtDirectiveBoundary(parts, nextHead.argumentStart);
+      const nominalHead = amountUnit || repeatedTask || repeatedObject || directActivity || materialModifier ||
+        competingHead && actionCandidateIsNominalComplement(parts, index, definition,
         options, argumentStart, nextHead.prefix ? undefined : sourceText, end, actionStart, nextHead.argumentStart);
       if (nominalHead && index > argumentStart && ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))) {
         (coordinatedNominalStarts ??= []).push(index);

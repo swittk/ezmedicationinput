@@ -767,6 +767,18 @@
       "realizer": "relation-duration"
     },
     {
+      "code": "have",
+      "semanticClass": "activity",
+      "display": "Have",
+      "aliases": ["have"],
+      "directiveOnlyAliases": ["have"],
+      "procedural": true,
+      "acceptsAmount": true,
+      "definesDose": true,
+      "argumentParser": "object-duration",
+      "realizer": "default"
+    },
+    {
       "code": "check",
       "semanticClass": "observe",
       "display": "Check",
