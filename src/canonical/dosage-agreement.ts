@@ -562,6 +562,27 @@ function sameArgumentQuantity(left: AdviceArgument["quantity"], right: AdviceArg
   });
 }
 
+// A clock limit can carry a measured displacement. Compare fixed subday
+// durations only within this role, after applying the caller's unit policy.
+function sameClockDisplacement(
+  left: AdviceArgument["quantity"], right: AdviceArgument["quantity"], state?: ComparisonState
+): boolean {
+  if (sameArgumentQuantity(left, right, state)) return true;
+  if (!left || !right || left.range || right.range || state?.policy.units === "exact" ||
+      left.comparator !== right.comparator || state?.policy.generatedIds === "preserve" && left.id !== right.id) return false;
+  const seconds = (quantity: CanonicalMeasure) => {
+    if (quantity.value === undefined) return undefined;
+    switch (getQuantityDurationUnit(quantity)) {
+      case FhirPeriodUnit.Second: return quantity.value;
+      case FhirPeriodUnit.Minute: return quantity.value * 60;
+      case FhirPeriodUnit.Hour: return quantity.value * 3600;
+      default: return undefined;
+    }
+  };
+  const value = seconds(left);
+  return value !== undefined && Number.isFinite(value) && value === seconds(right);
+}
+
 function sameClockAlternatives(
   left: AdviceArgument["clockAlternatives"], right: AdviceArgument["clockAlternatives"], state?: ComparisonState
 ): boolean {
@@ -571,7 +592,7 @@ function sameClockAlternatives(
   const limits: NonNullable<typeof left> = [];
   const key = (limit: NonNullable<typeof left>[number]) => {
     const index = limits.findIndex(other => other.relation === limit.relation && other.time === limit.time &&
-      other.quantity?.comparator === limit.quantity?.comparator && sameArgumentQuantity(other.quantity, limit.quantity) &&
+      other.quantity?.comparator === limit.quantity?.comparator && sameClockDisplacement(other.quantity, limit.quantity, state) &&
       (state?.policy.unknownContent !== "exact" || equalStructuredValues(other.source, limit.source) &&
         equalStructuredValues(other.windowExtensions, limit.windowExtensions) &&
         equalStructuredValues(other.quantity?.fieldMetadata, limit.quantity?.fieldMetadata) &&
