@@ -45,3 +45,18 @@ it.each(["en", "th"] as const)("keeps the evening amount when withholding only t
     }
   }
 }, 30000);
+
+it.each(["en", "th"] as const)("keeps a separately timed substance when the second method is implicit in %s", locale => {
+  const source = "กิน 2 เม็ดพร้อมอาหาร ตอนเย็น และ 1 เม็ดพร้อมอาหารก่อนนอน 7 วัน";
+  const p = parseSig(source, { locale });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+    expect(rows.map(r => r.schedule?.recurrence?.anchors)).toEqual([["EVE"], ["HS"]]);
+    expect(rows.map(r => r.additionalInstructions?.map(item => item.text)))
+      .toEqual([["Take with food"], ["Take with food"]]);
+    expect(calculateTotalUnits({ ...week, dosage }).totalUnits).toBe(21);
+  }
+});
