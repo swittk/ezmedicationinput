@@ -67,6 +67,7 @@ import {
   CONNECTORS,
   COORDINATED_NOUN_METHOD_VERBS,
   COUNT_CONNECTOR_WORDS_DATA,
+  POSTNUMERAL_DOSE_MODIFIERS,
   SUPPLEMENTAL_DOSE_MODIFIERS,
   DOSE_COMPARATOR_PREFIXES,
   DOSE_COMPARATOR_SYMBOLS,
@@ -1282,7 +1283,7 @@ function supplementalDosePrefixAt(
   if (!DOSE_FRACTION_ARTICLES.has(normalizeTokenLower(first)) &&
       doseNumeratorValue(first, normalizeTokenLower(first)) !== undefined &&
       start + 1 < limit && afterQuantity &&
-      SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(afterQuantity))) {
+      POSTNUMERAL_DOSE_MODIFIERS.has(normalizeTokenLower(afterQuantity))) {
     return { quantityStart: start, unitStart: start + 2 };
   }
   let modifierIndex = start;
@@ -1405,7 +1406,7 @@ function explicitScalarDoseLexicalEnd(
 
   let cursor = start + 1;
   if (tokens[cursor] && cursor < limit &&
-      SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(tokens[cursor]))) cursor++;
+      POSTNUMERAL_DOSE_MODIFIERS.has(normalizeTokenLower(tokens[cursor]))) cursor++;
   const additiveConnector = tokens[cursor];
   if (numeratorValue !== undefined && Number.isInteger(numeratorValue) && numeratorValue > 0 &&
       additiveConnector && DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(

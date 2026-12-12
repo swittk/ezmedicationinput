@@ -88,7 +88,7 @@ import {
   isInstructionQuantityNominalConnector,
   DOSE_TARGET_SLOT_HEADS, DOSE_TARGET_EVENT_MEMBERS,
   DOSE_TARGET_MERIDIEM_CLOCK_RANGES,
-  SUPPLEMENTAL_DOSE_MODIFIERS,
+  POSTNUMERAL_DOSE_MODIFIERS,
   compactDurationParts,
   EVENT_ARTICLE_TOKENS,
   EVENT_PREPOSITIONS,
@@ -1633,7 +1633,7 @@ export function parseQuantityArgument(
     const numberIndex = qualified?.numericIndex ?? ranged?.numericIndex ?? plain?.numericIndex ?? index;
     const afterNumber = numberIndex + 1;
     const modifier = key(parts[afterNumber]);
-    let unitStart = SUPPLEMENTAL_DOSE_MODIFIERS.has(modifier) ? afterNumber + 1 : afterNumber;
+    let unitStart = POSTNUMERAL_DOSE_MODIFIERS.has(modifier) ? afterNumber + 1 : afterNumber;
     // The same selected unit connectors belong to the amount in the action
     // frame and in the clinical dose sign.
     if (DOSE_UNIT_CONNECTORS.has(unitStart === afterNumber ? modifier : key(parts[unitStart])))

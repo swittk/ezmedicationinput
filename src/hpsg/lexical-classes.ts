@@ -431,6 +431,12 @@ export const COUNT_CONNECTOR_WORDS_DATA = setOf(source.countConnectorWords);
 export const SUPPLEMENTAL_DOSE_MODIFIERS = new Set(
   ["additional", "extra"].filter(word => COUNT_CONNECTOR_WORDS_DATA.has(word))
 );
+/** Postnumeral modifiers require a following dose unit. Keeping
+ * this slot separate preserves a leading comparative or count. */
+export const POSTNUMERAL_DOSE_MODIFIERS = new Set([
+  ...SUPPLEMENTAL_DOSE_MODIFIERS,
+  ...["more", "further"].filter(word => source.occurrenceCountModifiers.indexOf(word) >= 0)
+]);
 export const MAXIMUM_COUNT_LEAD_TOKENS = setOf(source.maximumCountLeadTokens ?? []);
 export const MAXIMUM_COUNT_LEAD_SEQUENCES = (source.maximumCountLeadSequences ?? [])
   .map((parts) => [...parts])
