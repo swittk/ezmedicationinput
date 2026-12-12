@@ -32,7 +32,7 @@ import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresShar
 import { selectedActionLink, measuredRepeatBinding, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
-import { guardedRepeatCadence, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
+import { guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedNextDayEventCount, selectedRelativePhaseInterval } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
@@ -7389,13 +7389,13 @@ function composeUtteranceDaughters(
         const first = actions[0], bound = target.head.dose?.actionBinding;
         if (first.predicate.semanticClass !== "repeat") continue;
         // An indication governing a dependent Repeat and its own
-        // recurrence closes a reference to the Immediate dose. A
+        // Time closes a reference to the Immediate dose. A
         // measured object inside that guard cannot open a new phase.
         // A binding inside the predicate belongs to the Repeat. It
         // cannot turn a separate occurrence maximum into another Dose.
         if ((link.kind === "sequence" || link.implicit || conjoinedImmediate) && scopes?.length === 1 &&
             (!localDose || !bound && target.head.dose?.occurrenceMaximum && !localDose.administration)) {
-          const scope = scopes[0], repeat = guardedRepeatCadence(scope);
+          const scope = scopes[0], repeat = guardedRepeatTime(scope);
           if (repeat && scope.condition.targetStart < scope.condition.sourceStart &&
               selectedActionOrigin(repeat) === selectedActionOrigin(first)) return undefined;
         }

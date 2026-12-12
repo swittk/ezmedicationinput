@@ -138,7 +138,7 @@ function appendRelation(result: HpsgInstructionRelation[], relation: HpsgInstruc
   result[index] = relation;
 }
 
-/** An affirmative Repeat can own a local calendar even when
+/** An affirmative Repeat can own a local Time even when
  * its Object is a procedure with no medication reference. */
 function guardedRepeat(scope: HpsgScopedAdministrationFeature): AdviceFrame | undefined {
   if (scope.condition.frames.length !== 1) return;
@@ -147,9 +147,10 @@ function guardedRepeat(scope: HpsgScopedAdministrationFeature): AdviceFrame | un
       action.polarity !== AdvicePolarity.Negate) return action;
 }
 
-export function guardedRepeatCadence(scope: HpsgScopedAdministrationFeature): AdviceFrame | undefined {
+export function guardedRepeatTime(scope: HpsgScopedAdministrationFeature): AdviceFrame | undefined {
   const action = guardedRepeat(scope);
-  if (action && (action.args.some(isCadenceArgument) || scope.head.schedule?.period)) return action;
+  if (action && (action.args.some(arg => isCadenceArgument(arg) || isElapsedRepeatReference(arg)) ||
+      scope.head.schedule?.period)) return action;
 }
 
 /** A single timed Repeat can refer across the boundary to a prior
