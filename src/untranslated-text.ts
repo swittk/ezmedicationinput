@@ -10,7 +10,7 @@ import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
-import { inheritedFrameTimeRelation } from "./instruction-graph-ownership";
+import { inheritedFrameTimeRelation, patientInstructionRanges } from "./instruction-graph-ownership";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
@@ -29,7 +29,7 @@ import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
+import { selectedInlineConditionTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition
@@ -538,8 +538,9 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   if (!patient?.trim() && patientElement && missingCompanionWording(patientElement, locale) &&
       !localizedValue(syntax?.patientInstructionI18n, locale)) return true;
   const represented = graphRepresents(graph, patient);
+  const fromSource = represented || patient && graph?.actions.length && patientInstructionRanges(graph, patient);
   const patientTranslated = suppliedTranslation(locale, patientElement, syntax?.patientInstructionI18n,
-    represented ? sourceLocale : undefined);
+    fromSource ? sourceLocale : undefined);
   const patientCovers = (text: string) => Boolean(patientTranslated && patient?.includes(text));
   if (patient?.trim() && !patientTranslated && !represented) return true;
 
@@ -581,7 +582,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
     for (const relation of graph.relations ?? []) {
       if (relation.text && patientCovers(relation.text)) continue;
       if (!compatibleLocale(sourceLocale, locale) &&
-          instructionConditionRetainsAuthoredQualifier(relation, sourceLocale ?? "en")) return true;
+          instructionConditionRetainsAuthoredQualifier(relation, sourceLocale ?? "en") &&
+          !selectedInlineConditionTranslation(relation, graph.actions[relation.toActionIndex], locale)) return true;
       if (relation.condition && untranslatedGraphCondition(relation.condition, locale, sourceLocale)) return true;
       if (!relation.condition && relationHasGrammarFeature(relation.kind, "conditionScope") &&
           untranslatedWording({ text: relation.text }, locale, "concept", undefined, sourceLocale)) return true;

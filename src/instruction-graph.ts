@@ -139,7 +139,7 @@ import {
   primaryAmountConflicts,
   frameWithReconciledAmount, argumentWithoutSourceAmount, argumentSourceAmountLabelOffset,
   instructionHasCompleteFrameEvidence,
-  instructionSourceRange,
+  instructionSourceRange, patientInstructionRanges,
   primaryInstructionOwnership,
   sourceTextCoversFrameMeaning
 } from "./instruction-graph-ownership";
@@ -3961,6 +3961,19 @@ function coordinatedAspectWording(
   return result + selected.slice(end);
 }
 
+export function selectedInlineConditionTranslation(
+  relation: CanonicalInstructionRelation, target: AdviceFrame | undefined, locale: string
+): string | undefined {
+  if (target?.polarity !== AdvicePolarity.Negate || relation.fromActionIndex !== undefined) return undefined;
+  for (const argument of target.args) {
+    if (!argument.i18n || argument.role !== AdviceArgumentRole.Free && argument.role !== AdviceArgumentRole.Condition ||
+        !inlineConditionRelationCoversArgument(relation, argument, argument.relation ?? target.relation)) continue;
+    const selected = localizedValue(argument.i18n, locale);
+    if (selected) return selected;
+  }
+  return undefined;
+}
+
 function instructionGraphCondition(
   relation: CanonicalInstructionRelation, target: AdviceFrame,
   sourceLocale: string, targetLocale: string, sourceReplayed = false, replayedText?: string
@@ -4006,53 +4019,46 @@ function instructionGraphCondition(
   }
   let selectedInlineBody: string | undefined;
   let selectedInlineBodyCoversTiming = true;
-  if (target.polarity === AdvicePolarity.Negate && relation.fromActionIndex === undefined) {
-    for (const argument of target.args) {
-      if (!argument.i18n || argument.role !== AdviceArgumentRole.Free && argument.role !== AdviceArgumentRole.Condition ||
-          !inlineConditionRelationCoversArgument(relation, argument, argument.relation ?? target.relation)) continue;
-      const selected = localizedValue(argument.i18n, targetLocale);
-      if (selected) {
-        const condition = relation.condition;
-        // The selected edge owns a complete measurement, not just its qualitative label.
-        if (condition && "operator" in condition && instructionConditionHasMeasurement(condition)) {
-          const measured = realizeCodedCondition(condition, targetLocale);
-          // Keep the complete selected label beside the live Boolean comparisons.
-          // An identical actual output needs no duplicate copy of that label.
-          selectedInlineBody = measured && measured !== selected
-            ? joinLocalizedTokens(targetLocale, [selected, "(" + measured + ")"]) : selected;
-        } else if (condition && "operator" in condition && instructionConditionHasAspect(condition)) {
-          selectedInlineBody = coordinatedAspectWording(condition, selected, targetLocale);
-        } else if (condition && !("operator" in condition) && condition.measurement) {
-          if (measurementConditionWordingCovered(condition, targetLocale, selected)) {
-            // The complete selected relation already states this live comparison.
-            selectedInlineBody = selected;
-          } else {
-            const conditionWording = localizedValue(condition.i18n, targetLocale);
-            const measured = realizeCodedCondition(conditionWording === undefined ? {
-              ...condition, i18n: { ...condition.i18n, [targetLocale]: selected }
-            } : condition, targetLocale);
-            // A partial inline label cannot displace the condition owner's complete wording.
-            selectedInlineBody = conditionWording !== undefined && conditionWording !== selected &&
-                measured && measured !== selected
-              ? joinLocalizedTokens(targetLocale, [selected, "(" + measured + ")"]) : measured ?? selected;
-          }
-        } else if (condition && !("operator" in condition)) {
-          // Either label can qualify the same finding. An inline label that
-          // already contains the selected edge wording can carry more detail.
-          const edge = localizedValue(condition.i18n, targetLocale)?.trim();
-          const body = !edge || selected.includes(edge) ? selected : edge.includes(selected) ? edge :
-            joinLocalizedTokens(targetLocale, [selected, "(" + edge + ")"]);
-          selectedInlineBody = condition.aspect && !conditionBodyHasAspect(body, condition.aspect, targetLocale)
-            ? realizeCodedCondition({ ...condition, i18n: { ...condition.i18n, [targetLocale]: body } }, targetLocale)
-            : body;
-        } else selectedInlineBody = selected;
-        if (selectedInlineBody !== undefined && relation.conditionTiming) {
-          const covered = selectedConditionTimeWording(selectedInlineBody, relation.conditionTiming, targetLocale, true);
-          selectedInlineBodyCoversTiming = covered !== undefined;
-          if (covered !== undefined) selectedInlineBody = covered;
-        }
-        break;
+  const selected = selectedInlineConditionTranslation(relation, target, targetLocale);
+  if (selected) {
+    const condition = relation.condition;
+    // The selected edge owns a complete measurement, not just its qualitative label.
+    if (condition && "operator" in condition && instructionConditionHasMeasurement(condition)) {
+      const measured = realizeCodedCondition(condition, targetLocale);
+      // Keep the complete selected label beside the live Boolean comparisons.
+      // An identical actual output needs no duplicate copy of that label.
+      selectedInlineBody = measured && measured !== selected
+        ? joinLocalizedTokens(targetLocale, [selected, "(" + measured + ")"]) : selected;
+    } else if (condition && "operator" in condition && instructionConditionHasAspect(condition)) {
+      selectedInlineBody = coordinatedAspectWording(condition, selected, targetLocale);
+    } else if (condition && !("operator" in condition) && condition.measurement) {
+      if (measurementConditionWordingCovered(condition, targetLocale, selected)) {
+        // The complete selected relation already states this live comparison.
+        selectedInlineBody = selected;
+      } else {
+        const conditionWording = localizedValue(condition.i18n, targetLocale);
+        const measured = realizeCodedCondition(conditionWording === undefined ? {
+          ...condition, i18n: { ...condition.i18n, [targetLocale]: selected }
+        } : condition, targetLocale);
+        // A partial inline label cannot displace the condition owner's complete wording.
+        selectedInlineBody = conditionWording !== undefined && conditionWording !== selected &&
+            measured && measured !== selected
+          ? joinLocalizedTokens(targetLocale, [selected, "(" + measured + ")"]) : measured ?? selected;
       }
+    } else if (condition && !("operator" in condition)) {
+      // Either label can qualify the same finding. An inline label that
+      // already contains the selected edge wording can carry more detail.
+      const edge = localizedValue(condition.i18n, targetLocale)?.trim();
+      const body = !edge || selected.includes(edge) ? selected : edge.includes(selected) ? edge :
+        joinLocalizedTokens(targetLocale, [selected, "(" + edge + ")"]);
+      selectedInlineBody = condition.aspect && !conditionBodyHasAspect(body, condition.aspect, targetLocale)
+        ? realizeCodedCondition({ ...condition, i18n: { ...condition.i18n, [targetLocale]: body } }, targetLocale)
+        : body;
+    } else selectedInlineBody = selected;
+    if (selectedInlineBody !== undefined && relation.conditionTiming) {
+      const covered = selectedConditionTimeWording(selectedInlineBody, relation.conditionTiming, targetLocale, true);
+      selectedInlineBodyCoversTiming = covered !== undefined;
+      if (covered !== undefined) selectedInlineBody = covered;
     }
   }
   const localized = localizeConditionRelationText(relation, sourceLocale, targetLocale,
@@ -4785,22 +4791,8 @@ function realizeInstructionGraphInternal(
   const omittedSources = options?.omitSourceTexts?.map(normalizedInstructionSurface).filter(Boolean);
   const position = options?.position ?? "all";
   const primary = graph.primaryAdministrationSpan;
-  let patientRanges: TextRange[] | undefined;
-  if (preview?.clause.patientInstruction) {
-    const exact = instructionSourceRange(graph, preview.clause.patientInstruction, preview.source);
-    if (exact) patientRanges = [exact];
-    else {
-      // HPSG composes selected patient fragments with this existing separator.
-      // Locate every complete fragment; no punctuation normalization or clinical
-      // interpretation is used to turn an unrelated supplied passage into one.
-      const fragments = preview.clause.patientInstruction.split("; ");
-      if (fragments.length > 1) {
-        const ranges = fragments.map(text => instructionSourceRange(graph, text, preview.source));
-        if (ranges.every((range): range is TextRange => Boolean(range)) &&
-            ranges.every((range, index) => index === 0 || ranges[index - 1].end <= range.start)) patientRanges = ranges;
-      }
-    }
-  }
+  const patientRanges = preview?.clause.patientInstruction
+    ? patientInstructionRanges(graph, preview.clause.patientInstruction, preview.source) : undefined;
   const coveredRanges: TextRange[] | undefined = patientRanges ? [] : undefined;
   // Actions and advice rows already have stable local list positions.
   const coveredActions: boolean[] | undefined = preview ? [] : undefined;

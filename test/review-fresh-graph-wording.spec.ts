@@ -15116,6 +15116,8 @@ describe("FULL626717 selected Time and live condition wording", () => {
         else expect(graph.relations?.[0].conditionTiming).toMatchObject(fixture.expected.time);
       }
       for (const locale of ["en", "th"] as const) {
+        if (fixture.finding === "I11" && fixture.expected.operator === "any")
+          expect(hasUntranslatedText(input, locale)).toBe(false);
         for (const realizationMode of ["normalized", "roundtrip"] as const) {
           const options = { locale, realizationMode }, optionsBefore = structuredClone(options);
           clinicalWords(formatSig(input, "long", options), locale, fixture);

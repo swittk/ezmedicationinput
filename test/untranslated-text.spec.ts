@@ -2075,6 +2075,19 @@ describe("translation scope on detached clinical directions", () => {
     }
   });
 
+  it("recognizes ordered source fragments without admitting an independent direction", () => {
+    const parsed = parseSig("Take 1 tablet 30 minutes before or 1 hour after breakfast. " +
+      "If systolic BP is over 100, hold the before-breakfast dose and call the clinic. Swallow whole.");
+    for (const input of [fresh(parsed.fhir), fresh(parsed.fhirNext), fresh(importCanonicalCourse(parsed.fhir))]) {
+      const course = importCanonicalCourse(input);
+      expect(hasUntranslatedText(input, "en")).toBe(false);
+      const member = course.stages[0].administrations[1];
+      expect(member.patientInstruction).toContain("call the clinic");
+      member.patientInstruction += "; Use the blue vial";
+      expect(hasUntranslatedText(course, "en")).toBe(true);
+    }
+  });
+
   it("audits patient wording independently of a separate Thai graph", () => {
     const sourceText = "รับประทาน 1 เม็ด", patientInstruction = "Swallow with a full glass of water";
     const extension = [buildInstructionGraphExtension({ sourceText, sourceLocale: "th",

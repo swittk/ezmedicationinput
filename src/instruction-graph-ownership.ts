@@ -242,6 +242,26 @@ export function instructionSourceRange(graph: Pick<CanonicalInstructionGraph, "s
     ? undefined : { start, end: start + phrase.length };
 }
 
+/** HPSG joins selected patient fragments with a literal separator.
+ * Every fragment must have a unique location and keep the authored order. */
+export function patientInstructionRanges(
+  graph: CanonicalInstructionGraph, text: string, source = graph.sourceText.toLocaleLowerCase("en")
+): TextRange[] | undefined {
+  const exact = instructionSourceRange(graph, text, source);
+  if (exact) return [exact];
+  const fragments = text.split("; ");
+  if (fragments.length < 2) return undefined;
+  const ranges: TextRange[] = [];
+  let end = 0;
+  for (const fragment of fragments) {
+    const range = instructionSourceRange(graph, fragment, source);
+    if (!range || range.start < end) return undefined;
+    ranges.push(range);
+    end = range.end;
+  }
+  return ranges;
+}
+
 /** Selected instruction evidence covers exactly its complete typed frames. */
 export function instructionHasCompleteFrameEvidence(
   instruction: CanonicalAdditionalInstructionExpr
