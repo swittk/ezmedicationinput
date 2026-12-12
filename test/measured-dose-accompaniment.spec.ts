@@ -80,3 +80,33 @@ it.each([
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(4);
   }
 });
+
+it.each([
+  "Take 2 tablets with food in the morning and 1 tablet with food at bedtime for 7 days",
+  "กิน 2 เม็ดพร้อมอาหาร ตอนเช้า และ 1 เม็ดพร้อมอาหารก่อนนอน 7 วัน"
+])("uses only the two authored times while keeping food on each dose in %s", source => {
+  const week = { ...query, durationValue: 7, eventClock: { MORN: "08:00", HS: "21:00" } };
+  for (const dosage of views(source)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([2, 1]);
+    expect(rows.map(row => row.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
+    expect(rows.map(row => row.additionalInstructions?.map(item => item.text)))
+      .toEqual([["Take with food"], ["Take with food"]]);
+    expect(nextDueDoses(dosage, week).map(time => time.slice(11, 16)))
+      .toEqual(["08:00", "21:00", "08:00", "21:00"]);
+    expect(calculateTotalUnits({ ...week, dosage }).totalUnits).toBe(21);
+  }
+});
+
+it.each([
+  { source: "Take 1 tablet at bedtime with food for 7 days.", anchors: ["HS"], total: 7 },
+  { source: "Take 1 tablet with food in the morning and at bedtime for 7 days.", anchors: ["MORN", "HS"], total: 14 },
+  { source: "Take 1 tablet with meals and at bedtime for 7 days.", anchors: ["C", "HS"], total: 28 },
+  { source: "กิน 1 เม็ดพร้อมอาหารและก่อนนอน 7 วัน", anchors: ["C", "HS"], total: 28 }
+])("distinguishes an accompaniment from an explicit list of times in $source", ({ source, anchors, total }) => {
+  for (const dosage of views(source)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(row => row.schedule?.recurrence?.anchors)).toEqual([anchors]);
+    expect(calculateTotalUnits({ ...query, durationValue: 7, dosage }).totalUnits).toBe(total);
+  }
+});
