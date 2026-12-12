@@ -4395,8 +4395,10 @@ function linkedCalendarScope(value: HpsgUtterance, adjunct: HpsgSign): HpsgUtter
   return actions?.[actions.length - 1] === last ? scope : undefined;
 }
 
+type DelimiterRule = `hpsg.cx.utterance.${string}`;
+
 interface SelectedDaughter {
-  operation: "scope" | "marker" | "reference";
+  operation: "scope" | DelimiterRule | "reference";
   flags: number;
   revision: number;
   sign: HpsgSign | undefined;
@@ -4431,6 +4433,17 @@ function selectedDaughter(context: HpsgClauseContext, left: HpsgSign, right: Hps
     else index.set(right, [entry]);
   }
   return sign;
+}
+
+/** The connector selects the same local member in many larger
+ * utterances. Its rule owns the evidence. The outer coordination and
+ * fronted modifier select the rule, but are not inputs to this step. */
+function markedMember(context: HpsgClauseContext, connector: HpsgSign, member: HpsgSign,
+  rule: DelimiterRule, bind: boolean): HpsgSign | undefined {
+  return selectedDaughter(context, connector, member, rule, Number(bind), () => {
+    const synsem = bind ? unifySynsem(connector.synsem, member.synsem, context.deps) : member.synsem;
+    return synsem && clauseMother(connector, member, synsem, rule);
+  });
 }
 
 function composeSharedAdjunct(
@@ -7105,11 +7118,8 @@ function fuseReferencedMembers(
       independentPreparation && (!closed(first) || !closed(second))) return undefined;
   // The marker selects its complement before an antecedent is known.
   // The second step also depends on the actual antecedent and its demand.
-  const marked = selectedDaughter(context, connector, second, "marker", Number(independentPreparation), () => {
-    const value = unifySynsem(connector.synsem, second.synsem, context.deps);
-    return value && clauseMother(connector, second, value, independentPreparation
-      ? "hpsg.cx.utterance.marked-preparation-administration" : "hpsg.cx.utterance.marked-reference-action");
-  });
+  const marked = markedMember(context, connector, second, independentPreparation
+    ? "hpsg.cx.utterance.marked-preparation-administration" : "hpsg.cx.utterance.marked-reference-action", true);
   if (!marked) return undefined;
   const required = preparation && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)
     ? "preparation-use" : undefined;
@@ -11470,17 +11480,16 @@ function applyExtendPendingRight(
   // the following recipient intact for the actual Amount agreement.
   // The delimited prohibition already selected its own boundary.
   // It must not also introduce a relation on the adjacent Method.
-  const synsem = guarded || preparationWarning || frontedSchedule || frontedInstruction || frontedHold || calendarWarning ||
-      markedInstructionWarning(adjunct)
-    ? target.synsem : unifySynsem(connector.synsem, target.synsem, context.deps);
-  const marked = synsem && clauseMother(connector, target, synsem, frontedWarning
+  const bind = !(guarded || preparationWarning || frontedSchedule || frontedInstruction || frontedHold || calendarWarning ||
+    markedInstructionWarning(adjunct));
+  const marked = markedMember(context, connector, target, frontedWarning
     ? "hpsg.cx.utterance.fronted-warning-delimiter" : frontedInstruction
     ? "hpsg.cx.utterance.fronted-instruction-delimiter" : frontedSchedule
       ? cadence ? "hpsg.cx.utterance.fronted-cadence-delimiter"
         : frontedInterval ? "hpsg.cx.utterance.fronted-relative-interval-delimiter"
         : definition ? "hpsg.cx.utterance.fronted-cycle-definition-delimiter"
         : index ? "hpsg.cx.utterance.fronted-treatment-index-delimiter"
-          : "hpsg.cx.utterance.fronted-course-delimiter" : "hpsg.cx.utterance.prepared-sentence-head");
+          : "hpsg.cx.utterance.fronted-course-delimiter" : "hpsg.cx.utterance.prepared-sentence-head", bind);
   if (!marked) return undefined;
   const nextMembers = value.members.slice();
   nextMembers[0] = changedMember(prior, marked.synsem, marked);
