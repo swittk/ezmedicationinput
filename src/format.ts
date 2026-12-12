@@ -1022,6 +1022,51 @@ function formatElapsedOffsetClause(
     authoredPrimary, deferredDirections, sharedCountAlreadyDisplayed, note);
 }
 
+function formatCycleConstraint(
+  cycle: NonNullable<NonNullable<CanonicalSigClause["schedule"]>["cycleDayConstraint"]>,
+  clause: CanonicalSigClause,
+  style: "short" | "long",
+  localization?: SigLocalization,
+  options?: TimingSummaryOptions,
+  authoredPrimary?: string,
+  deferredDirections?: { text?: string; current?: string },
+  sharedCountAlreadyDisplayed = false,
+  administrationTimingNote?: string
+): string | undefined {
+  const words = resolveCourseLanguage(localization?.locale, undefined, localization);
+  const coding = cycle.cycleConcept;
+  const named = coding?.code && getMedicationInstructionConcept(coding.code, coding.system);
+  const namedTiming = named && words.namedCycleTiming;
+  const wordingLocale = resolveSigWordingLocale(options?.locale, options?.i18n);
+  const { text: dayOneText, sourceText: dayOneSource } =
+    selectedCycleDayOneWording(cycle, wordingLocale, words);
+  const retainedQualifier = cycle.sourceText.trim();
+  const sourceQualifier = clause.sourceProjectionVerified === false ? "" : retainedQualifier;
+  // Current typed cycle fields own display after a source disagreement.
+  // An instruction removed below cannot already realize the retained qualifier.
+  const dropCycle = (namedTiming || clause.sourceProjectionVerified === false) && retainedQualifier;
+  const dropDefinition = dayOneText && dayOneSource;
+  const alreadyRealized = style === "long" && sourceQualifier &&
+    clause.additionalInstructions?.some(instruction => {
+      const text = instruction.text?.trim();
+      return text === sourceQualifier &&
+        !(dropCycle && text === dropCycle || dropDefinition && text === dropDefinition);
+    });
+  if (namedTiming || dayOneText || !alreadyRealized) {
+    const rendered = formatCycleMemberClause(dropCycle, dropDefinition,
+      clause, style, localization, options, authoredPrimary,
+      deferredDirections, sharedCountAlreadyDisplayed, administrationTimingNote);
+    const qualifier = selectedCycleQualifierWording(cycle, wordingLocale, words,
+      clause.sourceProjectionVerified, named || undefined).text;
+    // A live day-one definition already owns this exact complete qualifier.
+    const definitionOwnsQualifier = dayOneText && dayOneSource && qualifier === dayOneSource;
+    const withCycle = definitionOwnsQualifier || !namedTiming && alreadyRealized ? rendered
+      : `${rendered.replace(/[.。]$/u, "")}; ${qualifier.replace(/[.。]$/u, "")}.`;
+    return dayOneText ? withCycle + " " + dayOneText.replace(/[.。]$/u, "") + "." : withCycle;
+  }
+}
+
+
 export function formatNativeCanonicalClause(
   clause: CanonicalSigClause,
   style: "short" | "long",
@@ -1049,37 +1094,9 @@ export function formatNativeCanonicalClause(
   const native = resolveNativeClauseRendering(localization);
   const cycle = clause.schedule?.cycleDayConstraint;
   if (cycle) {
-    const words = resolveCourseLanguage(localization?.locale, undefined, localization);
-    const coding = cycle.cycleConcept;
-    const named = coding?.code && getMedicationInstructionConcept(coding.code, coding.system);
-    const namedTiming = named && words.namedCycleTiming;
-    const wordingLocale = resolveSigWordingLocale(options?.locale, options?.i18n);
-    const { text: dayOneText, sourceText: dayOneSource } =
-      selectedCycleDayOneWording(cycle, wordingLocale, words);
-    const retainedQualifier = cycle.sourceText.trim();
-    const sourceQualifier = clause.sourceProjectionVerified === false ? "" : retainedQualifier;
-    // Current typed cycle fields own display after a source disagreement.
-    // An instruction removed below cannot already realize the retained qualifier.
-    const dropCycle = (namedTiming || clause.sourceProjectionVerified === false) && retainedQualifier;
-    const dropDefinition = dayOneText && dayOneSource;
-    const alreadyRealized = style === "long" && sourceQualifier &&
-      clause.additionalInstructions?.some(instruction => {
-        const text = instruction.text?.trim();
-        return text === sourceQualifier &&
-          !(dropCycle && text === dropCycle || dropDefinition && text === dropDefinition);
-      });
-    if (namedTiming || dayOneText || !alreadyRealized) {
-      const rendered = formatCycleMemberClause(dropCycle, dropDefinition,
-        clause, style, localization, options, authoredPrimary,
-        deferredDirections, sharedCountAlreadyDisplayed, administrationTimingNote);
-      const qualifier = selectedCycleQualifierWording(cycle, wordingLocale, words,
-        clause.sourceProjectionVerified, named || undefined).text;
-      // A live day-one definition already owns this exact complete qualifier.
-      const definitionOwnsQualifier = dayOneText && dayOneSource && qualifier === dayOneSource;
-      const withCycle = definitionOwnsQualifier || !namedTiming && alreadyRealized ? rendered
-        : `${rendered.replace(/[.。]$/u, "")}; ${qualifier.replace(/[.。]$/u, "")}.`;
-      return dayOneText ? withCycle + " " + dayOneText.replace(/[.。]$/u, "") + "." : withCycle;
-    }
+    const rendered = formatCycleConstraint(cycle, clause, style, localization, options, authoredPrimary,
+      deferredDirections, sharedCountAlreadyDisplayed, administrationTimingNote);
+    if (rendered !== undefined) return rendered;
   }
   const offset = clause.schedule?.administrationOffsetMinutes;
   if (offset !== undefined && Number.isFinite(offset)) {

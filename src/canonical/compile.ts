@@ -704,19 +704,20 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   // A single untyped or ordered amount supplies the compact dose. Native
   // role coding remains complete; multiple amounts keep independent labels.
   const value=primaryAdministrationAmount(a);
-  if(value?.quantity){
-    const unitElement = (value.quantity as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit;
+  const quantity = value?.quantity;
+  if (quantity) {
+    const unitElement = (quantity as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement })._unit;
     const translatedUnit = unitElement && getPrimitiveTranslation(unitElement,
       resolveSigWordingLocale(options?.locale, options?.i18n));
-    const unitIdentity = a.target || a.siteReference || value.quantity.unit == null || translatedUnit?.trim()
-      ? getDoseQuantityUnit(value.quantity) || undefined : undefined;
-    result.dose={value:value.quantity.value,
-      unit:translatedUnit?.trim() ? translatedUnit : value.quantity.unit ?? unitIdentity,unitIdentity};
+    const unitIdentity = a.target || a.siteReference || quantity.unit == null || translatedUnit?.trim()
+      ? getDoseQuantityUnit(quantity) || undefined : undefined;
+    result.dose={value:quantity.value,
+      unit:translatedUnit?.trim() ? translatedUnit : quantity.unit ?? unitIdentity,unitIdentity};
     if (base?.dose?.defaulted) {
       result.dose.defaulted = true;
       result.dose.defaultedUnit = base.dose.defaultedUnit;
     }
-    if(value.quantity.comparator)result.dose.comparator=value.quantity.comparator;
+    if(quantity.comparator)result.dose.comparator=quantity.comparator;
   }else if(value?.range && compactDoseRange(value.range)){
     const endpoint = value.range.low?.value !== undefined ? value.range.low : value.range.high;
     const locale = resolveSigWordingLocale(options?.locale, options?.i18n);
@@ -771,8 +772,8 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   }else result.route=undefined;
   if (a.target || a.siteReference || a.siteSpatialRelation) applyAdministrationSite(result, a, options);
   else result.site = undefined;
-  const methodCode=selectMedicationInstructionMethodCoding(a.method?.coding, options);
-  if(a.method){
+  if (a.method) {
+    const methodCode = selectMedicationInstructionMethodCoding(a.method.coding, options);
     const liveMethod={text:a.method.text,coding:methodCode};
     const text=resolveMedicationInstructionActionForMethod(liveMethod, options)?.display ??
       a.method.text ?? methodCode?.display ?? a.method.coding?.find(coding => coding.display)?.display;
@@ -790,18 +791,18 @@ function scheduleForAdministration(
   a: CanonicalAdministration, timing: NonNullable<CanonicalAdministration["schedule"]>
 ): NonNullable<CanonicalSigClause["schedule"]> {
   const base = a.syntax;
-  const r=timing.recurrence;
-  const length=r?.courseLength??a.anchoredLength?.quantity;
-  const range=r?.courseLengthRange??a.anchoredLength?.range;
+  const r = timing.recurrence ?? {};
+  const length=r.courseLength??a.anchoredLength?.quantity;
+  const range=r.courseLengthRange??a.anchoredLength?.range;
   type ClauseSchedule = NonNullable<CanonicalSigClause["schedule"]>;
   const duration = length ?? (range?.low?.value !== undefined ? range.low : range?.high);
-  const durationUnit = getQuantityDurationUnit(duration);
-  const durationMaxUnit = getQuantityDurationUnit(range?.high);
+  const durationUnit = duration && getQuantityDurationUnit(duration);
+  const durationMaxUnit = range?.high && getQuantityDurationUnit(range.high);
   let limits:NonNullable<ClauseSchedule["maxDosePerPeriod"]>|undefined;
   let administrationLimits: ClauseSchedule["maxDosePerAdministration"];
   // Incomplete quantities remain native limits and part of the default preview;
   // the compact callback fields describe only supplied numeric values.
-  for(const limit of a.limits??[]){
+  if (a.limits) for (const limit of a.limits){
     if (limit.scope === "administration" && limit.amount?.value !== undefined) {
       (administrationLimits ??= []).push({ amount: limit.amount.value, unit: limit.amount.unit ?? limit.amount.code ?? "",
         amountComparator: limit.amount.comparator });
@@ -816,24 +817,24 @@ function scheduleForAdministration(
   const literalTimingText = coding ? !isPreviewTimingCoding(coding) : displayOnly !== undefined;
   // Keep the fixed fields together, including own properties whose value is undefined.
   const fields: ClauseSchedule = {
-    count: r?.count, countMax: r?.countMax,
-    frequency: r?.frequency, frequencyMax: r?.frequencyMax,
-    period: r?.period, periodMax: r?.periodMax, periodUnit: r?.periodUnit,
-    administrationDuration: r?.occurrenceDuration, administrationDurationMax: r?.occurrenceDurationMax,
-    administrationDurationUnit: r?.occurrenceDurationUnit,
-    administrationDurationComparator: r?.occurrenceDurationComparator,
-    administrationDurationRange: r?.occurrenceDurationRange,
+    count: r.count, countMax: r.countMax,
+    frequency: r.frequency, frequencyMax: r.frequencyMax,
+    period: r.period, periodMax: r.periodMax, periodUnit: r.periodUnit,
+    administrationDuration: r.occurrenceDuration, administrationDurationMax: r.occurrenceDurationMax,
+    administrationDurationUnit: r.occurrenceDurationUnit,
+    administrationDurationComparator: r.occurrenceDurationComparator,
+    administrationDurationRange: r.occurrenceDurationRange,
     duration: length?.value ?? range?.low?.value, durationMax: range?.high?.value,
     durationIsRange: range ? true : undefined, durationUnit, durationMaxUnit,
     durationUnitLabel: duration?.unit ?? (!durationUnit ? duration?.code : undefined),
     durationMaxUnitLabel: range?.high?.unit ?? (!durationMaxUnit ? range?.high?.code : undefined),
     durationComparator: length?.comparator ?? range?.low?.comparator,
     durationMaxComparator: range?.high?.comparator,
-    boundsStart: r?.calendarWindow?.start, boundsEnd: r?.calendarWindow?.end,
-    timeOfDay: r?.clocks, when: r?.anchors, dayOfWeek: r?.dayOfWeek,
-    dayOfMonth: r?.monthDays, weekdayOrdinal: r?.weekdayOrdinal as ClauseSchedule["weekdayOrdinal"],
-    activityTiming: r?.activityTiming, eventWindow: r?.eventWindow, clockWindow: r?.clockWindow,
-    occurrenceCap: r?.occurrenceCap, offset: r?.offset, offsetMin: r?.offsetMin, offsetMax: r?.offsetMax,
+    boundsStart: r.calendarWindow?.start, boundsEnd: r.calendarWindow?.end,
+    timeOfDay: r.clocks, when: r.anchors, dayOfWeek: r.dayOfWeek,
+    dayOfMonth: r.monthDays, weekdayOrdinal: r.weekdayOrdinal as ClauseSchedule["weekdayOrdinal"],
+    activityTiming: r.activityTiming, eventWindow: r.eventWindow, clockWindow: r.clockWindow,
+    occurrenceCap: r.occurrenceCap, offset: r.offset, offsetMin: r.offsetMin, offsetMax: r.offsetMax,
     administrationOffsetMinutes: a.delayMinutes, cycleDayConstraint: a.cycleDays,
     maxDosePerPeriod: limits,
     timingCode: literalTimingText ? undefined : timingCodeMeaning(coding) ?? timing.code?.text,
@@ -844,14 +845,14 @@ function scheduleForAdministration(
   };
   const calendar = timing.explicitEvents?.length || base?.schedule?.calendarEvents;
   let schedule = fields;
-  if (r?.sharedCount || r?.frequencyWithinDay || calendar || administrationLimits) {
+  if (r.sharedCount || r.frequencyWithinDay || calendar || administrationLimits) {
     // Conditional fields belong at their original positions for provider callbacks.
     schedule = Object.assign({}, base?.schedule);
     const copy = <K extends keyof ClauseSchedule>(key: K) => { schedule[key] = fields[key]; };
     for (const key of Object.keys(fields) as (keyof ClauseSchedule)[]) {
       copy(key);
-      if (key === "countMax" && r?.sharedCount) schedule.sharedCount = r.sharedCount;
-      if (key === "frequencyMax" && r?.frequencyWithinDay) schedule.frequencyWithinDay = true;
+      if (key === "countMax" && r.sharedCount) schedule.sharedCount = r.sharedCount;
+      if (key === "frequencyMax" && r.frequencyWithinDay) schedule.frequencyWithinDay = true;
       if (key === "boundsEnd" && calendar) schedule.calendarEvents = calendarEventsForAdministration(a);
       if (key === "maxDosePerPeriod" && administrationLimits) schedule.maxDosePerAdministration = administrationLimits;
     }
@@ -859,8 +860,8 @@ function scheduleForAdministration(
     schedule = Object.assign({}, base.schedule, fields);
   }
   if (base?.schedule) {
-    if (!r?.sharedCount && schedule.sharedCount) delete schedule.sharedCount;
-    if (!r?.frequencyWithinDay && schedule.frequencyWithinDay) delete schedule.frequencyWithinDay;
+    if (!r.sharedCount && schedule.sharedCount) delete schedule.sharedCount;
+    if (!r.frequencyWithinDay && schedule.frequencyWithinDay) delete schedule.frequencyWithinDay;
     if (!administrationLimits) delete schedule.maxDosePerAdministration;
   }
   return schedule;

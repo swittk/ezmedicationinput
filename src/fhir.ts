@@ -2316,7 +2316,7 @@ export function deserializeCanonicalContext(
 ): CanonicalSigClause {
   const rawText = dosage.text ?? "";
   const clause = createEmptyCanonicalClause(rawText);
-  clause.instructionGraph = parseInstructionGraphExtension(dosage.extension);
+  clause.instructionGraph = dosage.extension?.length ? parseInstructionGraphExtension(dosage.extension) : undefined;
   const routeCode = routeCodeFromCodings(dosage.route?.coding);
   const routeDisplay = routeDisplayForFormat(dosage.route, routeCode,
     resolveSigWordingLocale(options?.locale, options?.i18n), hasNativeRouteWording);
@@ -2330,6 +2330,17 @@ export function deserializeCanonicalContext(
     if (codingDisplay !== undefined) clause.route.codingDisplay=codingDisplay;
   }
 
+  if (dosage.site || dosage.method) readAdministrationDetails(clause, dosage, options);
+  const asNeeded = dosage.asNeeded ??
+    (dosage as FhirDosage & { asNeededBoolean?: boolean }).asNeededBoolean;
+  if (asNeeded || dosage.asNeededFor?.length || dosage.additionalInstruction?.length || dosage.patientInstruction)
+    readAdministrationAdvice(clause, dosage, asNeeded);
+  return clause;
+}
+
+function readAdministrationDetails(
+  clause: CanonicalSigClause, dosage: Parameters<typeof deserializeCanonicalContext>[0], options?: ParseOptions
+): void {
   if (dosage.site) {
     const siteCoding = selectPreferredSiteCoding(dosage.site);
     const siteSpatialRelation = parseBodySiteSpatialRelationExtension(dosage.site);
@@ -2363,7 +2374,7 @@ export function deserializeCanonicalContext(
     }
   }
 
-  const methodCoding = selectMedicationInstructionMethodCoding(dosage.method?.coding, options);
+  const methodCoding = dosage.method?.coding?.length ? selectMedicationInstructionMethodCoding(dosage.method.coding, options) : undefined;
   if (dosage.method?.text || dosage.method?._text || methodCoding?.code || methodCoding?.display) {
     const action = resolveMedicationInstructionActionForMethod({
       text: dosage.method?.text, coding: methodCoding
@@ -2390,7 +2401,11 @@ export function deserializeCanonicalContext(
         : undefined
     };
   }
+}
 
+function readAdministrationAdvice(
+  clause: CanonicalSigClause, dosage: Parameters<typeof deserializeCanonicalContext>[0], asNeeded: boolean | undefined
+): void {
   let hasPrnReason = false;
   const prnReasons = dosage.asNeededFor?.length
     ? dosage.asNeededFor.map((concept) => {
@@ -2400,8 +2415,6 @@ export function deserializeCanonicalContext(
     })
     : undefined;
   const primaryReason = prnReasons?.[0];
-  const asNeeded = dosage.asNeeded ??
-    (dosage as FhirDosage & { asNeededBoolean?: boolean }).asNeededBoolean;
   if (asNeeded || hasPrnReason) {
     clause.prn = {
       enabled: Boolean(asNeeded || hasPrnReason),
@@ -2458,8 +2471,6 @@ export function deserializeCanonicalContext(
     if (dosage._patientInstruction)
       clause.patientInstructionI18n = getPrimitiveTranslations(dosage._patientInstruction);
   }
-
-  return clause;
 }
 
 /** The row codec carries current selected frames and their complete coverage. */
@@ -2500,27 +2511,29 @@ function readRepeatExtensions(repeat: FhirR6TimingRepeat) {
 export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): CanonicalSigClause {
   const clause = deserializeCanonicalContext(dosage, options);
   clause.clinicalAdjuncts = clinicalAdjunctsFromFhir(dosage);
-  const repeat = dosage.timing?.repeat;
+  const repeat = dosage.timing?.repeat ?? {};
   const timingCoding = dosage.timing && preferredTimingCoding(dosage.timing);
   const timingCode = timingCodeFromFhir(dosage, timingCoding);
   const timingText = timingTextFromFhir(dosage, timingCoding);
   const timingTextIsLiteral = (timingCoding ? !isPreviewTimingCoding(timingCoding) :
     dosage.timing?.code?.text === undefined && timingText !== undefined) ? true : undefined;
-  const annotations = repeat?.extension?.length ? readRepeatExtensions(repeat) : undefined;
+  const annotations = repeat.extension?.length ? readRepeatExtensions(repeat) : undefined;
   const { administrationDurationMarker, administrationDuration, frequencyMinExtension, frequencyWithinDay,
     offsetExactExtension, offsetMinExtension, offsetMaxExtension, activityTiming, clockWindow,
     weekdayOrdinal, dayOfMonth, eventWindow, occurrenceCap, sharedCount } = annotations ?? {};
-  const clocks = repeat?.timeOfDay !== undefined || annotations ? getTimingClocks(repeat) : undefined;
-  const timingBounds = extractCanonicalTimingBounds(dosage);
+  const clocks = repeat.timeOfDay !== undefined || annotations ? getTimingClocks(repeat) : undefined;
+  const timingBounds: ReturnType<typeof extractCanonicalTimingBounds> =
+    repeat.boundsDuration || repeat.boundsRange || dosage.modifierExtension?.length
+      ? extractCanonicalTimingBounds(dosage) : {};
   const cycleDayConstraint = dosage.modifierExtension?.length ? getCycleDayConstraint(dosage) : undefined;
   const maxDosePerPeriod = dosage.maxDosePerPeriod?.length ? canonicalDosePeriodMaximums(dosage) : undefined;
-  const administrationOffsetMinutes = getAdministrationOffsetMinutes(dosage);
+  const administrationOffsetMinutes = dosage.modifierExtension?.length ? getAdministrationOffsetMinutes(dosage) : undefined;
   if (
     administrationOffsetMinutes !== undefined ||
     timingBounds.duration !== undefined || timingBounds.durationMax !== undefined ||
     timingCode || timingText ||
-    repeat?.count !== undefined ||
-    repeat?.countMax !== undefined ||
+    repeat.count !== undefined ||
+    repeat.countMax !== undefined ||
     activityTiming?.length ||
     clockWindow !== undefined ||
     weekdayOrdinal !== undefined ||
@@ -2529,27 +2542,27 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
     cycleDayConstraint !== undefined ||
     occurrenceCap !== undefined || sharedCount !== undefined ||
     maxDosePerPeriod?.length ||
-    repeat?.boundsDuration ||
-    repeat?.boundsPeriod?.start ||
-    repeat?.boundsPeriod?.end ||
-    repeat?.boundsRange ||
-    repeat?.duration !== undefined ||
+    repeat.boundsDuration ||
+    repeat.boundsPeriod?.start ||
+    repeat.boundsPeriod?.end ||
+    repeat.boundsRange ||
+    repeat.duration !== undefined ||
     administrationDuration !== undefined ||
-    repeat?.durationMax !== undefined ||
-    repeat?.durationUnit !== undefined ||
-    repeat?.frequency !== undefined ||
+    repeat.durationMax !== undefined ||
+    repeat.durationUnit !== undefined ||
+    repeat.frequency !== undefined ||
     frequencyMinExtension !== undefined ||
     frequencyWithinDay !== undefined ||
-    repeat?.frequencyMax !== undefined ||
-    repeat?.period !== undefined ||
-    repeat?.periodMax !== undefined ||
-    repeat?.periodUnit ||
-    repeat?.offset !== undefined ||
+    repeat.frequencyMax !== undefined ||
+    repeat.period !== undefined ||
+    repeat.periodMax !== undefined ||
+    repeat.periodUnit ||
+    repeat.offset !== undefined ||
     offsetExactExtension !== undefined ||
     offsetMinExtension !== undefined ||
     offsetMaxExtension !== undefined ||
-    repeat?.dayOfWeek?.length ||
-    repeat?.when?.length ||
+    repeat.dayOfWeek?.length ||
+    repeat.when?.length ||
     clocks?.length ||
     dosage.timing?.event?.length
   ) {
@@ -2559,8 +2572,8 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       timingCode,
       timingText,
       timingTextIsLiteral,
-      count: repeat?.count,
-      countMax: repeat?.countMax,
+      count: repeat.count,
+      countMax: repeat.countMax,
       duration: timingBounds.duration,
       durationMax: timingBounds.durationMax,
       durationIsRange: timingBounds.durationIsRange,
@@ -2570,19 +2583,19 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       durationMaxUnitLabel: timingBounds.durationMaxUnitLabel,
       durationComparator: timingBounds.durationComparator,
       durationMaxComparator: timingBounds.durationMaxComparator,
-      boundsStart: repeat?.boundsPeriod?.start,
-      boundsEnd: repeat?.boundsPeriod?.end,
-      administrationDuration: administrationDuration?.range ? undefined : repeat?.duration ?? administrationDuration?.value,
-      administrationDurationMax: administrationDuration?.range ? undefined : repeat?.durationMax,
+      boundsStart: repeat.boundsPeriod?.start,
+      boundsEnd: repeat.boundsPeriod?.end,
+      administrationDuration: administrationDuration?.range ? undefined : repeat.duration ?? administrationDuration?.value,
+      administrationDurationMax: administrationDuration?.range ? undefined : repeat.durationMax,
       administrationDurationRange: administrationDuration?.range,
-      administrationDurationUnit: administrationDuration?.unit ?? repeat?.durationUnit,
+      administrationDurationUnit: administrationDuration?.unit ?? repeat.durationUnit,
       administrationDurationComparator: administrationDuration?.comparator,
-      frequency: repeat?.frequency ?? frequencyMinExtension,
-      frequencyMax: repeat?.frequencyMax,
-      period: repeat?.period,
-      periodMax: repeat?.periodMax,
-      periodUnit: repeat?.periodUnit,
-      offset: repeat?.offset ?? offsetExactExtension,
+      frequency: repeat.frequency ?? frequencyMinExtension,
+      frequencyMax: repeat.frequencyMax,
+      period: repeat.period,
+      periodMax: repeat.periodMax,
+      periodUnit: repeat.periodUnit,
+      offset: repeat.offset ?? offsetExactExtension,
       offsetMin: offsetMinExtension,
       offsetMax: offsetMaxExtension,
       activityTiming,
@@ -2591,9 +2604,9 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       eventWindow,
       occurrenceCap,
       maxDosePerPeriod,
-      dayOfWeek: repeat?.dayOfWeek?.filter((day): day is FhirDayOfWeek => day !== null),
+      dayOfWeek: repeat.dayOfWeek?.filter((day): day is FhirDayOfWeek => day !== null),
       dayOfMonth,
-      when: repeat?.when?.filter((event): event is EventTiming => event !== null),
+      when: repeat.when?.filter((event): event is EventTiming => event !== null),
       timeOfDay: clocks ? [...clocks] : undefined,
       calendarEvents: dosage.timing?.event
         ?.map((value, index) => calendarEventFromFhir(value, dosage.timing?._event?.[index]))
@@ -2621,7 +2634,8 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
       clause.warnings = appendWarning(clause.warnings, extracted.warning);
     }
   } else if (doseAndRate?.doseQuantity?.value !== undefined) {
-    const comparator = getQuantityComparator(doseAndRate.doseQuantity);
+    const comparator = doseAndRate.doseQuantity.comparator ?? (doseAndRate.doseQuantity.extension?.length
+      ? getQuantityComparator(doseAndRate.doseQuantity) : undefined);
     const translatedUnit = doseAndRate.doseQuantity._unit && getPrimitiveTranslation(doseAndRate.doseQuantity._unit,
       resolveSigWordingLocale(options?.locale, options?.i18n));
     const unitIdentity = clause.site || doseAndRate.doseQuantity.unit == null || translatedUnit?.trim()
@@ -2635,7 +2649,7 @@ export function canonicalFromFhir(dosage: FhirDosage, options?: ParseOptions): C
   }
 
   if (clause.dose) {
-    const allocation = getDosageDoseAllocation(dosage);
+    const allocation = dosage.modifierExtension?.length ? getDosageDoseAllocation(dosage) : undefined;
     if (allocation !== undefined || (clause.site?.administrationTargetCount ?? 1) > 1)
       clause.dose.allocation = allocation ?? "total";
   }
@@ -2815,7 +2829,7 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
     state.siteSource = "text";
   }
 
-  const methodCoding = selectMedicationInstructionMethodCoding(dosage.method?.coding, options);
+  const methodCoding = dosage.method?.coding?.length ? selectMedicationInstructionMethodCoding(dosage.method.coding, options) : undefined;
   if (methodCoding?.code) {
     state.methodCoding = {
       code: methodCoding.code,

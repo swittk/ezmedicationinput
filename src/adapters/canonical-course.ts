@@ -393,7 +393,7 @@ function timingPrimitiveValues<T>(source: Array<T | null> | undefined): T[] | un
 }
 function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): CanonicalTiming | undefined {
   if (!t) return undefined;
-  const out: CanonicalTiming = { code: t.code, explicitEvents: getTimingEvents(t), provenance: record(t) };
+  const out: CanonicalTiming = { code: t.code, explicitEvents: t.event ? getTimingEvents(t) : undefined, provenance: record(t) };
   const core = t.repeat as FhirR6Timing["repeat"];
   // Carrier facts do not depend on eligibility for R6 core wire promotion.
   // A complete timing code may supply these offsets without a repeat object.
@@ -420,11 +420,11 @@ function timing(t: FhirTiming | FhirR6Timing | undefined, r5 = false): Canonical
           ? annotations.occurrenceDurationUnit : r.durationUnit as FhirPeriodUnit | undefined,
       occurrenceDurationComparator: r.duration === undefined ? annotations?.occurrenceDurationComparator : undefined,
       courseLength: r5 ? measureFromR5(r.boundsDuration as FhirQuantity) : measureFromWire(r.boundsDuration),
-      courseLengthRange: rangeFromFhir(r.boundsRange),
+      courseLengthRange: r.boundsRange ? rangeFromFhir(r.boundsRange) : undefined,
       calendarWindow: r.boundsPeriod,
       clocks: r.timeOfDay !== undefined ? getTimingClocks(r) : annotations?.clocks,
-      anchors: timingPrimitiveValues(r.when) as EventTiming[] | undefined,
-      dayOfWeek: timingPrimitiveValues(r.dayOfWeek) as FhirDayOfWeek[] | undefined,
+      anchors: r.when ? timingPrimitiveValues(r.when) as EventTiming[] : undefined,
+      dayOfWeek: r.dayOfWeek ? timingPrimitiveValues(r.dayOfWeek) as FhirDayOfWeek[] : undefined,
       offset: annotations?.offset ?? r.offset,
       offsetMin: annotations?.offsetMin,
       offsetMax: annotations?.offsetMax,
@@ -632,11 +632,11 @@ export function amountFromWire(
 ): CanonicalAmount {
   return {
     quantity: r5 ? measureFromR5(a.doseQuantity as FhirQuantity) : measureFromWire(a.doseQuantity),
-    range: rangeFromWire(a.doseRange, r5),
+    range: a.doseRange ? rangeFromWire(a.doseRange, r5) : undefined,
     expression: a.doseExpression,
     rate: r5 ? measureFromR5(a.rateQuantity as FhirQuantity) : measureFromWire(a.rateQuantity),
-    rateRange: rangeFromWire(a.rateRange, r5),
-    rateRatio: ratio(a.rateRatio, r5),
+    rateRange: a.rateRange ? rangeFromWire(a.rateRange, r5) : undefined,
+    rateRatio: a.rateRatio ? ratio(a.rateRatio, r5) : undefined,
     rateExpression: a.rateExpression,
     role: a.type,
     provenance: record(a),
@@ -813,6 +813,42 @@ function applyR5DoseLimits(output: CanonicalAdministration, input: EzDosage): vo
   if (limits) output.limits = limits;
 }
 
+/** Reconcile an independently anchored course length or a carrier rate
+ * with the explicit timing. Honor explicit timing when inferring duration from a rate. */
+function applyDurationEvidence(
+  raw: FhirDosage | FhirR6Dosage | EzDosage,
+  schedule: CanonicalTiming | undefined,
+  duration: ReturnType<typeof getAnchoredCourseDuration>,
+  memberLength: boolean | undefined,
+  carrier: ReturnType<typeof clinicalCarrierQuantityFromFhir>
+): CanonicalTiming | undefined {
+  if (memberLength && duration) {
+    schedule ??= {};
+    const recurrence = schedule.recurrence ??= {};
+    recurrence.courseLength = measureFromWire(duration.valueQuantity);
+    recurrence.courseLengthRange = rangeFromFhir(duration.valueRange);
+  }
+  const denominator = raw.doseAndRate?.[0]?.rateRatio?.denominator;
+  if (denominator && schedule?.recurrence?.occurrenceDuration === undefined &&
+      raw.timing?.repeat?.duration === undefined && raw.timing?.repeat?.durationMax === undefined &&
+      getQuantityComparator(denominator) &&
+      !raw.timing?.repeat?.extension?.some(e => e.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL)) {
+    // Only an explicitly recognized carrier/self-carrier infusion supplies an
+    // administration duration. An arbitrary rate denominator is not a dose time.
+    const administrationDuration = (carrier ?? clinicalCarrierQuantityFromFhir(raw as FhirDosage))?.administrationDuration;
+    if (administrationDuration?.comparator) {
+      schedule ??= {};
+      const recurrence = schedule.recurrence ??= {};
+      recurrence.occurrenceDuration = administrationDuration.value;
+      recurrence.occurrenceDurationUnit = administrationDuration.unit;
+      recurrence.occurrenceDurationComparator = administrationDuration.comparator;
+    }
+  }
+  if (duration?.valueRange && raw.timing?.repeat?.boundsRange && schedule?.recurrence)
+    schedule.recurrence.courseLengthRange = rangeFromFhir(duration.valueRange);
+  return schedule;
+}
+
 function baseAdministration(
   raw: FhirDosage | FhirR6Dosage | EzDosage,
   format: "r5" | "r6",
@@ -873,30 +909,8 @@ function baseAdministration(
   const duration = anchored ? getAnchoredCourseDuration(raw) : undefined;
   const memberLength = anchored?.extension?.some(child => child.url === "courseLength");
   let schedule = timing(raw.timing, format === "r5");
-  if (memberLength && duration) {
-    schedule ??= {};
-    const recurrence = schedule.recurrence ??= {};
-    recurrence.courseLength = measureFromWire(duration.valueQuantity);
-    recurrence.courseLengthRange = rangeFromFhir(duration.valueRange);
-  }
-  const denominator = raw.doseAndRate?.[0]?.rateRatio?.denominator;
-  if (denominator && schedule?.recurrence?.occurrenceDuration === undefined &&
-      raw.timing?.repeat?.duration === undefined && raw.timing?.repeat?.durationMax === undefined &&
-      getQuantityComparator(denominator) &&
-      !raw.timing?.repeat?.extension?.some(e => e.url === TIMING_ADMINISTRATION_DURATION_EXTENSION_URL)) {
-    // Only an explicitly recognized carrier/self-carrier infusion supplies an
-    // administration duration. An arbitrary rate denominator is not a dose time.
-    const administrationDuration = (carrier ?? clinicalCarrierQuantityFromFhir(raw as FhirDosage))?.administrationDuration;
-    if (administrationDuration?.comparator) {
-      schedule ??= {};
-      const recurrence = schedule.recurrence ??= {};
-      recurrence.occurrenceDuration = administrationDuration.value;
-      recurrence.occurrenceDurationUnit = administrationDuration.unit;
-      recurrence.occurrenceDurationComparator = administrationDuration.comparator;
-    }
-  }
-  if (duration?.valueRange && raw.timing?.repeat?.boundsRange && schedule?.recurrence)
-    schedule.recurrence.courseLengthRange = rangeFromFhir(duration.valueRange);
+  if (duration || raw.doseAndRate?.[0]?.rateRatio?.denominator)
+    schedule = applyDurationEvidence(raw, schedule, duration, memberLength, carrier);
   const asNeeded = raw.asNeeded ?? (format === "r5"
     ? (raw as FhirDosage & { asNeededBoolean?: boolean }).asNeededBoolean : undefined);
   const output: CanonicalAdministration = {
@@ -906,7 +920,7 @@ function baseAdministration(
     stageOrdinal: format === "r5" ? input.sequence : undefined,
     asNeeded: asNeeded ?? (raw.asNeededFor?.length ? true : undefined),
     target,
-    targetCount: getBodySiteAdministrationTargetCount(target),
+    targetCount: target ? getBodySiteAdministrationTargetCount(target) : undefined,
     siteReference: format === "r6" ? (raw as FhirR6Dosage).site?.reference : input.siteReference,
     route: raw.route,
     method: raw.method,
@@ -920,7 +934,7 @@ function baseAdministration(
       (datesMarker ? getDosageExcludedDates({ modifierExtension: [datesMarker] }) : undefined),
     excludedWeekdays: weekdaysMarker ? getDosageExcludedWeekdays({ extension: [weekdaysMarker] }) : undefined,
     // R5 safety is assigned after reconciliation in administrationFromR5.
-    safety: format === "r6" ? safetyFromWire(input.safety) : undefined,
+    safety: format === "r6" && input.safety ? safetyFromWire(input.safety) : undefined,
     choice,
     choiceIssue: !choice && Boolean(choiceMarker),
     phaseOrigin,
@@ -955,7 +969,7 @@ function baseAdministration(
   const siteSpatialRelation = (site?.extension?.length ? parseBodySiteSpatialRelationExtension(site) : undefined) ??
     (target?.extension?.length ? parseBodySiteSpatialRelationExtension(target) : undefined);
   if (siteSpatialRelation) output.siteSpatialRelation = siteSpatialRelation;
-  if (dosageHasAgreedSourceText(raw)) output.provenance!.sourceTextAgreed = true;
+  if (raw.extension?.length && dosageHasAgreedSourceText(raw)) output.provenance!.sourceTextAgreed = true;
   if (onsetReference !== undefined) output.onsetReference = onsetReference;
   if (onsetDays !== undefined) output.onsetDays = onsetDays;
   if (phasePredecessors !== undefined) {
@@ -1099,14 +1113,14 @@ export function courseFromR6(raw: FhirR6DosageInstructionInput, sourceContext = 
     cycleInterval: measureFromWire(raw.repeatCycle),
     cycleCount: cycleCount ?? undefined,
     trackCycles: hasModifiers ? getCourseTrackCycles(raw) : undefined,
-    safety: safetyFromWire(retainedSafety ? retainedSafety.course : raw.safety, true),
+    safety: retainedSafety || raw.safety ? safetyFromWire(retainedSafety ? retainedSafety.course : raw.safety, true) : undefined,
     contextIssue,
     provenance: { format: "r6", data: record(retainedSafety
       ? { ...raw, safety: retainedSafety.course } : raw) },
   };
   if (cycleCount === null) course.cycleCountUnresolved = true;
   if (stages.length) course.provenance!.sourceTextVerified = false;
-  if (raw.renderedInstruction !== undefined &&
+  if (raw.renderedInstruction !== undefined && raw.extension?.length &&
       dosageHasAgreedSourceText({ text: raw.renderedInstruction, extension: raw.extension }))
     course.provenance!.sourceTextAgreed = true;
   // No defensive copy. Re-reading an externally changed FHIR input should
@@ -2668,7 +2682,7 @@ export function stageFromFields(
     start: fields.start ? boundaryFromR6(fields.start) : undefined,
     end: fields.end ? boundaryFromR6(fields.end) : undefined,
     count: fields.count,
-    safety: safetyFromWire(fields.safety, true),
+    safety: fields.safety ? safetyFromWire(fields.safety, true) : undefined,
     provenance: record(fields),
   };
   if (fields.count === undefined && fields._count !== undefined) stage.countUnresolved = true;

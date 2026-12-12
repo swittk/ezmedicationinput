@@ -809,9 +809,10 @@ export function setDosageExcludedDates(dosage: FhirDosage, dates: string[]): voi
 
 export function getDosageExcludedWeekdays(dosage: FhirDosage | FhirR6Dosage): FhirDayOfWeek[] {
   const extension = dosage.extension?.find(value => value.url === DOSAGE_EXCLUDED_WEEKDAYS_R5_URL);
-  return (extension?.extension ?? [])
-    .filter(child => child.url === "day" && typeof child.valueCode === "string")
-    .map(child => child.valueCode as FhirDayOfWeek);
+  const days: FhirDayOfWeek[] = [];
+  if (extension?.extension) for (const child of extension.extension)
+    if (child.url === "day" && typeof child.valueCode === "string") days.push(child.valueCode as FhirDayOfWeek);
+  return days;
 }
 
 export function setDosageExcludedWeekdays(dosage: FhirDosage, days: FhirDayOfWeek[]): void {

@@ -8,7 +8,7 @@ import { normalizeEmittedSemanticMarkers, projectNativeR5Course, projectNativeR5
 import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministration as formatNativeAdministration, prefersSourceInstruction,
   joinGeneratedClauses, appendMedicationConditionText, appendMedicationExcludedDatesText,
   appendMedicationExcludedWeekdaysText, unevaluatedExpressionText,
-  rateRangePreview, formatDoseLimits, independentTimingDisplay, bareBedtimeTiming } from "./canonical/format-course";
+  rateRangePreview, formatDoseLimits, independentTimingDisplay, hasTimingDisplayEvidence, bareBedtimeTiming } from "./canonical/format-course";
 import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel, clauseForAdministration, doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { courseFromR6, courseToR6, projectFreshlyCompiledCourseToR6, administrationToR5, rangeFromFhir, unchangedR6SourceDisplay, isR6DosageInstruction } from "./adapters/canonical-course";
 import type { CanonicalCourse, CanonicalAdministration, CanonicalDoseLimit } from "./canonical/course";
@@ -117,8 +117,8 @@ export function formatCanonicalCourse(
   compiled?: ReadonlyMap<CanonicalAdministration, CanonicalSigClause>,
   authored?: Parameters<typeof formatNativeCourse>[4]
 ): string {
-  const translated = selectedCourseHeaderTranslation(
-    course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined, options);
+  const primitive = course.provenance?.data._renderedInstruction as FhirR6PrimitiveElement | undefined;
+  const translated = primitive ? selectedCourseHeaderTranslation(primitive, options) : undefined;
   if (translated) {
     authored ??= { text: course.instruction ?? "", rendered: false };
     authored.displayText = translated;
@@ -1249,7 +1249,7 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   // bedtime advice and this clock refer to the same daily administration.
   if (repeat?.timeOfDay?.length === 1 && dosage.additionalInstruction?.length &&
       bareBedtimeTiming(dosage.timing?.code)) return true;
-  if ((dosage.timing?.code?.coding?.length || dosage.timing?.code?._text) &&
+  if (dosage.timing?.code && hasTimingDisplayEvidence(dosage.timing.code) &&
       independentTimingDisplay(preferredTimingCoding(dosage.timing, true),
         resolveSigWordingLocale(options?.locale, options?.i18n), dosage.timing.code)) return true;
   if (timingLabel && independentTimingText(timingLabel, dosage.timing?.repeat) &&
@@ -1296,7 +1296,7 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   if (primary?.type?._text && (getPrimitiveTranslation(primary.type._text,
       resolveSigWordingLocale(options?.locale, options?.i18n)) ||
       !primary.type.text && getPrimitiveTranslation(primary.type._text, resolveSigWordingLocale()))) return true;
-  if ((dosage.doseAndRate?.length ?? 0) > 1 || hasAmountRole(primary?.type)) return true;
+  if ((dosage.doseAndRate?.length ?? 0) > 1 || primary?.type && hasAmountRole(primary.type)) return true;
   if ((primary?.rateQuantity || primary?.rateRatio || primary?.rateRange || primary?.doseExpression || primary?.rateExpression) &&
       !dosage.text?.trim()) return true;
   // Normalization is the default, including when no mode is supplied.
@@ -1375,7 +1375,7 @@ export function formatSig(
     return formatNativeAdministration(input, style, options);
   const oneOrCourse = input as FhirDosage | FhirR6DosageInstructionInput;
   if (isR6DosageInstruction(oneOrCourse)) {
-    const source = unchangedR6SourceDisplay(oneOrCourse, options);
+    const source = options?.realizationMode === "normalized" ? undefined : unchangedR6SourceDisplay(oneOrCourse, options);
     if (source !== undefined) return selectedCourseHeaderTranslation(oneOrCourse._renderedInstruction, options) ?? source;
     return formatCanonicalCourse(previewCourse(oneOrCourse), style, options);
   }

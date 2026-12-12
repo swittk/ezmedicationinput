@@ -1035,14 +1035,18 @@ function safetyHasClinicalFacts(safety: CanonicalSafety | undefined): boolean {
   return Boolean(safety?.limits?.length || safety?.ifExceeded?.trim());
 }
 
-function administrationHasClinicalFacts(a: CanonicalAdministration, includeMemberBounds = true, includeSafety = true, includeAdvice = true): boolean {
-  if (a.syntax?.instructionGraph?.actions.length || administrationHasAmountFacts(a)) return true;
+function administrationHasClinicalFacts(a: CanonicalAdministration, includeScope = true): boolean {
+  return Boolean(a.syntax?.instructionGraph?.actions.length || administrationHasAmountFacts(a)) ||
+    administrationHasOtherFacts(a, includeScope);
+}
+
+function administrationHasOtherFacts(a: CanonicalAdministration, includeScope: boolean): boolean {
   if (a.asNeeded === true || a.target || a.targetCount !== undefined || a.siteReference || a.siteSpatialRelation ||
       a.route || a.method || a.predicate || a.calendarPredicate ||
-      (includeAdvice && (a.patientInstruction || a.additionalInstructions?.length)) ||
+      (includeScope && (a.patientInstruction || a.additionalInstructions?.length)) ||
       a.excludedDates?.length || a.excludedWeekdays?.length ||
-      (includeSafety && (a.limits?.length || safetyHasClinicalFacts(a.safety))) || a.phaseOrigin ||
-      (includeMemberBounds && (a.phaseStart || a.phaseEnd)) || a.anchoredLength ||
+      (includeScope && (a.limits?.length || safetyHasClinicalFacts(a.safety))) || a.phaseOrigin ||
+      (includeScope && (a.phaseStart || a.phaseEnd)) || a.anchoredLength ||
       a.onsetDays !== undefined || a.delayMinutes !== undefined || a.cycleDays) return true;
   const timing = a.schedule;
   if (timing?.explicitEvents?.length || timing?.code) return true;
@@ -1059,7 +1063,7 @@ function administrationHasClinicalFacts(a: CanonicalAdministration, includeMembe
 }
 /** Retained directions are displayed as source only when structured facts do not replace them. */
 export function sourceOnlyAdministrationText(a: CanonicalAdministration, text = a.text): string | undefined {
-  return text?.trim() && !administrationHasClinicalFacts(a, false, false, false) ? text : undefined;
+  return text?.trim() && !administrationHasClinicalFacts(a, false) ? text : undefined;
 }
 
 /** A single coded instruction can be the entire member wording, with the
@@ -1078,7 +1082,8 @@ export function soleAdviceWording(a: CanonicalAdministration, localization?: Sig
 }
 
 function memberDirectionTranslation(member: CanonicalAdministration, locale?: string): string | undefined {
-  return getPrimitiveTranslation(member.provenance?.data._text as FhirR6PrimitiveElement | undefined, locale);
+  const source = member.provenance?.data._text as FhirR6PrimitiveElement | undefined;
+  return source && getPrimitiveTranslation(source, locale);
 }
 
 /** Unverified narrative remains visible unless it already belongs to the
@@ -1301,6 +1306,18 @@ export function stockTimingConcept(coding: FhirCoding, text?: string): boolean {
   return !label || Boolean(code && (label.toUpperCase() === code || stockTimingLabel(coding, label) === true));
 }
 
+/** A single code without any supplied display or translations has no
+ * additional wording to select. Its scalar label stays with the recurrence. */
+export function hasTimingDisplayEvidence(
+  concept: { _text?: unknown; coding?: readonly FhirCoding[] }
+): boolean {
+  if (concept._text) return true;
+  const entries = concept.coding;
+  if (!entries?.length) return false;
+  const only = entries[0];
+  return entries.length > 1 || Boolean(only.display || only._display || only.i18n);
+}
+
 /** Wording beside a timing code is independent of the executable cadence.
  * Retain an otherwise untranslated qualification even on a stock scalar. */
 export function independentTimingDisplay(
@@ -1365,6 +1382,8 @@ function formatCanonicalBase(
   deferredDirections?: { text?: string; current?: string }
 ): string {
   const env = environment ?? courseEnvironment(options);
+  if (!hasClauseFormatOverride(env.localization, style))
+    return formatCanonicalBaseNative(a, style, options, compiled, env, source, authored, deferredDirections);
   const clause = compiled ?? clauseForAdministration(a, options);
   return formatCanonicalClause(clause, style, env.localization, options, target =>
     formatCanonicalBaseNative(a, target, options, clause, env, source, authored, deferredDirections));
@@ -1457,9 +1476,10 @@ function formatCanonicalBaseNative(
     ? getPrimitiveTranslation(patientElement, env.locale) ?? (a.patientInstruction?.trim()
       ? a.patientInstruction : firstTranslationContent(patientElement))
     : a.patientInstruction;
-  const memberTranslation = memberDirectionTranslation(a, env.locale);
+  const memberElement = a.provenance?.data._text as FhirR6PrimitiveElement | undefined;
+  const memberTranslation = memberElement && getPrimitiveTranslation(memberElement, env.locale);
   const selectedText = memberTranslation ?? (a.text?.trim() ? a.text :
-    firstTranslationContent(a.provenance?.data._text as FhirR6PrimitiveElement | undefined));
+    memberElement && firstTranslationContent(memberElement));
   // A translated header covers a repeated base only when the member
   // has no selected translation of its own.
   const headerOwnsDirections = authored?.headerRendered && (
@@ -1468,7 +1488,8 @@ function formatCanonicalBaseNative(
   const authoredDirectionsOnly = !headerOwnsDirections && sourceOnlyAdministrationText(source, selectedText);
   if (authoredDirectionsOnly && authored && authored.text === a.text) authored.rendered = true;
   const authoredText = authoredDirectionsOnly ? selectedText : undefined;
-  const ifExceeded = safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, env.locale, a.limits);
+  const sourceSafety = a.provenance?.data.safety ?? a.provenance?.retained?.safety;
+  const ifExceeded = a.safety || sourceSafety ? safetyActionText(a.safety, sourceSafety, env.locale, a.limits) : undefined;
   if (authoredDirectionsOnly && !a.limits?.length && !ifExceeded &&
       !a.additionalInstructions?.length && !patient) return authoredText!;
   // This one compiled view carries native and imported source-agreement proof.
@@ -1485,26 +1506,25 @@ function formatCanonicalBaseNative(
       return appendDoseLimits(advice, a.limits, style, env, undefined, ifExceeded);
     return appendDoseLimits(joinGeneratedClauses([authoredText!, advice].filter(Boolean)), a.limits, style, env, undefined, ifExceeded);
   }
-  const primary = a.amounts?.[0];
-  const maxima = Boolean(a.limits?.length);
-  const rich =
-    primary?.rate ||
-    primary?.rateRatio ||
-    primary?.rateRange ||
-    primary?.expression ||
-    primary?.rateExpression ||
-    primary?.quantity?.unit?.includes("/kg") ||
-    a.predicate ||
-    a.safety ||
-    a.siteReference ||
-    a.excludedDates?.length ||
-    a.excludedWeekdays?.length;
   if (source.provenance?.format !== "r6" && clause.sourceProjectionVerified !== false &&
-      options?.realizationMode !== "normalized" && !a.predicate && !ifExceeded &&
-      a.text?.trim() && (maxima || rich)) {
-    if (authored && authored.text === a.text) authored.rendered = true;
-    if (deferredDirections) deferredDirections.authoredPrimary = true;
-    return a.text;
+      options?.realizationMode !== "normalized" && !a.predicate && !ifExceeded && a.text?.trim()) {
+    const primary = a.amounts?.[0];
+    const rich =
+      primary?.rate ||
+      primary?.rateRatio ||
+      primary?.rateRange ||
+      primary?.expression ||
+      primary?.rateExpression ||
+      primary?.quantity?.unit?.includes("/kg") ||
+      a.safety ||
+      a.siteReference ||
+      a.excludedDates?.length ||
+      a.excludedWeekdays?.length;
+    if (a.limits?.length || rich) {
+      if (authored && authored.text === a.text) authored.rendered = true;
+      if (deferredDirections) deferredDirections.authoredPrimary = true;
+      return a.text;
+    }
   }
   // With no structured administration, the live guard qualifies the supplied
   // directions. Independent advice (for example, "Otherwise hold") is not
@@ -1513,7 +1533,8 @@ function formatCanonicalBaseNative(
   const authoredQualifiers = !headerOwnsDirections && !deferredDirections?.current &&
     hasPrimaryQualifiers && selectedText?.trim() && !administrationHasAmountFacts(a) &&
     !canonicalClauseHasAdministrationSemantics(clause) && !clause.instructionGraph?.actions.length;
-  const sourceOwnsPrimary = !administrationOwnsSourceDirections(source, clause.instructionGraph, a.text);
+  const sourceOwnsPrimary = !headerOwnsDirections && !authoredQualifiers && selectedText?.trim() &&
+    !administrationOwnsSourceDirections(source, clause.instructionGraph, a.text);
   const partialAuthoredDirections = !headerOwnsDirections && !authoredQualifiers && selectedText?.trim() &&
     (sourceOwnsPrimary || retainsUnverifiedMemberText(source, clause.instructionGraph, a.text));
   if ((authoredQualifiers || partialAuthoredDirections) && authored && authored.text === a.text) authored.rendered = true;
@@ -1526,8 +1547,11 @@ function formatCanonicalBaseNative(
   // cadence. Only the original component can supply its independent wording.
   if (displayClause.schedule && source.schedule?.code &&
       (source.schedule.code.coding?.length || "_text" in source.schedule.code)) {
-    const coding = preferredTimingCoding(source.schedule) as FhirCoding | undefined;
-    const label = independentTimingDisplay(coding, env.locale ?? env.localization?.locale ?? "en", source.schedule.code);
+    const supplied = hasTimingDisplayEvidence(source.schedule.code);
+    const coding = supplied || displayClause.schedule.timingTextIsLiteral
+      ? preferredTimingCoding(source.schedule) as FhirCoding | undefined : undefined;
+    const label = supplied
+      ? independentTimingDisplay(coding, env.locale ?? env.localization?.locale ?? "en", source.schedule.code) : undefined;
     if (label)
       displayClause = { ...displayClause, schedule: { ...displayClause.schedule, timingText: label.text, timingTextIsLiteral: true } };
     else if (style === "long" && coding?.code === EventTiming["Before Sleep"] &&
@@ -1552,23 +1576,25 @@ function formatCanonicalBaseNative(
   // The ordered Coding selects the primary quantity; independently authored
   // role wording still qualifies that same administration.
   const primaryRole = primaryAmount?.role;
-  const orderedRole = primaryRole?.coding?.find(coding => standardAmountRoleCode(coding) === "ordered");
-  // A rendered rate or expression already carries its companion-only label.
-  // Ordered Codings still need the independent wording in primary directions.
-  const roleOnPair = primaryRateLabelled && (primaryAmount?.quantity || primaryAmount?.range);
-  const selectedRoleText = primaryRateLabelled && !orderedRole
-    ? undefined : suppliedAmountRoleWording(primaryRole, env.locale);
-  // A translation is not an unlabelled scalar. If the selected language
-  // is absent, only the default SIG language can supply the fallback.
-  const roleWording = selectedRoleText ?? (!primaryRateLabelled && !primaryRole?.text && primaryRole
-    ? getPrimitiveTranslation((primaryRole as { _text?: FhirR6PrimitiveElement })._text, resolveSigWordingLocale())
-    : undefined);
-  const primaryRoleText = roleOnPair ? undefined : orderedRole
-    ? independentAmountRoleText(primaryRole, orderedRole, roleWording) : roleWording;
-  if (primaryRoleText) ranges = [primaryRoleText];
-  const formatDose = resolveSigDoseFormatter(env.localization);
+  if (primaryRole) {
+    const orderedRole = primaryRole.coding?.find(coding => standardAmountRoleCode(coding) === "ordered");
+    // A rendered rate or expression already carries its companion-only label.
+    // Ordered Codings still need the independent wording in primary directions.
+    const roleOnPair = primaryRateLabelled && (primaryAmount?.quantity || primaryAmount?.range);
+    const selectedRoleText = primaryRateLabelled && !orderedRole
+      ? undefined : suppliedAmountRoleWording(primaryRole, env.locale);
+    // A translation is not an unlabelled scalar. If the selected language
+    // is absent, only the default SIG language can supply the fallback.
+    const roleWording = selectedRoleText ?? (!primaryRateLabelled && !primaryRole.text && primaryRole
+      ? getPrimitiveTranslation((primaryRole as { _text?: FhirR6PrimitiveElement })._text, resolveSigWordingLocale())
+      : undefined);
+    const primaryRoleText = roleOnPair ? undefined : orderedRole
+      ? independentAmountRoleText(primaryRole, orderedRole, roleWording) : roleWording;
+    if (primaryRoleText) ranges = [primaryRoleText];
+  }
   if (labelled || primaryAmount?.range)
-    appendSeparateAmounts(ranges ??= [], a, clause, displayClause, primaryAmount, style, env, formatDose);
+    appendSeparateAmounts(ranges ??= [], a, clause, displayClause, primaryAmount, style, env,
+      resolveSigDoseFormatter(env.localization));
   let primaryDirections = deferredDirections?.current ? deferredDirections
     : authoredPrimary && hasPrimaryQualifiers ? deferredDirections ?? {} : undefined;
   if (ranges?.length) primaryDirections = {
@@ -1849,8 +1875,10 @@ export function formatCanonicalCourse(
   authored?: AuthoredDirectionsState
 ): string {
   const headerInstruction = authored?.displayText ?? oneOrCourse.instruction;
-  const courseAction = safetyActionText(oneOrCourse.safety, oneOrCourse.provenance?.data.safety,
-    resolveSigWordingLocale(options?.locale, options?.i18n));
+  const sourceSafety = oneOrCourse.provenance?.data.safety;
+  const courseAction = oneOrCourse.safety || sourceSafety
+    ? safetyActionText(oneOrCourse.safety, sourceSafety, resolveSigWordingLocale(options?.locale, options?.i18n))
+    : undefined;
   // R6 imports preserve original text for interchange. Without an agreement
   // proof it cannot override independently editable structured dose/timing.
   // Parser-owned native courses and reconciled R5 imports retain source mode.
@@ -1881,8 +1909,10 @@ export function formatCanonicalCourse(
   // Treatment-start offsets restart with the repeating course. Use that
   // same origin for active windows and their medication-free intervals.
   const words = environment.words;
-  const tracks = independentTrackCourses(oneOrCourse);
-  if (tracks) {
+  const tracks = oneOrCourse.trackCycles?.length ? independentTrackCourses(oneOrCourse) : undefined;
+  if (tracks) return formatIndependentTracks(tracks);
+
+  function formatIndependentTracks(tracks: CanonicalCourse[]): string {
     const policies: string[] = [];
     if (oneOrCourse.stages.some(stage => stage.safety)) {
       // The original stage owns one policy across its independent tracks.
