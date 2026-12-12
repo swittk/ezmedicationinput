@@ -50,3 +50,49 @@ it.each([
       expect(formatSig(dosage, "long", { locale, realizationMode: "normalized" }).toLowerCase()).toContain(object.toLowerCase());
   }
 });
+
+it.each([
+  [lead + "repeat 2 every morning", "2", "every morning"],
+  [lead + "repeat 2 every morning PRN", "2", "every morning"],
+  [lead + "repeat 2 every morning at 08:00 for 3 weeks PRN", "2", "every morning"],
+  [lead + "repeat 2 every morning and evening with food PRN", "2", "every morning and evening"],
+  [lead + "retake 2 every night with Zorbel PRN", "2", "every night"],
+  [lead + "repeat two every morning for pain", "two", "every morning"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 ทุกเช้า พร้อม Zorbel PRN", "2", "ทุกเช้า"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 ทุกเช้า เป็นเวลา 3 วัน PRN", "2", "ทุกเช้า"]
+] as const)("leaves an unmeasured repeat nominal open in %s", (source, numeral, time) => {
+  const options = source.includes("retake") ? { instructionActionMap: { retake } } : undefined;
+  for (const dosage of views(source, options)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(row.asNeeded).toBeFalsy();
+    const actions = row.syntax?.instructionGraph?.actions;
+    expect(actions).toHaveLength(1);
+    const args = actions![0].args;
+    expect(args[0]).toMatchObject({ role: "object", text: numeral });
+    expect(args[0].quantity).toBeUndefined();
+    expect(args[1]).toMatchObject({ role: "time", text: time });
+    if (source.includes("PRN")) expect(args[args.length - 1]).toMatchObject({ role: "manner", text: "PRN" });
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+    expect(en.toLowerCase()).toContain((source.includes("retake") ? "retake " : "repeat ") + numeral);
+    expect(en).not.toMatch(/2 tablets|two tablets/iu);
+    expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("2 เม็ด");
+  }
+});
+
+it("does not infer medication supply when the provider disallows an amount", () => {
+  const options = { instructionActionMap: { retake: { ...retake, acceptsAmount: false } } };
+  for (const dosage of views(lead + "retake 2 every morning PRN", options)) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+      { role: "object", text: "2" }, { role: "time", text: "every morning" }, { role: "manner", text: "PRN" }
+    ]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+  }
+});
