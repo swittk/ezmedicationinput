@@ -61,7 +61,7 @@ import { COURSE_CYCLE_COUNT_EXTENSION_URL, getCourseCycleCount, setCourseCycleCo
 import { FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveTranslations } from "../fhir-translations";
 import { R6_DRAFT_STEPS_SOURCE_URL, retainedDraftStepIndices } from "./canonical-course";
 import { quantityFromR5, quantityForR5, getQuantityComparator } from "../fhir-quantity-operator";
-import { DOSAGE_RECONCILIATION_SOURCE_URL, DOSAGE_RECONCILIATION_WARNING_URL, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, compactCourseMarker, decodeR5RetainedFields, encodeR5RetainedFields, matchingProjectionFingerprint, matchesOffsetCadence, matchesDosageProjectionFingerprint, dosageTextFingerprint, getFreshDoseSource, getDosageSourceProjectionFingerprint, isRenderedInstructionMarker, hasUnrecognizedEditMetadata, localReconciliationSource, retainedCourseStepSource, executablePhaseMetadata, equivalentProjection, r6StepMetadata, reconcileR5SafetySnapshot, retainedDoseRateMatches, decodeCourseDetails, sourceWithoutNestedHistory, retainField, liveDosageProjection, getDosageAlternativeChoice, getDosageExcludedDates, type DosageAlternativeChoice } from "../dosage-course";
+import { DOSAGE_RECONCILIATION_SOURCE_URL, DOSAGE_RECONCILIATION_WARNING_URL, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, compactCourseMarker, decodeR5RetainedFields, encodeR5RetainedFields, matchingProjectionFingerprint, matchesOffsetCadence, matchesDosageProjectionFingerprint, dosageTextFingerprint, getFreshDoseSource, getDosageSourceProjectionFingerprint, DOSAGE_RENDERED_INSTRUCTION_R5_URL, isRenderedInstructionMarker, hasUnrecognizedEditMetadata, localReconciliationSource, retainedCourseStepSource, executablePhaseMetadata, equivalentProjection, r6StepMetadata, reconcileR5SafetySnapshot, retainedDoseRateMatches, decodeCourseDetails, sourceWithoutNestedHistory, retainField, liveDosageProjection, getDosageAlternativeChoice, getDosageExcludedDates, type DosageAlternativeChoice } from "../dosage-course";
 
 /** A compiler already supplies unit names; only projection adds standard
  * vocabulary coding. Existing source codes remain authoritative. */
@@ -1107,6 +1107,8 @@ function restoreComponentDelta(
  * malformed/undefined fields. This is source metadata, not new parsing. */
 function instructionBaseline(marker: FhirExtension | undefined): {
   instruction: string | undefined;
+  hasInstruction: boolean;
+  directFingerprints: boolean;
   rows: Array<{ projection?: string; text?: string }>;
   complete: boolean;
   sourceAgreement?: boolean;
@@ -1117,7 +1119,12 @@ function instructionBaseline(marker: FhirExtension | undefined): {
     instructionSeen = false,
     complete = true;
   const rows: Array<{ projection?: string; text?: string }> = [];
-  for (const item of marker?.extension ?? []) {
+  let hasInstruction = false, directFingerprints = false;
+  const fields = marker?.extension;
+  if (fields) for (let index = 0; index < fields.length; index++) {
+    const item = fields[index];
+    if (item.url === "instruction" && typeof item.valueString === "string") hasInstruction = true;
+    if (item.url === "projectionFingerprint" || item.url === "textFingerprint") directFingerprints = true;
     if (item.url === "sourceAgreement" && typeof item.valueBoolean === "boolean") sourceAgreement = item.valueBoolean;
     if (item.url === "sourceTextAgreed" && typeof item.valueBoolean === "boolean") sourceTextAgreed = item.valueBoolean;
     if (item.url === "instruction" && !instructionSeen) {
@@ -1127,7 +1134,9 @@ function instructionBaseline(marker: FhirExtension | undefined): {
     if (item.url !== "row") continue;
     const row: { projection?: string; text?: string } = {};
     let seen = 0;
-    for (const field of item.extension ?? []) {
+    const parts = item.extension;
+    if (parts) for (let pos = 0; pos < parts.length; pos++) {
+      const field = parts[pos];
       if (field.url === "projectionFingerprint" && !(seen & 1)) {
         seen |= 1;
         row.projection = field.valueString;
@@ -1136,10 +1145,11 @@ function instructionBaseline(marker: FhirExtension | undefined): {
         row.text = field.valueString;
       }
     }
-    if (!row.projection || !row.text) complete = false;
+    if (typeof row.projection !== "string" || !row.projection ||
+        typeof row.text !== "string" || !row.text) complete = false;
     rows.push(row);
   }
-  return { instruction, rows, complete: complete && rows.length > 0, sourceAgreement, sourceTextAgreed };
+  return { instruction, rows, hasInstruction, directFingerprints, complete: complete && rows.length > 0, sourceAgreement, sourceTextAgreed };
 }
 
 /** Called after the source edit and agreement checks. With a single
@@ -1148,20 +1158,19 @@ function instructionBaseline(marker: FhirExtension | undefined): {
 export function hasUneditedSingleMemberHeader(row: FhirDosage): boolean {
   if (!row.extension) return false;
   let marker: FhirExtension | undefined, graph = false;
-  for (const field of row.extension) {
+  for (let index = 0; index < row.extension.length; index++) {
+    const field = row.extension[index];
     if (field.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL && !graph) graph = true;
-    else if (!marker && isRenderedInstructionMarker(field)) marker = field;
+    else if (!marker && field.url === DOSAGE_RENDERED_INSTRUCTION_R5_URL) marker = field;
     else return false;
   }
   if (!graph || !marker) return false;
-  let singleBaseline = !getFreshDoseSource(row);
-  for (const field of marker.extension ?? []) {
-    if (field.url === "projectionFingerprint" || field.url === "textFingerprint") singleBaseline = false;
-  }
+  // The baseline reader already visits every supplied row and identifies
+  // its first text and projection. Reuse that proof for the header.
   const baseline = instructionBaseline(marker);
-  if (!baseline.complete || baseline.rows.length !== 1 || baseline.sourceAgreement === false) return false;
+  if (!baseline.hasInstruction || !baseline.complete || baseline.rows.length !== 1 || baseline.sourceAgreement === false) return false;
   const member = baseline.rows[0];
-  return singleBaseline ||
+  return !baseline.directFingerprints && !getFreshDoseSource(row) ||
     member.text === dosageTextFingerprint(row) && matchesDosageProjectionFingerprint(row, member.projection);
 }
 

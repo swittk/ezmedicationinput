@@ -1780,16 +1780,30 @@ export function retainedSourceProjectionFingerprint(dosage: FhirDosage | EzDosag
 export function dosageHasAgreedSourceText(
   dosage: FhirDosage | EzDosage | FhirR6Dosage
 ): boolean {
-  // Coverage and legacy agreement both require an actual persisted marker.
-  if (!dosage.extension?.length) return false;
-  for (const marker of dosage.extension) {
-    if (marker.url !== DOSAGE_RENDERED_INSTRUCTION_R5_URL) continue;
-    const fields = marker.extension?.find(field => field.url === "row")?.extension ?? marker.extension;
-    const covered = fields?.find(field => field.url === "sourceTextAgreed")?.valueBoolean;
-    if (covered !== undefined) {
-      const text = fields?.find(field => field.url === "textFingerprint")?.valueString;
-      return covered && text !== undefined && text === dosageTextFingerprint(dosage);
+  // A row, when present, owns the coverage pair ahead of header fields.
+  // Preserve first occurrence even when the field has annotations only.
+  const extensions = dosage.extension;
+  if (!extensions?.length) return false;
+  for (let index = 0; index < extensions.length; index++) {
+    const marker = extensions[index];
+    if (marker.url !== DOSAGE_RENDERED_INSTRUCTION_R5_URL || !marker.extension) continue;
+    let fields = marker.extension;
+    let covered: FhirR6Extension | undefined, text: FhirR6Extension | undefined;
+    let local = false;
+    for (let n = 0; n < fields.length; n++) {
+      const field = fields[n];
+      if (!local && field.url === "row") {
+        local = true;
+        if (field.extension) {
+          fields = field.extension;
+          n = -1;
+          covered = text = undefined;
+        }
+      } else if (field.url === "sourceTextAgreed") covered ??= field;
+      else if (field.url === "textFingerprint") text ??= field;
     }
+    if (covered?.valueBoolean !== undefined)
+      return covered.valueBoolean && text?.valueString !== undefined && text.valueString === dosageTextFingerprint(dosage);
   }
   const agreement = getDosageSourceTextAgreement(dosage, false);
   if (agreement === false) return false;
