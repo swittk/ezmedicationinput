@@ -45,6 +45,26 @@ function checkWarning(predicate: string, time: string | undefined, translated: s
 }
 
 describe("inline warning translation coverage", () => {
+  it("keeps a code-only dizziness trigger on the negative instruction", () => {
+    const graph: CanonicalInstructionGraph = {
+      sourceText: "", sourceLocale: "en", relations: [],
+      actions: [{
+        predicate: { lemma: "drive", semanticClass: "activity", display: "Drive" },
+        polarity: AdvicePolarity.Negate, force: AdviceForce.Instruction, span: { start: 0, end: 0 }, sourceText: "",
+        args: [{ role: AdviceArgumentRole.Condition, text: "", relation: AdviceRelation.If,
+          coding: { system: "http://snomed.info/sct", code: "404640003" } }]
+      }]
+    };
+    const dose: FhirDosage = {
+      extension: [buildInstructionGraphExtension(graph)!], doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }]
+    };
+    const projected = projectCanonicalCourse(importCanonicalCourse(dose));
+    for (const input of [dose, structuredClone(projected.fhir), structuredClone(projected.fhirNext)]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toBe("Use 1 tablet. Do not drive if dizziness.");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toBe("ใช้ครั้งละ 1 เม็ด. ห้ามขับรถถ้าเวียนศีรษะ.");
+    }
+  });
+
   it("accepts the standing qualification on the matching negated driving trigger", () => {
     checkWarning("dizzy", undefined, "เวียนศีรษะขณะยืน", false);
   });
