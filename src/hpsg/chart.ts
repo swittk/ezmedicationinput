@@ -57,7 +57,7 @@ interface LocalChartDomains {
   admitsStaged?(start: number, end: number): boolean;
   /** A domain may have typed demand beyond its extent. A rejected
    * native mother stays recoverable by ordinary agenda widening. */
-  admitsMother?(type: HpsgType, start: number, end: number, synsem: HpsgSynsem): boolean;
+  admitsMother?(type: HpsgType, start: number, end: number, synsem: HpsgSynsem, score: number, evidenceCount: number): boolean;
   owns(root: HpsgSign): boolean;
   /** Every subspan of this interval retains ordinary local competition. */
   unrestricted?(start: number, end: number): boolean;
@@ -2422,7 +2422,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     if (observe) return () => true;
     const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence, relations) => {
       if (domains?.admitsMother && consumed === end - start &&
-          !domains.admitsMother(type, start, end, synsem)) {
+          !domains.admitsMother(type, start, end, synsem, score, evidence)) {
         resume ??= { turn: agendaCursor - 1, length: turnStart };
         return false;
       }
@@ -2611,7 +2611,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           outer.admitsDaughters!(left, right, inventory) && inner.admitsDaughters?.(left, right, inventory) !== false :
           inner.admitsDaughters,
         admitsMother: outer.admitsMother && inner.admitsMother
-          ? (type, a, b, synsem) => outer.admitsMother!(type, a, b, synsem) && inner.admitsMother!(type, a, b, synsem)
+          ? (type, a, b, synsem, score, evidence) => outer.admitsMother!(type, a, b, synsem, score, evidence) &&
+              inner.admitsMother!(type, a, b, synsem, score, evidence)
           : outer.admitsMother ?? inner.admitsMother,
         owns: root => inner.owns(root) && outer.owns(root),
         unrestricted: (a, b) => !!outer.unrestricted?.(a, b) && !!inner.unrestricted?.(a, b)

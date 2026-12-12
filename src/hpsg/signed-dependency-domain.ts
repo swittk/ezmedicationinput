@@ -120,3 +120,19 @@ export function signedBranchScopeFrontier(
     return stop !== undefined && end <= stop;
   };
 }
+
+interface ScopeAlias {
+  groupId: string;
+  branchId: string;
+  nested?: ScopeAlias;
+}
+
+/** An authored OR can connect two nested members of the same outer
+ * branch. Their actual local alternatives, not just outer aliases,
+ * must witness the relation. */
+export function sharesDisjointScope(left: ScopeAlias, right: ScopeAlias): boolean {
+  for (let a: ScopeAlias | undefined = left; a; a = a.nested)
+    for (let b: ScopeAlias | undefined = right; b; b = b.nested)
+      if (a.groupId === b.groupId && a.branchId !== b.branchId) return true;
+  return false;
+}

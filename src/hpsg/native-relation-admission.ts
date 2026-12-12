@@ -1,3 +1,4 @@
+import type { HpsgSign } from "./signature";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import type {
   AdviceArgument,
@@ -2465,4 +2466,46 @@ export class NativeRelationAdmissionHash {
     this.contents.set(value, result);
     return result;
   }
+}
+
+/** Rank dominators for a grammar-certified, unread native interface.
+ * The ordinary chart owns the real signs and retains all unrestricted
+ * alternatives. An unmaterialized candidate is never a rank witness.
+ * Snapshot only the live postings of one anchored source. */
+export function rankedInterfaceWitnesses(type: HpsgSign["type"], project: (source: HpsgSynsem) => HpsgSynsem | undefined) {
+  type Posting = { sign?: HpsgSign };
+  let seen = 0, last: Posting | undefined;
+  const hash = new NativeRelationAdmissionHash();
+  const index = new Map<number, Map<number, { entry: Posting; projected: HpsgSynsem }[]>>();
+  return (row: readonly Posting[] | undefined, end: number, source: HpsgSynsem,
+    score: number, evidence: number): boolean => {
+    const projected = project(source);
+    if (!projected) return false;
+    if (seen && row?.[seen - 1] !== last) {
+      seen = 0;
+      last = undefined;
+      index.clear();
+    }
+    if (row) while (seen < row.length) {
+      const entry = row[seen++], sign = entry.sign;
+      last = entry;
+      if (sign?.type !== type || sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) continue;
+      const term = project(sign.synsem);
+      if (!term) continue;
+      let prior = index.get(sign.span.end);
+      if (!prior) index.set(sign.span.end, prior = new Map());
+      const digest = hash.hash(term);
+      const cell = prior.get(digest);
+      const item = { entry, projected: term };
+      if (cell) cell.push(item); else prior.set(digest, [item]);
+    }
+    const bucket = index.get(end)?.get(hash.hash(projected));
+    if (!bucket) return false;
+    for (const { entry, projected: witness } of bucket) {
+      const sign = entry.sign;
+      if (sign?.type === type && (sign.score > score || sign.score === score && sign.evidence.length <= evidence) &&
+          equalSynsemMeaning(witness, projected)) return true;
+    }
+    return false;
+  };
 }

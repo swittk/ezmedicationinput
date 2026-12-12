@@ -1,8 +1,8 @@
 import type { HpsgUtterance } from "./utterance-model";
 import { scheduleDaughterRelation } from "./schedule-relation";
 import { signedLocalIndicationAlternative } from "../instruction-action-parser";
-import { equalSynsemMeaning } from "./native-relation-admission";
-import { closedOwnerIncidence, signedBranchScopeFrontier, signedDependencyPrefixDomain, signedPrefixSpanFrontier } from "./signed-dependency-domain";
+import { equalSynsemMeaning, rankedInterfaceWitnesses } from "./native-relation-admission";
+import { closedOwnerIncidence, sharesDisjointScope, signedBranchScopeFrontier, signedDependencyPrefixDomain, signedPrefixSpanFrontier } from "./signed-dependency-domain";
 import { selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
 import { measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalDaughterDomains, coordinatedDaughterDomains } from "./clinical-daughter-domains";
@@ -5526,8 +5526,9 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     const choiceByOrigin = alternative && linkedOwners.length
       ? new Map(linkedOwners.map((branch, index) => [branch.frame, index]))
       : undefined;
-    if (!left.start) continue;
-    if (!joint && entrance) {
+    const direct = !joint && !left.start && first.role === AdviceArgumentRole.Site && !!outerChoice;
+    if (!left.start && !direct) continue;
+    if (!joint && (entrance || direct)) {
       const connector = entrance;
       const support = independentSupportTime(context, starts, right.end, true);
       const frontierEnd = support?.first ?? limit;
@@ -5535,7 +5536,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       // can close through its actual Event argument or a delimiter.
       // This is the same incidence request without an external consumer.
       let localTerminal = false;
-      if (!support) {
+      if (!support && !direct) {
         let next = right.end;
         for (const { frame } of inventory) {
           const owner = selectedActionOrigin(frame), argument = nominal(owner);
@@ -5563,7 +5564,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
           }
         }
       }
-      const signedExterior = !!support || localTerminal;
+      const signedExterior = direct || !!support || localTerminal;
 
       // The actual connective chain before the first disjunction can
       // carry a selected choice, but cannot introduce its missing alias.
@@ -5637,7 +5638,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
             },
             // Native branch extension may preserve or add a choice
             // layer; it cannot delete a selected recipient's nesting.
-            member => Boolean(member.choice?.nested))
+            member => !direct && Boolean(member.choice?.nested))
         : undefined;
       function projectsSignedPorts(synsem: HpsgSynsem): boolean {
         if (!incidence) return true;
@@ -5654,6 +5655,56 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         extents.push(extent);
       }
       const nativePortSpan = signedExterior ? signedPrefixSpanFrontier(limit, connector?.span.end ?? 0, frontierEnd, extents) : undefined;
+      // The fixed native continuation can still observe a selected
+      // outer group, branch, or its Action/Time value. Those remain in
+      // the comparison. Only buried histories of this ranked projection
+      // are equivalent for the next bare connective transfer.
+      function closedAliasFrontier(): boolean {
+        if (!direct || !incidence || !nativePortSpan || !extents.length || extents[0].start) return false;
+        for (let i = 1; i < extents.length; i++) {
+          const prior = extents[i - 1], next = extents[i];
+          let marker: HpsgSign | undefined;
+          for (const { sign } of starts[prior.end] ?? []) {
+            if (!sign || sign.type !== "connector-sign") continue;
+            const edge = sign.synsem.cont.coordinationMarker;
+            if (marker || !edge || edge.implicit || sign.span.end !== next.start ||
+                sign.synsem.valence.instructionCondition) return false;
+            marker = sign;
+          }
+          if (!marker) return false;
+        }
+        const end = extents[extents.length - 1].end;
+        if (end === limit) return true;
+        for (const { sign } of starts[end] ?? []) {
+          if (sign?.span.end !== limit || sign.synsem.cont.eventSyntax?.kind !== "phrase" ||
+              sign.synsem.nonlocal?.scopeRequirements?.length || sign.synsem.head.dose ||
+              sign.synsem.head.method || sign.synsem.valence.instructionCondition) continue;
+          const event = sign.synsem.cont.eventSelections?.[0];
+          if (event && !event.condition && !event.owner && event.daughters.length === 1 &&
+              event.daughters[0].nominal.kind === "activity" &&
+              (event.daughters[0].relation === "before" || event.daughters[0].relation === "after")) return true;
+        }
+        return false;
+      }
+      const seenPrefix = closedAliasFrontier() ? rankedInterfaceWitnesses("utterance-phrase", prefixProjection) : undefined;
+      function prefixProjection(source: HpsgSynsem) {
+        const value = source.cont.utterance;
+        if (!value || value.pending || value.adjuncts?.length || value.mealPattern || value.members.length < 2 ||
+            value.links.some(edge => edge.condition || edge.implicit || edge.phaseBoundary ||
+              edge.kind !== "coordination" && edge.kind !== "alternative")) return undefined;
+        const members: HpsgUtteranceMember[] = [];
+        for (const member of value.members) {
+          if (member.allowance || member.administrationGroup || member.daughters ||
+              member.synsem.cont.clinicalAdjunct || member.synsem.cont.guard ||
+              member.synsem.valence.instructionCondition || member.synsem.valence.prn ||
+              member.synsem.valence.instructionWithholding?.some(w => !w.requiresNegation || !!w.frame.polarity) ||
+              member.synsem.valence.instructionReferences?.length ||
+              member.synsem.cont.scopedAdministrations?.length || member.synsem.nonlocal?.scopeRequirements?.length) return undefined;
+          const choice = member.choice;
+          members.push(choice?.nested ? { ...member, choice: { groupId: choice.groupId, branchId: choice.branchId } } : member);
+        }
+        return { ...source, cont: { ...source.cont, utterance: { ...value, members } } };
+      }
       function choiceSupport(synsem: HpsgSynsem, withSupport: boolean): boolean {
         const body = synsem.cont.utterance;
         if (!body) return true;
@@ -5672,9 +5723,12 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         secondStart: right.start, after: right.end,
         admits: (start: number, end: number) => (localBranch?.(start, end) || nativePortSpan?.(start, end) !== false) &&
           !support?.overlapsUnclosed(start, end),
-        admitsMother(type: HpsgSign["type"], start: number, end: number, synsem: HpsgSynsem) {
+        admitsMother(type: HpsgSign["type"], start: number, end: number, synsem: HpsgSynsem,
+          score: number, evidence: number) {
           if (!signedExterior) return true;
           if (!projectsSignedPorts(synsem)) return false;
+          if (direct) return start !== 0 || type !== "utterance-phrase" || end >= frontierEnd ||
+            !seenPrefix?.(starts[0], end, synsem, score, evidence);
           if (localBranch?.(start, end)) return true;
           if (!start && choiceEnd !== undefined && end >= choiceEnd && end < frontierEnd &&
               type === "utterance-phrase") return recipientScope({ synsem }) && coordinatedPreparation({ synsem }, true) === 1;
@@ -5729,6 +5783,29 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         owns(root: HpsgSign) {
           // The established clinical comparator gives this maximum only
           // when the independently timed support remains its own member.
+          if (direct) {
+            const value = root.synsem.cont.utterance;
+            if (!incidence || !value || value.pending || !incidence.covers(value.members) ||
+                value.members.length !== originPorts!.size || value.links.length !== value.members.length - 1)
+              return false;
+            let hasAlternative = false;
+            for (let i = 1; i < value.members.length; i++) {
+              const edge = value.links[i - 1];
+              const a = value.members[i - 1].choice, b = value.members[i].choice;
+              if (edge.kind === "alternative") {
+                if (!a || !b || !sharesDisjointScope(a, b)) return false;
+                hasAlternative = true;
+              } else if (edge.kind !== "coordination") return false;
+              const expected = edge.kind;
+              const token = tokenSpanForSource(context, edge.sourceRange);
+              if (edge.implicit || edge.condition || edge.from !== i - 1 || edge.to !== i || !token) return false;
+              const found = starts[token.start]?.some(({ sign }) => sign?.type === "connector-sign" &&
+                sign.span.end === token.end && !sign.synsem.cont.coordinationMarker?.implicit &&
+                sign.synsem.cont.coordinationMarker?.coordination === (expected === "coordination" ? "conjunction" : "disjunction"));
+              if (!found) return false;
+            }
+            return hasAlternative;
+          }
           if (!recipientScope(root) || coordinatedPreparation(root, true) !== (support ? 2 : 1)) return false;
           return !incidence || incidence.covers(root.synsem.cont.utterance!.members);
         }
