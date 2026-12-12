@@ -2200,7 +2200,7 @@ function directionQualifier(c: ActionArgumentParseContext, text: string) {
 
 /** A purpose lead can introduce a reason after a selected adjunct.
  * A headed temporal measure has its own FOR and stays intact. */
-function repeatPurposeAt(parts: Lexeme[], index: number): boolean {
+export function repeatPurposeAt(parts: readonly Lexeme[], index: number): boolean {
   if (index + 1 >= parts.length) return false;
   const lead = key(parts[index]);
   return PRN_STANDALONE_REASON_LEADS.has(lead) && relationHasSemanticClass(actionArgumentRelation(lead), "purpose") &&

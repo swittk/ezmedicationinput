@@ -3937,7 +3937,7 @@ function procedureDuration(
     ? { value: schedule.duration, unit: schedule.durationUnit }
     : { range: { low: schedule.duration!, high: schedule.durationMax }, unit: schedule.durationUnit };
   return { role: AdviceArgumentRole.Duration, relation, span, text,
-    ...(schedule.treatmentStartOffsetDays && schedule.phaseStartReference === "treatment-day-start"
+    ...(schedule.treatmentStartOffsetDays !== undefined && schedule.phaseStartReference === "treatment-day-start"
       ? { authoredPhrase: true as const } : {}),
     quantity: schedule.durationComparator ? { ...quantity, comparator: schedule.durationComparator } : quantity };
 }

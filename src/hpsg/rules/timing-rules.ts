@@ -13,7 +13,8 @@ import { getInstructionActionLocaleAdapter } from "../../instruction-action-loca
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
 import { frameActionDefinition } from "../../instruction-graph";
-import { clockTimeArgument } from "../../instruction-action-parser";
+import { clockTimeArgument, repeatPurposeAt } from "../../instruction-action-parser";
+import { isAdviceConditionCue } from "../../advice-locale-adapter";
 import { courseContinuationDurationAt } from "../lexical-classes";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "../timing-lexicon";
 import { parseMedicationDateListAt, type MedicationDateListMatch } from "../../date-interpretation";
@@ -36,7 +37,7 @@ import {
   resolveEventTimingExpression,
   eventTimingNominalFacts,
   qualifiedMealStateNominalEnd,
-  isAccompanimentClauseBoundary,
+  isAccompanimentClauseBoundary, isExplicitPrnClauseLead,
   type EventTimingExpression
 } from "../../event-timing-expression";
 import {
@@ -2272,21 +2273,33 @@ function precedingLeadingRelativeAdministrationInterval(
 const TREATMENT_PERIOD_LEAD_TOKENS = new Set([
   ...lexicalClasses.treatmentPeriodRestrictors,
   ...lexicalClasses.treatmentPeriodBoundLeads,
-  ...lexicalClasses.treatmentPeriodStartLeads
+  ...lexicalClasses.treatmentPeriodStartLeads,
+  AdviceRelation.On
 ]);
 function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number):
   { tokenEnd: number; offsetDays: number; unit: FhirPeriodUnit.Week | FhirPeriodUnit.Day; bounded: boolean } | undefined {
   // Cheap gate before creating any per-candidate grammar closures; normal
   // medication doses have no treatment-relative week/day introducer.
   const first = tokens[start];
-  if (!first || !TREATMENT_PERIOD_LEAD_TOKENS.has(normalizeTokenLower(first))) return undefined;
+  if (!first) return;
+  const lead = normalizeTokenLower(first);
+  if (!TREATMENT_PERIOD_LEAD_TOKENS.has(lead) &&
+      !ORDINAL_WEEK_STAGE_UNITS.has(lead) && mapIntervalUnit(lead) !== FhirPeriodUnit.Day) return;
   let cursor = start;
   const text = (index: number) => tokens[index] ? normalizeTokenLower(tokens[index]) : "";
   if (fixedLexicalTreatmentPeriodRestrictors.indexOf(text(cursor)) >= 0) cursor++;
-  const bounded = fixedLexicalTreatmentPeriodBoundLeads.indexOf(text(cursor)) >= 0;
+  const bound = fixedLexicalTreatmentPeriodBoundLeads.indexOf(text(cursor)) >= 0;
   const starts = fixedLexicalTreatmentPeriodStartLeads.indexOf(text(cursor)) >= 0;
-  if (!bounded && !starts) return undefined;
-  cursor++;
+  const governor = cursor;
+  if (bound || starts || text(cursor) === AdviceRelation.On) cursor++;
+  else {
+    // A unit inside a duration or a quantified cadence cannot
+    // simultaneously introduce a postposed ordinal.
+    const previous = text(start - 1);
+    if (!start || tokens[start - 1].kind === LexKind.Number || FREQUENCY_NUMBER_WORDS[previous] !== undefined ||
+        EVERY_INTERVAL_TOKENS.has(previous) || SCHEDULE_UNIT_SEPARATOR_TOKENS.has(previous) ||
+        FREQUENCY_CONNECTOR_WORDS.has(previous) || TREATMENT_PERIOD_LEAD_TOKENS.has(previous)) return;
+  }
   if (fixedLexicalTreatmentPeriodArticles.indexOf(text(cursor)) >= 0) cursor++;
   let unit = mapIntervalUnit(text(cursor));
   let ordinalToken: Token | undefined;
@@ -2313,6 +2326,14 @@ function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number
   const ordinal = ordinalToken.kind === LexKind.Number ? ordinalToken.value :
     ORDINAL_WEEK_STAGE_VALUES[normalizeTokenLower(ordinalToken)];
   if (!ordinal || !Number.isInteger(ordinal) || ordinal < 1) return undefined;
+  // In postposition a closed ordinal followed by an indication
+  // bounds the indicated course. A forward header and an explicit
+  // phase onset keep their own independent readings.
+  const bounded = bound || start > 0 && tokenEnd < tokens.length &&
+    (!starts || resolveActionRelationSurface(text(governor), ["temporal"]) === AdviceRelation.In) &&
+    (isExplicitPrnClauseLead(tokens, tokenEnd) || repeatPurposeAt(tokens, tokenEnd) ||
+      tokenEnd + 1 < tokens.length && isAdviceConditionCue(text(tokenEnd)));
+  if (!bounded && !starts) return;
   return { tokenEnd, offsetDays: (ordinal - 1) * (unit === "wk" ? 7 : 1),
     unit, bounded };
 }
@@ -2367,7 +2388,7 @@ function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number):
   // Its occurrence can be selected locally just like an initial
   // bound, but the ordinal must travel with the duration.
   // Two independently specified origins cannot form a single bound.
-  const period = header.bounded && header.offsetDays > 0 &&
+  const period = header.bounded && !measure &&
     !treatmentRelativePeriodStartAt(context.tokens, header.tokenEnd)
     ? { start: members[0].sourceStart, end: members[members.length - 1].sourceEnd } : undefined;
   return lexicalSign({
