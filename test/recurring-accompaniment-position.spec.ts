@@ -128,3 +128,23 @@ it.each([
     }
   }
 });
+
+it.each(["; ", ". "])("retains the new weekday dose after %s and guards that instruction", link => {
+  const source = "Take 1 tablet on Monday" + link + "2 tablets on Tuesday, hold if dizzy.";
+  const p = parseSig(source, { locale: "en" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(m => m.schedule?.recurrence?.dayOfWeek)).toEqual([["mon"], ["tue"]]);
+    expect(rows.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+    for (const dizzy of [true, false]) {
+      const evaluateCondition: MedicationConditionEvaluator = condition => evaluateMedicationCondition(condition, { dizzy });
+      const week = { ...query, durationValue: 7, evaluateCondition };
+      expect(calculateTotalUnits({ ...week, dosage }).totalUnits).toBe(dizzy ? 1 : 3);
+      const due = nextDueDosesDetailed(dosage, week).filter(d => d.time < "2027-01-11");
+      expect(due.map(d => d.time.slice(8, 10))).toEqual(dizzy ? ["04"] : ["04", "05"]);
+    }
+  }
+});
