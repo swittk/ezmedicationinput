@@ -4332,3 +4332,33 @@ export function bindSelectedActionEvents(
   return { actions: selected, instructions: rows, doses, events: selectedEvents,
     ...(changes.length ? { changes } : {}) };
 }
+
+/** One selected Time must retain both Clock arguments and the particular
+ * connective between them. A shared head by itself is not an OR owner. */
+export function ownsClockAlternative(
+  owner: AdviceFrame, range: TextRange, clocks: readonly HpsgClockDaughter[]
+): boolean {
+  return owner.args.some(argument => {
+    const span = argument.span;
+    return argument.role === AdviceArgumentRole.Time && !!span &&
+      span.start < range.start && range.end < span.end && clocks.every(clock =>
+        clock.arguments?.length && clock.arguments.every(part => part.span &&
+          span.start <= part.span.start && part.span.end <= span.end));
+  });
+}
+
+/** The right Action can still be executable before a governing directive
+ * is selected. Only its own local Time can close a second, inner marker. */
+export function clockAlternativeOwner(operand: HpsgSynsem): AdviceFrame | undefined {
+  const marker = operand.cont.coordinationMarker, range = marker?.sourceRange;
+  const temporal = operand.valence.temporal, clocks = temporal?.clocks;
+  if (!range || marker?.implicit || marker?.coordination !== "disjunction" ||
+      !clocks || clocks.length < 2 || temporal?.eventAnchors?.length) return;
+  const owner = clocks[0].owner;
+  if (!owner || !operand.valence.instructionActions || operand.valence.instructionActions.indexOf(owner) < 0 ||
+      !clocks.every(clock => clock.owner === owner &&
+        (clock.sourceRange.end <= range.start || range.end <= clock.sourceRange.start)) ||
+      !clocks.some(clock => clock.sourceRange.end <= range.start) ||
+      !clocks.some(clock => range.end <= clock.sourceRange.start)) return;
+  return ownsClockAlternative(owner, range, clocks) ? owner : undefined;
+}

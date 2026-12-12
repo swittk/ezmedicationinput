@@ -1,5 +1,5 @@
 import { governedActionComplement } from "./action-complements";
-import { selectedActionOrigin } from "./action-binding";
+import { clockAlternativeOwner, selectedActionOrigin } from "./action-binding";
 import { getInstructionActionLocaleAdapter, realizeMedicationMeasurement } from "../instruction-action-locale-adapter";
 import { inferMedicationLocale } from "../locale-detection";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
@@ -495,7 +495,11 @@ function schemaTraitHeadSide(
 function actionCoordinationSatisfied(left: HpsgSign, right: HpsgSign): boolean {
   const leftMarker = left.synsem.cont.coordinationMarker;
   const rightMarker = right.synsem.cont.coordinationMarker;
-  if (leftMarker && rightMarker) return false;
+  // Keep the inner choice open until the scope binder has selected
+  // a non-executable recipient for both Clock daughters.
+  if (leftMarker && rightMarker && (leftMarker.implicit || leftMarker.coordination !== "disjunction" ||
+      !left.synsem.valence.instructionActions?.some(action => action.polarity === AdvicePolarity.Negate) ||
+      !clockAlternativeOwner(right.synsem))) return false;
   const marker = leftMarker ?? rightMarker, range = marker?.sourceRange;
   if (range && marker?.coordination === "disjunction") {
     // Calendar composition may associate an unbound operand with the earlier
