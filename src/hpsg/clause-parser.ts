@@ -1407,20 +1407,8 @@ function bindArgumentSuccessor(context: HpsgClauseContext, start: number, end: n
   for (let i = start; i < end; i++) bounds.set(i, dependency);
 }
 
-/** Every lexical reading of this head needs the same final argument.
- * It cannot license an interior complement attached to the next actual
- * head first: the two heads would then have to meet with this argument
- * still outside the earlier daughter. Keep all readings of the argument
- * itself, all associations containing its head, and every competing path. */
-function bindArgumentExtent(context: HpsgClauseContext, sign: HpsgSign,
-  starts: LexicalBoundaries, ends: LexicalBoundaries): void {
-  const frame = sign.synsem.valence.instructionActions?.[0];
-  const { start, end } = sign.span;
-  if (!frame || frame.span.start !== sign.tokens[0].sourceStart ||
-      frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
-      sign.synsem.head.dose || sign.synsem.head.method || sign.warnings?.length ||
-      !frame.args.some(arg => arg.span?.end === frame.span.end)) return;
-
+/** Every reading of the delimiter reaches the same sequence edge. */
+function alignedSequenceLink(starts: LexicalBoundaries, end: number): HpsgSign | undefined {
   let link: HpsgSign | undefined;
   for (const { sign: edge } of starts[end] ?? []) {
     if (edge?.type === "event-coordinator-sign") continue;
@@ -1435,6 +1423,25 @@ function bindArgumentExtent(context: HpsgClauseContext, sign: HpsgSign,
   for (const { sign: edge } of starts[end] ?? []) {
     if (edge && edge !== link && soleSequenceLink(starts[edge.span.end])?.span.end !== link.span.end) return;
   }
+  return link;
+}
+
+/** Every lexical reading of this head needs the same final argument.
+ * It cannot license an interior complement attached to the next actual
+ * head first: the two heads would then have to meet with this argument
+ * still outside the earlier daughter. Keep all readings of the argument
+ * itself, all associations containing its head, and every competing path. */
+function bindArgumentExtent(context: HpsgClauseContext, sign: HpsgSign,
+  starts: LexicalBoundaries, ends: LexicalBoundaries): void {
+  const frame = sign.synsem.valence.instructionActions?.[0];
+  const { start, end } = sign.span;
+  if (!frame || frame.span.start !== sign.tokens[0].sourceStart ||
+      frame.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      sign.synsem.head.dose || sign.synsem.head.method || sign.warnings?.length ||
+      !frame.args.some(arg => arg.span?.end === frame.span.end)) return;
+
+  const link = alignedSequenceLink(starts, end);
+  if (!link) return;
   // A shorter Event coordinator can precede the same overt sequence
   // marker. Its nominal reading is relevant only with an Event head.
   const indication = context.clinicalCache.indicationSuccessor;
@@ -1877,8 +1884,14 @@ function earliestArgumentEnd(context: HpsgClauseContext, starts: LexicalBoundari
   if (end === context.limit) return end;
   const readings = starts[end];
   if (!readings?.length) return;
-  if (end + 1 === context.limit && soleSequenceLink(readings)?.synsem.cont.instructionRelationMarkers?.[0]?.implicit)
-    return end;
+  const link = alignedSequenceLink(starts, end);
+  if (link) {
+    if (end + 1 === context.limit && link.synsem.cont.instructionRelationMarkers![0].implicit) return end;
+    // An independent directive starts a new argument domain. The
+    // preceding head must still complete its own final argument.
+    const next = independentSuccessor(starts, link);
+    if (next && selectedActionOrigin(next) !== selectedActionOrigin(owner)) return end;
+  }
   let earliest = context.limit;
   for (const { sign } of readings) {
     if (sign?.type !== "medication-guard-phrase" || !sign.synsem.valence.instructionCondition?.clinicalCondition) return;
