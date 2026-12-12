@@ -8982,12 +8982,15 @@ function amountIsClockHour(
  * this proof on the completed member, including a later adjunct. */
 function displacedSignedClock(s: HpsgSynsem, context: HpsgClauseContext): boolean {
   const t = s.valence.temporal;
-  if (!t?.clocks?.length && !t?.eventAnchors?.length) return false;
+  if (!t?.clocks?.length && !t?.eventAnchors?.length && !t?.constraints?.some(c => c.value.clockWindow)) return false;
   return !!s.valence.instructionActions?.some(frame => {
     if (frame.polarity !== AdvicePolarity.Negate || frame.polaritySource !== "shared" ||
         !frame.args.some(isCadenceArgument) || !signedActionAmount(s, frame)) return false;
     // A larger time phrase can include a weekday or course after
-    // this same Event. The local complement must close first.
+    // this same interval or Event. The local complement must close first.
+    if (t.constraints?.some(c => !c.owner && c.value.clockWindow &&
+        context.tokens.find(token => token.sourceStart >= frame.span.end)?.sourceStart === c.sourceRange.start))
+      return true;
     if (s.cont.eventSelections?.some(event => signedEventTime(event) &&
         context.tokens[event.start - 1]?.sourceEnd === frame.span.end)) return true;
     if (t.clocks?.some(clock => {

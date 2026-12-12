@@ -4085,7 +4085,17 @@ function selectedActionCalendarDaughters(
     const preposed = calendarSign.span.end === targetSign.span.start && !constraints?.length &&
       !calendar.cont.instructionRelations?.length && schedule?.sourceRanges?.length === temporal?.clocks?.length &&
       preposedActionPositions(calendar, target);
-    const edge = course ? owner : preposed ? head : schedule && Boolean(weekdays || schedule.boundsStart || schedule.boundsEnd ||
+    // A single ClockWindow already contains both endpoints. Its
+    // lexical daughter owns the range and supplies the full Time.
+    const window = owner && schedule?.clockWindow && constraints?.length === 1 &&
+      !constraints[0].owner && !constraints[0].selectedScope && !calendar.cont.coordinationMarker &&
+      constraints[0].value.clockWindow === schedule.clockWindow &&
+      schedule.sourceRanges?.length === 1 &&
+      schedule.sourceRanges[0].start === constraints[0].sourceRange.start &&
+      schedule.sourceRanges[0].end === constraints[0].sourceRange.end &&
+      Object.keys(schedule).every(key => key === "sourceRanges" || key === "clockWindow" || key === "attachmentClass")
+      ? constraints[0] : undefined;
+    const edge = course || window ? owner : preposed ? head : schedule && Boolean(weekdays || schedule.boundsStart || schedule.boundsEnd ||
       schedule.calendarEvents?.length || temporal?.clocks?.length || eventPoint) ? target.valence.instructionActions?.find(frame =>
       frame.polarity === AdvicePolarity.Negate
         ? (frame.span.end === last.sourceEnd || weekdays && last.eventAdjunctParticle &&
@@ -4149,7 +4159,7 @@ function selectedActionCalendarDaughters(
       targetSign.span.end === calendarSign.span.start && !calendar.cont.instructionRelationMarkers?.length) && schedule &&
       !calendar.cont.eventSelections?.length && !adjunct && !calendar.cont.guard &&
       !calendar.valence.instructionCondition && !calendar.valence.instructionConditionAntecedents?.length &&
-      (dated || point || alternatives || course || !calendar.cont.coordinationMarker && weekdays &&
+      (dated || point || alternatives || course || window || !calendar.cont.coordinationMarker && weekdays &&
         (anchored && constraints!.every(day => day.sourceRange.end <= anchored.sourceRange.start ||
            anchored.sourceRange.end <= day.sourceRange.start) ||
          temporal?.weeklySelectorFrequency && constraints!.length === 1 && constraints![0].value === schedule ||
@@ -4160,7 +4170,7 @@ function selectedActionCalendarDaughters(
         target.valence.temporal?.constraints?.some(day => day.owner === edge &&
           day.selectedScope === "procedure" && day.sourceRange.end === edge.span.end)) return null;
     const timeRange = recurrence ?? elapsed?.sourceRange ??
-      (restricted ? dated ?? point ?? alternatives ?? course : undefined);
+      (restricted ? dated ?? point ?? alternatives ?? course ?? window?.sourceRange : undefined);
     if ((!weekdays && !activityDay && !timeRange) ||
         calendar.head.method || calendar.head.dose || calendar.valence.instructionActions?.length ||
         calendar.valence.site || calendar.valence.prn || calendar.cont.condition ||
@@ -4482,11 +4492,29 @@ function selectedActionCalendarDaughters(
     // belongs to that same restriction. A weekday cannot discard its
     // unresolved positions and select the entire day instead.
     const cadence = restricted && weekdays && !alternatives && action.args.find(isCadenceArgument);
-    const measured = cadence &&
-      !action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg !== cadence) &&
-      target.valence.instructionWithholding?.find(value =>
-        selectedActionOrigin(value.frame) === selectedActionOrigin(frame) &&
-        value.target.dose && (!value.requiresNegation || value.targetComplete));
+    const measured = cadence && target.valence.instructionWithholding?.find(value =>
+      selectedActionOrigin(value.frame) === selectedActionOrigin(frame) &&
+      value.target.dose && (!value.requiresNegation || value.targetComplete) &&
+      !action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg !== cadence &&
+        !(value.target.clockWindow && value.clockWindowRange && arg.span?.start === value.clockWindowRange.start &&
+          arg.span.end === value.clockWindowRange.end)));
+    // The two daughters select one measured target in either order. A
+    // previous weekday on that same occurrence will be projected again
+    // by selectedWithholdingCalendar with the complete interval.
+    const weekday = target.cont.clinicalAdjunct;
+    const day = weekday?.conditionTarget;
+    const priorDay = window && weekday && day?.excludedWeekdays?.length && !day.condition && !day.members &&
+      !weekday.condition && !weekday.programBoundary && weekday.evidence.every(e => e.kind === "calendar-exclusion") &&
+      day.sourceActionRanges?.length === 1 && day.sourceActionRanges[0].start === action.span.start &&
+      day.sourceActionRanges[0].end === action.span.end && weekday.localRanges.length &&
+      weekday.localRanges.every(range => target.valence.temporal?.constraints?.some(c =>
+        c.value.dayOfWeek && c.owner && selectedActionOrigin(c.owner) === selectedActionOrigin(action!) &&
+        c.sourceRange.start === range.start && c.sourceRange.end === range.end));
+    const bounded = window && member?.target.dose && !member.target.clockWindow && !member.target.timeOfDay &&
+      !member.target.members && !member.target.hasUnconsumedSource && !member.target.durationBounded &&
+      !action.args.some(arg => arg.role === AdviceArgumentRole.Time && !isCadenceArgument(arg) &&
+        !(priorDay && arg.span && weekday.localRanges.some(range =>
+          range.start <= arg.span!.start && arg.span!.end <= range.end)));
     const bound = (modal || elapsed && guard) && target.head.dose?.actionBinding;
     // Publish the completed Repeat to its own dose binding. A provider
     // can license an Amount without licensing a second scheduled dose.
@@ -4494,7 +4522,7 @@ function selectedActionCalendarDaughters(
       target = publishSelectedActionOccurrences(target, target.head.method, actions.map(replace));
     return {
       target: { ...target,
-        ...(choice ? { cont: { ...target.cont, clinicalAdjunct: undefined } } : {}),
+        ...(choice || bounded && priorDay ? { cont: { ...target.cont, clinicalAdjunct: undefined } } : {}),
         valence: { ...target.valence,
         ...(choice ? { temporal: { ...target.valence.temporal,
           constraints: target.valence.temporal!.constraints!.map(value => ({ ...value, owner: frame })) } } : {}),
@@ -4512,6 +4540,8 @@ function selectedActionCalendarDaughters(
             : selectedActionOrigin(value.frame) === selectedActionOrigin(frame))
             ? preposed && restricted ? { ...value, frame,
                 target: { ...value.target, timeOfDay: schedule!.timeOfDay!.slice() } }
+              : bounded && window ? { ...value, frame, clockWindowRange: window.sourceRange,
+                  target: { ...value.target, clockWindow: window.value.clockWindow } }
               : measured === value ? { ...value, frame, adviceOnly: undefined,
                 ...(anchored ? { target: { ...value.target, timeOfDay: anchored.values.slice() } } : {}) }
               : { ...value, frame, ...(choice || timeRange || restricted ? { adviceOnly: true as const } : {}) } : value),
@@ -4536,7 +4566,10 @@ function selectedActionCalendarDaughters(
           if (frames.length === 1 && frames[0] === value.frames[0]) return value;
           return { ...value, frames };
         }) } },
-      calendar: timeRange || restricted && !measured
+      calendar: window
+        ? { ...calendar, valence: { ...calendar.valence, temporal: { ...temporal,
+          constraints: [{ ...window, owner: frame, selectedScope: "procedure" as const }] } } }
+        : timeRange || restricted && !measured
         ? { ...calendar, head: { ...calendar.head, schedule: undefined },
           ...((dated || alternatives || preposed) && calendarMarker ? { cont: { ...content, coordinationMarker: undefined } } : {}),
           valence: { ...calendar.valence, temporal: undefined, ...(elapsed ? { relativeInterval: undefined } : {}) } }
@@ -5709,7 +5742,11 @@ function conflictingStandingClock(
   const administration = binding.administration ?? binding.frame;
   for (const daughter of selected) {
     const { frame, target } = daughter;
-    if (daughter.requiresNegation || daughter.adviceOnly || daughter.calendarAdviceOnly ||
+    // The signed daughter can close a pending measured target. As for
+    // a calendar restriction, the selected negative occurrence is required.
+    if (daughter.requiresNegation && !(target.clockWindow &&
+          selectWithholdingTarget(daughter, warning.valence.instructionActions)) ||
+        daughter.adviceOnly || daughter.calendarAdviceOnly ||
         target.excludedDates || target.excludedWeekdays || target.durationBounded ||
         target.condition || frame.modality || frame.span.start < administration.span.end ||
         frame.args.some(argument => argument.role === AdviceArgumentRole.Duration) ||

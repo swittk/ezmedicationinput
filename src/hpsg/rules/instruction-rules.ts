@@ -106,7 +106,7 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
-import { coordinatedTimedDuration, weekdayNominalAt, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { CLOCK_WINDOW_HEADS, coordinatedTimedDuration, weekdayNominalAt, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { ACTION_DISCOURSE_CONNECTORS, CLOCK_LEAD_TOKENS } from "../lexical-classes";
 import { connectorLexicalRule, doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 
@@ -2756,10 +2756,17 @@ function opaqueTimeEnd(
   const governor = tokensAvailable(context, start, 1)?.[0];
   if (!governor) return;
   const head = normalizeTokenLower(governor);
-  if (disjunct && CLOCK_LEAD_TOKENS.has(head)) {
+  if (disjunct && (CLOCK_LEAD_TOKENS.has(head) || CLOCK_WINDOW_HEADS.has(head) ||
+      governor.kind === LexKind.Number)) {
     let cursor = start, end: number | undefined;
     while (cursor < context.limit) {
-      const clock = CLOCK_COMPLEMENT_RULE.match(context, cursor).find(sign =>
+      const times = CLOCK_COMPLEMENT_RULE.match(context, cursor);
+      if (cursor === start) {
+        const interval = times.find(sign => sign.span.start === cursor && sign.synsem.head.schedule?.clockWindow);
+        if (interval) { end = interval.span.end; break; }
+        if (!CLOCK_LEAD_TOKENS.has(head)) break;
+      }
+      const clock = times.find(sign =>
         sign.span.start === cursor && sign.synsem.valence.temporal?.clocks?.length);
       // An open coordinator still needs its actual nominal complement.
       if (!clock) return;

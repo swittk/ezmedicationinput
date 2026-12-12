@@ -2913,7 +2913,7 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
   });
 }
 
-const CLOCK_WINDOW_HEADS = new Set(lexicalClasses.clockWindowFrames.map(frame => frame[0]));
+export const CLOCK_WINDOW_HEADS = new Set(lexicalClasses.clockWindowFrames.map(frame => frame[0]));
 
 /** A list delimiter after a complete lexical Clock. */
 function followsClockSeparator(context: HpsgClauseContext, index: number): boolean {
