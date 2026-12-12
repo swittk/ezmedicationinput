@@ -150,3 +150,61 @@ it.each(["repeat 2 tablets", "retake 2 tablets", "repeat 2 blood tests", "repeat
       expect(nextDueDoses(dosage, query)).toEqual([immediate]);
     }
   });
+
+it.each([
+  ["with food for 3 days", "food", "with", "PRN"],
+  ["with food for 3 days", "food", "with", "for pain"],
+  ["for 3 days with food", "food", "with", "PRN"],
+  ["at 08:00 with food for 3 days", "food", "with", "PRN"],
+  ["at 08:00 with milk for 3 days", "milk", "with", "PRN"],
+  ["before meals for 3 days", "meals", "before", "PRN"],
+  ["พร้อมอาหาร เป็นเวลา 3 วัน", "อาหาร", "with", "PRN"],
+  ["หลังอาหาร เป็นเวลา 3 วัน", "อาหาร", "after", "สำหรับปวด"]
+])("keeps the governed companion and course together in %s %s %s %s", (tail, target, relation, reason) => {
+  const thai = target === "อาหาร";
+  const time = thai ? "ทุกเช้า" : "every morning";
+  const heads = thai ? ["กินซ้ำ 2 เม็ด", "กินซ้ำ 2 รายการ"] : ["repeat 2 tablets", "retake 2 tablets",
+    "retake 2 blood tests", "retake the dose"];
+  for (const head of heads) {
+    const source = (thai ? "กิน 1 เม็ดทันที, " : lead) + [head, time, tail, reason].join(" ");
+    const options = head.startsWith("retake") ? { instructionActionMap: { retake } } : undefined;
+    for (const dosage of views(source, options)) {
+      const stages = importCanonicalCourse(dosage).stages;
+      expect(stages.map(s => s.administrations.length), source).toEqual([1]);
+      const row = stages[0].administrations[0];
+      expect(row.schedule?.recurrence?.anchors, source).toEqual(["IMD"]);
+      expect(row.asNeeded, source).toBeFalsy();
+      expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+      const args = row.syntax!.instructionGraph!.actions[0].args;
+      expect(args).toContainEqual(expect.objectContaining({ role: "time", text: time }));
+      expect(args, source).toContainEqual(expect.objectContaining({
+        role: target === "milk" ? "substance" : "time", text: target, relation
+      }));
+      if (tail.includes("08:00")) expect(args).toContainEqual(expect.objectContaining({ role: "time", text: "08:00" }));
+      expect(args).toContainEqual(expect.objectContaining({ role: "duration", text: thai ? "เป็นเวลา 3 วัน" : "for 3 days" }));
+      expect(args[args.length - 1], source).toMatchObject({ role: "manner", text: reason });
+      expect(nextDueDoses(dosage, query), source).toEqual([immediate]);
+      if (head.includes("blood") || head.includes("รายการ"))
+        expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+      else expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+      const label = formatSig(dosage, "long", { locale: thai ? "th" : "en", realizationMode: "normalized" });
+      expect(label.split(target === "meals" ? "food" : target), source).toHaveLength(2);
+    }
+  }
+});
+
+it.each([false, true])("respects provider dose authority with a bounded meal, definesDose=%s", definesDose => {
+  const options = { instructionActionMap: { retake: { ...retake, acceptsAmount: definesDose, definesDose } } };
+  for (const reason of ["PRN", "for pain"]) {
+    const source = lead + "retake 2 tablets every morning with food for 3 days " + reason;
+    for (const dosage of views(source, options)) {
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows[0].asNeeded).toBeFalsy();
+      expect(rows[0].schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect(rows).toHaveLength(definesDose ? 2 : 1);
+      if (definesDose) expect(rows[1].asNeeded).toBeTruthy();
+      expect(nextDueDoses(dosage, query)).toHaveLength(definesDose ? 4 : 1);
+      expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(definesDose ? 7 : 1);
+    }
+  }
+});
