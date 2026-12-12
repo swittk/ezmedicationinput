@@ -1,4 +1,4 @@
-import { mergeLexicalSourceSpan as mergeSourceSpan } from "../surface";
+import { scanSurfaceTokens, mergeLexicalSourceSpan as mergeSourceSpan } from "../surface";
 import { englishCompactClockLexeme, englishRelationPhraseAt } from "./en";
 import { findMedicationDateListSpans } from "../../date-interpretation";
 import type { ParseOptions } from "../../types";
@@ -31,8 +31,8 @@ import lexicalSource, {
   clockSuffixSequences as fixedLexicalClockSuffixSequences
 } from "../../hpsg/lexical-classes.json";
 import { LexKind, LexToken } from "../token-types";
-import { registerIntlMedicationSurfaceSegmenter, registerNativeMedicationSurfaceSegmenter, type MedicationSurfaceSegment } from "../surface-segmenter";
-import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt,
+import { hasRegisteredMedicationSurfaceCallbacks, registerIntlMedicationSurfaceSegmenter, registerNativeMedicationSurfaceSegmenter, type MedicationSurfaceSegment } from "../surface-segmenter";
+import { DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt, parseClockAt,
   ACTION_SEQUENCE_MARKERS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS } from "../../hpsg/lexical-classes";
 
@@ -665,11 +665,69 @@ function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: str
   result.push(numeric);
 }
 
+/** A leading numeral can leave a whole run outside script segmentation.
+ * Reuse the native word boundaries only when the initial words realize
+ * a clinical unit. Keep unknown runs and invalid fractions intact. */
+function segmentedQuantityAt(token: LexToken, input: string): LexToken[] | undefined {
+  if (token.kind !== LexKind.Word || !/^[0-9.]/u.test(token.original)) return undefined;
+  const number = /^(?:[0-9]+\/[0-9]+|[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?=[\u0E00-\u0E7F])/u.exec(token.original);
+  if (!number || hasRegisteredMedicationSurfaceCallbacks()) return undefined;
+  const value = medicationNumberValue(number[0]);
+  if (value === undefined) return undefined;
+  const suffix = token.original.slice(number[0].length);
+  if (isClinicalNumericUnit(canonicalLocaleLexeme(suffix) ?? normalizeUnit(suffix))) return undefined;
+  const words = scanSurfaceTokens(suffix);
+  if (words.length < 2) return undefined;
+  const start = token.sourceStart + number[0].length;
+  const pieces: LexToken[] = [];
+  for (const word of words) pieces.push(fragmentToken(token, input, start + word.start, start + word.end));
+  const unit = knownDomainCompoundAt(pieces, 0, input)?.token ?? pieces[0];
+  if (!isClinicalNumericUnit(canonicalLocaleLexeme(unit.lower) ?? normalizeUnit(unit.lower))) return undefined;
+  const output = [fragmentToken(token, input, token.sourceStart, start, value)];
+  for (let i = 0; i < pieces.length; i++) {
+    const parts = splitThaiCompactNumericToken(pieces, i, input);
+    if (parts) output.push(...parts);
+    else output.push(pieces[i]);
+  }
+  return output;
+}
+
+// The same complete suffix is required whether or not its first
+// word shares a surface token with the clock.
+function clockSuffixMatches(
+  tokens: readonly LexToken[], start: number, first: LexToken, suffix: readonly string[]
+): boolean {
+  if (start + suffix.length > tokens.length) return false;
+  for (let offset = 0; offset < suffix.length; offset++) {
+    const member = offset ? tokens[start + offset] : first;
+    if (member.original.toLowerCase() !== suffix[offset] && (member.canonical ?? member.lower) !== suffix[offset])
+      return false;
+  }
+  return true;
+}
+
+function attachedClockParts(tokens: readonly LexToken[], index: number, input: string): LexToken[] | undefined {
+  const token = tokens[index];
+  if (token.kind !== LexKind.Word || token.canonical || !/^[0-9]/u.test(token.original)) return undefined;
+  for (const suffix of fixedLexicalClockSuffixSequences) {
+    if (!token.lower.endsWith(suffix[0])) continue;
+    const boundary = token.sourceEnd - suffix[0].length;
+    const unit = fragmentToken(token, input, boundary, token.sourceEnd);
+    if (!clockSuffixMatches(tokens, index, unit, suffix)) continue;
+    const time = fragmentToken(token, input, token.sourceStart, boundary);
+    unit.clockSuffixLength = suffix.length;
+    if (parseClockAt([time, unit, ...tokens.slice(index + 1, index + suffix.length)], 0))
+      return [time, unit];
+  }
+  return undefined;
+}
+
 function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string): LexToken[] {
   const result: LexToken[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
-    const numericParts = splitThaiCompactNumericToken(tokens, index, input);
+    const numericParts = attachedClockParts(tokens, index, input) ?? segmentedQuantityAt(token, input) ??
+      splitThaiCompactNumericToken(tokens, index, input);
     if (numericParts) {
       for (const part of numericParts) appendThaiQuantityToken(result, part, input);
       continue;
@@ -1278,21 +1336,8 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     if (token.lower === "ระหว่าง" && token.canonical === undefined && dot && thaiRangeNumber(dot))
       (durationRangeStarts ??= []).push(end);
     token.index = end;
-    // This provider owns raw suffix recognition; shared readers consume only its extent.
-    const originalLower = token.original.toLowerCase();
-    const canonical = token.canonical ?? token.lower;
     for (const suffix of fixedLexicalClockSuffixSequences) {
-      if (index + suffix.length > normalized.length ||
-          originalLower !== suffix[0] && canonical !== suffix[0]) continue;
-      let matched = true;
-      for (let offset = 1; offset < suffix.length; offset++) {
-        const member = normalized[index + offset], part = suffix[offset];
-        if (member.original.toLowerCase() !== part && (member.canonical ?? member.lower) !== part) {
-          matched = false;
-          break;
-        }
-      }
-      if (matched) {
+      if (clockSuffixMatches(normalized, index, token, suffix)) {
         token.clockSuffixLength = suffix.length;
         break;
       }
