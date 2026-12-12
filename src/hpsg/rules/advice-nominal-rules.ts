@@ -120,14 +120,14 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       complement.span?.start === argumentSpan.start && complement.span.end === argumentSpan.end &&
       (complement.argument.role === AdviceArgumentRole.Manner || complement.argument.role === AdviceArgumentRole.Amount))?.argument ??
       (lexicalArguments?.length === 1 ? lexicalArguments[0] : undefined);
-    // A governor's open source domain does not extend its selected nominal
-    // valence across a detached instruction boundary. Within the same clause,
-    // a bare style can still modify the administration across its cadence.
-    if (owner && !selectedArgument && owner.frame.span.end <= argumentSpan.start &&
-        isInstructionSeparator(context, start - 1)) return [];
     const argumentText = context.state.input.slice(argumentSpan.start, argumentSpan.end);
     const actionStyle = style && !selectedArgument && nominal.role === AdviceArgumentRole.Free
       ? resolveAdviceActionStyleArgument(tokens.map(normalizeTokenLower).join(" "), argumentText) : undefined;
+    // A detached modifier requires its own governor. A bare style can
+    // qualify an administration across its cadence within one clause,
+    // but it cannot supply an unexpressed command across a delimiter.
+    if (!owner && style && (actionStyle ?? nominal).role === AdviceArgumentRole.Manner &&
+        isInstructionSeparator(context, start - 1)) return [];
     const argument: AdviceArgument = selectedArgument ?? {
       ...(actionStyle ?? nominal), text: argumentText, span: argumentSpan };
     const frame: AdviceFrame = {

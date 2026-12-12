@@ -64,6 +64,7 @@ import {
 import {
   ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, ACTION_DISCOURSE_CONNECTORS,
   LIST_SEPARATORS,
+  INSTRUCTION_LEADING_SEPARATORS,
   coordinationConnectorKind,
   parseClockAt, clockRangeAt,
   isClockListSeparator,
@@ -2431,8 +2432,11 @@ function terminalMannerArgument(
   for (let index = Math.max(start, endExclusive - 3); index < endExclusive; index += 1) {
     const surface = trimSemanticText(sourceFor(parts, index, endExclusive, input));
     const canonical = parts.slice(index, endExclusive).map(key).join(" ");
-    const declared = resolveMedicationInstructionConcept(surface, options) ??
-      resolveMedicationInstructionConcept(canonical, options);
+    // Only a complete registered form may own a constituent separator.
+    // Normalization of a style or modifier cannot extend its left edge.
+    const exact = resolveMedicationInstructionConcept(surface, options);
+    if (!exact && INSTRUCTION_LEADING_SEPARATORS.has(parts[index].original)) continue;
+    const declared = exact ?? resolveMedicationInstructionConcept(canonical, options);
     if (declared?.role === AdviceArgumentRole.Manner)
       return { start: index, argument: { ...argumentFromConceptDefinition(declared, surface),
         span: rangeFor(parts, index, endExclusive, offset) } };
@@ -2944,6 +2948,12 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     }
   }
   const selectedManner = terminalMannerArgument(parts, argumentStart, objectEnd, input, offset, options);
+  // A complete measured complement cannot govern a detached Manner.
+  // Leave the separator and the following constituent to the chart.
+  if (selectedManner && selectedManner.start > argumentStart + 1 && c.amount?.span &&
+      INSTRUCTION_LEADING_SEPARATORS.has(parts[selectedManner.start - 1].original) &&
+      c.amount.span.end === offset + parts[selectedManner.start - 2].sourceEnd)
+    return { args: [], semanticEnd: selectedManner.start - 1, ownsFrameRelation: true, tailRelationIndex: -1 };
   let finalManner = selectedManner?.argument, directSite: AdviceArgument | undefined;
   if (selectedManner) objectEnd = selectedManner.start;
   let typedLocalTimes: AdviceArgument[] | undefined;
