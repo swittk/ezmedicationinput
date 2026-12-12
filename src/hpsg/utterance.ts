@@ -3883,19 +3883,24 @@ function completeWeekdayPositions(
     }
     let base = selectActionArguments(selected, remove);
     const site = receiver === next && localSite ? receiver.valence.site : undefined;
+    const localArguments: AdviceArgument[] = [];
     if (site?.range && site.text && site.locativeGovernor) {
       const span = nominal ?? site.range;
       const argument: AdviceArgument = { role: AdviceArgumentRole.Site, span,
         text: context.state.input.slice(span.start, span.end), normalized: site.text,
         relation: site.locativeGovernor, i18n: site.i18n, administrationTargetCount: site.administrationTargetCount,
         ...(site.coding ? { coding: site.coding, codings: [site.coding] } : {}) };
-      const selected = [argument];
+      localArguments.push(argument);
+    }
+    if (localArguments.length || receiver === next && preparedApplicationTime(source, next)) {
       for (const clock of receiver.valence.temporal?.clocks ?? []) if (clock.selectedScope !== "procedure")
         for (const time of clock.arguments ?? []) if (time.role === AdviceArgumentRole.Time && time.span &&
             !base.args.some(arg => arg.role === time.role && arg.span?.start === time.span!.start &&
-              arg.span.end === time.span!.end)) selected.push(time);
-      const end = selected.reduce((end, arg) => Math.max(end, arg.span?.end ?? end), base.span.end);
-      base = selectLocalActionAdjuncts(base, selected, end, (a, b) => context.state.input.slice(a, b), undefined);
+              arg.span.end === time.span!.end)) localArguments.push(time);
+    }
+    if (localArguments.length) {
+      const end = localArguments.reduce((end, arg) => Math.max(end, arg.span?.end ?? end), base.span.end);
+      base = selectLocalActionAdjuncts(base, localArguments, end, (a, b) => context.state.input.slice(a, b), undefined);
     }
     const args = base.args.slice();
     for (const event of receiver.cont.eventSelections ?? []) {
@@ -4639,6 +4644,9 @@ export function recipientScope(sign: Pick<HpsgSign, "synsem">): boolean {
   for (let i = 1; i < end; i++) {
     const row = u.members[i];
     if (!row.choice || !selectedRecipient(row.synsem)) return false;
+    // Require each separate recipient to own its selected Action.
+    // Two Times can inherit the same application and its Site.
+    if ((row.synsem.valence.instructionActions?.indexOf(row.synsem.valence.site!.actionOwner!) ?? -1) < 0) return false;
   }
   return true;
 }
@@ -11436,6 +11444,16 @@ function timedApplicationSite(site: NonNullable<HpsgSynsem["valence"]["site"]>):
     !site.spatialRelation && !site.lateralComplementRequired && (hasSiteCode(site) || !!timedSiteNominal(site));
 }
 
+/** A single measured treatment can select alternative Times at one Site. */
+function preparedApplicationTime(first: HpsgSynsem, second: HpsgSynsem): boolean {
+  const binding = first.head.dose?.actionBinding;
+  const a = first.head.schedule, b = second.head.schedule;
+  return !!(binding?.preparation && binding.administration && first.head.method?.applicationVerb &&
+    first.valence.site?.actionOwner === binding.administration && !second.valence.site &&
+    !second.head.method && !second.head.dose && !second.valence.instructionActions?.length &&
+    (a?.when?.length || a?.timeOfDay?.length) && (b?.when?.length || b?.timeOfDay?.length));
+}
+
 /** A measured application can select two timed locatives. The Method
  * and its Amount are shared, including any selected preparation. */
 function measuredSiteChoice(first: HpsgUtteranceMember, second: HpsgUtteranceMember): boolean {
@@ -11757,7 +11775,9 @@ function join(
     connective.kind === "coordination" && !!a.members[0]?.synsem.head.dose?.actionBinding?.preparation) &&
     a.members.length === 1 && !a.links.length && b.members.length === 1 &&
     measuredSiteChoice(a.members[0], b.members[0]);
-  if (connective.kind === "alternative" && !connective.condition && a.kind === "independent" && !siteChoice) return undefined;
+  if (connective.kind === "alternative" && !connective.condition && a.kind === "independent" && !siteChoice &&
+      (connective.implicit || a.members.length !== 1 || a.links.length || b.members.length !== 1 ||
+       !preparedApplicationTime(a.members[0].synsem, b.members[0].synsem))) return undefined;
   let candidates: NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number][] | undefined;
   if (connective.condition) {
     candidates = [];
@@ -11985,6 +12005,7 @@ function join(
   // marker and its branch-local time, as for an excluded weekday.
   const calendarBinding = predecessor.synsem.head.dose?.actionBinding;
   const weekdayPair = eventEllipsis && (siteChoice && predecessor === a.members[0] && successor === b.members[0] ||
+    timeAlternative && !connective.implicit && preparedApplicationTime(predecessor.synsem, successor.synsem) ||
     (connective.kind === "coordination" ||
     timeAlternative && (predecessor.synsem.cont.clinicalAdjunct?.excludedWeekdays?.length ||
       calendarBinding?.preparation && calendarBinding.administration && successor.synsem.head.schedule?.dayOfWeek?.length &&
