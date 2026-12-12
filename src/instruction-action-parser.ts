@@ -5137,6 +5137,22 @@ function elapsedClockAt(
   return { temporalAdjuncts: clocks.args, clockAlternatives: clocks.clockAlternatives, end: clocks.end };
 }
 
+/** Use the selected clock-list construction to establish complete wording
+ * coverage. A partial match cannot prove a trailing clinical qualifier. */
+export function suppliedClockWindows(text: string): AdviceArgument["clockAlternatives"] {
+  const parts = lexInput(text);
+  const limit = referenceClocksAt(parts, 0, text, 0, undefined, true);
+  if (limit?.extent === parts.length) return limit.args[0].clockAlternatives;
+  if (parts[0]?.kind !== LexKind.Number) return undefined;
+  const lead = shortProcedureDurationAt(parts, 0, text, 0);
+  if (!lead?.duration.quantity || lead.duration.relation) return undefined;
+  const measured = referenceClocksAt(parts, lead.end, text, 0, undefined, true);
+  const alternatives = measured?.args[0].clockAlternatives;
+  if (measured?.extent !== parts.length || !alternatives?.length) return undefined;
+  alternatives[0].quantity = lead.duration.quantity;
+  return alternatives;
+}
+
 function referenceClocksAt(
   parts: Lexeme[], start: number, input: string, offset: number, options?: ParseOptions, relativeLimits = false,
   governedTimeEnd?: number

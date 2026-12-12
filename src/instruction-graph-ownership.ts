@@ -1107,7 +1107,7 @@ export function sourceTextCoversFrameMeaning(frame: AdviceFrame): boolean {
   if (!source) return false;
   return frame.args.every((arg) => {
     const surface = normalizedInstructionSurface(arg.text ?? arg.normalized ?? "");
-    if (!surface) return true;
+    if (!surface) return !arg.clockAlternatives?.length;
     return source.includes(surface) || surface.includes(source);
   });
 }

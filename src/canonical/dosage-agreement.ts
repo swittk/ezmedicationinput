@@ -1,3 +1,4 @@
+import { suppliedClockWindows } from "../instruction-action-parser";
 import {
   DOSAGE_CONDITION_R6_LOGIC_URL, isModeledR6ConditionLogic, conditionLogicCoversWording,
   COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, DOSAGE_ALTERNATIVE_CHOICE_URL,
@@ -661,7 +662,11 @@ function sameClockAlternatives(
       const item = limits[i];
       if (item.relation === limit.relation && item.time === limit.time &&
           item.quantity?.comparator === limit.quantity?.comparator &&
-          sameArgumentQuantity(item.quantity, limit.quantity)) return i;
+          sameArgumentQuantity(item.quantity, limit.quantity) &&
+          (state?.policy.unknownContent !== "exact" || equalStructuredValues(item.source, limit.source) &&
+            equalStructuredValues(item.windowExtensions, limit.windowExtensions) &&
+            equalStructuredValues(item.quantity, limit.quantity)) &&
+          (state?.policy.generatedIds !== "preserve" || item.windowId === limit.windowId)) return i;
     }
     return limits.push(limit) - 1;
   };
@@ -680,6 +685,9 @@ function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?
     preservesAdviceCoding(left.coding, right.coding) && preservesAdviceCoding(right.coding, left.coding) &&
     equalStructuredValues(left.components, right.components) &&
     sameClockAlternatives(left.clockAlternatives, right.clockAlternatives, state) &&
+    (!left.clockAlternatives?.length || left.text === right.text ||
+      ((!left.text || sameClockAlternatives(left.clockAlternatives, suppliedClockWindows(left.text))) &&
+       (!right.text || sameClockAlternatives(right.clockAlternatives, suppliedClockWindows(right.text))))) &&
     sameArgumentQuantity(left.quantity, right.quantity, state, comparisonPath(state, path, "quantity")) &&
     (left.conceptId || left.coding?.code || left.quantity || left.clockAlternatives?.length ? true : (left.normalized ?? left.text) === (right.normalized ?? right.text));
 }

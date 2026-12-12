@@ -2569,7 +2569,7 @@ import * as incremental628675 from "../src";
 describe("PR16 6286757495 selected timing and amount roles", () => {
   const api = incremental628675;
   const A = api.AdviceArgumentRole, R = api.AdviceRelation;
-  function checkRow(selected: string, check: (text: string) => void) {
+  function checkRow(selected: string, check: (text: string) => void, thaiOnly = false) {
     const sourceText = "Call the clinic if you feel dizzy";
     const graph: incremental628675.CanonicalInstructionGraph = {
       sourceText, sourceLocale: "en",
@@ -2580,7 +2580,7 @@ describe("PR16 6286757495 selected timing and amount roles", () => {
       relations: [{ kind: R.If, toActionIndex: 0, text: "if you feel dizzy",
         span: { start: 16, end: 33 }, condition: { role: A.Condition, text: "dizzy", normalized: "Dizziness",
           coding: { system: "http://snomed.info/sct", code: "404640003", display: "Dizziness" },
-          i18n: { en: "dizzy", th: "เวียนศีรษะ" }, span: { start: 28, end: 33 } },
+          i18n: thaiOnly ? { th: "เวียนศีรษะ" } : { en: "dizzy", th: "เวียนศีรษะ" }, span: { start: 28, end: 33 } },
         conditionTiming: { role: A.Time, text: "breakfast", normalized: "CM", relation: R.Before,
           i18n: { en: "breakfast", th: "อาหารเช้า" }, sourceId: "independent-time",
           sourceExtensions: [{ url: "urn:clinic:timing-owner", valueString: "retain" }] } }]
@@ -2610,6 +2610,13 @@ describe("PR16 6286757495 selected timing and amount roles", () => {
     }
     expect(row).toStrictEqual(original);
   }
+
+  it("keeps a separate message deadline outside a shortened dizziness guard", () => {
+    checkRow("Call the clinic if dizzy and leave a message before breakfast.", text => {
+      expect(text.match(/before breakfast/giu)).toHaveLength(2);
+      expect(text).toContain("leave a message before breakfast");
+    }, true);
+  });
 
   it("keeps a timed guard on the comma-delimited contact instruction", () => {
     checkRow("Contact the clinic if you feel dizzy, and leave a message if nobody answers.", text => {
@@ -3380,5 +3387,68 @@ describe("independent translated course qualifiers", () => {
       expect(text).toContain("2 elapsed hours " + (value > 0 ? "after" : "before") + " Dialysis session");
       expect(text).toContain("1 tablet");
     }
+  });
+});
+
+describe("supplied clock alternatives on a procedure", () => {
+  const api = Full627159Root;
+  const first = { relation: AdviceRelation.Before as const, time: "08:00:00" };
+  const last = { relation: AdviceRelation.After as const, time: "17:00:00" };
+  const wire = (text: string, options: NonNullable<Full627159Root.AdviceArgument["clockAlternatives"]>) => {
+    const sourceText = "Reinsert the ring";
+    const graph: Q755Graph = { sourceText, sourceLocale: "en", actions: [{
+      force: Q755Force.Sequence, predicate: { lemma: "reinsert", display: "Reinsert" },
+      sourceText, span: { start: 0, end: sourceText.length },
+      args: [{ role: AdviceArgumentRole.Object, text: "the ring" },
+        { role: AdviceArgumentRole.Time, text, clockAlternatives: options }]
+    }] };
+    return [{ extension: [q755BuildGraph(graph)!] }];
+  };
+  const daily = (text: string, options: NonNullable<Full627159Root.AdviceArgument["clockAlternatives"]>) =>
+    [{ ...wire(text, options)[0], doseAndRate: [{ doseQuantity: { value: 1, unit: "ring" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: Q755Period.Day } } }];
+  it("retains restrictions beyond matching time windows but allows harmless reordering", () => {
+    const times = "before 08:00 or after 17:00";
+    const dialysis = daily(times + " on dialysis days", [first, last]);
+    const other = daily(times + " on non-dialysis days", [first, last]);
+    expect(api.compareDosages(dialysis, other).status).not.toBe("equivalent");
+    expect(api.compareDosages(daily(times, [first, last]), daily("after 17:00 or before 08:00", [last, first])).status)
+      .toBe("equivalent");
+    expect(api.compareDosages(dialysis, fresh(dialysis)).status).toBe("equivalent");
+  });
+  it("distinguishes independently supplied clock annotations only under exact content", () => {
+    const tagged = (valueString: string) => daily("before 08:00 or after 17:00",
+      [{ ...first, windowExtensions: [{ url: "urn:clinic:shift", valueString }] }, last]);
+    const a = tagged("early"), b = tagged("morning");
+    expect(api.compareDosages(a, b, { mode: "custom", policy: { unknownContent: "exact" } }).status).toBe("different");
+    expect(api.compareDosages(a, b, { mode: "custom", policy: { unknownContent: "ignore" } }).status).toBe("equivalent");
+  });
+  it("renders all the typed bounds of a textless Time without sharing a lead", () => {
+    const row = wire("", [{ ...first, quantity: { value: 15, unit: "min" } },
+      { ...last, and: [{ relation: AdviceRelation.Before, time: "21:00:00" }] }]);
+    const native = importCanonicalCourse(row);
+    for (const input of [row, native, fresh(q755Project(native).fhirNext)]) {
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toMatch(/Reinsert.*ring.*15 minutes before 0?8:00.* or .*after 17:00.* and .*before 21:00/i);
+      expect(text.match(/15 minutes/g)).toHaveLength(1);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toMatch(/15 นาที.*ก่อน.*08:00.*หรือ.*หลัง.*17:00.*และ.*ก่อน.*21:00/);
+    }
+  });
+  it("retains the quantity element ID on a fresh measured clock option", () => {
+    const source = wire("", [{ ...first, quantity: { value: 15, unit: "min" } }, last])[0].extension;
+    const quantity = (parts: Full627159Root.FhirExtension[]): Full627159Root.FhirExtension | undefined => {
+      for (const part of parts) {
+        if (part.url === "quantity") return part;
+        const child = part.extension && quantity(part.extension);
+        if (child) return child;
+      }
+    };
+    // Assemble a new wire tree with an independently identified Quantity.
+    const supplied = fresh(source);
+    quantity(supplied)!.id = "lead";
+    const decoded = api.parseInstructionGraphExtension(supplied)!;
+    expect(decoded.actions[0].args[1].clockAlternatives?.[0].quantity).toMatchObject({ value: 15, unit: "min" });
+    expect(quantity([q755BuildGraph(decoded)!])).toStrictEqual(quantity(supplied));
   });
 });

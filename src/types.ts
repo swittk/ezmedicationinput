@@ -1269,6 +1269,8 @@ export interface AdviceArgument {
   /** Imported field annotations and unknown argument children, retained as FHIR data. */
   sourceExtensions?: FhirExtension[];
   quantity?: {
+    /** Element identity of a supplied graph quantity wrapper. */
+    id?: string;
     value?: number;
     range?: CanonicalDoseRange;
     unit?: string;

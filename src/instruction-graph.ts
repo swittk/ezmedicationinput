@@ -2159,6 +2159,27 @@ function argumentTextFallback(arg: AdviceArgument): string {
 }
 
 export function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
+  // A fresh graph can supply a complete choice without a display label.
+  // Realize each limit using its own governor and optional measured lead.
+  if (arg.clockAlternatives?.length && !arg.text?.trim() && !localizedValue(arg.i18n, locale)) {
+    const adapter = getInstructionActionLocaleAdapter(locale);
+    const words = adapter.joinConditionOperands ? undefined : resolveCourseLanguage(locale);
+    const choices: string[] = [];
+    for (const option of arg.clockAlternatives) {
+      const bounds: string[] = [];
+      for (const limit of option.and?.length ? [option, ...option.and] : [option]) {
+        const selectedTime: AdviceArgument = { role: AdviceArgumentRole.Time, text: limit.time,
+          normalized: limit.time, relation: limit.relation, quantity: limit.quantity };
+        const time = limit.quantity ? translatedQuantity(limit.quantity, locale) : limit.time;
+        const rendered = realizeTimeArgument({ locale, selectedTime, time, timeRelation: limit.relation });
+        if (rendered) bounds.push(rendered);
+      }
+      if (bounds.length) choices.push(bounds.length === 1 ? bounds[0] : words
+        ? bounds.join(words.allSeparator) : adapter.joinConditionOperands!("all", bounds));
+    }
+    if (choices.length) return choices.length === 1 ? choices[0] : words
+      ? choices.join(words.anySeparator) : adapter.joinConditionOperands!("any", choices);
+  }
   // A comparator alone does not identify a numeric administration amount.
   // Keep the original source argument for review instead of displaying
   // a fabricated valueless "at most mg" quantity.
@@ -2246,7 +2267,8 @@ export function translatedArgumentConcept(arg: AdviceArgument, locale: string): 
 /** Ask the selected provider whether this nominal complement is completely
  * represented. Source eligibility and grammatical force stay with the caller. */
 function prefersAuthoredAction(frame: AdviceFrame, locale: string): boolean {
-  return getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument) ?? false;
+  const preferred = getInstructionActionLocaleAdapter(locale).prefersAuthoredAction?.(frame, locale, translatedArgument);
+  return !!preferred && !frame.args.some(arg => arg.clockAlternatives?.length && !arg.text?.trim());
 }
 
 function actionLabel(
@@ -4742,7 +4764,9 @@ function completeDirectGuard(
     let guard = retained ? directGuardTail(directNode.text, retained, separator) : undefined;
     if (!guard) {
       const condition = relation.condition;
-      const label = condition && !("operator" in condition) && localizedValue(condition.i18n, locale)?.trim();
+      const label = condition && !("operator" in condition) &&
+        (localizedValue(condition.i18n, locale)?.trim() ||
+          (baseLanguageTag(sourceLocale) === baseLanguageTag(locale) && condition.text?.trim()));
       const lead = label && localizeAdviceRelation(relation.kind, locale);
       if (lead && label) guard = directGuardTail(directNode.text, lead + separator + label, separator);
     }

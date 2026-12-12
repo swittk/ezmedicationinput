@@ -238,7 +238,9 @@ function appendArgumentQuantity(nested: FhirExtension[], argument: Pick<AdviceAr
       quantity.push(...(simpleQuantityForR5({ comparator: argument.quantity.comparator,
         _comparator: argument.quantity.comparatorElement, extension: extensions })?.extension ?? []));
     }
-    nested.push({ url: "quantity", extension: quantity });
+    const wrapper: FhirExtension = { url: "quantity", extension: quantity };
+    if (argument.quantity.id !== undefined) wrapper.id = argument.quantity.id;
+    nested.push(wrapper);
   }
 }
 
@@ -661,6 +663,7 @@ function parseArgumentQuantity(quantity: FhirExtension): AdviceArgument["quantit
       range: lower !== undefined || upper !== undefined ? { low: lower, high: upper } : undefined,
       unit: units
     };
+    if (quantity.id !== undefined) parsed.id = quantity.id;
     if (comparator) parsed.comparator = comparator;
     if (comparatorElement) parsed.comparatorElement = comparatorElement;
     if (comparatorExtensions) parsed.comparatorExtensions = comparatorExtensions;
