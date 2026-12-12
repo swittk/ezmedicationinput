@@ -2920,8 +2920,16 @@ function scopeSynsem(
       if (refined.some((action, index) => action !== actions[index]))
         target = publishSelectedActionOccurrences(target, target.head.method, refined);
     }
+    // A condition over the same measured head must retain that
+    // head's entire selected weekday restriction.
+    const calendar = target.cont.clinicalAdjunct?.conditionTarget;
     const selected = readings
-      .map(member => selectWithholdingTarget(member, condition!.frames))
+      .map(member => {
+        const owner = selectWithholdingTarget(member, condition!.frames);
+        return owner && calendar?.excludedWeekdays?.length && calendar.dose && owner.target.dose === calendar.dose &&
+          equalStructuredValues(calendar.sourceActionRanges, owner.target.sourceActionRanges)
+          ? { ...owner, target: calendar } : owner;
+      })
       .filter((value): value is HpsgInstructionWithholdingDaughter => Boolean(value));
     if (selected.length) {
       // A postfix withholding predicate closes its actual action daughter.
@@ -3388,15 +3396,23 @@ function localizedStockHead(
     isStockAdditionalInstructionWording(row.text, definition);
 }
 
+/** A temporal nominal may carry its own bounded course. Both source
+ * ranges must match the selected daughters, in their authored order. */
+function completeProcedureTimeRanges(
+  ranges: readonly TextRange[] | undefined, duration?: TextRange
+): ranges is readonly TextRange[] {
+  return ranges?.length === (duration ? 2 : 1) &&
+    (!duration || ranges[0].end <= duration.start &&
+      ranges[1].start === duration.start && ranges[1].end === duration.end);
+}
+
 /** An independent recurrence and its optional course must account
  * for the entire temporal constituent before a procedure can take it. */
 function procedureRecurrence(
   calendar: HpsgSynsem, duration?: TextRange, relative = false, owner?: AdviceFrame
 ): TextRange | undefined {
   const schedule = calendar.head.schedule, temporal = calendar.valence.temporal;
-  return schedule?.period && schedule.periodUnit && schedule.sourceRanges?.length === (duration ? 2 : 1) &&
-      (!duration || schedule.sourceRanges[0].end <= duration.start &&
-        schedule.sourceRanges[1].start === duration.start && schedule.sourceRanges[1].end === duration.end) &&
+  return schedule?.period && schedule.periodUnit && completeProcedureTimeRanges(schedule.sourceRanges, duration) &&
       temporal?.independentCadence && temporal.recurrenceRanges?.length === 1 &&
       schedule.sourceRanges[0].start === temporal.recurrenceRanges[0].start &&
       schedule.sourceRanges[0].end === temporal.recurrenceRanges[0].end &&
@@ -3472,12 +3488,59 @@ function selectedActionCalendarDaughters(
       Object.keys(schedule).every(key => key === "sourceRanges" ||
         key === "relativeAdministrationInterval" || key === "administrationOffsetMinutes")
       ? interval : undefined;
-    const timeRange = recurrence ?? elapsed?.sourceRange;
+    // A signed occurrence already carrying a recurrence can take its
+    // own calendar restriction. The complete adjacent calendar must
+    // be independent of any other dose, event, guard or procedure.
+    const last = targetSign.tokens[targetSign.tokens.length - 1];
+    const edge = schedule && Boolean(weekdays || schedule.boundsStart || schedule.boundsEnd ||
+      schedule.calendarEvents?.length || temporal?.clocks?.length) ? target.valence.instructionActions?.find(frame =>
+      frame.polarity === AdvicePolarity.Negate &&
+      (frame.span.end === last.sourceEnd || weekdays && last.eventAdjunctParticle &&
+        frame.span.end === targetSign.tokens[targetSign.tokens.length - 2]?.sourceEnd) &&
+      frame.args.some(isCadenceArgument) && target.valence.instructionDirectives?.some(d =>
+        d.frame === frame && !d.dependent && d.activityForm !== "nonfinite")) : undefined;
+    // A weekday and its own exact clock restrict the same occurrences.
+    // Their calendar must close before either is made a dose selector.
+    const clock = edge && temporal?.clocks?.length === 1 ? temporal.clocks[0] : undefined;
+    const anchored = clock && !clock.owner && !clock.relation && clock.arguments?.length &&
+      clock.arguments.length === clock.values.length && equalStructuredValues(schedule?.timeOfDay, clock.values) &&
+      clock.arguments.every((point, i) => point.role === AdviceArgumentRole.Time &&
+        point.relation === AdviceRelation.On && point.normalized === clock.values[i] && point.span &&
+        clock.sourceRange.start <= point.span.start && point.span.end <= clock.sourceRange.end) &&
+      schedule?.sourceRanges?.some(range => range.start === clock.sourceRange.start && range.end === clock.sourceRange.end) &&
+      Object.keys(schedule).every(key => key === "sourceRanges" || key === "dayOfWeek" ||
+        key === "attachmentClass" || key === "timeOfDay")
+      ? clock : undefined;
+    const restricted = edge && targetSign.span.end === calendarSign.span.start && schedule &&
+      !calendar.cont.eventSelections?.length && !adjunct && !calendar.cont.guard &&
+      !calendar.valence.instructionCondition && !calendar.valence.instructionConditionAntecedents?.length &&
+      !calendar.cont.coordinationMarker && !calendar.cont.instructionRelationMarkers?.length &&
+      (weekdays && (anchored && constraints!.every(day => day.sourceRange.end <= anchored.sourceRange.start) ||
+       Object.keys(schedule).every(key =>
+        key === "sourceRanges" || key === "dayOfWeek" || key === "attachmentClass")) ||
+       !constraints?.length && (!temporal || duration && Object.keys(temporal).every(key =>
+          key === "durations" || temporal[key as keyof typeof temporal] === undefined)) &&
+        completeProcedureTimeRanges(schedule.sourceRanges, duration) &&
+        (schedule.boundsStart || schedule.boundsEnd || schedule.calendarEvents?.length) &&
+        Object.keys(schedule).every(key => schedule[key as keyof HpsgScheduleFeature] === undefined ||
+          key === "sourceRanges" || key === "boundsStart" || key === "boundsEnd" || key === "calendarEvents" ||
+          duration && (key === "attachmentClass" || key === "duration" || key === "durationMax" || key === "durationUnit")))
+      ? edge : undefined;
+    if (anchored && edge && !weekdays && !calendar.head.method && !calendar.head.dose &&
+        !calendar.valence.instructionActions?.length && !adjunct && targetSign.span.end === calendarSign.span.start &&
+        target.valence.temporal?.constraints?.some(day => day.owner === edge &&
+          day.selectedScope === "procedure" && day.sourceRange.end === edge.span.end)) return null;
+    const timeRange = recurrence ?? elapsed?.sourceRange ?? (restricted && !weekdays ? schedule?.sourceRanges?.[0] : undefined);
     if ((!weekdays && !activityDay && !timeRange) ||
         calendar.head.method || calendar.head.dose || calendar.valence.instructionActions?.length ||
         calendar.valence.site || calendar.valence.prn || calendar.cont.condition ||
         !(targetSign.span.end === calendarSign.span.start || calendarSign.span.end === targetSign.span.start))
       return undefined;
+    // The selected event marker belongs with its weekday nominal.
+    // A separate medication may receive the closed restriction but
+    // cannot collect the marker or compose through the open calendar.
+    if (restricted && (restricted.span.end < last.sourceEnd ||
+        target.head.dose && target.head.dose.attachmentClass !== "procedure")) return null;
     const members = target.valence.instructionWithholding?.map(member =>
       selectWithholdingTarget(member, target.valence.instructionActions, true))
       .filter((member): member is HpsgInstructionWithholdingDaughter => Boolean(member));
@@ -3488,7 +3551,10 @@ function selectedActionCalendarDaughters(
     let action: AdviceFrame | undefined;
     const independent = timeRange && !member && independentNominalDirective(target, context.options);
     const guard = timeRange ? postposedActionCondition(target, !!elapsed) : undefined;
-    if (member) {
+    if (restricted) {
+      if (member && selectedActionOrigin(member.frame) !== selectedActionOrigin(restricted)) return undefined;
+      action = restricted;
+    } else if (member) {
       // A withholding sense view has a recorded constructor input. It is not
       // a license to choose an arbitrary refinement of the same lexical head.
       const predecessor = selectedActionPredecessor(member.frame);
@@ -3546,7 +3612,7 @@ function selectedActionCalendarDaughters(
     }
     const tokens = calendarSign.tokens.filter(token => !/^[,;.!?:]$/u.test(token.original));
     if (!tokens.length) return undefined;
-    const localHead = actions.length === 1 && targetSign.tokens.every(token => /^[,;.!?:]$/u.test(token.original) ||
+    const localHead = !!restricted || actions.length === 1 && targetSign.tokens.every(token => /^[,;.!?:]$/u.test(token.original) ||
       action.span.start <= token.sourceStart && token.sourceEnd <= action.span.end ||
       guard && guard.sourceStart <= token.sourceStart && token.sourceEnd <= guard.sourceEnd);
     if (timeRange) {
@@ -3652,6 +3718,7 @@ function selectedActionCalendarDaughters(
         : { role: AdviceArgumentRole.Time, span, text,
             ...(weekdays ? { relation: AdviceRelation.On } : { authoredPhrase: true as const }) };
     }
+    if (restricted && anchored) calendarEnd = anchored.sourceRange.end;
     const source = { start: Math.min(action.span.start, calendarStart), end: Math.max(action.span.end, calendarEnd) };
     let selectedSourceText = context.sourceText?.(source.start, source.end);
     if (selectedSourceText === undefined || selectedSourceText === null) {
@@ -3668,6 +3735,7 @@ function selectedActionCalendarDaughters(
     }
     let args = choice ? action.args.map(value => value === choice!.previous ? choice!.argument : value)
       : existing.length ? action.args : [...action.args, argument];
+    if (restricted && anchored) args = args.concat(anchored.arguments!);
     if (timeRange && duration && schedule) {
       const text = context.sourceText?.(duration.start, duration.end) ??
         tokens.filter(t => duration.start <= t.sourceStart && t.sourceEnd <= duration.end).map(t => t.original).join(" ");
@@ -3710,6 +3778,14 @@ function selectedActionCalendarDaughters(
         instructionManners: manners.length ? manners : undefined,
         instructions: rows.length ? rows : undefined } };
     }
+    if (restricted)
+      target = publishSelectedActionOccurrences(target, target.head.method, actions.map(replace));
+    // The recurrence alone cannot select a dose. Once the selected
+    // withholding head also owns a weekday, retain its measured selector
+    // for the ordinary calendar recipient agreement.
+    const measured = restricted && weekdays && target.valence.instructionWithholding?.find(value =>
+      selectedActionOrigin(value.frame) === selectedActionOrigin(frame) &&
+      value.target.dose && (!value.requiresNegation || value.targetComplete));
     const bound = (modal || elapsed && guard) && target.head.dose?.actionBinding;
     // Publish the completed Repeat to its own dose binding. A provider
     // can license an Amount without licensing a second scheduled dose.
@@ -3733,7 +3809,9 @@ function selectedActionCalendarDaughters(
         instructionWithholding: target.valence.instructionWithholding?.map(value =>
           (choice ? occurrences.current(value.frame) === action
             : selectedActionOrigin(value.frame) === selectedActionOrigin(frame))
-            ? { ...value, frame, ...(choice || timeRange ? { adviceOnly: true as const } : {}) } : value),
+            ? measured === value ? { ...value, frame, adviceOnly: undefined,
+                ...(anchored ? { target: { ...value.target, timeOfDay: anchored.values.slice() } } : {}) }
+              : { ...value, frame, ...(choice || timeRange || restricted ? { adviceOnly: true as const } : {}) } : value),
         instructions: target.valence.instructions?.map(value => {
           if (!value.frames) return value;
           const frames = value.frames.map(replace);
@@ -3752,7 +3830,7 @@ function selectedActionCalendarDaughters(
             }] };
           return { ...value, frames };
         }) } },
-      calendar: timeRange
+      calendar: timeRange || restricted && !measured
         ? { ...calendar, head: { ...calendar.head, schedule: undefined },
           valence: { ...calendar.valence, temporal: undefined, ...(elapsed ? { relativeInterval: undefined } : {}) } }
         : weekdays
@@ -6871,9 +6949,11 @@ export function selectedMedicationCalendarTarget(
     const actions = synsem.valence.instructionActions;
     return dose.value !== undefined && !!dose.unit && !dose.range && !dose.comparator && !dose.defaulted &&
       target === synsem.cont.clinicalAdjunct?.conditionTarget && !target.members &&
-      !!actions && (composed || actions.length === 1) &&
-      Boolean(synsem.valence.instructionWithholding?.some(daughter => !daughter.adviceOnly &&
+      !!actions && Boolean(synsem.valence.instructionWithholding?.some(daughter => !daughter.adviceOnly &&
         daughter.target.dose === dose && Object.keys(daughter.target).length === 1 &&
+        (composed || actions.length === 1 ||
+          daughter.frame.args.some(arg => isCadenceArgument(arg) &&
+            actions.every(frame => frame.polarity === AdvicePolarity.Negate && frame.args.indexOf(arg) >= 0))) &&
         actions.indexOf(daughter.frame) >= 0 && target.sourceActionRanges?.some(range =>
           range.start === daughter.frame.span.start && range.end === daughter.frame.span.end)));
   }
@@ -7959,6 +8039,12 @@ function independentScheduleDaughters(left: HpsgSynsem, right: HpsgSynsem): bool
   return true;
 }
 
+function signedCalendarOperands(left: HpsgSynsem, right: HpsgSynsem): boolean {
+  const schedule = right.head.schedule;
+  return Boolean((schedule?.boundsStart || schedule?.boundsEnd || schedule?.calendarEvents?.length) &&
+    left.valence.instructionActions?.some(frame => frame.polarity === AdvicePolarity.Negate));
+}
+
 /** Required typed operand classes of the existing schedule refinement constructors. */
 function hasScheduleRefinementOperands(left: HpsgSynsem, right: HpsgSynsem): boolean {
   const leftSchedule = left.head.schedule, rightSchedule = right.head.schedule;
@@ -8299,6 +8385,7 @@ function prepareComplexCombineDaughters(
   const withholdingCalendar = operation === "unify" &&
       (wcRight.valence.relativeInterval && (postposedActionCondition(wcLeft, true) || indicatedRepeatHead(wcLeft.valence.instructionActions?.[0])) ||
        wcRight.valence.temporal?.independentCadence && selectsActionCadence(wcLeft, context.options) ||
+       signedCalendarOperands(wcLeft, wcRight) ||
        wcLeft.valence.temporal?.constraints?.length || wcRight.valence.temporal?.constraints?.length ||
        wcLeft.cont.clinicalAdjunct?.calendarDayCondition || wcRight.cont.clinicalAdjunct?.calendarDayCondition)
     ? selectedActionCalendarDaughters(left, right, wcLeft, wcRight, context)
@@ -8350,7 +8437,7 @@ function prepareCombineDaughters(
   const operation = selectedConstruction.construction.operation;
   if (requiresPreparationUse || operation !== "unify" ||
       ls.valence.opaqueInstruction || rs.valence.opaqueInstruction ||
-      hasScheduleRefinementOperands(ls, rs) ||
+      hasScheduleRefinementOperands(ls, rs) || signedCalendarOperands(ls, rs) ||
       ls.valence.site?.treatmentLocus || ls.head.dose?.actionBinding?.preparation ||
       ls.valence.instructionCoordinations?.length || rs.valence.instructionCoordinations?.length ||
       ls.valence.instructionActions?.length && rs.valence.instructionActions?.length ||

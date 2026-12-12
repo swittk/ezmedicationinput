@@ -12,7 +12,7 @@ import { generalEventOperandClosed } from "./constructions";
 import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
-import { isCadenceArgument, modalRepeatCadence } from "./cadence-argument";
+import { cadenceTimeArgument, isCadenceArgument, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
@@ -5474,6 +5474,25 @@ function eventCalendarTargetMatches(
   }
   if (target.site && (!site || !selectsAnatomicalSite(target.site, site))) return false;
   if (target.dose && dose) {
+    // A weekday exclusion with its own recurrence must select both
+    // the measured amount and the actual recipient's cadence.
+    if (adjunct && target.excludedWeekdays?.length) {
+      const clinical = adjunct.cont.clinicalAdjunct;
+      // A conditional weekday is not an unconditional exclusion, nor
+      // may its predicate apply to administrations on other weekdays.
+      if (clinical?.condition && (!schedule?.dayOfWeek?.length ||
+          !schedule.dayOfWeek.every(day => target.excludedWeekdays!.indexOf(day) >= 0))) return false;
+      const owner = adjunct.valence.instructionWithholding?.find(value =>
+        value.target.dose === target.dose && !value.adviceOnly)?.frame ??
+        clinical?.withholding?.frames.find(frame => target.sourceActionRanges?.some(range =>
+          range.start === frame.span.start && range.end === frame.span.end));
+      const cadence = owner?.args.find(isCadenceArgument);
+      if (cadence) {
+        if (!cadence.coding || !cadence.span || !schedule) return false;
+        const actual = cadenceTimeArgument(schedule, cadence.span, cadence.text).coding;
+        if (!actual || actual.system !== cadence.coding.system || actual.code !== cadence.coding.code) return false;
+      }
+    }
     const sameDose = sameScalarTargetDose(target.dose, dose);
     if (sameDose === undefined && adjunct && (target.excludedWeekdays?.length || target.excludedDates?.length) &&
         selectedMedicationCalendarTarget(target, adjunct)) return false;
