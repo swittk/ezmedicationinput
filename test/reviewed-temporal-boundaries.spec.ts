@@ -4099,7 +4099,29 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
         expect(calculateTotalUnits({ ...query, dosage: input, durationUnit: day, durationValue: 1 }).totalUnits).toBe(count);
       }
     }
-    expect(parseSig("Take 1 tablet once daily before breakfast and dinner").fhir[0].timing?.repeat?.frequency).toBe(1);
+  });
+
+  it("preserves the stated count and refuses extra named meals in a fixed daily schedule", () => {
+    const code = "frequency-clock-count-conflict";
+    for (const [source, frequency, when] of [
+      ["Take 1 tablet once daily before breakfast and dinner", 1, ["ACM", "ACV"]],
+      ["กิน 1 เม็ด วันละครั้ง ก่อนอาหารเช้าและเย็น", 1, ["ACM", "ACV"]],
+      ["Take 1 tablet twice daily before breakfast, lunch and dinner", 2, ["ACM", "ACD", "ACV"]]
+    ] as const) {
+      const parsed = parseSig(source);
+      expect(parsed.fhir[0].timing?.repeat).toMatchObject({ frequency, when });
+      expect(parsed.warnings.filter(text => text.indexOf(code) >= 0)).toHaveLength(1);
+      expect(lintSig(source).items.some(item => item.issues.some(issue => issue.message.indexOf(code) >= 0))).toBe(true);
+      for (const input of views(parsed)) {
+        const conflict = expect.objectContaining({ code });
+        expect(() => nextDueDoses(input, query)).toThrowError(conflict);
+        expect(() => nextDueDosesDetailed(input, query)).toThrowError(conflict);
+        expect(() => calculateTotalUnits({ ...query, dosage: input, durationUnit: day, durationValue: 1 }))
+          .toThrowError(conflict);
+      }
+    }
+    for (const input of views(parseSig("Take 1 tablet once daily before breakfast or dinner")))
+      expect(() => nextDueDoses(input, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
   });
 
   it("partitions the clock and bedtime independently of either breakfast offset", () => {

@@ -2114,7 +2114,7 @@ function buildParseResult(
   // as lint and execution (including PRN and explicit-event exemptions).
   const timing = clause.schedule;
   const clockConflict = dailyClockConflict(administration ?? (timing?.frequency &&
-    (timing.timeOfDay?.length ?? 0) > timing.frequency
+    ((timing.timeOfDay?.length ?? 0) > timing.frequency || (timing.when?.length ?? 0) > timing.frequency)
     ? administrationFromClause(clause, longText, sequence, state.relativePhaseStart, !customLong) : undefined));
   return {
     fhir,
