@@ -4893,7 +4893,8 @@ function refineEventCalendarMembers(
           selected.timing?.schedule.eventAlternatives === schedule.eventAlternatives) : undefined;
     const projections = event && eventAlternativeScheduleProjections(schedule!,
       item.administrationGroup ?? "administration-" + item.sourceRange.start + "-" + item.sourceRange.end);
-    const split = targets?.some(target => target.when?.length) && (schedule?.when?.length ?? 0) > 1;
+    const split = targets?.some(target => target.when?.length && !disjointChoiceWeekdays(target, item)) &&
+      (schedule?.when?.length ?? 0) > 1;
     const clocks = targets?.some(target => target.timeOfDay?.length || target.clockRanges?.length) &&
       (schedule?.timeOfDay?.length ?? 0) > 1 && schedule!.timeOfDay!.every(value =>
         item.synsem.valence.temporal?.clocks?.some(clock => clock.selectedScope === "administration" &&
@@ -5447,13 +5448,19 @@ function closeIncompatibleNominalTargets(value: HpsgUtterance): HpsgUtterance {
   return members ? { ...value, members } : value;
 }
 
+function disjointChoiceWeekdays(target: SelectedCalendarTarget, member: HpsgUtteranceMember): boolean {
+  const days = member.choice && member.synsem.head.schedule?.dayOfWeek;
+  return !!(days?.length && target.excludedWeekdays?.length &&
+    !days.some(day => target.excludedWeekdays!.indexOf(day) >= 0));
+}
+
 function eventCalendarTargetMatches(
   target: SelectedCalendarTarget, member: HpsgUtteranceMember, pair: boolean, adjunct?: HpsgSynsem,
   schedule: HpsgScheduleFeature | undefined = member.synsem.head.schedule
 ): boolean {
   if (adjunct?.cont.eventSelections?.some(event => directionalTargetEvent(target, adjunct, event))) return false;
   const dose = member.synsem.head.dose, site = member.synsem.valence.site;
-  if (target.hasUnconsumedSource || target.allocationUnresolved) return false;
+  if (target.hasUnconsumedSource || target.allocationUnresolved || disjointChoiceWeekdays(target, member)) return false;
   if (!dose) {
     // A calendar exclusion can select an actual scheduled administration
     // even when its Amount is absent. Site and Amount references, quantifiers
@@ -10172,6 +10179,18 @@ function join(
       calendarBinding?.preparation && calendarBinding.administration && successor.synsem.head.schedule?.dayOfWeek?.length &&
       predecessor.synsem.head.schedule?.dayOfWeek?.length)) &&
     pairedWeekdayPositions(predecessor.synsem, successor.synsem);
+  // A second bare weekday can select the same measured administration
+  // and its Time. Both actual day daughters must flank the overt choice.
+  const weekdayChoice = timeAlternative && eventEllipsis && !connective.implicit &&
+    predecessor.synsem.head.dose?.unit && !calendarBinding?.preparation &&
+    !successor.synsem.valence.instructionActions?.length && !successor.synsem.valence.prn &&
+    !hasScheduleKeys(successor.synsem.head.schedule, CONTINUATION_TIME) &&
+    predecessor.synsem.valence.temporal?.constraints?.some(day =>
+      !day.owner && day.value.dayOfWeek?.length && day.value.dayOfWeek === predecessor.synsem.head.schedule?.dayOfWeek &&
+      day.sourceRange.end <= connective.sourceRange.start) &&
+    successor.synsem.valence.temporal?.constraints?.some(day =>
+      !day.owner && day.value.dayOfWeek?.length && day.value.dayOfWeek === successor.synsem.head.schedule?.dayOfWeek &&
+      connective.sourceRange.end <= day.sourceRange.start);
   // A withholding target requires a recipient. An unheaded position
   // must first acquire its Amount and Action through coordination.
   if (weekdayPair && (successor.synsem.cont.clinicalAdjunct?.conditionTarget ||
@@ -10211,7 +10230,7 @@ function join(
       (!nextSite.routeHint || nextSite.routeHint === (recipientSource.head.route?.code ?? previousSite.routeHint ?? recipientSource.head.method.defaultRoute)) ||
       sequential && recipientFragment(latestSuccessorSign) && disjointBodySiteSelections(previousSite, nextSite, "ellipsis") &&
       Boolean(selectedRecipientDelay(predecessor, connective, context)));
-  if (eventEllipsis && !weekdayPair && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
+  if (eventEllipsis && !weekdayPair && !weekdayChoice && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
   const separate = pauseBoundary || sequential && !clockSequenceWithinPhase(predecessor, successor) ||
     connective.kind === "independent";
@@ -10259,7 +10278,11 @@ function join(
     // by this actual antecedent. It cannot default to a course instead.
     const recipient = rightMembers[index].synsem;
     if (recipient.head.schedule?.duration !== undefined && openElapsedComplement(recipient)) return undefined;
-    if (eventEllipsis && index === 0 && connective.kind === "alternative" && !weekdayPair)
+    if (index === 0 && weekdayChoice) {
+      const selected = shareAlternativeTime(rightMembers[index], antecedent, context, undefined, true);
+      const cadence = shareSchedule(selected, antecedent, CADENCE, context);
+      rightMembers[index] = shareSchedule(cadence, antecedent, CONTINUATION_TIME, context);
+    } else if (eventEllipsis && index === 0 && connective.kind === "alternative" && !weekdayPair)
       rightMembers[index] = shareAlternativeTime(rightMembers[index], antecedent, context, undefined, alternativeSlot);
   }
   if (alternativeSlot && rightMembers[0].synsem.valence.prn?.enabled) {
@@ -11461,8 +11484,27 @@ function extend(
       else { domainEnd = link.from; break; }
     }
   }
-  const measuredOwner = distribute && entirePhrase
+  let measuredOwner = distribute && entirePhrase
     ? measuredManipulationRecipient(adjunct, value.members, domainStart, domainEnd) : undefined;
+  // The actual weekday and position can select one measured recipient
+  // inside the choice. Only that branch owns the complete warning.
+  const selectedDay = distribute && targets === eventTargets && targets?.length === 1 && targets[0];
+  const choice = value.members[edge].choice;
+  if (choice && !choice.nested && selectedDay && selectedDay.excludedWeekdays?.length &&
+      !selectedDay.dose && !selectedDay.quantifier && !selectedDay.site &&
+      adjunct.synsem.valence.instructionActions?.length === 1) {
+    let match: number | undefined;
+    for (let i = domainStart; i <= domainEnd; i++) {
+      const item = value.members[i];
+      if (item.phase !== phase) continue;
+      if (item.choice?.groupId !== choice.groupId || !item.synsem.head.schedule?.dayOfWeek?.length ||
+          !item.synsem.head.dose || item.choice.nested) { match = undefined; break; }
+      if (!eventCalendarTargetMatches(selectedDay, item, false, adjunct.synsem)) continue;
+      if (match !== undefined) { match = undefined; break; }
+      match = i;
+    }
+    if (match !== undefined) measuredOwner = match;
+  }
   if (measuredOwner !== undefined) domainStart = domainEnd = measuredOwner;
   let targetHasBoth = false;
   if (targets) {
