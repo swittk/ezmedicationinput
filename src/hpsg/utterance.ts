@@ -1,3 +1,4 @@
+import { resolveAdviceRelationSurface } from "../relation-terminology";
 import { hasProcedureSpan, procedureRun, selectedLocalSite } from "./procedure-spans";
 import { closedAdjunctDependencies } from "./adjunct-dependencies";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
@@ -13289,6 +13290,24 @@ function extend(
     targets[0] === eventTargets[0] && targets[0];
   const choice = value.members[edge].choice;
   const singleAction = adjunct.synsem.valence.instructionActions?.length === 1;
+  // An unscheduled measured Amount can select its immediately governed
+  // weekday. The following conditional cannot also take that same Day
+  // as a fronted exclusion. A separate delimiter leaves both readings.
+  if (headSide === "left" && singleAction && !choice && conditionalTargets?.length === 1 &&
+      conditionalTargets[0].excludedWeekdays?.length && !conditionalTargets[0].when?.length &&
+      !value.members[edge].synsem.head.schedule && value.members[edge].synsem.head.dose?.unit) {
+    const frame = adjunct.synsem.valence.instructionActions![0], time = frame.args[0];
+    const head = intrinsicActionDirective(frame)?.head;
+    const range = doseSource(memberSigns.get(value.members[edge])!);
+    if (range && head && time?.role === AdviceArgumentRole.Time && time.relation === AdviceRelation.On &&
+        time.span && time.span.start >= range.end && time.span.end <= head.start &&
+        frame.args.length === 1 && time.span.start === frame.span.start) {
+      // The On governor can project on either adjacent sign.
+      const i = adjunct.tokens[0].sourceStart === time.span.start ? adjunct.span.start - 1 : adjunct.span.start;
+      if (context.tokens[i - 1]?.sourceEnd === range.end && context.tokens[i + 1]?.sourceStart === time.span.start &&
+          resolveAdviceRelationSurface(normalizeTokenLower(context.tokens[i])) === AdviceRelation.On) return undefined;
+    }
+  }
   let deferredPosition = false;
   let allocationOwner: number | undefined;
   if (choice && !choice.nested && selectedDay && selectedDay.excludedWeekdays?.length &&
