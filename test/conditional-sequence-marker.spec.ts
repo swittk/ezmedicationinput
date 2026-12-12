@@ -117,3 +117,26 @@ it("keeps a negative activity list together without dosing its measured member",
     expect(formatSig(input, "long", en)).toBe("No smoking or driving if dizzy. Take 1 tablet orally once daily.");
   }
 });
+
+it("keeps a nominal prohibition through a second activity and closes it before an independent call", () => {
+  for (const input of views("No water or driving and call the clinic.")) {
+    expect(formatSig(input, "long", en)).toBe("No water; do not drive; call the clinic.");
+    expect(formatSig(input, "long", th)).toBe("ห้ามดื่มน้ำ; ห้ามขับรถ. โทรติดต่อคลินิก.");
+  }
+});
+
+it("keeps the cadence on a prohibited activity beside a different prescribed dose", () => {
+  const query = { from, orderedAt: from, timeZone: "UTC", eventClock: { HS: "22:00" }, limit: 2 };
+  const warning = "No water or taking 1 tablet daily.";
+  for (const input of views(warning)) {
+    expect(formatSig(input, "long", th)).toBe("ห้ามดื่มน้ำ; ห้ามรับประทาน 1 เม็ดวันละครั้ง.");
+    expect(nextDueDoses(input, query)).toEqual([]);
+  }
+  const dose = "Take 2 capsules at bedtime.";
+  for (const source of [warning + " " + dose, dose + " " + warning]) {
+    for (const input of views(source)) {
+      expect(formatSig(input, "short", en)).toBe("2 cap PO HS");
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T22:00:00+00:00", "2027-01-02T22:00:00+00:00"]);
+    }
+  }
+});
