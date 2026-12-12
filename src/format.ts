@@ -89,13 +89,14 @@ export function alternateDayEvent(
   return event === EventTiming.Night || event === EventTiming.Morning ? event : undefined;
 }
 
-/** Daily recurrence applies to every explicit clock, not one occurrence in total.
- * Presentation may say "daily at ..." without rewriting the stored frequency.
- * Explicit ranges and counts other than one retain their authored summary.
+/** A clock list may supply the positions for a daily interval. Preserve
+ * an explicit once-per-day count even when it conflicts with the list
+ * or limits the number of optional administrations.
  * @param schedule Typed timing to realize; source text is never inspected.
  */
 export function hasDailyRecurrenceAcrossClocks(schedule: CanonicalScheduleExpr | undefined): boolean {
   if (!schedule || schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
+      schedule.frequency !== undefined && schedule.period === 1 && schedule.periodUnit === FhirPeriodUnit.Day ||
       (schedule.period !== undefined && schedule.period !== 1)) return false;
   const daily = schedule.frequency === 1 && schedule.periodUnit === FhirPeriodUnit.Day ||
     schedule.timingCode === "QD" &&

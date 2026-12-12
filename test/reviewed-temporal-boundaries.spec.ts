@@ -4195,6 +4195,78 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
     }
   });
 
+  it("uses optional daily clocks and meals only within the PRN allowance", () => {
+    for (const [source, early, late] of [
+      ["Take 1 tablet once daily at 08:00 and 20:00 as needed for pain", "08:00", "20:00"],
+      ["กิน 1 เม็ด วันละครั้ง เวลา 08:00 และ 20:00 เมื่อปวด", "08:00", "20:00"],
+      ["Take 1 tablet once daily before breakfast and dinner as needed for pain", "07:30", "18:00"],
+      ["กิน 1 เม็ด วันละครั้ง ก่อนอาหารเช้าและเย็น เมื่อปวด", "07:30", "18:00"]
+    ]) {
+      for (const input of views(parseSig(source))) {
+        const saved = structuredClone(input);
+        const options = { ...query, timeZone: "Asia/Bangkok", orderedAt: "2027-01-01T00:00:00+07:00",
+          from: "2027-01-01T00:00:00+07:00", limit: 2 };
+        const morning = "2027-01-01T" + early + ":00+07:00";
+        const next = "2027-01-02T" + early + ":00+07:00";
+        expect(nextDueDoses(input, options)).toEqual([morning, next]);
+        const later = { ...options, from: "2027-01-01T11:00:00+07:00" };
+        expect(nextDueDoses(input, later)).toEqual(["2027-01-01T" + late + ":00+07:00", next]);
+        const recorded = { ...later, priorDoseTimes: [morning] };
+        expect(nextDueDoses(input, recorded)[0]).toBe(next);
+        const detail = nextDueDosesDetailed(input, recorded)[0];
+        expect(detail).toMatchObject({ time: next, asNeeded: true, source: { administrationIndex: 0 } });
+        expect(detail.administration.schedule?.recurrence?.occurrenceCap).toBeUndefined();
+        expect(calculateTotalUnits({ ...options, dosage: input, durationUnit: day, durationValue: 7 }))
+          .toMatchObject({ totalUnits: 7, quantityKind: "maximum" });
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("once daily");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("วันละครั้ง");
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  });
+
+  it("checks daily PRN frequency and the authored occurrence limit at the same admission", () => {
+    for (const [period, periodUnit, max, units, expected] of [
+      [1, FhirPeriodUnit.Week, 3, 3, ["04", "05", "06", "11"]],
+      [3, FhirPeriodUnit.Hour, 1, 7, ["04", "05", "06", "07"]],
+      [1, day, 2, 7, ["04", "05", "06", "07"]]
+    ] as const) {
+      const occurrenceCap = { period, periodUnit, max };
+      const member: Member = { ...amount(1), asNeeded: true, schedule: { recurrence: {
+        ...daily, clocks: ["08:00:00", "20:00:00"], occurrenceCap } } };
+      const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [member] }] };
+      const start = "2027-01-04T00:00:00Z";
+      const options = { ...query, from: start, orderedAt: start };
+      for (const input of [member, ...forms(course)]) {
+        const saved = structuredClone(input);
+        const due = expected.map(d => "2027-01-" + d + "T08:00:00+00:00");
+        expect(nextDueDoses(input, options)).toEqual(due);
+        const details = nextDueDosesDetailed(input, options);
+        expect(details.map(d => d.time)).toEqual(due);
+        expect(details[0].administration.schedule?.recurrence?.occurrenceCap).toEqual(occurrenceCap);
+        expect(calculateTotalUnits({ ...options, dosage: input, durationUnit: day, durationValue: 7 }))
+          .toMatchObject({ totalUnits: units, quantityKind: "maximum" });
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  });
+
+  it("keeps the PRN limit when optimizing a dose range under a separate tablet ceiling", () => {
+    const member: Member = {
+      kind: "administration", asNeeded: true,
+      amounts: [{ range: { low: { value: 1, unit: "tab" }, high: { value: 2, unit: "tab" } } }],
+      limits: [{ scope: "period", amount: { value: 3, unit: "tab" }, period: { value: 1, unit: "d" } }],
+      schedule: { recurrence: { ...daily, clocks: ["08:00:00", "20:00:00"],
+        occurrenceCap: { period: 1, periodUnit: FhirPeriodUnit.Week, max: 3 } } }
+    };
+    const start = "2027-01-04T00:00:00Z";
+    for (const dosage of forms({ kind: "course", stages: [{ administrations: [member] }] })) {
+      const options = { ...query, dosage, from: start, orderedAt: start, durationUnit: day };
+      expect(calculateTotalUnits({ ...options, durationValue: 2 }).totalUnits).toBe(4);
+      expect(calculateTotalUnits({ ...options, durationValue: 1, priorDoseTimes: ["2027-01-04T07:00:00Z"] }).totalUnits).toBe(0);
+    }
+  });
+
   it("partitions the clock and bedtime independently of either breakfast offset", () => {
     const choice = "30 minutes before or 1 hour after breakfast";
     for (const tail of [choice + ", at 2 pm, and at bedtime", "at 2 pm, at bedtime, and " + choice]) {

@@ -1,4 +1,4 @@
-import { dailyClockConflict, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor,
+import { dailyClockConflict, excessDailyPositions, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor,
   isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset } from "../timing-summary";
 /** Version-neutral medication execution kernel. All interchange decoding
  * happens in adapters/canonical-course. Calendar, count, phase and supply
@@ -2848,10 +2848,10 @@ function applyQuantityCaps<T extends Occurrence>(
   zone: string,
   limit: number,
   occurrence?: CanonicalOccurrenceCapExpr,
-  rangeMember?: CanonicalAdministration,
+  ledgerMember?: CanonicalAdministration,
   context?: MedicationContext
 ): T[] {
-  if (rangeMember) {
+  if (ledgerMember) {
     const prior = (priorDoseTimes ?? []).map(time => coerceDate(time, "priorDoseTimes").getTime());
     if (prior.length > 1) prior.sort((a, b) => a - b);
     const accept = chronologicalCapAcceptor(prior, zone, context, false, false);
@@ -2860,7 +2860,7 @@ function applyQuantityCaps<T extends Occurrence>(
     for (let serial = 0; serial < candidates.length; serial++) {
       const candidate = candidates[serial];
       const iso = occurrenceTime(candidate);
-      if (accept({ at: Date.parse(iso), iso, key: "range", member: rangeMember, quota, serial }))
+      if (accept({ at: Date.parse(iso), iso, key: "member", member: ledgerMember, quota, serial }))
         accepted.push(candidate);
       if (quota.remaining === 0) break;
     }
@@ -3695,7 +3695,7 @@ function datedSuccessorBoundary(
   }
   const execution = { ...successor, phaseOrigin: undefined, phaseStart: undefined, phaseEnd: undefined,
     phaseOriginIssue: undefined, phasePredecessors: undefined, predicate: successor.calendarPredicate };
-  const first = nextDueDoses(execution, {
+  const first = dueTimes(execution, {
     ...options, from: bounds.start, orderedAt: bounds.nominalStart, timeZone: zone, limit: 1,
     // This is the independently authored phase opening, not the next query
     // opportunity after prior use. History still belongs to actual execution.
@@ -5149,7 +5149,8 @@ interface ChronologicalCapPolicy {
   caps: ExecutableQuantityCap[];
   heads: number[];
   range?: ExecutableDoseRange;
-  occurrence?: CanonicalOccurrenceCapExpr;
+  occurrence?: AdmissionCap;
+  daily?: { day: number; remaining: number; prior?: Map<number, number> };
   occurrenceKey?: string;
   occurrenceUsed: number;
   /** Generated occurrences belong to this member, unlike shared quantities. */
@@ -5602,6 +5603,25 @@ function chronologicalCapAcceptor(
     const policy = memberPolicy(event, state);
     const { caps, heads } = policy, memberRange = policy.range;
     const quantityCaps = memberRange?.caps;
+    // A daily PRN frequency can coexist with a different occurrence period.
+    // Reuse the calendar quota so ranged supply and chronological selection
+    // charge the very same day, including already recorded administrations.
+    const dailyMax = policy.occurrence?.[prnDailyMaximum];
+    if (dailyMax !== undefined) {
+      const day = getLocalDayNumber(new Date(event.at), zone);
+      if (policy.daily?.day !== day) {
+        let counts = policy.daily?.prior;
+        if (!counts && prior.length) {
+          counts = new Map<number, number>();
+          for (const time of prior) {
+            const key = getLocalDayNumber(new Date(time), zone);
+            counts.set(key, (counts.get(key) ?? 0) + 1);
+          }
+        }
+        policy.daily = { day, prior: counts, remaining: Math.max(0, dailyMax - (counts?.get(day) ?? 0)) };
+      }
+      event.calendarAllowance = policy.daily;
+    }
     if (state.rangePlan) {
       state.rangePlan.candidates.push(event);
       if (!state.rangePlan.quotas.has(allowance))
@@ -6898,7 +6918,53 @@ function advanceInitialStageCompletion<T extends NextDueDoseOptions>(
   return { ...options, initialStageCompletion: advance(initial, anchor) };
 }
 
+// A second period (e.g. three times per week) must share the same
+// admission decision with the daily cadence. Keep it local to execution.
+const prnDailyMaximum = Symbol("prnDailyMaximum");
+type AdmissionCap = CanonicalOccurrenceCapExpr & { [prnDailyMaximum]?: number };
+
+/** Optional clocks retain the choice of which dose to take. The exact
+ * daily frequency limits admitted administrations on the local calendar.
+ * Apply once at the public boundary, before any uncapped candidate scan. */
+function prnMemberForExecution(member: CanonicalAdministration, detail?: DetailedExecution): CanonicalAdministration {
+  if (!member.asNeeded || !excessDailyPositions(member)) return member;
+  const repeat = member.schedule!.recurrence!;
+  const max = positiveInteger(repeat.frequency);
+  if (!max) return member;
+  const cap = repeat.occurrenceCap;
+  const daily = cap?.period === 1 && cap.periodUnit === DurationUnit.Day;
+  if (daily && cap.max <= max) return member;
+  const occurrenceCap: AdmissionCap = cap && !daily
+    ? { ...cap, [prnDailyMaximum]: max }
+    : { max, period: 1, periodUnit: DurationUnit.Day };
+  const execution = { ...member, schedule: { ...member.schedule, recurrence: { ...repeat, occurrenceCap } } };
+  if (detail) detail.owners.set(execution, dueOwner(detail, member));
+  return execution;
+}
+
+function prnExecutionInput(input: CanonicalScheduleInput, detail?: DetailedExecution): CanonicalScheduleInput {
+  if (Array.isArray(input)) input = courseFromCanonicalRows(input);
+  if (!("stages" in input)) return prnMemberForExecution(input as CanonicalAdministration, detail);
+  let stages: CanonicalStage[] | undefined;
+  for (let i = 0; i < input.stages.length; i++) {
+    const step = input.stages[i];
+    let members: CanonicalAdministration[] | undefined;
+    for (let j = 0; j < step.administrations.length; j++) {
+      const item = step.administrations[j];
+      if (!item.asNeeded) continue;
+      const prepared = prnMemberForExecution(item, detail);
+      if (prepared !== item) (members ??= step.administrations.slice())[j] = prepared;
+    }
+    if (members) (stages ??= input.stages.slice())[i] = { ...step, administrations: members };
+  }
+  return stages ? { ...input, stages } : input;
+}
+
 export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDoseOptions): string[] {
+  return dueTimes(prnExecutionInput(dosage), options);
+}
+
+function dueTimes(dosage: CanonicalScheduleInput, options: NextDueDoseOptions): string[] {
   return scheduleDue(dosage, options) as string[];
 }
 
@@ -6928,7 +6994,7 @@ export function nextDueDosesDetailed(dosage: CanonicalScheduleInput, options: Ne
     scalar = dueOwner(detail, administration);
     detail.owners.set(administration, scalar);
   }
-  return scheduleDue(dosage, options, detail).map(value => {
+  return scheduleDue(prnExecutionInput(dosage, detail), options, detail).map(value => {
     const occurrence = typeof value === "string" ? undefined : value;
     const { administration, source } = occurrence?.owner ?? scalar!;
     return {
@@ -7160,7 +7226,7 @@ function scheduleDue(
     const range = hasAuthoredQuantityRange(one)
       ? executableDoseRange(one, capContext, requireExactPeriod) : undefined;
     const quantityCaps = range?.caps ?? executableQuantityCaps(one, capContext, false, requireExactPeriod);
-    const occurrenceCap = getTimingOccurrenceCap(one.schedule?.recurrence);
+    const occurrenceCap: AdmissionCap | undefined = getTimingOccurrenceCap(one.schedule?.recurrence);
     // The cap is an allowance for *administered* doses, not for candidate
     // opportunities. Remove it while evaluating exclusions and conditions,
     // then apply it to the accepted administrations below.
@@ -7255,7 +7321,7 @@ function scheduleDue(
         timeZone,
         maximumEligible ?? limit,
         occurrenceCap,
-        range ? one : undefined,
+        range || occurrenceCap?.[prnDailyMaximum] ? one : undefined,
         capContext
       );
       // Date queries after the treatment start must not count prior accepted
@@ -7587,10 +7653,10 @@ function nextDueDosesSingle(
   const range = hasAuthoredQuantityRange(dosage)
       ? executableDoseRange(dosage, capContext, requireExactPeriod) : undefined;
   const quantityCaps = range?.caps ?? executableQuantityCaps(dosage, capContext, false, requireExactPeriod);
-  if (quantityCaps.length) {
+  const occurrence: AdmissionCap | undefined = getTimingOccurrenceCap(dosage.schedule?.recurrence);
+  if (quantityCaps.length || occurrence?.[prnDailyMaximum]) {
     const requestLimit = Math.floor(limit);
     let candidateLimit = Math.min(10000, Math.max(16, requestLimit * 4));
-    const occurrence = getTimingOccurrenceCap(dosage.schedule?.recurrence);
     const unsafeguarded: CanonicalAdministration = withoutOccurrenceCap({
       ...dosage,
       limits: dosage.limits?.filter((limit) => limit.scope !== "period"),
@@ -7606,7 +7672,7 @@ function nextDueDosesSingle(
         timeZone,
         requestLimit,
         occurrence,
-        range ? dosage : undefined,
+        range || occurrence?.[prnDailyMaximum] ? dosage : undefined,
         capContext
       );
       if (accepted.length >= requestLimit || candidates.length < candidateLimit || candidateLimit >= 10000)
@@ -7614,8 +7680,7 @@ function nextDueDosesSingle(
       candidateLimit = Math.min(10000, candidateLimit * 2);
     }
   }
-  const occurrenceCap = getTimingOccurrenceCap(dosage.schedule?.recurrence);
-  if (occurrenceCap) {
+  if (occurrence) {
     const requestedLimit = Math.floor(limit);
     let candidateLimit = Math.min(10000, Math.max(16, requestedLimit * 4));
     while (true) {
@@ -7627,7 +7692,7 @@ function nextDueDosesSingle(
       } as PhaseCountOptions, detail);
       const capped = applyOccurrenceCap(
         unrecordedCountCandidates(uncapped, options),
-        occurrenceCap,
+        occurrence,
         options.priorDoseTimes,
         timeZone,
         requestedLimit
@@ -10556,7 +10621,7 @@ function calculateTotalUnitsSingle(
       patientInstruction: undefined,
       schedule: { ...dosage.schedule, explicitEvents: undefined, code: undefined, recurrence: maximumRepeat },
     };
-    const upperBoundTimes = nextDueDoses(maximumDosage, {
+    const upperBoundTimes = dueTimes(maximumDosage, {
       ...options,
       quantityEstimation: true,
       from: countFrom,
@@ -11070,7 +11135,7 @@ function requireResolvedSuccessorSupplyWindow(
       const current = administrationAtResolvedOrigin(member.administration, member.recurrenceOrigin);
       // Untimed capacity is inspected below; an empty due list cannot prove zero supply.
       if (hasUntimedSupplyCapacity(current)) continue;
-      const first = nextDueDoses(current, query)[0];
+      const first = dueTimes(current, query)[0];
       if (!first) continue;
       const at = Date.parse(first);
       if (endpoint) {
@@ -11099,7 +11164,7 @@ function requireResolvedSuccessorSupplyWindow(
       }
       if (at >= queryStart.getTime() && at < end.getTime()) throw unresolved();
       if (at < queryStart.getTime() && end > queryStart) {
-        const within = nextDueDoses(current, { ...query, from: queryStart })[0];
+        const within = dueTimes(current, { ...query, from: queryStart })[0];
         if (within && Date.parse(within) < end.getTime()) throw unresolved();
       }
     }
@@ -11717,7 +11782,8 @@ function requireCourseSupplyTimeZone(options: Pick<CanonicalSupplyOptions, "time
 }
 export function calculateTotalUnits(options: CanonicalSupplyOptions): TotalUnitsResult {
   const clockReview: NonNullable<PhaseCountOptions["clockReview"]> = {};
-  const result = calculateSupply({ ...options, clockReview } as CanonicalSupplyOptions);
+  const result = calculateSupply({ ...options,
+    dosage: options?.dosage && prnExecutionInput(options.dosage), clockReview } as CanonicalSupplyOptions);
   if (clockReview.coincident) {
     result.quantityKind ??= "scheduled";
     result.explanation = (result.explanation ? result.explanation + " " : "") +
@@ -12096,7 +12162,7 @@ function successorIntervalStart(
     candidateOptions.prnOpportunityFrom = undefined;
     candidateOptions.explicitEventStatus = undefined;
     candidateOptions.roundingLimits = undefined;
-    const first = nextDueDoses({
+    const first = dueTimes({
       kind: "administration", delayMinutes: dosage.delayMinutes,
       excludedDates: dosage.excludedDates, excludedWeekdays: dosage.excludedWeekdays,
       additionalInstructions: dosage.additionalInstructions, schedule: candidateSchedule,
@@ -12172,7 +12238,7 @@ function explicitAdministrationCompletion(
   const consumed = Math.floor(used ?? 0);
   const priorCount = count !== undefined ? used : undefined;
   const from = query && (consumed > 0 || priorCount !== undefined) && query > eligibleFrom ? query : eligibleFrom;
-  const due = nextDueDoses(localAdmission ? raw : withoutOccurrenceCap(raw), { ...options, from, orderedAt: start,
+  const due = dueTimes(localAdmission ? raw : withoutOccurrenceCap(raw), { ...options, from, orderedAt: start,
     candidateOnly: true, explicitEventStatus: eventStatus,
     priorCount, priorDoseTimes: localAdmission ? options.priorDoseTimes : undefined,
     limit: 10000 } as PhaseCountOptions);

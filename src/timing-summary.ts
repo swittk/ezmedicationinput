@@ -9,19 +9,29 @@ import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./h
 /** Count distinct clocks and daily events separately. A clock can
  * qualify an event. A PRN ceiling or event list need not use every opportunity. */
 export function dailyClockConflict(member: CanonicalAdministration | undefined): string | undefined {
-  const timing = member?.schedule, repeat = timing?.recurrence;
+  if (!member || member.asNeeded) return undefined;
+  const excess = excessDailyPositions(member);
+  if (excess === "clocks")
+    return "Unresolved schedule (frequency-clock-count-conflict). More distinct clocks than prescribed daily doses. Confirm the times or daily count before execution.";
+  if (excess === "events")
+    return "Unresolved schedule (frequency-clock-count-conflict). More distinct daily events than prescribed doses. Confirm the events or daily count before execution.";
+  return undefined;
+}
+
+/** For PRN these positions are opportunities within the daily allowance. */
+export function excessDailyPositions(member: CanonicalAdministration): "clocks" | "events" | undefined {
+  const timing = member.schedule, repeat = timing?.recurrence;
   if (!repeat?.frequency || (repeat.clocks?.length ?? 0) <= repeat.frequency &&
       (repeat.anchors?.length ?? 0) <= repeat.frequency ||
       repeat.period !== 1 || repeat.periodUnit !== "d" ||
       repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
       repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
-      member?.asNeeded || timing?.explicitEvents?.length) return undefined;
+      timing?.explicitEvents?.length) return undefined;
   if (repeat.clocks && repeat.clocks.length > repeat.frequency) {
     const times = new Set<string>();
     for (const time of repeat.clocks) {
       times.add(normalizeClock(time));
-      if (times.size > repeat.frequency)
-        return "Unresolved schedule (frequency-clock-count-conflict). More distinct clocks than prescribed daily doses. Confirm the times or daily count before execution.";
+      if (times.size > repeat.frequency) return "clocks";
     }
   }
   if (repeat.anchors && repeat.anchors.length > repeat.frequency) {
@@ -31,8 +41,7 @@ export function dailyClockConflict(member: CanonicalAdministration | undefined):
     const events = new Set<EventTiming>();
     for (const anchor of repeat.anchors) {
       if (INFERABLE_DAILY_EVENT_TIMINGS.has(anchor)) events.add(anchor);
-      if (events.size > repeat.frequency)
-        return "Unresolved schedule (frequency-clock-count-conflict). More distinct daily events than prescribed doses. Confirm the events or daily count before execution.";
+      if (events.size > repeat.frequency) return "events";
     }
   }
   return undefined;
