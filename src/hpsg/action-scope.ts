@@ -40,7 +40,8 @@ export function pendingRepeatCadence(s: HpsgSynsem, first: AdviceFrame, end: num
   const nominal = first.args[0];
   return first.predicate.semanticClass === "repeat" && first.force === AdviceForce.Sequence &&
     first.polarity !== AdvicePolarity.Negate && !s.valence.prn && !s.cont.scopedAdministrations?.length &&
-    (!nominal || first.args.length === 1 && (nominal.role === AdviceArgumentRole.Amount || repeatObject(nominal))) &&
+    (!nominal || first.args.length === 1 && (nominal.role === AdviceArgumentRole.Amount || repeatObject(nominal)) ||
+      elapsedRepeatHead(first)) &&
     !!s.valence.temporal?.recurrenceRanges?.some(range => first.span.end <= range.start && range.end <= end);
 }
 
@@ -499,7 +500,10 @@ export function selectedReviewOnlyFollowUp(
     const choice = !modal && action.args.some(isCadenceArgument) &&
       synsem.valence.instructionCoordinations?.some(edge => edge.coordination === "disjunction" &&
         occurrences.current(edge.left) === action);
-    const cadence = modal ? modalRepeatCadence(action) : choice && action.args.find(isCadenceArgument);
+    // A disjoined Repeat can have both an elapsed complement and
+    // a cadence. The first of them closes its optional direct nominal.
+    const cadence = modal ? modalRepeatCadence(action) : choice &&
+      action.args.find(arg => isCadenceArgument(arg) || isElapsedRepeatReference(arg));
     if (modal && action.args.length === 1 && (measuredModalRepeat(action) || repeatMedicationReference(action.args[0]))) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
       if (prior && prior.end <= action.span.start) return true;

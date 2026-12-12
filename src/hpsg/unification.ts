@@ -3377,7 +3377,7 @@ function localizedStockHead(
 
 /** An independent recurrence and its optional course must account
  * for the entire temporal constituent before a procedure can take it. */
-function procedureRecurrence(calendar: HpsgSynsem, duration?: TextRange): TextRange | undefined {
+function procedureRecurrence(calendar: HpsgSynsem, duration?: TextRange, relative = false): TextRange | undefined {
   const schedule = calendar.head.schedule, temporal = calendar.valence.temporal;
   return schedule?.period && schedule.periodUnit && schedule.sourceRanges?.length === (duration ? 2 : 1) &&
       (!duration || schedule.sourceRanges[0].end <= duration.start &&
@@ -3386,7 +3386,9 @@ function procedureRecurrence(calendar: HpsgSynsem, duration?: TextRange): TextRa
       schedule.sourceRanges[0].start === temporal.recurrenceRanges[0].start &&
       schedule.sourceRanges[0].end === temporal.recurrenceRanges[0].end &&
       Object.keys(schedule).every(key => schedule[key as keyof HpsgScheduleFeature] === undefined ||
-        duration && (key === "duration" || key === "durationMax" || key === "durationUnit" || key === "attachmentClass") ||
+        duration && (key === "attachmentClass" || (relative
+          ? key === "relativeAdministrationInterval" || key === "administrationOffsetMinutes"
+          : key === "duration" || key === "durationMax" || key === "durationUnit")) ||
         key === "sourceRanges" || key === "frequency" || key === "frequencyMax" ||
         key === "period" || key === "periodMax" || key === "periodUnit" || key === "timingCode") &&
       Object.keys(temporal).every(key => temporal[key as keyof typeof temporal] === undefined ||
@@ -8133,12 +8135,12 @@ function dependentRepeatCadence(
   const edge = selectedActionLink(prior, first, other) ?? selectedActionLink(target, first, other);
   if (!edge || edge.implicit || edge.coordination !== "disjunction" ||
       !pendingRepeatCadence(target, first, edge.sourceRange.start) || !procedureOperand(target, other)) return;
-  const completed = procedureCadenceArgument(right, left, target, prior, first, first.span, edge.sourceRange.start, context);
+  const completed = procedureCadenceArgument(right, left, target, prior, first, first.span, edge.sourceRange.start, context, true);
   if (!completed || completed === first) return;
-  const repeat = selectedRepeatAmount(completed, right, context) ?? completed;
+  const repeat = selectedRepeatAmount(completed, right, context, completed.args.find(isCadenceArgument)) ?? completed;
   const selected = publishSelectedActionOccurrences(target, target.head.method, [repeat, other]);
   return { ...selected, head: { ...selected.head, schedule: undefined },
-    valence: { ...selected.valence, temporal: undefined } };
+    valence: { ...selected.valence, temporal: undefined, relativeInterval: undefined } };
 }
 
 function prepareComplexCombineDaughters(
@@ -8500,7 +8502,7 @@ function independentProcedureHead(
  * cannot simultaneously satisfy the procedure's Time slot. */
 function procedureCadenceArgument(
   left: HpsgSign, right: HpsgSign, prior: HpsgSynsem, next: HpsgSynsem, frame: AdviceFrame,
-  head: TextRange, endOfProcedure: number, context: HpsgUnificationContext
+  head: TextRange, endOfProcedure: number, context: HpsgUnificationContext, dependentRepeat = false
 ): AdviceFrame | undefined {
   if (!context.sourceText) return frame;
   // The same Time cannot be donated to the dose by first combining
@@ -8508,9 +8510,20 @@ function procedureCadenceArgument(
   const local = (range: TextRange) => head.end <= range.start && range.end <= endOfProcedure &&
     !frame.args.some(arg => arg.span!.start < range.end && range.start < arg.span!.end);
   const schedule = prior.head.schedule, temporal = prior.valence.temporal;
-  const duration = temporal?.durations?.length === 1 && temporal.durations[0].kind === "duration" &&
-    !temporal.durations[0].selectedScope && schedule?.duration && schedule.durationUnit ? temporal.durations[0] : undefined;
-  const recurrence = procedureRecurrence(prior, duration?.sourceRange);
+  // The recurrence and its elapsed offset can arrive together. Only
+  // a dependent Repeat can take the interval here. Keep course origins
+  // and any other schedule fields on their own construction.
+  const single = temporal?.durations?.length === 1 ? temporal.durations[0] : undefined;
+  const interval = dependentRepeat && prior.valence.relativeInterval;
+  const measure = schedule?.relativeAdministrationInterval;
+  const elapsed = interval && measure && single?.kind === "relative-interval" &&
+    !single.selectedScope && !single.phaseOrigin && !single.treatmentOrigin &&
+    (interval.relation === AdviceRelation.After || interval.relation === AdviceRelation.In) &&
+    single.sourceRange.start === interval.sourceRange.start && single.sourceRange.end === interval.sourceRange.end &&
+    !frame.args.some(isElapsedRepeatReference) ? interval : undefined;
+  const duration = single?.kind === "duration" && !single.selectedScope && schedule?.duration && schedule.durationUnit
+    ? single : elapsed;
+  const recurrence = procedureRecurrence(prior, duration?.sourceRange, !!elapsed);
   if (next.valence.temporal?.recurrenceRanges?.some(local) || recurrence &&
       next.valence.temporal?.durations?.some(d => d.kind === "duration" && !d.selectedScope && local(d.sourceRange)))
     return undefined;
@@ -8529,7 +8542,15 @@ function procedureCadenceArgument(
     args.splice(suffix < 0 ? args.length : suffix, 0, selected);
   };
   insert(time, recurrence);
-  if (duration) insert(procedureDuration(schedule, duration.sourceRange,
+  if (elapsed && measure) {
+    const range = elapsed.sourceRange;
+    const governor = left.tokens.findIndex(t => t.sourceStart === range.start);
+    const nominal = left.tokens[governor + 1];
+    if (governor < 0 || !nominal || nominal.sourceEnd > range.end) return frame;
+    const span = { start: nominal.sourceStart, end: range.end };
+    insert({ role: AdviceArgumentRole.Duration, relation: elapsed.relation, quantity: measure, span,
+      normalized: String(measure.value) + " " + measure.unit, text: context.sourceText(span.start, span.end) }, span);
+  } else if (duration) insert(procedureDuration(schedule, duration.sourceRange,
     context.sourceText(duration.sourceRange.start, duration.sourceRange.end), duration.relation), duration.sourceRange);
   const end = Math.max(frame.span.end, duration?.sourceRange.end ?? recurrence.end);
   return selectActionArgument(preserveSelectedActionOrigin(frame, { ...frame, args,

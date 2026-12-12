@@ -3726,6 +3726,20 @@ function immediateMeasuredAntecedent(s: HpsgSynsem): boolean {
     !head.schedule.relativeAdministrationInterval && !hasRecurringTiming(head.schedule, false, false));
 }
 
+/** An interval provisionally distributed across two members still
+ * belongs to the Repeat operand if it is the very same daughter inside
+ * that operand. It cannot delay the preceding Immediate. */
+function immediateBeforeRepeat(
+  initial: HpsgSynsem, local: HpsgSynsem, action: AdviceFrame, end: number
+): boolean {
+  const shared = initial.valence.relativeInterval?.sourceRange;
+  const delay = local.valence.relativeInterval?.sourceRange;
+  return immediateMeasuredAntecedent(initial) || !!(shared && delay && initial.head.dose?.unit &&
+    initial.head.schedule?.when?.[0] === EventTiming.Immediate &&
+    shared.start === delay.start && shared.end === delay.end &&
+    action.span.start <= delay.start && delay.end <= end);
+}
+
 /** A symptom predicate can delimit its own measured consequent. Require
  * the selected guard to target this Amount, not an embedded instruction
  * or a free indication beside another dose. A guard can include the comma
@@ -7370,7 +7384,7 @@ function composeUtteranceDaughters(
           if (edge.to !== link.from || edge.condition || edge.kind !== "coordination" && edge.kind !== "sequence") return false;
           const initial = value.members[edge.from].synsem;
           return indicated ? initial.head.schedule?.when?.[0] === EventTiming.Immediate && !!initial.head.dose?.unit
-            : immediateMeasuredAntecedent(initial);
+            : immediateBeforeRepeat(initial, prior.synsem, last, link.sourceRange.start);
         })) return undefined;
         if (last && steps && prior.synsem.head.dose?.unit && (indicated || recurring || elapsedRepeatHead(last))) {
           const owner = prior.synsem.head.dose.actionBinding;
@@ -7427,8 +7441,8 @@ function composeUtteranceDaughters(
             prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate && prior.synsem.head.dose?.unit) {
           const other = local.valence.instructionActions[1], edge = selectedActionLink(local, action, other);
           if (edge?.coordination === "disjunction" && !edge.implicit &&
-              immediateMeasuredAntecedent(prior.synsem) && pendingRepeatCadence(local, action, edge.sourceRange.start) &&
-              procedureOperand(local, other)) return undefined;
+              pendingRepeatCadence(local, action, edge.sourceRange.start) && procedureOperand(local, other) &&
+              immediateBeforeRepeat(prior.synsem, local, action, edge.sourceRange.start)) return undefined;
           const site = local.valence.site?.actionOwner;
           if (site && selectedActionOrigin(site) === selectedActionOrigin(other) &&
               indicatedRepeatOperand(local, action, other.span.start) &&
