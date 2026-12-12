@@ -2101,12 +2101,20 @@ export function targetConditions(
   return { kind: "all", conditions: [prior, added] };
 }
 
-function mergeConditionTargets(
+export function mergeConditionTargets(
   left: HpsgClinicalAdjunctFeature["conditionTarget"],
   right: HpsgClinicalAdjunctFeature["conditionTarget"]
 ): HpsgClinicalAdjunctFeature["conditionTarget"] {
   if (!left) return right;
   if (!right || equalStructuredValues(left, right)) return left;
+  // The same lexical target is visited again when another Action
+  // attaches. Preserve its recipient obligation across that unification.
+  if (left.clockWindow && left.clockWindow === right.clockWindow && left.dose && left.dose === right.dose &&
+      left.sourceActionRanges?.length && left.allocationUnresolved !== right.allocationUnresolved) {
+    const selected = left.allocationUnresolved ? left : right;
+    const original = left.allocationUnresolved ? right : left;
+    if (equalStructuredValues(selected, { ...original, allocationUnresolved: true })) return selected;
+  }
   if (equalStructuredValues(conditionTargetMeaning(left), conditionTargetMeaning(right)))
     return mergeConditionTargetOccurrences(left, right);
   // Both holds have selected this administration. Its full dose is
@@ -2129,6 +2137,8 @@ function mergeConditionTargets(
   append(left);
   append(right);
   if (members.length === 1) return members[0];
+  if (members.every(member => member.allocationUnresolved && member.clockWindow &&
+      member.excludedWeekdays?.length)) return { members, allocationUnresolved: true };
   // Calendar restrictions belong to their individual selectors. Predicate
   // targets still require the existing single shared condition owner.
   return members.every(member => member.excludedDates?.length || member.excludedWeekdays?.length)
@@ -3994,19 +4004,57 @@ export function signedActionAmount(
 /** An explicit negative can carry the complete measured nominal
  * directly. Its Amount and target must belong to that very occurrence.
  * The cadence alone is still only an instruction. */
-function explicitMeasuredRestriction(s: HpsgSynsem, frame: AdviceFrame): boolean {
+function explicitMeasuredRestriction(s: HpsgSynsem, frame: AdviceFrame, completeWindow = false): boolean {
   if (frame.polarity !== AdvicePolarity.Negate || frame.modality ||
-      !frame.args.some(isCadenceArgument) ||
+      !completeWindow && !frame.args.some(isCadenceArgument) ||
       !s.valence.instructionDirectives?.some(d => d.frame === frame && d.explicit && !d.dependent))
     return false;
-  const member = s.valence.instructionWithholding?.find(d => d.frame === frame && !d.requiresNegation);
+  // Directive closure can refine the predicate after selection without
+  // replacing its argument list. Require the same lexical occurrence and
+  // the same actual Amount when matching that completed restriction.
+  const member = s.valence.instructionWithholding?.find(d => !d.requiresNegation &&
+    (d.frame === frame || completeWindow && d.frame.args === frame.args &&
+      selectedActionOrigin(d.frame) === selectedActionOrigin(frame)));
   const dose = member?.target.dose;
   if (!dose?.value || !dose.unit || dose.range || dose.defaulted || dose.comparator) return false;
   const amount = frame.args.find(a => a.role === AdviceArgumentRole.Amount);
+  const day = completeWindow && s.valence.temporal?.constraints?.find(c =>
+    c.owner === frame && c.selectedScope === "procedure" && c.value.dayOfWeek?.length);
   return amount?.quantity?.value === dose.value && amount.quantity.unit === dose.unit &&
+    (!completeWindow || !member?.calendarAdviceOnly && amount.quantity === dose) &&
     frame.args.every(a => a === amount || isCadenceArgument(a) ||
+      !!day && a.role === AdviceArgumentRole.Time && !!a.span &&
+      day.sourceRange.start <= a.span.start && a.span.end <= day.sourceRange.end ||
       !!member?.clockWindowRange && a.role === AdviceArgumentRole.Time &&
       a.span?.start === member.clockWindowRange.start && a.span.end === member.clockWindowRange.end);
+}
+
+/** A signed measured Action can carry its weekday and interval as
+ * separate Time daughters. Neither a larger calendar phrase nor a
+ * subsequent guard may project the interval across its actual owner. */
+export function displacedMeasuredWindow(s: HpsgSynsem, tokens: HpsgSign["tokens"]): boolean {
+  const constraints = s.valence.temporal?.constraints, actions = s.valence.instructionActions;
+  if (!actions?.length || !constraints) return false;
+  for (const constraint of constraints) {
+    if (constraint.owner || !constraint.value.clockWindow) continue;
+    const range = constraint.sourceRange;
+    for (const action of actions) {
+      if (action.polarity !== AdvicePolarity.Negate) continue;
+      if (action.span.end === range.end && explicitMeasuredRestriction(s, action, true) &&
+          constraints.some(day => day.owner === action && day.selectedScope === "procedure" &&
+            day.value.dayOfWeek?.length && day.sourceRange.end <= range.start)) return true;
+      if (action.span.end > range.start ||
+          !(action.polaritySource === "shared" && signedActionAmount(s, action) ||
+            explicitMeasuredRestriction(s, action, true))) continue;
+      const next = tokens.find(token => token.sourceStart >= action.span.end)?.sourceStart;
+      if (action.args.some(isCadenceArgument) && next === range.start) return true;
+      // An adjacent Frequency and Window may have composed with each
+      // other first. The same obligation applies regardless of bracketing.
+      if (s.valence.temporal?.countCadences?.some(cadence => cadence.start === next &&
+          tokens.find(token => token.sourceStart >= cadence.end)?.sourceStart === range.start)) return true;
+    }
+  }
+  return false;
 }
 
 /** An unowned nominal Event carries its own Time argument. */
@@ -4123,9 +4171,21 @@ function selectedActionCalendarDaughters(
     const preposed = calendarSign.span.end === targetSign.span.start && !constraints?.length &&
       !calendar.cont.instructionRelations?.length && schedule?.sourceRanges?.length === temporal?.clocks?.length &&
       preposedActionPositions(calendar, target);
+    const directHead = schedule?.clockWindow && targetSign.span.end === calendarSign.span.start &&
+      !calendar.head.method && !calendar.head.dose && !calendar.valence.instructionActions?.length &&
+      target.valence.instructionActions?.length === 1 && head && explicitMeasuredRestriction(target, head, true)
+      ? head : undefined;
+    // A lexical weekday complement can already cover the full phrase.
+    // Its selected weekday and the adjacent Window close two distinct
+    // Time slots on that same measured directive.
+    const covered = directHead && directHead.span.end === calendarSign.tokens[calendarSign.tokens.length - 1]?.sourceEnd &&
+      target.valence.temporal?.constraints?.some(day => day.owner === directHead &&
+        day.selectedScope === "procedure" && day.value.dayOfWeek?.length && day.sourceRange.end <= last.sourceEnd);
+    const intervalOwner = owner ?? (directHead && (covered ||
+      directHead.span.end === last.sourceEnd && directHead.args.some(isCadenceArgument)) ? directHead : undefined);
     // A single ClockWindow already contains both endpoints. Its
     // lexical daughter owns the range and supplies the full Time.
-    const window = owner && schedule?.clockWindow && constraints?.length === 1 &&
+    const window = intervalOwner && schedule?.clockWindow && constraints?.length === 1 &&
       !constraints[0].owner && !constraints[0].selectedScope && !calendar.cont.coordinationMarker &&
       constraints[0].value.clockWindow === schedule.clockWindow &&
       schedule.sourceRanges?.length === 1 &&
@@ -4146,7 +4206,7 @@ function selectedActionCalendarDaughters(
       calendarSign.tokens[calendarSign.tokens.length - 1].sourceEnd === pending.end &&
       Object.keys(schedule).every(key => key === "sourceRanges" || key === "unresolvedClock")
       ? pending : undefined;
-    const edge = incomplete ? pendingOwner : course || window ? owner : preposed ? head : schedule && Boolean(weekdays || schedule.boundsStart || schedule.boundsEnd ||
+    const edge = incomplete ? pendingOwner : window ? intervalOwner : course ? owner : preposed ? head : schedule && Boolean(weekdays || schedule.boundsStart || schedule.boundsEnd ||
       schedule.calendarEvents?.length || temporal?.clocks?.length || eventPoint) ? target.valence.instructionActions?.find(frame =>
       frame.polarity === AdvicePolarity.Negate
         ? (frame.span.end === last.sourceEnd || weekdays && last.eventAdjunctParticle &&
@@ -4233,7 +4293,8 @@ function selectedActionCalendarDaughters(
     if (restricted && (restricted.span.end < last.sourceEnd && pointGuard?.sourceEnd !== last.sourceEnd ||
         target.head.dose && target.head.dose.attachmentClass !== "procedure")) return null;
     const members = target.valence.instructionWithholding?.map(member =>
-      selectWithholdingTarget(member, target.valence.instructionActions, true))
+      selectWithholdingTarget(window && member.adviceOnly && member.frame === directHead
+        ? { ...member, adviceOnly: undefined } : member, target.valence.instructionActions, true))
       .filter((member): member is HpsgInstructionWithholdingDaughter => Boolean(member));
     const actions = target.valence.instructionActions;
     if (!actions?.length || members && members.length > 1) return undefined;
@@ -4315,7 +4376,7 @@ function selectedActionCalendarDaughters(
       guard && guard.sourceStart <= token.sourceStart && token.sourceEnd <= guard.sourceEnd);
     if (timeRange) {
       if (!guard && !indicated && !independent && (!member || member.requiresNegation) && !prohibitiveHead(action) && !modalRepeat(action) ||
-          Math.max(guard?.sourceEnd ?? 0, action.span.end) !== targetSign.tokens[targetSign.tokens.length - 1]?.sourceEnd ||
+          !(window && covered) && Math.max(guard?.sourceEnd ?? 0, action.span.end) !== last.sourceEnd ||
           !tokens.every(token => timeRange.start <= token.sourceStart && token.sourceEnd <= timeRange.end ||
             duration && duration.start <= token.sourceStart && token.sourceEnd <= duration.end ||
             anchored && anchored.sourceRange.start <= token.sourceStart &&
@@ -4602,7 +4663,7 @@ function selectedActionCalendarDaughters(
             : selectedActionOrigin(value.frame) === selectedActionOrigin(frame))
             ? preposed && restricted ? { ...value, frame,
                 target: { ...value.target, timeOfDay: schedule!.timeOfDay!.slice() } }
-              : bounded && window ? { ...value, frame, clockWindowRange: window.sourceRange,
+              : bounded && window ? { ...value, frame, adviceOnly: undefined, clockWindowRange: window.sourceRange,
                   target: { ...value.target, clockWindow: window.value.clockWindow } }
               : incomplete && restricted && value.target.dose && (value.targetComplete || pendingOwner !== owner) ?
                 { ...value, frame, clockWindowRange: incomplete, adviceOnly: undefined,
@@ -10271,6 +10332,8 @@ function finalizeCombinedSynsem(
     }
   }
   const temporal = synsem.valence.temporal;
+  if (temporal?.constraints && context.sourceTokens &&
+      displacedMeasuredWindow(synsem, context.sourceTokens)) return undefined;
   // A withholding argument owns its entire clock position. A bare
   // numeral inside that same selected argument has no second license
   // as an elliptical Dose, irrespective of the order of composition.

@@ -29,7 +29,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgDaughterRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSiteFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { signedEventTime, parallelMeasuredMethods, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
+import { signedEventTime, parallelMeasuredMethods, displacedMeasuredWindow, mergeConditionTargets, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { prepareInstructionCandidates, widerResultValence } from "./procedural-context";
 import { independentApplicationChoice, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
@@ -5684,7 +5684,7 @@ function composeAdjunct(
       }) });
   }
   const targets = eventTargets ?? filterMatchingAnatomicalTargets(anatomicalCalendarTargets(adjunct), head.synsem);
-  return selectCalendarTargets(selected, targets);
+  return selectCalendarTargets(selected, targets, head.synsem.cont.clinicalAdjunct?.conditionTarget);
 }
 /** Scope a selected calendar value without copying its authored Action. The
  * complete source daughter remains owned by the adjacent clause and adjunct. */
@@ -5728,15 +5728,24 @@ function shareCalendarAdvice(
   });
 }
 function selectCalendarTargets(
-  selected: HpsgSign | undefined, targets: readonly SelectedCalendarTarget[] | undefined
+  selected: HpsgSign | undefined, targets: readonly SelectedCalendarTarget[] | undefined,
+  previous?: SelectedCalendarTarget
 ): HpsgSign | undefined {
   if (!selected || !targets?.length) return selected;
   const clinical = selected.synsem.cont.clinicalAdjunct!;
   if (targets.length === 1 && targets[0].allocationUnresolved) {
     // Recipient fixed, weekday position still open. The same clinical
     // reference is required for native and independent wire execution.
+    // Several independent windows may restrict one dose. Preserve
+    // the day belonging to each interval; the last one cannot stand
+    // for the entire set or combine its weekday with an earlier time.
+    const current = targets[0];
+    const joint = previous?.allocationUnresolved && current.clockWindow &&
+      current.excludedWeekdays?.length && (previous.members ?? [previous]).every(member =>
+        member.allocationUnresolved && member.clockWindow && member.excludedWeekdays?.length)
+      ? mergeConditionTargets(previous, current) : undefined;
     const synsem = { ...selected.synsem, cont: { ...selected.synsem.cont, clinicalAdjunct: {
-      ...clinical, conditionTarget: targets[0]
+      ...clinical, conditionTarget: joint ?? current
     } } };
     return { ...selected, synsem,
       fs: { ...selected.fs, features: { ...selected.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
@@ -9179,6 +9188,7 @@ function displacedSignedClock(s: HpsgSynsem, context: HpsgClauseContext): boolea
   const t = s.valence.temporal, pending = s.head.schedule?.unresolvedClock;
   if (!pending && !t?.clocks?.length && !t?.eventAnchors?.length &&
       !t?.constraints?.some(c => c.value.clockWindow)) return false;
+  if (displacedMeasuredWindow(s, context.tokens)) return true;
   return !!s.valence.instructionActions?.some(frame => {
     if (frame.polarity !== AdvicePolarity.Negate || frame.polaritySource !== "shared" ||
         !frame.args.some(isCadenceArgument) || !signedActionAmount(s, frame)) return false;
@@ -9195,11 +9205,6 @@ function displacedSignedClock(s: HpsgSynsem, context: HpsgClauseContext): boolea
         return true;
     }
     if (!t) return false;
-    // A larger time phrase can include a weekday or course after
-    // this same interval or Event. The local complement must close first.
-    if (t.constraints?.some(c => !c.owner && c.value.clockWindow &&
-        context.tokens.find(token => token.sourceStart >= frame.span.end)?.sourceStart === c.sourceRange.start))
-      return true;
     if (s.cont.eventSelections?.some(event => signedEventTime(event) &&
         context.tokens[event.start - 1]?.sourceEnd === frame.span.end)) return true;
     if (t.clocks?.some(clock => {

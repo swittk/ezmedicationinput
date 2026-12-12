@@ -7837,11 +7837,11 @@ function weekdayPositionRecipient(one: CanonicalAdministration) {
 
 /** A position can remove only a whole measured occurrence. Recheck
  * both native and independently supplied references using coded quantities. */
-function matchesMeasuredTarget(one: CanonicalAdministration): boolean {
-  const dose = one.conditionTarget?.dose;
+function matchesMeasuredTarget(one: CanonicalAdministration, target = one.conditionTarget): boolean {
+  const dose = target?.dose;
   if (!dose?.unit || dose.value === undefined || dose.range || dose.comparator || dose.defaulted || dose.allocation ||
       one.amounts?.length !== 1 || one.targetCount || one.siteReference ||
-      one.doseAllocation && !(one.doseAllocation === "per-target" && one.conditionTarget?.site)) return false;
+      one.doseAllocation && !(one.doseAllocation === "per-target" && target?.site)) return false;
   const amount = one.amounts[0], quantity = amount.quantity;
   if (!quantity || quantity.comparator || quantity.value === undefined ||
       amount.rate || amount.range || amount.expression || amount.rateRange || amount.rateRatio || amount.rateExpression)
@@ -7927,6 +7927,12 @@ function measuredTargetClock(one: CanonicalAdministration, options: NextDueDoseO
   return clock ? normalizeClock(clock) : undefined;
 }
 
+type MeasuredWindowTarget = NonNullable<CanonicalAdministration["conditionTarget"]>;
+
+function hasMeasuredWindow(target: MeasuredWindowTarget | undefined): boolean {
+  return !!(target?.clockWindow || target?.members?.some(member => member.clockWindow));
+}
+
 /** An unresolved clock plus measured event, like an unresolved weekday,
  * cannot be assigned by choosing one of the scheduled occurrences. */
 function requiresDueAllocation(one: CanonicalAdministration): boolean {
@@ -7935,7 +7941,7 @@ function requiresDueAllocation(one: CanonicalAdministration): boolean {
   // be treated as an unconditional administration or a permanent skip.
   if (target?.timeOfDay?.length && !target.condition &&
       !target.excludedWeekdays?.length && !target.excludedDates?.length) return true;
-  return !!(target?.durationBounded || target?.clockWindow || target?.incompleteClockWindow || target?.condition && (target.excludedWeekdays?.length ||
+  return !!(target?.durationBounded || hasMeasuredWindow(target) || target?.incompleteClockWindow || target?.condition && (target.excludedWeekdays?.length ||
     target.timeOfDay?.length && target.when?.length &&
       (target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined)));
 }
@@ -7944,7 +7950,34 @@ function requiresDueAllocation(one: CanonicalAdministration): boolean {
 // a withheld dose. A measured interval needs an actual clinical decision
 // only when an occurrence lands inside it.
 function supplyConditionEvaluator(one: CanonicalAdministration, options: Pick<NextDueDoseOptions, "evaluateCondition">) {
-  return options.evaluateCondition ?? (one.conditionTarget?.clockWindow ? undefined : () => true);
+  return options.evaluateCondition ?? (hasMeasuredWindow(one.conditionTarget) ? undefined : () => true);
+}
+
+function otherWindowSelector(target: MeasuredWindowTarget): boolean {
+  return !!(target.durationBounded || target.incompleteClockWindow || target.hasUnconsumedSource ||
+    target.when || target.timeOfDay || target.clockRanges || target.excludedDates || target.site ||
+    target.quantifier || target.offset !== undefined || target.offsetMin !== undefined ||
+    target.offsetMax !== undefined);
+}
+
+function windowAllowsOccurrence(one: CanonicalAdministration, target: MeasuredWindowTarget,
+  options: NextDueDoseOptions, at: string, local: Date, zone: string): boolean {
+  // Neither endpoint introduces a dose. Test only the local time
+  // already chosen by the occurrence scheduler, on the selected days.
+  if (target.excludedWeekdays?.length && (target.excludedWeekdays as readonly string[]).indexOf(getLocalWeekday(local, zone)) < 0)
+    return true;
+  const window = target.clockWindow!;
+  const start = normalizeClock(window.start), end = normalizeClock(window.end);
+  if (start === end || target.members || otherWindowSelector(target) || !matchesMeasuredTarget(one, target))
+    unresolvedConditionAllocation(one);
+  if (!targetSelectsClock(target, inferredLocalClock(local, zone))) return true;
+  if (!target.condition) {
+    if (target.excludedWeekdays?.length) return false;
+    unresolvedConditionAllocation(one);
+  }
+  const allowed = options.evaluateCondition?.(target.condition, at);
+  if (allowed === undefined) unresolvedConditionAllocation(one);
+  return allowed;
 }
 
 function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDoseOptions,
@@ -7956,25 +7989,15 @@ function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDo
     const local = new Date(at);
     if (typeof clock === "string" && inferredLocalClock(local, zone) !== clock) return true;
     const target = one.conditionTarget!;
-    if (target.clockWindow) {
-      // Neither endpoint introduces a dose. Test only the local time
-      // already chosen by the occurrence scheduler, on the selected days.
-      if (target.excludedWeekdays?.length && (target.excludedWeekdays as readonly string[]).indexOf(getLocalWeekday(local, zone)) < 0)
-        return true;
-      const window = target.clockWindow;
-      const start = normalizeClock(window.start), end = normalizeClock(window.end);
-      if (start === end || target.incompleteClockWindow || target.members || target.hasUnconsumedSource ||
-          target.when || target.timeOfDay || target.clockRanges || target.excludedDates || target.site ||
-          target.quantifier || target.offset !== undefined || target.offsetMin !== undefined ||
-          target.offsetMax !== undefined || !matchesMeasuredTarget(one)) unresolvedConditionAllocation(one);
-      if (!targetSelectsClock(target, inferredLocalClock(local, zone))) return true;
-      if (!target.condition) {
-        if (target.excludedWeekdays?.length) return false;
-        unresolvedConditionAllocation(one);
-      }
-      const allowed = options.evaluateCondition?.(target.condition, at);
-      if (allowed === undefined) unresolvedConditionAllocation(one);
-      return allowed;
+    if (target.clockWindow) return windowAllowsOccurrence(one, target, options, at, local, zone);
+    if (target.members?.some(member => member.clockWindow)) {
+      // The measured calendar members are independent prohibitions,
+      // not independent doses. A compound or guarded selector needs
+      // its own allocation proof and cannot be reduced to this case.
+      if (target.condition || target.dose || target.excludedWeekdays || otherWindowSelector(target) ||
+          !target.members.every(member => member.clockWindow && member.excludedWeekdays?.length &&
+            !member.condition)) unresolvedConditionAllocation(one);
+      return target.members.every(member => windowAllowsOccurrence(one, member, options, at, local, zone));
     }
     if (target.excludedWeekdays?.length) {
       const weekday = getLocalWeekday(local, zone);
@@ -8006,7 +8029,7 @@ function requireResolvedConditionAllocation(
 ): void {
   if (!dosage.conditionAllocationUnresolved || weekdayTargetClock(dosage, options)) return;
   // A window has no determined position before occurrence enumeration.
-  if (at === undefined && dosage.conditionTarget?.clockWindow && !dosage.conditionTarget.durationBounded) return;
+  if (at === undefined && hasMeasuredWindow(dosage.conditionTarget) && !dosage.conditionTarget?.durationBounded) return;
   const condition = dosage.conditionTarget?.condition;
   if (!condition || !options.evaluateCondition ||
       at !== undefined && options.evaluateCondition(condition, at) !== true)
