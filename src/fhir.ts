@@ -1303,7 +1303,8 @@ function codeableConceptTranslationI18n(
   // A display supplies the whole reason when no independent concept wording
   // separates them. Explicit concept translations still precede this fallback.
   const textFallback = fallback && display && (!concept?.text?.trim() ||
-    coding?.display && normalizeSymptomKey(concept.text) === normalizeSymptomKey(coding.display))
+    coding?.display && (normalizeSymptomKey(concept.text) === normalizeSymptomKey(coding.display) ||
+      defaultSymptomTextTranslations(codingSystemWithSnomedDefault(coding), coding.code, coding.display) === fallback))
     ? withTranslationFallback(display, fallback) : fallback;
   const text = getPrimitiveTranslations(concept?._text);
   return { text: withTranslationFallback(text, textFallback), display };

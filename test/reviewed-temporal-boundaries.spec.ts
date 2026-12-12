@@ -2,9 +2,9 @@ import { timeArgumentCoversSingleScheduledEvent } from "../src/instruction-graph
 import { describe, expect, it } from "vitest";
 import { preservesAdviceFrameFacts } from "../src/advice";
 import {
-  AdviceArgumentRole, AdviceForce, AdviceRelation, FhirDayOfWeek, FhirPeriodUnit,
+  AdviceArgumentRole, AdviceForce, AdviceRelation, EventTiming, withPrimitiveTranslation, FhirDayOfWeek, FhirPeriodUnit,
   buildInstructionGraphExtension, calculateTotalUnits, compareDosages, formatSig, importCanonicalCourse,
-  lintSig, nextDueDoses, nextDueDosesDetailed, parseSig, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages,
+  hasUntranslatedText, lintSig, nextDueDoses, nextDueDosesDetailed, parseSig, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages,
   type CanonicalCourse, type CanonicalInstructionGraph, type FhirDosage
 } from "../src/index";
 
@@ -5656,6 +5656,210 @@ describe("Selected clock and repeat boundaries", () => {
       expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
       expect(members[0].syntax?.instructionGraph?.actions[0].args).toContainEqual(
         expect.objectContaining({ role: "time", relation: "before", normalized: "10:00:00" }));
+    }
+  });
+});
+
+describe("Independent component timing and supplied wording", () => {
+  const tablet = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const system = "http://snomed.info/sct";
+  const variants = (row: FhirDosage) => {
+    const course = importCanonicalCourse([row]);
+    return [course, [fresh(row)], fresh(projectCanonicalCourse(course).fhirNext)];
+  };
+
+  it("keeps the measured lead on the selected primary when WAKE alone supplies the event", () => {
+    for (const measured of [true, false]) {
+      const source = measured ? "Take 1 tablet 30 minutes after waking" : "Take 1 tablet after waking";
+      const graph: CanonicalInstructionGraph = {
+        sourceLocale: "en", sourceText: source, primaryAdministrationSpan: { start: 0, end: 4 },
+        primaryOwnership: { administrationActionIndex: 0, dose: { actionIndex: 0, argumentIndex: 0 } },
+        actions: [{ force: AdviceForce.Sequence, predicate: { lemma: "take", display: "Take",
+          semanticClass: "administration" }, sourceText: source, span: { start: 0, end: source.length },
+          args: [{ role: AdviceArgumentRole.Amount, text: "1 tablet", quantity: { value: 1, unit: "tab" } },
+            { role: AdviceArgumentRole.Time, text: "waking", normalized: "WAKE", relation: AdviceRelation.After,
+              quantity: measured ? { value: 30, unit: "min" } : undefined }] }]
+      };
+      for (const input of variants({ ...tablet, method: { text: "Take" },
+        timing: { repeat: { when: [EventTiming.Wake] } }, extension: [buildInstructionGraphExtension(graph)!] })) {
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(text.match(/1 tablet/gi)).toHaveLength(1);
+        expect(text.match(/after waking/gi)).toHaveLength(1);
+        if (measured) expect(text).toContain("30 minutes after waking");
+        else expect(text).not.toContain("30 minutes");
+      }
+    }
+  });
+
+  it("requires a direct call to name the registered wound finding even when the broader code matches", () => {
+    for (const name of ["itching", "wound itch", "wound itching"]) {
+      const source = "If " + name + ", call the clinic", start = source.indexOf("call");
+      const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
+        actions: [{ force: AdviceForce.Instruction, sourceText: source.slice(start),
+          span: { start, end: source.length }, predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+          args: [{ role: AdviceArgumentRole.Object, text: "the clinic" }] }],
+        relations: [{ kind: AdviceRelation.If, toActionIndex: 0, span: { start: 0, end: start - 2 },
+          condition: { role: AdviceArgumentRole.Condition, text: "", coding: { system, code: "418363000",
+            display: "Wound itching" } } }] };
+      for (const input of variants({ ...tablet, timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } },
+        additionalInstruction: [{ text: source, _text: withPrimitiveTranslation(undefined, "en", source) }],
+        extension: [buildInstructionGraphExtension(graph)!] })) {
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en.match(/call the clinic/gi)).toHaveLength(1);
+        expect(en.match(/if wound itch(?:ing)?\b/gi)).toHaveLength(1);
+        if (name === "itching") expect(en).toContain("If itching, call the clinic");
+      }
+    }
+  });
+
+  it("shows both comparisons once for an authored uppercase OR and adds missing thresholds", () => {
+    for (const label of ["SBP < 90 mmHg OR pulse < 50 bpm", "low pressure or low pulse"]) {
+      const graph: CanonicalInstructionGraph = { sourceLocale: "en", sourceText: "",
+        actions: [{ force: AdviceForce.Instruction, predicate: { lemma: "call", display: "Call",
+          semanticClass: "communication" }, sourceText: "", span: { start: 0, end: 0 }, args: [] }],
+        relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "If " + label,
+          condition: { operator: "any", operands: [
+            { role: AdviceArgumentRole.Condition, text: "SBP", measurement: { kind: "measurement",
+              name: "SBP", operation: "lt", value: 90, unit: "mmHg", text: "SBP < 90 mmHg" } },
+            { role: AdviceArgumentRole.Condition, text: "pulse", measurement: { kind: "measurement",
+              name: "pulse", operation: "lt", value: 50, unit: "bpm", text: "pulse < 50 bpm" } }
+          ] } }] };
+      for (const input of variants({ ...tablet, extension: [buildInstructionGraphExtension(graph)!] })) {
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en.match(/SBP < 90 mmHg or pulse < 50 bpm/gi)).toHaveLength(1);
+        expect(en.match(/90 mmHg/g)).toHaveLength(1);
+        expect(en.match(/50 bpm/g)).toHaveLength(1);
+      }
+    }
+  });
+
+  it("retains the first recurring evening position beside an independent breakfast choice", () => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast at 20:00, " +
+      "then increase only the 20:00 dose to 2 tablets daily for 7 days";
+    for (const input of views(parseSig(source))) {
+      const [first, second] = importCanonicalCourse(input).stages;
+      const meal = first.administrations.find(a => a.choice)!.choice!;
+      const detailed = nextDueDosesDetailed(input, { ...query, eventClock: { CM: "08:00" },
+        alternativeChoices: { [meal.groupId]: meal.branchId } });
+      expect(detailed.map(d => [d.time, d.administration.amounts?.[0].quantity?.value])).toEqual([
+        ["2027-01-01T07:30:00+00:00", 1], ["2027-01-01T20:00:00+00:00", 1],
+        ["2027-01-02T07:30:00+00:00", 1], ["2027-01-02T20:00:00+00:00", 1]
+      ]);
+      const replacement = second.administrations.find(a => a.schedule?.recurrence?.clocks?.[0] === "20:00:00")!;
+      expect(replacement.amounts).toMatchObject([{ quantity: { value: 2, unit: "tab" } }]);
+      expect(replacement.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    }
+  });
+
+  it("applies the unresolved dialysis pause to its own member while the visit retains its date", () => {
+    const source = "Take 1 tablet daily at 08:00 for 2 doses, then stop for 2 days, " +
+      "then take 2 tablets daily starting at the end of dialysis and take 3 tablets on 10 January 2027 at 07:00";
+    for (const input of views(parseSig(source))) {
+      const [event, visit] = importCanonicalCourse(input).stages[1].administrations;
+      expect(event).toMatchObject({ onsetReference: "previous-phase-end", onsetDays: 2,
+        phaseStart: { anchor: "unresolved", description: "starting at the end of dialysis" },
+        amounts: [{ quantity: { value: 2 } }] });
+      expect(visit.onsetReference).toBeUndefined();
+      expect(visit.schedule?.explicitEvents).toEqual(["2027-01-10"]);
+      expect(visit.amounts?.[0].quantity?.value).toBe(3);
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toContain("2 days after the end of the previous phase");
+      expect(text).toContain("end of dialysis");
+    }
+  });
+
+  it("coalesces aliases at execution precision while retaining genuinely different millisecond positions", () => {
+    for (const tail of ["08:00:00.1232", "08:00:00.1241"]) for (const input of variants({ ...tablet,
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00.1231", tail] } } })) {
+      if (tail === "08:00:00.1241") {
+        expect(() => nextDueDoses(input, query)).toThrowError(expect.objectContaining({ code: "frequency-clock-count-conflict" }));
+      } else {
+        expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+          "2027-01-01T08:00:00.123+00:00", "2027-01-02T08:00:00.123+00:00"
+        ]);
+        expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(1);
+      }
+    }
+  });
+});
+
+describe("Authored terminology and clinical display qualifications", () => {
+  const tablet = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const system = "http://snomed.info/sct";
+
+  it("keeps the selected English wording of a wound indication ahead of its stock alias", () => {
+    for (const display of ["Wound itching", "Itching"]) {
+      const wire = { step: [{ component: [{ ...tablet, asNeeded: true, asNeededFor: [{ text: "คันแผล",
+        coding: [{ system, code: "418363000", display,
+          _display: withPrimitiveTranslation(undefined, "en-GB", "Itching around the wound") }] }] }] }] };
+      const course = importCanonicalCourse(wire);
+      for (const input of [wire, course, fresh(projectCanonicalCourse(course).fhir)]) {
+        const wording = formatSig(input, "long", { locale: "en-GB", realizationMode: "normalized" });
+        if (display === "Wound itching") expect(wording).toContain("Itching around the wound");
+        else expect(wording).toContain("wound itching");
+      }
+    }
+  });
+
+  it("preserves the placement qualifier on a coded forearm and reports missing Thai wording", () => {
+    for (const display of ["Left forearm", "Left forearm at the blue mark"]) {
+      const wire = { step: [{ component: [{ ...tablet, site: { concept: { coding: [
+        { system, code: "66480008", display }
+      ] } } }] }] };
+      const course = importCanonicalCourse(wire);
+      for (const input of [wire, course, fresh(projectCanonicalCourse(course).fhir)]) {
+        const qualified = display !== "Left forearm";
+        expect(hasUntranslatedText(input, "th")).toBe(qualified);
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en).toMatch(/left forearm/i);
+        if (qualified) expect(en).toContain("at the blue mark");
+      }
+    }
+  });
+
+  it("distinguishes a clinic dosing day from an ordinary translated day", () => {
+    for (const label of ["day", "clinic dosing day"]) {
+      const wire = { step: [{ component: [{ ...tablet, safety: { doseLimit: [{
+        scope: "period" as const, valueQuantity: { value: 4, unit: "tablet" },
+        period: { value: 1, unit: "day", code: "d", system: "http://unitsofmeasure.org",
+          _unit: withPrimitiveTranslation(undefined, "en", label) }
+      }] } }] }] };
+      const course = importCanonicalCourse(wire);
+      for (const input of [wire, course, fresh(projectCanonicalCourse(course).fhir)]) {
+        expect(hasUntranslatedText(input, "th")).toBe(label !== "day");
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("1 " + label);
+      }
+    }
+  });
+
+  it("separates translated infusion endpoints while keeping the abbreviated range compact", () => {
+    for (const expanded of [true, false]) {
+      const endpoint = (value: number) => ({ value, unit: "min",
+        _unit: expanded ? withPrimitiveTranslation(undefined, "en", "minutes") : undefined });
+      const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{
+        kind: "administration", amounts: [{ quantity: { value: 100, unit: "mL" } }], method: { text: "Infuse" },
+        schedule: { recurrence: { count: 1, occurrenceDuration: 15, occurrenceDurationMax: 30,
+          occurrenceDurationUnit: FhirPeriodUnit.Minute, occurrenceDurationRange: { low: endpoint(15), high: endpoint(30) } } }
+      }] }] };
+      const projected = projectCanonicalCourse(course);
+      for (const input of [course, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+        const short = formatSig(input, "short", { locale: "en", realizationMode: "normalized" });
+        expect(short).toContain(expanded ? "over 15 minutes-30 minutes" : "over15min-30min");
+        expect(short).toContain("100 mL");
+      }
+    }
+  });
+
+  it("keeps both conjunctive limits without promoting the first hour to a dose", () => {
+    for (const input of views(parseSig("Before 8 am and before 8 pm, gargle 5 mL for 30 seconds."))) {
+      const members = importCanonicalCourse(input).stages.flatMap(step => step.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts).toMatchObject([{ quantity: { value: 5, unit: "mL" } }]);
+      const action = members[0].syntax!.instructionGraph!.actions[0];
+      expect(action.args.filter(arg => arg.role === AdviceArgumentRole.Time)).toMatchObject([
+        { relation: "before", normalized: "08:00:00" }, { relation: "before", normalized: "20:00:00" }
+      ]);
+      expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
     }
   });
 });

@@ -735,7 +735,7 @@ function administrationModifiers(
           const fields = decodeR6SourceMetadata(e, "step");
           phaseStart = boundaryFromR6(fields?.start as FhirR6RelativeTime | undefined);
           phaseEnd = boundaryFromR6(fields?.end as FhirR6RelativeTime | undefined);
-          if (phaseStart?.anchor === "coded-event") {
+          if (phaseStart?.anchor === "coded-event" || phaseStart?.anchor === "unresolved") {
             for (const child of e.extension ?? []) {
               if (child.url === "onsetReference" && (child.valueCode === "previous-phase-end" ||
                   child.valueCode === "previous-phase-next-day" || child.valueCode === "treatment-day-start"))
@@ -2251,9 +2251,9 @@ function administrationToWire(
     const existing = (output.modifierExtension as FhirDosage["modifierExtension"]) ?? [];
     const phaseOrigin = simpleQuantityForR5(a.phaseOrigin);
     const withPhaseIdentity = (marker: FhirExtension): FhirExtension => {
-      // Only a coded member can carry a second, relative onset. Keep both
-      // in this component's modifier, separate from independent siblings.
-      if (a.phaseStart?.anchor === "coded-event") {
+      // An independently supplied pause applies to this event-bound
+      // member even if its event has only unresolved source wording.
+      if (a.phaseStart?.anchor === "coded-event" || a.phaseStart?.anchor === "unresolved") {
         const fields = marker.extension ?? [];
         const reference = fields.find(field => field.url === "onsetReference");
         const days = fields.find(field => field.url === "onsetDays");

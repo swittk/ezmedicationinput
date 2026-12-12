@@ -7,7 +7,7 @@ import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { measureUnitTranslation, registeredMethodManner, methodDisplayWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
 import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
-import { resolveBodySiteSpatialTargetText } from "./body-site-target";
+import { qualifiedBodySiteDisplay, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
 import { inheritedFrameTimeRelation, instructionSourceRange, patientInstructionRanges } from "./instruction-graph-ownership";
@@ -109,7 +109,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     const registered = text ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)] : undefined;
     const codedText = !text && coding?.code ? getBodySiteText(coding) : undefined;
     definition = registered ?? (codedText ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(codedText)] : undefined);
-    complete = Boolean(definition);
+    complete = Boolean(definition && !qualifiedBodySiteDisplay(coding, codedText));
   } else if (kind === "activity") {
     definition = instructionConceptDefinitionForWording(text, coding);
     complete = Boolean(definition);
@@ -424,6 +424,9 @@ function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, l
     const periodUnit = limit.period?.value !== undefined && Number.isFinite(limit.period.value)
       ? getQuantityDurationUnit(limit.period) : undefined;
     const temporalWording = periodUnit && resolveCourseLanguage(locale).timeUnit(periodUnit, limit.period?.value);
+    const unit = (limit.period as CanonicalMeasure & { _unit?: FhirR6PrimitiveElement } | undefined)?._unit;
+    if (temporalWording && unit?.extension?.length && !measureUnitTranslation(limit.period, locale) &&
+        firstTranslationContent(unit, label => getQuantityDurationUnit({ unit: label }) !== periodUnit)) return true;
     if ((limit.text?.trim() ? !suppliedTranslation(locale, metadata?._text)
           : missingCompanionWording(metadata?._text, locale)) ||
         untranslatedExpression(limit.expression, locale) || untranslatedMeasure(limit.amount, locale) ||

@@ -530,6 +530,21 @@ export function bodySiteTextConflictsWithCoding(text: string, coding: Pick<FhirC
   return compatibleBodySiteText(text, coding) === undefined;
 }
 
+/** A registered anatomy supplies its stock translation. It cannot stand
+ * for additional placement instructions in a display-only target. */
+export function qualifiedBodySiteDisplay(
+  coding: FhirCoding | FhirR6Coding | undefined, anatomy: string | undefined
+): string | undefined {
+  const display = coding?.display?.trim();
+  if (!display || !anatomy || !coding?.code) return undefined;
+  const key = normalizeBodySiteKey(anatomy);
+  const definition = DEFAULT_BODY_SITE_SNOMED[key];
+  if (!definition || definition.coding?.display === display) return undefined;
+  const wording = normalizeBodySiteKey(display);
+  if (key === wording || DEFAULT_BODY_SITE_SNOMED[wording]?.coding?.code === coding.code) return undefined;
+  return wording.startsWith(key + " ") ? display : undefined;
+}
+
 export function resolveBodySiteTargetText(
   site: string | SiteLike | FhirR6CodeableConcept | undefined,
   options?: BodySiteTargetCountOptions
@@ -562,7 +577,7 @@ export function resolveBodySiteTargetText(
         defaultCodedSiteTexts.set(cacheKey, resolved);
       }
     }
-    if (resolved) return resolved;
+    if (resolved) return !text && qualifiedBodySiteDisplay(coding, resolved) || resolved;
   }
   return text ?? coding?.display ?? (Array.isArray(codings) ? codings.find(value => value.display)?.display : undefined);
 }

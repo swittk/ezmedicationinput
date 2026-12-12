@@ -754,7 +754,10 @@ export function primaryActionCoveredByCanonicalClause(
   return frame.args.every((arg) =>
     (arg.role === AdviceArgumentRole.Site && siteArgumentCoveredByClause(arg, clause)) ||
     (arg.role === AdviceArgumentRole.Amount && quantityCoveredByDose(arg, clause.dose)) ||
-    timeArgumentCoveredBySchedule(frame, arg, clause) ||
+    // The event label alone cannot cover an independently measured lead.
+    (timeArgumentCoveredBySchedule(frame, arg, clause) && (!arg.quantity ||
+      clause.schedule?.offset !== undefined || clause.schedule?.offsetMin !== undefined ||
+      clause.schedule?.offsetMax !== undefined)) ||
     argumentCoveredByCanonicalText(arg, clause) ||
     freeArgumentCoveredByCanonicalAdministration(arg, frame, clause, sourceFrame)
   );

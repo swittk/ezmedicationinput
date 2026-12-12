@@ -1,5 +1,5 @@
 import type { CanonicalAdministration } from "./canonical/course";
-import { normalizeClock } from "./execution/calendar";
+import { normalizeClock, parseClockParts } from "./execution/calendar";
 import type { CanonicalScheduleExpr, FormatOptions } from "./types";
 import { EventTiming, FhirDayOfWeek, FhirPeriodUnit, type ParseOptions } from "./types";
 import { TIMING_ABBREVIATIONS } from "./maps";
@@ -26,9 +26,11 @@ function excessDailyPositions(member: CanonicalAdministration): "clocks" | "even
       repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
       timing?.explicitEvents?.length) return undefined;
   if (repeat.clocks && repeat.clocks.length > repeat.frequency) {
-    const times = new Set<string>();
+    const times = new Set<number>();
     for (const time of repeat.clocks) {
-      times.add(normalizeClock(time));
+      // Use the same civil clock precision as the occurrence constructor.
+      const clock = parseClockParts(normalizeClock(time));
+      times.add(((clock.hour * 60 + clock.minute) * 60 + clock.second) * 1000 + clock.milliseconds);
       if (times.size > repeat.frequency) return "clocks";
     }
   }

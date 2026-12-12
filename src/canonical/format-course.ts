@@ -2106,7 +2106,8 @@ function memberBoundaryWording(
         : words.calendarWindow(memberStartPoint)
       : words.reviewTiming(point ?? boundaryDescriptionText(boundary, environment.locale ?? environment.localization?.locale) ?? (knownOrigin ? originText : undefined));
   }
-  if (component.phaseStart?.anchor === "coded-event" && (component.onsetReference || component.onsetDays !== undefined)) {
+  if ((component.phaseStart?.anchor === "coded-event" || component.phaseStart?.anchor === "unresolved") &&
+      (component.onsetReference || component.onsetDays !== undefined)) {
     const anchor = component.onsetReference ?? "treatment-start";
     if (step.start?.anchor !== anchor || step.start.displacement?.value !== component.onsetDays) {
       const displacement = component.onsetDays === undefined ? undefined : { value: component.onsetDays, unit: "d" };

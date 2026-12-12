@@ -1528,7 +1528,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
                 onset.clause.schedule?.phaseStartReference) && !onset.hasDose && !onset.method) end = onsetEnd;
           }
         }
-        if (site.kind === 'sequence' || site.kind === 'comma' || site.kind === 'coordination')
+        if ((site.kind === 'sequence' || site.kind === 'comma' || site.kind === 'coordination') &&
+            !(site.kind === 'coordination' && nextBoundary?.kind === 'comma' && clockEnds &&
+              Array.from(clockEnds.values()).indexOf(site.tokenIndex) >= 0 && !evidence.probe(start, site.start).method))
           end = frontedAdministrationEnd(rightStart, end, nextBoundary, site.kind !== 'sequence',
             site.kind === 'coordination' && semanticConnectorKind(site) === 'conjunction');
         // A prepared dose and its following administration form one right

@@ -3507,12 +3507,12 @@ function conditionHasRequestedWording(condition: CanonicalInstructionCondition, 
  * A qualifier on one side of OR must not be credited to the other side. */
 function compoundGuardCoverage(
   condition: Extract<CanonicalInstructionCondition, { operator: string }>, body: string, locale: string,
-  translated = false
+  translated = false, requireComparisons = false
 ): { wording: boolean; aspects: boolean } {
   // Selected spans also support lists separated by punctuation or spaces.
   // Require exact leaves and only connective material between them.
   const span = condition.span;
-  if (span && span.end - span.start === body.length && condition.text === body && condition.operands.length) {
+  if (!requireComparisons && span && span.end - span.start === body.length && condition.text === body && condition.operands.length) {
     let end = 0, complete = true, aspects = true;
     for (const child of condition.operands) {
       if (!child.span || "operator" in child) { complete = false; break; }
@@ -3538,7 +3538,9 @@ function compoundGuardCoverage(
     if ("operator" in child || term.operator || i && terms[2 * i - 1].operator !== condition.operator)
       return { wording: false, aspects: false };
     const part = body.slice(term.start, term.end);
-    if (!selectedConditionCoversBody(child, part, locale)) {
+    if (requireComparisons && child.measurement) {
+      if (!measurementConditionWordingCovered(child, locale, part, true)) return { wording: false, aspects: false };
+    } else if (!selectedConditionCoversBody(child, part, locale)) {
       const label = translated && (localizedValue(child.i18n, locale) ?? conditionDisplayTranslation(child, locale));
       if (!label || !medicationConditionStateWordingCovered(part, label, medicationConditionLexicalFeatures(locale)))
         wording = false;
@@ -3662,8 +3664,11 @@ function localizeConditionRelationText(
     if (selectedInlineBody === undefined && condition && "operator" in condition &&
         (instructionConditionHasMeasurement(condition) || instructionConditionHasAspect(condition))) {
       const sourceBody = compound || conditionRelationBody(text, relation.kind);
-      if (sourceBody && !instructionConditionHasMeasurement(condition) &&
-          compoundGuardCoverage(condition, sourceBody, sourceLocale).aspects) return retained;
+      if (sourceBody) {
+        const comparisons = instructionConditionHasMeasurement(condition);
+        const coverage = compoundGuardCoverage(condition, sourceBody, sourceLocale, false, comparisons);
+        if (coverage.aspects && (!comparisons || coverage.wording)) return retained;
+      }
       const measured = realizeCodedCondition(condition, targetLocale);
       // This is the actual typed output, realized once. Literal equality alone
       // avoids repeating an identical selected sentence; it proves no synonymy.
@@ -4011,7 +4016,7 @@ function coveredConditionSupplement(
       const display = sharedConditionDisplay(selected);
       const named = display && resolveWholePrnSymptom(display);
       if (finding && coding && codingEquivalent(finding.coding, coding) &&
-          (!display || named && codingEquivalent(named.coding, coding))) return undefined;
+          (!display || named && named.text === finding.text && codingEquivalent(named.coding, coding))) return undefined;
     }
     return "(" + guard + ")";
   }

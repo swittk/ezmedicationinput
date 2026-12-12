@@ -147,7 +147,7 @@ export function canReceivePostposedOnset(probe: ProbeSummary): boolean {
 /** A single clock without independent recurrence or phase boundaries can
  * locate the initial administration in an explicitly ordered clock sequence. */
 export function singleClockWithoutRecurrence(schedule: CanonicalSigClause['schedule']): string | undefined {
-  if (schedule?.timeOfDay?.length !== 1 || schedule.when?.length ||
+  if (schedule?.timeOfDay?.length !== 1 || schedule.when?.length || schedule.eventAlternatives?.length ||
       schedule.frequency !== undefined || schedule.frequencyMax !== undefined ||
       schedule.period !== undefined || schedule.periodMax !== undefined || schedule.periodUnit !== undefined ||
       schedule.timingCode || (schedule.count !== undefined && schedule.count !== 1) || schedule.countMax !== undefined ||
