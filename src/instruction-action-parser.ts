@@ -1980,7 +1980,9 @@ function possibleMeasuredRepeatObject(
   if (count?.role === AdviceArgumentRole.Object && count.span && !hasAdviceArgumentFacts(count) &&
       count.span.start === parts[start]?.sourceStart) {
     const stop = partIndexAfterAbsoluteSourceEnd(parts, count.span.end, 0, start);
-    if (stop !== undefined && event && (event.authoredPhrase && isLocalRepeatEvent(event) || repeatAccompaniment(event))) {
+    if (stop !== undefined && (event
+        ? event.authoredPhrase && isLocalRepeatEvent(event) || repeatAccompaniment(event)
+        : stop === start + 1 && closedCadenceNominalEnd({ tokens: parts, options }, stop) !== undefined)) {
       const number = repeatNumeral(parts, start, stop, options);
       if (number) return { role: AdviceArgumentRole.Amount, text: count.text,
         span: count.span, quantity: { value: number.value } };
@@ -8648,6 +8650,7 @@ export function instructionActionLexicalCandidates(
       if (index === argumentStart && dependentRepeat && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
           cadenceEnd > index + 1 && repeatNumeral(parts, index, index + 1, options) &&
           (nominal.eventStart !== undefined && EVERY_INTERVAL_TOKENS.has(key(parts[index + 1])) ||
+           closedCadenceNominalEnd({ tokens: parts, options, limit: end }, index + 1) === cadenceEnd ||
            options?.instructionConceptMap &&
              registeredArgumentEnd(parts, index + 1, end, sourceText, options, AdviceArgumentRole.Object) > index + 1))
         continue;
