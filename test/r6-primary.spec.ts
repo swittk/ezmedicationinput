@@ -4713,8 +4713,26 @@ describe("round29 typed course display scope", () => {
     }] }] };
     const source = structuredClone(fixture);
     const before = JSON.stringify(source);
-    expect(formatSig(source, "short")).toBe("1 tab 1x/d");
-    expect(formatSig(source, "long")).toContain("once daily");
+    // An independently coded BID with a once-daily repeat is unsafe to
+    // present as an executable once-daily regimen. Retain both claims.
+    const review = (input: FhirR6DosageInstruction, code: string) => {
+      const original = structuredClone(input);
+      const conflict = expect.objectContaining({ code: "timing-code-repeat-conflict" });
+      const start = "2027-01-04T00:00:00Z";
+      const options = { orderedAt: start, from: start, timeZone: "UTC", limit: 3 };
+      for (const style of ["short", "long"] as const) {
+        const en = style === "short" ? "1 tab" : "Use 1 tablet";
+        const th = style === "short" ? "1 เม็ด" : "ใช้ครั้งละ 1 เม็ด";
+        expect(formatSig(input, style)).toBe(en + " (Timing requires review: " + code + ", 1 administration per 1 day).");
+        expect(formatSig(input, style, { locale: "th" })).toBe(
+          th + " (ต้องตรวจสอบช่วงเวลา: " + code + ", ให้ยา 1 ครั้งต่อช่วง 1 วัน).");
+      }
+      expect(() => nextDueDoses(input, options)).toThrow(conflict);
+      expect(() => calculateTotalUnits({ dosage: input, ...options, durationValue: 7,
+        durationUnit: FhirPeriodUnit.Day })).toThrow(conflict);
+      expect(input).toEqual(original);
+    };
+    review(source, "BID");
     expect(JSON.stringify(source)).toBe(before);
     const twiceDaily = structuredClone(fixture);
     twiceDaily.step![0].component[0].timing!.repeat!.frequency = 2;
@@ -4725,7 +4743,8 @@ describe("round29 typed course display scope", () => {
     for (const code of ["QOD", "Q6H", "WK", "MO"]) {
       const repeated = structuredClone(fixture);
       repeated.step![0].component[0].timing!.code!.coding![0].code = code;
-      expect(formatSig(repeated, "short")).toBe("1 tab 1x/d");
+      if (code === "QOD" || code === "Q6H") review(repeated, code);
+      else expect(formatSig(repeated, "short")).toBe("1 tab 1x/d");
       const codeOnly = structuredClone(fixture);
       codeOnly.step![0].component[0].timing!.code!.coding![0].code = code;
       delete codeOnly.step![0].component[0].timing!.repeat;
