@@ -13567,6 +13567,17 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
           }
         }
         if (valence.prn || valence.instructionCondition && index !== start) return;
+        // A quantified Duration can also be an elapsed complement. Its
+        // selected Action must own that very argument. Keep both it and
+        // the Schedule reading in the member chart for normal competition.
+        if (sign.type === "procedure-duration-sign") {
+          const duration = valence.nominalArgument;
+          if (!duration?.quantity || duration.role !== AdviceArgumentRole.Duration ||
+              duration.span?.start !== tokens[index].sourceStart ||
+              duration.span.end !== tokens[sign.span.end - 1].sourceEnd ||
+              action.args.indexOf(duration) < 0) return;
+          continue;
+        }
         if (index >= amount.span.end && (!onlyDefinedFields(h, ["route", "schedule"]) ||
             !onlyDefinedFields(cont, ["clauseKind", "eventSyntax", "eventSelections"]) ||
             !onlyDefinedFields(valence, ["site", "temporal", "instructions"]) ||
