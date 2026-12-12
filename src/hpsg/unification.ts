@@ -16,7 +16,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { selectedActionLink, measuredRepeatBinding, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureConjunction, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
+import { selectedActionLink, measuredRepeatBinding, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatCadence, endsInImmediateDoseGuard, ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, selectedPrnRepeatTime, intrinsicActionDirective, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -8309,17 +8309,19 @@ function selectedProcedureHead(prior: HpsgSynsem, frame: AdviceFrame): TextRange
   return directive.head;
 }
 
-/** Until an independent measured conjunct is selected a procedure can
+/** Until an independent measured command is selected a procedure can
  * still be the medication head, for example when a dose is supplied later. */
 function coordinatedProcedureCadence(
-  left: HpsgSign, right: HpsgSign, prior: HpsgSynsem, next: HpsgSynsem, mother: HpsgSynsem, context: HpsgUnificationContext
+  left: HpsgSign, right: HpsgSign, prior: HpsgSynsem, next: HpsgSynsem, mother: HpsgSynsem,
+  context: HpsgUnificationContext, view?: PreparedRelationView
 ): HpsgSynsem | undefined {
   const actions = mother.valence.instructionActions;
-  if (!actions || !boundProcedureConjunction(mother, actions) ||
-      prior.head.dose || prior.head.method || prior.valence.prn || prior.cont.clinicalAdjunct ||
+  if (!actions || prior.head.dose || prior.head.method || prior.valence.prn || prior.cont.clinicalAdjunct ||
       prior.valence.instructionConditionAntecedents?.length ||
       !next.head.dose?.actionBinding || !context.sourceText) return mother;
-  const frame = actions[0], edge = mother.valence.instructionCoordinations![0];
+  const boundary = boundProcedureLink(mother, actions, false, view);
+  if (!boundary) return mother;
+  const frame = actions[0];
   const head = selectedProcedureHead(prior, frame);
   if (!head || selectedActionAttachment(frame, mother.head.dose, mother.head.method) !== "procedure") return mother;
   const definition = frameActionDefinition(frame, context.options);
@@ -8327,7 +8329,7 @@ function coordinatedProcedureCadence(
 
   // The same Time cannot be donated to the dose by first combining
   // the coordinator with the suffix from the preceding procedure.
-  const local = (range: TextRange) => head.end <= range.start && range.end <= edge.sourceRange.start &&
+  const local = (range: TextRange) => head.end <= range.start && range.end <= boundary.start &&
     !frame.args.some(arg => arg.span!.start < range.end && range.start < arg.span!.end);
   const schedule = prior.head.schedule, temporal = prior.valence.temporal;
   const duration = temporal?.durations?.length === 1 && temporal.durations[0].kind === "duration" &&
@@ -8340,7 +8342,7 @@ function coordinatedProcedureCadence(
   // An independent complement between the cadence and the coordinator
   // must have joined its own head. A partial reading cannot skip that duty.
   const unbound = (t: HpsgSign["tokens"][number]) => frame.span.end <= t.sourceStart &&
-    t.sourceEnd <= edge.sourceRange.start && !(recurrence.start <= t.sourceStart && t.sourceEnd <= recurrence.end) &&
+    t.sourceEnd <= boundary.start && !(recurrence.start <= t.sourceStart && t.sourceEnd <= recurrence.end) &&
     !(duration && duration.sourceRange.start <= t.sourceStart && t.sourceEnd <= duration.sourceRange.end);
   if (left.tokens.some(unbound) || right.tokens.some(unbound)) return mother;
   const time = selectedCadenceTimeArgument(prior, recurrence, frame.args,
@@ -8356,7 +8358,10 @@ function coordinatedProcedureCadence(
   const end = Math.max(frame.span.end, duration?.sourceRange.end ?? recurrence.end);
   const completed = selectActionArgument(preserveSelectedActionOrigin(frame, { ...frame, args,
     span: { start: frame.span.start, end }, sourceText: context.sourceText(frame.span.start, end) }), time);
-  const selected = publishSelectedActionOccurrences(mother, mother.head.method, [completed, actions[1]]);
+  // Rebinding a selected occurrence updates every carrier, including the
+  // Then endpoint. Publish that relation once with the refined Action.
+  const selected = publishSelectedActionOccurrences(view ? view.materialize(mother) : mother,
+    mother.head.method, [completed, actions[1]]);
   return { ...selected, head: { ...selected.head, schedule: next.head.schedule },
     valence: { ...selected.valence, temporal: next.valence.temporal } };
 }
@@ -8596,10 +8601,11 @@ function finalizeCombinedSynsem(
     }
   }
   synsem = completeSelectedProcedureCoordination(left, right, synsem, relationView);
-  if (operation === "coordinate-actions" && synsem.valence.temporal?.independentCadence &&
-      selectedRight.head.dose?.actionBinding) {
-    const selected = coordinatedProcedureCadence(left, right, selectedLeft, selectedRight, synsem, context);
+  if ((operation === "coordinate-actions" || selectedConstruction.construction.kind === "procedure-sequence") &&
+      synsem.valence.temporal?.independentCadence && selectedRight.head.dose?.actionBinding) {
+    const selected = coordinatedProcedureCadence(left, right, selectedLeft, selectedRight, synsem, context, relationView);
     if (!selected) return undefined;
+    if (selected !== synsem) relationView = undefined;
     synsem = selected;
   }
   if (synsem.cont.scopedAdministrations?.length && synsem.cont.eventSelections?.length)

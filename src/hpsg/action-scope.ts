@@ -5,6 +5,7 @@ import { frameActionDefinition } from "../instruction-graph-ownership";
 import { isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
 import { clinicalDurationAt, normalizeTokenLower, guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope } from "./action-directives";
+import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import type { HpsgEventSelection } from "./event-constituents";
 import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
@@ -1661,33 +1662,35 @@ export function scopeDirectEventSchedule(
   return !when.length && !other ? undefined : Object.assign({}, schedule, { when: when.length ? when : undefined });
 }
 
-/** The selected link and the actual Amount must identify the same
- * administration. A fronted predicate can also select a sequenced
- * constituent. The independent conjunction proof remains explicit. */
-export function boundProcedureConjunction(
-  target: HpsgSynsem, frames: readonly AdviceFrame[], preposed = false
-): boolean {
+/** The selected connector and the actual Amount must identify the same
+ * administration. Only a fronted predicate can select an implicit conjunction. */
+export function boundProcedureLink(
+  target: HpsgSynsem, frames: readonly AdviceFrame[], preposed = false,
+  view?: HpsgInstructionRelationView
+): TextRange | undefined {
   if (frames.length !== 2 || target.valence.instructionActions?.length !== 2 ||
-      target.cont.scopedAdministrations?.length) return false;
+      target.cont.scopedAdministrations?.length) return;
   const [preparation, administration] = frames;
   const links = target.valence.instructionCoordinations, relations = target.cont.instructionRelations;
   const binding = target.head.dose?.actionBinding;
+  const sequence = !links?.length && (view?.relationSlots ?? relations?.length) === 1
+    ? view ? view.relationAtSlot(0) : relations![0] : undefined;
   const edge = links?.length === 1 && links[0].coordination === "conjunction" &&
       (preposed || !links[0].implicit) && links[0].left === preparation && links[0].right === administration
-    ? links[0] : preposed && !links?.length && relations?.length === 1 &&
-      relations[0].kind === AdviceRelation.Then && !relations[0].implicit &&
-      relations[0].from.action === preparation && relations[0].to.action === administration
-    ? relations[0] : undefined;
-  return !!edge && !!binding && !binding.preparation &&
+    ? links[0] : sequence?.kind === AdviceRelation.Then && !sequence.implicit &&
+      sequence.from.action === preparation && sequence.to.action === administration
+    ? sequence : undefined;
+  return edge && binding && !binding.preparation &&
     preparation.span.end <= edge.sourceRange.start && edge.sourceRange.end <= administration.span.start &&
     preparation.force === AdviceForce.Sequence && !preparation.polarity && !preparation.modality &&
     administration === (binding.administration ?? binding.frame) && !administration.polarity && !administration.modality &&
     administration.args.indexOf(binding.argument) >= 0 &&
-    !!target.head.method && selectedActionOwnsMethod(administration, target.head.method);
+    target.head.method && selectedActionOwnsMethod(administration, target.head.method)
+    ? edge.sourceRange : undefined;
 }
 
 export function procedureAdministrationConjunction(target: HpsgSynsem, frames: readonly AdviceFrame[]): boolean {
-  if (!boundProcedureConjunction(target, frames)) return false;
+  if (!target.valence.instructionCoordinations?.length || !boundProcedureLink(target, frames)) return false;
   const procedure = frames[0];
   return procedure.predicate.semanticClass === "prepare" && !procedure.args.some(argument => argument.quantity) ||
     selectedActionAttachment(procedure, target.head.dose, target.head.method) === "procedure" &&
@@ -1711,7 +1714,7 @@ export function conditionTargetIsAdministration(
       selectedActionOrigin(frame) === selectedActionOrigin(binding.administration ?? binding.frame)) ||
       preposed && !target.valence.instructionConditionAntecedents?.length &&
         (procedureAdministrationConjunction(target, frames) ||
-         boundProcedureConjunction(target, frames, true) &&
+         boundProcedureLink(target, frames, true) &&
          selectedActionAttachment(frames[0], dose, method) === "procedure" &&
          !frames[0].args.some(arg => arg.role === AdviceArgumentRole.Amount))
     : !frames.length || method?.headClass !== "procedure" && Boolean(method &&
