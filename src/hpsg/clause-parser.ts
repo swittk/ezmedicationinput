@@ -4820,26 +4820,27 @@ function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundari
       const course = root.synsem.cont.utterance;
       if (!course || root.synsem.head.dose) return retainsHead(root.synsem);
       if (course.pending || course.mealPattern) return false;
-      if ((course.members.length > 1 || course.members[0]?.daughters) && course.members.every(projectsHead)) {
-        const from = context.tokens[start].sourceStart, to = context.tokens[end - 1].sourceEnd;
-        for (const adjunct of course.adjuncts ?? []) if (adjunct.synsem.head.dose ||
-            adjunct.sourceRange.start < to && adjunct.sourceRange.end > from) return false;
+      const from = context.tokens[start].sourceStart, to = context.tokens[end - 1].sourceEnd;
+      for (const adjunct of course.adjuncts ?? []) if (adjunct.synsem.head.dose ||
+          adjunct.sourceRange.start < to && adjunct.sourceRange.end > from) return false;
+      if ((course.members.length > 1 || course.members[0]?.daughters) && course.members.every(projectsHead))
         return true;
-      }
-      // Otherwise only one independently authored member may own the pair.
-      if (course.adjuncts?.length || course.links.length !== course.members.length - 1) return false;
+      // Only one independently authored member may own the pair. A
+      // disjoint adjunct may project onto several members, but cannot
+      // supply, change or redistribute the measured head.
+      if (course.links.length !== course.members.length - 1) return false;
       for (const link of course.links) if (!link.implicit || link.condition || link.recipientDomain ||
           link.cadenceDonor !== undefined || link.prnAmountEllipsis ||
           link.kind !== "coordination" && link.kind !== "independent") return false;
-      let local: HpsgSynsem | undefined;
+      let local: HpsgUtteranceMember | undefined;
       for (const member of course.members) {
         if (member.choice || member.allowance || member.authored === false || member.daughters ||
             member.administrationGroup) return false;
         if (!member.synsem.head.dose) continue;
         if (local || member.sourceRange.start > origin.span.start || member.sourceRange.end < origin.span.end) return false;
-        local = member.synsem;
+        local = member;
       }
-      return !!local && retainsHead(local);
+      return !!local && (course.adjuncts?.length ? projectsHead(local) : retainsHead(local.synsem));
     }
   };
 }
