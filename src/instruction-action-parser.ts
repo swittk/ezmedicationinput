@@ -2754,6 +2754,21 @@ function appendDefaultRelationArguments(
   const accompanyingQuantity = !relationDuration && accompaniment
     ? quantifiedEntityArgument(parts, relIndex + 1, relationTargetEnd, input, offset,
         AdviceArgumentRole.Substance, options) : undefined;
+  // An instrument may precede the same terminal Duration as a direct
+  // object or Site. A complete registered complement retains its extent.
+  if (accompaniment && duration?.quantity && c.definition.argumentParserConfig?.directObjectDuration &&
+      !c.amount && !accompanyingQuantity?.quantity && relationTargetEnd === segmentEnd &&
+      complement && unresolvedObjectArgument(complement) && !complement.components?.length) {
+    const end = terminalDurationStart(duration, parts, relationTargetEnd, offset);
+    if (end !== undefined && end > relIndex + 1) {
+      const instrument = argumentFromParts(parts, relIndex + 1, end, input, undefined, options);
+      if (instrument) {
+        pushArgument(args, governedActionComplement(instrument, relation, rangeFor(parts, relIndex + 1, end, offset)));
+        pushArgument(args, duration);
+        return { args, semanticEnd };
+      }
+    }
+  }
   const argument = governedActionComplement(
     accompanyingQuantity?.quantity ? accompanyingQuantity : complement, relation,
     rangeFor(parts, relIndex + 1, relationTargetEnd, offset));
