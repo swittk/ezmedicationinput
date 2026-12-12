@@ -289,4 +289,78 @@ describe("Direct clock intervals and independent amounts", () => {
         .toThrowError(expect.objectContaining({ code: "timing-required" }));
     }
   });
+
+  it.each([
+    "Take 1 tablet daily. No alcohol or taking 1 tablet daily at 8 to 10 pm.",
+    "Take 1 tablet daily. No alcohol or taking 1 tablet daily at 8 pm to 10.",
+    "Take 1 tablet daily. No alcohol or taking 1 tablet daily at 8-10 pm.",
+    "Take 1 tablet daily. No alcohol or taking 1 tablet daily at 8 pm-10.",
+    "Take 1 tablet at 7 am and 9 pm. No alcohol or taking 1 tablet daily at 8 to 10 pm.",
+    "Take 1 tablet at 9 pm. No alcohol or taking 1 tablet daily at 8 pm to 10.",
+    "Take 1 tablet daily. No alcohol or taking 1 tablet daily at 8 to 10 pm. Call your doctor."
+  ])("keeps the incomplete interval on the measured prohibition in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      const row = rows[0];
+      expect(row.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      const suffix = source.split("taking 1 tablet daily ")[1].split(".")[0];
+      const actions = row.syntax?.instructionGraph?.actions;
+      expect(actions?.[0]).toMatchObject({ polarity: "negate", predicate: { lemma: "drink" } });
+      expect(actions?.[1]).toMatchObject({
+        polarity: "negate", predicate: { lemma: "take" },
+        args: [
+          { role: "amount", quantity: { value: 1, unit: "tab" } },
+          { role: "time", normalized: "QD" },
+          { role: "time", text: suffix, authoredPhrase: true }
+        ]
+      });
+      if (source.includes("Call your doctor")) expect(actions?.[2].predicate.lemma).toBe("call");
+      if (source.startsWith("Take 1 tablet at 9 pm.")) expect(row.schedule?.recurrence?.clocks).toEqual(["21:00:00"]);
+      else if (source.startsWith("Take 1 tablet at 7 am")) expect(row.schedule?.recurrence?.clocks)
+        .toEqual(["07:00:00", "21:00:00"]);
+      else expect(row.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(row.conditionTarget).toMatchObject({
+        dose: { value: 1, unit: "tab" }, incompleteClockWindow: true, allocationUnresolved: true
+      });
+      const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      expect(() => nextDueDoses(order, query)).toThrowError(error);
+      expect(() => nextDueDosesDetailed(order, query)).toThrowError(error);
+      expect(() => calculateTotalUnits({ ...query, dosage: order })).toThrowError(error);
+      for (const locale of ["en", "th"]) expect(formatSig(order, "long", { realizationMode: "normalized", locale }))
+        .toContain(suffix);
+    }
+  });
+
+  it.each([
+    "Take 1 tablet daily. No alcohol or taking 1 tablet daily at 8 to 10 pm on Fridays.",
+    "Take 1 tablet daily. No alcohol or taking 1 tablet daily on Fridays at 8 to 10 pm."
+  ])("retains Friday on the same unresolved restriction in %s", source => {
+    for (const order of orders(source)) {
+      const row = importCanonicalCourse(order).stages[0].administrations[0];
+      expect(row.conditionTarget).toMatchObject({
+        excludedWeekdays: ["fri"], incompleteClockWindow: true, allocationUnresolved: true
+      });
+      expect(nextDueDoses(order, { ...query, limit: 4 })).toHaveLength(4);
+      const friday = { ...query, from: "2027-01-08T00:00:00Z", limit: 1 };
+      const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      expect(() => nextDueDoses(order, friday)).toThrowError(error);
+      expect(() => calculateTotalUnits({ ...query, dosage: order })).toThrowError(error);
+    }
+  });
+
+  it("preserves the positive prescription beside a different restricted amount", () => {
+    for (const order of orders("Take 1 tablet daily. No alcohol or taking 2 tablets daily at 8 to 10 pm.")) {
+      const row = importCanonicalCourse(order).stages[0].administrations[0];
+      expect(row.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.syntax?.instructionGraph?.actions[1]).toMatchObject({
+        polarity: "negate", predicate: { lemma: "take" }, args: [
+          { role: "amount", quantity: { value: 2, unit: "tab" } }, { role: "time", normalized: "QD" },
+          { role: "time", text: "at 8 to 10 pm" }
+        ]
+      });
+      expect(row.conditionTarget).toBeUndefined();
+      expect(calculateTotalUnits({ ...query, dosage: order })).toMatchObject({ totalUnits: 7, unit: "tab" });
+    }
+  });
 });
