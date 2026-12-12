@@ -34,15 +34,16 @@ export function elapsedRepeatHead(first: AdviceFrame): boolean {
 }
 
 /** The elapsed complement belongs to the first operand. A procedure
- * selected by the other arm cannot turn it into a definite dose point. */
-export function elapsedRepeatAlternative(
-  synsem: HpsgSynsem, coordinationOwner: HpsgSynsem = synsem
+ * on the other side of the connector cannot supply a new dose point. */
+export function elapsedRepeatWithProcedure(
+  synsem: HpsgSynsem, allowConjunction = false, coordinationOwner: HpsgSynsem = synsem
 ): AdviceFrame | undefined {
   const actions = synsem.valence.instructionActions;
   if (actions?.length !== 2) return;
   const first = actions[0], other = actions[1];
-  if (elapsedRepeatHead(first) &&
-      selectedActionLink(coordinationOwner, first, other)?.coordination === "disjunction" &&
+  if (!elapsedRepeatHead(first)) return;
+  const link = selectedActionLink(coordinationOwner, first, other);
+  if (link && (link.coordination === "disjunction" || allowConjunction && !link.implicit && link.coordination === "conjunction") &&
       (synsem.head.method?.procedureHead || selectedActionAttachment(other, synsem.head.dose, synsem.head.method) === "procedure") &&
       !other.args.some(arg => arg.role === AdviceArgumentRole.Amount)) return first;
 }
@@ -453,11 +454,11 @@ export function selectedReviewOnlyFollowUp(
     const argument = cadence || scope && action.args.find(isCadenceArgument) || action.args[action.args.length - 1];
     if (!argument || !selectsRepeatDose(action, possibleAmount || !!scope?.head.dose, argument) ||
         !(isElapsedRepeatReference(argument) || (modal || scope) && isRepeatTime(argument))) continue;
-    // A modal or locally disjoined Repeat selects its antecedent without
-    // a sequencing relation. A choice of follow-ups does not make
-    // the independent Immediate dose a member of that choice.
+    // The Immediate Amount is an actual antecedent even when its verb
+    // is omitted. An elapsed Repeat can select it without a THEN edge.
+    // A modal or an alternative follow-up keeps that amount independent.
     if (synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
-        (modal || elapsedRepeatAlternative(synsem) === action) &&
+        (modal || !binding && elapsedRepeatHead(action)) &&
         (!primary || actions[0] === primary) && actions[primary ? 1 : 0] === action &&
         !synsem.valence.instructionCoordinations?.some(edge => edge.coordination === "disjunction" &&
           occurrences.current(edge.right) === action)) {
