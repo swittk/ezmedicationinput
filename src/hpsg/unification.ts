@@ -4,7 +4,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "../advice";
-import { modalRepeatCadence, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
+import { internalPreparationCadence, modalRepeatCadence, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
 import { relationHasGrammarFeature } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument, ParseOptions } from "../types";
@@ -3514,8 +3514,16 @@ function selectedActionCalendarDaughters(
     const duration = temporal?.durations?.length === 1 && temporal.durations[0].kind === "duration" &&
       !temporal.durations[0].selectedScope && schedule?.duration && schedule.durationUnit
         ? temporal.durations[0].sourceRange : undefined;
+    // The lexical head may have left an explicit slot for an internal
+    // cadence. Only its exact signed daughter can close that slot.
+    const internal = targetSign.selectedScheduleDaughters?.some(slot =>
+      slot.role === "administration-schedule" && slot.span.start === calendarSign.span.start &&
+      slot.span.end === calendarSign.span.end &&
+      target.valence.instructionActions?.length === 1 &&
+      target.valence.instructionActions[0].polarity === AdvicePolarity.Negate &&
+      internalPreparationCadence(target.valence.instructionActions[0], slot.sourceRange));
     const recurrence = !weekdays && !adjunct && !constraints?.length &&
-      targetSign.span.end === calendarSign.span.start && selectsActionCadence(target, context.options) &&
+      (internal || targetSign.span.end === calendarSign.span.start) && selectsActionCadence(target, context.options) &&
       !calendar.cont.coordinationMarker && !calendar.cont.instructionRelationMarkers?.length &&
       !calendar.cont.eventSelections?.length ? procedureRecurrence(calendar, duration) : undefined;
     // An actual After/In interval is a separate Time complement of the
@@ -3602,7 +3610,7 @@ function selectedActionCalendarDaughters(
     if ((!weekdays && !activityDay && !timeRange) ||
         calendar.head.method || calendar.head.dose || calendar.valence.instructionActions?.length ||
         calendar.valence.site || calendar.valence.prn || calendar.cont.condition ||
-        !(targetSign.span.end === calendarSign.span.start || calendarSign.span.end === targetSign.span.start))
+        !(internal && recurrence || targetSign.span.end === calendarSign.span.start || calendarSign.span.end === targetSign.span.start))
       return undefined;
     // The selected event marker belongs with its weekday nominal.
     // A separate medication may receive the closed restriction but
@@ -3808,6 +3816,10 @@ function selectedActionCalendarDaughters(
     }
     let args = choice ? action.args.map(value => value === choice!.previous ? choice!.argument : value)
       : existing.length ? action.args : [...action.args, argument];
+    if (internal && !existing.length) {
+      args = action.args.slice();
+      args.splice(args.findIndex(arg => arg.span && span.end <= arg.span.start), 0, argument);
+    }
     if (restricted && anchored) {
       const points = anchored.arguments!;
       args = point ? action.args.concat(points) : anchored.sourceRange.end <= span.start
@@ -5687,7 +5699,18 @@ export function unifySynsem(
   const rightRoute = scopeSelectedRoute(right.head.route, rightMethod ?? method, rightRouteSite, instructionActions, dose);
   instructionActions = bindSelectedRouteArgument(instructionActions, leftRoute, method);
   instructionActions = bindSelectedRouteArgument(instructionActions, rightRoute, method);
-  let route = mergeRoute(leftRoute, rightRoute, context);
+  // A bare Route that unifies with the selected negative head's own Route
+  // belongs to that procedure. Both sources must survive the merge whether
+  // the recurrence joined the Route or the instruction first.
+  const matchingProcedureRoute = leftRoute?.attachmentClass === "procedure" && leftRoute.sourceRange &&
+    rightRoute?.sourceRange && rightRoute.attachmentClass === undefined && leftRoute.code === rightRoute.code &&
+    leftMethod?.headClass === "procedure" && !rightMethod && !right.head.dose &&
+    !right.valence.instructionActions?.length && !rightRouteSite &&
+    left.valence.instructionDirectives?.some(d => d.frame.polarity === AdvicePolarity.Negate &&
+      d.head.start === leftRoute.sourceRange!.start && d.head.end === leftRoute.sourceRange!.end &&
+      d.frame.span.end <= rightRoute.sourceRange!.start && selectedActionOwnsMethod(d.frame, leftMethod));
+  let route = mergeRoute(leftRoute, matchingProcedureRoute
+    ? { ...rightRoute, attachmentClass: "procedure" } : rightRoute, context);
   if (route === undefined && left.head.route && right.head.route) {
     return undefined;
   }
@@ -6984,6 +7007,12 @@ function pendingPreparationSchedule(sign: HpsgSign, directive: SelectedDirective
   const slots = sign.selectedScheduleDaughters;
   if (!slots?.length) return false;
   const binding = sign.synsem.head.dose?.actionBinding;
+  // A negative head cannot bind a medication amount but still owes
+  // the same internal Time before its coordinator can take another head.
+  if (directive.frame.polarity === AdvicePolarity.Negate)
+    return slots.some(slot => slot.role === "administration-schedule" &&
+      internalPreparationCadence(directive.frame, slot.sourceRange) &&
+      slot.tokenIndices.some(index => sign.consumedTokenIndices.indexOf(index) < 0));
   if (!binding?.preparation || binding.administration ||
       selectedActionOrigin(binding.frame) !== selectedActionOrigin(directive.frame)) return false;
   const span = directive.frame.span;
@@ -7349,17 +7378,6 @@ function allDirectiveArgumentsLocal(sign: HpsgSign,
     }
   }
   return true;
-}
-
-/** A selected cadence in a gap between measured preparatory arguments
- * belongs to that head, independent of the order of attachment. */
-export function internalPreparationCadence(owner: AdviceFrame, recurrence: TextRange): boolean {
-  return owner.span.start < recurrence.start && recurrence.end < owner.span.end &&
-    owner.args.some(arg => arg.relation && arg.span && recurrence.end <= arg.span.start &&
-      (arg.quantity?.unit || arg.components?.some(part => part.role === "amount")) &&
-      (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material ||
-        arg.role === AdviceArgumentRole.Destination)) &&
-    !owner.args.some(arg => arg.span && arg.span.start < recurrence.end && recurrence.start < arg.span.end);
 }
 
 /** A separately measured administration leaves the selected
@@ -8792,9 +8810,16 @@ function procedureCadenceArgument(
   if (!schedule || !recurrence || !local(recurrence) || duration && !local(duration.sourceRange)) return frame;
   // An independent complement between the cadence and the coordinator
   // must have joined its own head. A partial reading cannot skip that duty.
+  // An explicit Route already unified with this negative head is
+  // accounted for, even when it falls between the Amount and Time.
+  const route = prior.head.route;
+  const represented = frame.polarity === AdvicePolarity.Negate && route?.attachmentClass === "procedure" &&
+    route.sourceRanges?.some(r => r.start === head.start && r.end === head.end) ? route.sourceRanges : undefined;
   const unbound = (t: HpsgSign["tokens"][number]) => frame.span.end <= t.sourceStart &&
     t.sourceEnd <= endOfProcedure && !(recurrence.start <= t.sourceStart && t.sourceEnd <= recurrence.end) &&
-    !(duration && duration.sourceRange.start <= t.sourceStart && t.sourceEnd <= duration.sourceRange.end);
+    !(duration && duration.sourceRange.start <= t.sourceStart && t.sourceEnd <= duration.sourceRange.end) &&
+    !represented?.some(r => frame.span.end <= r.start && r.end <= recurrence.start &&
+      r.start <= t.sourceStart && t.sourceEnd <= r.end);
   if (left.tokens.some(unbound) || right.tokens.some(unbound)) return frame;
   const time = selectedCadenceTimeArgument(prior, recurrence, frame.args,
     context.sourceText(recurrence.start, recurrence.end));
@@ -9338,6 +9363,14 @@ function finalizeCombinedSynsem(
       };
       for (const edge of synsem.valence.instructionCoordinations ?? []) {
         if (edge.implicit) continue;
+        // A separate preparation amount cannot pass an earlier recurrence
+        // across OR to the independently clocked dose on the other branch.
+        if (edge.coordination === "disjunction" && !edge.left.polarity && !edge.right.polarity &&
+            synsem.head.dose?.actionBinding && selectedActionOrigin(synsem.head.dose.actionBinding.frame) ===
+              selectedActionOrigin(edge.right) && temporal.recurrenceRanges?.some(r => r.end <= edge.sourceRange.start) &&
+            synsem.valence.instructionAmounts?.some(({ dose }) => dose.actionBinding?.preparation &&
+              !dose.actionBinding.administration && selectedActionOrigin(dose.actionBinding.frame) ===
+                selectedActionOrigin(edge.left) && intrinsicPreparationAmount(dose))) return undefined;
         const nominal = edge.left.polarity === AdvicePolarity.Negate ||
           independentProcedureNominal(edge.left, context.options, true);
         const localChoice = edge.coordination === "disjunction" &&

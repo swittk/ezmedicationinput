@@ -26,7 +26,8 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem, localPreparationSchedule, internalPreparationCadence } from "./unification";
+import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem, localPreparationSchedule } from "./unification";
+import { internalPreparationCadence } from "./cadence-argument";
 import { intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -201,7 +202,7 @@ function leadingInstructionAlternative(sign: HpsgSign, link: HpsgUtterance["pend
   if (link?.kind !== "alternative" || link.condition || link.implicit || sign.span.start !== 0) return false;
   return !sign.synsem.head.schedule && prnRepeatOperand(sign, false) ||
     (!!durationProcedure(sign.synsem) || sign.synsem.head.dose?.attachmentClass === "procedure" &&
-      independentlyScheduledPreparation(sign.synsem)) && closed(sign);
+      independentlyScheduledPreparation(sign.synsem, true)) && closed(sign);
 }
 function administration(sign: HpsgSign): boolean {
   if (!administrationDaughter(sign)) return false;
@@ -6716,7 +6717,7 @@ function fuseRepeatedQualifierMembers(
 
 /** Local argument evidence is the same whether the preparation
  * precedes another dose or occupies a separate alternative. */
-function independentlyScheduledPreparation(s: HpsgSynsem): boolean {
+function independentlyScheduledPreparation(s: HpsgSynsem, alternative = false): boolean {
   const dose = s.head.dose, bound = dose?.actionBinding;
   const span = bound?.argument.span, ranges = s.valence.temporal?.doseRanges;
   return !!(dose && bound?.preparation && !bound.administration && s.head.schedule &&
@@ -6724,7 +6725,10 @@ function independentlyScheduledPreparation(s: HpsgSynsem): boolean {
       ranges[0].start === span.start && ranges[0].end === span.end) &&
     !s.head.method && !s.cont.condition && !s.cont.guard && !s.valence.prn && !s.cont.clinicalAdjunct &&
     !bound.frame.polarity && !bound.frame.modality && intrinsicPreparationAmount(dose) &&
-    s.valence.temporal?.recurrenceRanges?.some(range => internalPreparationCadence(bound.frame, range)));
+    (s.valence.temporal?.recurrenceRanges?.some(range => internalPreparationCadence(bound.frame, range)) ||
+      alternative && bound.frame.args.some(a => a.span?.end === bound.frame.span.end &&
+        (a.role === AdviceArgumentRole.Substance || a.role === AdviceArgumentRole.Material) && a.relation) &&
+      s.valence.temporal?.recurrenceRanges?.some(range => bound.frame.span.end <= range.start)));
 }
 
 function independentlyScheduledRecipient(s: HpsgSynsem): boolean {
@@ -6732,7 +6736,8 @@ function independentlyScheduledRecipient(s: HpsgSynsem): boolean {
   return !!(dose && !dose.defaulted && dose.attachmentClass !== "procedure" &&
     s.head.method?.headClass !== "procedure" && (!dose.actionBinding?.preparation || dose.actionBinding.administration) &&
     s.head.schedule && temporal?.doseRanges?.length === 1 &&
-    (temporal.recurrenceRanges?.length || temporal.clocks?.length || temporal.eventAnchors?.length));
+    (temporal.recurrenceRanges?.length || temporal.clocks?.length || temporal.eventAnchors?.length ||
+      s.head.schedule.calendarEvents?.length || s.head.schedule.dayOfWeek?.length && temporal.constraints?.length));
 }
 
 /** Only an independently timed, authored dose can close the local
@@ -9865,13 +9870,17 @@ function join(
   let prior = leftValue.members[leftValue.members.length - 1];
   const next = rightValue.members[0];
   const preparationChoice = connective.kind === "alternative" && !connective.implicit && !connective.condition &&
-    independentlyScheduledPreparation(left.synsem) &&
+    independentlyScheduledPreparation(left.synsem, true) &&
     (left.synsem.head.dose?.attachmentClass === "procedure" ||
       next.synsem.head.dose && !next.synsem.head.method?.procedureHead);
   if (preparationChoice) {
     if (!measuredAlternative(memberSigns.get(next)!)) return;
-    const selected = preparationWithLocalCadence(left.synsem, context);
-    if (selected.head.schedule) return;
+    // The ordinary procedure rule already checks an adjacent external
+    // cadence and rejects uncovered arguments before the coordinator.
+    const selected = independentlyScheduledPreparation(left.synsem)
+      ? preparationWithLocalCadence(left.synsem, context)
+      : selectedProcedureAlternative(left, right, next.synsem, connective.sourceRange.start, context.deps);
+    if (!selected || selected.head.schedule) return;
     prior = changedMember(prior, selected);
     leftValue = { ...leftValue, members: [prior] };
   } else if (connective.kind === "alternative" && durationProcedure(left.synsem)) {

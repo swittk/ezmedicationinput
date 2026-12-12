@@ -6,6 +6,19 @@ import { TIMING_ABBREVIATIONS } from "../maps";
 import { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM } from "../timing-coding";
 import type { HpsgScheduleFeature, HpsgSynsem } from "./signature";
 
+/** A selected cadence between governed preparatory arguments belongs
+ * to that head. A declared medium identifies its own complement even
+ * when only the product carries a quantity. */
+export function internalPreparationCadence(owner: AdviceFrame, recurrence: TextRange, bound?: AdviceArgument): boolean {
+  return owner.span.start < recurrence.start && recurrence.end < owner.span.end &&
+    owner.args.some(arg => arg.relation && arg.span && recurrence.end <= arg.span.start &&
+      (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material ||
+        arg.role === AdviceArgumentRole.Destination) &&
+      (arg.quantity?.unit || arg.components?.some(part => part.role === "amount") ||
+        arg.role !== AdviceArgumentRole.Destination && (arg.conceptId || arg.coding?.code))) &&
+    !owner.args.some(arg => arg !== bound && arg.span && arg.span.start < recurrence.end && recurrence.start < arg.span.end);
+}
+
 /** One actual recurrence contributes one local Time argument. A standard code
  * belongs to it only when the selected schedule and complete source agree.
  * Both embedded Events and direct adjuncts use this same constructor. */

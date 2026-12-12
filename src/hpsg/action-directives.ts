@@ -1,5 +1,5 @@
 import { equalStructuredValues } from "../stable-structure";
-import { isCadenceArgument } from "./cadence-argument";
+import { internalPreparationCadence, isCadenceArgument } from "./cadence-argument";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { composedAdviceCodingDefinition, partitionSelectedAdviceInstruction, registeredMedicationMaterialReference, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, matchComposedAdviceCodings, realizeAdviceFramesText } from "../advice";
 import { isClinicalContact, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
@@ -1579,7 +1579,8 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
         !directive.dependent && to.polarity !== AdvicePolarity.Negate &&
         from.predicate.semanticClass !== to.predicate.semanticClass &&
         from.args.some(arg => isCadenceArgument(arg) &&
-          arg.span && arg.span.end === from.span.end && arg.span.end <= edge.sourceRange.start) &&
+          arg.span && arg.span.end <= edge.sourceRange.start &&
+          (arg.span.end === from.span.end || internalPreparationCadence(from, arg.span, arg))) &&
         rightSynsem.head.method?.headClass === "administration" &&
         selectedActionOwnsMethod(to, rightSynsem.head.method) &&
         rightSynsem.head.dose?.actionBinding?.frame === to &&
