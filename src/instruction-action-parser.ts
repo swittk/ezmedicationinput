@@ -1936,17 +1936,36 @@ interface ParsedActionArguments {
   ownsAmount?: true;
 }
 type ActionArgumentParser = (context: ActionArgumentParseContext) => ParsedActionArguments;
+/** A bare numeral may be the whole direct nominal of Repeat.
+ * Determiners, marked counts and units select other constructions. */
+function repeatNumeral(parts: Lexeme[], start: number, end: number, options?: ParseOptions) {
+  if (start >= end || INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[start]))) return;
+  const number = plainClinicalNumberAt({ tokens: parts, options, limit: end }, start);
+  return number && number.numericIndex + 1 === end ? number : undefined;
+}
+
 /** A unit-bearing amount can modify an unknown nominal on either
  * side. The complete Object, not that embedded amount, is selected by
  * Repeat. Keep this ambiguity local to the licensing lexical daughter. */
 function possibleMeasuredRepeatObject(
   frame: AdviceFrame, parts: Lexeme[], start: number, input: string, options?: ParseOptions
 ): AdviceArgument | undefined {
+  // A unitless numeral can fill a separate nominal before an
+  // explicitly quantified Event. Its possible quantity keeps
+  // supply open, without inheriting a unit or authorizing a Dose.
+  if (frame.polarity === AdvicePolarity.Negate) return;
+  const count = frame.args[0], event = frame.args[1];
+  if (count?.role === AdviceArgumentRole.Object && count.span && !hasAdviceArgumentFacts(count) &&
+      event?.authoredPhrase && isLocalRepeatEvent(event) && count.span.start === parts[start]?.sourceStart) {
+    const stop = partIndexAfterAbsoluteSourceEnd(parts, count.span.end, 0, start);
+    const number = stop !== undefined && repeatNumeral(parts, start, stop, options);
+    if (number) return { role: AdviceArgumentRole.Amount, text: count.text,
+      span: count.span, quantity: { value: number.value } };
+  }
   // A single Object can later receive a predicate or a modal time
   // daughter. Preserve its own measure before that scope is decided.
-  if (frame.polarity === AdvicePolarity.Negate ||
-      !(frame.args.length === 2 && (isElapsedRepeatReference(frame.args[1]) || isLocalRepeatEvent(frame.args[1])) ||
-        frame.args.length === 1)) return;
+  if (frame.args.length !== 1 && !(frame.args.length === 2 &&
+      (isElapsedRepeatReference(frame.args[1]) || isLocalRepeatEvent(frame.args[1])))) return;
   const object = frame.args[0];
   // A registered measure immediately before an indication can close a
   // dependent Repeat. Record its complete Amount for review. Without that
@@ -2705,7 +2724,8 @@ function resolveDefaultDirectObjectTimeOrSlot(
     // supply a Dose. Its quantified Event stays a complete Time
     // even in the absence of an explicit indication.
     const counted = repeat && countedProcedureObject(parts, argumentStart, quantifier, options);
-    if (counted || measured && boundary > argumentStart && measured.end === offset + parts[boundary - 1].sourceEnd ||
+    if (counted || repeat && repeatNumeral(parts, argumentStart, quantifier, options) ||
+        measured && boundary > argumentStart && measured.end === offset + parts[boundary - 1].sourceEnd ||
         repeat && end <= c.segmentEnd &&
           (isExplicitPrnClauseLead(parts, end) || indicatedRepeatTimeEnd(parts, end) ||
             timeEnd === c.relIndex && end < c.segmentEnd && isExplicitPrnClauseLead(parts, c.segmentEnd) ||
@@ -7775,6 +7795,7 @@ export function instructionActionLexicalCandidates(
             }
           }
           const time = recurringEventAt(parts, index, end, sourceText, 0, options, true);
+          if (time?.end === end && repeatNumeral(parts, argumentStart, index, options)) break;
           // FOR after a complete position can introduce a purpose
           // even when its wording has no registered symptom. The
           // purpose daughter owns its whole text. Courses keep FOR.
@@ -8577,12 +8598,15 @@ export function instructionActionLexicalCandidates(
       const nominal = cadenceBoundaryNominalAt({ tokens: parts, options }, index);
       if (!nominal) continue;
       const cadenceEnd = nominal.end;
-      // The frequency reading of a numeral may reach inside a
-      // registered direct Object. Let that nominal finish first.
-      if (options?.instructionConceptMap && definition.semanticClass === "repeat" &&
+      // A numeral can precede a separately quantified Event or
+      // a registered direct Object. Neither licenses taking that
+      // same numeral as the frequency of a shorter nominal.
+      if (index === argumentStart && definition.semanticClass === "repeat" &&
           !definition.definesDose && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
-          index === argumentStart && parts[index].kind === LexKind.Number && cadenceEnd > index + 1 &&
-          registeredArgumentEnd(parts, index + 1, end, sourceText, options, AdviceArgumentRole.Object) > index + 1)
+          cadenceEnd > index + 1 && repeatNumeral(parts, index, index + 1, options) &&
+          (nominal.eventStart !== undefined && EVERY_INTERVAL_TOKENS.has(key(parts[index + 1])) ||
+           options?.instructionConceptMap &&
+             registeredArgumentEnd(parts, index + 1, end, sourceText, options, AdviceArgumentRole.Object) > index + 1))
         continue;
       // A quantified Event can itself be a frequency. A shorter
       // calendar reading must not split off the rest of the direct

@@ -4415,6 +4415,13 @@ export function selectedActionEventsCompatible(
         // complements of Repeat. The second governor cannot modify
         // the first nominal and discharge both arguments by itself.
         const lead = event.daughters[0], last = event.daughters[event.daughters.length - 1];
+        // A frequency cannot consume the direct nominal as
+        // well as the separately quantified Time it precedes.
+        const object = origin.args[0], position = origin.args[1];
+        if (lead.recurring && object?.role === AdviceArgumentRole.Object && object.span &&
+            !object.relation && object.span.start === event.source.start && position?.authoredPhrase &&
+            position.span && isLocalRepeatEvent(position) && object.span.end <= position.span.start &&
+            position.span.start < event.source.end && !actionLexicalValences.get(origin)?.dose) return false;
         // A meal already consumed as a fixed-clock schedule
         // qualifier cannot also be an independent Time argument
         // beside that same clock on a dependent Repeat.
