@@ -223,7 +223,9 @@ function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"])
   if (!link || link.condition || sign.span.start !== 0) return false;
   if (link.kind !== "alternative") return !!preparationDayChoice(sign.synsem) &&
     independentlyScheduledPreparation(sign.synsem);
-  if (link.implicit) return false;
+  return !link.implicit && leadingChoiceOperand(sign);
+}
+function leadingChoiceOperand(sign: HpsgSign): boolean {
   return !sign.synsem.head.schedule && repeatChoiceOperand(sign, false) ||
     (!!durationProcedure(sign.synsem) || sign.synsem.head.dose?.attachmentClass === "procedure" &&
       independentlyScheduledPreparation(sign.synsem, true)) && closed(sign);
@@ -11964,11 +11966,10 @@ function independentPreparationWarning(sign: HpsgSign): boolean {
 }
 
 function allowsFrontedPendingAdjunct(pending: NonNullable<HpsgUtterance["pending"]>, adjunct: HpsgSign): boolean {
-  return pending.kind === "independent" ||
-    pending.kind === "coordination" && pending.implicit === true ||
-    (pending.kind === "coordination" || pending.kind === "sequence") && !pending.condition &&
-      frontedPendingCalendar(adjunct) ||
-    pending.kind === "coordination" && !pending.condition && independentPreparationWarning(adjunct);
+  const slots = pendingSlots(pending);
+  return !!(slots & (UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination)) ||
+    !!(slots & UtteranceRole.BeforeCalendar) && frontedPendingCalendar(adjunct) ||
+    !!(slots & UtteranceRole.BeforeConjunction) && independentPreparationWarning(adjunct);
 }
 
 function applyExtendPendingRight(
@@ -13218,12 +13219,16 @@ const enum UtteranceRole {
   Following = 1024,
   Warning = 2048,
   BeforePhrase = 4096,
-  BeforePending = 8192,
+  BeforeIndependent = 8192,
   AfterPhrase = 16384,
   PreparationUse = 32768,
   ClockRecipient = 65536,
   BeforeDistant = 131072,
-  AfterDistant = 262144
+  AfterDistant = 262144,
+  BeforeImplicitCoordination = 524288,
+  BeforeConjunction = 1048576,
+  BeforeCalendar = 2097152,
+  LeadingChoice = 4194304
 }
 function markerDomain(connective: NonNullable<HpsgUtterance["pending"]>): number {
   return 8 | (connective.kind === "coordination" ? 1 : connective.kind === "alternative" ? 2 :
@@ -13236,15 +13241,46 @@ function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean): numb
     (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ? 2 : 0) |
     (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) ? 4 : 0);
 }
-function initialPendingModifier(sign: HpsgSign): boolean {
+/** An open marker selects its own modifier domain. In particular an
+ * alternative has a left operand but no position for a fronted modifier.
+ * The actual recipient, arguments and source ranges are checked at extend. */
+function pendingSlots(link: NonNullable<HpsgUtterance["pending"]>): number {
+  if (link.kind === "independent") return UtteranceRole.BeforeIndependent;
+  if (link.kind === "alternative")
+    return !link.implicit && !link.condition ? UtteranceRole.LeadingChoice : 0;
+  if (link.kind === "coordination" && link.implicit) return UtteranceRole.BeforeImplicitCoordination;
+  if (link.condition || link.kind !== "coordination" && link.kind !== "sequence") return 0;
+  return UtteranceRole.BeforeCalendar | (link.kind === "coordination" ? UtteranceRole.BeforeConjunction : 0);
+}
+function frontedSlots(sign: HpsgSign, guarded: boolean): number {
   const s = sign.synsem;
-  return Boolean(
-    frontedAdministrationInstruction(sign) || initialIndication(sign) || initialCadence(sign) ||
-    scheduleAdjunct(sign) && (frontedTreatmentIndex(sign) || cycleDefinition(sign) ||
-      frontedDuration(s) ||
-      s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval) ||
-    completeAffirmedPreparation(sign) || terminalInstruction(sign) || frontedWithholdingDirective(sign) || frontedInstructionHead(sign)
-  );
+  const schedule = scheduleAdjunct(sign), cadence = initialCadence(sign);
+  let slots = 0;
+  if (cadence || frontedAdministrationInstruction(sign) || initialIndication(sign) ||
+      schedule && (frontedTreatmentIndex(sign) || frontedDuration(s) ||
+        s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval))
+    slots |= UtteranceRole.BeforeImplicitCoordination;
+  if (cadence || schedule && cycleDefinition(sign) || completeAffirmedPreparation(sign) ||
+      terminalInstruction(sign) || frontedWithholdingDirective(sign) || frontedInstructionHead(sign))
+    slots |= UtteranceRole.BeforeIndependent;
+  if (guarded || independentPreparationWarning(sign)) slots |= UtteranceRole.BeforeConjunction;
+  if (frontedPendingCalendar(sign))
+    slots |= UtteranceRole.BeforeCalendar | UtteranceRole.BeforeIndependent | UtteranceRole.BeforeImplicitCoordination;
+  if (localWithholdingDirective(sign, true)) slots |= UtteranceRole.BeforeIndependent;
+  return slots;
+}
+/** Open Event syntax still needs its own head or nominal. It cannot
+ * enter ordinary scope through the member unifier. Keep independently
+ * selected targets, linked programs and meal-pattern refinement live. */
+function scopeOperand(sign: HpsgSign): boolean {
+  const { head, cont } = sign.synsem;
+  return generalEventOperandClosed(sign) || sign.type === "utterance-adjunct-phrase" ||
+    !!cont.clinicalAdjunct || !!cont.scopedAdministrations?.length || !!head.schedule ||
+    !!pendingConditionalTarget(sign.synsem);
+}
+function terminalDelimiter(sign: HpsgSign): boolean {
+  return sign.type === "connector-sign" && Boolean(sign.synsem.cont.coordinationMarker?.implicit ||
+    sign.synsem.cont.instructionRelationMarkers?.every(link => link.implicit));
 }
 
 /** A Then needs endpoints on both sides of its marker. When the
@@ -13294,37 +13330,38 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterRela
       if (body) return UtteranceRole.Terminal | UtteranceRole.AfterPhrase |
         (native && directRecipient(sign, false) ? 0 : UtteranceRole.AfterDistant) |
         (body.pending ? 0 : UtteranceRole.Pending | UtteranceRole.Juxtaposition);
-      if (sign.synsem.valence.site?.actionOwner || preparationDayChoice(sign.synsem)) return;
+      if (preparationDayChoice(sign.synsem) || !native && sign.synsem.valence.site?.actionOwner) return;
       const recipient = administration(sign);
       let roles = recipient ? UtteranceRole.Pending | UtteranceRole.Juxtaposition |
         UtteranceRole.Terminal | UtteranceRole.Following : 0;
-      if (!sign.span.start) roles |= UtteranceRole.Pending;
+      if (!sign.span.start && !recipient && leadingChoiceOperand(sign)) roles |= UtteranceRole.LeadingChoice;
       if (!recipient) {
         if (closedTerminalInstruction(sign)) roles |= UtteranceRole.Terminal;
         if (weekdayProcedure(sign) || independentInstructionBody(sign)) roles |= UtteranceRole.Following;
-        if (frontedMeasuredWarning(sign)) roles |= UtteranceRole.BeforePending;
+        if (frontedMeasuredWarning(sign)) roles |= UtteranceRole.BeforeIndependent;
         if (frontedCalendarWarning(sign)) roles |= UtteranceRole.Warning;
         // An open Method may still select an entire meal pattern.
+        if (native && !scopeOperand(sign)) return roles | clock;
         if (selectedDirectiveClosure(sign).closed) {
           roles |= native && requiresDistantRecipient(sign) ? UtteranceRole.BeforeDistant : UtteranceRole.BeforePhrase;
-          if (initialPendingModifier(sign) || frontedPendingCalendar(sign) ||
-              independentPreparationWarning(sign) || sign.synsem.valence.instructionConditionAntecedents?.length ||
-              localWithholdingDirective(sign, true)) roles |= UtteranceRole.BeforePending;
-        } else if (sign.type === "method-sign") roles |= UtteranceRole.BeforePhrase | UtteranceRole.BeforePending;
+          roles |= frontedSlots(sign, !!sign.synsem.valence.instructionConditionAntecedents?.length);
+        } else if (sign.type === "method-sign") roles |= UtteranceRole.BeforePhrase;
       }
       return roles | clock;
     },
     right(sign) {
       const body = sign.synsem.cont.utterance;
-      if (body) return body.pending ? UtteranceRole.Link | UtteranceRole.Pending | UtteranceRole.BeforePending |
+      if (body) return body.pending ? UtteranceRole.Link | UtteranceRole.Pending | pendingSlots(body.pending) |
           acceptedUtteranceLinks(sign, false) : 8 |
         UtteranceRole.Juxtaposition | UtteranceRole.BeforePhrase |
           (native && directRecipient(sign, true) ? 0 : UtteranceRole.BeforeDistant);
-      if (sign.type === "connector-sign") return;
-      if (sign.synsem.valence.site?.actionOwner || markedConsumer(sign)) return;
+      if (!native && sign.synsem.valence.site?.actionOwner) return;
       const clock = clockRecipient(sign.synsem) ? UtteranceRole.ClockRecipient : 0;
-      if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | clock;
-      let roles = acceptedUtteranceLinks(sign, false) | clock;
+      const delimiter = sign.span.end === context.limit && terminalDelimiter(sign) ? UtteranceRole.Terminal : 0;
+      if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | clock | delimiter;
+      let roles = acceptedUtteranceLinks(sign, false) | clock | delimiter;
+      // A selected connector cannot also extend the preceding scope.
+      if (utteranceLink(sign) || native && !scopeOperand(sign)) return roles;
       if (!selectedDirectiveClosure(sign).closed) return roles;
       roles |= native && requiresDistantRecipient(sign) ? UtteranceRole.AfterDistant : UtteranceRole.AfterPhrase;
       if (sign.type === "utterance-adjunct-phrase" || pendingConditionalTarget(sign.synsem) ||
@@ -13343,7 +13380,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
     const left = UtteranceRole.Terminal | UtteranceRole.AfterPhrase |
       (active.pending ? 0 : UtteranceRole.Pending | UtteranceRole.Juxtaposition);
     const right = UtteranceRole.Link | (active.pending
-      ? UtteranceRole.Pending | UtteranceRole.BeforePending
+      ? UtteranceRole.Pending | pendingSlots(active.pending)
       : UtteranceRole.Juxtaposition | UtteranceRole.BeforePhrase);
     return { left, right };
   }
@@ -13369,7 +13406,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
   if (n.administration || weekdayProcedure(a) || independentInstructionBody(a)) left |= UtteranceRole.Following;
   if (n.adjunct) {
     left |= UtteranceRole.BeforePhrase;
-    if (n.frontedPendingRight) left |= UtteranceRole.BeforePending;
+    left |= n.frontedPendingRight;
     if (a.synsem.valence.instructionWithholding?.length) left |= UtteranceRole.Warning;
     right |= UtteranceRole.AfterPhrase | UtteranceRole.Following;
   }
@@ -13380,7 +13417,7 @@ interface NativeUtteranceConstraints {
   administration: boolean; juxtaposition: boolean;
   connective?: HpsgUtterance["pending"]; acceptsMarker: number;
   adjunct: boolean; terminal: boolean; terminalBody: boolean;
-  frontedPendingRight: boolean;
+  frontedPendingRight: number;
 }
 /** Scalar daughters retain their Dose values through same-phase joins and
  * headless Clock/Route extension. Timed fusion requires equal values, so an
@@ -14583,8 +14620,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const s = sign.synsem;
     const guarded = !isAdministration && !connective && guardedInstruction(sign);
     const measuredWarning = frontedMeasuredWarning(sign);
-    const frontedPendingRight = guarded || measuredWarning || independentPreparationWarning(sign) ||
-      general && initialPendingModifier(sign);
+    const frontedPendingRight = general || guarded || measuredWarning || independentPreparationWarning(sign)
+      ? frontedSlots(sign, guarded) | (measuredWarning ? UtteranceRole.BeforeIndependent : 0) : 0;
     const nativeConstraints: NativeUtteranceConstraints = {
       administration: isAdministration,
       juxtaposition: juxtapositionOperand(sign), connective,
@@ -14592,8 +14629,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       acceptsMarker: acceptedUtteranceLinks(sign, isAdministration),
       adjunct: guarded || measuredWarning || !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
         (sign.type === "utterance-adjunct-phrase" || Boolean(pendingConditionalTarget(sign.synsem)) || generalEventOperandClosed(sign)),
-      terminal: sign.type === "connector-sign" && Boolean(sign.synsem.cont.coordinationMarker?.implicit ||
-        sign.synsem.cont.instructionRelationMarkers?.every(link => link.implicit)),
+      terminal: terminalDelimiter(sign),
       frontedPendingRight
     };
     // Elementary and general families share the same selected-range collector.
@@ -14696,7 +14732,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     // Connector/administration joins have already been considered. A
     // pending utterance has no outer conditional or calendar adjunct; its
     // only remaining route is that same fronted-adjunct construction.
-    if (a && !b && right.pending && (!adjunctConstraints.frontedPendingRight ||
+    if (a && !b && right.pending && (!(adjunctConstraints.frontedPendingRight & pendingSlots(right.pending)) ||
         !allowsFrontedPendingAdjunct(right.pending, a) &&
         !(right.pending.kind === "coordination" && !right.pending.implicit && !right.pending.condition &&
           guardedInstruction(a)) && canPlanNativeUnification(context.deps)))
@@ -14885,9 +14921,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     const alternatives = preparedDayAlternatives(left, right, context) ?? frontedClockAlternatives(left, right, context);
     if (alternatives) return makeMother(left, right, alternatives, context, this.id, acceptMother);
     if ((left.synsem.cont.utterance || administration(left) || closedTerminalInstruction(left)) &&
-        right.type === "connector-sign" && right.span.end === context.limit &&
-        (right.synsem.cont.coordinationMarker?.implicit ||
-          right.synsem.cont.instructionRelationMarkers?.every(link => link.implicit))) {
+        right.span.end === context.limit && terminalDelimiter(right)) {
       const value = utterance(left), members = closeTerminalSource(value.members, right);
       const selected = members && composeUtteranceDaughters(Object.assign({}, value, { members }), context,
         left.span.start === 0);
