@@ -11749,10 +11749,12 @@ function extend(
   const selectedDay = eventTargets?.length === 1 && targets?.length === 1 &&
     targets[0] === eventTargets[0] && targets[0];
   const choice = value.members[edge].choice;
+  const singleAction = adjunct.synsem.valence.instructionActions?.length === 1;
   let deferredPosition = false;
+  let allocationOwner: number | undefined;
   if (choice && !choice.nested && selectedDay && selectedDay.excludedWeekdays?.length &&
       !selectedDay.dose && !selectedDay.site &&
-      adjunct.synsem.valence.instructionActions?.length === 1) {
+      (singleAction || distribute && conditionalTargets && conditional?.withholding?.frames.length === 1)) {
     let match: number | undefined;
     for (let i = domainStart; i <= domainEnd; i++) {
       const item = value.members[i];
@@ -11767,8 +11769,16 @@ function extend(
       match = i;
     }
     if (match !== undefined && (distribute || deferredPosition || conditionalTargets)) {
-      measuredOwner = match;
-      if (conditionalTargets) deferredPosition = true;
+      // A distributed instruction may also have an independent follow-up.
+      // Preserve its scope while allocating the single withholding target
+      // to the recipient that owns the selected weekday and position.
+      if (singleAction) {
+        measuredOwner = match;
+        if (conditionalTargets) deferredPosition = true;
+      } else if (deferredPosition) {
+        allocationOwner = match;
+        deferredPosition = false;
+      }
     } else deferredPosition = false;
   }
   if (measuredOwner !== undefined) domainStart = domainEnd = measuredOwner;
@@ -11782,7 +11792,7 @@ function extend(
   let matchedConditionalTargets: SelectedCalendarTarget[] | undefined;
   // Syntactic adjacency still closes the source and its local scope.
   // Only the unique selected position can own the warning instead.
-  let warningOwner = measuredOwner ?? edge;
+  let warningOwner = allocationOwner ?? measuredOwner ?? edge;
   if (conditionalTargets) {
     for (let i = 0; i < conditionalTargets.length; i++) {
       const t = conditionalTargets[i];
@@ -11889,7 +11899,7 @@ function extend(
     if ((anatomical || targets) && index !== edge && !selectedTargets?.length && !shareManner &&
         !deferredPosition && !(choice && selectedDay && members[index].choice?.groupId === choice.groupId &&
           deferredWeekdayTarget(members[index], selectedDay))) continue;
-    const unresolved = index === (measuredOwner ?? edge) && Boolean(unresolvedTargets?.length);
+    const unresolved = index === (allocationOwner ?? measuredOwner ?? edge) && Boolean(unresolvedTargets?.length);
     if (unresolved) {
       const merged = selectedTargets ? selectedTargets.slice() : [];
       for (let u = 0; u < unresolvedTargets!.length; u++) {
