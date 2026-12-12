@@ -2603,6 +2603,85 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   };
 }
 
+/** In a measured sequence, closed steps have only their two incident
+ * links. Collect those links through the next procedural Method. Its
+ * arguments must remain local, but a following Activity can still
+ * modify either the procedure or the application. */
+function scheduledPreparationRun(context: HpsgClauseContext, starts: LexicalBoundaries,
+  preparer: AdviceFrame, start: number, target: number) {
+  const owners = [preparer], links: HpsgSign[] = [];
+  let last = start;
+  for (;;) {
+    const link = soleSequenceLink(starts[last]);
+    if (!link || link.span.end >= target) return;
+    links.push(link);
+    if (!link.synsem.cont.instructionRelationMarkers![0].implicit) break;
+    const step = closedInteriorAction(context, starts, link);
+    if (!step || step.span.end >= target) return;
+    const owner = selectedActionOrigin(step.synsem.valence.instructionActions![0]);
+    for (const { sign } of starts[step.span.start]!) {
+      if (!sign || selectedActionOrigin(sign.synsem.valence.instructionActions![0]) !== owner) return;
+    }
+    owners.push(owner);
+    last = step.span.end;
+  }
+  const head = links[links.length - 1].span.end;
+  let procedure: AdviceFrame | undefined, end = head;
+  for (const { sign } of starts[head] ?? []) {
+    const actions = sign?.synsem.valence.instructionActions;
+    if (!sign || actions?.length !== 1) return;
+    const action = selectedActionOrigin(actions[0]);
+    if (procedure && procedure !== action || action.force !== AdviceForce.Sequence ||
+        action.polarity || action.modality || action.span.start !== context.tokens[head].sourceStart) return;
+    procedure = action;
+    const method = sign.synsem.head.method;
+    if (method && (!method.procedureHead || !selectedActionOwnsMethod(action, method))) return;
+    if (method && sign.tokens[sign.tokens.length - 1].sourceEnd === action.span.end &&
+        !hasOpenInstructionDirective(sign.synsem)) end = sign.span.end;
+  }
+  if (!procedure || end === head || end > target) return;
+  owners.push(procedure);
+  // A distinct clinical argument, action or crossing sign can give the
+  // measured prefix another recipient. An Activity's own nominal Method
+  // remains available to its selecting Event head.
+  for (let i = 0; i < target; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign || sign.span.end > target || i < start && sign.span.end > start) return;
+    if (i <= head) continue;
+    const { head: h, valence: v, cont } = sign.synsem;
+    if (h.schedule) {
+      const events = cont.eventSelections;
+      if (i !== end || events?.length !== 1 || events[0].owner || events[0].daughters.length !== 1 ||
+          events[0].daughters[0].nominal.kind !== "activity" || events[0].representation !== "instruction") return;
+    }
+    if (h.dose || h.route || v.site || cont.clinicalAdjunct ||
+        (v.instructionActions || h.method) && !context.clinicalCache.supportActivities?.get(sign)) return;
+  }
+  return {
+    admits(low: number, high: number): boolean {
+      // Introduce the measured argument once its recipient is present.
+      // An internal suffix has no independent use beyond the closed
+      // steps. Keep the last procedure and all local Event attachments.
+      if (low < start) return high <= start || high > target;
+      if (low === start) return true;
+      return (low >= last || high <= last) && (low >= end || high <= target);
+    },
+    witnessed(s: HpsgSynsem): boolean {
+      const relations = s.cont.instructionRelations;
+      if (!relations) return false;
+      let i = 0;
+      for (const edge of relations) {
+        const marker = links[i].synsem.cont.instructionRelationMarkers![0];
+        if (edge.sourceRange !== marker.sourceRange) continue;
+        if (edge.kind !== marker.kind || edge.implicit !== marker.implicit ||
+            !edge.from.action || selectedActionOrigin(edge.from.action) !== owners[i] ||
+            !edge.to.action || selectedActionOrigin(edge.to.action) !== owners[i + 1]) return false;
+        if (++i === links.length) return true;
+      }
+      return false;
+    }
+  };
+}
+
 /** A terminal support Method has its own complete Time arguments.
  * A measured preparation before the implicit sequence delimiter can
  * combine with that Method, but cannot govern a bare interior Time. */
@@ -2710,6 +2789,7 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries)
   const prior = recipient && initial && initial.link.span.end === bound.start &&
     initial.link.synsem.cont.instructionRelationMarkers![0].implicit &&
     independentSuccessor(starts, initial.link) === preparer ? initial : undefined;
+  const run = prior && scheduledPreparationRun(context, starts, preparer, bound.end, target);
   function single(sign: HpsgSign) {
     const u = sign.synsem.cont.utterance;
     return !u ? sign.synsem : u.members.length === 1 && !u.members[0].choice && !u.members[0].allowance
@@ -2734,17 +2814,29 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries)
         selectedActionOrigin(amount.frame) !== preparer || amount.argument !== binding.argument ||
         b.head.dose?.attachmentClass !== "administration" || !b.head.schedule) return false;
     if (recipient) {
-      if (!patient || !body(b) || receiver !== patient ||
+      if (!patient || !body(b) || receiver !== patient || run && !run.witnessed(b) ||
           !b.valence.instructionSupports?.some(s => s.administration === patient &&
             selectedActionOrigin(s.frame) === origin)) return false;
     } else {
       // An overt support Method may itself own the transferred Amount.
-      // A Site contributed by the preparer is a Destination, not a
-      // substitute treatment recipient. Keep its actual Action owner.
+      // A Destination remains on the transfer. A subsequent procedure
+      // can have a local Site of its own without competing for the dose.
+      // Require the selected governor and the actual argument extent.
       const site = b.valence.site;
-      if (!method.supportVerb || selectedActionOrigin(receiver) !== origin ||
-          site && (!patient || selectedActionOrigin(patient) !== preparer || site.treatmentLocus ||
-            !equalStructuredValues(site.range, destination.synsem.valence.site?.range))) return false;
+      if (!method.supportVerb || selectedActionOrigin(receiver) !== origin) return false;
+      if (site) {
+        if (!patient || site.treatmentLocus) return false;
+        if (selectedActionOrigin(patient) === preparer) {
+          if (!equalStructuredValues(site.range, destination.synsem.valence.site?.range)) return false;
+        } else {
+          const range = site.range, actions = b.valence.instructionActions;
+          if (site.attachmentClass !== "procedure" || !range || site.administrationOwner ||
+              patient.span.start < preparer.span.end || patient.span.end > frame.span.start ||
+              !actions || actions.indexOf(patient) < 0 || !patient.args.some(a =>
+                a.role === AdviceArgumentRole.Site && a.span && a.span.start <= range.start &&
+                a.span.end === range.end)) return false;
+        }
+      }
     }
     if (warning && !b.valence.instructionActions?.some(a => selectedActionOrigin(a) === warning &&
           a.polarity === AdvicePolarity.Negate && a.force === AdviceForce.Warning)) return false;
@@ -2759,6 +2851,7 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries)
   }
   return {
     admits(low: number, high: number): boolean {
+      if (run && !run.admits(low, high)) return false;
       if (prior && low > 0 && (low < prior.phrase.span.end && high > prior.phrase.span.end ||
           low < bound.end && high > target)) return false;
       if (patientEnd !== undefined && low < bound.end && high > target && tokens[high - 1].sourceEnd < patientEnd) return false;
