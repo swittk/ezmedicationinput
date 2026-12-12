@@ -100,3 +100,53 @@ it.each([
     }
   }
 });
+
+it.each([
+  ["every morning", "with food", "with", "for pain"],
+  ["every morning", "after meals", "after", "for pain"],
+  ["every morning", "before meals", "before", "for pain"],
+  ["every morning and evening", "with food", "with", "for pain"],
+  ["ทุกเช้า", "พร้อมอาหาร", "with", "สำหรับปวด"],
+  ["ทุกเช้า", "ก่อนอาหาร", "before", "สำหรับปวด"],
+  ["ทุกเช้า", "หลังอาหาร", "after", "สำหรับโรคเอ"]
+])("keeps the meal governor separate from the selected %s in %s", (time, meal, relation, purpose) => {
+  const thai = time.startsWith("ทุก");
+  const source = (thai ? "กิน 1 เม็ดทันที, retake 2 เม็ด " : lead + "retake 2 tablets ") + time + " " + meal + " " + purpose;
+  for (const dosage of views(source, { instructionActionMap: { retake } })) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const first = stages[0].administrations[0];
+    expect(first.asNeeded).toBeFalsy();
+    expect(first.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    const args = first.syntax!.instructionGraph!.actions[0].args;
+    expect(args).toMatchObject([
+      { role: "time", text: time },
+      { role: "time", text: thai ? "อาหาร" : relation === "with" ? "food" : "meals", relation },
+      { role: "amount", quantity: { value: 2, unit: "tab" } },
+      { role: "manner", text: purpose }
+    ]);
+    expect(args[0].relation).toBeUndefined();
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    for (const locale of ["en", "th"]) {
+      const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+      expect(label.match(/food|อาหาร/giu)).toHaveLength(1);
+    }
+  }
+});
+
+it.each(["repeat 2 tablets", "retake 2 tablets", "repeat 2 blood tests", "repeat the dose"])(
+  "keeps a choice of companions inside the repeat in %s", head => {
+    const source = lead + head + " every morning with food or milk for pain";
+    const options = head.startsWith("retake") ? { instructionActionMap: { retake } } : undefined;
+    for (const dosage of views(source, options)) {
+      const first = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(first.asNeeded).toBeFalsy();
+      const args = first.syntax!.instructionGraph!.actions[0].args;
+      expect(args.find(a => a.role === "substance")?.components?.map(c => c.text)).toEqual(["food", "or", "milk"]);
+      const label = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(label.match(/food or milk/giu)).toHaveLength(1);
+      expect(label.match(/every morning/giu)).toHaveLength(1);
+      expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    }
+  });
