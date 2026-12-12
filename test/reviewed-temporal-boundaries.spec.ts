@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { preservesAdviceFrameFacts } from "../src/advice";
 import {
   AdviceArgumentRole, AdviceForce, AdviceRelation, FhirDayOfWeek, FhirPeriodUnit,
   buildInstructionGraphExtension, calculateTotalUnits, compareDosages, formatSig, importCanonicalCourse,
@@ -18,6 +19,63 @@ const query = {
 };
 
 describe("selected temporal boundaries and independent clock ownership", () => {
+  it("keeps cleaning volumes on the rinsed object and only charges an authored medication dose", () => {
+    for (const [source, value] of [
+      ["Rinse the syringe with 5 mL of water, then give the medicine", undefined],
+      ["Rinse the syringe with 5 mL, then give the medicine", undefined],
+      ["Rinse the applicator with 5 mL of water, then give 2 mL of medicine", 2],
+      ["Rinse the syringe at 08:00 with 5 mL of water", undefined]
+    ] as const) {
+      for (const input of views(parseSig(source))) {
+        const before = structuredClone(input);
+        const members = importCanonicalCourse(input).stages.flatMap(step => step.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.map(amount => amount.quantity)).toEqual(
+          value === undefined ? undefined : [expect.objectContaining({ value, unit: "mL" })]);
+        const rinse = members[0].syntax!.instructionGraph!.actions[0];
+        expect(rinse.predicate.lemma).toBe("rinse");
+        expect(rinse.args.find(arg => arg.role === AdviceArgumentRole.Amount)).toBeUndefined();
+        expect(rinse.args.find(arg => arg.role === AdviceArgumentRole.Substance)).toMatchObject({
+          relation: AdviceRelation.With, quantity: { value: 5, unit: "mL" }
+        });
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en.match(/5 mL/g)).toHaveLength(1);
+        expect(en).not.toMatch(/give 5 mL/i);
+        if (value) expect(en).toContain("give 2 mL");
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("keeps conjunctive clock limits local to one reinsert action", () => {
+    for (const [phrase, first, second] of [
+      ["after 6 am and before 8 am", "after", "before"],
+      ["before 8 am and after 6 am", "before", "after"],
+      ["after 6 am and before 8 am for 3 weeks", "after", "before"],
+      ["2 hours after 6 am and before 8 am", "after", "before"]
+    ] as const) {
+      for (const input of views(parseSig("Reinsert the ring " + phrase))) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.schedule).toBeUndefined();
+        const actions = member.syntax!.instructionGraph!.actions;
+        expect(actions).toHaveLength(1);
+        expect(actions[0].predicate.lemma).toBe("reinsert");
+        const args = actions[0].args;
+        expect(args.find(arg => arg.role === AdviceArgumentRole.Object)?.text).toBe("the ring");
+        const times = args.filter(arg => arg.role === AdviceArgumentRole.Time);
+        expect(times.map(arg => [arg.relation, arg.normalized])).toEqual([first, second].map(
+          relation => [relation, relation === "after" ? "06:00:00" : "08:00:00"]));
+        expect(times[0].quantity).toEqual(phrase.startsWith("2 hours") ? { value: 2, unit: "h" } : undefined);
+        expect(times[1].quantity).toBeUndefined();
+        expect(args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity)
+          .toEqual(phrase.endsWith("weeks") ? { value: 3, unit: "wk" } : undefined);
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en.match(/after 06:00/g)).toHaveLength(1);
+        expect(en.match(/before 08:00/g)).toHaveLength(1);
+      }
+    }
+  });
+
   it("keeps the rinse indication before a sentence boundary and a separately conditional call", () => {
     const source = "Rinse 10 mL twice daily for 30 seconds when pain starts. Then call your doctor if bleeding continues.";
     const parsed = parseSig(source), saved = JSON.stringify(parsed);
@@ -4177,6 +4235,11 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
     const original = parsed.meta.canonical.course!, changed = fresh(original);
     const choices = changed.stages[0].administrations[0].syntax!.instructionGraph!.actions[0].args
       .find(arg => arg.clockAlternatives)!.clockAlternatives!;
+    const frame = original.stages[0].administrations[0].syntax!.instructionGraph!.actions[0];
+    const copy = fresh(frame);
+    expect(preservesAdviceFrameFacts(frame, copy)).toBe(true);
+    delete copy.args.find(arg => arg.clockAlternatives)!.clockAlternatives;
+    expect(preservesAdviceFrameFacts(frame, copy)).toBe(false);
     choices.reverse();
     for (const [index, input] of forms(original).entries()) {
       const reordered = forms(changed)[index];

@@ -85,7 +85,7 @@ function preservesAdviceTranslations(
 /** Text, source spans and retained Element annotations are not typed argument facts. */
 export function hasAdviceArgumentFacts(argument: AdviceArgument): boolean {
   return Boolean(argument.conceptId !== undefined || argument.relation !== undefined ||
-    argument.administrationTargetCount !== undefined || argument.quantity || argument.coding ||
+    argument.administrationTargetCount !== undefined || argument.quantity || argument.clockAlternatives?.length || argument.coding ||
     argument.codings?.length || argument.components?.length || argument.i18n || argument.sourceRelationCoding);
 }
 

@@ -2887,7 +2887,7 @@ function trailingTimeArgument(
   end: number,
   input: string,
   options?: ParseOptions, governorIndex = -1, governingRelation?: AdviceRelation, offset = 0
-): { start: number; argument: AdviceArgument; ownsGovernors?: true } | undefined {
+): { start: number; argument: AdviceArgument; otherLimits?: AdviceArgument[]; ownsGovernors?: true } | undefined {
   const bounds = semanticArgumentBounds(parts, start, end);
   start = bounds.start;
   end = bounds.endExclusive;
@@ -2910,12 +2910,13 @@ function trailingTimeArgument(
       const clocks = referenceClocksAt(parts, index, input, offset, options, false, end);
       if (clocks?.extent === end && clocks.args.length === 1)
         return { start: index, argument: clocks.args[0] };
-      // An alternative can supply its own second governor. Only a complete
-      // relative choice owns both governors and the connector on one Time.
+      // Relative limits can each supply a governor. A complete conjunction
+      // keeps each typed limit, a disjunction keeps its single choice.
       if (index === governorIndex + 1 && (governor === AdviceRelation.Before || governor === AdviceRelation.After)) {
         const choice = referenceClocksAt(parts, governorIndex, input, offset, options, true);
-        if (choice?.extent === end && choice.args.length === 1 && !choice.args[0].relation)
-          return { start: governorIndex, argument: choice.args[0], ownsGovernors: true };
+        if (choice?.extent === end && (choice.args.length > 1 || !choice.args[0].relation))
+          return { start: governorIndex, argument: choice.args[0], ownsGovernors: true,
+            otherLimits: choice.args.length > 1 ? choice.args.slice(1) : undefined };
       }
     }
     const time = timeArgumentFromParts(parts, index, end, input, true, options, true, governor);
@@ -2929,15 +2930,25 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   // A terminal, governed duration closes the preceding temporal complement.
   // A measured lead before the event remains part of the time itself.
   let followingDuration: AdviceArgument | undefined;
+  let timeEnd = c.segmentEnd;
   if (c.relIndex >= c.argumentStart && c.relationTargetEnd < c.segmentEnd &&
       relationHasGrammarFeature(c.relation, "timeComplement") &&
       actionArgumentRelation(key(c.parts[c.relationTargetEnd])) === AdviceRelation.For) {
     const duration = c.duration?.span?.start === c.offset + c.parts[c.relationTargetEnd].sourceStart
       ? c.duration : durationArgumentAt(c.parts, c.relationTargetEnd, c.segmentEnd, c.input, c.offset);
-    if (duration?.span?.end === c.offset + c.parts[c.segmentEnd - 1].sourceEnd)
+    if (duration?.span?.end === c.offset + c.parts[c.segmentEnd - 1].sourceEnd) {
       followingDuration = { ...duration, relation: AdviceRelation.For };
+      timeEnd = c.relationTargetEnd;
+    }
+  } else if (c.duration?.relation === AdviceRelation.For && c.duration.span &&
+      c.duration.span.end === c.offset + c.parts[c.segmentEnd - 1].sourceEnd &&
+      (c.relation === AdviceRelation.After || c.relation === AdviceRelation.Before)) {
+    const lead = partIndexForAbsoluteSourceStart(c.parts, c.duration.span.start, c.offset);
+    if (lead !== undefined && lead > c.relationTargetEnd) {
+      followingDuration = c.duration;
+      timeEnd = lead;
+    }
   }
-  const timeEnd = followingDuration ? c.relationTargetEnd : c.segmentEnd;
   let time = trailingTimeArgument(c.parts, c.argumentStart, timeEnd, c.input, c.options, c.relIndex, c.relation, c.offset);
   let selectedDuration = time ? followingDuration : undefined;
   let ownsTemporalTail = selectedDuration !== undefined;
@@ -2947,7 +2958,17 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const measuredRelation = relationToken ? actionArgumentRelation(key(relationToken)) : undefined;
     const start = partIndexForAbsoluteSourceStart(c.parts, c.duration.span.start, c.offset);
     const event = timeArgumentFromParts(c.parts, time.start, timeEnd, c.input, true, c.options);
-    if (measuredRelationIndex !== undefined && measuredRelationIndex < time.start &&
+    if (time.otherLimits && start !== undefined && start >= c.argumentStart &&
+        measuredRelationIndex === time.start && time.argument.span && c.duration.quantity) {
+      // Only the first limit owns an adjacent measured lead.
+      if (c.duration.relation) selectedDuration = c.duration;
+      else {
+        const span = { start: c.duration.span.start, end: time.argument.span.end };
+        time.argument = { ...time.argument, quantity: c.duration.quantity, span,
+          text: c.input.slice(span.start - c.offset, span.end - c.offset) };
+      }
+      time.start = start;
+    } else if (measuredRelationIndex !== undefined && measuredRelationIndex < time.start &&
         (measuredRelation === AdviceRelation.Before || measuredRelation === AdviceRelation.After) &&
         c.parts.slice(measuredRelationIndex + 1, time.start).every(part => EVENT_ARTICLE_TOKENS.has(key(part))) &&
         (time.argument.conceptId || event) && start !== undefined && start >= c.argumentStart) {
@@ -3013,9 +3034,10 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     !object.coding && !object.codings?.length && !object.i18n && c.amount?.quantity && c.amount.span &&
     c.amount.span.start === c.offset + c.parts[c.argumentStart]?.sourceStart &&
     c.amount.span.end === c.offset + c.parts[objectEnd - 1]?.sourceEnd;
-  return { args: parsedArgs(amountOnly ? undefined : object, selectedDuration ?? terminalDuration,
-    time && timeRelation ? { ...time.argument, relation: c.relation } : time?.argument
-  ), ...(terminalDuration || time?.ownsGovernors ? { ownsFrameRelation: true as const, tailRelationIndex: -1 } : ownsTemporalTail ? {
+  const args = parsedArgs(amountOnly ? undefined : object, selectedDuration ?? terminalDuration,
+    time && timeRelation ? { ...time.argument, relation: c.relation } : time?.argument);
+  if (time?.otherLimits) for (const limit of time.otherLimits) pushArgument(args, limit);
+  return { args, ...(terminalDuration || time?.ownsGovernors ? { ownsFrameRelation: true as const, tailRelationIndex: -1 } : ownsTemporalTail ? {
     ...(c.relIndex >= time!.start && c.offset + c.parts[c.relIndex].sourceEnd <= c.duration!.span!.end
       ? { ownsFrameRelation: true as const } : {}), tailRelationIndex: -1
   } : {}) };
@@ -3508,6 +3530,14 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       input, role, options);
     if (target?.role === AdviceArgumentRole.Site && relationHasSemanticClass(relation, "locative"))
       target.relation = relation;
+    // A bare measured medium also belongs to the object being cleaned.
+    if (target?.role === AdviceArgumentRole.Substance && relation === AdviceRelation.With &&
+        c.amount?.span && target.text === c.amount.text &&
+        args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Container)) {
+      target.relation = relation;
+      target.span = c.amount.span;
+      target.quantity = c.amount.quantity;
+    }
     if (target && (target.role === AdviceArgumentRole.Activity &&
         relationHasGrammarFeature(relation, "activityFallback") ||
         target.role === AdviceArgumentRole.Result && relationHasSemanticClass(relation, "temporal"))) {
@@ -4069,7 +4099,14 @@ function buildActionFrame(
       if (tail.start !== temporalIndex || !(completeTimes || completeCompanion)) return undefined;
     }
   }
-  if (!parsed.ownsAmount) pushArgument(args, amount);
+  // A measured medium used on a separate object belongs to that
+  // cleansing procedure. A Site or a direct amount still licenses a dose.
+  const cleaningMedium = amount?.span && definition.semanticClass === "cleanse" &&
+    args.some(arg => (arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Container) &&
+      !arg.relation && !arg.quantity) &&
+    args.some(arg => doseDefiningAccompaniment(definition, arg) && arg.span &&
+      arg.span.start <= amount.span!.start && amount.span!.end <= arg.span.end);
+  if (!parsed.ownsAmount && !cleaningMedium) pushArgument(args, amount);
   if (authoredBoundStart !== undefined && semanticEnd === authoredBoundStart) {
     // Keep the complete unresolved time reference. Its local number cannot
     // become a free-standing duration. Earlier typed daughters stay separate.
