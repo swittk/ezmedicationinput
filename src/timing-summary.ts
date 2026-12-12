@@ -9,7 +9,7 @@ export { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM, SIG_TIMING_SHORTHAND_SYS
 import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA,
   DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, clockHourInRange } from "./hpsg/lexical-classes";
 import { equalStructuredValues } from "./stable-structure";
-import { normalizeClock } from "./execution/calendar";
+import { normalizeClock, parseClockParts } from "./execution/calendar";
 import { timingCodeForDailyFrequency, mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
 
 /** The Event names on a broad daypart are its declared Clock-domain family.
@@ -110,6 +110,21 @@ type DailyClockCadence = Pick<CanonicalRecurrence, "frequency" | "frequencyMax" 
   "periodUnit" | "weekdayOrdinal" | "activityTiming" | "clockWindow" | "eventWindow" |
   "offset" | "offsetMin" | "offsetMax" | "clockQualifier">;
 
+// Use the clock reader's civil millisecond precision for position counts.
+// Keep the original fractional strings in the supplied schedule.
+function dailyClockPositions(clocks: readonly string[]): Set<number> | undefined {
+  const positions = new Set<number>();
+  for (const clock of clocks) {
+    try {
+      const { hour, minute, second, milliseconds } = parseClockParts(normalizeClock(clock));
+      positions.add(((hour * 60 + minute) * 60 + second) * 1000 + milliseconds);
+    } catch {
+      return undefined; // Leave invalid-clock diagnostics to execution.
+    }
+  }
+  return positions;
+}
+
 /** Numeric comparison only. A daily default can also apply to every clock,
  * so the positions by themselves do not prove a conflict. A weekday
  * filter selects eligible days without dividing the count among them. */
@@ -124,17 +139,7 @@ function excessDailyClockPositions(
       events?.length || monthDays?.length || repeat.weekdayOrdinal !== undefined ||
       repeat.activityTiming?.length || repeat.clockWindow || repeat.eventWindow ||
       repeat.offset !== undefined || repeat.offsetMin !== undefined || repeat.offsetMax !== undefined) return false;
-  const positions = new Set<string>();
-  for (const clock of clocks) {
-    // Retain the existing invalid-clock diagnostic in execution. Formatting
-    // must still be possible when an imported position is incomplete.
-    try {
-      positions.add(normalizeClock(clock));
-    } catch {
-      return false;
-    }
-  }
-  return positions.size > count;
+  return (dailyClockPositions(clocks)?.size ?? 0) > count;
 }
 
 /** Only a separately stated exact cadence can conflict with its required
@@ -172,18 +177,15 @@ export function dailyEventCountConflict(
   if (!clocks?.length || repeat.clockQualifier || repeat.offset !== undefined ||
       repeat.offsetMin !== undefined || repeat.offsetMax !== undefined ||
       repeat.weekdayOrdinal !== undefined || !positions.size) return false;
-  const times = new Set<string>();
-  for (const clock of clocks) {
-    try { times.add(normalizeClock(clock)); }
-    catch { return false; } // Leave invalid-clock diagnostics to execution.
-  }
+  const times = dailyClockPositions(clocks);
+  if (!times) return false;
   let required = times.size;
   for (const event of positions) {
     const range = dailyEventClockRange(event);
     if (!range) continue;
     let overlaps = false;
     for (const time of times) {
-      if (clockHourInRange(Number(time.slice(0, 2)), range)) { overlaps = true; break; }
+      if (clockHourInRange(Math.floor(time / 3600000), range)) { overlaps = true; break; }
     }
     if (!overlaps) required++;
   }
