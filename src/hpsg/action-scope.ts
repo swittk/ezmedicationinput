@@ -2,7 +2,7 @@ import { closedCadenceNominalEnd } from "./rules/timing-rules";
 import { isCadenceArgument, modalRepeatCadence, isRepeatTime } from "./cadence-argument";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
-import { measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
+import { isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
 import { clinicalDurationAt, normalizeTokenLower, guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope } from "./action-directives";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -20,6 +20,21 @@ export function selectedActionLink(synsem: HpsgSynsem, left: AdviceFrame, right:
     if (selectedActionOrigin(edge.left) === selectedActionOrigin(left) &&
         selectedActionOrigin(edge.right) === selectedActionOrigin(right)) return edge;
   }
+}
+
+/** A postposed indication belongs to the measured Repeat selected by
+ * its own predicate. A different PRN on the preceding dose stays separate. */
+export function postposedRepeatIndication(
+  target: HpsgSynsem, action: AdviceFrame, indication?: TextRange
+): boolean {
+  const guards = target.valence.instructionConditionAntecedents;
+  if (!guards?.length || !isDirectElapsedRepeat(action)) return false;
+  for (const guard of guards) {
+    if (!guard.prnReading || guard.frames.length !== 1 || guard.targetEnd > guard.sourceStart ||
+        indication && (guard.sourceStart !== indication.start || guard.sourceEnd !== indication.end)) continue;
+    if (selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(action)) return true;
+  }
+  return false;
 }
 
 /** A Time or elapsed Duration alone does not turn Repeat into a selecting Dose head. */
@@ -1805,8 +1820,14 @@ export function selectedInstructionCondition(
   if (conditionMarker && !conditionMarker.implicit && conditionMarker.sourceRange &&
       (conditionMarker.sourceRange.end <= daughter.sourceStart &&
         (last.sourceEnd <= conditionMarker.sourceRange.start || daughter.sourceEnd <= first.sourceStart) ||
+       // An open choice after a measured Repeat's predicate belongs
+       // to the guarded action. Close the predicate inside that choice.
        daughter.sourceEnd <= conditionMarker.sourceRange.start &&
-        conditionMarker.sourceRange.end <= first.sourceStart)) return undefined;
+        (conditionMarker.sourceRange.end <= first.sourceStart ||
+          last.sourceEnd <= daughter.sourceStart && daughter.prnReading &&
+          conditionMarker.coordination === "disjunction" &&
+          targetSign.synsem.valence.instructionActions?.some(isDirectElapsedRepeat))))
+    return undefined;
   const marker = targetSign.synsem.cont.coordinationMarker;
   // A postposed PRN can be the second modifier beside an actual selected
   // schedule. That closes their conjunction; a fronted condition cannot
