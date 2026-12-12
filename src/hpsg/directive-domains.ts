@@ -1188,6 +1188,11 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
           v.prn || cont.utterance || cont.clinicalAdjunct || cont.coordinationMarker || cont.instructionRelationMarkers ||
           head.dose && (head.dose.actionBinding?.frame !== origin || head.dose.actionBinding.preparation !== "amount" ||
             head.dose.actionBinding.administration || head.dose.actionBinding.nominal)) continue;
+      // Reexpression requires the argument's own concept to agree
+      // with a selected Site. If even that premise is absent no later
+      // combination can witness this deferred lexical occurrence.
+      if (origin.args.some(arg => (arg.role === AdviceArgumentRole.Destination ||
+          arg.role === AdviceArgumentRole.Site) && !arg.coding?.code)) return;
       (deferred ??= new Set()).add(sign);
     }
   }
