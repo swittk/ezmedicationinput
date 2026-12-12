@@ -90,6 +90,35 @@ function frontedDirective(starts: Daughters, head: HpsgSign, first: AdviceFrame,
   } };
 }
 
+/** A closed sequence of independent members carries its arguments on
+ * those daughters. Only read actual source-ordered Action identities.
+ * A competing scope, borrowed member or open dependency keeps the original
+ * unrestricted chart. The same lexical witnesses must still match below. */
+function directiveActions(root: HpsgSign): readonly AdviceFrame[] | undefined {
+  const { valence, cont } = root.synsem, course = cont.utterance;
+  if (valence.instructionActions?.length || !course) return valence.instructionActions;
+  const { members, links } = course;
+  if (course.pending || course.adjuncts?.length || course.mealPattern || links.length !== members.length - 1) return;
+  for (let i = 0; i < links.length; i++) {
+    const link = links[i];
+    if (link.kind !== "independent" || !link.implicit || link.condition || !link.phaseBoundary ||
+        link.from !== i || link.to !== i + 1 || link.recipientDomain || link.cadenceDonor !== undefined ||
+        link.prnAmountEllipsis) return;
+  }
+  const actions: AdviceFrame[] = [];
+  for (let i = 0; i < members.length; i++) {
+    const member = members[i], s = member.synsem, local = s.valence.instructionActions;
+    if (member.choice || member.allowance || member.authored === false || member.daughters ||
+        member.administrationGroup || !local?.length || s.head.schedule?.relativeAdministrationInterval ||
+        i && members[i - 1].sourceRange.end > member.sourceRange.start) return;
+    for (const action of local) {
+      if (action.span.start < member.sourceRange.start || action.span.end > member.sourceRange.end) return;
+      actions.push(action);
+    }
+  }
+  return actions;
+}
+
 /** A lexical edge or selected argument across a head prevents an independent
  * boundary. Each actual linking token can still attach to either member.
  * A chain may have its own local directive tail after the last agreed head. */
@@ -268,7 +297,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
       return first > last || domains[first] === domains[last];
     },
     owns(root: HpsgSign): boolean {
-      const actions = root.synsem.valence.instructionActions;
+      const actions = directiveActions(root);
       if (!actions || actions.length < selected.length || !unmarked && actions.length !== selected.length + coordinatedCount) return false;
       // Each agreed head opens its own member. Other locally selected
       // actions can occur inside a bare member or its unrestricted tail.
