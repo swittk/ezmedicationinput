@@ -100,3 +100,42 @@ it("keeps the time of a lab procedure off the preceding immediate prescription",
     expect(calculateTotalUnits({ dosage: view, ...query }).totalUnits).toBe(1);
   }
 });
+
+it.each([
+  { tail: "repeat 1 tablet after 6 hours if needed or repeat in 4 hours" },
+  { tail: "repeat 2 tablets after 30 minutes if pain persists or repeat in 4 hours", pain: true },
+  { tail: "repeat 1 tablet after 6 hours if needed or repeat after 2 hours", after: 2 },
+  { tail: "repeat 1 tablet after 6 hours if needed and repeat in 3 hours", both: true },
+  { tail: "กินซ้ำ 1 เม็ดหลัง 6 ชั่วโมงถ้าจำเป็น หรือกินซ้ำหลัง 4 ชั่วโมง", thai: true },
+  { tail: "กินซ้ำ 2 เม็ดหลัง 30 นาทีถ้าปวด หรือกินซ้ำหลัง 4 ชั่วโมง", thai: true, pain: true }
+])("keeps both measured intervals on their selected actions in $tail", ({ tail, thai, pain, after, both }) => {
+  for (const view of views((thai ? "กิน 1 เม็ดทันที, " : "Take 1 tablet now, ") + tail)) {
+    const course = importCanonicalCourse(view);
+    expect(course.stages.map(s => s.administrations.length)).toEqual([1]);
+    const m = course.stages[0].administrations[0], graph = m.syntax?.instructionGraph;
+    expect(m.unresolvedFollowUpDose).toBe(true);
+    expect(m.asNeeded).not.toBe(true);
+    expect(graph?.relations?.some(edge => edge.kind === "after")).toBe(false);
+    expect(graph?.relations?.find(edge => edge.kind === "if")).toMatchObject({ toActionIndex: 0 });
+    expect(graph?.actions).toHaveLength(2);
+    expect(graph!.actions[0].args).toMatchObject([
+      { role: "amount", quantity: { value: pain ? 2 : 1, unit: "tab" } },
+      { role: "duration", relation: "after", quantity: pain ? { value: 30, unit: "min" } : { value: 6, unit: "h" } }
+    ]);
+    expect(graph!.actions[1].args).toMatchObject([
+      { role: "duration", relation: thai || after ? "after" : "in", quantity: { value: after ?? (both ? 3 : 4), unit: "h" } }
+    ]);
+    expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: both ? "conjunction" : "disjunction",
+      actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    }));
+    const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en.startsWith("Take 1 tablet")).toBe(true);
+    expect(en.split(" or ")).toHaveLength(both ? 1 : 2);
+    expect(th.split("หรือ")).toHaveLength(both ? 1 : 2);
+    expect(nextDueDoses(view, query)).toEqual(first);
+    expect(() => calculateTotalUnits({ dosage: view, ...query }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
