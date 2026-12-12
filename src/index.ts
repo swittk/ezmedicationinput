@@ -1320,23 +1320,28 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
     doseRangeNeedsEndpointPreview(range, resolveSigWordingLocale(options?.locale, options?.i18n))));
 }
 
-// Keep only the decoded course for immutable R6 inputs. Formatting and
-// registered wording remain live for each locale, style and options tuple.
-let r6Previews = new WeakMap<FhirR6DosageInstructionInput, CanonicalCourse>();
-let r6PreviewCount = 0;
-function r6PreviewCourse(input: FhirR6DosageInstructionInput): CanonicalCourse {
-  // Import can resolve a site or invoke a detector before formatting.
-  // Any installed recognition hook owns every call, including re-entry.
-  if (!nativeTargetVocabulary()) return courseFromR6(input, true);
-  const known = r6Previews.get(input);
-  if (known) return known;
-  const course = courseFromR6(input, true);
-  if (r6PreviewCount === 16) {
-    r6Previews = new WeakMap();
-    r6PreviewCount = 0;
+// Decode immutable course inputs once. Options and live formatting remain
+// outside the decoded view, including regional and custom wording.
+type PreviewInput = FhirR6DosageInstructionInput | FhirDosage[];
+let coursePreviews = new WeakMap<PreviewInput, CanonicalCourse>();
+let coursePreviewCount = 0;
+function previewCourse(input: PreviewInput): CanonicalCourse {
+  const reusable = nativeTargetVocabulary();
+  if (reusable) {
+    const known = coursePreviews.get(input);
+    if (known) return known;
   }
-  r6Previews.set(input, course);
-  r6PreviewCount++;
+  const course = Array.isArray(input)
+    ? courseFromR5(input, undefined, undefined, undefined, true)
+    : courseFromR6(input, true);
+  if (reusable) {
+    if (coursePreviewCount === 16) {
+      coursePreviews = new WeakMap();
+      coursePreviewCount = 0;
+    }
+    coursePreviews.set(input, course);
+    coursePreviewCount++;
+  }
   return course;
 }
 
@@ -1372,7 +1377,7 @@ export function formatSig(
   if (isR6DosageInstruction(oneOrCourse)) {
     const source = unchangedR6SourceDisplay(oneOrCourse, options);
     if (source !== undefined) return selectedCourseHeaderTranslation(oneOrCourse._renderedInstruction, options) ?? source;
-    return formatCanonicalCourse(r6PreviewCourse(oneOrCourse), style, options);
+    return formatCanonicalCourse(previewCourse(oneOrCourse), style, options);
   }
   const dosage = oneOrCourse as EzDosage;
   if (options?.realizationMode === "normalized" && nativeTargetVocabulary()) {
@@ -1507,7 +1512,7 @@ export function formatSigBatch(
   if(hasCourse||hasChoice) {
     // The complete native group owns choice wording; individual row previews
     // may already need that formatter for their independent clinical facts.
-    return formatCanonicalCourse(courseFromR5(dosages,undefined,undefined,undefined,true),style,
+    return formatCanonicalCourse(previewCourse(dosages),style,
       defaultFormatOptions(options, hasCourse ? undefined : separator));
   }
   // A conditional target can split one instruction into several parallel rows.
@@ -1517,7 +1522,7 @@ export function formatSigBatch(
       dosages[0].extension?.some(isRenderedInstructionMarker) &&
       dosages[0].extension?.some(e=>e.url===MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) &&
       !hasClauseFormatOverride(resolveSigLocalization(options?.locale,options?.i18n),style)) {
-    const course=courseFromR5(dosages,undefined,undefined,undefined,true);
+    const course=previewCourse(dosages);
     if(course.provenance?.sourceTextAgreed && course.stages[0]?.administrations.some(member=>
         member.predicate && member.syntax?.instructionGraph?.relations?.some(relation=>relation.targetBindingComplete)))
       return formatCanonicalCourse(course,style,options);

@@ -12962,3 +12962,39 @@ describe("Selected conditional and temporal provider capabilities", () => {
     expect(api.realizeInstructionGraph(graph, "th")).toContain("วงแหวน 3 สัปดาห์ 15 นาทีก่อน08:00");
   });
 });
+
+describe("repeated grouped R5 previews", () => {
+  it("retains separate eye schedules and live callback order through interruption and re-entry", () => {
+    const source = "1 drop OD q2h x7d then qid; 1 drop OS qid x1mo then bid";
+    const wire = JSON.parse(JSON.stringify(clinical631.parseSig(source, { locale: "en" }).fhir));
+    const before = structuredClone(wire);
+    const en = clinical631.formatSig(wire, "long", { locale: "en" });
+    expect(en).toContain("1 drop every 2 hours in the right eye");
+    expect(en).toContain("1 drop four times daily for 1 month in the left eye");
+    expect(en).toContain("1 drop twice daily in the left eye");
+    const sites: string[] = [];
+    const stop = new Error("stop on second member");
+    let interrupt = true;
+    const preview = () => clinical631.formatSig(wire, "long", { locale: "en", i18n: { formatLong(context) {
+      const { clause, defaultText } = context;
+      expect(clause.dose?.value).toBe(1);
+      expect(context.formatDefault("long")).toBe(defaultText);
+      sites.push(clause.site!.coding!.code!);
+      if (sites.length === 1) {
+        const th = clinical631.formatSig(wire, "long", { locale: "th" });
+        expect(th).toContain("หยอดตาขวา ครั้งละ 1 หยด ทุก 2 ชั่วโมง");
+        expect(th).toContain("หยอดตาซ้าย ครั้งละ 1 หยด วันละ 2 ครั้ง");
+      }
+      if (interrupt && sites.length === 2) throw stop;
+      return "Review " + defaultText;
+    } } });
+    const right = "1290032005", left = "1290031003";
+    expect(preview).toThrow(stop);
+    expect(sites.splice(0)).toEqual([right, left]);
+    interrupt = false;
+    expect(preview().match(/Review Instill/g)).toHaveLength(6);
+    expect(sites).toEqual([right, left, right, left, right, left]);
+    expect(clinical631.formatSig(wire, "long", { locale: "en" })).toBe(en);
+    expect(wire).toStrictEqual(before);
+  });
+});
