@@ -2167,8 +2167,12 @@ describe("ordinary clinical vocabulary uses the same typed constructions", () =>
         expect(graph.sourceText).toBe(source);
         expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["clean", "cover"]);
         expect(graph.primaryAdministrationSpan).toEqual({ start: 13, end: 18 });
-        // The omitted Apply head separates the two procedural actions.
-        expect(graph.relations).toBeUndefined();
+        // Clean leads to the omitted primary Apply. It does not lead to Cover.
+        const cleanToApply = {
+          kind: "then", toActionIndex: 0, administrationTarget: true, implicit: true,
+          span: { start: 11, end: 12 }, text: ","
+        };
+        expect(graph.relations).toEqual([cleanToApply]);
         expect(graph.opaqueSpans).toBeUndefined();
         expect(graph.coverage).toMatchObject({ complete: true, opaqueCharacters: 0 });
         const manner = clause.additionalInstructions?.find(instruction =>
@@ -2189,6 +2193,12 @@ describe("ordinary clinical vocabulary uses the same typed constructions", () =>
           const administration = importCanonicalCourse(input).stages[0].administrations[0];
           expect(administration.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "g" });
           expect(administration.syntax?.instructionGraph?.sourceText).toBe(source);
+          const saved = administration.syntax?.instructionGraph;
+          expect(saved?.actions.map(action => action.predicate.lemma)).toEqual(["clean", "cover"]);
+          expect(saved?.primaryAdministrationSpan).toEqual({ start: 13, end: 18 });
+          expect(saved?.relations).toEqual([expect.objectContaining(cleanToApply)]);
+          expect(saved?.relations?.[0].fromActionIndex).toBeUndefined();
+          expect(saved?.relations?.[0].administrationSource).toBeUndefined();
           expect(JSON.stringify(input)).toBe(before);
         }
       }
