@@ -37,3 +37,30 @@ it.each([
       .toEqual(events.map(([time, site]) => ["2027-01-04T" + time, sites[Number(site)]]));
   }
 });
+
+it.each([
+  ["ใช้ 2 มล. เช้าเย็น ทาที่แขนซ้ายก่อนนอน.", [2, undefined], ["07:15", "19:30", "21:45"]],
+  ["Use 1 spray at 08:00 apply to the left arm at 20:00.", [1, undefined], ["08:00", "20:00"]],
+  ["Apply to the left arm every morning take 2 tablets at bedtime.", [undefined, 2], ["07:15", "21:45"]],
+  ["Apply 2 g at bedtime apply to the left arm at bedtime.", [2], ["21:45"]],
+  ["Mix 2 mL with water apply to the left arm at bedtime.", [2], ["21:45"]]
+] as const)("keeps measured administrations and their site complements distinct in %s", (source, amounts, times) => {
+  const p = parseSig(source);
+  expect(p.meta.leftoverText).toBeFalsy();
+  const site = amounts.length === 1 || amounts[0] === undefined ? 0 : 1;
+  for (const data of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const dosage = JSON.parse(JSON.stringify(data));
+    const { stages } = importCanonicalCourse(dosage);
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual(amounts);
+    expect(rows.map(row => row.target?.text)).toEqual(amounts.map((_, i) => i === site ? "left arm" : undefined));
+    const due = nextDueDosesDetailed(dosage, day).filter(d => d.time < "2027-01-05");
+    expect(due.map(d => d.time.slice(11, 16))).toEqual(times);
+    for (let i = 0; i < due.length; i++) {
+      const member = amounts.length === 1 || i < times.length - 1 ? 0 : 1;
+      expect(due[i].administration.amounts?.[0]?.quantity?.value).toBe(amounts[member]);
+      expect(due[i].administration.target?.text).toBe(member === site ? "left arm" : undefined);
+    }
+  }
+});
