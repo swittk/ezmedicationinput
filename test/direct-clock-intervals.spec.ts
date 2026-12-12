@@ -52,6 +52,8 @@ describe("Direct clock intervals and independent amounts", () => {
   });
 
   it.each([
+    "Take 8 pm to 10.",
+    "Take 8 pm-10.",
     "Take 8 to 10 pm.",
     "Take 8-10 pm.",
     "Take 8 pm to 10 pm.",
@@ -72,6 +74,7 @@ describe("Direct clock intervals and independent amounts", () => {
   });
 
   it.each([
+    "Take 1 tablet 8 pm-2 daily at 10 pm.",
     "Take 1 tablet 8 pm-2 tablets at 10 pm.",
     "Take 1 tablet 8 pm-2 at 10 pm.",
     "Take 1 tablet 8 pm to 2 tablets at 10 pm.",
@@ -178,6 +181,13 @@ describe("Direct clock intervals and independent amounts", () => {
   });
 
   it.each([
+    "Take 1 tablet 8 pm-10.",
+    "Take 1 tablet 8 pm-2 daily.",
+    "Take 1 tablet 8 pm - 10.",
+    "Take 1 tablet every 30 minutes 8 pm to 10.",
+    "Take 1 tablet every 30 minutes 8 pm-10.",
+    "รับประทาน 1 เม็ด 8 pm ถึง 10",
+    "รับประทาน 1 เม็ด เวลา 8 pm-10",
     "Take 1 tablet 8 to 10 pm.",
     "Take 1 tablet 8-10 pm.",
     "Take 1 tablet 8-10pm.",
@@ -227,6 +237,10 @@ describe("Direct clock intervals and independent amounts", () => {
   });
 
   it.each([
+    "Take 1 tablet at 8 am and 9 pm. Hold 8 pm-10 on Friday.",
+    "Take 1 tablet at 8 am and 9 pm. Skip the 8 pm to 10 dose on Friday.",
+    "Take 1 tablet at 8 am and 9 pm. Skip your 8 pm to 10 dose on Friday.",
+    "Take 1 tablet at 8 am and 9 pm. Skip the 8 pm-10 dose on Friday.",
     "Take 1 tablet at 8 am and 9 pm. Hold 8-10 pm on Friday.",
     "Take 1 tablet at 8 am and 9 pm. Skip the 8 to 10 pm dose on Friday.",
   ])("keeps the weekday without converting the whole day to a hold in %s", source => {
@@ -246,5 +260,33 @@ describe("Direct clock intervals and independent amounts", () => {
     const original = buildConditionAllocationUnresolvedExtension(prior);
     expect(conditionAllocationTargetFromExtension(original)).toEqual(prior);
     expect(JSON.stringify(original)).not.toContain("incompleteClockWindow");
+  });
+
+  it.each([
+    "Take 1 tablet at 8 am and 9 pm. Do not take 8 pm to 10.",
+    "Take 1 tablet at 8 am and 9 pm. Hold 8 pm to 10.",
+    "Take 1 tablet at 8 am and 9 pm. Do not take between 8 pm and 10.",
+    "Take 1 tablet at 8 am and 9 pm. Do not take 8 pm-10.",
+    "Take 1 tablet at 8 am and 9 pm. Do not take the 8 pm to 10 dose.",
+    "Take 1 tablet at 8 am and 9 pm. Hold the 8 pm to 10 dose.",
+    "Take 1 tablet at 8 am and 9 pm. Do not take your 8pm-10 dose.",
+  ])("does not detach the last hour from the restriction in %s", source => {
+    for (const order of orders(source)) {
+      expect(pending(order).conditionTarget?.excludedWeekdays).toBeUndefined();
+      const label = formatSig(order, "long", { realizationMode: "normalized", locale: "en" });
+      expect(label).toContain(source.split(". ")[1]);
+      expect(label).not.toContain("10 tablets");
+    }
+  });
+
+  it("preserves a separately timed next order after the unqualified hour", () => {
+    for (const order of orders("Take 1 tablet 8 pm-2 then take 3 tablets at 10 pm.")) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 3]);
+      expect(rows[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(rows[1].schedule?.recurrence?.clocks).toEqual(["22:00:00"]);
+      expect(() => calculateTotalUnits({ ...query, dosage: order }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
   });
 });
