@@ -7,7 +7,7 @@ import { clinicalDaughterDomains } from "./clinical-daughter-domains";
 import { procedureSequenceDomains, scheduledProcedureRoot } from "./procedure-sequence-domains";
 import { guardedDirectiveDomains, postposedConditionDomains } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, selectedDirectiveDomains } from "./directive-domains";
-import { calendarPositionDomains } from "./calendar-position-domains";
+import { calendarPositionDomains, calendarPositionRoot } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
 import type { FhirDayOfWeek, PrnReasonLookupRequest } from "../types";
 import { ScheduleConstituents } from "./schedule-constituents";
@@ -5212,6 +5212,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
     return scalarCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ??
       clinicalDaughterDomains(context, starts)?.complete(UNIFY_ADJACENT) ??
+      calendarPositionRoot(context, starts, UNIFY_ADJACENT, EVENT_CONSTITUENT_PHRASE_RULE, UTTERANCE_RULE) ??
       guardedCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ?? scheduledProcedureRoot(context, starts, UNIFY_ADJACENT);
   },
   independentMembers(context, starts) {

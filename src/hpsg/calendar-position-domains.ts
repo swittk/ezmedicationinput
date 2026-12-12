@@ -1,16 +1,13 @@
 import type { EventTiming, TextRange } from "../types";
 import { selectedActionOrigin } from "./action-binding";
-import { completeIndication, positionAgreement } from "./utterance";
+import { isCalendarGovernor } from "./event-constituents";
+import { completeIndication, positionAgreement, scalarEventAt } from "./utterance";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgDoseFeature, HpsgPhraseRule, HpsgSign } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
-/** A single measured head and disjoint local calendar positions joined by
- * registered markers. Let the original productions finish each Day+Time
- * argument. An incomplete time from a different position cannot change it. */
-export function calendarPositionDomains(context: HpsgClauseContext, starts: Daughters, utterance?: HpsgPhraseRule<HpsgClauseContext>) {
-  const { tokens, limit } = context;
+function measuredEntrance(starts: Daughters) {
   const head = starts[0]?.length === 1 ? starts[0][0].sign : undefined;
   if (!head || head.type !== "method-sign" || head.synsem.head.method?.headClass !== "administration" ||
       head.synsem.head.method.doseReference || head.synsem.head.method.procedureHead ||
@@ -32,6 +29,17 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
       dose.value === undefined || dose.range || dose.comparator || dose.defaulted ||
       !dose.actionBinding || dose.actionBinding.preparation ||
       selectedActionOrigin(dose.actionBinding.frame) !== selectedActionOrigin(action)) return;
+  return { head, action, entrance, amount, dose };
+}
+
+/** A single measured head and disjoint local calendar positions joined by
+ * registered markers. Let the original productions finish each Day+Time
+ * argument. An incomplete time from a different position cannot change it. */
+export function calendarPositionDomains(context: HpsgClauseContext, starts: Daughters, utterance?: HpsgPhraseRule<HpsgClauseContext>) {
+  const { tokens, limit } = context;
+  const measured = measuredEntrance(starts);
+  if (!measured) return;
+  const { entrance, action, amount, dose } = measured;
   if (entrance.length > 1) {
     // Preserve the full staged rank relation when the lexical
     // selector itself competes with interior constituents.
@@ -54,7 +62,7 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
   for (let i = 1; i < limit; i++) if (tokens[i - 1].sourceEnd > tokens[i].sourceStart) return;
   const positions = calendarPositions(context, starts, amount.span.end, {
     requireDisjoint: entrance.length > 1, allowExtension: !utterance, directAmount: dose,
-    administration: !utterance && dose.actionBinding.frame.predicate.semanticClass === "administration"
+    administration: !utterance && dose.actionBinding!.frame.predicate.semanticClass === "administration"
   });
   if (!positions) return;
   const { members, extension, final, alternative, shared } = positions;
@@ -132,19 +140,105 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
   };
 }
 
+/** A lexical Clock can cover its governor and an embedded bare clock.
+ * Both readings must designate the same single clock. A different or
+ * crossing time remains a candidate for ordinary chart selection. */
+function ownsClock(starts: Daughters, time: HpsgSign, clock: string): boolean {
+  for (let i = time.span.start; i < time.span.end; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign || sign.span.end > time.span.end) return false;
+    if (sign !== time && i === time.span.start && sign.span.end < time.span.end &&
+        isCalendarGovernor(sign.synsem.cont.eventSyntax)) continue;
+    const clocks = sign.synsem.valence.temporal?.clocks;
+    if (sign.type !== "schedule-sign" || sign.span.end !== time.span.end ||
+        clocks?.length !== 1 || clocks[0].values.length !== 1 || clocks[0].values[0] !== clock ||
+        clocks[0].owner || clocks[0].selectedScope || sign.warnings?.length) return false;
+  }
+  return true;
+}
+
+/** Complete a measured parallel product directly from its lexical arguments.
+ * Day and Time are each closed before their original constructions are joined.
+ * A shared position, competing reading or open scope still uses the chart. */
+export function calendarPositionRoot(context: HpsgClauseContext, starts: Daughters,
+  adjacent: HpsgPhraseRule<HpsgClauseContext>, event: HpsgPhraseRule<HpsgClauseContext>,
+  utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
+  const measured = measuredEntrance(starts);
+  if (!measured || measured.entrance.length !== 1 ||
+      measured.action.predicate.semanticClass !== "administration") return;
+  const { head, amount, dose } = measured;
+  // Keep crossing readings and additional arguments inside the head's
+  // measured nominal in competition. A product-form reading can only
+  // reinforce the existing Route of this Action.
+  for (let i = 1; i < amount.span.end; i++) for (const { sign } of starts[i] ?? []) {
+    if (sign === amount) continue;
+    if (!sign || i < amount.span.start || sign.span.end > amount.span.end) return;
+    const syntax = sign.synsem.cont.eventSyntax;
+    if (syntax?.kind === "nominal" && syntax.nominal.kind === "opaque") continue;
+    const route = sign.synsem.head.route;
+    if (sign.type !== "phrase-sign" || !route?.productFormKey || route.code !== head.synsem.head.route?.code) return;
+  }
+  const positions = calendarPositions(context, starts, amount.span.end, {
+    requireDisjoint: true, allowExtension: false, administration: true, directAmount: dose, terminalBoundary: true
+  });
+  if (!positions || positions.shared) return;
+  for (let i = 1; i < context.limit; i++)
+    if (context.tokens[i - 1].sourceEnd > context.tokens[i].sourceStart) return;
+  let root: HpsgSign | undefined;
+  let start = amount.span.end;
+  for (const [i, member] of positions.members.entries()) {
+    const { time, daySign } = member;
+    if (member.clock ? !ownsClock(starts, time, member.clock) : scalarEventAt(starts, time.span.start) !== time) return;
+    const dayFirst = daySign.span.end === time.span.start;
+    const governorStart = dayFirst ? start : time.span.end;
+    let governor: HpsgSign | undefined;
+    for (const { sign } of starts[governorStart] ?? []) {
+      if (!sign || sign.span.end !== daySign.span.start) return;
+      const syntax = sign.synsem.cont.eventSyntax;
+      if (isCalendarGovernor(syntax)) {
+        if (governor) return;
+        governor = sign;
+      } else if (!(syntax?.kind === "head" && syntax.heads.length === 1 && syntax.heads[0].nominalRelation) &&
+          !(sign.type === "connector-sign" && !sign.synsem.cont.coordinationMarker &&
+            !sign.synsem.cont.instructionRelationMarkers?.length)) return;
+    }
+    const day = governor && event.combine(context, governor, daySign);
+    if (!day) return;
+    const first = dayFirst ? day : time, second = dayFirst ? time : day;
+    let local: HpsgSign | undefined = first;
+    if (!root) {
+      const administration = adjacent.combine(context, head, amount);
+      local = administration && adjacent.combine(context, administration, first);
+    }
+    local = local && adjacent.combine(context, local, second);
+    if (!local) return;
+    if (root) {
+      const tail = utterance.combine(context, positions.members[i - 1].link!, local);
+      root = tail && utterance.combine(context, root, tail);
+      if (!root) return;
+    } else root = local;
+    if (member.link) start = member.link.span.end;
+  }
+  if (root && positions.final) {
+    const punctuation = starts[positions.final]?.find(({ sign }) => sign?.span.end === context.limit &&
+      sign.synsem.cont.instructionRelationMarkers?.[0]?.implicit)?.sign;
+    root = punctuation && utterance.combine(context, root, punctuation);
+  }
+  return root && positions.owns(root, dose, true) ? root : undefined;
+}
+
 /** Recognize the registered position daughters independently of the
  * head supplying their Amount. A shared directive still needs the same
  * calendar agreement and connective proof as a bare measured Method. */
 export function calendarPositions(context: HpsgClauseContext, starts: Daughters, start: number,
-  { requireDisjoint, allowExtension, administration, sharedGovernor, directAmount, preparedTimes }: {
+  { requireDisjoint, allowExtension, administration, sharedGovernor, directAmount, preparedTimes, terminalBoundary }: {
     preparedTimes?: readonly TextRange[];
     // A directive may instead inherit its Amount from a preparation.
     // The selected Time can then belong to a different action.
     directAmount?: HpsgDoseFeature;
-    requireDisjoint: boolean; allowExtension: boolean; administration: boolean; sharedGovernor?: boolean;
+    requireDisjoint: boolean; allowExtension: boolean; administration: boolean; sharedGovernor?: boolean; terminalBoundary?: boolean;
   }) {
   const { tokens, limit } = context;
-  const members: { end: number; day: string; when?: EventTiming; clock?: string; timeRange: TextRange; dayRange: TextRange; link?: HpsgSign }[] = [];
+  const members: { time: HpsgSign; daySign: HpsgSign; end: number; day: string; when?: EventTiming; clock?: string; timeRange: TextRange; dayRange: TextRange; link?: HpsgSign }[] = [];
   const daysSeen = new Set<string>();
   let shared = false;
   let low = start, final = 0, extension = 0;
@@ -209,6 +303,14 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
     if (!extension) for (const { sign } of starts[end] ?? []) {
       if (!sign) continue;
       const c = sign.synsem.cont, marker = c.coordinationMarker;
+      // A final implicit linker has no right conjunct. Its independently
+      // licensed terminal reading remains available to the utterance rule.
+      if (terminalBoundary && sign.span.end === limit && marker?.implicit &&
+          c.instructionRelationMarkers?.length === 1 && c.instructionRelationMarkers[0].kind === "then" &&
+          c.instructionRelationMarkers[0].implicit) {
+        final = end;
+        continue;
+      }
       if (sign.type === "connector-sign" && (marker?.coordination === "conjunction" || marker?.coordination === "disjunction") && (!marker.implicit || marker.coordination === "conjunction") && marker.sourceRange &&
           marker.sourceRange.start === tokens[end].sourceStart && marker.sourceRange.end === tokens[sign.span.end - 1].sourceEnd) {
         if (link || connective && connective !== marker.coordination) return;
@@ -222,7 +324,7 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
     daysSeen.add(day);
     const t = time.synsem.valence.temporal!, timeRange = (t.eventAnchors ?? t.clocks)![0].sourceRange;
     const dayRange = daySign.synsem.valence.temporal!.constraints![0].sourceRange;
-    members.push({ end, day, when, clock, timeRange, dayRange, link });
+    members.push({ time, daySign, end, day, when, clock, timeRange, dayRange, link });
     if (!link) {
       if (end !== limit && final !== end && !extension) return;
       break;

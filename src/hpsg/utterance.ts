@@ -15145,7 +15145,7 @@ type ScalarLexicon = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
  * nominal exhaust the other readings. Standalone open nominals have no
  * selector in an otherwise scalar administration. Keep an independent
  * action, alternative governor, scope, or crossing daughter in competition. */
-function scalarEventAt(starts: ScalarLexicon, start: number, selectedTime = false): HpsgSign | undefined {
+export function scalarEventAt(starts: ScalarLexicon, start: number, selectedTime = false): HpsgSign | undefined {
   let phrase: HpsgSign | undefined, head: HpsgSign | undefined;
   for (const { sign } of starts[start]!) {
     if (!sign) continue;
