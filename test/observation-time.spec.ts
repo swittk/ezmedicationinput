@@ -154,3 +154,27 @@ it("prints the single measured argument of a registered object-duration action",
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(8);
   }
 });
+
+it.each([
+  ["2 blood tests every morning at 08:00 for 3 days PRN", "2 blood tests", "every morning", true, true],
+  ["a blood test every day at 08:00 for 3 days", "a blood test", "every day", false, true],
+  ["a blood test at 08:00 PRN", "a blood test", "", true, false]
+] as const)("keeps the clock and qualifiers on %s", (phrase, object, cadence, prn, course) => {
+  const result = parseSig(lead + "then have " + phrase);
+  for (const input of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+    toFhirR5Dosages(result.fhir, result.course)]) {
+    const dosage = JSON.parse(JSON.stringify(input));
+    const stage = importCanonicalCourse(dosage).stages[0];
+    const action = stage.administrations[0].syntax?.instructionGraph?.actions.find(a => a.predicate.lemma === "have");
+    const args = action?.args.map(arg => [arg.role, arg.text]);
+    expect(args).toContainEqual(["object", object]);
+    expect(args).toContainEqual(["time", "08:00"]);
+    if (cadence) expect(args).toContainEqual(["time", cadence]);
+    if (prn) expect(args).toContainEqual(["manner", "PRN"]);
+    if (course) expect(args).toContainEqual(["duration", "for 3 days"]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })
+      .match(/every morning/gi)?.length ?? 0).toBe(cadence === "every morning" ? 1 : 0);
+  }
+});
