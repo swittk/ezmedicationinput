@@ -451,6 +451,23 @@ function routeTokenIsSitePrepositionBeforeResolvableSite(
 }
 
 /** An exact end lets an adjacent constituent request this same route owner. */
+// A route may cross punctuation or be governed by another lexical item.
+// Index the stock dictionary by first word. Custom routes and body-site
+// prepositions keep their full lookup and registered-provider order.
+const ROUTE_INITIALS = new Set<string>();
+for (const key of Object.keys(DEFAULT_ROUTE_SYNONYMS)) {
+  const initial = key.split(" ", 1)[0];
+  ROUTE_INITIALS.add(initial);
+  if (initial.endsWith(".")) ROUTE_INITIALS.add(initial.slice(0, -1));
+}
+
+function possibleRoutePrefix(phrase: string): boolean {
+  const word = /\s/.test(phrase) ? phrase.trim().split(/\s+/, 1)[0] : phrase;
+  if (!word || ROUTE_INITIALS.has(word) || ROUTE_GOVERNORS.has(word)) return true;
+  // Hyphenated input may be resolved against a space-delimited alias.
+  return word.includes("-");
+}
+
 export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.route", (context, start) => {
     const cached = context.clinicalCache.routeLookahead?.get(start);
@@ -463,12 +480,18 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
     const { tokens, state, options } = context;
     const customRoutes = options?.routeMap;
     const first = tokens[start];
+    if (!first) return signs;
+    const openVocabulary = customRoutes || ROUTE_SITE_PREPOSITIONS.has(normalizeTokenLower(first));
     let phrase = "";
-    for (let index = start; index < limit; index++) {
+    let canExtend = true;
+    for (let index = start; index < limit && canExtend; index++) {
       const token = tokens[index];
       if (!token || state.consumed.has(token.index)) break;
       const part = normalizeTokenLower(token);
-      if (!isPunctuation(part)) phrase += phrase ? " " + part : part;
+      if (!isPunctuation(part)) {
+        if (!phrase && !openVocabulary && index + 1 < limit) canExtend = possibleRoutePrefix(part);
+        phrase += phrase ? " " + part : part;
+      }
       const end = index + 1;
       if ((exactEnd !== undefined && end !== exactEnd) || !phrase) continue;
       const span = end - start;

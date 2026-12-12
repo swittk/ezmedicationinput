@@ -629,11 +629,16 @@ export function findMedicationDateListSpans(
   licensedDateContext = false
 ): MedicationDateListMatch[] {
   const locale = effectiveLocale(input, options), lexicon = dateLexicalFeatures(locale);
+  // A bare date needs a four-digit year or a slash-delimited year.
+  // Only a licensed context or an explicit lead can admit a short date.
+  const yearful = /\d{4}|\d\/\d{1,2}\/\d{2}/u.test(input);
+  if (!yearful && !/\d[/-]\d/u.test(input)) return [];
   if (input.indexOf("/") < 0 && input.indexOf("-") < 0 && !lexicon.monthToken.test(input)) return [];
   const output: MedicationDateListMatch[] = [];
   const seen = new Set<string>();
-  const patterns = licensedDateContext ? [lexicon.listScans[0], lexicon.licensedListScan] : lexicon.listScans;
-  for (const pattern of patterns) {
+  const scans = licensedDateContext || yearful ? 2 : 1;
+  for (let i = 0; i < scans; i += 1) {
+    const pattern = i === 1 && licensedDateContext ? lexicon.licensedListScan : lexicon.listScans[i];
     for (let cursor = 0; cursor <= input.length;) {
       pattern.lastIndex = cursor;
       const match = pattern.exec(input);
