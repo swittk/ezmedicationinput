@@ -164,3 +164,16 @@ it("keeps a separate clinic call without prescribing a disjoined prohibited tabl
     expect(nextDueDoses(input, { from, orderedAt: from, timeZone: "UTC", limit: 2 })).toEqual([]);
   }
 });
+
+it("excludes a reported activity from a separate prescription for bedtime", () => {
+  const query = { from, orderedAt: from, timeZone: "UTC", eventClock: { HS: "22:00" }, limit: 2 };
+  const history = "No history of smoking or taking 1 tablet daily.";
+  for (const input of views(history)) {
+    expect(formatSig(input, "long", en)).toBe(history);
+    expect(nextDueDoses(input, query)).toEqual([]);
+  }
+  for (const input of views(history + " Take 2 capsules at bedtime.")) {
+    expect(formatSig(input, "short", en)).toBe("2 cap PO HS");
+    expect(nextDueDoses(input, query)).toEqual(["2027-01-01T22:00:00+00:00", "2027-01-02T22:00:00+00:00"]);
+  }
+});
