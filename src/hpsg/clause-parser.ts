@@ -5819,6 +5819,8 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       };
     }
     const native = {
+      firstSite: joint && alternative && first.role === AdviceArgumentRole.Site
+        ? { start: left.start, end: first.span.end } : undefined,
       secondStart: right.start, after: right.end,
       // An independent incoming relation may introduce the choice as a
       // whole only after this narrower domain has released its prefix.
@@ -6831,6 +6833,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // occurrence after a disjunction or a signed preparation with
     // additive recipients. Its own selected Event must survive in owns().
     const time = independentSupportTime(context, starts, owners.after);
+    let terminalSiteEnd: number | undefined;
     const withHeads = new Uint32Array(context.limit + 1);
     for (let at = 0; at < context.limit; at++) {
       withHeads[at + 1] = withHeads[at];
@@ -6839,15 +6842,38 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         return syntax?.kind === "head" && syntax.heads.some(head => head.relation === AdviceRelation.With);
       })) continue;
       withHeads[at + 1]++;
-      // An accompaniment can observe every preceding utterance, even
-      // inside a longer lexical Action. Only a separately introduced
-      // governor can keep that binding local to the new member.
+      // A separately introduced governor keeps the accompaniment local.
+      // Otherwise every preceding utterance may observe it, even inside
+      // a longer lexical Action.
       if (at >= owners.secondStart) {
         const link = ends[at - 1]?.find(({ sign }) => sign?.type === "connector-sign")?.sign;
         const next = link && independentSuccessor(starts, link, true, true);
         if (!next || !starts[at - 1]?.some(({ sign }) => sign?.synsem.cont.eventSelections?.some(event =>
           event.owner && selectedActionOrigin(event.owner) === selectedActionOrigin(next) &&
-          event.source.start === context.tokens[at].sourceStart))) return;
+          event.source.start === context.tokens[at].sourceStart))) {
+          // An independent Amount can precede both Sites. A prepared
+          // Theme or an earlier directive can still belong to one branch.
+          const site = "firstSite" in owners ? owners.firstSite : undefined;
+          if (!site || withHeads[site.start] !== withHeads[at] || at < owners.after ||
+              !candidates.some(({ sign }) => sign?.synsem.head.dose?.actionBinding?.preparation === "amount") ||
+              prepareInstructionCandidates(context).actions.some(({ frame }) =>
+                frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality) ||
+              !starts[at]?.some(({ sign }) => sign?.span.end === context.limit &&
+                sign.type === "event-complement-phrase" && sign.synsem.cont.eventSelections?.some(event =>
+                  !event.owner && event.daughters.length === 1 &&
+                  event.daughters[0].relation === AdviceRelation.With))) return;
+          // Another relation or Amount introduces its own binding site.
+          for (let k = owners.secondStart; k < context.limit; k++) {
+            if (starts[k]?.some(({ sign }) => {
+              if (!sign) return false;
+              const { cont, head } = sign.synsem;
+              return !!cont.coordinationMarker && !cont.coordinationMarker.implicit ||
+                k >= owners.after && cont.instructionRelationMarkers?.some(m => m.kind === AdviceRelation.Then) ||
+                !!head.dose?.actionBinding?.administration || !!head.dose?.unit && k < owners.after;
+            })) return;
+          }
+          terminalSiteEnd = site.end;
+        }
       }
     }
     // This proof includes every Action and material consumer, regardless
@@ -6874,6 +6900,17 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       admits(rule, left, right) {
         if (!current() || rule === EVENT_CONSTITUENT_PHRASE_RULE) return true;
         const lo = left.span.start, hi = right.span.end;
+        if (terminalSiteEnd !== undefined) {
+          // The pending accompaniment observes every utterance prefix
+          // and local Action, including a Time starting just after the
+          // first Site. A flat merger across both governed Sites cannot
+          // supply an independent governor for that argument.
+          if (hi < context.limit) {
+            if (rule !== UNIFY_ADJACENT || context.tokens[lo].sourceStart >= terminalSiteEnd ||
+                hi < (lo ? owners.after : owners.secondStart)) return true;
+          } else if (right.synsem.cont.eventSelections?.some(event =>
+              !event.owner && event.daughters.some(part => part.relation === AdviceRelation.With))) return true;
+        }
         if ((!phase || phase.admits(lo, hi)) && rank.supports(left) && rank.supports(right) &&
             owners.admitsDaughters(left, right) &&
             (rule === UTTERANCE_RULE ? time?.joins(left, right) !== false && rank.joins(left, right) &&
@@ -6886,7 +6923,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         // and the Event before that Event acquires its own governor. Allow
         // each side to grow past any clinical domain, in the original order.
         const a = left.synsem, b = right.synsem;
-        if (rule === UTTERANCE_RULE || a.cont.utterance || b.cont.utterance) return false;
+        if (terminalSiteEnd !== undefined || rule === UTTERANCE_RULE || a.cont.utterance || b.cont.utterance) return false;
         if (!withHeads[context.limit]) return false;
         return withHeads[hi] < withHeads[context.limit] ||
           !b.valence.instructionActions?.length &&

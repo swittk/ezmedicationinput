@@ -3,7 +3,7 @@ import { hasProcedureSpan, procedureRun, selectedLocalSite } from "./procedure-s
 import { closedAdjunctDependencies } from "./adjunct-dependencies";
 import { hasAdviceArgumentFacts, preservesAdviceFrameFacts } from "../advice";
 import { providerReads, providerRevision } from "../native-callbacks";
-import { isNativeUnificationContext, canPlanNativeUnification, nativeDependencyOptions, nativeGrammarCallbacks, nativeNonActionCallbacks } from "./native-unification-context";
+import { isNativeUnificationContext, canPlanNativeUnification, nativeDependencyOptions, nativeGrammarCallbacks, nativeNonActionCallbacks, nativeOutsideAction } from "./native-unification-context";
 import { splitsMeasurementUnit } from "./rules/condition-rules";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
@@ -5400,7 +5400,8 @@ const selectedDaughters = new WeakMap<HpsgClauseContext, DaughterIndex>();
 function selectedDaughter(context: HpsgClauseContext, left: HpsgSign, right: HpsgSign,
   operation: SelectedDaughter["operation"], flags: number, compose: () => HpsgSign | undefined
 ): HpsgSign | undefined {
-  if (!isNativeUnificationContext(context.deps) || !nativeDependencyOptions(context)) return compose();
+  if (!isNativeUnificationContext(context.deps) ||
+      !(nativeDependencyOptions(context) || nativeOutsideAction() && nativeDependencyOptions(context, "action"))) return compose();
   let heads = selectedDaughters.get(context);
   if (!heads) selectedDaughters.set(context, heads = new WeakMap());
   let index = heads.get(left);
