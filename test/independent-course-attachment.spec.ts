@@ -130,3 +130,45 @@ it("uses each measured anchor once when a meal also has an accompaniment reading
     }
   }
 });
+
+it("preserves the common duration and all eye choices before an unparsed qualification", () => {
+  const p = parseSig("Instill 1 drop in the right eye every morning or 2 drops in the left eye at bedtime " +
+    "or 1 drop in both eyes at noon for 2 weeks until reassessment", { locale: "en" });
+  expect(p.meta.leftoverText).toBe("until reassessment");
+  for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(input));
+    const { stages } = importCanonicalCourse(dosage);
+    expect(stages).toHaveLength(1);
+    const members = stages[0].administrations;
+    expect(members.map(m => [m.amounts?.[0].quantity?.value, m.target?.text, m.schedule?.recurrence?.anchors,
+      m.schedule?.recurrence?.courseLength?.value])).toEqual([
+      [1, "right eye", ["MORN"], 2], [2, "left eye", ["HS"], 2], [1, "both eyes", ["NOON"], 2]
+    ]);
+    expect(new Set(members.map(m => m.choice!.groupId)).size).toBe(1);
+    expect(new Set(members.map(m => m.choice!.branchId)).size).toBe(3);
+    for (const [i, m] of members.entries()) {
+      const query = {
+        orderedAt: start, from: start, timeZone: "UTC", limit: 16,
+        eventClock: { MORN: "08:00", NOON: "12:00", HS: "21:00" },
+        alternativeChoices: { [m.choice!.groupId]: m.choice!.branchId }
+      };
+      expect(nextDueDoses(dosage, query)).toHaveLength(14);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 14, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(i ? 28 : 14);
+    }
+  }
+});
+
+it("keeps the topical PRN and bedtime on their own target across opaque material", () => {
+  const p = parseSig("Apply 1 mL to the wound twice daily or apply 2 mL to the scalp at bedtime " +
+    "(per clinic plan) if needed", { locale: "en" });
+  expect(p.meta.leftoverText).toContain("clinic");
+  for (const input of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+    const { stages } = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+    expect(stages.map(s => s.administrations.map(m => [m.amounts?.[0].quantity?.value, m.target?.text,
+      m.schedule?.recurrence?.frequency, m.schedule?.recurrence?.anchors, !!m.asNeeded]))).toEqual([
+      [[1, "wound", 2, undefined, false], [2, "scalp", undefined, ["HS"], true]]
+    ]);
+  }
+});
