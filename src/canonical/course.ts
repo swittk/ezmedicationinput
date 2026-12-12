@@ -13,6 +13,7 @@
  */
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { additionalInstructionHasAdministrationAmount } from "../advice";
+import { isCadenceArgument } from "../timing-coding";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation } from "../types";
 import type {
@@ -36,10 +37,10 @@ import type {
   FhirDayOfWeek as Weekday,
 } from "../types";
 
-/** A course on a follow-up can outlast the primary administration,
+/** A follow-up cadence or course can outlast the primary administration,
  * including when the repeated task consumes no medication. Only a
  * selected sequence endpoint establishes that dependency. */
-export function boundedRepeatFollowUp(graph: CanonicalSigClause["instructionGraph"]): boolean {
+export function timedRepeatFollowUp(graph: CanonicalSigClause["instructionGraph"]): boolean {
   if (!graph?.relations) return false;
   const primary = graph.primaryOwnership?.administrationActionIndex;
   for (const link of graph.relations) {
@@ -49,8 +50,8 @@ export function boundedRepeatFollowUp(graph: CanonicalSigClause["instructionGrap
     if (action?.predicate.semanticClass !== "repeat" || action.force !== AdviceForce.Sequence ||
         action.polarity === AdvicePolarity.Negate || link.toActionIndex === primary) continue;
     for (const argument of action.args) {
-      if (argument.role === AdviceArgumentRole.Duration && argument.relation === AdviceRelation.For &&
-          argument.quantity) return true;
+      if (isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Duration &&
+          argument.relation === AdviceRelation.For && argument.quantity) return true;
     }
   }
   return false;

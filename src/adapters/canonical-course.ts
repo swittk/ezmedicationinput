@@ -49,7 +49,7 @@ import type {
   FhirR6Extension,
   FormatOptions,
 } from "../types";
-import { administrationHasAmountFacts, boundedRepeatFollowUp, primaryRoundLimits, canonicalChoiceSelected, isPreviousPhaseAnchor } from "../canonical/course";
+import { administrationHasAmountFacts, timedRepeatFollowUp, primaryRoundLimits, canonicalChoiceSelected, isPreviousPhaseAnchor } from "../canonical/course";
 import { convertQuantityValue, getQuantityComparisonUnit, getUnitComparisonCategory, quantityUnitIdentityCode, sameCodedQuantityUnit, sameConvertedQuantityValue } from "../utils/units";
 import type {
   CanonicalMeasure,
@@ -986,9 +986,9 @@ function baseAdministration(
   const graph = output.syntax?.instructionGraph ??
     (!sourceContext && hasInstructionGraph && amounts?.length ? parseInstructionGraphExtension(raw.extension) : undefined);
   // Retain the selected graph only for a primary clock limit or
-  // a procedure whose course can delay a subsequent stage.
+  // a timed procedure that can delay a subsequent stage.
   if (!sourceContext && graph && (primaryRoundLimits(graph) ||
-      graph.primaryOwnership?.unresolvedFollowUpDose === undefined && boundedRepeatFollowUp(graph))) {
+      graph.primaryOwnership?.unresolvedFollowUpDose === undefined && timedRepeatFollowUp(graph))) {
     output.syntax = createEmptyCanonicalClause(raw.text ?? "");
     output.syntax.instructionGraph = graph;
   }

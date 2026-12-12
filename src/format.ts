@@ -1,6 +1,6 @@
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
-import { boundedRepeatFollowUp, type CanonicalMeasure } from "./canonical/course";
+import { timedRepeatFollowUp, type CanonicalMeasure } from "./canonical/course";
 import type { FhirR6PrimitiveElement } from "./types";
 import { WORD_FREQUENCIES } from "./maps";
 import { getQuantityDurationUnit } from "./unit-lexicon";
@@ -1036,8 +1036,8 @@ export function formatNativeCanonicalClause(
       options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale, administrationTimingNote)
     : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections, localization?.locale, administrationTimingNote, displayedWarnings);
   // The abbreviated primary schedule cannot express a separate
-  // follow-up course. Keep its selected indication and timing together.
-  if (style === "short" && clause.instructionGraph && boundedRepeatFollowUp(clause.instructionGraph)) {
+  // follow-up schedule. Keep its selected indication and timing together.
+  if (style === "short" && clause.instructionGraph && timedRepeatFollowUp(clause.instructionGraph)) {
     const locale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale;
     const followUp = realizeInstructionGraph(clause.instructionGraph, locale, {
       position: "post", omitCanonicalAdministration: clause, instructionActionMap: options?.instructionActionMap

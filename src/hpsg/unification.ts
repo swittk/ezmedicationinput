@@ -7709,15 +7709,12 @@ function prnConditionalBlockedBySentenceBoundary(prnSign: HpsgSign, targetSign: 
     if (spanEnd <= source.start && spanEnd > end) end = spanEnd;
   }
   if (end < 0) return false;
-  const tt = targetSign.tokens;
-  for (let i = 0; i < tt.length; i++) {
-    const token = tt[i];
-    if (end <= token.sourceStart && token.sourceEnd <= source.start && /^[;.!?]$/u.test(token.original)) return true;
-  }
-  const pt = prnSign.tokens;
-  for (let i = 0; i < pt.length; i++) {
-    const token = pt[i];
-    if (end <= token.sourceStart && token.sourceEnd <= source.start && /^[;.!?]$/u.test(token.original)) return true;
+  return sentenceBoundaryBetween(targetSign, end, source.start) || sentenceBoundaryBetween(prnSign, end, source.start);
+}
+
+function sentenceBoundaryBetween(sign: HpsgSign, start: number, end: number): boolean {
+  for (const token of sign.tokens) {
+    if (start <= token.sourceStart && token.sourceEnd <= end && /^[;.!?]$/u.test(token.original)) return true;
   }
   return false;
 }
@@ -9705,12 +9702,21 @@ function finalizeCombinedSynsem(
         const edge = relationView ? relationView.relationAtSlot(i) : synsem.cont.instructionRelations![i];
         if (!edge || edge.implicit || edge.kind !== AdviceRelation.Then || !edge.to.action) continue;
         const prior = edge.from.action;
-        // A Repeat's course must close before Then. A separate measured
-        // recipient beyond the marker cannot own that earlier duration.
+        // A Repeat's cadence and course must close before Then. An Event
+        // can already extend the selected Repeat across its recurrence.
+        // Neither Time is available to the separately measured successor.
         if (prior?.predicate.semanticClass === "repeat" && prior.force === AdviceForce.Sequence &&
             !prior.polarity && !prior.modality && prior.span.end <= edge.sourceRange.start &&
             edge.sourceRange.end <= edge.to.action.span.start &&
-            (prior.args.some(arg => arg.role === AdviceArgumentRole.Duration && arg.relation === AdviceRelation.For) ||
+            (temporal.recurrenceRanges?.some(range => {
+              if (prior.span.start > range.start || range.end > edge.sourceRange.start) return false;
+              // A new sentence can introduce the next dose's own guard.
+              const indication = synsem.valence.prn?.sourceRange;
+              return !indication || indication.start < range.end || indication.start > edge.sourceRange.start ||
+                !sentenceBoundaryBetween(left, range.end, indication.start) &&
+                !sentenceBoundaryBetween(right, range.end, indication.start);
+            }) ||
+              prior.args.some(arg => arg.role === AdviceArgumentRole.Duration && arg.relation === AdviceRelation.For) ||
               temporal.durations?.some(d => !d.selectedScope && prior.span.end <= d.sourceRange.start &&
                 d.sourceRange.end <= edge.sourceRange.start)) &&
             synsem.valence.instructionAmounts?.some(({ dose }) => {

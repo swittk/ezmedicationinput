@@ -54,7 +54,7 @@ import {
   recurrenceMonthDays as getTimingMonthDays,
   recurrenceCap as getTimingOccurrenceCap,
   administrationCycleDays as getCycleDayConstraint,
-  primaryRoundLimits, boundedRepeatFollowUp,
+  primaryRoundLimits, timedRepeatFollowUp,
   recurrenceClockWindow as getTimingClockWindow,
   recurrenceEventWindow as getTimingEventWindow,
 } from "../canonical/course";
@@ -9547,12 +9547,12 @@ function requireExecutableCourseContext(
     checkBoundary(stage.end);
     for (const member of stage.administrations) {
       requireResolvedOccurrenceCount(member);
-      // The last dose cannot prove completion of a separate bounded
+      // The last dose cannot prove completion of a separate timed
       // procedure. Keep its own supply calculable without opening a
       // following stage that depends on the procedure's completion.
       if (!stage.end && !member.unresolvedFollowUpDose && member.syntax?.instructionGraph &&
           member.syntax.instructionGraph.primaryOwnership?.unresolvedFollowUpDose !== false &&
-          boundedRepeatFollowUp(member.syntax.instructionGraph)) incompletePredecessor = true;
+          timedRepeatFollowUp(member.syntax.instructionGraph)) incompletePredecessor = true;
       if (member.unresolvedFollowUpDose) {
         // Scalar supply can prove that an evaluated one-time first dose
         // never occurred. Aggregate stage totals have no such local proof.

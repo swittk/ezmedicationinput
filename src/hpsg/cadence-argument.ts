@@ -3,8 +3,9 @@ import { timingCodeForDailyFrequency } from "./timing-lexicon";
 import { modalRepeat, repeatObject } from "../instruction-concept-terminology";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
 import { TIMING_ABBREVIATIONS } from "../maps";
-import { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM } from "../timing-coding";
+import { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM, isCadenceArgument } from "../timing-coding";
 import type { HpsgScheduleFeature, HpsgSynsem } from "./signature";
+export { isCadenceArgument };
 
 /** A selected cadence between governed preparatory arguments belongs
  * to that head. A declared medium identifies its own complement even
@@ -76,15 +77,6 @@ export function cadenceTimeArgument(
     ...(completeCadence ? { normalized: cadenceCode,
       coding: { system: FHIR_GTS_TIMING_SYSTEM, code: cadenceCode } } : {})
   };
-}
-
-/** Only a selected calendar recurrence, not an incidental clock. */
-export function isCadenceArgument(argument: AdviceArgument): boolean {
-  return argument.role === AdviceArgumentRole.Time && Boolean(argument.authoredPhrase ||
-    argument.coding?.system === FHIR_GTS_TIMING_SYSTEM && argument.coding?.code &&
-      FHIR_GTS_TIMING_CODES.has(argument.coding.code) ||
-    argument.quantity && (argument.normalized === "recurrence-interval" ||
-      argument.normalized?.startsWith("frequency/")));
 }
 
 /** The point or event restricts a recurrence without itself expressing it. */
