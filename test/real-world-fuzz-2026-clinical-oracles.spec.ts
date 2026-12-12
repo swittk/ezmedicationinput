@@ -95,10 +95,18 @@ describe("manually specified clinical semantic oracles for the independent 200-c
           expect(dosage.timing?.code).toMatchObject({ text: "OD BID", coding: [{ code: "QD" }] });
           expect(repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
           const error = expect.objectContaining({ code: oracle.review });
-          for (const input of [parsed, parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
-            JSON.parse(JSON.stringify(parsed.fhirNext)), JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course)))]) {
+          for (const label of [parsed.shortText, parsed.longText, parsed.items[0].shortText,
+            parsed.items[0].longText, dosage.text, parsed.fhirNext.step?.[0].component[0].text]) {
+            expect(label).toContain("OD BID");
+            expect(label).toContain("Timing requires review");
+          }
+          const views = [parsed.meta.canonical.course!, dosage, JSON.parse(JSON.stringify(parsed.fhir)),
+            JSON.parse(JSON.stringify(parsed.fhirNext)), JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhir, parsed.course)))];
+          for (const input of [parsed, ...views]) {
             expect(() => nextDueDoses(input, { ...options, limit: 12 })).toThrowError(error);
             expect(() => calculateTotalUnits({ ...options, dosage: input })).toThrowError(error);
+          }
+          for (const input of views) {
             for (const locale of ["en", "th"]) {
               const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
               expect(label).toContain("OD BID");
