@@ -363,4 +363,90 @@ describe("Direct clock intervals and independent amounts", () => {
       expect(calculateTotalUnits({ ...query, dosage: order })).toMatchObject({ totalUnits: 7, unit: "tab" });
     }
   });
+
+  it.each([
+    "Take 1 tablet before 8 pm to 10 pm.",
+    "Take 1 tablet after 8 pm to 10 pm.",
+    "Take 1 tablet before 20:00 to 22:00.",
+    "Take 1 tablet before 8 pm-10 pm.",
+    "Take 1 tablet 30 minutes before 8 pm to 10 pm.",
+    "Take 1 tablet 30 minutes after 8 pm to 10 pm.",
+    "Take 1 tablet before 8 to 10 pm.",
+    "Take 1 tablet after 8 pm to 10.",
+    "รับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00",
+    "รับประทาน 1 เม็ด ก่อน ๒๐:๐๐ ถึง ๒๒:๐๐",
+    "รับประทาน 1 เม็ด ก่อน 8 pm ถึง 10 pm",
+    "Take 1 tablet every 30 minutes before 8 pm to 10 pm."
+  ])("keeps the full relative interval without a point dose in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(rows[0].schedule?.recurrence?.clockWindow).toBeUndefined();
+      expect(nextDueDoses(order, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage: order }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+      const qualifier = source.replace(/^(?:Take 1 tablet (?:every 30 minutes )?|รับประทาน 1 เม็ด )/, "").replace(/\.$/, "");
+      for (const locale of ["en", "th"]) expect(formatSig(order, "long", { realizationMode: "normalized", locale })
+        .toLowerCase()).toContain(qualifier);
+    }
+  });
+
+  it.each([
+    "Do not take 1 tablet after 8 pm to 10 pm.",
+    "Call before 8 pm to 10 pm."
+  ])("does not execute a warning or a call at the final hour in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.length ?? 0).toBe(0);
+      const action = rows[0].syntax?.instructionGraph?.actions[0];
+      if (source.startsWith("Do not")) {
+        expect(action).toMatchObject({ polarity: "negate", predicate: { lemma: "take" } });
+        expect(action?.args).toContainEqual(expect.objectContaining({ role: "amount", quantity: { value: 1, unit: "tab" } }));
+      } else expect(action?.predicate.lemma).toBe("call");
+      expect(action?.args).toContainEqual(expect.objectContaining({
+        role: "time", text: source.startsWith("Do not") ? "after 8 pm to 10 pm" : "before 8 pm to 10 pm"
+      }));
+      expect(nextDueDoses(order, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage: order }))
+        .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 9 pm. Do not take before 8 pm to 10 pm.",
+    "Take 1 tablet at 9 pm. Hold the dose after 8 pm to 10 pm.",
+    "Take 1 tablet at 9 pm. No alcohol or taking 1 tablet daily before 8 pm to 10 pm.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet daily before 8 pm to 10 pm.",
+    "Take 1 tablet daily. Do not take 1 tablet daily at 8 to 10 pm.",
+    "รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทาน 1 เม็ด วันละครั้ง เวลา 8 ถึง 10 pm"
+  ])("retains the standing order and refuses an unresolved clock restriction in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      const row = rows[0];
+      expect(row.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      if (source.includes("at 9 pm")) expect(row.schedule?.recurrence?.clocks).toEqual(["21:00:00"]);
+      else expect(row.schedule?.recurrence?.frequency).toBe(1);
+      expect(row.conditionTarget).toMatchObject({ incompleteClockWindow: true, allocationUnresolved: true });
+      expect(row.conditionTarget?.timeOfDay).toBeUndefined();
+      const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      expect(() => nextDueDoses(order, query)).toThrowError(error);
+      expect(() => nextDueDosesDetailed(order, query)).toThrowError(error);
+      expect(() => calculateTotalUnits({ ...query, dosage: order })).toThrowError(error);
+    }
+  });
+
+  it.each([
+    "Take 1 tablet before 8 pm to 2 tablets at 10 pm.",
+    "Take 1 tablet after 8 pm, 2 tablets at 10 pm."
+  ])("retains the explicit second quantity and its own clock in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+      expect(rows[1].schedule?.recurrence?.clocks).toEqual(["22:00:00"]);
+    }
+  });
 });
