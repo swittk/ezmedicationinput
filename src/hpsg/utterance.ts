@@ -1150,6 +1150,24 @@ function measuredProhibition(sign: HpsgSign): boolean {
     frames.every(frame => frame.predicate.semanticClass === "manipulate" && frame.force === AdviceForce.Warning &&
       (frame === last || !frame.args.length)) && sharedProhibition(sign);
 }
+/** A delimited measured prohibition is a complete instruction. The
+ * Amount belongs to the last signed predicate, including under shared
+ * negation. It supplies no administration before the next Method. */
+function frontedMeasuredWarning(sign: HpsgSign): boolean {
+  if (sign.span.start !== 0) return false;
+  const actions = sign.synsem.valence.instructionActions;
+  if (!actions?.length) return false;
+  const last = actions[actions.length - 1];
+  if (last.predicate.semanticClass !== "manipulate" || last.args.length !== 1 ||
+      last.args[0].role !== AdviceArgumentRole.Amount || !last.args[0].quantity ||
+      last.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return false;
+  if (measuredProhibition(sign)) return true;
+  return terminalInstruction(sign) && (actions.length === 1
+    ? independentInstructionHead(sign, true)
+    : sharedProhibition(sign) && actions.every(a => a.predicate.semanticClass === "manipulate" &&
+        a.force === AdviceForce.Warning && (a === last || !a.args.length)));
+}
+
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
 } | undefined {
@@ -11326,7 +11344,10 @@ function applyExtendPendingRight(
       connector.span.end !== target.span.start) return undefined;
   // A selected calendar already belongs to its own prohibition. Keep
   // the following recipient intact for the actual Amount agreement.
-  const synsem = guarded || frontedSchedule || frontedInstruction || frontedHold || calendarWarning
+  // The delimited prohibition already selected its own boundary.
+  // It must not also introduce a relation on the adjacent Method.
+  const synsem = guarded || frontedSchedule || frontedInstruction || frontedHold || calendarWarning ||
+      markedInstructionWarning(adjunct)
     ? target.synsem : unifySynsem(connector.synsem, target.synsem, context.deps);
   const marked = synsem && clauseMother(connector, target, synsem, frontedWarning
     ? "hpsg.cx.utterance.fronted-warning-delimiter" : frontedInstruction
@@ -13696,7 +13717,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const rankMode = rankFeatureLimit === 4 || rankFeatureLimit === 5 || general ? rankFeatureLimit as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined;
     const s = sign.synsem;
     const guarded = !isAdministration && !connective && guardedInstruction(sign);
-    const frontedPendingRight = guarded || general && Boolean(
+    const measuredWarning = frontedMeasuredWarning(sign);
+    const frontedPendingRight = guarded || measuredWarning || general && Boolean(
       frontedAdministrationInstruction(sign) || initialIndication(sign) || initialCadence(sign) ||
       scheduleAdjunct(sign) && (frontedTreatmentIndex(sign) || cycleDefinition(sign) ||
         frontedDuration(s) ||
@@ -13712,7 +13734,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || measuredActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
         (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ? 2 : 0) |
         (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) ? 4 : 0),
-      adjunct: guarded || !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
+      adjunct: guarded || measuredWarning || !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
         (sign.type === "utterance-adjunct-phrase" || Boolean(pendingConditionalTarget(sign.synsem)) || generalEventOperandClosed(sign)),
       terminal: sign.type === "connector-sign" && Boolean(sign.synsem.cont.coordinationMarker?.implicit ||
         sign.synsem.cont.instructionRelationMarkers?.every(link => link.implicit)),
@@ -13920,7 +13942,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       // A signed marker may punctuate the open clause. A complete
       // administration may fill its open recipient. A preposed adjunct
       // otherwise needs one of the native selectors in applyExtendPendingRight.
-      if (sign.type === "connector-sign" || administration(sign)) return false;
+      if (sign.type === "connector-sign" || administration(sign) || frontedMeasuredWarning(sign)) return false;
       if (sign.synsem.cont.utterance) return true;
       return !(initialCadence(sign) || cycleDefinition(sign) && scheduleAdjunct(sign) ||
         frontedPendingCalendar(sign) || terminalInstruction(sign) || frontedWithholdingDirective(sign) ||
@@ -13992,6 +14014,24 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       return makeMother(left, right, Object.assign({}, body, { pending: connective }), context, this.id, acceptMother);
     }
     const pending = right.synsem.cont.utterance?.pending;
+    if (pending?.kind === "independent" && pending.implicit && frontedMeasuredWarning(left)) {
+      const marker = connectiveSigns.get(pending);
+      const delimiters = marker?.synsem.cont.instructionRelationMarkers;
+      if (delimiters?.length === 1 && marker && marker.span.start === left.span.end) {
+        const synsem: HpsgSynsem = { ...left.synsem,
+          head: { ...left.synsem.head, dose: undefined, method: undefined },
+          cont: { ...left.synsem.cont, utterance: undefined, clinicalAdjunct: {
+            localRanges: [], evidence: [], ...left.synsem.cont.clinicalAdjunct, programBoundary: delimiters[0]
+          } } };
+        const warning: HpsgSign = { ...left, type: "utterance-adjunct-phrase", synsem,
+          fs: { ...left.fs, features: { ...left.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+        const scope = acceptMother?.nativeInstructionRelations || acceptMother?.sharedDaughterDemand
+          ? composeSharedAdjunct : composeAdjunct;
+        const value = extend(right, warning, "right", context, scope);
+        const selected = value && composeUtteranceDaughters(value, context, right.span.end === context.limit);
+        if (selected) return makeMother(left, right, selected, context, this.id, acceptMother);
+      }
+    }
     if (pending && (administration(left) || leadingProcedureOperand(left, pending))) {
       const grounded = groundedGuardJoin(left, right, context);
       if (grounded) return makeMother(left, right, grounded, context, this.id, acceptMother, true);
