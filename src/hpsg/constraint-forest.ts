@@ -12,6 +12,7 @@ interface ConstraintNode {
   edges: ConstraintEdge[];
   asLeft?: ConstraintEdge; asRight?: ConstraintEdge;
   selection?: number;
+  roles?: { left: number; right: number };
   omitted?: { score: number; minEvidence: number };
   bound?: { score: number; evidence: number };
 }
@@ -151,7 +152,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     // structural composition. Keep each correlated edge as one obligation
     // both for mother demand and for the two directions of live delivery.
     const direct = Boolean(prefix && suffix && production.nativeConstraintEdges?.(context));
+    const roles = direct ? production.daughterRoles : undefined;
     const pair = (left: ConstraintNode, right: ConstraintNode) => {
+      if (roles && !(left.roles!.left & right.roles!.right)) return;
       stats.filteringPairs++;
       const active = production.compose(context, left.active, right.active, left.start, left.end, right.end);
       if (!active) return;
@@ -180,6 +183,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     if (features !== undefined) for (let cursor = 0; cursor < nodes.length; cursor++) {
       const current = nodes[cursor];
       if (prefix && (!prefix[current.start] || !suffix![current.end])) continue;
+      if (roles) current.roles = roles(current.active);
       for (const neighbor of byEnd[current.start] ?? []) if (neighbor.id < current.id) pair(neighbor, current);
       for (const neighbor of byStart[current.end] ?? []) if (neighbor.id < current.id) pair(current, neighbor);
     }

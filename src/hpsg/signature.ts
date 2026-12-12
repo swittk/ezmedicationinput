@@ -951,6 +951,9 @@ export interface HpsgRestrictedProduction<TContext> {
   /** Native compose is a pure relation on the classified daughter nodes.
    * Its compiled edges may supply obligations between all live values. */
   nativeConstraintEdges?(context: TContext): boolean;
+  /** Each possible binary construction has a role bit. Native daughters
+   * must share a possible construction in the indicated direction. */
+  daughterRoles?(active: HpsgActiveConstraint): { left: number; right: number };
   /** Optional necessary selection properties of complete, correlated inputs.
    * Zero leaves an obligation open. All derivations of a packed daughter
    * must agree before its property can constrain another daughter. */

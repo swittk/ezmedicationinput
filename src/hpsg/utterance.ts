@@ -11188,6 +11188,63 @@ function closeTerminalSource(
   return result;
 }
 
+/** Necessary daughter roles of each utterance construction. The low
+ * five bits are the existing marker selection alternatives. Higher
+ * bits distinguish closed bodies, open links and adjunct direction.
+ * Agreement licenses a full composition attempt, including all native
+ * ownership, position, scope and shared-identity checks. */
+const enum UtteranceRole {
+  Terminal = 32,
+  Link = 64,
+  Pending = 128,
+  Juxtaposition = 256,
+  TreatmentIndex = 512,
+  Following = 1024,
+  Warning = 2048,
+  BeforePhrase = 4096,
+  BeforePending = 8192,
+  AfterPhrase = 16384
+}
+function markerDomain(connective: NonNullable<HpsgUtterance["pending"]>): number {
+  return 8 | (connective.kind === "coordination" ? 1 : connective.kind === "alternative" ? 2 :
+    connective.kind === "sequence" ? 4 : connective.implicit ? 16 : 0);
+}
+function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: number } {
+  const active = input as UtteranceConstraint;
+  const a = active.native, n = active.nativeConstraints;
+  if (!a || !n) {
+    const left = UtteranceRole.Terminal | UtteranceRole.AfterPhrase |
+      (active.pending ? 0 : UtteranceRole.Pending | UtteranceRole.Juxtaposition);
+    const right = UtteranceRole.Link | (active.pending
+      ? UtteranceRole.Pending | UtteranceRole.BeforePending
+      : UtteranceRole.Juxtaposition | UtteranceRole.BeforePhrase);
+    return { left, right };
+  }
+  let left = n.connective ? markerDomain(n.connective) | UtteranceRole.Link : 0;
+  let right = n.acceptsMarker;
+  if (n.terminalBody) left |= UtteranceRole.Terminal;
+  if (n.terminal) right |= UtteranceRole.Terminal;
+  if (n.administration) {
+    left |= UtteranceRole.Pending | UtteranceRole.TreatmentIndex;
+    right |= UtteranceRole.Warning;
+    if (n.independentlyTimedAmount) {
+      left |= UtteranceRole.Juxtaposition;
+      right |= UtteranceRole.Juxtaposition;
+    }
+    if (a.synsem.valence.temporal?.independentPhaseOrigin) right |= UtteranceRole.TreatmentIndex;
+  } else if (!a.span.start && a.synsem.valence.instructionActions?.length === 1) {
+    left |= UtteranceRole.Pending;
+  }
+  if (n.administration || weekdayProcedure(a) || independentInstructionBody(a)) left |= UtteranceRole.Following;
+  if (n.adjunct) {
+    left |= UtteranceRole.BeforePhrase;
+    if (n.frontedPendingRight) left |= UtteranceRole.BeforePending;
+    if (a.synsem.valence.instructionWithholding?.length) left |= UtteranceRole.Warning;
+    right |= UtteranceRole.AfterPhrase | UtteranceRole.Following;
+  }
+  return { left, right };
+}
+
 interface NativeUtteranceConstraints {
   administration: boolean; independentlyTimedAmount: boolean;
   connective?: HpsgUtterance["pending"]; acceptsMarker: number;
@@ -12233,6 +12290,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     // administration required by extend on this very first member.
     incompatibleRight: left => left === DirectiveInput.Prohibition ? DirectiveInput.Recipient : 0
   },
+  daughterRoles: utteranceRoles,
   nativeConstraintEdges: context => canPlanNativeUnification(context.deps) && nativeDependencyOptions(context),
   canDeferPartial: context => canPlanNativeUnification(context.deps),
   closedDependencies: closedAdjunctDependencies,
@@ -12340,9 +12398,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     if (linker)
       return make(linker, linker === connective ? left.identity : right.pendingIdentity, right.members, right.rankMode, undefined,
         right.literalDoseRun, Boolean(right.hasLiteralClock));
-    if (connective && (bc ? Boolean(bc.acceptsMarker &
-        (8 | (connective.kind === "coordination" ? 1 : connective.kind === "alternative" ? 2 :
-          connective.kind === "sequence" ? 4 : connective.implicit ? 16 : 0))) : !right.pending))
+    if (connective && (bc ? Boolean(bc.acceptsMarker & markerDomain(connective)) : !right.pending))
       return make(connective, left.identity, right.members, right.rankMode, undefined,
         right.literalDoseRun, Boolean(right.hasLiteralClock),
         b && connective.kind === "coordination" ? right.position : undefined);
