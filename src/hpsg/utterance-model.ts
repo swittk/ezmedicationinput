@@ -1,6 +1,14 @@
 import type { CanonicalChoice } from "../canonical/course";
 import type { AdviceArgument, AdviceFrame, CanonicalScheduleExpr, EventTiming, TextRange } from "../types";
 import type { HpsgDoseFeature, HpsgInstructionConditionDaughter, HpsgSign, HpsgSiteFeature, HpsgSynsem } from "./signature";
+import type { HpsgEventSelection } from "./event-constituents";
+
+/** Retain the same source and branch identity when a calendar or guard
+ * partitions an Event choice before canonical projection. */
+export function eventChoiceGroup(event: HpsgEventSelection): string {
+  return "event-choice-" + event.source.start + "-" + event.source.end;
+}
+export function eventChoiceBranch(index: number): string { return "branch-" + (index + 1); }
 
 /** A selected clause's semantic value. Derivation/evidence never enters the packing key. */
 export interface HpsgUtteranceMember {

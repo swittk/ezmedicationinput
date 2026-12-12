@@ -863,7 +863,17 @@ function selectedEventCoordination(context: HpsgClauseContext, starts: Daughters
   // its own projection. Do not separate it from the original directive.
   for (let i = start; i < b.end; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign) continue;
-    if (i < a.start ? sign.span.end > a.start : sign.span.end > b.end) return;
+    if (i < a.start && sign.span.end > a.start) {
+      // An incomplete prefix of this same directive can overlap the
+      // selected temporal governor. Its only argument still requires
+      // the coordinated Event, whose full source must survive at root.
+      const { head, valence } = sign.synsem;
+      if (i !== start || sign.type !== "instruction-sign" || sign.span.end >= at ||
+          valence.instructionActions?.length !== 1 || valence.instructionActions[0] !== origin ||
+          valence.instructionDirectives?.length !== 1 || valence.instructionDirectives[0].frame !== origin ||
+          head.dose || head.method || head.schedule || head.route || valence.site || valence.prn ||
+          origin.args.some(arg => arg.role !== AdviceArgumentRole.Time) || sign.warnings?.length) return;
+    } else if (sign.span.end > b.end) return;
     if (i >= a.start && (sign.synsem.head.dose || sign.synsem.head.method || sign.synsem.head.route ||
         sign.synsem.valence.site || sign.synsem.valence.prn || sign.synsem.valence.instructionActions?.length)) return;
   }
@@ -946,7 +956,8 @@ function retainsCadence(s: HpsgSynsem, point: HpsgSign): boolean {
 export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Daughters) {
   const { tokens, limit } = context;
   const selected: { start: number; end: number; origin: AdviceFrame; timed?: HpsgSign[];
-    choice?: ReturnType<typeof selectedEventCoordination> }[] = [];
+    choice?: ReturnType<typeof selectedEventCoordination>; conjunction?: HpsgSign }[] = [];
+  let conjunction: HpsgSign | undefined;
   let terminal = false, explicit = false;
   let cadence: HpsgSign | undefined;
   let calendar: ReturnType<typeof directivePositions>;
@@ -975,14 +986,31 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       cadence = terminalCadence(context, starts, end);
       if (cadence) end = cadence.span.end;
     }
-    selected.push({ start, end: calendar?.members[0].end ?? end, origin, choice });
+    if (conjunction && !origin.args.some(arg => arg.role === AdviceArgumentRole.Time)) return;
+    selected.push({ start, end: calendar?.members[0].end ?? end, origin, choice, conjunction });
+    conjunction = undefined;
     if (end === limit) break;
     let next = 0;
     explicit = true;
     for (const { sign } of starts[end] ?? []) {
       if (!sign || sign.type === "event-coordinator-sign") continue;
       const links = sign.synsem.cont.instructionRelationMarkers;
-      if (sign.type !== "connector-sign" || links?.length !== 1 || links[0].kind !== AdviceRelation.Then ||
+      const marker = sign.synsem.cont.coordinationMarker;
+      // A measured preparation can also be explicitly coordinated with
+      // its consumer. The nominal reading inside the preparation is not
+      // enough. Require the selected Amount and both Action endpoints.
+      if (!links?.length && sign.type === "connector-sign" && marker?.coordination === "conjunction" &&
+          !marker.implicit && marker.sourceRange && sign.span.end < limit && !next &&
+          origin.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity) &&
+          starts[start]?.some(({ sign }) => {
+            const binding = sign?.synsem.head.dose?.actionBinding;
+            return binding?.preparation && selectedActionOrigin(binding.frame) === origin;
+          })) {
+        conjunction = sign;
+        next = sign.span.end;
+        continue;
+      }
+      if (conjunction || sign.type !== "connector-sign" || links?.length !== 1 || links[0].kind !== AdviceRelation.Then ||
           next && next !== sign.span.end) return;
       if (links[0].implicit) explicit = false;
       next = sign.span.end;
@@ -1108,7 +1136,16 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
             if (!action.args.some(a => a === arg ||
                 a.role === arg.role && a.span?.start === span.start && a.span.end === span.end)) return false;
           }
-          const { choice, timed: points } = selected[j];
+          const { choice, timed: points, conjunction } = selected[j];
+          if (conjunction) {
+            const binding = s.head.dose?.actionBinding, marker = conjunction.synsem.cont.coordinationMarker!.sourceRange!;
+            if (!binding?.preparation || binding.administration !== action || !s.head.method ||
+                !selectedActionOwnsMethod(action, s.head.method) ||
+                selectedActionOrigin(binding.frame) !== selected[j - 1].origin ||
+                !s.valence.instructionCoordinations?.some(edge => !edge.implicit && edge.coordination === "conjunction" &&
+                  edge.left === binding.frame && edge.right === action && edge.sourceRange.start === marker.start &&
+                  edge.sourceRange.end === marker.end)) return false;
+          }
           if (choice && !choice.owns(s, action)) return false;
           if (local && (s.head.dose?.actionBinding?.argument !== members?.[0].synsem.head.dose?.actionBinding?.argument ||
               !s.head.schedule?.sourceRanges?.some(r =>

@@ -20,7 +20,7 @@ import { argumentEventTiming, codingEquivalent, frameActionDefinition } from "..
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, disjointBodySiteSelections, doseUnitUsesTargetScope, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { normalizeBodySiteKey } from "../maps";
-import { memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
+import { eventChoiceBranch, eventChoiceGroup, memberSigns, utteranceAdjunctSigns, type HpsgRecipientDomain, type HpsgUtteranceAdjunct, type HpsgUtterance, type HpsgUtteranceMember, type HpsgUtteranceLink } from "./utterance-model";
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode } from "../types";
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
@@ -2577,11 +2577,6 @@ function selectedDailyTimeCount(schedule: HpsgScheduleFeature): number | undefin
   }
   return count;
 }
-
-function eventChoiceGroup(event: HpsgEventSelection): string {
-  return "event-choice-" + event.source.start + "-" + event.source.end;
-}
-function eventChoiceBranch(index: number): string { return "branch-" + (index + 1); }
 
 /** A selective modifier can partition one administration into independent
  * Clocks and Event options. Only the actual shared Event, Dose and Clock

@@ -173,8 +173,34 @@ export function ownedClinicalSourceRanges(
       // Action's Site. The transfer still owns its local Destination
       // even when it no longer supplies the Site slot.
       const binding = head.dose?.actionBinding;
-      const shared = includeIntrinsicHeads && binding?.preparation && binding.frame === action &&
-        binding.administration && valence.site?.actionOwner && valence.site.actionOwner !== action &&
+      // A distributed Event repeats the same treatment when its implicit
+      // link selects the same prepared Amount and its actual recipient.
+      const prepared = includeIntrinsicHeads && binding?.preparation && binding.frame === action &&
+        binding.administration && action.args.indexOf(binding.argument) >= 0;
+      const distributed = prepared && course && events?.some(event => event.owner === binding.administration &&
+        event.kind === "coordination" && event.representation === "schedule" &&
+        course.links.some(link => {
+          if (!link.implicit || link.from !== index ||
+              link.kind !== (event.coordination === "disjunction" ? "alternative" : "coordination") ||
+              link.sourceRange.start !== event.source.start || link.sourceRange.end !== event.source.end) return false;
+          const sibling = course.members[link.to].synsem.head.dose?.actionBinding;
+          return sibling?.argument === binding.argument && sibling.administration &&
+            selectedActionOrigin(sibling.administration) === selectedActionOrigin(event.owner!);
+        }));
+      // Only a selected link between the two actual endpoints owns the
+      // connective as part of the prepared treatment. A separate untimed
+      // row retains the separator but loses that argument dependency.
+      if (distributed) {
+        for (const edge of synsem.cont.instructionRelations ?? []) {
+          if (edge.kind === AdviceRelation.Then && !edge.implicit && edge.from.action === action &&
+              edge.to.action === binding.administration) ranges.push(edge.sourceRange);
+        }
+        for (const edge of valence.instructionCoordinations ?? []) {
+          if (edge.coordination === "conjunction" && !edge.implicit && edge.left === action &&
+              edge.right === binding.administration) ranges.push(edge.sourceRange);
+        }
+      }
+      const shared = prepared && binding.administration && valence.site?.actionOwner && valence.site.actionOwner !== action &&
         (binding.administration === valence.site.administrationOwner && valence.site.treatmentLocus ||
           // The receiving head can close the chain at its own coded
           // locative. When the chain continues, require the ordered
@@ -187,25 +213,12 @@ export function ownedClinicalSourceRanges(
             binding.administration.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span &&
               arg.relation === valence.site?.locativeGovernor && arg.span.start <= siteRange.start &&
               arg.span.end === siteRange.end && !!arg.coding?.code && codingEquivalent(arg.coding, valence.site?.coding)) ||
-            // A distributed Event can also repeat this very same
-            // treatment. Both occurrences must select the same prepared
-            // Amount and the link must belong to that Event's source.
-            course && events?.some(event => event.owner === binding.administration &&
-              event.kind === "coordination" && event.representation === "schedule" &&
-              course.links.some(link => {
-                if (!link.implicit || link.from !== index ||
-                    link.kind !== (event.coordination === "disjunction" ? "alternative" : "coordination") ||
-                    link.sourceRange.start !== event.source.start || link.sourceRange.end !== event.source.end) return false;
-                const sibling = course.members[link.to].synsem.head.dose?.actionBinding;
-                return sibling?.argument === binding.argument && sibling.administration &&
-                  selectedActionOrigin(sibling.administration) === selectedActionOrigin(event.owner!);
-              })) ||
+            distributed ||
             synsem.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then && !edge.implicit &&
               edge.from.action === binding.administration && edge.to.action?.args.some(arg =>
                 arg.role === AdviceArgumentRole.Site && !!arg.span && codingEquivalent(arg.coding, valence.site?.coding)))) ||
           head.method?.supportVerb && valence.site.attachmentClass === "procedure" &&
-          selectedActionOwnsMethod(binding.administration, head.method)) &&
-        action.args.indexOf(binding.argument) >= 0;
+          selectedActionOwnsMethod(binding.administration, head.method));
       // A licensed local Duration belongs to this selected head. A runtime
       // or course candidate still waits for its independent duration scope.
       // Like the private head license, this cannot prove a SYNSEM-only bound.

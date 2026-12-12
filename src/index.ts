@@ -728,7 +728,8 @@ function projectCanonicalMembers(
       ? { ...projectEventAlternativeClause(state, clause, alternativeIndex),
         schedule: { ...clause.schedule, ...alternative.schedule,
         count: alternative.schedule.count, countMax: alternative.schedule.countMax } }
-      : clause) : state.clauses;
+      : clause) : choice && state.selectedEventConstituents?.length
+        ? state.clauses.map(clause => projectEventAlternativeClause(state, clause, undefined, choice)) : state.clauses;
     for (const target of targets) {
       // Apply anatomical identity after timing projection so each independently
       // authored site keeps its own allowance while its timing daughters share it.

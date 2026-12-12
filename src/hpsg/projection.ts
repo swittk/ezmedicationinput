@@ -3,7 +3,8 @@ import { dailyClockCountConflict, dailyEventCountConflict, conflictingDailyCaden
 import { getAdviceRelationRealizations } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
-import type { HpsgUtterance } from "./utterance-model";
+import { eventChoiceBranch, eventChoiceGroup, type HpsgUtterance } from "./utterance-model";
+import type { CanonicalChoice } from "../canonical/course";
 import { selectedReviewOnlyFollowUp } from "./action-scope";
 import { selectedInstructionActions } from "./instruction-relations";
 import { selectedRelativePhaseInterval } from "./duration-valence";
@@ -594,36 +595,56 @@ function projectScopedAdministrationsToState(sign: HpsgSign, state: ParserState)
 /** Project the same selected nominal as the scheduled alternative. The
  * whole disjunction remains on the native Action and in the source text. */
 export function projectEventAlternativeClause(
-  state: ParserState, clause: CanonicalSigClause, index: number | undefined
+  state: ParserState, clause: CanonicalSigClause, index: number | undefined, choice?: CanonicalChoice
 ): CanonicalSigClause {
   const graph = clause.instructionGraph, dose = graph?.primaryOwnership?.dose;
-  const binding = state.selectedInstructionDoseBinding, alternatives = clause.schedule?.eventAlternatives;
-  if (index === undefined || !graph || !dose || !binding || !alternatives || !state.eventAlternativeSource) return clause;
+  const binding = state.selectedInstructionDoseBinding;
+  if (!graph || !dose || !binding || graph.actions[dose.actionIndex].args[dose.argumentIndex] !== binding.argument)
+    return clause;
+  const owner = binding.administration ?? binding.frame;
+  const actionIndex = binding.administration ? graph.primaryOwnership?.administrationActionIndex : dose.actionIndex;
+  if (actionIndex === undefined) return clause;
+  // A hold can partition the Event in the native utterance. Otherwise
+  // the canonical projection is the first to select its alternatives.
   const event = state.selectedEventConstituents?.find(value =>
-    value.daughters === state.eventAlternativeSource && value.representation === "schedule" &&
-    value.owner === binding.frame && value.timing?.schedule.eventAlternatives === alternatives);
-  if (!event?.timing || event.coordination !== "disjunction" || event.alternativeDaughters ||
+    value.representation === "schedule" && value.owner === owner && value.timing?.schedule.eventAlternatives &&
+    (choice ? choice.groupId === eventChoiceGroup(value) :
+      value.daughters === state.eventAlternativeSource &&
+      value.timing.schedule.eventAlternatives === clause.schedule?.eventAlternatives));
+  const alternatives = event?.timing?.schedule.eventAlternatives;
+  if (!event?.timing || !alternatives || event.coordination !== "disjunction" || event.alternativeDaughters ||
       event.timing.arguments.length !== 1 || event.daughters.length !== alternatives.length) return clause;
+  if (choice) {
+    index = alternatives.findIndex((_, i) => choice.branchId === eventChoiceBranch(i));
+    if (index < 0 || clause.schedule?.when?.length !== 1 || clause.schedule.when[0] !== alternatives[index].when?.[0])
+      return clause;
+  }
+  if (index === undefined || !alternatives[index]) return clause;
   const time = event.timing.arguments[0], anchor = event.timing.anchors?.[index];
   const span = time.span;
   if (time.role !== AdviceArgumentRole.Time || !span || time.authoredPhrase ||
       !anchor?.nominalEvent || anchor.event !== alternatives[index].when?.[0] ||
       anchor.relation !== time.relation) return clause;
-  const action = graph.actions[dose.actionIndex];
-  if (action.args[dose.argumentIndex] !== binding.argument) return clause;
+  const action = graph.actions[actionIndex];
   const at = action.args.findIndex(arg => arg.role === AdviceArgumentRole.Time &&
-    arg.span?.start === span.start && arg.span.end === span.end && arg.relation === time.relation &&
-    binding.frame.args.indexOf(arg) >= 0 && !arg.quantity && unannotatedCoordinatedArgument(arg) &&
+    arg.span?.start === span.start && arg.span.end === span.end &&
+    (arg.relation === time.relation || arg.relation === event.daughters[0].argumentRelation) &&
+    owner.args.indexOf(arg) >= 0 && !arg.quantity && unannotatedCoordinatedArgument(arg) &&
     (!arg.normalized || arg.normalized === arg.text));
   if (at < 0) return clause;
-  const nominal = event.daughters[index].nominal;
-  const start = findTokenByIndex(state.tokens, nominal.start)?.sourceStart;
-  const end = findTokenByIndex(state.tokens, nominal.end - 1)?.sourceEnd;
+  const daughter = event.daughters[index], nominal = daughter.nominal;
+  if (daughter.unresolved || nominal.specificity === 4 || daughter.quantity || daughter.cadence) return clause;
+  // The first distributed member can be implicit. Its local leftover
+  // tokens are empty, but the selected sign still owns the source.
+  const tokens = state.selectedHpsgSign?.tokens ?? state.tokens;
+  const start = findTokenByIndex(tokens, nominal.start)?.sourceStart;
+  const end = findTokenByIndex(tokens, nominal.end - 1)?.sourceEnd;
   if (start === undefined || end === undefined || start < span.start || end > span.end ||
       start < anchor.sourceRange.start || end !== anchor.sourceRange.end) return clause;
   const actions = graph.actions.slice(), args = action.args.slice();
-  args[at] = { ...args[at], span: { start, end }, text: state.input.slice(start, end), normalized: anchor.nominalEvent };
-  actions[dose.actionIndex] = { ...action, args };
+  args[at] = { ...args[at], span: { start, end }, text: state.input.slice(start, end),
+    normalized: anchor.nominalEvent, relation: daughter.argumentRelation ?? time.relation };
+  actions[actionIndex] = { ...action, args };
   return { ...clause, instructionGraph: { ...graph, actions } };
 }
 
