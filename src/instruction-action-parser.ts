@@ -19,7 +19,7 @@ import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd, hasGovernedRouteAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { cadenceNominalEnd, courseStartNominalAt, courseEndNominalAt, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, eventOffsetMinutes, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { additionalOccurrenceAt, cadenceNominalEnd, courseStartNominalAt, courseEndNominalAt, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, eventOffsetMinutes, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
@@ -75,7 +75,7 @@ import {
   DOSE_UNIT_CONNECTORS,
   DOSE_TARGET_EVENT_MEMBERS,
   DOSE_TARGET_MERIDIEM_CLOCK_RANGES,
-  SUPPLEMENTAL_DOSE_MODIFIERS,
+  POST_QUANTITY_MODIFIERS,
   compactDurationParts,
   EVENT_ARTICLE_TOKENS,
   EVENT_PREPOSITIONS,
@@ -1418,7 +1418,7 @@ export function parseQuantityArgument(
     const numberIndex = qualified?.numericIndex ?? ranged?.numericIndex ?? plain?.numericIndex ?? index;
     const afterNumber = numberIndex + 1;
     const modifier = key(parts[afterNumber]);
-    let unitStart = SUPPLEMENTAL_DOSE_MODIFIERS.has(modifier) ? afterNumber + 1 : afterNumber;
+    let unitStart = POST_QUANTITY_MODIFIERS.has(modifier) ? afterNumber + 1 : afterNumber;
     // The same selected unit connectors belong to the amount in the action
     // frame and in the clinical dose sign.
     if (DOSE_UNIT_CONNECTORS.has(unitStart === afterNumber ? modifier : key(parts[unitStart])))
@@ -5560,7 +5560,7 @@ function observationEnd(parts: Lexeme[], index: number, options?: ParseOptions):
   if (doseNumberValue(parts[noun]) !== undefined) {
     if (medicationAmountAt({ tokens: parts, options }, noun)?.unit) return;
     noun++;
-    if (SUPPLEMENTAL_DOSE_MODIFIERS.has(key(parts[noun]))) noun++;
+    if (POST_QUANTITY_MODIFIERS.has(key(parts[noun]))) noun++;
   } else if (EVENT_ARTICLE_TOKENS.has(key(parts[noun]))) noun++;
   while (OBSERVATION_MODIFIERS.has(key(parts[noun])) &&
       (OBSERVATION_MODIFIERS.has(key(parts[noun + 1])) || OBSERVATION_HEADS.has(key(parts[noun + 1])))) noun++;
@@ -5858,9 +5858,14 @@ export function parseInstructionActionProgram(
     let followingActionStart: number | undefined;
     let followingAmountStart: number | undefined;
     for (let index = argumentStart; index < end; index += 1) {
+      if (index === argumentStart && startingMatch?.definition.semanticClass === "repeat" &&
+          !negative && additionalOccurrenceAt({ tokens: parts, options }, index) !== undefined) {
+        end = index;
+        break;
+      }
       // Let the ordinary scalar sign keep a supplemental modifier even
       // without a written unit. Only the prior dose can supply that unit.
-      if (index === argumentStart && SUPPLEMENTAL_DOSE_MODIFIERS.has(key(parts[index + 1])) &&
+      if (index === argumentStart && POST_QUANTITY_MODIFIERS.has(key(parts[index + 1])) &&
           !negative && !prefixed && definitionCanRepresentPrimaryAdministration(startingMatch?.definition) &&
           doseNumberValue(parts[index]) !== undefined &&
           cadenceNominalEnd({ tokens: parts, options }, index + 2) !== undefined) {
@@ -6348,7 +6353,7 @@ export function parseInstructionActionProgram(
       // prior dose unit through the ordinary continuation grammar.
       if (argumentStart + 2 === end && !negative && frame.predicate.semanticClass === "repeat" &&
           frame.args.length === 1 && frame.args[0].role === AdviceArgumentRole.Object &&
-          SUPPLEMENTAL_DOSE_MODIFIERS.has(key(parts[end - 1]))) {
+          POST_QUANTITY_MODIFIERS.has(key(parts[end - 1]))) {
         const value = doseNumberValue(parts[argumentStart]);
         if (value !== undefined) frame.args[0] = {
           role: AdviceArgumentRole.Amount, quantity: { value },
@@ -6356,8 +6361,13 @@ export function parseInstructionActionProgram(
           text: sourceFor(parts, argumentStart, end, sourceText)
         };
       }
-      if (end < parts.length && (frame.polarity === AdvicePolarity.Negate ||
-          frame.args.length === 1 && (frame.predicate.semanticClass === "repeat" ||
+      // Standalone prohibitions use the existing localized schedule.
+      // Bind an explicit negative cadence here only when a preceding
+      // affirmative amount could otherwise inherit it.
+      if (end < parts.length && (frame.polarity === AdvicePolarity.Negate
+          ? frames.some(prior => prior.polarity !== AdvicePolarity.Negate &&
+              prior.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity))
+          : frame.args.length === 1 && (frame.predicate.semanticClass === "repeat" ||
             frame.predicate.semanticClass === "measure" || frame.predicate.semanticClass === "observe"))) {
         end = attachProcedureCadence(frame, parts, argumentStart, end, sourceText, baseOffset, options);
       }

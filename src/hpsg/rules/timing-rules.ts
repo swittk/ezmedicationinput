@@ -683,6 +683,24 @@ function exactCountCardinalValue(token: Token | undefined): number | undefined {
     : undefined;
 }
 
+/** A marked number of further occurrences bounds the following cadence.
+ * The nominal has to be complete, with the same occurrence vocabulary
+ * used by FOR. A dosage form or an observation is a different object. */
+export function additionalOccurrenceAt(context: QuantityLexicalContext, start: number): number | undefined {
+  const tokens = context.tokens;
+  // A fronted count can introduce the continuation or be governed
+  // directly by its Repeat head. Never reach back across an earlier dose.
+  if (start !== 0 && start !== 1 || !tokens[start + 1] || !tokens[start + 2] ||
+      !OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(tokens[start + 1])) ||
+      !OCCURRENCE_COUNT_WORDS.has(normalizeTokenLower(tokens[start + 2])) ||
+      !quantityTokenAvailable(context, start + 2) || !quantityTokenAvailable(context, start + 1) ||
+      !quantityTokenAvailable(context, start)) return;
+  if (start && resolveMedicationInstructionAction(normalizeTokenLower(tokens[0]), context.options)?.semanticClass !== "repeat") return;
+  const count = exactCountCardinalValue(tokens[start]);
+  if (count === undefined || cadenceNominalEnd(context, start + 3) === undefined) return;
+  return count;
+}
+
 /** One complete occurrence maximum is shared by the schedule chart and guard scope. */
 export function maximumOccurrenceAt(
   context: Parameters<typeof maximumCountLeadAt>[0], start: number,
@@ -3862,6 +3880,19 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: 18 + matched.length
       }));
       return signs;
+    }
+    const additional = additionalOccurrenceAt(context, start);
+    if (additional !== undefined) {
+      const matched = context.tokens.slice(start, start + 3);
+      const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+      for (const member of matched) owned.add(member.index);
+      return [lexicalSign({
+        type: "schedule-sign", rule: "hpsg.lex.schedule.count.additional",
+        tokens: matched,
+        synsem: { head: { schedule: { count: additional } }, valence: {},
+          cont: { clauseKind: "administration" } },
+        score: 22
+      })];
     }
     const trailingOccurrenceToken = context.tokens[start + 1];
     const trailingTotalToken = context.tokens[start + 2];

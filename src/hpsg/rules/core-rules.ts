@@ -1,6 +1,6 @@
 import { hasCompoundDoseUnitHead, quantityTokenAvailable } from "../quantity-lexicon";
 import lexicalClasses from "../lexical-classes.json";
-import { timingLexicalRule, timeOfDayRule, isScheduleLead, cadenceNominalEnd, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
+import { additionalOccurrenceAt, timingLexicalRule, timeOfDayRule, isScheduleLead, cadenceNominalEnd, countAndDurationRule, eventOffsetQuantityAt } from "./timing-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   DEFAULT_ROUTE_SYNONYMS,
@@ -41,7 +41,7 @@ import {
   CONNECTORS,
   COORDINATED_NOUN_METHOD_VERBS,
   COUNT_CONNECTOR_WORDS_DATA,
-  SUPPLEMENTAL_DOSE_MODIFIERS,
+  SUPPLEMENTAL_DOSE_MODIFIERS, POST_QUANTITY_MODIFIERS,
   DOSE_COMPARATOR_PREFIXES,
   DOSE_COMPARATOR_SYMBOLS,
   doseComparatorNumberAt,
@@ -941,7 +941,7 @@ function supplementalDosePrefixAt(
   if (!DOSE_FRACTION_ARTICLES.has(normalizeTokenLower(first)) &&
       doseNumeratorValue(first, normalizeTokenLower(first)) !== undefined &&
       start + 1 < limit && afterQuantity &&
-      SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(afterQuantity))) {
+      POST_QUANTITY_MODIFIERS.has(normalizeTokenLower(afterQuantity))) {
     return { quantityStart: start, unitStart: start + 2 };
   }
   let modifierIndex = start;
@@ -1065,7 +1065,7 @@ function explicitScalarDoseLexicalEnd(
 
   let cursor = start + 1;
   if (tokens[cursor] && cursor < limit &&
-      SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(tokens[cursor]))) cursor++;
+      POST_QUANTITY_MODIFIERS.has(normalizeTokenLower(tokens[cursor]))) cursor++;
   const additiveConnector = tokens[cursor];
   if (numeratorValue !== undefined && Number.isInteger(numeratorValue) && numeratorValue > 0 &&
       additiveConnector && DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(
@@ -1300,7 +1300,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (context.clinicalCache.quantityTokenIndices?.has(token.index) ||
         context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) return [];
     const supplementalDose = supplementalDoseAfter(context, start);
-    if (supplementalDose) return [supplementalDose];
+    if (supplementalDose) return additionalOccurrenceAt(context, start) !== undefined ? [] : [supplementalDose];
     if (quantityHasSupplementalPrefix(context.tokens, start)) return [];
     const lower = normalizeTokenLower(token);
     if (isClockDoseContext(context, start, lower)) {
@@ -1680,7 +1680,7 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // Before a complete cadence, the numeral and its supplemental
     // modifier form one omitted-unit amount. A following count noun
     // or measured duration still requires its own full constituent.
-    const supplemental = !unit && nextLower && SUPPLEMENTAL_DOSE_MODIFIERS.has(nextLower) &&
+    const supplemental = !unit && nextLower && POST_QUANTITY_MODIFIERS.has(nextLower) &&
       start + 2 < context.limit && cadenceNominalEnd(context, start + 2) !== undefined;
     return [
       lexicalSign({

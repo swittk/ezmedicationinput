@@ -366,8 +366,11 @@ export const COUNT_MARKER_TOKENS_DATA = setOf(source.countMarkerTokens);
 export const COUNT_CONNECTOR_WORDS_DATA = setOf(source.countConnectorWords);
 /** Restrictive supplemental-quantity modifiers shared by dose and action NPs. */
 export const SUPPLEMENTAL_DOSE_MODIFIERS = new Set(
-  ["additional", "extra", "more"].filter(word => COUNT_CONNECTOR_WORDS_DATA.has(word))
+  ["additional", "extra"].filter(word => COUNT_CONNECTOR_WORDS_DATA.has(word))
 );
+// MORE follows a count. Before a number it can introduce a comparison
+// such as "more than 30 minutes", which has its own typed boundary.
+export const POST_QUANTITY_MODIFIERS = new Set([...SUPPLEMENTAL_DOSE_MODIFIERS, "more"]);
 export const MAXIMUM_COUNT_LEAD_TOKENS = setOf(source.maximumCountLeadTokens ?? []);
 export const MAXIMUM_COUNT_LEAD_SEQUENCES = (source.maximumCountLeadSequences ?? [])
   .map((parts) => [...parts])
