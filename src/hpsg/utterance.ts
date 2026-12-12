@@ -425,6 +425,10 @@ function selectedElapsedRepeat(sign: HpsgSign): AdviceFrame | undefined {
         (limit.value.countMax !== undefined || limit.value.occurrenceCap) &&
         interval.sourceRange.end <= limit.sourceRange.start && limit.sourceRange.start < action.span.end &&
         action.span.end <= limit.sourceRange.end))) return undefined;
+  return soleRepeatDirective(sign, action);
+}
+
+function soleRepeatDirective(sign: HpsgSign, action: AdviceFrame): AdviceFrame | undefined {
   const closure = selectedDirectiveClosure(sign);
   return closure.closed && closure.heads.length === 1 &&
     selectedActionOrigin(closure.heads[0].frame) === selectedActionOrigin(action) ? action : undefined;
@@ -441,6 +445,28 @@ function elapsedRepeatPoint(sign: HpsgSign): AdviceFrame | undefined {
       action.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd || !closed(sign)) return undefined;
   if (!head.dose) return action.args.length === 1 ? action : undefined;
   return selectsElapsedAmount(sign, action) ? action : undefined;
+}
+
+/** A measured Repeat with an independent schedule can realize one
+ * administration. Its entire nominal must be the selected Dose and
+ * a following Time must be local to this daughter. An argument such
+ * as a product, site or unbound Time still needs a separate action. */
+function scheduledRepeatHead(sign: HpsgSign, context: HpsgClauseContext): AdviceFrame | undefined {
+  const { head, valence, cont } = sign.synsem, schedule = head.schedule;
+  if (!schedule?.sourceRanges?.length || schedule.attachmentClass === "procedure" ||
+      !head.dose || head.dose.actionBinding || head.method || valence.relativeInterval || valence.site ||
+      valence.instructionActions?.length !== 1 || cont.scopedAdministrations?.length) return;
+  const action = valence.instructionActions[0];
+  if (action.force !== AdviceForce.Sequence || action.modality ||
+      action.polarity === AdvicePolarity.Negate || action.args.length !== 1 ||
+      action.span.start !== sign.tokens[0].sourceStart || action.args[0].span?.end !== action.span.end ||
+      !matchesRepeatNominal(sign.synsem, action.args[0], sign) ||
+      !schedule.sourceRanges.some(range => action.span.end <= range.start &&
+        range.end <= sign.tokens[sign.tokens.length - 1].sourceEnd)) return;
+  const definition = context.options?.instructionActionMap && frameActionDefinition(action, context.options);
+  if (definition && (definition.acceptsAmount === false || definition.definesDose ||
+      definition.argumentParserConfig?.directObjectRole || definition.argumentParserConfig?.directObjectCategory)) return;
+  return soleRepeatDirective(sign, action);
 }
 
 function selectsElapsedAmount(sign: HpsgSign, action: AdviceFrame): boolean {
@@ -10202,13 +10228,17 @@ function join(
   const elapsedEllipsis = point && !successor.synsem.head.dose;
   if (elapsedEllipsis &&
       (condition || !immediateRepeatSource(predecessor, a.members) || !unboundedPoint(successor))) return undefined;
-  if (point && !condition && unboundedPoint(successor)) {
-    // The entire Repeat directive realizes this one relative point.
-    // Its lexical head and Duration are already expressed by the stage
-    // boundary, inherited Amount and delay. They do not order a third dose.
+  const realized = !condition && (point ? unboundedPoint(successor) && point :
+    successor.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "repeat" &&
+    !predecessor.choice && !successor.choice && predecessor.synsem.head.dose?.unit &&
+    (connective.kind === "sequence" || connective.kind === "coordination" && connective.implicit) &&
+    scheduledRepeatHead(memberSigns.get(successor)!, context));
+  if (realized) {
+    // The repeated administration realizes the complete selected head,
+    // whether timed by its elapsed delay or by its own schedule.
     const target = successor.synsem, schedule = target.head.schedule!;
     successor = changedMember(successor, { ...target, head: { ...target.head,
-      schedule: { ...schedule, sourceRanges: [...(schedule.sourceRanges ?? []), point.span] } } });
+      schedule: { ...schedule, sourceRanges: [...(schedule.sourceRanges ?? []), realized.span] } } });
   }
   const prnEllipsis = connective.kind === "sequence" && prnSequenceFragment(memberSigns.get(successor)!);
   const additionEllipsis = connective.kind === "sequence" && additionSequenceFragment(memberSigns.get(successor)!);
