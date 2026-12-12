@@ -101,13 +101,16 @@ export function remainingEventCadence(
   schedule: CanonicalScheduleExpr, renderedDoseClocks?: readonly string[]
 ): CanonicalScheduleExpr {
   const clocks = schedule.timeOfDay;
-  if (!renderedDoseClocks || !clocks || clocks.length < 2 || !schedule.when?.length ||
+  if (!renderedDoseClocks || !clocks?.length || !schedule.when?.length ||
       schedule.frequency !== clocks.length || renderedDoseClocks.length !== clocks.length ||
       schedule.frequencyMax !== undefined || schedule.period !== 1 || schedule.periodMax !== undefined ||
       schedule.periodUnit !== FhirPeriodUnit.Day || schedule.frequencyWithinDay ||
       schedule.timingCode || schedule.timingText) return schedule;
   const pending = new Set(clocks);
   for (const time of renderedDoseClocks) if (!pending.delete(time)) return schedule;
+  // Only the remaining Event is being described. A single daily clock
+  // already spoken on the dose is no longer a second position here.
+  if (clocks.length === 1) return { ...schedule, timeOfDay: undefined };
   return { ...schedule, frequency: undefined };
 }
 
