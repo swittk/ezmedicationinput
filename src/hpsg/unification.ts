@@ -3240,9 +3240,17 @@ function opaqueApplication(frame: AdviceFrame, options?: ParseOptions): boolean 
 // An unmeasured preparation can be complete with its own Manner.
 // A head that also accepts an Amount stays open while bare. A dose
 // or administration license still requires the independent owner proof.
-function independentPreparation(frame: AdviceFrame, options?: ParseOptions, withTime = false): boolean {
-  if (frame.force !== AdviceForce.Sequence || frame.modality || frame.polarity ||
-      frame.predicate.semanticClass !== "prepare" ||
+function independentProcedureNominal(frame: AdviceFrame, options?: ParseOptions, withTime = false): boolean {
+  if (frame.force !== AdviceForce.Sequence || frame.modality || frame.polarity) return false;
+  // The same ownership applies to a procedural Object with a
+  // licensed local Duration. It cannot donate part of its cadence.
+  const timed = frame.args[0]?.role === AdviceArgumentRole.Object && selectedActionLocalDuration(frame);
+  if (timed && frame.args.indexOf(timed) >= 0 && (withTime || !frame.args.some(isCadenceArgument))) {
+    const definition = frameActionDefinition(frame, options);
+    return !!definition?.procedural && !definition.primaryAdministrationHead && !definition.administrationMethod &&
+      !definition.definesDose && !definition.acceptsAmount;
+  }
+  if (frame.predicate.semanticClass !== "prepare" ||
       !frame.args.every(arg => arg.span && (withTime && isCadenceArgument(arg) ||
         !arg.quantity && (arg.role === AdviceArgumentRole.Container || arg.role === AdviceArgumentRole.Manner))))
     return false;
@@ -3254,11 +3262,16 @@ function independentPreparation(frame: AdviceFrame, options?: ParseOptions, with
 }
 
 function independentNominalDirective(value: HpsgSynsem, options?: ParseOptions): AdviceFrame | undefined {
-  const { instructionActions, instructions } = value.valence;
-  if (value.head.dose || value.head.schedule || value.valence.site || instructionActions?.length !== 1 ||
+  const { instructionActions, instructions, site } = value.valence;
+  if (value.head.dose || value.head.schedule || instructionActions?.length !== 1 ||
       value.head.route && value.head.route.attachmentClass !== "procedure") return;
   const frame = instructionActions[0], object = frame.args[0], method = value.head.method;
-  if (!method && independentPreparation(frame, options) &&
+  if (site && (site.attachmentClass !== "procedure" || site.actionOwner !== frame)) return;
+  if (object?.role === AdviceArgumentRole.Object && selectedActionLocalDuration(frame))
+    return durationProcedure(value) === frame && selectedProcedureHead(value, frame) &&
+      independentProcedureNominal(frame, options) ? frame : undefined;
+  if (site) return;
+  if (!method && independentProcedureNominal(frame, options) &&
       value.valence.instructionDirectives?.some(d => d.frame === frame && !d.dependent && !d.activityForm &&
         (frame.args.length ? frame.args[frame.args.length - 1].span?.end : d.head.end) === frame.span.end))
     return frame;
@@ -8479,7 +8492,8 @@ function selectedProcedureHead(prior: HpsgSynsem, frame: AdviceFrame): TextRange
   if (!directive || unmeasuredRepeat(frame) || prior.valence.instructionReferences?.length ||
       !(directive.head.end === frame.span.end || args.some(arg => arg.span?.end === frame.span.end)) ||
       args.some(arg => !arg.span || frame.span.start > arg.span.start || frame.span.end < arg.span.end ||
-        arg.role === AdviceArgumentRole.Amount || isCadenceArgument(arg) ||
+        arg.role === AdviceArgumentRole.Amount ||
+        isCadenceArgument(arg) && (prior.head.schedule || durationProcedure(prior) !== frame) ||
         arg.role === AdviceArgumentRole.Duration && selectedActionLocalDuration(frame) !== arg &&
           !(arg.quantity && arg.relation)) ||
       prior.cont.eventSelections?.some(event => event.representation !== "instruction" || event.owner !== frame ||
@@ -8561,11 +8575,19 @@ function procedureCadenceArgument(
  * References and guarded imperatives retain their own antecedent domains. */
 export function durationProcedure({ head, valence, cont }: HpsgSynsem): AdviceFrame | undefined {
   const frame = valence.instructionActions?.[0];
-  return frame && valence.instructionActions?.length === 1 && !head.dose && !head.method &&
-    !valence.prn && !cont.utterance && !cont.condition && !cont.clinicalAdjunct && !cont.scopedAdministrations?.length &&
-    !valence.instructionConditionAntecedents?.length && !frame.polarity && !frame.modality &&
-    frame.force === AdviceForce.Sequence && !unmeasuredRepeat(frame) && selectedActionLocalDuration(frame)
-    ? frame : undefined;
+  if (!frame || valence.instructionActions?.length !== 1 || head.dose || head.method ||
+      valence.prn || cont.utterance || cont.condition || cont.clinicalAdjunct || frame.polarity || frame.modality ||
+      frame.force !== AdviceForce.Sequence || unmeasuredRepeat(frame) || !selectedActionLocalDuration(frame)) return;
+  const scopes = cont.scopedAdministrations, guards = valence.instructionConditionAntecedents;
+  if (!scopes?.length && !guards?.length) return frame;
+  // One complete procedure may already carry its own predicate.
+  // Both scope records must reference this exact occurrence.
+  const scoped = scopes?.length === 1 && scopes[0], guard = guards?.length === 1 && guards[0];
+  if (scoped && guard && !guard.alternative && guard.predicate && !head.schedule &&
+      !scoped.head.method && !scoped.head.dose && !scoped.head.schedule &&
+      guard.sourceEnd <= frame.span.start && guard.targetStart === frame.span.start &&
+      guard.targetEnd === frame.span.end && guard.frames.length === 1 && guard.frames[0] === frame &&
+      scoped.condition.frames.length === 1 && scoped.condition.frames[0] === frame) return frame;
 }
 
 /** An explicit alternative may select a complete procedure in its own
@@ -8597,7 +8619,10 @@ function coordinatedProcedureCadence(
   if (!actions || procedure.head.dose || procedure.head.method || procedure.valence.prn ||
       procedure.cont.clinicalAdjunct || procedure.valence.instructionConditionAntecedents?.length ||
       !recipient.head.dose?.actionBinding || !context.sourceText) return mother;
-  if (alternative && (left.span.start !== 0 || !durationProcedure(procedure))) return mother;
+  if (alternative) {
+    const point = durationProcedure(procedure);
+    if (!point || left.span.start !== 0 && !independentProcedureNominal(point, context.options, true)) return mother;
+  }
   const boundary = boundProcedureLink(mother, actions, false, view, alternative);
   if (!boundary) return mother;
   const frame = actions[trailing ? 1 : 0];
@@ -8607,8 +8632,9 @@ function coordinatedProcedureCadence(
   // A local Duration already closes this branch. A cadence selected
   // before the explicit disjunction belongs to the other member,
   // even when both branches have identical frequencies.
-  if (trailing && (!procedure.head.schedule && frame.span.end === end ||
-      procedure.valence.temporal?.recurrenceRanges?.some(range => range.end <= boundary.start))) return undefined;
+  if (alternative && (!procedure.head.schedule && (trailing ? frame.span.end === end :
+        independentProcedureNominal(frame, context.options, true)) ||
+      trailing && procedure.valence.temporal?.recurrenceRanges?.some(range => range.end <= boundary.start))) return undefined;
   const completed = procedureCadenceArgument(left, right, procedure, recipient, frame, head, end, context);
   if (!completed) return undefined;
   if (completed === frame) return mother;
@@ -8875,7 +8901,8 @@ function finalizeCombinedSynsem(
   }
   if ((operation === "coordinate-actions" || selectedConstruction.construction.kind === "procedure-sequence") &&
       (synsem.valence.temporal?.independentCadence && selectedRight.head.dose?.actionBinding ||
-       selectedLeft.head.dose?.actionBinding && synsem.valence.instructionCoordinations?.[0]?.coordination === "disjunction")) {
+       (selectedLeft.head.dose?.actionBinding || selectedRight.head.dose?.actionBinding) &&
+       synsem.valence.instructionCoordinations?.[0]?.coordination === "disjunction")) {
     const selected = coordinatedProcedureCadence(left, right, selectedLeft, selectedRight, synsem, context, relationView);
     if (!selected) return undefined;
     if (selected !== synsem) relationView = undefined;
@@ -8962,7 +8989,7 @@ function finalizeCombinedSynsem(
       };
       for (const edge of synsem.valence.instructionCoordinations ?? []) {
         if (edge.implicit) continue;
-        const preparation = independentPreparation(edge.left, context.options, true);
+        const nominal = independentProcedureNominal(edge.left, context.options, true);
         const localChoice = edge.coordination === "disjunction" &&
           synsem.head.schedule.when?.[0] === EventTiming.Immediate && synsem.head.dose?.unit &&
           pendingRepeatCadence(synsem, edge.left, edge.sourceRange.start) && procedureOperand(synsem, edge.right) &&
@@ -8973,20 +9000,20 @@ function finalizeCombinedSynsem(
         // left operand. No unfinished recurrence can escape the pair.
         if (edge.coordination === "disjunction" && measuredPrnRepeatCadence(synsem, edge.left, edge.sourceRange.start) &&
             procedureOperand(synsem, edge.right)) continue;
-        if (!preparation && !modalRepeat(edge.left) && !(edge.left.predicate.semanticClass === "repeat" &&
+        if (!nominal && !modalRepeat(edge.left) && !(edge.left.predicate.semanticClass === "repeat" &&
             synsem.valence.instructionConditionAntecedents?.some(guard => guard.prnReading &&
               guard.sourceEnd <= edge.sourceRange.start && guard.sourceStart >= edge.left.span.start &&
               (guard.frames.length === 1 && selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(edge.left) ||
                 !guard.frames.length && edge.left.args[0]?.span?.start === guard.targetStart)))) continue;
         if (pending(edge.left, edge.sourceRange.start,
-            preparation ? edge.left.args.some(isCadenceArgument) : modalRepeatCadence(edge.left))) return undefined;
+            nominal ? edge.left.args.some(isCadenceArgument) : modalRepeatCadence(edge.left))) return undefined;
       }
       const count = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
       for (let i = 0; i < count; i++) {
         const edge = relationView ? relationView.relationAtSlot(i) : synsem.cont.instructionRelations![i];
         if (!edge || edge.implicit || edge.kind !== AdviceRelation.Then || !edge.to.action) continue;
         const prior = edge.from.action;
-        if (prior && independentPreparation(prior, context.options, true) &&
+        if (prior && independentProcedureNominal(prior, context.options, true) &&
             pending(prior, edge.sourceRange.start, prior.args.some(isCadenceArgument))) return undefined;
       }
     }
@@ -9038,7 +9065,7 @@ function finalizeCombinedSynsem(
       opaqueApplication(owner, context.options);
     // A lone Manner daughter cannot pass the same preparation's
     // independent cadence to a schedule with no medication owner.
-    const localPreparation = independentPreparation(owner, context.options, true) &&
+    const localPreparation = independentProcedureNominal(owner, context.options, true) &&
       (owner.args.some(isCadenceArgument) || retained.length === 1 && !synsem.head.dose && !synsem.head.method &&
         temporal?.independentCadence && synsem.valence.instructionManners?.some(m =>
           m.frame === owner && owner.args.indexOf(m.argument) >= 0));
