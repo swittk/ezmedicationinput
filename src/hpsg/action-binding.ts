@@ -3253,7 +3253,7 @@ export function selectedDurationAcceptsDose(
 ): boolean {
   if (!actions?.length || !dose || dose.actionBinding || dose.clinicalQuantity || dose.defaulted ||
       !sources?.length || dose.value === undefined && !dose.range) return true;
-  return !actions.some(action => action.args.some(argument => {
+  const conflicts = (action: AdviceFrame, argument: AdviceArgument): boolean => {
     if (!argument.span) return false;
     // A selected Clock owns its hour, including the endpoint of a
     // warning. That numeral cannot supply a second unbound Amount.
@@ -3275,7 +3275,12 @@ export function selectedDurationAcceptsDose(
     return sources.some(source => source.start < argument.span!.start && argument.span!.end <= source.end &&
       action.args.some(amount => amount.role === AdviceArgumentRole.Amount && amount.quantity && amount.span &&
         amount.span.start === source.start && amount.span.end <= argument.span!.start));
-  }));
+  };
+  return !actions.some(action => {
+    if (action.args.some(argument => conflicts(action, argument))) return true;
+    const medium = intrinsicActionDirective(action)?.preparedMedium;
+    return medium && conflicts(action, medium);
+  });
 }
 
 /** Open bound amounts remain chart daughters until their selected head is present. */

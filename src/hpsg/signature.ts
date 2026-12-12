@@ -389,6 +389,8 @@ export interface HpsgInstructionDirective {
   /** Actual terminal complement of the longer Method reading when a
    * preposed modifier competes for the same Manner daughter. */
   terminalMethodManner?: AdviceArgument;
+  /** Measured medium governed across a cadence by this preparation head. */
+  preparedMedium?: AdviceArgument;
   /** A measured constituent inside an otherwise unidentified direct
    * Object. It can leave supply open but never licenses an administration. */
   possibleRepeatAmount?: AdviceArgument;

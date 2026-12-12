@@ -9447,6 +9447,30 @@ function finalizeCombinedSynsem(
   // Action first. A preceding prescription keeps its own source ranges.
   if (synsem.head.schedule && retained?.length && !synsem.cont.condition && !synsem.cont.guard) {
     const owner = retained[retained.length - 1], temporal = synsem.valence.temporal;
+    // A weekday directly qualifying a signed cadence must close on
+    // that Action before its calendar can enter a separate regimen.
+    if (temporal?.constraints?.length) for (const day of temporal.constraints) {
+      if (day.owner || day.selectedScope || !day.value.dayOfWeek?.length) continue;
+      const range = day.sourceRange;
+      for (const frame of retained) {
+        if (frame.polarity !== AdvicePolarity.Negate || frame.span.end > range.start ||
+            !frame.args.some(isCadenceArgument)) continue;
+        const intervenes = (t: HpsgSign["tokens"][number]) =>
+          frame.span.end <= t.sourceStart && t.sourceEnd <= range.start;
+        if (!left.tokens.some(intervenes) && !right.tokens.some(intervenes)) return undefined;
+        for (const edge of synsem.valence.instructionCoordinations ?? []) {
+          if (edge.implicit || edge.left !== frame) continue;
+          if (range.end <= edge.sourceRange.start) return undefined;
+          // A list marker inside the signed Time cannot also coordinate
+          // the next negative Action, leaving a weekday unbound.
+          if (edge.sourceRange.end <= range.start && range.end <= edge.right.span.start &&
+              frame.args.some(arg => arg.role === AdviceArgumentRole.Time &&
+                arg.relation === AdviceRelation.On && arg.span?.end === frame.span.end) &&
+              selectedActionOccurrences(retained).current(edge.right)?.polarity === AdvicePolarity.Negate)
+            return undefined;
+        }
+      }
+    }
     // The same obligation holds on both forms of explicit boundary.
     // The cadence before the marker belongs to the completed procedure.
     if (retained.length > 1 && (temporal?.recurrenceRanges?.length || temporal?.durations?.length)) {

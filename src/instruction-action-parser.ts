@@ -27,7 +27,7 @@ import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import { cadenceTimeArgument } from "./hpsg/cadence-argument";
-import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
@@ -6745,6 +6745,23 @@ function unregisteredMediumNoun(
   return start < end;
 }
 
+/** A closed calendar after a measured medium is available to the
+ * schedule. Its bound is the measurement or its licensed material head.
+ * Retain a complete declared nominal and an open alternative unchanged. */
+function measuredMediumBeforeCalendar(
+  parts: Lexeme[], start: number, firstEnd: number, end: number, input: string, options?: ParseOptions
+): number | undefined {
+  for (let at = start; at < firstEnd; at++) {
+    const days = weekdayNominalPrefixAt({ tokens: parts, options, limit: end }, at);
+    if (!days || days.alternative || days.end < firstEnd) continue;
+    if (declaredNominalRole(parts, start, firstEnd, input, options) !== undefined ||
+        days.end !== firstEnd && declaredNominalRole(parts, start, days.end, input, options) !== undefined) return;
+    if (at === start) return start;
+    const role = declaredNominalRole(parts, start, at, input, options);
+    if (role === AdviceArgumentRole.Substance || role === AdviceArgumentRole.Material) return at;
+  }
+}
+
 /** A leading quantity can scope over a choice of material nouns. A
  * separate measured operand keeps its own amount and its own noun.
  * Conjoined nouns retain the location of the first amount without
@@ -6892,6 +6909,11 @@ export function instructionActionLexicalCandidates(
         // A transfer licenses a locative complement after its own Amount.
         // Neither license extends to a following independent directive.
         const connector = end + 2 < parts.length ? key(parts[end + 1]) : undefined;
+        if ((definition.argumentParser === "mix-substance" || definition.argumentParser === "amount-material-destination") &&
+            !heads[end + 1]) {
+          const days = weekdayNominalPrefixAt({ tokens: parts, options }, end + 1);
+          if (days && !days.alternative) { end++; continue; }
+        }
         if (connector && definition.argumentParser === "mix-substance" &&
             isInstructionQuantityNominalConnector(connector)) { end++; continue; }
         // A measured preparation can select its own instrumental nominal
@@ -6962,6 +6984,7 @@ export function instructionActionLexicalCandidates(
     let elapsed: ReturnType<typeof elapsedAfterCadence>;
     let governedNominal: ReturnType<typeof buildActionFrame>;
     let preparationCadence: TextRange | undefined;
+    let preparedMedium: AdviceArgument | undefined;
     let terminalMethodManner: AdviceArgument | undefined;
     let completedValence: ReturnType<typeof buildActionFrame>;
     let measuredRepeat: ReturnType<typeof buildActionFrame>;
@@ -7656,7 +7679,8 @@ export function instructionActionLexicalCandidates(
           const cadence = rangeFor(parts, index, cadenceEnd, 0);
           const target = relationStart + 1;
           let stop = target + 1;
-          while (stop < end && !elapsedArgumentEndsAt(parts, stop, options) &&
+          while (stop < end && (!elapsedArgumentEndsAt(parts, stop, options) ||
+              dottedDoseUnitAt(parts, stop - 1) && stop + 1 < end) &&
               !((ACTION_COORDINATION_CONNECTORS.has(key(parts[stop])) ||
                  ACTION_DISCOURSE_CONNECTORS.has(key(parts[stop]))) && heads[stop + 1]?.prefix) &&
               (!actionArgumentRelation(key(parts[stop])) ||
@@ -7672,10 +7696,17 @@ export function instructionActionLexicalCandidates(
             heads.some(other => other && other.start >= start && other.start < end);
           const shared = coordinated &&
             measuredMediumChoice(parts, members, measure, sourceText, relation, hasHead, options, routeEndAt);
-          // A head in a later operand cannot reopen the first measured
-          // complement as a Route and a second Dose. Retain the complete
-          // first nominal and the independent head in their own domains.
-          if (coordinated && !shared && relationHasSemanticClass(relation, "locative")) {
+          const after = !shared && measure?.quantity?.unit && measure.span?.start === parts[target].sourceStart
+            ? partIndexAfterAbsoluteSourceEnd(parts, measure.span.end, 0) : undefined;
+          const calendar = after !== undefined
+            ? measuredMediumBeforeCalendar(parts,
+                after < stop && dottedDoseUnitAt(parts, after - 1) === measure?.quantity?.unit ? after + 1 : after,
+                members[0]?.end ?? stop, stop, sourceText, options)
+            : undefined;
+          if (calendar !== undefined) stop = calendar;
+          else if (coordinated && !shared && relationHasSemanticClass(relation, "locative")) {
+            // A later head cannot reopen the first measured complement
+            // as a Route and a second Dose.
             const firstEnd = members[0].end;
             const noun = measuredNominalRange(parts, target, firstEnd, measure);
             const role = noun && declaredNominalRole(parts, noun.start, noun.end, sourceText, options);
@@ -7710,6 +7741,14 @@ export function instructionActionLexicalCandidates(
                 !heads.some(other => other && other.start >= target && other.start < stop)))) {
             governedNominal = complete;
             preparationCadence = cadence;
+            // With both the measured nominal and the following calendar
+            // closed, the competing short head cannot independently reuse
+            // the same numeral as an anonymous Dose.
+            if (calendar !== undefined && first < relationStart && measure?.span)
+              preparedMedium = complete.frame.args.find(argument =>
+                (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance) &&
+                argument.relation === relation && argument.quantity?.unit &&
+                argument.span?.start === measure.span!.start);
           }
         }
       }
@@ -8014,6 +8053,7 @@ export function instructionActionLexicalCandidates(
         ...(requiredPolarity ? { requiredPolarity } : {}),
         ...(directObjectRole ? { directObjectRole } : {}),
         ...(directObjectCategory ? { directObjectCategory } : {}),
+        ...(preparedMedium && frame === built.frame ? { preparedMedium } : {}),
         ...(terminalMethodManner && governedNominal && governedNominal.frame.span.end > built.frame.span.end &&
           (frame === built.frame || frame === governedNominal.frame) ? { terminalMethodManner } : {}),
         ...(nominalOperands ? { directObjectCoordinations: nominalOperands }
