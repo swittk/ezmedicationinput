@@ -7667,8 +7667,13 @@ function weekdayTargetClock(
   if (!target?.excludedWeekdays?.length || target.members ||
       target.durationBounded || target.hasUnconsumedSource || target.excludedDates?.length ||
       target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined) return;
-  // A weekday outside the selected schedule cannot be checked by
-  // consulting a clinician on a different occurrence.
+  // A bare weekday condition covers every occurrence on its own day.
+  // It requires no allocation, even when no such occurrence is scheduled.
+  const onlyWeekday = target.condition && !target.dose && !target.site &&
+    !target.clockRanges?.length && !target.timeOfDay?.length && !target.when?.length;
+  if (onlyWeekday && !target.quantifier) return WHOLE_WEEKDAY;
+  // A more specific target cannot be checked by consulting a clinician
+  // about a different occurrence.
   if (target.condition && repeat?.dayOfWeek?.length &&
       !repeat.dayOfWeek.some(day => target.excludedWeekdays!.indexOf(day) >= 0)) unresolvedConditionAllocation(one);
   if (weekdayPositionRecipient(one)) return WHOLE_WEEKDAY;
@@ -7681,10 +7686,9 @@ function weekdayTargetClock(
           { coding: { code: coding.code, system: coding.system } })) return;
     }
   }
-  if (target.condition && !target.clockRanges?.length && !target.timeOfDay?.length && !target.when?.length &&
-      (!target.quantifier || target.quantifier === "both" && repeat?.frequency === 2 &&
-        repeat.frequencyMax === undefined && repeat.period === 1 && repeat.periodMax === undefined &&
-        repeat.periodUnit === "d" && !timing?.explicitEvents?.length && !(one.targetCount && one.targetCount > 1)))
+  if (onlyWeekday && target.quantifier === "both" && repeat?.frequency === 2 &&
+      repeat.frequencyMax === undefined && repeat.period === 1 && repeat.periodMax === undefined &&
+      repeat.periodUnit === "d" && !timing?.explicitEvents?.length && !(one.targetCount && one.targetCount > 1))
     return WHOLE_WEEKDAY;
   // A named event without a daypart range cannot be assigned by clock.
   // An unmatched weekday target still needs review on a due query.
