@@ -300,3 +300,51 @@ it("keeps the course on the signed clock choice and preserves the open standing 
     }
   }
 });
+
+it("keeps the full clock window on the measured prohibition after its own cadence", () => {
+  const warning = "No alcohol or taking 1 tablet daily between 8 am and 8 pm.";
+  for (const [source, window, prior] of [
+    ["Take 1 tablet daily. " + warning, "between 8 am and 8 pm", undefined],
+    ["Take 1 tablet between 06:30 and 07:45 daily. " + warning, "between 8 am and 8 pm", "06:30:00"],
+    ["รับประทาน 1 เม็ด วันละครั้ง ห้ามดื่มสุราหรือรับประทาน 1 เม็ด วันละครั้ง ระหว่าง 08:00 และ 20:00", "ระหว่าง 08:00 และ 20:00", undefined]
+  ] as const) for (const input of views(parseSig(source))) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    expect(members[0].schedule?.recurrence?.clockWindow?.start).toBe(prior);
+    const actions = members[0].syntax!.instructionGraph!.actions;
+    expect(actions.map(action => action.polarity)).toEqual(["negate", "negate"]);
+    expect(actions[1].args).toContainEqual(expect.objectContaining({ role: "time", text: window }));
+    if (prior) {
+      expect(nextDueDoses(input, query)).toEqual(daily.map(d => d.replace("08:00", "06:30")));
+      expect(calculateTotalUnits({ ...query, ...week, dosage: input })).toMatchObject({ totalUnits: 7, unit: "tab" });
+    }
+  }
+  for (const input of views(parseSig(warning))) {
+    expect(onlyWarnings(input).actions[1].args)
+      .toContainEqual(expect.objectContaining({ role: "time", text: "between 8 am and 8 pm" }));
+  }
+});
+
+it("applies a weekday prohibition to precisely the stated clocks inside its interval", () => {
+  const lead = "Take 1 tablet at 8 am and 9 pm daily. No alcohol or taking 1 tablet daily ";
+  for (const suffix of ["between 8 am and 8 pm on Mondays.", "on Mondays between 8 am and 8 pm."]) {
+    for (const input of views(parseSig(lead + suffix))) {
+      const copy = structuredClone(input);
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-04T21:00:00+00:00", daily[1]]);
+      expect(calculateTotalUnits({ ...query, ...week, dosage: input }))
+        .toMatchObject({ totalUnits: 13, unit: "tab", quantityKind: "scheduled" });
+      expect(input).toEqual(copy);
+    }
+  }
+});
+
+it("retains the same measured conflict at either inclusive interval endpoint", () => {
+  for (const time of ["8 am", "8 pm"]) {
+    const source = "Take 1 tablet at " + time + " daily. No alcohol or taking 1 tablet daily between 8 am and 8 pm.";
+    for (const input of views(parseSig(source))) {
+      const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      expect(() => nextDueDoses(input, query)).toThrow(error);
+      expect(() => calculateTotalUnits({ ...query, ...week, dosage: input })).toThrow(error);
+    }
+  }
+});
