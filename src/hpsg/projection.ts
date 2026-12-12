@@ -798,7 +798,9 @@ export function projectHpsgSignToState(
       state.primaryClause.schedule!.timingText = state.input.slice(start.start, end.end);
       state.warnings.push("Unresolved schedule: conflicting administration frequencies. Confirm the intended frequency.");
     }
-    const events = schedule.when?.length && !prn?.enabled &&
+    // PRN leaves a scheduled position optional. It does not erase an
+    // independently stated exact frequency or turn it into an upper limit.
+    const events = schedule.when?.length &&
       (schedule.when.length > 1 || !!schedule.timeOfDay?.length);
     if ((schedule.timeOfDay || events) && temporal?.independentFrequency && !temporal.dailyFrequencyDefault &&
         !schedule.calendarEvents?.length && !schedule.eventAlternatives?.length) {
@@ -811,7 +813,8 @@ export function projectHpsgSignToState(
       const excessEvents = events && dailyEventCountConflict(schedule, code, schedule.when, schedule.timeOfDay);
       if (excessEvents || dailyClockCountConflict(schedule, code, schedule.timeOfDay, schedule.when, schedule.dayOfMonth)) {
         if (!schedule.timingCode) state.timingCode = code;
-        if (!excessEvents) state.warnings.push("frequency-clock-count-conflict: more distinct clock times than the stated daily dose count.");
+        if (!excessEvents) state.warnings.push(
+          "Unresolved schedule (frequency-clock-count-conflict). The clock times exceed the stated daily dose count. Confirm the times or daily count.");
         else state.warnings.push(schedule.timeOfDay?.length
           ? "Unresolved schedule (frequency-clock-count-conflict). The clock times and named events exceed the stated daily dose count. Confirm the times or daily count."
           : "Unresolved schedule (frequency-clock-count-conflict). The named events exceed the stated daily dose count. Confirm the events or daily count.");

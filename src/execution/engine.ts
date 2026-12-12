@@ -1777,7 +1777,7 @@ function licensedDailyRangeRecurrence(
 }
 /** Standard codes must agree with one another and overlap a complete repeat.
  * A disjoint frequency/period range cannot make contradictory facts executable. */
-function requireConsistentTimingCode({ schedule: timing, asNeeded }: CanonicalAdministration): void {
+function requireConsistentTimingCode({ schedule: timing }: CanonicalAdministration): void {
   const repeat = timing?.recurrence;
   const codings = timing?.code?.coding;
   if (!codings?.length) return;
@@ -1789,7 +1789,7 @@ function requireConsistentTimingCode({ schedule: timing, asNeeded }: CanonicalAd
       if (repeat.clocks && dailyClockCountConflict(repeat, coding.code, repeat.clocks, repeat.anchors, repeat.monthDays))
         throw new MedicationQuantityCalculationError("frequency-clock-count-conflict",
           "The explicit clock times exceed the stated daily dose count. Resolve the conflicting schedule before scheduling or calculating supply.");
-      if (!asNeeded && dailyEventCountConflict(repeat, coding.code, repeat.anchors, repeat.clocks))
+      if (dailyEventCountConflict(repeat, coding.code, repeat.anchors, repeat.clocks))
         throw new MedicationQuantityCalculationError("frequency-clock-count-conflict",
           repeat.clocks?.length
             ? "The clock times and named events exceed the stated daily dose count. Confirm the times or daily count before execution."
