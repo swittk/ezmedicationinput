@@ -7190,10 +7190,8 @@ function scheduleDue(
   if (hasUntimedSupplyCapacity(one)) return [];
   const guard = getDosageCondition(one);
   const targetClock = one.conditionAllocationUnresolved ? measuredTargetClock(one, options) : undefined;
-  // A conditional hold with a selected duration has no established
-  // interval of effect. It needs review on a due query as well as supply.
   const allocationUnresolved = one.conditionAllocationUnresolved &&
-    (one.conditionTarget?.durationBounded || requiresCompleteSupplyTiming(options));
+    (requiresDueAllocation(one) || requiresCompleteSupplyTiming(options));
   const exclusions = getDosageExcludedDates(one);
   // Small exclusion sets are common; avoid allocating a Set for one date.
   // Larger lists must not perform O(doses × excludedDates) array searches.
@@ -7608,24 +7606,33 @@ function requireResolvedOccurrenceCount(dosage: CanonicalAdministration): void {
       "The authored occurrence count is unknown. Resolve that count before scheduling or calculating supply; " +
       "the recurrence and original count annotation remain retained.");
 }
-/** One named event can already be the complete selected weekday position.
- * It owns the dose irrespective of the clinic's time for that event. */
-function weekdayAnchorRecipient(one: CanonicalAdministration) {
+/** A single named event or both of two declared positions can own the
+ * complete weekday restriction independently of a clinic's clock choices. */
+function weekdayPositionRecipient(one: CanonicalAdministration) {
   const target = one.conditionTarget, timing = one.schedule, repeat = timing?.recurrence;
-  if (!target?.condition || !target.excludedWeekdays?.length || !target.when?.length ||
-      target.timeOfDay?.length || target.quantifier ||
-      (target.clockRanges?.length ? !singleClockTargetDomain(target)
-        : target.when.length !== 1 || namedDailyEventCount(target.when) !== 1) ||
-      repeat?.anchors?.length !== 1 || target.when.indexOf(repeat.anchors[0]) < 0 ||
-      !repeat.dayOfWeek?.some(day => target.excludedWeekdays!.indexOf(day) >= 0) ||
-      repeat.clocks?.length || timing?.explicitEvents?.length || repeat.activityTiming?.length ||
+  if (!target?.condition || !target.excludedWeekdays?.length || target.timeOfDay?.length ||
+      !repeat?.dayOfWeek?.some(day => target.excludedWeekdays!.indexOf(day) >= 0) ||
+      timing?.explicitEvents?.length || repeat.activityTiming?.length ||
       repeat.clockWindow || repeat.eventWindow || repeat.offset !== undefined ||
       repeat.offsetMin !== undefined || repeat.offsetMax !== undefined ||
-      repeat.frequencyUnresolved || repeat.frequency !== undefined && repeat.frequency !== 1 ||
-      repeat.frequencyMax !== undefined && repeat.frequencyMax !== 1 ||
-      repeat.period !== undefined && (repeat.period !== 1 || repeat.periodUnit !== "d") ||
+      repeat.frequencyUnresolved || repeat.period !== undefined && (repeat.period !== 1 || repeat.periodUnit !== "d") ||
       repeat.periodMax !== undefined && repeat.periodMax !== 1 ||
       getAdministrationOffsetMinutes(one) !== undefined || one.targetCount || one.doseAllocation || one.siteReference) return;
+  const count = target.quantifier === "both" ? 2 : 1;
+  if (repeat.frequency !== undefined && repeat.frequency !== count ||
+      repeat.frequencyMax !== undefined && repeat.frequencyMax !== count) return;
+  if (target.quantifier === "both") {
+    if (target.when?.length || target.clockRanges?.length) return;
+    const pair = repeat.clocks?.length
+      ? !repeat.anchors?.length && repeat.clocks.length === 2 &&
+        normalizeClock(repeat.clocks[0]) !== normalizeClock(repeat.clocks[1])
+      : repeat.anchors?.length === 2 && namedDailyEventCount(repeat.anchors) === 2;
+    return pair ? target : undefined;
+  }
+  if (target.quantifier || !target.when?.length || repeat.clocks?.length ||
+      (target.clockRanges?.length ? !singleClockTargetDomain(target)
+        : target.when.length !== 1 || namedDailyEventCount(target.when) !== 1) ||
+      repeat.anchors?.length !== 1 || target.when.indexOf(repeat.anchors[0]) < 0) return;
   return target;
 }
 
@@ -7658,6 +7665,10 @@ function weekdayTargetClock(
   if (!target?.excludedWeekdays?.length || target.members ||
       target.durationBounded || target.hasUnconsumedSource || target.excludedDates?.length ||
       target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined) return;
+  // A weekday outside the selected schedule cannot be checked by
+  // consulting a clinician on a different occurrence.
+  if (target.condition && repeat?.dayOfWeek?.length &&
+      !repeat.dayOfWeek.some(day => target.excludedWeekdays!.indexOf(day) >= 0)) unresolvedConditionAllocation(one);
   if (target.dose || target.site) {
     if (target.condition || target.quantifier || !target.when?.length || target.clockRanges?.length !== 1 ||
         target.timeOfDay?.length || !matchesMeasuredTarget(one)) return;
@@ -7672,7 +7683,7 @@ function weekdayTargetClock(
         repeat.frequencyMax === undefined && repeat.period === 1 && repeat.periodMax === undefined &&
         repeat.periodUnit === "d" && !timing?.explicitEvents?.length && !(one.targetCount && one.targetCount > 1)))
     return WHOLE_WEEKDAY;
-  if (weekdayAnchorRecipient(one)) return WHOLE_WEEKDAY;
+  if (weekdayPositionRecipient(one)) return WHOLE_WEEKDAY;
   // A named event without a daypart range cannot be assigned by clock.
   // An unmatched weekday target still needs review on a due query.
   if (target.condition && target.when?.length && !target.quantifier &&
@@ -7710,9 +7721,17 @@ function measuredTargetClock(one: CanonicalAdministration, options: NextDueDoseO
   return clock ? normalizeClock(clock) : undefined;
 }
 
+/** An unallocated conditional weekday hold needs the same confirmation
+ * for due doses as for supply. A bounded hold can extend past that day. */
+function requiresDueAllocation(one: CanonicalAdministration): boolean {
+  const target = one.conditionTarget;
+  return !!(target?.durationBounded || target?.condition && target.excludedWeekdays?.length);
+}
+
 function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDoseOptions,
   at: string, clock: TargetPosition | undefined, supply: boolean): boolean {
-  if (clock) {
+  const review = requiresDueAllocation(one);
+  if (clock || review && !one.conditionTarget?.durationBounded) {
     const zone = options.timeZone ?? options.config?.timeZone;
     if (!zone) throw new Error("A timeZone is required for conditional Event scheduling");
     const local = new Date(at);
@@ -7723,9 +7742,9 @@ function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDo
       if (!target.excludedWeekdays.some(day => day === weekday)) return true;
       if (!target.condition) return false;
     }
-    return conditionAllowsAdministration(target.condition, options, at);
+    if (clock) return conditionAllowsAdministration(target.condition, options, at);
   }
-  if (supply || one.conditionTarget?.durationBounded) requireResolvedConditionAllocation(one, options, at);
+  if (supply || review) requireResolvedConditionAllocation(one, options, at);
   return true;
 }
 
@@ -9610,16 +9629,16 @@ function requireExecutableCourseContext(
         if (operation === "calculating" && member !== scalarSupply) unresolvedFollowUpSupply();
         incompletePredecessor = true;
       }
-      // A second compatible position in the same selected stage leaves
-      // a singular nominal unresolved. Do not choose by member order.
+      // A competing position in the same selected stage leaves the
+      // requested count unresolved. Do not choose by member order.
       if (member.conditionAllocationUnresolved && stage.administrations.length > 1) {
-        const target = weekdayAnchorRecipient(member);
+        const target = weekdayPositionRecipient(member);
         if (target && stage.administrations.some(other => {
           if (other === member) return false;
           const repeat = other.schedule?.recurrence;
           if (repeat?.dayOfWeek?.length && !repeat.dayOfWeek.some(day => target.excludedWeekdays!.indexOf(day) >= 0))
             return false;
-          return repeat?.anchors?.some(event => target.when!.indexOf(event) >= 0) ||
+          return target.quantifier === "both" || repeat?.anchors?.some(event => target.when!.indexOf(event) >= 0) ||
             repeat?.clocks?.some(clock => targetSelectsClock(target, clock));
         })) unresolvedConditionAllocation(member);
       }
