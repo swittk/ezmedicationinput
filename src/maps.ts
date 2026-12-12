@@ -140,7 +140,7 @@ export function retainedRouteQualification(
       // A selected technique can accompany the route when the locale
       // independently realizes that stock route. Otherwise the concept
       // retains priority unless the source also establishes a qualification.
-      const source = firstTranslationContent(coding._display, value => value !== selected && independent(value));
+      const source = routeCodingTranslation(coding, "en");
       if (text !== undefined && (!source || !independent(source)) &&
           (!translated || !route || !stockRouteLabel(route, display) || !hasNativeRouteWording(locale, route, text))) continue;
       const label = translated ? { text: selected, translated: true, source: coding._display } : { text: phrase };

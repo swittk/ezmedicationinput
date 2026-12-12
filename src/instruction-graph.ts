@@ -3642,8 +3642,9 @@ function realizeConditionTiming(timing: AdviceArgument, locale: string): string 
 /** A whole predicate label cannot cover an independently qualified edge. */
 export function selectedCompoundConditionWording(relation: CanonicalInstructionRelation, sourceLocale: string) {
   const node = retainedCompoundWording(relation.condition, sourceLocale);
-  return node && (!relation.text ||
-    extendsInstructionWording(node, conditionRelationBody(relation.text, relation.kind) ?? "")) ? node : undefined;
+  if (!node || !relation.text) return node;
+  const body = conditionRelationBody(relation.text, relation.kind);
+  return body && (node === body || extendsInstructionWording(node, body)) ? node : undefined;
 }
 
 function localizeConditionRelationText(
@@ -5009,12 +5010,17 @@ function realizeInstructionGraphInternal(
   let temporalBeforePrimary: Set<number> | undefined;
   if (sourceLanguage !== targetLanguage) for (const relation of graph.relations ?? []) {
     if (temporalOrder?.primaryRelations?.has(relation)) continue;
-    if (relation.fromActionIndex === undefined && relation.text && relation.toActionIndex !== undefined &&
-        relationHasGrammarFeature(relation.kind, "conditionScope") &&
-        graph.actions[relation.toActionIndex]?.polarity !== AdvicePolarity.Negate &&
-        graph.actions[relation.toActionIndex]?.polaritySource !== "shared" &&
-        prefersAuthoredAction(graph.actions[relation.toActionIndex], locale) &&
-        typeof localizeConditionRelationText(relation, sourceLocale, locale) !== "string")
+    if (relation.fromActionIndex !== undefined || !relation.text || relation.toActionIndex === undefined ||
+        !relationHasGrammarFeature(relation.kind, "conditionScope")) continue;
+    const target = graph.actions[relation.toActionIndex];
+    const eligible = target?.polarity !== AdvicePolarity.Negate && target?.polaritySource !== "shared";
+    // Plain wording providers participate in source selection before
+    // action realization. A measurement is rendered on the selected edge,
+    // never just to discard it for an ineligible or normalized action.
+    const measured = relation.condition && instructionConditionHasMeasurement(relation.condition);
+    if (measured && (!eligible || !prefersAuthoredAction(target, locale))) continue;
+    if (typeof localizeConditionRelationText(relation, sourceLocale, locale) !== "string" &&
+        eligible && (measured || prefersAuthoredAction(target, locale)))
       (sourceScopedActions ??= new Set()).add(relation.toActionIndex);
   }
   const inRequestedPosition = (start: number, end: number, actionIndex?: number): boolean => {

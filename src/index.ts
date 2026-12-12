@@ -1293,7 +1293,9 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   if (primary?.extension?.some(extension => extension.url === R5_EXPRESSION_SLOT_SOURCE_URL)) return true;
   // The compact clause has no amount-role wording slot. A selected primitive
   // companion belongs beside this same quantity in the native renderer.
-  if (primary?.type?._text && firstTranslationContent(primary.type._text)) return true;
+  if (primary?.type?._text && (getPrimitiveTranslation(primary.type._text,
+      resolveSigWordingLocale(options?.locale, options?.i18n)) ||
+      !primary.type.text && getPrimitiveTranslation(primary.type._text, resolveSigWordingLocale()))) return true;
   if ((dosage.doseAndRate?.length ?? 0) > 1 || hasAmountRole(primary?.type)) return true;
   if ((primary?.rateQuantity || primary?.rateRatio || primary?.rateRange || primary?.doseExpression || primary?.rateExpression) &&
       !dosage.text?.trim()) return true;

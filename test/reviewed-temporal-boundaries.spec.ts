@@ -6835,3 +6835,192 @@ describe("Clock fields, daily positions and counted dose changes", () => {
     }
   });
 });
+
+describe("Guard wording and authored timing on fresh doses", () => {
+  type Frame = CanonicalInstructionGraph["actions"][number];
+  const action: Frame = {
+    predicate: { lemma: "drive", semanticClass: "activity", display: "Drive" },
+    polarity: review6314.AdvicePolarity.Negate, force: AdviceForce.Instruction,
+    args: [], span: { start: 0, end: 0 }, sourceText: ""
+  };
+  const tablet = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const row = (graph: CanonicalInstructionGraph): FhirDosage => ({
+    ...fresh(tablet), extension: [buildInstructionGraphExtension(graph)!]
+  });
+  const formats = (dose: FhirDosage) => {
+    const projected = projectCanonicalCourse(importCanonicalCourse(fresh(dose)));
+    return [dose, fresh(projected.fhir), fresh(projected.fhirNext)];
+  };
+  const fmt = (input: Parameters<typeof formatSig>[0], locale = "en") =>
+    formatSig(input, "long", { locale, realizationMode: "normalized" });
+
+  it("retains the stage action with its dose limit on the correct item and the course", () => {
+    const result = review6314.fromFhir({ step: [
+      { safety: {
+        doseLimit: [{ scope: "administration", valueQuantity: { value: 3, unit: "tab" } }],
+        _ifExceeded: withPrimitiveTranslation(undefined, "en", "Call the clinic")
+      }, component: [fresh(tablet)] },
+      { component: [{ ...fresh(tablet), timing: { repeat: {
+        frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"]
+      } } }] }
+    ] }, { locale: "en" });
+    for (const text of [result.items[0].longText, result.longText]) {
+      expect(text).toContain("maximum per administration: 3 tablets");
+      expect(text.match(/Call the clinic/g)).toHaveLength(1);
+    }
+    expect(result.items[1].longText).not.toContain("Call the clinic");
+  });
+
+  it("preserves a typed measurement translation and the complete activity that qualifies the guard", () => {
+    const label = "ความดันตัวบนต่ำกว่า 90 มม.ปรอท";
+    const dose = row({ sourceText: "", sourceLocale: "en", actions: [action], relations: [{
+      kind: AdviceRelation.If, toActionIndex: 0, text: "If low blood pressure while standing",
+      condition: { role: AdviceArgumentRole.Condition, text: "SBP", measurement: {
+        kind: "measurement", name: "SBP", operation: "lt", value: 90, unit: "mmHg", text: "SBP < 90 mmHg"
+      }, sourceExtensions: [{ url: "measurement", extension: [
+        { url: "text", valueString: "SBP < 90 mmHg", _valueString: withPrimitiveTranslation(undefined, "th", label) }
+      ] }] },
+      conditionTiming: { role: AdviceArgumentRole.Activity, relation: AdviceRelation.After,
+        quantity: { value: 30, unit: "min" }, normalized: "WAKE", text: "waking from anesthesia" }
+    }] });
+    for (const input of formats(dose)) {
+      expect(fmt(input)).toContain("30 minutes after waking from anesthesia");
+      const th = fmt(input, "th");
+      expect(th).toContain("while standing");
+      expect(th.split(label)).toHaveLength(2);
+      expect(th).not.toContain("SBP < 90 mmHg");
+    }
+  });
+
+  it("appends a dialysis-day qualification before terminal punctuation without repeating the clock", () => {
+    const label = "you feel dizzy 15 minutes before 08:00.";
+    const dose = row({ sourceText: "", sourceLocale: "en", actions: [{ ...action, args: [
+      { role: AdviceArgumentRole.Condition, relation: AdviceRelation.If, text: "dizziness", i18n: { en: label } }
+    ] }], relations: [{ kind: AdviceRelation.If, text: "if dizziness", toActionIndex: 0,
+      condition: { role: AdviceArgumentRole.Condition, text: "dizziness" },
+      conditionTiming: { role: AdviceArgumentRole.Time, text: "15 minutes before 08:00 on dialysis days",
+        relation: AdviceRelation.Before, normalized: "08:00", quantity: { value: 15, unit: "min" }, i18n: { en: "08:00" } }
+    }] });
+    for (const input of formats(dose)) {
+      const text = fmt(input);
+      expect(text).toContain("Do not drive if you feel dizzy 15 minutes before 08:00 on dialysis days.");
+      expect(text.match(/08:00/g)).toHaveLength(1);
+    }
+  });
+
+  it("compares the complete measured lead before removing an action time", () => {
+    const dose = row({ sourceText: "", sourceLocale: "en", primaryOwnership: { administrationActionIndex: 0 },
+      actions: [{ ...action, predicate: { lemma: "take", display: "Take", semanticClass: "administer" },
+        polarity: undefined, args: [{ role: AdviceArgumentRole.Time, text: "breakfast",
+          relation: AdviceRelation.Before, normalized: "CM", quantity: { value: 30, unit: "min" } }] }] });
+    for (const offset of [15, 30]) {
+      const timed = { ...fresh(dose), method: { text: "Take" }, timing: { repeat: {
+        frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, when: [EventTiming["Before Breakfast"]], offset
+      } } };
+      for (const input of formats(timed)) {
+        const text = fmt(input);
+        expect(text.match(/30 minutes before breakfast/g)).toHaveLength(1);
+        expect(text.includes("15 minutes before breakfast")).toBe(offset === 15);
+      }
+    }
+  });
+
+  it("keeps the original negative finding without a second negation", () => {
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [{ kind: "administration",
+      amounts: [{ quantity: { value: 1, unit: "tab" } }], predicate: {
+        kind: "state", name: "rash", expected: false, text: "No rash",
+        finding: { system: "http://snomed.info/sct", code: "271807003", display: "Rash" }
+      } }] }] };
+    const projected = projectCanonicalCourse(course);
+    for (const input of [course, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+      expect(fmt(input)).toContain("only if not rash");
+      expect(importCanonicalCourse(input).stages[0].administrations[0].predicate).toMatchObject({ expected: false });
+    }
+  });
+});
+
+describe("Guard translations, route codings and clock annotations", () => {
+  it("uses a complete matching disjunction translation and keeps independent qualifications visible", () => {
+    const member = parseSig("Take 1 tablet twice daily. If dizziness or nausea, skip.")
+      .meta.canonical.course!.stages[0].administrations[0];
+    const selected = member.syntax!.instructionGraph!;
+    const tree = selected.relations![0].condition!;
+    if (!("operator" in tree)) throw new Error("Expected a disjunction");
+    const body = "dizziness while standing or nausea";
+    const translated = "เวียนศีรษะขณะยืนหรือคลื่นไส้";
+    const operands = tree.operands.map(leaf => {
+      if ("operator" in leaf) throw new Error("Expected a state");
+      const start = 3 + body.indexOf(leaf.text);
+      return { ...leaf, span: { start, end: start + leaf.text.length } };
+    });
+    for (const extra of ["", " after exercise"]) {
+      const edge = "If " + body + extra + ",";
+      const sourceText = edge + " skip";
+      const graph: CanonicalInstructionGraph = { sourceText, sourceLocale: "en",
+        actions: [{ ...selected.actions[0], span: { start: sourceText.indexOf("skip"), end: sourceText.length },
+          sourceText: "skip" }],
+        relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: edge, span: { start: 0, end: edge.length },
+          condition: { operator: "any", operands, text: body, span: { start: 3, end: body.length + 3 },
+            sourceExtensions: [{ url: "text", valueString: body,
+              _valueString: withPrimitiveTranslation(undefined, "th", translated) }] } }]
+      };
+      const dose: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        extension: [buildInstructionGraphExtension(graph)!] };
+      review6314.setDosageCondition(dose, fresh(member.predicate!));
+      const projected = projectCanonicalCourse(importCanonicalCourse(fresh(dose)));
+      for (const input of [dose, fresh(projected.fhir), fresh(projected.fhirNext)]) {
+        const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(text).toContain(extra ? body + extra : translated);
+        expect(hasUntranslatedText(input, "th")).toBe(Boolean(extra));
+      }
+    }
+  });
+
+  it("recognizes an agreeing source technique in either coding order", () => {
+    const sample = "ฉีดเข้าทางหลอดเลือดดำช้า ๆ";
+    const en = "Slow intravenous injection";
+    const stock = { system: "http://snomed.info/sct", code: "47625008", display: "Intravenous route",
+      _display: withPrimitiveTranslation(withPrimitiveTranslation(undefined, "en", en), "th", sample) };
+    const local = { system: "urn:clinic:technique", code: "iv", display: sample };
+    for (const coding of [[stock, local], [local, stock]]) {
+      const dose = { doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }], route: { coding } };
+      const p = projectCanonicalCourse(importCanonicalCourse(fresh(dose)));
+      for (const input of [dose, fresh(p.fhir), fresh(p.fhirNext)]) {
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(text).toContain(en);
+        expect(text).not.toContain(sample);
+      }
+    }
+  });
+
+  it("preserves approximate clock annotations without emitting an R6 comparator in the R5 graph", () => {
+    const annotation = { url: "urn:test:estimate", valueQuantity: { value: 2, unit: "min", comparator: "~" as const } };
+    const graph: CanonicalInstructionGraph = { sourceText: "", sourceLocale: "en", actions: [{
+      predicate: { lemma: "reinsert", display: "Reinsert" }, force: AdviceForce.Instruction,
+      sourceText: "", span: { start: 0, end: 0 },
+      args: [{ role: AdviceArgumentRole.Object, text: "the ring" }, { role: AdviceArgumentRole.Time, text: "",
+        clockAlternatives: [{ relation: AdviceRelation.Before, time: "09:00:00", windowId: "limited" }] }]
+    }] };
+    const extension: review6314.FhirR6Extension = buildInstructionGraphExtension(graph)!;
+    const fields = [extension];
+    for (let index = 0; index < fields.length; index++) fields.push(...fields[index].extension ?? []);
+    fields.find(item => item.url === "beforeClockOption")!._valueTime = { id: "clock", extension: [fresh(annotation)] };
+    fields.find(item => item.url === "clockWindowOption")!.extension!.push({ ...annotation, url: "urn:test:window" });
+    const original = { step: [{ component: [{ extension: [extension],
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] }] }] };
+    const saved = JSON.stringify(original);
+    const imported = importCanonicalCourse(original);
+    const rebuilt = buildInstructionGraphExtension(imported.stages[0].administrations[0].syntax!.instructionGraph)!;
+    const r5 = fresh(toFhirR5Dosages(original));
+    for (const output of [rebuilt, r5]) {
+      const json = JSON.stringify(output);
+      expect(json).toContain('"valueTime":"09:00:00"');
+      expect(json).toContain("urn:test:estimate");
+      expect(json).toContain("urn:test:window");
+      expect(json).not.toContain('"comparator":"~"');
+    }
+    const restored = projectCanonicalCourse(importCanonicalCourse(r5)).fhirNext;
+    expect(JSON.stringify(restored).match(/"comparator":"~"/g)).toHaveLength(2);
+    expect(JSON.stringify(original)).toBe(saved);
+  });
+});
