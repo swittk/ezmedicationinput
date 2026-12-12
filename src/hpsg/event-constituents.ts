@@ -737,6 +737,21 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
           quantity: measured, relation: AdviceRelation.With, span: sourceRange(context, first.nominal.start, selection.end) }];
     }
   }
+  // A measurement inside a conjoined accompaniment belongs to its
+  // own material, never to a normalized label for the whole list.
+  // Keep the actual operands on that governor. A choice cannot be
+  // projected as two independently required ingredients.
+  if (selection.coordination === "conjunction" && first.relation === "with" &&
+      daughters.some(d => d.nominal.argument?.quantity) &&
+      daughters.every((d, i) => (d.nominal.kind === "material" || d.nominal.kind === "substance") &&
+        // A bare stock noun can also be a separate imperative. Only
+        // independently grounded complements fill additional With slots.
+        (!i || !d.bare || d.nominal.argument?.quantity || d.nominal.specificity === 4)))
+    return daughters.map(d => {
+      const arg = d.nominal.argument!, span = sourceRange(context, d.nominal.start, d.nominal.end);
+      return arg.relation === AdviceRelation.With && arg.span?.start === span.start && arg.span.end === span.end
+        ? arg : { ...arg, relation: AdviceRelation.With, span };
+    });
   const selected: SelectedInstructionNominal[] = daughters.map(daughter => ({
     argument: daughter.nominal.argument!, connector: daughter.connector
   }));

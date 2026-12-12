@@ -3887,11 +3887,18 @@ export function selectedActionEventsCompatible(
           for (let i = 0, length = eventArguments.length; i < length; i++) {
             if (!(i in eventArguments)) continue;
             const selected = eventArguments[i];
-            if ((selected.role === "material" || selected.role === "substance") &&
-                selected.span && selected.span.start <= argument.span.start &&
-                argument.span.end <= selected.span.end &&
-                (selected.span.start !== argument.span.start || selected.span.end !== argument.span.end) &&
-                selected.span.end > selectedActionOrigin(action).span.end) return false;
+            if ((selected.role !== "material" && selected.role !== "substance") ||
+                !selected.span || selected.span.start > argument.span.start) continue;
+            // The shared nominal keeps its full extent even when its
+            // conjuncts project separately. Repeated governors are
+            // independent, as are arguments outside this same selection.
+            const end = !i && event.kind === "coordination" && eventArguments.length > 1 &&
+              eventArguments.length === daughters.length && selected.relation === argument.relation &&
+              daughters.slice(1).every(d => d.bare && d.relation === selected.relation)
+              ? event.source.end : selected.span.end;
+            if (argument.span.end <= end &&
+                (selected.span.start !== argument.span.start || end !== argument.span.end) &&
+                end > selectedActionOrigin(action).span.end) return false;
           }
         }
         // An opaque Object cannot replace a complete typed material or qualitative
