@@ -13,7 +13,8 @@ import type { FhirDayOfWeek, PrnReasonLookupRequest } from "../types";
 import { ScheduleConstituents } from "./schedule-constituents";
 import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, hasProcedureSpan, procedureRun, deferProcedurePair, resolveProcedurePairs } from "./procedure-spans";
 import { equalStructuredValues } from "../stable-structure";
-import { hasAdviceArgumentFacts } from "../advice";
+import { hasAdviceArgumentFacts, needsMedicationMaterialReference } from "../advice";
+import { hasRegisteredAdviceCallbacks } from "../advice-locale-adapter";
 import { getMedicationInstructionAction } from "../instruction-action-terminology";
 import { definitionCanRepresentPrimaryAdministration } from "../instruction-action-parser";
 import { independentlyGuardedConjunct } from "./action-scope";
@@ -24,7 +25,7 @@ import { registerIntrinsicActionDirective, directProcedureIndication, procedureI
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
-import { inferMedicationLocale } from "../locale-detection";
+import { hasRegisteredLocaleDetectors, inferMedicationLocale } from "../locale-detection";
 import { completesProceduralIndication, parseHpsgChart, requestsLexicalBinding, type HpsgLexicalClosure } from "./chart";
 import { canPlanNativeUnification, isNativeUnificationContext, nativeDependencyOptions } from "./native-unification-context";
 import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
@@ -1814,6 +1815,24 @@ function independentIndication(context: HpsgClauseContext, starts: LexicalBounda
   context.clinicalCache.indicationSuccessor = { owner: successor, range, start: sign.span.start };
 }
 
+/** A provisional Object can request a lexical reference lookup on
+ * either side. A different Action can also select a coded material as
+ * antecedent for an omitted Object and ask for its wording. Keep the
+ * original joins whenever a provider could observe these requests. */
+function observableMaterialBinding(frame: AdviceFrame, next: AdviceFrame, starts: LexicalBoundaries): boolean {
+  if (!hasRegisteredLocaleDetectors() && !hasRegisteredAdviceCallbacks()) return false;
+  if (frame.args.some(needsMedicationMaterialReference) || next.args.some(needsMedicationMaterialReference)) return true;
+  const owner = selectedActionOrigin(frame), successor = selectedActionOrigin(next);
+  for (const entries of starts) if (entries) for (const { sign } of entries) {
+    const actions = sign?.synsem.valence.instructionActions;
+    if (actions) for (const action of actions) {
+      const origin = selectedActionOrigin(action);
+      if (origin !== owner && origin !== successor) return true;
+    }
+  }
+  return false;
+}
+
 /** An Action may select a sequence of Times and carry their shared
  * modifier beyond the last individual argument. An interior fragment
  * cannot enter the following independent command and still meet the
@@ -1896,8 +1915,8 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
         directive.heads[0].complementRelation || directive.heads[0].unresolvedCoordinationTail ||
         selectedActionOrigin(frame) === selectedActionOrigin(next)) return;
     // A measured or located Method first has to consume that local
-    // argument. Never close the Amount, Site or any competing entrance
-    // to it. Only the following Time interval has this outside owner.
+    // argument. Verify the Amount or Site and its possible competing
+    // entrances before determining the extent of the Time arguments.
     // A Route can be a homograph of the product form inside the
     // Amount, or an overt complement immediately after it. A Site
     // inside that complement remains available to the local chart.
@@ -1990,9 +2009,17 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
     // Time nominal. Keep its ordinary chart entrances intact. Only the
     // complete measured extent below can use that independent boundary.
     const competing = lastDay || precedingSite || coordinator || entrance?.synsem.cont.coordinationMarker;
-    if (!form && !route && !competing && canPlanNativeUnification(context.deps)) {
+    // Across an independent sequence marker, a second governor with
+    // its own Time cannot collect the first Method's bound Amount or
+    // its temporal complements. Preserve the ordinary associations of
+    // an abutting Calendar, which supplies no independent marker.
+    const native = canPlanNativeUnification(context.deps);
+    const measured = marker && amount &&
+      next.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation && arg.span) &&
+      (native || !observableMaterialBinding(frame, next, starts)) ? amount : undefined;
+    if (measured || native && !form && !route && !competing) {
       const bounds = context.clinicalCache.argumentSuccessors ??= new Map();
-      for (let i = first; i < end; i++) bounds.set(i, origin);
+      for (let i = measured?.span.start ?? first; i < end; i++) bounds.set(i, origin);
     }
     const previous = precedingSite ?? entrance;
     if (!amount || !previous?.span.start || precedingSite && (coordinator || entrance) ||
@@ -5772,8 +5799,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // binding. This is a fact about the supplied signs, independent of
     // the provider. Only native execution can suppress its fragments.
     for (const { sign: nominal } of candidates) {
-      // Registered providers keep the original deduction order. The
-      // selected lexical extent can still verify the complete root.
+      // Registered providers share the selected extent. Preserve
+      // observable material lookups in their original deduction order.
       if (!native && nominal?.type === "instruction-sign") bindTimedArgumentExtent(context, nominal, starts, ends);
       if (nominal?.type !== "site-sign" || starts[nominal.span.start]?.length !== 1) continue;
       const incoming = ends[nominal.span.start];

@@ -1075,11 +1075,17 @@ function referentIdentity(argument: AdviceArgument): string {
   return getAdviceLocaleAdapter(inferMedicationLocale(text)).referentIdentity?.(text) ?? text;
 }
 
+/** Only an uncoded primary Object can request lexical material identity.
+ * Its lookup may invoke a registered source-language detector. */
+export function needsMedicationMaterialReference(argument: AdviceArgument): boolean {
+  return argument.role === AdviceArgumentRole.Object && !argument.relation && !argument.conceptId &&
+    !argument.coding && !argument.codings?.length && !argument.components?.length && !argument.quantity;
+}
+
 /** A selected uncoded reference keeps its own source identity. Registered
  * wording is available only after the material-reference proof below. */
 export function registeredMedicationMaterialReference(argument: AdviceArgument, locale?: string): Readonly<Record<string, string>> | undefined {
-  if (argument.role !== AdviceArgumentRole.Object || argument.relation || argument.conceptId ||
-      argument.coding || argument.codings?.length || argument.components?.length || argument.quantity) return undefined;
+  if (!needsMedicationMaterialReference(argument)) return undefined;
   const text = normalizeLoosePhraseKey(argument.text);
   if (argument.normalized !== undefined && normalizeLoosePhraseKey(argument.normalized) !== text) return undefined;
   const registered = getAdviceLocaleAdapter(inferMedicationLocale(argument.text)).medicationConditions
