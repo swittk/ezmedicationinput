@@ -14,7 +14,7 @@
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { additionalInstructionHasAdministrationAmount } from "../advice";
 import { codingSystemWithSnomedDefault } from "../snomed";
-import { AdviceArgumentRole, AdviceRelation } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation } from "../types";
 import type {
   AdviceArgument,
   BodySiteSpatialRelation,
@@ -35,6 +35,26 @@ import type {
   EventTiming as TimingEvent,
   FhirDayOfWeek as Weekday,
 } from "../types";
+
+/** A course on a follow-up can outlast the primary administration,
+ * including when the repeated task consumes no medication. Only a
+ * selected sequence endpoint establishes that dependency. */
+export function boundedRepeatFollowUp(graph: CanonicalSigClause["instructionGraph"]): boolean {
+  if (!graph?.relations) return false;
+  const primary = graph.primaryOwnership?.administrationActionIndex;
+  for (const link of graph.relations) {
+    if (link.kind !== AdviceRelation.Then || link.administrationTarget ||
+        !link.administrationSource && (primary === undefined || link.fromActionIndex !== primary)) continue;
+    const action = graph.actions[link.toActionIndex];
+    if (action?.predicate.semanticClass !== "repeat" || action.force !== AdviceForce.Sequence ||
+        action.polarity === AdvicePolarity.Negate || link.toActionIndex === primary) continue;
+    for (const argument of action.args) {
+      if (argument.role === AdviceArgumentRole.Duration && argument.relation === AdviceRelation.For &&
+          argument.quantity) return true;
+    }
+  }
+  return false;
+}
 
 /** Only clocks tied to the primary procedure can restrict its daily rounds.
  * A relative clock on a separate instruction belongs to that instruction. */

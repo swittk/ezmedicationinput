@@ -54,7 +54,7 @@ import {
   recurrenceMonthDays as getTimingMonthDays,
   recurrenceCap as getTimingOccurrenceCap,
   administrationCycleDays as getCycleDayConstraint,
-  primaryRoundLimits,
+  primaryRoundLimits, boundedRepeatFollowUp,
   recurrenceClockWindow as getTimingClockWindow,
   recurrenceEventWindow as getTimingEventWindow,
 } from "../canonical/course";
@@ -9531,7 +9531,7 @@ function requireExecutableCourseContext(
     // cannot establish completion of a distinct review-only follow-up.
     if (incompletePredecessor && stageUsesPreviousCompletion(stage))
       throw new MedicationQuantityCalculationError("timing-required",
-        "Resolve the relative follow-up dose before scheduling a dependent treatment stage.");
+        "Resolve the follow-up timing before scheduling a dependent treatment stage.");
     incompletePredecessor = false;
     if (stage.countUnresolved)
       throw new MedicationQuantityCalculationError("step-repeat-unresolved",
@@ -9541,6 +9541,12 @@ function requireExecutableCourseContext(
     checkBoundary(stage.end);
     for (const member of stage.administrations) {
       requireResolvedOccurrenceCount(member);
+      // The last dose cannot prove completion of a separate bounded
+      // procedure. Keep its own supply calculable without opening a
+      // following stage that depends on the procedure's completion.
+      if (!stage.end && !member.unresolvedFollowUpDose && member.syntax?.instructionGraph &&
+          member.syntax.instructionGraph.primaryOwnership?.unresolvedFollowUpDose !== false &&
+          boundedRepeatFollowUp(member.syntax.instructionGraph)) incompletePredecessor = true;
       if (member.unresolvedFollowUpDose) {
         // Scalar supply can prove that an evaluated one-time first dose
         // never occurred. Aggregate stage totals have no such local proof.

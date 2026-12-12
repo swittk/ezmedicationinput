@@ -9705,6 +9705,19 @@ function finalizeCombinedSynsem(
         const edge = relationView ? relationView.relationAtSlot(i) : synsem.cont.instructionRelations![i];
         if (!edge || edge.implicit || edge.kind !== AdviceRelation.Then || !edge.to.action) continue;
         const prior = edge.from.action;
+        // A Repeat's course must close before Then. A separate measured
+        // recipient beyond the marker cannot own that earlier duration.
+        if (prior?.predicate.semanticClass === "repeat" && prior.force === AdviceForce.Sequence &&
+            !prior.polarity && !prior.modality && prior.span.end <= edge.sourceRange.start &&
+            edge.sourceRange.end <= edge.to.action.span.start &&
+            (prior.args.some(arg => arg.role === AdviceArgumentRole.Duration && arg.relation === AdviceRelation.For) ||
+              temporal.durations?.some(d => !d.selectedScope && prior.span.end <= d.sourceRange.start &&
+                d.sourceRange.end <= edge.sourceRange.start)) &&
+            synsem.valence.instructionAmounts?.some(({ dose }) => {
+              const binding = dose.actionBinding;
+              return binding && !dose.defaulted && dose.attachmentClass !== "procedure" &&
+                selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(edge.to.action!);
+            })) return undefined;
         if (prior && independentProcedureNominal(prior, context.options, true) &&
             pending(prior, edge.sourceRange.start, prior.args.some(isCadenceArgument))) return undefined;
       }
