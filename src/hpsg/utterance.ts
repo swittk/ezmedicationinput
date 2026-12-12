@@ -4659,13 +4659,20 @@ function preparationRecipients(u: HpsgUtterance | undefined, choice: boolean): n
     const current = member.choice;
     if (prior && (!current || prior.groupId !== current.groupId || prior.nested || current.nested)) return 0;
     const link = prior && current && prior.branchId !== current.branchId ? "alternative" : "coordination";
-    // An unmarked procedure before the applications needs a
-    // selected Event on its own direct Site, outside any choice.
+    // A procedure before the applications binds its own Site and
+    // any selected Event outside the choice.
     const step = i === 1 && !current && (edge.implicit ?
-      (edge.kind === "coordination" || edge.kind === "independent") && localProcedureEvent(member) :
-      edge.kind === "sequence" && (!choice || localProcedureEvent(member)));
-    if (!step && !!current !== choice || member.allowance || !selectedRecipient(member.synsem) ||
-        member.synsem.valence.site!.actionOwner!.span.start !== member.sourceRange.start &&
+      (edge.kind === "coordination" || edge.kind === "independent") && localPreparationStep(member) :
+      edge.kind === "sequence" && (!choice || localPreparationStep(member)));
+    const target = member.synsem.valence.site?.actionOwner;
+    // A later explicitly measured application can follow an undosed
+    // recipient without consuming the prepared Amount itself.
+    const measured = i > 2 && !choice && target && member.synsem.head.method?.applicationVerb &&
+      !member.synsem.valence.instructionCondition && !member.synsem.cont.guard &&
+      localProcedureObject(u.members[1]) && u.members[2].synsem.head.method?.applicationVerb &&
+      measuredAdministrationOwner(member.synsem) === selectedActionOrigin(target);
+    if (!step && !!current !== choice || member.allowance || !target ||
+        !measured && !selectedRecipient(member.synsem) || target.span.start !== member.sourceRange.start &&
           !(edge.kind === "coordination" && sharedRecipientPosition(u.members[i - 1], member)) ||
         edge.from !== i - 1 || edge.to !== i ||
         edge.condition || !(step || !edge.implicit && edge.kind === link && !edge.phaseBoundary)) return 0;
@@ -4865,7 +4872,7 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
           !u.adjuncts?.some(a => a.alternativeGroup) && !u.links.some(l => l.condition)) {
         // A local procedure on the prefix is outside the choice.
         // The following conjunct may itself be the entire alternative.
-        if (u.members.length !== 2 || !localProcedureEvent(u.members[1]) ||
+        if (u.members.length !== 2 || !localPreparationStep(u.members[1]) ||
             link?.kind !== "coordination" || link.implicit || !value?.members[0].choice) return false;
       }
     }
@@ -4924,9 +4931,10 @@ function independentlyScheduledActions(left: HpsgSynsem, right: HpsgSynsem, boun
 
 function proceduralOperand(sign: HpsgSign): boolean {
   const s = sign.synsem;
-  if (s.cont.utterance || s.head.method?.headClass !== "procedure" ||
-      !s.cont.eventSelections?.length || !s.valence.site) return false;
+  if (s.cont.utterance || !s.head.method?.procedureHead || !s.valence.site) return false;
   const item = member(sign), last = item.sourceRange.end;
+  if (!s.cont.eventSelections?.length) return localProcedureObject(item);
+  if (s.head.method.headClass !== "procedure") return false;
   // A dangling marker cannot terminate this operand. Its Site and
   // Activity can be followed only by a genuinely owned local adjunct.
   return localProcedureEvent(item) && (s.cont.eventSelections[0].source.end === last ||
@@ -4935,14 +4943,16 @@ function proceduralOperand(sign: HpsgSign): boolean {
 
 function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext): boolean {
   if (!administration(left)) return false;
-  if (!administration(right)) {
-    // A measured preparation can precede a direct procedure even
-    // without a separator. The procedure must own its Activity.
-    // Composition still requires the following undosed recipient.
-    return !!context.clinicalCache.explicitConjunction && preparationSource(left.synsem) &&
-      !left.synsem.valence.site && left.synsem.head.dose!.actionBinding!.frame.span.end === sourceRange(left).end &&
-      proceduralOperand(right);
+  // A direct object closes its own procedure after the last
+  // preparation Action. Composition still requires the following
+  // undosed application, whether or not the procedure has an Event.
+  if (context.clinicalCache.explicitConjunction && preparationSource(left.synsem) &&
+      !left.synsem.valence.site && proceduralOperand(right)) {
+    const actions = left.synsem.valence.instructionActions;
+    const last = actions?.[actions.length - 1] ?? left.synsem.head.dose!.actionBinding!.frame;
+    if (last.span.end === sourceRange(left).end) return true;
   }
+  if (!administration(right)) return false;
   const initial = right.synsem.cont.utterance?.members[0];
   if (initial && left.synsem.valence.temporal?.independentCadence &&
       independentlyScheduledActions(left.synsem, initial.synsem,
@@ -9615,13 +9625,13 @@ function composeUtteranceDaughters(
             selectedActionOrigin(action) === selectedActionOrigin(other))) return undefined;
     }
     const prior = link && adjacent[link.from];
-    // Keep a timed procedure open until its following conjunct selects
+    // Keep a direct procedure open until its following conjunct selects
     // a recipient. Only a distinct undosed application leaves the Amount
     // on the preparation. Otherwise the procedure can take it as usual.
     let pendingApplication = false;
     if (link && (link.kind === "sequence" || link.implicit) && !link.condition && members.length &&
         context.clinicalCache.explicitConjunction && preparationSource(members[members.length - 1].synsem) &&
-        localProcedureEvent(current)) {
+        localPreparationStep(current)) {
       const next = sourceMembers[index + 1], edge = adjacent[index + 1];
       pendingApplication = !next ? !completeSource :
         edge?.kind === "coordination" && !edge.implicit && !edge.condition &&
@@ -10493,6 +10503,18 @@ function closeLabelledWeeks(value: HpsgUtterance, context: HpsgClauseContext): H
 /** A selected Activity on the procedural head belongs to that step.
  * A local cadence or duration can qualify the procedure but cannot
  * give its preceding preparation a duration or a completion date. */
+function localPreparationStep(member: HpsgUtteranceMember): boolean {
+  return localProcedureEvent(member) || localProcedureObject(member);
+}
+
+function localProcedureObject(member: HpsgUtteranceMember): boolean {
+  const s = member.synsem;
+  const owner = s.valence.site?.actionOwner;
+  return !!owner && owner.span.start === member.sourceRange.start && owner.span.end === member.sourceRange.end &&
+    !member.choice && !member.allowance && !s.cont.eventSelections?.length &&
+    closedDirectProcedure(s, true) && untimedProcedureStep(owner);
+}
+
 function localProcedureEvent(member: HpsgUtteranceMember): boolean {
   const s = member.synsem, time = s.head.schedule;
   if (s.cont.eventSelections?.length !== 1 || !directProcedureSite(s, true) ||
@@ -10532,7 +10554,7 @@ function preparationStep(value: HpsgUtterance): boolean {
   const link = value.links[0];
   if (!link || !(link.implicit || link.kind === "sequence" && link.phaseBoundary) ||
       value.members[0].synsem.head.schedule || value.members[1].choice ||
-      !localProcedureEvent(value.members[1]) && !localProcedureDelay(value.members[1])) return false;
+      !localPreparationStep(value.members[1]) && !localProcedureDelay(value.members[1])) return false;
   return !!preparationRecipients(value, recipientChoice(value));
 }
 
@@ -10618,6 +10640,10 @@ function closeRoutineEventTransitions(
     // Method, not a second administration or an independent Time.
     if (step && index === 1) {
       const s = item.synsem, method = s.head.method!;
+      if (localProcedureObject(item)) {
+        const local = scopedProcedureMember(item, s, true, true);
+        return changedMember(local, local.synsem, undefined, phase);
+      }
       if (s.head.schedule?.relativeAdministrationInterval) {
         const step = scopedProcedureMember(item, { ...s, head: { ...s.head,
           schedule: { ...s.head.schedule, attachmentClass: "procedure" } } }, true, true);
@@ -11840,7 +11866,7 @@ function join(
       !next.choice && !next.allowance &&
       (connective.kind === "independent" && connective.implicit &&
         !(context.clinicalCache.explicitConjunction && preparationSource(prior.synsem) &&
-          !prior.synsem.valence.site && localProcedureEvent(next)) ||
+          !prior.synsem.valence.site && localPreparationStep(next)) ||
         !connective.condition && (connective.kind === "sequence" || connective.kind === "coordination") &&
         administered?.actionBinding && closedDirectProcedure(next.synsem, true)) &&
       !next.synsem.head.dose && (!next.synsem.head.schedule ||
@@ -11864,7 +11890,9 @@ function join(
             selectedActionOwnsMethod(action, recurring))) return undefined;
     }
     const combinedActs = pActs && nActs ? pActs.concat(nActs) : (pActs ?? nActs ?? []);
-    if (selectedMethodScopePair(nextMethod, prior.synsem.head.dose, undefined, combinedActs)?.headClass === "procedure") {
+    if (!(context.clinicalCache.explicitConjunction && preparationSource(prior.synsem) &&
+        !prior.synsem.valence.site && localProcedureObject(next)) &&
+        selectedMethodScopePair(nextMethod, prior.synsem.head.dose, undefined, combinedActs)?.headClass === "procedure") {
       // The procedure test sees the left Amount before it acquires a
       // receiving Method. The right daughter can already have selected
       // both its application and a later procedure's local Time.
@@ -13538,7 +13566,7 @@ function extend(
   // A Course immediately after the procedure qualifies that operation.
   const localStep = headSide === "left" && value.members.length === 2 && value.links[0]?.implicit &&
     (!!adjunct.synsem.head.dose || adjunct.synsem.head.schedule?.duration !== undefined) &&
-    preparationSource(value.members[0].synsem) && localProcedureEvent(value.members[1]);
+    preparationSource(value.members[0].synsem) && localPreparationStep(value.members[1]);
   if (localStep && method && adjunct.synsem.head.dose) return;
   // A preceding administration head can select the compound as its actual
   // complement. Every completed member must close that head's full authored

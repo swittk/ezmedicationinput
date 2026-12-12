@@ -5383,6 +5383,12 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     if (crossing) continue;
     const cut = marker.span.start, body = marker.span.end;
     const alternative = marker.synsem.cont.coordinationMarker?.coordination === "disjunction";
+    // The joint chart needs the same link as its recipient rank.
+    // A separate Amount has its own Method and cannot establish
+    // a second recipient of the prepared Amount.
+    if (joint && ((joint === "choice") !== alternative ||
+        a.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity) ||
+        b.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity))) return;
     let closureStart = left.start;
     let precedingSite = false;
     // An earlier explicit conjunction may be a real observer of the
@@ -6270,8 +6276,8 @@ function preparationPhase(context: HpsgClauseContext, starts: LexicalBoundaries,
     if (!next || next.modality || next.polarity || next.force !== AdviceForce.Sequence ||
         !frameActionDefinition(next, context.options)?.procedural) return;
     // A direct anatomical object can start an independent operation.
-    // The completed mother must still prove its Event and coordination.
-    const direct = steps.length === 1 && next.args.length === 1 &&
+    // The completed mother must still prove its Site and coordination.
+    const direct = next.args.length === 1 &&
       next.args[0].role === AdviceArgumentRole.Site && !next.args[0].relation;
     if (link && !link.synsem.cont.instructionRelationMarkers![0].implicit) {
       if (!direct && steps.length === 1 || alignedSequenceLink(starts, end) !== link) return;
@@ -7388,7 +7394,17 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       candidates.some(({ sign }) => sign?.synsem.valence.instructionWithholding?.length) &&
       temporalActionDependencies(starts);
     const regular = nativeDependencyOptions(context);
-    if (!regular && !observed) return;
+    if (!regular && !observed) {
+      // A prepared Amount and its selected recipients impose a stronger
+      // constraint than an utterance feature count. Bind that dependency
+      // before staging, including when the procedure has no Activity.
+      if (!native && context.clinicalCache.explicitConjunction &&
+          candidates.some(({ sign }) => sign?.synsem.head.dose?.actionBinding?.preparation)) {
+        const scope = lexicalClosure.observedGoal?.(context, grammar, candidates, starts, ends);
+        if (scope) return { observed: scope };
+      }
+      return;
+    }
     // Every lexical cover up to a split must still owe a Time before
     // an independent timed head can exclude that split. Keep observable
     // material-reference joins in order, including a third Action.

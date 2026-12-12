@@ -135,7 +135,7 @@ export interface HpsgLexicalClosure<TContext> {
   bindArguments?(context: TContext, candidates: readonly LiveDaughter[],
     starts: readonly (readonly LiveDaughter[] | undefined)[],
     ends: readonly (readonly LiveDaughter[] | undefined)[], grammar: HpsgGrammar<TContext>): void | {
-      compareRoots(candidate: HpsgSign, incumbent: HpsgSign): number;
+      compareRoots?(candidate: HpsgSign, incumbent: HpsgSign): number;
       domains?: LocalChartDomains;
       /** The lexical obligations admit an independent observer projection. */
       observed?: ObservedGoal<TContext>;
