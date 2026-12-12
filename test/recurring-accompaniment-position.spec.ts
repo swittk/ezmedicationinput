@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, importCanonicalCourse,
-  nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, getInstructionActionLocaleAdapter, importCanonicalCourse,
+  nextDueDosesDetailed, parseSig, registerInstructionActionLocaleAdapter, toFhirR5Dosages } from "../src";
 import type { MedicationConditionEvaluator } from "../src/types";
 
 const from = "2027-01-04T00:00:00Z";
@@ -146,5 +146,36 @@ it.each(["; ", ". "])("retains the new weekday dose after %s and guards that ins
       const due = nextDueDosesDetailed(dosage, week).filter(d => d.time < "2027-01-11");
       expect(due.map(d => d.time.slice(8, 10))).toEqual(dizzy ? ["04"] : ["04", "05"]);
     }
+  }
+});
+
+it("retains both weekday clocks and their shared hold under a forwarding Action provider", () => {
+  const source = "Take 1 tablet at 08:00 on Monday and 2 tablets at 20:00 on Tuesday, hold if dizzy.";
+  const original = getInstructionActionLocaleAdapter("en");
+  const seen: string[] = [];
+  try {
+    registerInstructionActionLocaleAdapter({ ...original, parseConditionPersistence(body) {
+      seen.push(body);
+      return original.parseConditionPersistence!(body);
+    } });
+    const p = parseSig(source, { locale: "en" });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+      toFhirR5Dosages(p.fhirNext)]) {
+      const dosage = JSON.parse(JSON.stringify(view));
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(m => m.schedule?.recurrence?.dayOfWeek)).toEqual([["mon"], ["tue"]]);
+      expect(rows.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      for (const dizzy of [true, false]) {
+        const evaluateCondition: MedicationConditionEvaluator = condition => evaluateMedicationCondition(condition, { dizzy });
+        const week = { ...query, durationValue: 7, evaluateCondition };
+        expect(calculateTotalUnits({ ...week, dosage }).totalUnits).toBe(dizzy ? 0 : 3);
+        const due = nextDueDosesDetailed(dosage, week).filter(d => d.time < "2027-01-11");
+        expect(due.map(d => d.time.slice(8, 16))).toEqual(dizzy ? [] : ["04T08:00", "05T20:00"]);
+      }
+    }
+  } finally {
+    registerInstructionActionLocaleAdapter(original);
   }
 });
