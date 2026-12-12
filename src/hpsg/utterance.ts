@@ -3986,22 +3986,33 @@ export function parallelGuardOwnership(local: HpsgSign, other: HpsgSign): boolea
   return displaced;
 }
 
-/** Each administration may supply its own Method, Site and Time
- * without specifying a numeric Amount. A shared Method, a nominal
+/** A complete administration can select either its own measured
+ * Amount or a coded Site together with its own Time. A shared Method, a nominal
  * Site or a Time borrowed from an adjacent command is insufficient. */
-function independentlyTimedSite(sign: HpsgSign): boolean {
+function independentlyTimedRecipient(sign: HpsgSign): boolean {
   const { head, valence, cont } = sign.synsem;
   const { method, schedule } = head, site = valence.site;
-  if (!site?.coding?.code || !site.range || site.coordination || site.lateralComplement ||
-      site.locationOnly || site.attachmentClass === "procedure" || method?.headClass !== "administration" ||
+  const binding = head.dose?.actionBinding;
+  if (method?.headClass !== "administration" ||
       !schedule?.sourceRanges?.length || !independentlyTimed(sign) || valence.instructionCondition ||
       cont.guard || cont.condition || cont.clinicalAdjunct || sign.tokens[0].parenthesis) return false;
   const selected = selectedDirectiveClosure(sign);
   if (!selected.closed || selected.heads.length !== 1) return false;
   const { head: verb, frame } = selected.heads[0];
   const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
-  if (frame.polarity || frame.modality || !selectedActionOwnsMethod(frame, method) ||
-      site.range.start < verb.end || site.range.end > end) return false;
+  if (site) {
+    if (!site.coding?.code || !site.range || site.coordination || site.lateralComplement ||
+        site.locationOnly || site.attachmentClass === "procedure" ||
+        site.range.start < verb.end || site.range.end > end) return false;
+  } else {
+    const range = binding?.argument.span;
+    if (!binding || !range || binding.preparation || binding.administration || binding.nominal ||
+        !binding.argument.quantity || binding.argument.role !== AdviceArgumentRole.Amount ||
+        range.start < verb.end || range.end > end || !head.dose?.unit || head.dose.defaulted ||
+        selectedActionOrigin(binding.frame) !== selectedActionOrigin(frame) ||
+        frame.args.indexOf(binding.argument) < 0 || method.requiresPreparation) return false;
+  }
+  if (frame.polarity || frame.modality || !selectedActionOwnsMethod(frame, method)) return false;
   for (const range of schedule.sourceRanges)
     if (range.start < verb.end || range.end > end) return false;
   return frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span && arg.span.start >= verb.end);
@@ -4011,7 +4022,7 @@ function independentlyTimedSite(sign: HpsgSign): boolean {
  * the ranked forest and in the ordinary binary production. */
 function juxtapositionOperand(sign: HpsgSign): boolean {
   return independentlyTimedAmount(sign) || independentlyTargetedCadence(sign) ||
-    qualifiedMeasuredDirective(sign) || independentlyTimedSite(sign);
+    qualifiedMeasuredDirective(sign) || !!sign.synsem.valence.site && independentlyTimedRecipient(sign);
 }
 
 function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
@@ -4020,7 +4031,16 @@ function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   const first = a ? memberSigns.get(a)! : left, second = b ? memberSigns.get(b)! : right;
   const from = doseSource(first), to = doseSource(second);
   if (!from || !to) {
-    if (!independentlyTimedSite(first) || !independentlyTimedSite(second)) return false;
+    if (!independentlyTimedRecipient(first) || !independentlyTimedRecipient(second)) return false;
+    if (!first.synsem.valence.site || !second.synsem.valence.site) {
+      // The same Method and position can restate a single application,
+      // adding its Site to the measured administration.
+      const a = first.synsem.head, b = second.synsem.head;
+      return a.method!.verb !== b.method!.verb ||
+        !equalStructuredValues(a.schedule!.when, b.schedule!.when) ||
+        !equalStructuredValues(a.schedule!.timeOfDay, b.schedule!.timeOfDay) ||
+        !equalStructuredValues(a.schedule!.dayOfWeek, b.schedule!.dayOfWeek);
+    }
     const leftSite = first.synsem.valence.site!.coding!, rightSite = second.synsem.valence.site!.coding!;
     return leftSite.system !== rightSite.system || leftSite.code !== rightSite.code;
   }
