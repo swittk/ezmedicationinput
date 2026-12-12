@@ -787,8 +787,13 @@ function timeAlternativeAntecedent(member: HpsgUtteranceMember): boolean {
 /** The selected weekday must still supply the scheduled Calendar field. */
 function scheduledWeekday(s: HpsgSynsem): TextRange | undefined {
   const days = s.head.schedule?.dayOfWeek;
-  if (days?.length) return s.valence.temporal?.constraints?.find(day =>
-    !day.owner && day.value.dayOfWeek === days)?.sourceRange;
+  if (!days?.length) return undefined;
+  // A weekday can already fill the explicit administration’s own Time
+  // slot. A different action cannot lend its calendar to this choice.
+  const binding = s.head.dose?.actionBinding;
+  return s.valence.temporal?.constraints?.find(day =>
+    day.value.dayOfWeek === days && (!day.owner || day.selectedScope === "administration" &&
+      day.owner === (binding?.administration ?? binding?.frame)))?.sourceRange;
 }
 
 /** Each conjunct selects a weekday domain and its own Event or Clock. */
