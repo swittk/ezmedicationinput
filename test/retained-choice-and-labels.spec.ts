@@ -1,12 +1,25 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  AdviceForce, buildInstructionGraphExtension, formatSig, hasUntranslatedText, importCanonicalCourse,
-  toFhirR5Dosages, withPrimitiveTranslation, type CanonicalInstructionGraph
+  AdviceForce, FhirPeriodUnit, withPrimitiveTranslation, buildInstructionGraphExtension,
+  calculateTotalUnits, formatSig, hasUntranslatedText, importCanonicalCourse,
+  nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages, type CanonicalInstructionGraph
 } from "../src/index";
 
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
-describe("Detached role and method wording", () => {
+const views = (parsed: ReturnType<typeof parseSig>) => [
+  fresh(parsed.meta.canonical.course!),
+  fresh(toFhirR5Dosages(parsed.fhir, parsed.course)),
+  fresh(parsed.fhirNext)
+];
+const query = {
+  from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 4,
+  frequencyDefaults: { byFrequency: { "freq:2/d": ["08:00", "20:00"] } }
+};
+
+
+describe("Detached qualifications and counted changes", () => {
+  const day = FhirPeriodUnit.Day;
   const fmt = (input: Parameters<typeof formatSig>[0], locale: string) =>
     formatSig(input, "long", { locale, realizationMode: "normalized" });
   const one = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
@@ -36,6 +49,30 @@ describe("Detached role and method wording", () => {
     for (const input of [row, fresh(importCanonicalCourse(row))]) {
       expect(fmt(input, "en")).toContain(text);
       expect(hasUntranslatedText(input, "en")).toBe(true);
+    }
+  });
+
+  it("ends the retained choice at the third increased dose and resumes the maintenance clock", () => {
+    const p = parseSig("Take 1 tablet twice daily 30 minutes before or 1 hour after breakfast at 20:00 for 7 days, " +
+      "then increase only the 20:00 dose to 2 tablets for 3 doses, then take 1 tablet daily");
+    for (const dosage of views(p)) for (const [branch, morning] of [["branch-1", "07:30"], ["branch-2", "09:00"]]) {
+      const selected = importCanonicalCourse(dosage).stages[0].administrations.find(item => item.choice);
+      expect(selected?.choice?.groupId).toBeTruthy();
+      const options = { ...query, limit: 22, eventClock: { CM: "08:00", PCM: "08:00", ACM: "08:00" },
+        alternativeChoices: { [selected!.choice!.groupId]: branch } };
+      const expected = [];
+      for (let date = 1; date <= 12; date++) {
+        const prefix = "2027-01-" + (date < 10 ? "0" : "") + date + "T";
+        if (date <= 10) expected.push([prefix + morning + ":00+00:00", 1]);
+        expected.push([prefix + "20:00:00+00:00", date >= 8 && date <= 10 ? 2 : 1]);
+      }
+      const details = nextDueDosesDetailed(dosage, options);
+      expect(details.map(item => [item.time, item.administration.amounts?.[0].quantity?.value])).toEqual(expected);
+      expect(nextDueDoses(dosage, options)).toEqual(expected.map(item => item[0]));
+      const tail = { ...options, from: "2027-01-11T00:00:00Z", limit: 2 };
+      expect(nextDueDoses(dosage, tail)).toEqual(expected.slice(-2).map(item => item[0]));
+      expect(calculateTotalUnits({ ...options, dosage, durationValue: 12, durationUnit: day }))
+        .toMatchObject({ totalUnits: 25, unit: "tab", quantityKind: "scheduled" });
     }
   });
 });
