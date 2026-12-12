@@ -109,6 +109,23 @@ export function compoundDoseUnitAt(
   terminalUnit?: (index: number, surface: string) => string | undefined
 ): { unit: string; end: number } | undefined {
   if (!quantityTokenAvailable(context, start)) return undefined;
+  // A registered spelling can occupy several adjacent words. Only use
+  // the authored surface, never translated tokens or a gap in the source.
+  const units = context.options?.unitMap;
+  if (units && context.tokens[start].kind === LexKind.Word) {
+    const { tokens } = context;
+    let surface = tokens[start].sourceText ?? tokens[start].original;
+    let declared: { unit: string; end: number } | undefined;
+    for (let end = start + 1; quantityTokenAvailable(context, end); end++) {
+      const token = tokens[end];
+      if (token.kind !== LexKind.Word || tokens[end - 1].sourceEnd !== token.sourceStart) break;
+      surface += token.sourceText ?? token.original;
+      if (!Object.prototype.hasOwnProperty.call(units, surface.toLowerCase())) continue;
+      const unit = normalizeUnit(surface, context.options);
+      if (unit) declared = { unit, end: end + 1 };
+    }
+    if (declared) return declared;
+  }
   const definitions = compoundDoseUnitsByHead.get(normalizeTokenLower(context.tokens[start]));
   if (!definitions) return undefined;
   for (const definition of definitions) {
