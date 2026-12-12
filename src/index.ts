@@ -1349,6 +1349,12 @@ function defaultFormatOptions(options?: FormatBatchOptions, separator?: string):
   return result;
 }
 
+// A verified standalone instruction has no method, route, site, dose
+// or timing whose decoding depends on the preview locale. Keep the clause
+// only. Wording, including registered callbacks, belongs to the current call.
+let instructionPreviews = new WeakMap<EzDosage, CanonicalSigClause>();
+let instructionPreviewCount = 0;
+
 export function formatSig(
   input: FhirDosage | FhirR6DosageInstructionInput | readonly EzDosage[] | CanonicalCourse | CanonicalAdministration,
   style: "short" | "long" = "short",
@@ -1369,6 +1375,14 @@ export function formatSig(
     return formatCanonicalCourse(r6PreviewCourse(oneOrCourse), style, options);
   }
   const dosage = oneOrCourse as EzDosage;
+  if (options?.realizationMode === "normalized" && nativeTargetVocabulary()) {
+    const known = instructionPreviews.get(dosage);
+    if (known) {
+      const localization = resolveSigLocalization(options.locale, options.i18n);
+      if (!hasClauseFormatOverride(localization, style))
+        return formatCanonicalClause(known, style, localization, options);
+    }
+  }
   const { text: originalText, agreement } = dosageNarrativeEvidence(dosage);
   const edit = sourceDisplayEdit(dosage, originalText);
   if (typeof edit === "string" && options?.realizationMode === "roundtrip") return edit;
@@ -1401,6 +1415,14 @@ export function formatSig(
         const clause = deserializeCanonicalContext(dosage, options);
         if (clause.instructionGraph?.actions.length && clause.instructionGraph.coverage?.complete) {
           markOriginalGraphSource(dosage, clause, options);
+          if (nativeTargetVocabulary()) {
+            if (instructionPreviewCount === 16) {
+              instructionPreviews = new WeakMap();
+              instructionPreviewCount = 0;
+            }
+            instructionPreviews.set(dosage, clause);
+            instructionPreviewCount++;
+          }
           return formatCanonicalClause(clause, style, localization, options);
         }
       }

@@ -12907,6 +12907,25 @@ describe("Selected conditional and temporal provider capabilities", () => {
       }
     } finally { api.registerInstructionActionLocaleAdapter({ ...previous, locale, governedTimeLabel: previous.governedTimeLabel }); }
   });
+  it("keeps bilingual R5 advice and the complete custom callback live after a normalized preview", () => {
+    const wire = JSON.parse(JSON.stringify(api.parseSig("May cause drowsiness").fhir));
+    const before = structuredClone(wire);
+    expect(api.formatSig(wire, "long", { locale: "en" })).toBe("May cause drowsiness.");
+    expect(api.formatSig(wire, "long", { locale: "th" })).toContain("อาจทำให้ง่วงซึม");
+    let calls = 0;
+    const custom = api.formatSig(wire, "long", { locale: "en", i18n: { formatLong(context) {
+      calls++;
+      expect(context.clause.instructionGraph?.actions[0].predicate.lemma).toBe("cause");
+      expect(context.defaultText).toBe("May cause drowsiness.");
+      expect(context.formatDefault("long")).toBe(context.defaultText);
+      return "This medicine may make you sleepy.";
+    } } });
+    expect(calls).toBe(1);
+    expect(custom).toBe("This medicine may make you sleepy.");
+    expect(api.formatSig(wire, "long", { locale: "en" })).toBe("May cause drowsiness.");
+    expect(wire).toStrictEqual(before);
+  });
+
   it("keeps site recognition live after previewing an immutable R6 course", () => {
     const wire = JSON.parse(JSON.stringify(api.parseSig("Instill 1 drop into both eyes twice daily").fhirNext));
     const before = structuredClone(wire);
