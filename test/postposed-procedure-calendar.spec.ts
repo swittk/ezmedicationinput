@@ -128,3 +128,88 @@ it("keeps a plain Friday exclusion on the rinse while the measured application r
     expect(calculateTotalUnits({ dosage, ...week }).totalUnits).toBe(14);
   }
 });
+
+it.each([".", ",", ";", ""])("selects the procedure and the measured preparation with delimiter '%s'", mark => {
+  const source = "Shake well" + mark + " Pour 2 mL into the palm" + mark +
+    " Rub into the scalp" + mark + " then rinse the arm twice daily as needed" + mark +
+    " Skip on Sunday if pulse <60.";
+  for (const view of views(source)) {
+    const { stages } = importCanonicalCourse(JSON.parse(JSON.stringify(view)));
+    expect(stages).toHaveLength(2);
+    const [a] = stages[0].administrations, [b] = stages[1].administrations;
+    expect(a.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(a.target?.text).toBe("scalp");
+    expect(a.asNeeded).toBeFalsy();
+    expect(a.conditionTarget).toBeUndefined();
+    const first = a.syntax!.instructionGraph!.actions;
+    expect(first.map(f => f.predicate.lemma)).toEqual(["shake", "pour", "rub"]);
+    expect(first[0].args).toEqual([expect.objectContaining({ role: "manner", text: "well" })]);
+    expect(first[1].args.some(arg => arg.role === "manner")).toBe(false);
+    const graph = b.syntax!.instructionGraph!;
+    expect(graph.actions.map(f => f.predicate.lemma)).toEqual(["rinse", "withhold-administration"]);
+    expect(b.target?.text).toBe("arm");
+    expect(b.asNeeded).toBe(true);
+    expect(b.amounts?.length ?? 0).toBe(0);
+    expect(b.conditionTarget?.excludedWeekdays).toEqual(["sun"]);
+    const then = graph.relations?.find(r => r.kind === "then");
+    if (mark) {
+      const at = source.indexOf("Skip") - 2;
+      expect(then).toMatchObject({ fromActionIndex: 0, toActionIndex: 1, text: mark, span: { start: at, end: at + 1 } });
+    } else expect(then).toBeUndefined();
+    for (const pulse of [50, 70]) {
+      const consulted = new Set<string>();
+      const evaluateCondition: MedicationConditionEvaluator = (condition, at) => {
+        if (at < "2027-01-11") consulted.add(at.slice(0, 10));
+        return evaluateMedicationCondition(condition, { pulse });
+      };
+      const times = nextDueDosesDetailed(b, { ...week, evaluateCondition }).filter(d => d.time < "2027-01-11");
+      expect([...consulted]).toEqual(["2027-01-10"]);
+      expect(times).toHaveLength(pulse === 50 ? 12 : 14);
+    }
+  }
+});
+
+it("keeps a following withholding predicate out of the as-needed reason", () => {
+  const source = application + " then rinse the arm twice daily as needed Hold if dizzy.";
+  for (const view of views(source)) {
+    const { stages } = importCanonicalCourse(JSON.parse(JSON.stringify(view)));
+    expect(stages).toHaveLength(2);
+    const [rinse] = stages[1].administrations;
+    expect(rinse.asNeeded).toBe(true);
+    expect(rinse.syntax?.instructionGraph?.actions.map(f => f.predicate.lemma)).toEqual(["rinse", "hold"]);
+    expect(rinse.syntax?.instructionGraph?.relations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "if", toActionIndex: 1, text: "if dizzy" })
+    ]));
+    expect(rinse.conditionTarget?.condition).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy" } });
+  }
+});
+
+it.each(["Hold on Friday", "Hold if dizzy", "Hold on ice"])("honors the complete configured reason %s", text => {
+  const coding = { system: "urn:clinic", code: "special", display: text };
+  const p = parseSig("Take 1 tablet twice daily as needed " + text + ".", {
+    locale: "en", prnReasonMap: { [text]: { text, coding } }
+  });
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const [row] = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations;
+    expect(row.syntax?.prn?.reason).toMatchObject({ text, coding });
+    expect(row.predicate).toBeUndefined();
+    expect(row.excludedWeekdays?.length ?? 0).toBe(0);
+    expect(row.syntax?.instructionGraph?.actions.length ?? 0).toBe(0);
+  }
+});
+
+it("requires calendar evidence before interpreting a following nominal as a withholding day", () => {
+  for (const text of ["Hold", "Hold on ice", "Hold yours"]) {
+    for (const view of views("Take 1 tablet twice daily as needed " + text + ".")) {
+      const [row] = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations;
+      expect(row.syntax?.instructionGraph?.actions.length ?? 0).toBe(0);
+      expect(row.excludedWeekdays?.length ?? 0).toBe(0);
+    }
+  }
+  for (const view of views("Take 1 tablet twice daily as needed Hold on Friday.")) {
+    const [row] = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations;
+    expect(row.excludedWeekdays).toEqual(["fri"]);
+    expect(row.syntax?.prn?.reason).toBeUndefined();
+    expect(calculateTotalUnits({ dosage: row, ...week }).totalUnits).toBe(12);
+  }
+});
