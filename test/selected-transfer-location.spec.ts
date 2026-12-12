@@ -25,6 +25,8 @@ it.each([
     const label = formatSig(view, "long", { locale });
     expect(label.split(vessel)).toHaveLength(2);
     expect(label.split(measure)).toHaveLength(2);
+    const translated = formatSig(view, "long", { locale: locale === "en" ? "th" : "en", realizationMode: "normalized" });
+    expect(translated.split(locale === "en" ? "ถ้วย" : "cup")).toHaveLength(2);
   }
 });
 
