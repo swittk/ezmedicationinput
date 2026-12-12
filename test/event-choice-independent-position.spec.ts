@@ -1743,8 +1743,9 @@ describe("dose ownership across clocks and delayed repeats", () => {
         const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
         expect(th.match(/5\s*(?:มิลลิลิตร|มล)/g)).toHaveLength(1);
         expect(th).toContain("ยาเอ");
-        expect(nextDueDosesDetailed(input, { ...week, limit: 3 }).map(d => d.time))
-          .toEqual(["2027-01-04T00:00:00+00:00"]);
+        const due = nextDueDosesDetailed(input, { ...week, limit: 3 });
+        expect(due.map(d => d.time)).toEqual(["2027-01-04T00:00:00+00:00"]);
+        expect(due[0].administration.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
         expect(input).toStrictEqual(before);
       }
     }

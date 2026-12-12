@@ -115,3 +115,20 @@ it("keeps earlier records in rolling limits without spending a delayed phase's t
     }
   }
 });
+
+it("does not spend the delayed count when the rolling limit still allows one tablet", () => {
+  const course: CanonicalCourse = { kind: "course", stages: [
+    { administrations: [{ kind: "administration", amounts: amounts(1), delayMinutes: 30,
+      schedule: { recurrence: { count: 2 } },
+      limits: [{ scope: "period", amount: { value: 3, unit: "tab" }, period: { value: 24, unit: "h" } }] }] },
+    { administrations: [once(4, 20)] }
+  ], cycleInterval: { value: 7, unit: "d" }, cycleCount: 2 };
+  const projected = projectCanonicalCourse(course);
+  const options = { orderedAt: "2027-01-02T08:00:00Z", from: "2027-01-02T08:25:00Z", timeZone: "UTC",
+    priorDoseTimes: ["2027-01-02T08:15:00Z", "2027-01-02T08:20:00Z"], limit: 5 };
+  const expected = ["2027-01-02T08:30:00+00:00", "2027-01-09T08:30:00+00:00"];
+  for (const input of [course, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+    expect(nextDueDoses(input, options)).toEqual(expected);
+    expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(expected);
+  }
+});

@@ -968,7 +968,7 @@ describe("FULL622901 complete Until clock wording", () => {
         const endpoints = take.args.filter(argument => argument.relation === AdviceRelation.Until);
         expect(endpoints).toHaveLength(1); expect(endpoints[0].text).toBe(fixture.endpoint);
         const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-        const until = text.match(/\buntil\b([^.;]*)/iu);
+        const until = text.match(/\buntil\b((?:[ap]\.m\.|[^.;])*)/iu);
         expect(until).not.toBeNull();
         expect(until![1]).toMatch(/\b(?:08:00(?::00)?|8(?::00)?\s*am)\b(?![\d:]|\s*p\.?m\.?\b)/iu);
         if (fixture.weekday) expect(until![1]).toMatch(/\bmonday\b/iu);

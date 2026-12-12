@@ -925,6 +925,7 @@ describe("FULL622901 complete timing and successor owners", () => {
         expect(alternatives[0]).not.toMatch(locale === "en"
           ? /\b(?:not|no|omit|skip|except|without|avoid)\b|n['’]t\b/iu : /ไม่|งด|ห้าม|เว้น/u);
         expect(alternatives[0]).not.toMatch(locale === "en" ? /\b(?:before|after)\b/iu : /ก่อน|หลัง/u);
+        expect(alternatives[0]).not.toMatch(/\d+\s*(?:นาที|ชั่วโมง|minutes?\b|hours?\b)/iu);
         const choicePrefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
         for (const option of alternatives) {
           const doseScope = text.split(choicePrefix)[0] + " " + option;
