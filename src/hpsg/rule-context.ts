@@ -206,7 +206,7 @@ export interface HpsgClauseContext {
       entries: readonly { sign?: HpsgSign }[];
     }>;
     /** Interior starts that still owe an argument to an earlier selected head. */
-    argumentSuccessors?: Map<number, { origin: AdviceFrame; conditionEnd?: number }>;
+    argumentSuccessors?: Map<number, { origin: AdviceFrame; requiredEnd?: number }>;
     /** The actual local marker and predicate candidates reused by lexical consumers. */
     conditionMarkerLookahead?: Map<number, IntrinsicConditionMarker | undefined>;
     conditionLookahead?: Map<number, HpsgSign[]>;

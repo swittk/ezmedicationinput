@@ -1399,11 +1399,11 @@ function independentSuccessor(starts: LexicalBoundaries, link: HpsgSign,
 
 /** An interior daughter still owes its governor an argument. The
  * following head is independent. Without an intervening marker it may
- * participate in a wider attachment once its own condition closes. */
+ * participate in a wider attachment once its selected arguments close. */
 function bindArgumentSuccessor(context: HpsgClauseContext, start: number, end: number,
-  origin: AdviceFrame, conditionEnd?: number): void {
+  origin: AdviceFrame, requiredEnd?: number): void {
   const bounds = context.clinicalCache.argumentSuccessors ??= new Map();
-  const dependency = { origin, conditionEnd };
+  const dependency = { origin, requiredEnd };
   for (let i = start; i < end; i++) bounds.set(i, dependency);
 }
 
@@ -1866,6 +1866,27 @@ function observableMaterialBinding(frame: AdviceFrame, next: AdviceFrame, starts
   return false;
 }
 
+/** An abutting command may attach farther left once its own selected
+ * arguments are complete. Its clinical readings need not be identical:
+ * the shortest open dependency is a lower bound for all of them. */
+function earliestArgumentEnd(context: HpsgClauseContext, starts: LexicalBoundaries, start: number,
+  owner: AdviceFrame): number | undefined {
+  let end = start;
+  while (end < context.limit && context.tokens[end].sourceStart < owner.span.end) end++;
+  if (end <= start || context.tokens[end - 1].sourceEnd !== owner.span.end) return;
+  if (end === context.limit) return end;
+  const readings = starts[end];
+  if (!readings?.length) return;
+  if (end + 1 === context.limit && soleSequenceLink(readings)?.synsem.cont.instructionRelationMarkers?.[0]?.implicit)
+    return end;
+  let earliest = context.limit;
+  for (const { sign } of readings) {
+    if (sign?.type !== "medication-guard-phrase" || !sign.synsem.valence.instructionCondition?.clinicalCondition) return;
+    if (sign.span.end < earliest) earliest = sign.span.end;
+  }
+  return earliest;
+}
+
 /** An Action may select a sequence of Times and carry their shared
  * modifier beyond the last individual argument. An interior fragment
  * cannot enter the following independent command and still meet the
@@ -2044,19 +2065,13 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
     const competing = lastDay || precedingSite || coordinator || entrance?.synsem.cont.coordinationMarker;
     // An independent marker separates the two governors. A Calendar
     // can instead abut the following head. In that case allow both
-    // associations after the actual predicate has attached.
+    // associations after the actual local dependencies close.
     const native = canPlanNativeUnification(context.deps);
     if (amount && next.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation && arg.span) &&
         (native || !observableMaterialBinding(frame, next, starts))) {
-      let conditionEnd: number | undefined;
-      if (lastDay) {
-        let position = after;
-        while (position < context.limit && context.tokens[position].sourceStart < next.span.end) position++;
-        const predicate = starts[position]?.[0]?.sign;
-        if (predicate) conditionEnd = laterHoldCondition(context, starts, next, predicate)?.span.end;
-      }
-      if (marker || conditionEnd !== undefined)
-        bindArgumentSuccessor(context, amount.span.start, end, origin, conditionEnd);
+      const requiredEnd = lastDay ? earliestArgumentEnd(context, starts, after, next) : undefined;
+      if (marker || requiredEnd !== undefined)
+        bindArgumentSuccessor(context, amount.span.start, end, origin, requiredEnd);
     } else if (native && !form && !route && !competing) {
       bindArgumentSuccessor(context, first, end, origin);
     }
@@ -8744,7 +8759,7 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
         measuredSiteInterior(context, left)) return undefined;
     const successor = context.clinicalCache.argumentSuccessors?.get(left.span.start);
     if (successor && right.synsem.valence.instructionActions?.length &&
-        (successor.conditionEnd === undefined || right.span.end < successor.conditionEnd)) {
+        (successor.requiredEnd === undefined || right.span.end < successor.requiredEnd)) {
       for (const head of selectedDirectiveClosure(right).heads)
         if (selectedActionOrigin(head.frame) === successor.origin) return undefined;
     }
