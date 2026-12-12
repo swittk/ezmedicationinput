@@ -19,7 +19,7 @@ import {
   parseMedicationDateListAt
 } from "../../date-interpretation";
 import { resolveMedicationInstructionAction, medicationInstructionActionTypedWithholdingTarget, refineMedicationInstructionWithholdingSense } from "../../instruction-action-terminology";
-import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
+import { getMedicationInstructionConcept, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { conditionTokens, intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, otherwiseConditionMarkerAt, guardHasMeasurement } from "../constructions";
 import {
   relationHasGrammarFeature,
@@ -582,6 +582,15 @@ function selectMedicationWithholdingFrame(
         DOSE_TARGET_QUANTIFIERS.has(normalizeTokenLower(token)) ||
         LIST_SEPARATORS.has(normalizeTokenLower(token)) ||
         coordinationConnectorKind(normalizeTokenLower(token)) !== "unknown")) return true;
+    // A registered dose-slot noun is a medication head in its own right
+    // when qualified by an actual clock or a measured event daughter.
+    if (words.length === 1 && !argument.conceptId && !argument.coding && !argument.relation &&
+        DOSE_TARGET_SLOT_HEADS.has(words[0]) && frame.args.some(member =>
+          member.role === AdviceArgumentRole.Time && selectedDirectClock(frame, member))) {
+      const dose = getMedicationInstructionConcept("medication-dose");
+      if (dose && !argument.i18n) selectedReference = { argument, labels: { en: dose.display, ...dose.i18n } };
+      return true;
+    }
     if (words.some(word => {
       const concept = resolveMedicationInstructionConcept(word, context.options)?.code;
       return concept === "medication-dose" || concept === "product";
@@ -692,10 +701,10 @@ function withholdingDoseTarget(
         selectedNominal: Boolean(argument.conceptId || argument.coding?.code || argument.i18n), measuredEvent });
     }
   }
-  // A selected measured Time owns its quantity and event before the enclosing
-  // dose noun. Other wider nominals still precede less-specific Time tokens.
-  nominalSpans.sort((a, b) => Number(Boolean(b.measuredEvent)) - Number(Boolean(a.measuredEvent)) ||
-    a.start - b.start || b.end - a.end);
+  // Visit the enclosing nominal first. Its measured Time is a qualifier at
+  // its own position, so a conjunction in that nominal starts a fresh slot.
+  nominalSpans.sort((a, b) => a.start - b.start || b.end - a.end);
+  const measuredTimes = nominalSpans.filter(span => span.measuredEvent);
   const qualifierTokens = new Set<number>();
   const words = context.tokens.map(normalizeTokenLower);
   let targetLexicon: MedicationConditionLexicalFeatures | undefined;
@@ -705,12 +714,6 @@ function withholdingDoseTarget(
     if (start < 0) continue;
     let end = start;
     while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
-    if (span.measuredEvent) {
-      Object.assign(target, span.measuredEvent);
-      selectors.push({ ...span.measuredEvent });
-      for (let index = start; index < end; index++) qualifierTokens.add(index);
-      continue;
-    }
     // A physical unit establishes quantity, while the generic dose-slot noun
     // does not turn a recognized dotted clock into a numeric dose count.
     const amountAt = (index: number) => {
@@ -733,6 +736,15 @@ function withholdingDoseTarget(
       const token = context.tokens[index];
       if (amount?.span && token.sourceStart >= amount.span.end) amount = amountAt(index);
       if (qualifierTokens.has(index)) continue;
+      const time = measuredTimes.find(t => t.start === token.sourceStart && t.end <= span.end);
+      if (time?.measuredEvent) {
+        Object.assign(target, time.measuredEvent);
+        if (!selector) selectors.push(selector = {});
+        Object.assign(selector, time.measuredEvent);
+        for (let cursor = index; cursor < end && context.tokens[cursor].sourceEnd <= time.end; cursor++)
+          qualifierTokens.add(cursor);
+        continue;
+      }
       if (amount?.span && token.sourceStart >= amount.span.start && token.sourceEnd <= amount.span.end) {
         if (!selector) selectors.push(selector = {});
         selector.dose = amount.quantity;

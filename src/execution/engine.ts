@@ -7727,11 +7727,13 @@ function measuredTargetClock(one: CanonicalAdministration, options: NextDueDoseO
   return clock ? normalizeClock(clock) : undefined;
 }
 
-/** An unallocated conditional weekday hold needs the same confirmation
- * for due doses as for supply. A bounded hold can extend past that day. */
+/** An unresolved clock plus measured event, like an unresolved weekday,
+ * cannot be assigned by choosing one of the scheduled occurrences. */
 function requiresDueAllocation(one: CanonicalAdministration): boolean {
   const target = one.conditionTarget;
-  return !!(target?.durationBounded || target?.condition && target.excludedWeekdays?.length);
+  return !!(target?.durationBounded || target?.condition && (target.excludedWeekdays?.length ||
+    target.timeOfDay?.length && target.when?.length &&
+      (target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined)));
 }
 
 function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDoseOptions,

@@ -50,7 +50,7 @@ import { resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument, weekdayListLabels } from "./instruction-action-locale-adapter";
-import { joinLocalizedTokens, medicationDoseSlotNominalLabels, recurringEventLabels } from "./locale-realization";
+import { clockDoseSlotLabels, joinLocalizedTokens, medicationDoseSlotNominalLabels, recurringEventLabels } from "./locale-realization";
 import {
   BODY_SITE_LOCATIVE_RELATION_ALIASES,
   BODY_SITE_LOCATIVE_RELATION_TOKEN_PARTS,
@@ -86,7 +86,7 @@ import {
   DOSE_TOTAL_NOMINAL_PREFIXES,
   DOSE_UNIT_CONNECTORS,
   isInstructionQuantityNominalConnector,
-  DOSE_TARGET_EVENT_MEMBERS,
+  DOSE_TARGET_SLOT_HEADS, DOSE_TARGET_EVENT_MEMBERS,
   DOSE_TARGET_MERIDIEM_CLOCK_RANGES,
   SUPPLEMENTAL_DOSE_MODIFIERS,
   compactDurationParts,
@@ -3267,6 +3267,41 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     ...(complement?.terminal ? { tailRelationIndex: -1 } : {}),
     ...(temporalAmount ? { ownsAmount: true } : {}) };
 };
+/** A Clock can modify either side of a dose head. An overt conjunction
+ * introduces a new nominal, whose meal modifier stays local to that head. */
+function clockDoseNominal(
+  c: ActionArgumentParseContext, end: number, labels: Record<string, string>
+): AdviceArgument | undefined {
+  const { parts, argumentStart, input, options } = c;
+  const members: SelectedInstructionNominal[] = [];
+  let connector = "";
+  for (let index = argumentStart; index < end;) {
+    const start = index;
+    if (INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[index]))) index++;
+    const left = parseClockAt(parts, index, end);
+    if (left) index += left.tokens.length;
+    if (index >= end) return undefined;
+    const head = key(parts[index++]);
+    const concept = resolveMedicationInstructionConcept(head, options);
+    if (concept ? concept.code !== "medication-dose" : !DOSE_TARGET_SLOT_HEADS.has(head)) return undefined;
+    const right = !left && parseClockAt(parts, index, end);
+    if (right) index += right.tokens.length;
+    const clock = left || right;
+    if (!clock && (!members.length || index < end)) return undefined;
+    const value = clock && (clock.secondsSpecified ? clock.value : clock.value.slice(0, 5));
+    const i18n = value ? clockDoseSlotLabels(value) : labels;
+    members.push({ connector, argument: {
+      role: AdviceArgumentRole.Object, conceptId: "medication-dose", text: sourceFor(parts, start, index, input),
+      normalized: i18n?.en, i18n
+    } });
+    if (index === end) break;
+    connector = key(parts[index++]);
+    if (index === end || coordinationConnectorKind(connector) !== "conjunction") return undefined;
+  }
+  if (members.length === 1) return members[0].argument;
+  const coordinated = coordinateInstructionNominals(sourceFor(parts, argumentStart, end, input), members);
+  return coordinated && { ...coordinated, conceptId: "medication-dose" };
+}
 const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relIndex, duration } = c;
   let durationIndex = duration?.span ? partIndexForAbsoluteSourceStart(parts, duration.span.start, offset) : undefined;
@@ -3312,16 +3347,21 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       const event = resolveEventTimingExpression(eventWords);
       const related = event && relatedEventTimingExpression(eventWords.slice(0, event.length), c.relation);
       const dose = getMedicationInstructionConcept("medication-dose");
-      if (nominalEnd === words.length && slot.timing && !slot.restrictive &&
-          slot.relation === c.relation && related && event && dose) {
+      const plain = nominalEnd === words.length && slot.timing && !slot.restrictive &&
+        slot.relation === c.relation;
+      const clocked = !plain && related && event && relIndex + 1 + event.length === segmentEnd &&
+        dose && clockDoseNominal(c, durationIndex, { en: dose.display, ...dose.i18n });
+      if ((plain || clocked) && related && event && dose) {
         const eventEnd = relIndex + 1 + event.length;
         const quantity = measured.bound
           ? { ...duration.quantity, comparator: measured.bound === "minimum" ? ">=" as const : "<=" as const }
           : duration.quantity;
         return { ownsFrameRelation: true, args: [
-          { role: AdviceArgumentRole.Object, text, normalized: dose.display,
-            i18n: { en: dose.display, ...dose.i18n },
-            span: rangeFor(parts, argumentStart, segmentEnd, offset) },
+          clocked ? { ...clocked, text, span: rangeFor(parts, argumentStart, segmentEnd, offset) } :
+            { role: AdviceArgumentRole.Object, text, normalized: dose.display,
+              ...(words.some(word => DOSE_TARGET_SLOT_HEADS.has(word)) ? { conceptId: dose.code } : {}),
+              i18n: { en: dose.display, ...dose.i18n },
+              span: rangeFor(parts, argumentStart, segmentEnd, offset) },
           { role: AdviceArgumentRole.Time, text: sourceFor(parts, durationIndex, eventEnd, input),
             normalized: event.timing, relation: c.relation, quantity,
             span: rangeFor(parts, durationIndex, eventEnd, offset) }

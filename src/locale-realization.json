@@ -25,6 +25,7 @@
       "amountMaterialDestinationTemplate": "{label}{material} {amount}{destination}"
     }
   },
+  "clockDoseSlot": { "en": "the {clock} dose", "th": "มื้อ {clock} น." },
   "medicationDoseSlotNominals": {
     "MORN": { "en": "the morning dose", "th": "มื้อเช้า" },
     "EVE": { "en": "the evening dose", "th": "มื้อเย็น" },

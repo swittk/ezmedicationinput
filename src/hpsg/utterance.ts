@@ -5946,8 +5946,11 @@ function eventCalendarTargetMatches(
     target.offset === undefined && target.offsetMin === undefined && target.offsetMax === undefined);
   if (target.quantifier === "both") return pair ||
     !!adjunct?.cont.clinicalAdjunct?.condition && deferredWeekdayTarget(member, target);
-  if (target.timeOfDay?.length) return Boolean(schedule.timeOfDay?.length &&
-    schedule.timeOfDay.every(clock => targetSelectsClock(target, clock)));
+  if (target.timeOfDay?.length) {
+    if (!schedule.timeOfDay?.length ||
+        !schedule.timeOfDay.every(clock => targetSelectsClock(target, clock))) return false;
+    if (target.offset === undefined && target.offsetMin === undefined && target.offsetMax === undefined) return true;
+  }
   const clockRange = target.clockRanges?.length && schedule.timeOfDay?.length;
   if (clockRange) {
     const selected = uniqueTargetClock(target, member);

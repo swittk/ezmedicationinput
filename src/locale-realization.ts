@@ -53,6 +53,15 @@ export function joinLocalizedTokens(locale: string | undefined, parts: Array<str
   return parts.filter((part): part is string => Boolean(part?.length)).join(separator);
 }
 
+/** A lexical clock qualifies this dose head without changing the head's code. */
+export function clockDoseSlotLabels(clock: string): Record<string, string> {
+  const labels: Record<string, string> = {};
+  const templates: Record<string, string> = source.clockDoseSlot;
+  for (const locale of Object.keys(templates))
+    labels[locale] = renderLocaleTemplate(templates[locale], { clock });
+  return labels;
+}
+
 /** Labels for an already selected complete medication dose-slot nominal. */
 export function medicationDoseSlotNominalLabels(event: string): Readonly<Record<string, string>> | undefined {
   return MEDICATION_DOSE_SLOT_NOMINALS[event];
