@@ -1,4 +1,8 @@
 import { expect, it } from "vitest";
+import { TIMING_ABBREVIATIONS } from "../src/maps";
+import { FHIR_GTS_TIMING_SYSTEM } from "../src/timing-coding";
+import { ownsProcedureIndication } from "../src/hpsg/action-binding";
+import { calculateTotalUnits, FhirPeriodUnit, nextDueDosesDetailed, toFhirR5Dosages } from "../src";
 import { AdviceArgumentRole, fromFhir, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse } from "../src";
 import { parseInstructionGraphExtension } from "../src/instruction-graph-fhir";
 import { parseClauseSign } from "../src/parser";
@@ -485,26 +489,50 @@ it("keeps a counted PRN procedure on its own site before the separately held cap
 });
 
 it("retains the initial Manner and measured transfer through a final timed PRN procedure", () => {
-  const p = parseSig("Shake well. Pour 2 mL into the palm. " +
-    "Rub into the scalp, then rinse the scalp once daily as needed.", { locale: "en" });
-  for (const input of [p.meta.canonical.course!, JSON.parse(JSON.stringify(p.fhir)),
-    JSON.parse(JSON.stringify(p.fhirNext))]) {
-    const actions = [];
-    let timed = false;
-    for (const stage of importCanonicalCourse(input).stages) {
-      for (const row of stage.administrations) {
-        for (const action of row.syntax?.instructionGraph?.actions ?? []) {
-          actions.push(action);
-          if (action.predicate.lemma === "rinse" && row.target?.text === "scalp" &&
-              row.asNeeded && row.schedule?.recurrence?.frequency === 1 &&
-              row.schedule.recurrence.period === 1 && row.schedule.recurrence.periodUnit === "d") timed = true;
-        }
-      }
-    }
+  const source = "Shake well. Pour 2 mL into the palm. " +
+    "Rub into the scalp, then rinse the scalp once daily as needed.";
+  const p = parseSig(source, { locale: "en" });
+  const { synsem } = parseClauseSign(source, { locale: "en" })!;
+  const transfer = synsem.cont.utterance?.members[0]?.synsem ?? synsem;
+  const rinse = transfer.valence.instructionActions![3];
+  const time = rinse.args.find(a => a.role === AdviceArgumentRole.Time);
+  expect(ownsProcedureIndication(rinse, rinse.args.find(a => a.role === AdviceArgumentRole.Manner)!)).toBe(true);
+  const local = transfer.valence.temporal?.constraints?.find(c => c.owner === rinse &&
+    c.selectedScope === "procedure" && c.argument === time);
+  expect(local?.value).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+  const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+    timeZone: "UTC", limit: 12, durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  for (const sourceView of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const input = JSON.parse(JSON.stringify(sourceView));
+    const stages = importCanonicalCourse(input).stages;
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    expect(row.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(row.target?.text).toBe("scalp");
+    expect(row.asNeeded).toBeUndefined();
+    expect(row.schedule?.recurrence).toBeUndefined();
+    const actions = row.syntax!.instructionGraph!.actions;
     expect(actions.map(a => a.predicate.lemma)).toEqual(["shake", "pour", "rub", "rinse"]);
     expect(actions[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Manner, text: "well" }));
     expect(actions[1].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Amount, text: "2 mL" }));
     expect(actions[1].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Destination, text: "the palm" }));
-    expect(timed).toBe(true);
+    expect(actions[2].args.map(a => a.role)).toEqual([AdviceArgumentRole.Site]);
+    expect(actions[3].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Site, text: "the scalp" }));
+    const clock = actions[3].args.find(a => a.role === AdviceArgumentRole.Time);
+    expect(clock).toMatchObject({ text: "once daily", coding: { system: FHIR_GTS_TIMING_SYSTEM, code: "QD" } });
+    expect(TIMING_ABBREVIATIONS[clock!.coding!.code!.toLowerCase()])
+      .toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(actions[3].args).toContainEqual(expect.objectContaining({
+      role: AdviceArgumentRole.Manner, text: "as needed", asNeeded: true
+    }));
+    for (const action of actions) for (const arg of action.args) {
+      expect(source.slice(arg.span!.start, arg.span!.end)).toBe(arg.text);
+      if (action !== actions[3] || arg.role !== AdviceArgumentRole.Manner) expect(arg.asNeeded).toBeUndefined();
+    }
+    expect(nextDueDosesDetailed(input, query)).toEqual([]);
+    expect(() => calculateTotalUnits({ dosage: input, ...query }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
