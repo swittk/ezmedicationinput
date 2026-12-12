@@ -39,6 +39,9 @@ interface LocalChartDomains {
   /** A signed prefix before an overt marker with no possible right
    * operand. The original chart still owns every lexical ending. */
   fragmentEnd?: number;
+  /** Keep a local link competition intact until it releases the scope
+   * needed by the ranked root. */
+  deferRank?: boolean;
   /** Lexical variants offered only under a complete ownership proof. */
   provisional?: { signs: readonly HpsgSign[]; discard(): void };
   /** On failed ownership a grammar may release one further local
@@ -84,6 +87,11 @@ export interface HpsgLexicalClosure<TContext> {
   incidentDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): LocalChartDomains | undefined;
   /** Closed members whose native competition can finish before the utterance joins. */
   independentMembers?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): LocalChartDomains | undefined;
+  /** Necessary daughter capacity for a grammar-ranked root. Retry the
+   * original competition when no complete preferred witness survives. */
+  rankGoal?(candidates: readonly LiveDaughter[], starts: readonly (readonly LiveDaughter[] | undefined)[],
+    ends: readonly (readonly LiveDaughter[] | undefined)[], limit: number):
+    { supports(sign: HpsgSign): boolean; owns(root: HpsgSign): boolean } | undefined;
   /** Whether a lexical ending supports speculative whole-root constraints. */
   closedEnding?(entries: readonly LiveDaughter[]): boolean;
   /** Restrict retained construction results to the native grammar and
@@ -2319,9 +2327,12 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const lexicalDomains: LocalChartDomains | undefined = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size
     ? resolve ? independent ?? argumentsBound?.domains ?? lexicalClosure?.directiveDomains?.(context, byStart)
       : lexicalClosure?.stagedDirectiveDomains?.(context, byStart) : undefined;
-  let incident = options.bestOnly && projectRootRanks && resolve && !lexicalDomains?.provisional &&
+  const nativeScope = options.bestOnly && projectRootRanks && resolve && !lexicalDomains?.provisional &&
     !lexicalDomains?.completeProduct && !lexicalDomains?.broaden && !lexicalDomains?.fragmentEnd &&
-    lexicalClosure?.retainsDeductions?.(context, grammar) ? lexicalClosure.incidentDomains?.(context, byStart) : undefined;
+    lexicalClosure?.retainsDeductions?.(context, grammar);
+  let incident = nativeScope ? lexicalClosure?.incidentDomains?.(context, byStart) : undefined;
+  const goal = nativeScope && argumentsToBind
+    ? lexicalClosure?.rankGoal?.(argumentsToBind, byStart, byEnd, limit) : undefined;
   let provisionalFloor = lexicalDomains?.provisional ? agenda.length : undefined;
   if (lexicalDomains?.provisional) for (const sign of lexicalDomains.provisional.signs) enqueue(sign);
   const makeAcceptance = (): HpsgMotherAcceptance => {
@@ -2487,6 +2498,20 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
   }
 
+  const originalDomains = domains?.deferRank ? undefined : domains;
+  let ranked: LocalChartDomains | undefined;
+  if (goal) {
+    ranked = {
+      ...originalDomains,
+      admits: originalDomains ? originalDomains.admits : () => true,
+      admitsDaughters: (left, right, inventory) => goal.supports(left) && goal.supports(right) &&
+        originalDomains?.admitsDaughters?.(left, right, inventory) !== false,
+      owns: root => goal.owns(root) && originalDomains?.owns(root) !== false,
+      unrestricted: () => false
+    };
+    if (!domains?.deferRank) domains = ranked;
+  }
+
   // Adjacent mothers concatenate lexical paths, so both exterior
   // boundaries must connect even before the first feature equation.
   // Keep every lexical entry live for selection and local binding. A
@@ -2633,7 +2658,11 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           domains = sections;
           paths = staged;
         }
-        if (!domains && incident) {
+        if (ranked && sections === ranked) {
+          ranked = undefined;
+          domains = originalDomains;
+          paths = staged;
+        } else if (!domains && incident) {
           // A failure to establish local ownership says nothing about the
           // enclosing production. Retain its original argument competition.
           if (external || !winner || !incident.owns(winner)) {
@@ -2642,6 +2671,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           } else domains = incident;
           incident = undefined;
         }
+        if (!domains && ranked) domains = ranked;
         if (recordingOrder) lastOrder = orders.get(agenda[agenda.length - 1].sign!)!.created;
         agendaCursor = undo.turn;
         resume = undefined;

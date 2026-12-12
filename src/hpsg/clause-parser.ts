@@ -104,7 +104,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  recipientScope, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
+  recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -5228,6 +5228,11 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       ? new Map(choiceOwners.map((branch, index) => [branch.frame, index]))
       : undefined;
     const native = {
+      // An independent incoming relation may introduce the choice as a
+      // whole only after this narrower domain has released its prefix.
+      deferRank: alternative && opening === closureStart && starts[opening - 1]?.some(({ sign }) =>
+        sign?.type === "connector-sign" && sign.span.end === opening &&
+        sign.synsem.cont.instructionRelationMarkers?.some(m => m.implicit && m.kind === AdviceRelation.Then)),
       admits(start: number, end: number) {
         // The producer for the whole source can connect the two native
         // subcharts. An interior interval cannot repeatedly clone the
@@ -5797,6 +5802,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       guardedCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ?? scheduledProcedureRoot(context, starts, UNIFY_ADJACENT);
   },
   incidentDomains: activityDomains,
+  rankGoal: recipientScopeGoal,
   independentMembers(context, starts) {
     const indicated = context.clinicalCache.indicationSuccessor;
     if (indicated?.procedure || context.clinicalCache.measuredEntrance && canPlanNativeUnification(context.deps)) {

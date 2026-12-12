@@ -4456,6 +4456,62 @@ export function recipientScope(sign: HpsgSign): boolean {
   return true;
 }
 
+type LexicalRow = readonly { sign?: HpsgSign }[] | undefined;
+const enum ScopeRole { Preparation = 1, Recipient = 2, Alternative = 4 }
+
+/** Project only the necessary ordered sources of recipientScope. Additional
+ * recipients, independent support, guards and intervening language can use
+ * arbitrary lexical paths. A role is a capacity, never a selected reading. */
+const requiredScope = [ScopeRole.Preparation, ScopeRole.Recipient, ScopeRole.Alternative, ScopeRole.Recipient];
+
+function scopeCapacity(sign: HpsgSign): number {
+  const { head, cont } = sign.synsem;
+  return (head.dose?.actionBinding?.preparation ? ScopeRole.Preparation : 0) |
+    (head.method ? ScopeRole.Recipient : 0) |
+    (cont.coordinationMarker?.coordination === "disjunction" ? ScopeRole.Alternative : 0);
+}
+
+export function recipientScopeGoal(candidates: LexicalRow, starts: readonly LexicalRow[],
+  ends: readonly LexicalRow[], limit: number) {
+  if (!candidates?.some(entry => entry.sign?.synsem.head.dose?.actionBinding?.preparation)) return;
+  const n = requiredScope.length;
+  const prefix = new Uint8Array(limit + 1);
+  for (let at = 0; at < limit; at++) {
+    const count = prefix[at];
+    for (const { sign } of starts[at] ?? []) if (sign) {
+      const end = sign.span.end;
+      const next = count + Number(!!(requiredScope[count] & scopeCapacity(sign)));
+      if (next > prefix[end]) prefix[end] = next;
+    }
+  }
+  if (prefix[limit] < n) return;
+  const suffix = new Uint8Array(limit + 1);
+  for (let at = limit; at > 0; at--) {
+    const count = suffix[at];
+    for (const { sign } of ends[at] ?? []) if (sign) {
+      const start = sign.span.start;
+      const next = count + Number(!!(requiredScope[n - count - 1] & scopeCapacity(sign)));
+      if (next > suffix[start]) suffix[start] = next;
+    }
+  }
+  function supports(sign: HpsgSign) {
+    const first = prefix[sign.span.start], after = n - suffix[sign.span.end];
+    if (first >= after) return true;
+    const u = sign.synsem.cont.utterance;
+    if (!first) {
+      const prep = u?.members[0];
+      const source = prep?.synsem ?? sign.synsem;
+      if (prep?.choice || !source.head.dose?.actionBinding?.preparation || source.valence.site) return false;
+    }
+    if (u) return u.members.length >= after - first ||
+      u.members.length + 1 === after - first &&
+      (u.pending?.kind === "alternative" || u.links.some(link => link.kind === "alternative"));
+    // A clause can supply a single member, or the marker itself.
+    return after === first + 1 && !!(scopeCapacity(sign) & requiredScope[first]);
+  }
+  return { supports, owns: recipientScope };
+}
+
 /** The same lexical licenses admit a possible juxtaposition in
  * the ranked forest and in the ordinary binary production. */
 function juxtapositionOperand(sign: HpsgSign): boolean {
