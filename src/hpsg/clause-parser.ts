@@ -868,8 +868,7 @@ type LexicalBoundaries = readonly (readonly { sign?: HpsgSign }[] | undefined)[]
 /** A compulsory fronted measurement scopes the first command. A fresh
  * signed command past a sentence boundary can still stand independently.
  * A coordinating comma within the same guard is not such a boundary. */
-function measuredConsequentBoundary(context: HpsgClauseContext, starts: LexicalBoundaries): number {
-  const end = frontedGuardEnd(starts);
+function measuredConsequentBoundary(context: HpsgClauseContext, starts: LexicalBoundaries, end: number): number {
   if (!end || !starts[0]?.some(({ sign }) => sign?.span.end === end &&
       sign.synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement")) return 0;
   for (let pos = end; pos < context.limit; pos++) {
@@ -5593,10 +5592,18 @@ function nativePhraseGrammar(context: HpsgClauseContext, grammar: HpsgGrammar<Hp
 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   fragmentDomain(context, starts) {
-    const limit = Math.max(measuredConsequentBoundary(context, starts), measuredProhibitionBoundary(context, starts));
+    const guardEnd = frontedGuardEnd(starts);
+    const limit = Math.max(measuredConsequentBoundary(context, starts, guardEnd), measuredProhibitionBoundary(context, starts));
     return sign => {
       // A governed head or its arguments cannot start inside their directive.
       if (sign.span.start > 0 && sign.span.start < limit) return false;
+      // A noun inside the compulsory predicate is not an independent
+      // treatment site. Preserve full readings and following instructions.
+      const site = sign.synsem.valence.site;
+      if (sign.span.start > 0 && sign.span.start < guardEnd && site?.range &&
+          site.range.end <= context.tokens[guardEnd - 1].sourceEnd &&
+          !sign.synsem.head.method && !sign.synsem.head.dose && !sign.synsem.valence.instructionActions?.length)
+        return false;
       const members = sign.synsem.cont.utterance?.members;
       if (limit > 0 && detachedPostposedCondition(context, starts, sign.span.end,
           members?.[members.length - 1]?.synsem ?? sign.synsem)) return false;

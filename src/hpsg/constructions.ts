@@ -1781,6 +1781,7 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
   const ends = new Set<number>();
   const independentMaxima: IndependentMaximumDaughter[] = [];
+  let signedConsequentEnd: number | undefined;
   const cycles = marker.lexical?.intervalEligibility ? cycleSchedulesForContext(context) : undefined;
   const counted = lexicon.countedAdviceSituation?.(context.state.input.slice(markerEnd));
   if (counted) ends.add(markerEnd + counted.end);
@@ -1868,6 +1869,13 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
       // actual directive prefix licenses it as a consequent head.
       } else if (directive || actionActivityForm(context.tokens, cursor,
           cursor + action.length, action.definition, context.options) !== "nonfinite") {
+        // A sequenced prohibition owns its head and prefix. An unresolved
+        // state cannot absorb it as prose. Keep registered whole predicates
+        // and boundary-dependent modal readings available.
+        if (directive?.polarity === AdvicePolarity.Negate &&
+            !(directive.modality && directive.requiresDirectiveBoundary) &&
+            boundary > start + 1 && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(context.tokens[boundary])))
+          signedConsequentEnd ??= context.tokens[cursor + action.length - 1].sourceEnd;
         let punctuated = false, coordinated = false;
         while (boundary > start + 1) {
           const preceding = normalizeTokenLower(context.tokens[boundary - 1]);
@@ -1894,7 +1902,9 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   // Keep their intrinsic extents; the selected predicate and action daughters
   // determine whether they form a grammatical mother.
   for (const end of ends) {
-    const sign = intrinsicConditionSign(context, start, markerEnd, end, relation, undefined, undefined, independentMaxima);
+    const sign = intrinsicConditionSign(context, start, markerEnd, end, relation,
+      signedConsequentEnd !== undefined && end >= signedConsequentEnd ? "known" : undefined,
+      undefined, independentMaxima);
     const condition = sign?.synsem.valence.instructionCondition;
     if (sign && condition)
       signs.push(sign);
