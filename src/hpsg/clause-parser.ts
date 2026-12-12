@@ -2539,8 +2539,62 @@ function indicatedTransfer(context: HpsgClauseContext, starts: LexicalBoundaries
   };
 }
 
+/** The measured Action selects an ordered sequence of Time arguments.
+ * Each has an overt head and a complete scheduled Event. A neutral
+ * governor may also select the whole coordination from the nominal
+ * edge. A directional head still needs its own local complement. */
+function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBoundaries,
+  owner: AdviceFrame, first: number, boundary: number) {
+  let next = first, entrance = first;
+  const inside = new Map<number, number>();
+  for (const arg of owner.args) {
+    if (arg.role !== AdviceArgumentRole.Time) continue;
+    if (!arg.span || next >= boundary) return;
+    if (next !== first) {
+      let edge = next;
+      for (const { sign } of starts[next] ?? []) {
+        if (!sign || edge > next && edge !== sign.span.end) return;
+        const { eventSyntax, coordinationMarker } = sign.synsem.cont;
+        if (eventSyntax?.kind === "connector" ? eventSyntax.coordination !== "conjunction" :
+            coordinationMarker?.coordination !== "conjunction") return;
+        edge = sign.span.end;
+      }
+      if (edge === next || edge >= boundary) return;
+      next = edge;
+    }
+    let head: HpsgSign | undefined, phrase: HpsgSign | undefined;
+    for (const { sign } of starts[next] ?? []) {
+      if (sign?.type === "event-head-sign" && !head) head = sign;
+      else if (sign?.type === "event-complement-phrase" && !phrase) phrase = sign;
+      else return;
+    }
+    const events = phrase?.synsem.cont.eventSelections;
+    if (!head || !phrase || phrase.span.end > boundary || events?.length !== 1 || events[0].owner ||
+        events[0].representation !== "schedule" || events[0].daughters.length !== 1) return;
+    const nominal = events[0].daughters[0].nominal;
+    if (nominal.start !== head.span.end || nominal.end !== phrase.span.end ||
+        context.tokens[nominal.start].sourceStart !== arg.span.start ||
+        context.tokens[nominal.end - 1].sourceEnd !== arg.span.end) return;
+    const syntax = head.synsem.cont.eventSyntax;
+    if (syntax?.kind !== "head" || syntax.heads.length !== 1) return;
+    const neutral = syntax.heads[0].argumentRelation === AdviceRelation.On;
+    if (neutral && next === first) entrance = nominal.start;
+    for (let i = next + 1; i < nominal.end; i++) {
+      for (const { sign } of starts[i] ?? []) {
+        if (!sign || sign.span.end > nominal.end ||
+            sign.type !== "event-nominal-sign" && sign.type !== "event-modifier-sign" &&
+            sign.type !== "schedule-sign") return;
+      }
+      if (!neutral) inside.set(i, nominal.end);
+    }
+    next = nominal.end;
+  }
+  if (next === first) return;
+  return { inside, entrance, end: next };
+}
+
 /** An independent Method and its own Amount form a source boundary.
- * Keep the full local charts on both sides and both marker transports.
+ * Keep both marker transports and the local argument alternatives.
  * The selected root must re-establish the actual lexical ownership. */
 function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBoundaries,
   indicated?: HpsgClauseContext["clinicalCache"]["indicationSuccessor"]) {
@@ -2596,7 +2650,18 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   }
   const following = boundary > first ? outside : undefined;
   if (!procedure && !following) return;
+  const times = following && canPlanNativeUnification(context.deps) &&
+    measuredEventComplements(context, starts, owner, first, boundary);
   function local(start: number, stop: number) {
+    // The Amount cannot attach a Time ahead of its own Method.
+    // The shared modifier can attach to the full Event sequence
+    // (including a neutral governor's complement) or its Action.
+    if (times && start > next && start < times.end) {
+      if (start < first) return stop <= first;
+      if (stop > times.end && start > times.entrance) return false;
+      const bound = times.inside.get(start);
+      if (bound && stop > bound) return false;
+    }
     return !following || start >= boundary || stop <= boundary ||
       context.tokens[stop - 1].sourceEnd <= following.span.start;
   }
