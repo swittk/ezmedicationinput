@@ -140,3 +140,25 @@ it("keeps the scalp indication separate when two capsule times share the same we
     ]);
   }
 });
+
+it("keeps a shared handwashing instruction with the measured calendar after two times rejoin", () => {
+  const source = "Wash your hands. Take 2 capsules at bedtime and at noon and in the morning on Tuesdays and Thursdays, hold the morning dose on Tuesday.";
+  for (const v of views(source)) {
+    const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.syntax?.site).toBeUndefined();
+      expect(row.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "cap" });
+      expect(row.syntax?.instructionGraph?.actions.find(a => a.predicate.lemma === "wash")?.sourceText)
+        .toBe("Wash your hands");
+    }
+    expect(rows.map(row => row.excludedWeekdays)).toEqual([undefined, ["tue"]]);
+    const options = { ...query, eventClock: { ...query.eventClock, NOON: "12:00" } };
+    const due = nextDueDosesDetailed(v, options).filter(event => event.time < "2027-01-11");
+    expect(due.map(event => event.time)).toEqual([
+      "2027-01-05T12:00:00+00:00", "2027-01-05T22:00:00+00:00",
+      "2027-01-07T08:00:00+00:00", "2027-01-07T12:00:00+00:00", "2027-01-07T22:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...options, dosage: v })).toMatchObject({ totalUnits: 10, unit: "cap" });
+  }
+});
