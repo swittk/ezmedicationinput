@@ -93,3 +93,28 @@ it("preserves the named Tuesday omission after a separate wound instruction", ()
     ]);
   }
 });
+
+it("retains an independent measured calendar after a comma with an Event reading", () => {
+  checkCapsules("Rub into the scalp, then rinse the scalp once daily as needed, Take 2 capsules in the morning and at bedtime on Tuesdays and Thursdays, hold the morning dose on Tuesday.", false);
+});
+
+it("keeps the optional wound rinse separate from the scalp and both scheduled oral doses", () => {
+  const source = "Rub into the scalp, then rinse the wound once daily as needed. " +
+    "Take 2 capsules in the morning and at bedtime on Tuesdays and Thursdays, hold the morning dose on Tuesday.";
+  for (const input of views(source)) {
+    const rows = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(4);
+    const [rub, rinse, morning, bedtime] = rows;
+    expect(rub.syntax?.site?.text).toBe("scalp");
+    expect(rub.asNeeded).toBeFalsy();
+    expect(rinse.syntax?.site?.text).toBe("wound");
+    expect(rinse.asNeeded).toBe(true);
+    for (const dose of [morning, bedtime]) {
+      expect(dose.asNeeded).toBeFalsy();
+      expect(dose.amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "cap" });
+      expect(dose.syntax?.site).toBeUndefined();
+    }
+    expect(morning.excludedWeekdays).toEqual(["tue"]);
+    expect(bedtime.excludedWeekdays).toBeUndefined();
+  }
+});
