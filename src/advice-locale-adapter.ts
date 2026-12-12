@@ -352,6 +352,24 @@ const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
   };
 })();
 
+/** The stock numeric guard starts with bareLead, followed by a comparison.
+ * A replacement guard still owns its complete admission pattern. */
+export function numericGuardMatch(source: string, lexicon: MedicationConditionLexicalFeatures): RegExpExecArray | null {
+  if (lexicon.numericGuard === STOCK_MEDICATION_CONDITIONS.numericGuard &&
+      (!STOCK_MEDICATION_CONDITIONS.bareLead.test(source) || !/[0-9]/u.test(source))) return null;
+  return lexicon.numericGuard.exec(source);
+}
+
+// Stock numeric guard and measurement rules share NUMBER. A registered
+// grammar can instead spell out a quantity or use a different script.
+export function admitsMeasurement(text: string, lexicon: MedicationConditionLexicalFeatures): boolean {
+  return /[0-9]/u.test(text) ||
+    lexicon.measurement !== STOCK_MEDICATION_CONDITIONS.measurement ||
+    lexicon.headlessMeasurement !== STOCK_MEDICATION_CONDITIONS.headlessMeasurement ||
+    lexicon.measurementChange !== STOCK_MEDICATION_CONDITIONS.measurementChange ||
+    lexicon.observationWindow !== STOCK_MEDICATION_CONDITIONS.observationWindow;
+}
+
 const EN_MODALITY: Partial<Record<AdviceModality, string>> = {
   [AdviceModality.May]: "May",
   [AdviceModality.Can]: "Can",

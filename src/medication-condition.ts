@@ -1,4 +1,4 @@
-import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
+import { admitsMeasurement, getAdviceLocaleAdapter, numericGuardMatch } from "./advice-locale-adapter";
 import { MedicationCondition, type FhirDayOfWeek } from "./types";
 import type { HpsgGuardExpression, HpsgGuardFeature } from "./hpsg/signature";
 import lexicalSource from "./hpsg/lexical-classes.json";
@@ -160,7 +160,7 @@ export interface MedicationGuardLeadLexeme {
 export function medicationGuardLeadLexeme(source: string, licensedConsequent = false,
   lexicon = medicationConditionLexicalFeatures()): MedicationGuardLeadLexeme | undefined {
   const explicit = lexicon.guardLead.exec(source);
-  const numeric = lexicon.numericGuard.exec(source);
+  const numeric = numericGuardMatch(source, lexicon);
   const day = lexicon.contextDayGuard.exec(source);
   const circumstance = licensedConsequent ? lexicon.circumstantialGuard.exec(source) : undefined;
   const bare = licensedConsequent ? lexicon.bareLead.exec(source) : undefined;
@@ -215,20 +215,21 @@ export function* namedCycleTreatmentMaxima(
  * head requirements, not measurements with a guessed variable name. */
 export function medicationConditionAtomLexeme(input: string, lexicon = medicationConditionLexicalFeatures()): HpsgGuardFeature {
   const text = input.trim();
-  const observationWindow = text.match(lexicon.observationWindow);
+  const measured = admitsMeasurement(text, lexicon);
+  const observationWindow = measured ? text.match(lexicon.observationWindow) : null;
   const observationHead = observationWindow?.[1] ?? text;
   const dayInvariant = lexicon.contextDayNominal.test(text);
-  if (lexicon.measurementChange.test(observationHead) ||
+  if (measured && lexicon.measurementChange.test(observationHead) ||
       observationWindow && lexicon.measurement.test(observationHead) || dayInvariant) {
     return { expression: { kind: "predicate", value: { kind: "text", text },
       ...(dayInvariant ? { dayInvariant: true as const } : {}) }, licensesBareIf: true };
   }
-  const headless = text.match(lexicon.headlessMeasurement);
+  const headless = measured ? text.match(lexicon.headlessMeasurement) : null;
   if (headless && Number.isFinite(Number(headless[2]))) {
     return { expression: { kind: "measurement-complement", operation: canonicalOperator(headless[1], lexicon),
       value: Number(headless[2]), ...(headless[3] ? { unit: headless[3] } : {}), text } };
   }
-  const numeric = text.match(lexicon.measurement);
+  const numeric = measured ? text.match(lexicon.measurement) : null;
   if (numeric && numeric[1].trim() && Number.isFinite(Number(numeric[3]))) {
     const rawName = numeric[1].trim().replace(lexicon.measurementCopula, "").replace(/\s+/gu, " ").toLowerCase();
     return { expression: { kind: "predicate", value: {
@@ -249,7 +250,7 @@ export function medicationConditionAtomLexeme(input: string, lexicon = medicatio
  * @param source One predicate atom before Boolean coordination.
  */
 export function conditionNegationPrefixLength(source: string, lexicon = medicationConditionLexicalFeatures()): number | undefined {
-  if (lexicon.headlessMeasurement.test(source)) return undefined;
+  if (admitsMeasurement(source, lexicon) && lexicon.headlessMeasurement.test(source)) return undefined;
   const negator = lexicon.negationPrefix.exec(source);
   return negator && negator[0].length < source.length ? negator[0].length : undefined;
 }
@@ -266,6 +267,19 @@ export function conditionSourceLexemes(source: string, start: number, end: numbe
   const text = source.slice(start, end);
   const flags = lexicon.connectors.flags;
   const connectors = new RegExp(lexicon.connectors.source, flags.includes("g") ? flags : flags + "g");
+  let cursor = 0;
+  const appendAtom = (from: number, to: number) => {
+    while (from < to && /\s/u.test(text[from])) from++;
+    while (to > from && /\s/u.test(text[to - 1])) to--;
+    if (to > from) result.push({ start: start + from, end: start + to });
+  };
+  // Only a candidate connective can be internal to a comparison. Retain
+  // the first match and its cursor for the same left-to-right scan.
+  let match = connectors.exec(text);
+  if (!match) {
+    appendAtom(0, text.length);
+    return result;
+  }
   // Provider classifiers describe each connector independently. A local copy
   // keeps global/sticky cursor state out of the registered lexical facts.
   const disjunction = lexicon.disjunction.global || lexicon.disjunction.sticky
@@ -279,16 +293,11 @@ export function conditionSourceLexemes(source: string, start: number, end: numbe
       comparisonSpans.push({ start: operator.index, end: operator.index + operator[0].length });
     }
   }
-  let cursor = 0;
-  const appendAtom = (from: number, to: number) => {
-    while (from < to && /\s/u.test(text[from])) from++;
-    while (to > from && /\s/u.test(text[to - 1])) to--;
-    if (to > from) result.push({ start: start + from, end: start + to });
-  };
-  for (let match = connectors.exec(text); match; match = connectors.exec(text)) {
+  nextConnector: for (; match; match = connectors.exec(text)) {
     // A connective inside one registered comparison remains part of that lexeme.
-    if (comparisonSpans.some(span => match.index >= span.start &&
-        match.index + match[0].length <= span.end)) continue;
+    for (const span of comparisonSpans) {
+      if (match.index >= span.start && match.index + match[0].length <= span.end) continue nextConnector;
+    }
     appendAtom(cursor, match.index);
     if (disjunction !== lexicon.disjunction) disjunction.lastIndex = 0;
     result.push({ start: start + match.index, end: start + match.index + match[0].length,

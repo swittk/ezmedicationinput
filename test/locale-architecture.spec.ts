@@ -3,7 +3,7 @@ import { lexInput } from "../src/lexer/lex";
 import { LexKind } from "../src/lexer/token-types";
 import { parseClauseSign, parseClauseState } from "../src/parser";
 import { resolveCompoundMedicationMethod } from "../src/hpsg/method-lexicon";
-import { medicationGuardLeadLexeme } from "../src/medication-condition";
+import { conditionSourceLexemes, medicationConditionAtomLexeme, medicationGuardLeadLexeme } from "../src/medication-condition";
 import { containsCalendarExclusionCue, matchCalendarExclusion } from "../src/hpsg/rules/condition-rules";
 import { planBoundaries } from "../src/regimen/planner";
 import { parseClockAt } from "../src/hpsg/lexical-classes";
@@ -1064,6 +1064,35 @@ describe("registered calendar cue semantics", () => {
 });
 
 describe("registered guard matcher ownership", () => {
+  it("preserves a registered observation without numerals and its distinct guard lead", () => {
+    const original = getAdviceLocaleAdapter("en");
+    try {
+      registerAdviceLocaleAdapter({ ...original, medicationConditions: {
+        ...original.medicationConditions!,
+        numericGuard: /^provided that\s+/iu,
+        measurementChange: /^blood pressure is falling rapidly$/iu
+      } });
+      const selected = getAdviceLocaleAdapter("en").medicationConditions!;
+      const observation = "blood pressure is falling rapidly";
+      expect(medicationGuardLeadLexeme("provided that " + observation, false, selected))
+        .toMatchObject({ start: 0, end: 14, marker: "if" });
+      expect(medicationConditionAtomLexeme(observation, selected)).toMatchObject({
+        licensesBareIf: true,
+        expression: { kind: "predicate", value: { kind: "text", text: observation } }
+      });
+    } finally { registerAdviceLocaleAdapter(original); }
+  });
+
+  it("preserves trimmed condition spans and separates only connectors outside a comparison", () => {
+    const single = "  fever  ";
+    expect(conditionSourceLexemes(single, 0, single.length)).toEqual([{ start: 2, end: 7 }]);
+    const input = "  SBP less than or equal to 100 or dizzy  ";
+    const spans = conditionSourceLexemes(input, 0, input.length);
+    expect(spans.map(span => [input.slice(span.start, span.end), span.operator])).toEqual([
+      ["SBP less than or equal to 100", undefined], [" or ", "any"], ["dizzy", undefined]
+    ]);
+  });
+
 
   it("retains registered conditions across wording-only replacement", () => {
     const original = getAdviceLocaleAdapter("en");
