@@ -3798,6 +3798,17 @@ export function selectedActionEventsCompatible(
     // Its selected Time cannot simultaneously fill a meal's zero-offset slot.
     if (consumingHead) {
       const daughters = event.daughters;
+      // A measured material governed by an argument-only relation
+      // between the bound preparation and its recipient still needs
+      // an Action owner. It cannot be an independent instruction.
+      if (!event.owner && !event.timing && !event.condition && event.representation === "instruction" &&
+          daughters.length === 1 && event.arguments?.length === 1 && binding?.argument.span &&
+          binding.argument.span.end <= event.source.start && event.source.end <= consumingHead.span.start) {
+        const daughter = daughters[0], argument = event.arguments[0];
+        if (daughter.argumentRelation && !daughter.relation && argument.relation === daughter.argumentRelation &&
+            argument === daughter.nominal.argument && argument.quantity?.unit &&
+            (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance)) return false;
+      }
       for (let d = 0, length = daughters.length; d < length; d++) {
         if (!(d in daughters)) continue;
         const source = daughters[d].immediateSource;

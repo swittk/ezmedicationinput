@@ -20,7 +20,7 @@ import {
 import { BODY_SITE_SOURCE_LEAD_PREFIXES, stripBodySiteSourceLead } from "./body-site-context-terminology";
 import { dottedDoseUnitAt, lexInput } from "./lexer/lex";
 import { LexKind } from "./lexer/token-types";
-import { getPrimarySiteMeaningCandidate, hasRouteMeaning } from "./lexer/meaning";
+import { getPrimarySiteMeaningCandidate, hasEventTimingMeaning, hasRouteMeaning } from "./lexer/meaning";
 import { enforceHouseholdUnitPolicy, normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
@@ -6685,6 +6685,34 @@ function governedResultOwnsHead(
   return false;
 }
 
+/** A single leading measurement can govern a choice of material
+ * nouns. Keep the undivided argument, including an unfamiliar product
+ * beside a declared material. A second quantity needs its own owner. */
+function measuredMediumChoice(
+  parts: Lexeme[], members: readonly { start: number; end: number; connector: string }[],
+  amountEnd: number, input: string, options?: ParseOptions
+): boolean {
+  const end = partIndexAfterAbsoluteSourceEnd(parts, amountEnd, 0);
+  if (end === undefined || end >= members[0].end) return false;
+  const noun = instructionQuantityNominalStart(parts, end, members[0].end);
+  let licensed = false;
+  for (let i = 0; i < members.length; i++) {
+    const member = members[i], start = i ? member.start : noun;
+    if (start >= member.end || i && coordinationConnectorKind(member.connector) !== "disjunction") return false;
+    if (hasEventTimingMeaning(parts[start]) || eventTimingExpressionAt(parts, start)) return false;
+    const head = argumentFromParts(parts, start, member.end, input, undefined, options);
+    if (head?.role === AdviceArgumentRole.Substance || head?.role === AdviceArgumentRole.Material) {
+      licensed = true;
+      continue;
+    }
+    if (!head || !unresolvedObjectArgument(head)) return false;
+    for (let p = start; p < member.end; p++)
+      if (parts[p].kind !== LexKind.Word || hasEventTimingMeaning(parts[p]) ||
+          cadenceBoundaryNominalAt({ tokens: parts, options }, p)) return false;
+  }
+  return licensed;
+}
+
 // A registered medium can include the apparent adjunct. Its authored
 // name may begin after its own vehicle quantity, as in quantifiedEntityArgument.
 function configuredMedium(
@@ -7514,15 +7542,20 @@ export function instructionActionLexicalCandidates(
           const target = relationStart + 1;
           let stop = target + 1;
           while (stop < end && !elapsedArgumentEndsAt(parts, stop, options) &&
+              !(ACTION_COORDINATION_CONNECTORS.has(key(parts[stop])) && heads[stop + 1]?.prefix) &&
               !actionArgumentRelation(key(parts[stop]))) stop++;
           // Establish the nominal daughter before constructing a frame.
           // A calendar or an unlicensed coordination is not a single
           // medium, even when its governor admits a second reading.
-          const simple = argumentCoordinationMembers(parts, target, stop).length === 1;
-          const measure = simple && parseQuantityArgument(parts, target, stop, sourceText, 0, options);
+          const members = argumentCoordinationMembers(parts, target, stop);
+          const measure = parseQuantityArgument(parts, target, members[0]?.end ?? stop, sourceText, 0, options);
+          const shared = members.length > 1 && measure?.quantity?.unit && measure.span?.start === parts[target].sourceStart &&
+            !heads.some(other => other && other.start >= target && other.start < stop) &&
+            measuredMediumChoice(parts, members, measure.span.end, sourceText, options);
+          const simple = members.length === 1;
           const declared = measure && measure.quantity?.unit ? undefined :
             resolveMedicationInstructionConcept(canonicalTokenRange(parts, target, stop), options);
-          const licensed = measure && measure.quantity?.unit ||
+          const licensed = measure && measure.quantity?.unit && (simple || shared) ||
             declared?.role === AdviceArgumentRole.Substance || declared?.role === AdviceArgumentRole.Material;
           const complete = licensed ? buildActionFrame(parts, start, stop, first, sourceText, 0, 0, options, prefix,
             undefined, undefined, undefined, match, routeEndAt, cadence) : undefined;
@@ -7535,7 +7568,7 @@ export function instructionActionLexicalCandidates(
               argument.relation === relation && argument.span?.start === parts[target].sourceStart &&
               argument.span.end === parts[stop - 1].sourceEnd &&
               (argument.conceptId || argument.coding?.code || argument.components?.length ||
-                argument.quantity?.unit && simple &&
+                argument.quantity?.unit && (simple || shared) &&
                 !heads.some(other => other && other.start >= target && other.start < stop)))) {
             governedNominal = complete;
             preparationCadence = cadence;
