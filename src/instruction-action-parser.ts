@@ -7,7 +7,7 @@ import type { CanonicalSourceSpan } from "./types";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./hpsg/nominal-coordination";
 import { parseMedicationDateListAt } from "./date-interpretation";
 import { medicationConditionLexicalFeatures, negatesConditionLead } from "./medication-condition";
-import { RESULT_STATE_I18N, sequenceConnectorEnd, isPerDoseMarker, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
+import { PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, RESULT_STATE_I18N, sequenceConnectorEnd, isPerDoseMarker, eventRelativeTimeAt, courseContinuationDurationAt, compactFrequencyParts, doseComparatorNumberAt, doseComparatorPrefixAt, DOSE_COMPARATOR_PREFIXES, MAXIMUM_COUNT_LEAD_FIRST_TOKENS } from "./hpsg/lexical-classes";
 import { sharedNegativeActionGroupStart, composePreposedContactTheme, licensesPreposedContactTheme } from "./hpsg/constructions";
 import { boundAdviceMaterialReferenceArguments, classifyArgument, hasAdviceArgumentFacts, hasMultipleAdviceArgumentHeads, resolveRegisteredAdditionalInstruction, resolveAdviceMannerModifier, resolveAdviceActionStyleArgument, resolveAdviceNominalArgument, resolveCompoundAdviceNominalEndingAt, resolveCompoundAdviceNominalAt } from "./advice";
 import {
@@ -364,6 +364,14 @@ export function actionMatchAt(
   for (let length = maxSpan; length >= 1; length -= 1) {
     const candidates = actionPhraseCandidates(parts, index, length);
     const map = options?.instructionActionMap;
+    // Both homographs see the same licensed part boundaries even when
+    // the lexer has grouped a quantifier into a single token. Preserve
+    // the priority of exact source and canonical Action spellings.
+    if (map) for (const marker of PAIRED_DOSE_SCOPE_MARKERS) {
+      if (length >= marker.parts.length || lexicalPartsSpan(parts, index, marker.parts) !== length) continue;
+      const declared = marker.parts.join(" ");
+      if (candidates.indexOf(declared) < 0) candidates.push(declared);
+    }
     let selected = map ? resolveMedicationInstructionActionCandidates(candidates, map, afterSequence, length === 1) : undefined;
     // License a configured separable lead on its own spelling first. The
     // other spelling remains available if that interpretation is rejected.

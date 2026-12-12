@@ -94,7 +94,7 @@ import {
 } from "./rules/core-rules";
 import { HpsgClauseContext, type ArgumentExtent, type PendingActivity, tokensAvailable } from "./rule-context";
 import {
-  PAIRED_DOSE_SCOPE_MARKERS, ACTION_SEQUENCE_MARKERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, coordinationConnectorKind,
+  PAIRED_DOSE_SCOPE_MARKERS, lexicalPartsSpan, ACTION_SEQUENCE_MARKERS, CALENDAR_COMPLEMENT_DAY_MODIFIERS, coordinationConnectorKind,
   HARD_SEGMENT_BOUNDARY_TOKENS, NEGATIVE_ACTION_DIRECTIVE_LEADS, isPerDoseMarker, normalizeTokenLower
 } from "./lexical-classes";
 import { relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../relation-terminology";
@@ -155,8 +155,10 @@ function pairedDoseNominals(
     const sites = context.clinicalCache.distributionSites?.get(start);
     if (!sites) continue;
     for (const marker of PAIRED_DOSE_SCOPE_MARKERS) {
-      const tokens = tokensAvailable(context, sign.span.end, marker.parts.length);
-      if (!tokens || !marker.parts.every((part, index) => tokens[index].lower === part)) continue;
+      const span = lexicalPartsSpan(context.tokens, sign.span.end, marker.parts);
+      if (!span) continue;
+      const tokens = tokensAvailable(context, sign.span.end, span);
+      if (!tokens) continue;
       const modifier = lexicalSign({ type: "connector-sign", tokens, rule: "hpsg.lex.dose.paired-scope",
         synsem: { head: { dose: { allocation: "per-target" } }, valence: {}, cont: {} } });
       // Only the registered stock homograph can be split. A caller may

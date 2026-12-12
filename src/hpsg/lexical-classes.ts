@@ -377,6 +377,26 @@ function byFirstToken<T>(values: readonly T[], first: (value: T) => string): Rea
 
 export const DOSE_TOTAL_NOMINAL_PREFIXES = byFirstToken(fixedLexicalDoseTotalNominalPrefixes, parts => parts[0]);
 export const PAIRED_DOSE_SCOPE_MARKERS = source.pairedDoseScopeMarkers;
+
+/** Keep the homographic head separate. A lexical quantifier in its
+ * complement can realize several adjacent parts in one source token.
+ * Accept whole parts and whole tokens only, without changing the lexer. */
+export function lexicalPartsSpan(tokens: readonly LexToken[], start: number, parts: readonly string[]): number {
+  if (tokens[start]?.lower !== parts[0]) return 0;
+  let next = start + 1;
+  for (let part = 1; part < parts.length;) {
+    const token = tokens[next++]?.lower;
+    if (!token) return 0;
+    let offset = 0;
+    while (offset < token.length) {
+      const value = parts[part++];
+      if (!value || !token.startsWith(value, offset)) return 0;
+      offset += value.length;
+    }
+  }
+  return next - start;
+}
+
 export const DOSE_PER_TARGET_NOMINAL_PREFIXES = byFirstToken(fixedLexicalDosePerTargetNominalPrefixes, parts => parts[0]);
 export const DOSE_FRACTION_ARTICLES = setOf(source.doseFractionArticles);
 export const DOSE_NUMBER_WORDS = new Map<string, number>(
