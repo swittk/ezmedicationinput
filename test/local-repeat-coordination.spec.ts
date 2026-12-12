@@ -72,3 +72,55 @@ it("retains a definite second point when no choice qualifies the explicit sequen
     expect(calculateTotalUnits({ dosage: input, ...duration }).totalUnits).toBe(3);
   }
 });
+
+it.each([
+  { source: "1 tablet now, repeat 2 tablets after 6 hours if needed or call the clinic" },
+  { source: "1 tablet now then repeat 2 tablets after 6 hours when needed or call the clinic", when: true },
+  { source: "1 tablet now, repeat 2 tablets in 30 minutes if pain persists or call the clinic", pain: true },
+  { source: "1 tablet now, repeat the dose after 6 hours if needed or call the clinic", reference: true },
+  { source: "1 tablet now, repeat blood test after 6 hours if needed or call the clinic", procedure: true },
+  { source: "1 เม็ดทันที, กินซ้ำ 2 เม็ดหลัง 6 ชั่วโมงถ้าจำเป็น หรือโทรติดต่อคลินิก" },
+  { source: "1 เม็ดทันที แล้วกินซ้ำ 2 เม็ดหลัง 6 ชั่วโมงเมื่อจำเป็น หรือโทรติดต่อคลินิก", when: true },
+  { source: "1 tablet now, retake 2 tablets after 6 hours if needed or call the clinic", custom: true },
+  { source: "1 tablet now, retake 2 tablets after 6 hours if needed or call the clinic", custom: true, procedure: true },
+  { source: "Take 1 tablet now, retake 2 tablets in 30 minutes if pain persists or call the clinic", custom: true, procedure: true, pain: true },
+  { source: "1 tablet now and retake 2 tablets after 6 hours when needed or call the clinic", custom: true, procedure: true, when: true },
+  { source: "1 tablet now then retake 2 tablets after 6 hours or call the clinic", custom: true, procedure: true, unguarded: true }
+])("keeps the disjunction after the elapsed action in $source (procedure $procedure)",
+  ({ source, when, pain, reference, procedure, custom, unguarded }) => {
+    const options = custom ? { instructionActionMap: { retake: {
+      ...registered.instructionActionMap.retake, acceptsAmount: !procedure, definesDose: false
+    } } } : undefined;
+    for (const input of views(source, options)) {
+      const before = JSON.stringify(input), stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(1);
+      expect(stages[0].administrations).toHaveLength(1);
+      const m = stages[0].administrations[0], graph = m.syntax?.instructionGraph;
+      expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(m.asNeeded).not.toBe(true);
+      expect(m.delayMinutes).toBeUndefined();
+      expect(graph?.actions).toHaveLength(2);
+      const [repeat, call] = graph!.actions;
+      expect(call.predicate.lemma).toBe("call");
+      if (procedure || reference) expect(repeat.args[0].role).toBe("object");
+      else expect(repeat.args[0]).toMatchObject({ role: "amount", quantity: { value: 2, unit: "tab" } });
+      expect(repeat.args[1]).toMatchObject({ role: "duration", relation: pain ? "in" : "after",
+        quantity: pain ? { value: 30, unit: "min" } : { value: 6, unit: "h" } });
+      if (!unguarded) expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: when ? "when" : "if", toActionIndex: 0 }));
+      expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+        coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+      }));
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(" or call ");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(" หรือ ");
+      expect(nextDueDoses(input, query)).toEqual([immediate]);
+      const total = () => calculateTotalUnits({ dosage: input, ...duration });
+      if (procedure) {
+        expect(m.unresolvedFollowUpDose).not.toBe(true);
+        expect(total()).toMatchObject({ totalUnits: 1, unit: "tab" });
+      } else {
+        expect(m.unresolvedFollowUpDose).toBe(true);
+        expect(total).toThrowError(expect.objectContaining({ code: "timing-required" }));
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
