@@ -1704,6 +1704,10 @@ function bindOpenSiteExtent(context: HpsgClauseContext, head: HpsgSign,
  * Amount. An open reference or competing argument gives no witness. */
 function measuredSuccessor(starts: LexicalBoundaries, marker: HpsgSign): AdviceFrame | undefined {
   if (!marker.synsem.cont.instructionRelationMarkers?.[0]?.implicit) return;
+  return selectedMeasuredAction(starts, marker);
+}
+
+function selectedMeasuredAction(starts: LexicalBoundaries, marker: HpsgSign): AdviceFrame | undefined {
   const successor = independentSuccessor(starts, marker);
   if (!successor || successor.force !== AdviceForce.Sequence || successor.polarity || successor.modality) return;
   const heads = starts[marker.span.end], head = heads?.[0].sign;
@@ -2916,6 +2920,38 @@ function emptyCalendarMarker(entries: LexicalBoundaries[number], end: number): H
   return governed ? marker : undefined;
 }
 
+/** A following explicit Then can open a new measured phase. The
+ * new Method must select a separate Amount and a complete cadence.
+ * Neither anaphora nor an incomplete timing is a boundary. */
+function laterMeasuredPhase(context: HpsgClauseContext, starts: LexicalBoundaries,
+  held: AdviceFrame, boundary: number) {
+  if (held.predicate.semanticClass !== "withhold-administration" || held.args.length !== 2) return;
+  let end = boundary;
+  while (end < context.limit && context.tokens[end].sourceEnd <= held.span.end) end++;
+  if (end === boundary || end >= context.limit || context.tokens[end - 1].sourceEnd !== held.span.end) return;
+  let link: HpsgSign | undefined;
+  for (const { sign } of starts[end] ?? []) {
+    if (sign?.type === "event-coordinator-sign") continue;
+    const markers = sign?.synsem.cont.instructionRelationMarkers;
+    if (!sign || link || sign.type !== "connector-sign" || sign.synsem.cont.coordinationMarker ||
+        markers?.length !== 1 || markers[0].implicit || markers[0].kind !== AdviceRelation.Then) return;
+    link = sign;
+  }
+  if (!link) return;
+  const successor = selectedMeasuredAction(starts, link);
+  if (!successor || successor.span.start < link.tokens[link.tokens.length - 1].sourceEnd) return;
+  const head = starts[link.span.end]![0].sign!, amount = starts[head.span.end]![0].sign!;
+  if (head.synsem.head.method?.headClass !== "administration" || head.synsem.head.method.procedureHead ||
+      successor.span.end !== amount.tokens[amount.tokens.length - 1].sourceEnd) return;
+  const items = starts[amount.span.end], timing = items?.length === 1 ? items[0].sign : undefined;
+  const schedule = timing?.synsem.head.schedule;
+  if (!timing || timing.type !== "schedule-sign" || !schedule?.frequency || !schedule.period || !schedule.periodUnit ||
+      schedule.when || schedule.dayOfWeek || schedule.timeOfDay || !schedule.sourceRanges?.length) return;
+  if (timing.span.end !== context.limit && (timing.span.end + 1 !== context.limit ||
+      !soleSequenceLink(starts[timing.span.end])?.synsem.cont.instructionRelationMarkers?.[0]?.implicit)) return;
+  return { link, head, amount, successor, schedule, stop: timing.span.end };
+}
+
 /** An independent Method and its own Amount form a source boundary.
  * Keep both marker transports and the local argument alternatives.
  * The selected root must re-establish the actual lexical ownership. */
@@ -2938,6 +2974,9 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   const amount = starts[head.span.end]?.[0].sign, dose = amount?.synsem.head.dose;
   if (!amount || !dose?.actionBinding || selectedActionOrigin(dose.actionBinding.frame) !== owner) return;
   const argument = dose.actionBinding.argument;
+  const planned = canPlanNativeUnification(context.deps);
+  const phase = extent && planned && !procedure && context.clinicalCache.explicitPhaseSequence
+    ? laterMeasuredPhase(context, starts, extent.following, extent.boundary) : undefined;
   let choice: ReturnType<typeof weekdayChoiceExtent> = undefined;
   for (const entries of starts) for (const { sign } of entries ?? []) {
     if (!sign || sign === link) continue;
@@ -2955,7 +2994,11 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     const { head: local, valence, cont } = sign.synsem;
     if (valence.relativeInterval || valence.instructionSiteEllipsis || cont.utterance ||
         local.method?.doseReference || local.method?.requiresPreparation) return;
-    if (!left && (local.dose && local.dose !== dose || local.method && sign !== head)) return;
+    if (!left && (local.dose && local.dose !== dose && sign !== phase?.amount ||
+        local.method && sign !== head && sign !== phase?.head)) return;
+    if (phase && (sign.span.start < phase.link.span.start && sign.span.end > phase.link.span.start ||
+        sign.span.start < phase.link.span.end && sign.span.end > phase.link.span.end ||
+        sign.synsem.valence.prn || sign.synsem.valence.instructionConditionAntecedents)) return;
     for (const action of valence.instructionActions ?? []) {
       if (left ? action.span.end > edge.start : action.span.start < source) return;
       for (const arg of action.args)
@@ -2986,7 +3029,6 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   const coordinating = following?.predicate.semanticClass === "withhold-administration" &&
     link.synsem.cont.coordinationMarker?.coordination === "conjunction";
   const choicePositions: string[] | undefined = choice ? [] : undefined;
-  const planned = canPlanNativeUnification(context.deps);
   const registeredHold = !planned && !choice && selected && following?.predicate.semanticClass === "withhold-administration";
   const events = following && (coordinating || route || planned || registeredHold) ?
     measuredEventComplements(context, starts, owner, first, boundary, following, choicePositions) : undefined;
@@ -3005,7 +3047,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // phrase would close it before its Time positions can separate.
   const selection = !choice && calendar?.selection && nativeDependencyOptions(context)
     ? calendar.selection : undefined;
-  const ending = final && terminal ? terminal.span.start : context.limit;
+  const ending = phase?.link.span.start ?? (final && terminal ? terminal.span.start : context.limit);
   const time = following?.args[1];
   // The Hold selects one complete Time argument. A coordinated
   // weekday group must be governed as a whole, even when only some
@@ -3036,6 +3078,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // selected by the Hold. A wholly unmatched target keeps its
   // independent form and route alternatives.
   if (route && !restriction?.count && !choice) return;
+  if (phase && (!partition || !restriction.covered)) return;
   // Both a form's route and an authored Route can accompany every
   // member of the selected partition. An explicit Route must also
   // keep its own source on each actual administration.
@@ -3064,6 +3107,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     return true;
   }
   function local(start: number, stop: number) {
+    if (phase && stop > ending) return start >= ending;
     if (partition && restriction.covered && start < boundary && stop === restriction.end) return false;
     // The measured head can take the whole ordered Event, including
     // its nominal projection. A partial weekday list cannot feed back
@@ -3175,7 +3219,8 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
           initial.valence.temporal?.constraints?.some(c =>
             c.owner === step && c.argument === step.args[1] && c.selectedScope === "procedure"))) return false;
     let found = false;
-    for (let i = 0; i < rows.length; i++) {
+    const count = phase ? rows.length - 1 : rows.length;
+    for (let i = 0; i < count; i++) {
       const row = rows[i], b = row.synsem, binding = b.head.dose?.actionBinding;
       if (single && (row.daughters?.length || b.head.schedule?.when?.length !== 1 ||
           !b.head.schedule.dayOfWeek?.length || i && b.valence.instructionActions?.some(action =>
@@ -3397,6 +3442,11 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       return stop <= end && (!prefix || prefix.unrestricted(start, stop)) && (!transfer || transfer.local(start, stop)) || start >= next && local(start, stop);
     },
     admits(start: number, stop: number): boolean {
+      if (phase) {
+        if (stop > ending) return start >= ending || start === 0 &&
+          (stop === phase.link.span.end || stop === phase.stop || stop === context.limit);
+        if (stop === ending && (!start || start === end)) return true;
+      }
       if (start >= next) return start === next && !calendar || local(start, stop);
       // The marked Method may select the entire measured Event or
       // its separate Time positions, with or without the final stop.
@@ -3416,6 +3466,22 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       if (!u || u.pending || u.mealPattern || transfer && !transfer.provides(root) ||
           !assignedHold(u.members)) return false;
       if (fronted) return ownsWeekdayChoice(u, 0);
+      if (phase) {
+        const at = u.members.length - 1, tail = u.members[at], join = u.links[u.links.length - 1];
+        const b = tail?.synsem, selected = b?.head.dose?.actionBinding;
+        if (!tail || !at || tail.choice || tail.allowance || !join?.phaseBoundary || join.implicit ||
+            join.kind !== "sequence" || join.from !== at - 1 || join.to !== at || join.condition ||
+            join.cadenceDonor !== undefined || join.prnAmountEllipsis || tail.phase <= u.members[at - 1].phase ||
+            !equalStructuredValues(join.sourceRange, phase.link.synsem.cont.instructionRelationMarkers![0].sourceRange) ||
+            !selected || selected.argument !== phase.amount.synsem.head.dose?.actionBinding?.argument ||
+            selectedActionOrigin(selected.frame) !== phase.successor ||
+            !b.head.method || !selectedActionOwnsMethod(phase.successor, b.head.method) ||
+            !b.valence.temporal?.independentCadence || !b.head.schedule || b.head.schedule.when?.length ||
+            b.head.schedule.dayOfWeek?.length || b.head.schedule.timeOfDay?.length ||
+            b.head.schedule.frequency !== phase.schedule.frequency ||
+            b.head.schedule.period !== phase.schedule.period || b.head.schedule.periodUnit !== phase.schedule.periodUnit ||
+            b.valence.instructionActions?.some(a => selectedActionOrigin(a) === following)) return false;
+      }
       for (const join of u.links) {
         if (join.kind !== "independent" || !join.implicit || join.condition ||
             join.sourceRange.start !== edge.start || join.sourceRange.end !== edge.end ||
@@ -3461,7 +3527,8 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       if (!shared || !u.members.length || localSite && u.members[1]?.sourceRange.start === source)
         return selectedInstruction(u);
       let found = false;
-      for (let index = 0; index < u.members.length; index++) {
+      const count = phase ? u.members.length - 1 : u.members.length;
+      for (let index = 0; index < count; index++) {
         const row = u.members[index], b = row.synsem, binding = b.head.dose?.actionBinding;
         const actions = b.valence.instructionActions, prior = actions?.[0], recipient = actions?.[1];
         if (row.choice || row.allowance || row.phase !== u.members[0].phase ||

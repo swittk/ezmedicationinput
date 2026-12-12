@@ -10791,7 +10791,15 @@ function join(
       // independently selected shared adjuncts retain their existing scope.
       const closesAntecedent = predicate && antecedent &&
         predicate.predicate === antecedent.predicate && predicate.sourceStart === antecedent.sourceStart;
-      const continues = !scope.boundaryPending && (scope.alternativeGroup
+      // Closing the selected calendar here omits the ordinary
+      // extension deductions. A registered provider must still
+      // observe each of those unifications in its original order.
+      const localCalendar = !scope.boundaryPending && link.kind === "sequence" && link.phaseBoundary && !link.implicit &&
+        !link.condition && !link.prnAmountEllipsis && link.cadenceDonor === undefined && !scope.alternativeGroup &&
+        scope.to === a.members.length - 1 && scope.sourceRange.end <= link.sourceRange.start &&
+        closesMeasuredCalendar(scope, leftMembers, successor, link) &&
+        canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
+      const continues = !localCalendar && !scope.boundaryPending && (scope.alternativeGroup
         ? connective.kind === "coordination" || connective.kind === "alternative" && !condition
         : connective.kind !== "independent" && !closesAntecedent);
       const end = continues && scope.to === a.members.length - 1
@@ -11459,6 +11467,39 @@ function measuredAdministrationOwner(s: HpsgSynsem): AdviceFrame | undefined {
   return owner.polarity !== AdvicePolarity.Negate && selectedActionOwnsMethod(owner, method)
     ? selectedActionOrigin(owner) : undefined;
 }
+/** A postposed weekday Hold already bound to one measured daypart
+ * closes before a new explicit Method with its own Amount and cadence. */
+function closesMeasuredCalendar(scope: HpsgUtteranceAdjunct, members: readonly HpsgUtteranceMember[],
+  next: HpsgUtteranceMember, link: HpsgUtteranceLink): boolean {
+  const hold = scope.synsem.valence.instructionActions, later = next.synsem;
+  if (hold?.length !== 1 || hold[0].predicate.semanticClass !== "withhold-administration" ||
+      next.choice || next.allowance || later.valence.prn || later.cont.condition || later.cont.guard ||
+      !later.valence.temporal?.independentCadence || !later.head.schedule?.frequency ||
+      !later.head.schedule.period || !later.head.schedule.periodUnit || later.head.schedule.when?.length ||
+      later.head.schedule.dayOfWeek?.length || later.head.schedule.timeOfDay?.length) return false;
+  const head = measuredAdministrationOwner(later), last = members[scope.to];
+  const before = measuredAdministrationOwner(last.synsem);
+  if (!head || !before || head === before || head.span.start < link.sourceRange.end ||
+      before.span.end > scope.sourceRange.start) return false;
+  const selected = selectedActionOrigin(hold[0]), adjunct = utteranceAdjunctSigns.get(scope);
+  const targets = adjunct && eventCalendarTargets(adjunct);
+  if (targets?.length !== 1 || !targets[0].when?.length || !targets[0].excludedWeekdays?.length) return false;
+  const positions = targets[0].when;
+  // The held daypart can precede a sibling position of the same
+  // measured Event. Require the actual binding and local exclusion.
+  for (let i = scope.to; i >= scope.from; i--) {
+    const row = members[i], local = row.synsem;
+    if (row.choice || row.allowance || row.phase !== last.phase ||
+        local.valence.prn || local.cont.condition || local.cont.guard ||
+        measuredAdministrationOwner(local) !== before) return false;
+    const excluded = local.cont.clinicalAdjunct?.excludedWeekdays;
+    if (excluded && targets[0].excludedWeekdays.every(day => excluded.indexOf(day) >= 0) &&
+        local.head.schedule?.when?.some(position => positions.indexOf(position) >= 0) &&
+        local.valence.instructionWithholding?.some(w => selectedActionOrigin(w.frame) === selected)) return true;
+  }
+  return false;
+}
+
 function distinctMeasuredAdministrations(a: HpsgSynsem, b: HpsgSynsem): boolean {
   const first = measuredAdministrationOwner(a);
   const second = first && measuredAdministrationOwner(b);
