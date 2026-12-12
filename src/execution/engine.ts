@@ -4601,10 +4601,28 @@ type EmitCycleOpportunity = (
   iso: string | undefined, key: string, member: CanonicalAdministration,
   quota: CycleEventQuota, occurrence?: OccurrenceWithOrigin
 ) => boolean;
-function hasRollingCycleLimit(course: CanonicalCourse): boolean {
+/** Only a strictly longer course in the same time domain proves an
+ * intended overlap. An elapsed cycle can revisit a civil day at a clock
+ * change without authorizing another PRN administration. */
+function repeatedPrnLimit(
+  member: CanonicalAdministration, cycle?: CanonicalMeasure
+): number | undefined {
+  if (!member.asNeeded || !cycle) return undefined;
+  const repeat = member.schedule?.recurrence;
+  const limit = dailyPrnAllowance(repeat);
+  if (!limit || !repeat || !repeat.clocks?.length && !repeat.anchors?.length &&
+      !member.schedule?.explicitEvents?.length) return undefined;
+  const length = repeat.courseLength;
+  if (length && !length.comparator && !cycle.comparator &&
+      durationFitsEveryCycle(cycle, length) && !durationFitsEveryCycle(length, cycle)) return undefined;
+  return limit;
+}
+
+function hasRollingCycleLimit(course: CanonicalCourse, cycle?: CanonicalMeasure): boolean {
   for (const stage of course.stages)
     for (const component of stage.administrations)
-      if (hasPeriodLimits(component) || getTimingOccurrenceCap(component.schedule?.recurrence))
+      if (hasPeriodLimits(component) || getTimingOccurrenceCap(component.schedule?.recurrence) ||
+          repeatedPrnLimit(component, cycle))
         return true;
   return false;
 }
@@ -6014,6 +6032,10 @@ function chronologicalRepeatedEvents(
   let serial = 0;
   const actualReplay = prior.length ? new Map<string, Map<number, number>>() : undefined;
   let explicitQuotas: Map<CycleEventQuota, number> | undefined;
+  // Per-member allowances retain independent concurrent prescriptions.
+  // Share the same calendar quota with the chronological range planner.
+  let dailyByMember: Map<string, Map<number, CycleCountAllowance>> | undefined;
+  let recordedByDay: Map<number, number> | undefined;
   const emit: EmitCycleOpportunity = (iso, key, member, quota, occurrence) => {
     if (quota.explicitEventStatus && !explicitQuotas?.has(quota))
       (explicitQuotas ??= new Map()).set(quota, 0);
@@ -6054,6 +6076,25 @@ function chronologicalRepeatedEvents(
       const event: UncommittedCycleEvent = { at, iso, key, member, quota, serial: serial++ };
       if (occurrence) event.occurrence = occurrence;
       if (quota.calendarAllowances) event.calendarAllowance = quota.calendarAllowances.events.get(at);
+      const daily = course.cycleCount !== 1 && repeatedPrnLimit(member, course.cycleInterval);
+      if (daily) {
+        const day = getLocalDayNumber(new Date(at), zone);
+        let days = (dailyByMember ??= new Map()).get(key);
+        if (!days) dailyByMember.set(key, days = new Map());
+        let allowance = days.get(day);
+        if (!allowance) {
+          if (prior.length && !recordedByDay) {
+            recordedByDay = new Map();
+            for (const stamp of prior) {
+              const local = getLocalDayNumber(new Date(stamp), zone);
+              recordedByDay.set(local, (recordedByDay.get(local) ?? 0) + 1);
+            }
+          }
+          allowance = { remaining: Math.max(0, daily - (recordedByDay?.get(day) ?? 0)) };
+          days.set(day, allowance);
+        }
+        event.calendarAllowance = allowance;
+      }
       queue.push(event);
     }
     return queuedActual;
@@ -6284,7 +6325,7 @@ function scheduleRepeatedCourse(
   if (!Number.isFinite(limit) || limit <= 0) return [];
   const results: Occurrence[] = [];
   const singleCycle = { ...course, cycleInterval: undefined };
-  const rollingUsage = hasRollingCycleLimit(singleCycle) ? new Map<string, string[]>() : undefined;
+  const rollingUsage = hasRollingCycleLimit(singleCycle, course.cycleCount === 1 ? undefined : course.cycleInterval) ? new Map<string, string[]>() : undefined;
   if (hasSharedAdministrationCount(singleCycle) || rollingUsage && !definitelyNonOverlappingCycle(singleCycle, course.cycleInterval)) {
     // An elapsed phase can outlast a later civil cycle after a clock change,
     // even when the first cycle fits. Only structural clipping proves that
@@ -11775,7 +11816,7 @@ function calculateCourseTotalUnits(
     const entries: SupplyEntry[] = [];
     const transitions = cycleTransitions ?? (!capacityOnly ? clippedSupplyTracker(course) : undefined);
     const singleCycle = { ...course, cycleInterval: undefined };
-    const priorCycleUsage = hasRollingCycleLimit(singleCycle)
+    const priorCycleUsage = hasRollingCycleLimit(singleCycle, course.cycleCount === 1 ? undefined : course.cycleInterval)
       ? new Map<string, string[]>() : undefined;
     // Lifetime consumption before this requested supply plan belongs to
     // supplied ACTUAL administrations, exactly as in the single-cycle API.
