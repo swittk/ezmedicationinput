@@ -28,7 +28,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgDaughterRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
+import { selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { widerResultValence } from "./procedural-context";
 import { preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
@@ -230,6 +230,47 @@ function leadingChoiceOperand(sign: HpsgSign): boolean {
     (!!durationProcedure(sign.synsem) || sign.synsem.head.dose?.attachmentClass === "procedure" &&
       independentlyScheduledPreparation(sign.synsem, true)) && closed(sign);
 }
+/** A point before an independent daily cadence may already be
+ * selected on Repeat. Only the complete matching measured head
+ * can realize that same point as an administration position. */
+function dailyRepeatPosition(sign: HpsgSign, context: HpsgClauseContext): HpsgSynsem | undefined {
+  const s = sign.synsem, { head, valence, cont } = s, schedule = head.schedule;
+  const temporal = valence.temporal, actions = valence.instructionActions;
+  if (!head.dose || head.dose.actionBinding || head.method || valence.site || valence.prn || valence.relativeInterval ||
+      cont.condition || cont.guard || cont.scopedAdministrations?.length || valence.instructionConditionAntecedents?.length ||
+      !schedule?.frequency || schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
+      schedule.frequencyMax !== undefined || schedule.frequencyWithinDay || schedule.periodMax !== undefined ||
+      hasAnchors(schedule) ||
+      !temporal?.independentCadence || temporal.recurrenceRanges?.length !== 1 || actions?.length !== 1) return;
+  const action = actions[0], time = action.args[1];
+  if (action.predicate.semanticClass !== "repeat" || action.force !== AdviceForce.Sequence ||
+      action.polarity === AdvicePolarity.Negate || action.modality ||
+      action.args.length !== 2 || !time.span || time.role !== AdviceArgumentRole.Time || time.quantity ||
+      action.span.start !== sign.tokens[0].sourceStart || action.span.end > temporal.recurrenceRanges[0].start ||
+      !matchesRepeatNominal(s, action.args[0], sign) || !realizedRepeat(sign, action, context) ||
+      !soleRepeatDirective(sign, action)) return;
+  const frame = directRepeatAmount(action, sign, context.deps);
+  if (!frame) return;
+  // The binding selects the scope of this Time only. The Method
+  // slot remains open for the preceding administration at join.
+  const dose = { ...head.dose, actionBinding: { frame, argument: frame.args[0] } };
+  const clock = temporal.clocks?.length === 1 && temporal.clocks[0];
+  if (clock && !clock.relation && clock.owner === action && clock.values.length === 1 &&
+      clock.arguments?.length === 1 && clock.arguments[0].span?.start === time.span.start &&
+      clock.arguments[0].span.end === time.span.end && schedule.frequency === 1) {
+    const clocks = selectClockDaughters(temporal.clocks, actions, dose, head.method);
+    if (clocks?.[0].selectedScope !== "administration") return;
+    return { ...s, head: { ...head, schedule: { ...schedule, timeOfDay: clock.values.slice() } },
+      valence: { ...valence, temporal: { ...temporal, clocks } } };
+  }
+  const event = cont.eventSelections?.length === 1 && cont.eventSelections[0];
+  if (!event || event.owner !== action || event.arguments?.length !== 1 ||
+      event.timing?.schedule.when?.length !== 1 || event.daughters.length !== 1 || event.daughters[0].quantity ||
+      schedule.frequency !== 1 && event.daughters[0].nominal.event?.timing !== EventTiming.Meal) return;
+  const selected = selectEventDaughters(s, actions, dose, head.method);
+  if (selected.head.schedule?.when?.length === 1) return selected;
+}
+
 /** One nominal cannot both head a new administration and supply
  * a separate timed Repeat. A subdaily interval and a daily Event
  * also cannot discharge each other. Check both initial composition
@@ -11148,7 +11189,12 @@ function join(
     (!next.synsem.head.dose?.actionBinding || memberSigns.get(next)!.span.end >= context.limit ||
       !prnAt(context, memberSigns.get(next)!.span.end).length) &&
     scheduledRepeatHead(memberSigns.get(next)!);
-  if (splitRepeatTime(memberSigns.get(successor)!, context)) return undefined;
+  const daily = !condition && !point && !successor.choice && !successor.allowance &&
+    successor.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "repeat" &&
+    (connective.kind === "sequence" || connective.kind === "coordination" && connective.implicit) &&
+    immediateRepeatSource(predecessor, a.members) && dailyRepeatPosition(memberSigns.get(successor)!, context);
+  if (daily) successor = changedMember(successor, daily);
+  else if (splitRepeatTime(memberSigns.get(successor)!, context)) return undefined;
   const scheduled = intervalRepeat || !condition && !point &&
     successor.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "repeat" &&
     !predecessor.choice && !successor.choice && predecessor.synsem.head.dose?.unit &&
@@ -11156,7 +11202,7 @@ function join(
     scheduledRepeatHead(memberSigns.get(successor)!);
   // A provider can require an explicit instruction graph for the
   // Repeat. Its selected Site still belongs to this administration.
-  const realized = siteRepeat ? !frameActionDefinition(siteRepeat, context.options)?.definesDose && siteRepeat
+  const realized = daily ? daily.valence.instructionActions![0] : siteRepeat ? !frameActionDefinition(siteRepeat, context.options)?.definesDose && siteRepeat
     : scheduled ? realizedRepeat(memberSigns.get(successor)!, scheduled, context)
     : !condition && point && unboundedPoint(successor) && point;
   if (realized || siteRepeat) {

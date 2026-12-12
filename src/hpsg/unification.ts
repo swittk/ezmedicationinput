@@ -2617,7 +2617,7 @@ export function selectedRepeatAmount(
 
 /** A selected Time or a complete local predicate licenses the same
  * nominal slot. Only the whole, otherwise unresolved Object can fill it. */
-function directRepeatAmount(
+export function directRepeatAmount(
   frame: AdviceFrame, target: HpsgSign, context: HpsgUnificationContext
 ): AdviceFrame | undefined {
   if (frame.polarity === AdvicePolarity.Negate ||
