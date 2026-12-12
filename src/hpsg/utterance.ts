@@ -30,6 +30,7 @@ import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAd
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
+import { widerResultValence } from "./procedural-context";
 import { preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
@@ -15047,6 +15048,66 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
   if (prefix[limit]) return guardedMemberDomains(context, rows, utteranceRule, fragmentEnd);
 }
 
+/** An overt second Method carries its own Amount and Time. The same
+ * fronted predicate can select both. Preserve the entire local chart
+ * through the second operand and require the selected origins below. */
+function measuredGuardAlternative(starts: GuardLexicon, link: HpsgSign, limit: number) {
+  const start = link.span.end;
+  const head = soleGuardLeaf(starts, start);
+  if (head?.type !== "method-sign" || head.warnings?.length) return;
+  for (const { sign } of starts[link.span.start] ?? []) {
+    if (sign !== link && (!sign || sign.span.end !== start ||
+        sign.synsem.cont.eventSyntax?.kind !== "connector")) return;
+  }
+  const amount = soleGuardLeaf(starts, head.span.end);
+  if (amount?.type !== "dose-sign" || amount.warnings?.length || amount.span.end >= limit) return;
+  for (let i = start + 1; i < amount.span.end; i++)
+    if (i !== head.span.end && starts[i]?.length) return;
+  const at = amount.span.end;
+  if (!starts[at]?.length) return;
+  // A recurrence can share a lexical position with a bare connector.
+  // It cannot project an independent link without a signed marker.
+  const event = scalarEventAt(starts, at, true, true);
+  const time = event ?? soleGuardLeaf(starts, at);
+  if (!time || time.warnings?.length || time.span.end > limit) return;
+  if (!event) {
+    if (scalarFields(time) !== ScalarField.Cadence) return;
+    for (let i = at + 1; i < time.span.end; i++) if (starts[i]?.length) return;
+  }
+  if (!scalarMeasuredHead(head, amount, sourceRange(time))) return;
+  const end = time.span.end;
+  const separator = end < limit ? soleGuardLeaf(starts, end) : undefined;
+  if (end < limit && (!separator || marker(separator)?.kind !== "independent")) return;
+  return { link, head, end, next: separator?.span.end ?? limit };
+}
+
+/** On an independent boundary the two fully measured alternatives
+ * must carry their own signed temporal arguments. A bare daypart
+ * loses the recurrence head, and an elapsed nominal alone cannot
+ * supply the selected course length. They still compete locally. */
+function retainsAlternativeTime(sign: HpsgSign): boolean {
+  const u = sign.synsem.cont.utterance;
+  if (!u || u.pending || u.members.length !== 2 || u.links[0]?.kind !== "alternative") return true;
+  for (const item of u.members) {
+    const { head, cont } = item.synsem;
+    const binding = head.dose?.actionBinding;
+    if (!binding || binding.preparation || binding.administration) continue;
+    for (const arg of binding.frame.args) {
+      if (arg.role === AdviceArgumentRole.Duration && arg.quantity?.unit &&
+          arg.quantity.value !== undefined && !arg.quantity.comparator && !arg.quantity.range &&
+          arg.span?.end === item.sourceRange.end &&
+          (head.schedule?.duration !== arg.quantity.value || head.schedule?.durationUnit !== arg.quantity.unit))
+        return false;
+      if (arg.role === AdviceArgumentRole.Time && !arg.relation && arg.span && !arg.quantity &&
+          !cont.eventSelections?.some(e => e.representation === "schedule" &&
+            e.source.start === arg.span!.start && e.source.end === arg.span!.end) &&
+          !head.schedule?.sourceRanges?.some(r => r.start === arg.span!.start && r.end === arg.span!.end))
+        return false;
+    }
+  }
+  return true;
+}
+
 /** A mandatory predicate and a separately authored measured Action on each
  * side of an independent connector delimit local grammar charts. Alternative
  * lexical routes, events and predicate readings still compete inside each
@@ -15057,7 +15118,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   const { tokens } = context;
   const limit = fragmentEnd ?? context.limit;
   const members: { start: number; end: number; head: HpsgSign; amount: HpsgSign; guards: HpsgSign[];
-    priorEnd: number; choice?: HpsgSign; elapsed?: HpsgSign; bound?: HpsgSign }[] = [];
+    priorEnd: number; choice?: HpsgSign; otherHead?: HpsgSign; elapsed?: HpsgSign; bound?: HpsgSign }[] = [];
   let choices = 0, overlapping = false, measuredDirectives = 0, implicit = false;
   let priorEnd = -1;
   let start = 0;
@@ -15104,7 +15165,26 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       }
       body++;
     }
-    const head = soleGuardLeaf(starts, body), method = head?.synsem.head.method;
+    // Both measured Result readings belong to this local chart if
+    // their signed heads and both sets of Amounts close before the
+    // independent guard. Keep both in the ordinary local competition.
+    let head = soleGuardLeaf(starts, body), wider: AdviceFrame | undefined;
+    if (!head && instruction && starts[body]?.length === 2) {
+      for (const { sign } of starts[body]!) {
+        if (!sign || sign.type !== "method-sign" || sign.warnings?.length ||
+            sign.synsem.valence.instructionActions?.length !== 1) return;
+        const owner = sign.synsem.valence.instructionActions[0];
+        const sibling = widerResultValence(context, owner);
+        if (!sibling) continue;
+        const other = starts[body]!.find(entry => entry.sign !== sign)?.sign;
+        if (!other || other.span.end !== sign.span.end ||
+            other.synsem.valence.instructionActions?.[0] !== sibling.frame ||
+            !other.synsem.head.method || !selectedActionOwnsMethod(sibling.frame, other.synsem.head.method)) return;
+        head = sign;
+        wider = sibling.frame;
+      }
+    }
+    const method = head?.synsem.head.method;
     const action = head?.synsem.valence.instructionActions?.[0];
     if (!head || head.type !== "method-sign" || method?.headClass !== "administration" ||
         method.doseReference || method.procedureHead || method.requiresPreparation ||
@@ -15117,6 +15197,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       // projecting an Action. Its Amount still has both signed owners.
       // Require the exact same arguments from the embedded Method and
       // the enclosing command, and leave both in local competition.
+      let longAmount = false, longCommand: AdviceFrame | undefined;
       for (const { sign } of starts[head.span.end] ?? []) {
         const selected = sign?.synsem.head.dose?.actionBinding, frame = selected?.frame;
         if (!sign || sign.type !== "dose-sign" || !selected || !frame || selected.preparation ||
@@ -15125,6 +15206,9 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
             selected.argument.span.end !== tokens[sign.span.end - 1].sourceEnd ||
             frame.args.indexOf(selected.argument) < 0) return;
         if (frame === action) amount = sign;
+        else if (frame === wider) longAmount = true;
+        else if (wider && !longCommand && frame.span.start === tokens[body - 1].sourceStart &&
+            frame.span.end === wider.span.end && equalStructuredValues(frame.args, wider.args)) longCommand = frame;
         else if (!other && !frame.polarity && !frame.modality &&
             frame.span.start === tokens[body - 1].sourceStart && frame.span.end === action.span.end &&
             frame.predicate.lemma === action.predicate.lemma &&
@@ -15132,7 +15216,8 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
             equalStructuredValues(frame.args, action.args)) other = frame;
         else return;
       }
-      if (!other || !amount) return;
+      if (!other || !amount || wider && (!longAmount || !longCommand ||
+          widerResultValence(context, other)?.frame !== longCommand)) return;
       overlapping = true;
     }
     if (other && directive) {
@@ -15158,6 +15243,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     let end = amount.span.end, furthest = 0;
     let choice: HpsgSign | undefined, elapsed: HpsgSign | undefined;
     let endpoint: HpsgSign | undefined, bound: HpsgSign | undefined;
+    let alternative: ReturnType<typeof measuredGuardAlternative>;
     let next = limit;
     while (end < limit) {
       const link = soleGuardLeaf(starts, end);
@@ -15231,9 +15317,13 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
           choice = undefined;
           continue;
         }
-        if (endpoint || choice || edge?.kind !== "alternative" || edge.condition || edge.implicit) return;
+        if (choice || edge?.kind !== "alternative" || edge.condition || edge.implicit) return;
+        alternative = measuredGuardAlternative(starts, sign, limit);
+        if (alternative) break;
+        if (endpoint) return;
         choice = sign;
       }
+      if (alternative) break;
       end++;
     }
     if (endpoint && (endpoint.span.end !== end || !bound || binding.frame !== action ||
@@ -15263,9 +15353,13 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       for (const { sign } of starts[index] ?? []) {
         if (!sign) continue;
         const { head: h, valence, cont, nonlocal } = sign.synsem;
-        if (sign.span.end > end || sign.selectedScheduleDaughters?.length || h.method?.doseReference ||
+        const whole = wider && alternative && valence.instructionActions?.length === 1 &&
+          valence.instructionActions[0] === wider && (index === body && sign.type === "method-sign" ||
+            index === endpoint?.span.start && sign.type === "instruction-sign");
+        if (sign.span.end > (whole ? alternative!.end : end) || sign.selectedScheduleDaughters?.length || h.method?.doseReference ||
             nonlocal?.scopeRequirements?.length || valence.instructionReferences || valence.instructionSiteEllipsis ||
-            cont.utterance || valence.instructionActions?.some(f => f !== other && selectedActionOrigin(f) !== selectedActionOrigin(action))) return;
+            cont.utterance || !whole && valence.instructionActions?.some(f => f !== other && selectedActionOrigin(f) !== selectedActionOrigin(action))) return;
+        if (whole) continue;
         if (choice) {
           if (index < choice.span.start && sign.span.end > choice.span.start) return;
           if (index === choice.span.start) {
@@ -15335,15 +15429,28 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
         }
       }
     }
+    if (wider && (!alternative || !endpoint || wider.span.end !== tokens[alternative.end - 1].sourceEnd ||
+        !starts[endpoint.span.start]?.some(row => row.sign?.type === "instruction-sign" &&
+          row.sign.synsem.valence.instructionActions?.[0] === wider))) return;
     if (furthest > tokens[end - 1].sourceEnd) return;
+    if (alternative) {
+      if ((!bound && !elapsed) || guards.some(g =>
+          g.synsem.valence.instructionCondition?.clinicalCondition?.kind !== "measurement")) return;
+      choice = alternative.link;
+      end = alternative.end;
+      next = alternative.next;
+    }
     if (choice) choices++;
-    members.push({ start, end, head, amount, guards, choice, elapsed, bound, priorEnd });
+    members.push({ start, end, head, amount, guards, choice, otherHead: alternative?.head, elapsed, bound, priorEnd });
     if (end === limit) break;
     priorEnd = end;
     start = next;
     if (start === limit) return;
   }
-  if (members.length < 2 || overlapping && !choices && measuredDirectives !== members.length) return;
+  // The same argument proof applies within a single disjunction:
+  // each overt Method still selects a separate measured Amount.
+  const singleChoice = members.length === 1 && !!members[0].otherHead;
+  if (!singleChoice && members.length < 2 || overlapping && !choices && measuredDirectives !== members.length) return;
   if ((implicit || fragmentEnd) && (choices || members.some(arm => {
     const action = arm.head.synsem.valence.instructionActions![0];
     return !arm.bound && !arm.elapsed || action.span.end !== tokens[arm.end - 1].sourceEnd ||
@@ -15357,6 +15464,17 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     localEnd.fill(arm.end, arm.start, arm.end);
     completeEnds[arm.end] = 1;
     if (arm.start && arm.priorEnd < arm.start) localEnd[arm.start - 1] = -arm.end;
+    if (arm.otherHead) {
+      // The signed second Amount belongs to a single Method. Its
+      // Time must compose with that Method before crossing the
+      // alternative boundary. The OR marker itself remains available.
+      const at = arm.otherHead.span.end;
+      selectedOperand[at] = starts[at]![0].sign!.span.end;
+      // The enclosing instruction and the embedded Method each
+      // select the same complete first Amount before either Time.
+      if (arm.bound) selectedOperand[arm.amount.span.start] = arm.amount.span.end;
+      guardedBody[arm.choice!.span.start] = arm.otherHead.span.start;
+    }
     if (choices) continue;
     if (overlapping) {
       // Both heads select this Amount and the same complete Time.
@@ -15469,13 +15587,15 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   return {
     // Never constrain local production. Source ownership adds across
     // disjoint independent links, before score or features break ties.
-    admitsDaughters: overlapping && !choices && !indications && !context.clinicalCache.procedureIndication &&
+    admitsDaughters: overlapping && (!choices || members.every(arm => !arm.choice || arm.otherHead)) &&
+      !indications && !context.clinicalCache.procedureIndication &&
       members.every(arm => arm.elapsed || arm.bound) ? (left: HpsgSign, right: HpsgSign, inventory: GuardLexicon) => {
         if (localEnd[left.span.start] < 0 && right.span.end === -localEnd[left.span.start])
-          return retainsGuardedTime(right, inventory);
+          return (!choices || retainsAlternativeTime(right)) && retainsGuardedTime(right, inventory);
         if (implicit && completeEnds[left.span.end] && right.span.end === localEnd[right.span.start] &&
             !retainsGuardedTime(right, inventory)) return false;
-        return !!left.span.start || left.span.end !== members[0].end || retainsGuardedTime(left, inventory);
+        return !!left.span.start || left.span.end !== members[0].end ||
+          (!choices || retainsAlternativeTime(left)) && retainsGuardedTime(left, inventory);
       } : undefined,
     // The bound head and explicit Route precede every competing Event.
     // Share their construction, then send *all* licensed Event readings
@@ -15565,7 +15685,8 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     owns(root: HpsgSign): boolean {
       if (context.clinicalCache.procedureSpans?.pending?.length || !choices && indications && root !== certifiedIndications) return false;
       const u = root.synsem.cont.utterance;
-      if (!u || u.kind !== "independent" && !(implicit && u.kind === "coordination") || u.pending ||
+      if (!u || (singleChoice ? u.kind !== "alternative" :
+          u.kind !== "independent" && !(implicit && u.kind === "coordination")) || u.pending ||
           u.members.length !== members.length + choices || u.links.length !== u.members.length - 1) return false;
       // A predicate can appear as a shared adjunct of the very same
       // alternatives. Its scope must stop at the local phase boundary.
@@ -15576,7 +15697,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       }
       let index = 0;
       for (const arm of members) {
-        const first = u.members[index], origin = selectedActionOrigin(arm.head.synsem.valence.instructionActions![0]);
+        const first = u.members[index];
         const start = tokens[arm.start].sourceStart, choice = arm.choice;
         const primary = first.synsem.valence.instructionConditionAntecedents?.[0];
         if (!primary || !(frontedPrimaryCondition(first.synsem, primary) ||
@@ -15586,6 +15707,8 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
         const last = choice ? index + 1 : index;
         for (; index <= last; index++) {
           const item = u.members[index], s = item.synsem, branch = index !== initial;
+          const head = branch && arm.otherHead ? arm.otherHead : arm.head;
+          const origin = selectedActionOrigin(head.synsem.valence.instructionActions![0]);
           const guard = s.valence.instructionConditionAntecedents?.[0], binding = s.head.dose?.actionBinding;
           if (!guard || s.valence.instructionConditionAntecedents!.length !== 1 || !selectedConditionPredicateSign(guard) ||
               !binding || selectedActionOrigin(binding.administration ?? binding.frame) !== origin ||
@@ -15593,7 +15716,10 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
               item.sourceRange.start !== (branch ? tokens[choice!.span.end].sourceStart : start) ||
               item.sourceRange.end !== tokens[(!branch && choice ? choice.span.start : arm.end) - 1].sourceEnd ||
               guard.targetEnd > item.sourceRange.end) return false;
-          if (arm.bound) {
+          if (branch && arm.otherHead) {
+            if (s.cont.clinicalAdjunct?.courseEnd || s.head.schedule?.duration ||
+                s.valence.temporal?.durations?.length) return false;
+          } else if (arm.bound) {
             const schedule = arm.bound.synsem.head.schedule!;
             const duration = arm.bound.synsem.valence.temporal!.durations![0];
             if (s.cont.clinicalAdjunct?.courseEnd?.anchor !== "unresolved" ||
@@ -15601,8 +15727,15 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
                 s.head.schedule?.durationUnit !== schedule.durationUnit ||
                 !s.valence.temporal?.durations?.some(d => d === duration)) return false;
           }
+          // The delimiter can belong to either side of this fronted
+          // predicate. An alternative's second Method must still be
+          // addressed directly, by the very same signed predicate.
+          const prefixed = !branch && arm.otherHead && arm.guards[0].span.end + 1 === arm.head.span.start &&
+            guard.targetStart === tokens[arm.guards[0].span.end].sourceStart &&
+            selectedConditionPredicateSign(guard)?.type === "medication-guard-phrase" &&
+            origin.span.start === tokens[arm.head.span.start].sourceStart;
           if ((choices || overlapping) && (binding.preparation || guard.sourceStart !== start ||
-              guard.targetStart !== origin.span.start || guard.targetEnd !== item.sourceRange.end)) return false;
+              !prefixed && guard.targetStart !== origin.span.start || guard.targetEnd !== item.sourceRange.end)) return false;
           // An overt PRN has its own source range. Require the same
           // predicate and its actual selected Action, not a second
           // derivation of the indication from that new Time range.
@@ -15636,19 +15769,25 @@ type ScalarLexicon = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
  * nominal exhaust the other readings. Standalone open nominals have no
  * selector in an otherwise scalar administration. Keep an independent
  * action, alternative governor, scope, or crossing daughter in competition. */
-export function scalarEventAt(starts: ScalarLexicon, start: number, selectedTime = false): HpsgSign | undefined {
-  let phrase: HpsgSign | undefined, head: HpsgSign | undefined;
+export function scalarEventAt(starts: ScalarLexicon, start: number, selectedTime = false,
+  localAlternative = false): HpsgSign | undefined {
+  let phrase: HpsgSign | undefined, head: HpsgSign | undefined, overlap: HpsgSign | undefined;
   for (const { sign } of starts[start]!) {
     if (!sign) continue;
     if (sign.type === "event-complement-phrase" && !phrase) phrase = sign;
     else if (sign.type === "event-head-sign" && !head) head = sign;
+    else if (localAlternative && sign.type === "connector-sign" && !overlap &&
+        !marker(sign) && !sign.warnings?.length && onlyDefinedFields(sign.synsem.valence, []) &&
+        onlyDefinedFields(sign.synsem.head, []) && onlyDefinedFields(sign.synsem.cont, [])) overlap = sign;
     else if (sign.type !== "event-nominal-sign") return;
   }
   const syntax = head?.synsem.cont.eventSyntax, selected = phrase?.synsem.cont.eventSelections;
   if (!head || !phrase || syntax?.kind !== "head" || syntax.heads.length !== 1 ||
       selected?.length !== 1 || phrase.warnings?.length || phrase.selectedScheduleDaughters?.length) return;
   const event = selected[0], daughter = event.daughters[0], when = phrase.synsem.head.schedule?.when;
-  const recurrence = selectedTime && daughter?.recurring === "calendar" && syntax.heads[0].recurring === "calendar";
+  const recurrence = selectedTime && daughter?.recurring === syntax.heads[0].recurring &&
+    (daughter?.recurring === "calendar" || localAlternative && daughter?.recurring === true);
+  if (overlap && (!recurrence || overlap.span.end !== head.span.end)) return;
   if (recurrence) {
     const schedule = phrase.synsem.head.schedule, ranges = phrase.synsem.valence.temporal?.recurrenceRanges;
     if (schedule?.periodUnit !== FhirPeriodUnit.Day || schedule.period !== 1 ||
@@ -15666,7 +15805,7 @@ export function scalarEventAt(starts: ScalarLexicon, start: number, selectedTime
       phrase.synsem.valence.temporal?.eventAnchors?.length !== 1 ||
       phrase.synsem.valence.temporal.eventAnchors[0].event !== when[0]) return;
   for (let i = start; i < phrase.span.end; i++) for (const { sign } of starts[i] ?? []) {
-    if (!sign || sign === phrase || sign === head) continue;
+    if (!sign || sign === phrase || sign === head || sign === overlap) continue;
     if (sign.span.end > phrase.span.end) return;
     const other = sign.synsem.cont.eventSyntax;
     if (other?.kind === "modifier" && other.article && i >= head.span.end) continue;
