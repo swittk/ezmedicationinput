@@ -79,3 +79,41 @@ it("leaves a procedure choice with its original antecedent", () => {
     expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
+
+it.each([
+  ["Take 1 tablet now, retake 2 tablets twice daily for 3 days PRN", "BID", "PRN"],
+  ["Take 1 tablet now then retake 2 tablets twice daily for 3 days for pain", "BID", "for pain"],
+  ["Take 1 tablet now and retake 2 tablets every 6 hours for 3 days PRN", "Q6H", "PRN"],
+  ["กิน 1 เม็ดทันที, retake 2 เม็ด วันละ 2 ครั้ง เป็นเวลา 3 วัน PRN", "BID", "PRN"],
+  ["กิน 1 เม็ดทันที, retake 2 เม็ด ทุก 6 ชั่วโมง เป็นเวลา 3 วัน PRN", "Q6H", "PRN"]
+])("keeps the complete indicated schedule on the provider's Object in %s", (source, code, reason) => {
+  const options = { instructionActionMap: { retake: { ...retake, acceptsAmount: false, definesDose: false } } };
+  for (const dosage of views(source, options)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const initial = stages[0].administrations[0];
+    expect(initial.asNeeded).toBeFalsy();
+    expect(initial.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(initial.schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(initial.syntax!.instructionGraph!.actions[0].args).toMatchObject([
+      { role: "object", text: source.startsWith("กิน") ? "2 เม็ด" : "2 tablets" },
+      { role: "time", coding: { code } },
+      { role: "duration", quantity: { value: 3, unit: "d" } },
+      { role: "manner", text: reason }
+    ]);
+    expect(nextDueDosesDetailed(dosage, query).map(d => d.asNeeded)).toEqual([false]);
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 4 }).totalUnits).toBe(1);
+  }
+});
+
+it("preserves a separately dosed provider's own bounded indication", () => {
+  for (const dosage of views("Take 1 tablet now, retake 2 tablets twice daily for 3 days PRN")) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].asNeeded).toBeFalsy();
+    expect(rows[1].asNeeded).toBeTruthy();
+    expect(rows[1].amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(rows[1].schedule?.recurrence?.courseLength?.value).toBe(3);
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 4 }).totalUnits).toBe(13);
+  }
+});
