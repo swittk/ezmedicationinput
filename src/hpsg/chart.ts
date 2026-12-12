@@ -20,7 +20,7 @@ import {
   HpsgSign,
   HpsgType
 } from "./signature";
-import { HPSG_TYPE_SYSTEM } from "./type-system";
+import { equalFeatureGraphs, HPSG_TYPE_SYSTEM, type HpsgFeatureValue } from "./type-system";
 
 export interface HpsgChartContext {
   tokens: Token[];
@@ -1252,6 +1252,22 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   // additive increments. Preserve eager reads on arbitrary callers.
   projectRootRanks = false
 ): Pick<HpsgChartParseResult, "best"> | HpsgChartParseResult {
+  const observe = grammar.observedFeatureStructure;
+  let projectedFeatures: ((sign: HpsgSign) => HpsgFeatureValue | undefined) | undefined;
+  if (observe) {
+    // The declared projection is only available on a materialized sign.
+    // Do not run native-only early closure or restricted-forest ranking.
+    lexicalClosure = undefined;
+    projectRootRanks = false;
+    const projections = new WeakMap<HpsgSign, HpsgFeatureValue | undefined>();
+    projectedFeatures = sign => {
+      const cached = projections.get(sign);
+      if (cached !== undefined || projections.has(sign)) return cached;
+      const projected = observe(sign);
+      projections.set(sign, projected);
+      return projected;
+    };
+  }
   const limit = options.limit ?? context.tokens.length;
   const signs: HpsgSign[] = [];
   const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
@@ -1305,7 +1321,8 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const prepareEnqueue = (
     type: HpsgType, start: number, end: number, synsem: HpsgSynsem,
     consumedTokenCount: number, score: number, evidenceCount: number,
-    nativeRelations?: HpsgInstructionRelationView
+    nativeRelations?: HpsgInstructionRelationView,
+    observed?: HpsgFeatureValue
   ): ChartAdmission | undefined => {
     if (end > limit || start < 0 || end <= start) return undefined;
     const isPhrase = type === "phrase-sign" || HPSG_TYPE_SYSTEM.isSubtype(type, "phrase-sign");
@@ -1328,7 +1345,8 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       // indexed cells where different meanings may have the same hash.
       for (let index = 0; index < bucket.length; index++) {
         const existing = bucket[index], existingSign = existing.sign;
-        if (!existingSign || !(nativeRelations
+        if (!existingSign || projectedFeatures && !equalFeatureGraphs(projectedFeatures(existingSign), observed) ||
+            !(nativeRelations
           ? equalNativeRelationMeaning(existingSign.synsem, synsem, nativeRelations)
           : equalSynsemMeaning(existingSign.synsem, synsem))) continue;
         if (!isBetterDerivation(type, synsem, consumedTokenCount, score, evidenceCount, existingSign)) return undefined;
@@ -1344,7 +1362,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   let agreement: DaughterAgreement | undefined;
   const enqueue = (sign: HpsgSign, prepared?: ChartAdmission, created?: AgendaOrder): void => {
     const admission = prepared ?? prepareEnqueue(sign.type, sign.span.start, sign.span.end, sign.synsem,
-      sign.consumedTokenIndices.length, sign.score, sign.evidence.length);
+      sign.consumedTokenIndices.length, sign.score, sign.evidence.length, undefined, projectedFeatures?.(sign));
     if (!admission) return;
     const { phraseSpan, key, flat, indexed, refined, hash, bucket, slot, replacement } = admission;
     if (recordingOrder) {
@@ -1518,7 +1536,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   // production in this same agenda and avoid a second execution structure.
   // A complete signed dependency already bounds the required root. A
   // weaker feature-count bound cannot discharge these lexical obligations.
-  if (!argumentsBound?.domains) for (const rule of grammar.phraseRules) if (rule.restricted?.ranking &&
+  if (!observe && !argumentsBound?.domains) for (const rule of grammar.phraseRules) if (rule.restricted?.ranking &&
       rule.restricted.ranking.memberFeatures(context, signs) !== undefined) stagedRules.add(rule);
   recordingOrder = stagedRules.size > 0;
   if (recordingOrder) for (let index = 0; index < grammar.phraseRules.length; index++)
@@ -1546,6 +1564,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     ? resolve ? independent ?? argumentsBound?.domains ?? lexicalClosure?.directiveDomains?.(context, byStart)
       : lexicalClosure?.stagedDirectiveDomains?.(context, byStart) : undefined;
   const makeAcceptance = (): HpsgMotherAcceptance => {
+    if (observe) return () => true;
     const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence, relations) => {
       pendingAdmission = prepareEnqueue(type, start, end, synsem, consumed, score, evidence, relations);
       return pendingAdmission !== undefined;

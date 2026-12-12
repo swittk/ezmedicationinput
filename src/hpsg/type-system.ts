@@ -255,61 +255,123 @@ export function unifyFeatureStructures(
   right: HpsgFeatureValue,
   typeSystem: HpsgTypeSystem
 ): HpsgUnificationResult {
-  const pairMemo = new Map<HpsgFeatureNode, Map<HpsgFeatureNode, HpsgFeatureNode>>();
-  const cloneMemo = new Map<HpsgFeatureNode, HpsgFeatureNode>();
+  interface Binding {
+    parent?: Binding;
+    size: number;
+    type: string;
+    atom?: HpsgFeatureAtom;
+    features: Record<string, HpsgFeatureValue>;
+  }
+  const bindings = new Map<HpsgFeatureValue, Binding>();
   const issues: HpsgFeatureValidationIssue[] = [];
-
-  const cloneValue = (value: HpsgFeatureValue): HpsgFeatureValue => {
-    if (value.kind === "atom") return { ...value };
-    const cached = cloneMemo.get(value);
-    if (cached) return cached;
-    const clone = featureNode(value.type);
-    cloneMemo.set(value, clone);
-    for (const key of Object.keys(value.features)) clone.features[key] = cloneValue(value.features[key]);
-    return clone;
+  const pending: { left: HpsgFeatureValue; right: HpsgFeatureValue; path: string }[] = [
+    { left, right, path: "$HPSG" }
+  ];
+  function binding(node: HpsgFeatureValue): Binding {
+    let item = bindings.get(node);
+    if (!item) {
+      item = node.kind === "atom"
+        ? { size: 1, type: node.type, atom: node, features: {} }
+        : { size: 1, type: node.type, features: { ...node.features } };
+      bindings.set(node, item);
+    }
+    let root: Binding = item;
+    while (root.parent) root = root.parent;
+    let cursor: Binding = item;
+    while (cursor.parent && cursor.parent !== root) {
+      const parent: Binding = cursor.parent;
+      cursor.parent = root;
+      cursor = parent;
+    }
+    return root;
+  }
+  // Unification identifies nodes, not pairs of paths through the input.
+  // Close every equality before encoding result nodes so that a later
+  // constraint on another path still applies to the already shared value.
+  while (pending.length) {
+    const { left: a, right: b, path } = pending.pop()!;
+    let aRoot = binding(a), bRoot = binding(b);
+    if (aRoot === bRoot) continue;
+    const type = typeSystem.mostSpecificCompatibleType(aRoot.type, bRoot.type);
+    if (!type) return { issues: [{ path, message: `Incompatible types ${aRoot.type} and ${bRoot.type}.` }] };
+    if ((aRoot.atom || bRoot.atom) && (!aRoot.atom || !bRoot.atom ||
+        !equalStructuredValues(aRoot.atom.value, bRoot.atom.value)))
+      return { issues: [{ path, message: "Feature atom values conflict." }] };
+    if (aRoot.size < bRoot.size) {
+      const swap = aRoot;
+      aRoot = bRoot;
+      bRoot = swap;
+    }
+    bRoot.parent = aRoot;
+    aRoot.size += bRoot.size;
+    aRoot.type = type;
+    for (const feature of Object.keys(bRoot.features)) {
+      const first = aRoot.features[feature], second = bRoot.features[feature];
+      if (first) pending.push({ left: first, right: second, path: `${path}.${feature}` });
+      else aRoot.features[feature] = second;
+    }
+  }
+  const materialized = new Map<Binding, HpsgFeatureValue>();
+  const output: { key: Binding; node: HpsgFeatureNode }[] = [];
+  const project = (input: HpsgFeatureValue): HpsgFeatureValue => {
+    const key = binding(input);
+    const prior = materialized.get(key);
+    if (prior) return prior;
+    if (key.atom) {
+      const atom = featureAtom(key.atom.value, key.type as HpsgFeatureAtom["type"]);
+      materialized.set(key, atom);
+      return atom;
+    }
+    const node = featureNode(key.type);
+    materialized.set(key, node);
+    output.push({ key, node });
+    return node;
   };
-
-  const unify = (a: HpsgFeatureValue, b: HpsgFeatureValue, path: string): HpsgFeatureValue | undefined => {
-    const unifiedType = typeSystem.mostSpecificCompatibleType(a.type, b.type);
-    if (!unifiedType) {
-      issues.push({ path, message: `Incompatible types ${a.type} and ${b.type}.` });
-      return undefined;
-    }
-    if (a.kind === "atom" || b.kind === "atom") {
-      if (a.kind !== "atom" || b.kind !== "atom" || !equalStructuredValues(a.value, b.value)) {
-        issues.push({ path, message: "Feature atom values conflict." });
-        return undefined;
-      }
-      return featureAtom(a.value, unifiedType as HpsgFeatureAtom["type"]);
-    }
-    const byRight = pairMemo.get(a);
-    const memoized = byRight?.get(b);
-    if (memoized) return memoized;
-    const result = featureNode(unifiedType);
-    if (byRight) byRight.set(b, result);
-    else pairMemo.set(a, new Map([[b, result]]));
-    const keys = new Set([...Object.keys(a.features), ...Object.keys(b.features)]);
-    for (const key of Array.from(keys)) {
-      const av = a.features[key];
-      const bv = b.features[key];
-      if (av && bv) {
-        const merged = unify(av, bv, `${path}.${key}`);
-        if (!merged) return undefined;
-        result.features[key] = merged;
-      } else if (av) result.features[key] = cloneValue(av);
-      else if (bv) result.features[key] = cloneValue(bv);
-    }
-    return result;
-  };
-
-  const value = unify(left, right, "$HPSG");
-  if (!value) return { issues };
+  const value = project(left);
+  for (let index = 0; index < output.length; index++) {
+    const { key, node } = output[index];
+    for (const feature of Object.keys(key.features)) node.features[feature] = project(key.features[feature]);
+  }
   const validation = validateFeatureStructure(value, typeSystem);
   if (validation.length) return { issues: [...issues, ...validation] };
   return { value, issues };
 }
 
 /** A structured diagnostic view, with explicit references for reentrant nodes. */
+/** Same typed values and the same reentrancies, without observing internal
+ * node identities or serializing the graph. */
+export function equalFeatureGraphs(a: HpsgFeatureValue | undefined, b: HpsgFeatureValue | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const forward = new Map<HpsgFeatureValue, HpsgFeatureValue>();
+  const reverse = new Map<HpsgFeatureValue, HpsgFeatureValue>();
+  const pending: [HpsgFeatureValue, HpsgFeatureValue][] = [[a, b]];
+  while (pending.length) {
+    const [left, right] = pending.pop()!;
+    if (left.type !== right.type || left.kind !== right.kind) return false;
+    const matched = forward.get(left);
+    if (matched) {
+      if (matched !== right) return false;
+      continue;
+    }
+    if (reverse.has(right)) return false;
+    forward.set(left, right);
+    reverse.set(right, left);
+    if (left.kind === "atom" || right.kind === "atom") {
+      if (left.kind !== "atom" || right.kind !== "atom" || !equalStructuredValues(left.value, right.value)) return false;
+      continue;
+    }
+    const keys = Object.keys(left.features);
+    if (keys.length !== Object.keys(right.features).length) return false;
+    for (const key of keys) {
+      const next = right.features[key];
+      if (!next || !Object.prototype.hasOwnProperty.call(right.features, key)) return false;
+      pending.push([left.features[key], next]);
+    }
+  }
+  return true;
+}
+
 export type CanonicalFeatureView =
   | { atom: string; value: unknown }
   | { ref: number }

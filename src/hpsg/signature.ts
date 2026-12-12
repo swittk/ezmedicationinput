@@ -1,3 +1,4 @@
+import type { HpsgFeatureValue } from "./type-system";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import type { HpsgUtterance } from "./utterance-model";
 import { intrinsicActionDirective } from "./action-binding";
@@ -1035,6 +1036,9 @@ export interface HpsgPhraseRule<TContext> {
 export interface HpsgGrammar<TContext> {
   lexicalRules: HpsgLexicalRule<TContext>[];
   phraseRules: HpsgPhraseRule<TContext>[];
+  /** Declare the formal feature projection later rules can observe beyond
+   * SYNSEM. The chart preserves its values and sharing before ranking. */
+  observedFeatureStructure?: (sign: HpsgSign) => HpsgFeatureValue | undefined;
 }
 
 export function emptySynsem(): HpsgSynsem {
