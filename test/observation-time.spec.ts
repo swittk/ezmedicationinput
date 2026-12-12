@@ -178,3 +178,20 @@ it.each([
       .match(/every morning/gi)?.length ?? 0).toBe(cadence === "every morning" ? 1 : 0);
   }
 });
+
+it("keeps the measured dose and its daily clock together before an indication", () => {
+  const parsed = parseSig(lead + "then have 2 tablets every morning at 09:15 PRN fever");
+  for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+    toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const dosage = JSON.parse(JSON.stringify(input));
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages).toHaveLength(2);
+    expect(stages[1].administrations[0].schedule?.recurrence?.clocks).toEqual(["09:15:00"]);
+    expect(nextDueDoses(dosage, query).slice(0, 2)).toEqual([immediate, "2027-01-01T09:15:00+00:00"]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(9);
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+      .toContain("9:15 am as needed for fever");
+    expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }))
+      .toContain("09:15 ใช้เมื่อมีไข้");
+  }
+});
