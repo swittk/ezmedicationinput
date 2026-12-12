@@ -117,7 +117,7 @@ export function localProcedureDurationSpan(
   const siteHead = (definition.argumentParser === "site-relation" ||
     definition.argumentParser === undefined && definition.semanticClass === "cleanse") &&
     frame.args.some(argument => argument.role === AdviceArgumentRole.Site);
-  const durationHead = definition.argumentParser === "duration-activity";
+  const durationHead = definition.argumentParser === "duration" || definition.argumentParser === "duration-activity";
   if (!quantifiedHead && !siteHead && !durationHead) return undefined;
   return frame.args.find(argument => argument.role === AdviceArgumentRole.Duration)?.span;
 }
