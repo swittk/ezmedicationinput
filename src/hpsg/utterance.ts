@@ -6466,6 +6466,33 @@ function fuseRepeatedQualifierMembers(
   return result;
 }
 
+/** The marker combines with its own complement before it sees the
+ * antecedent. Different antecedents must still select their individual
+ * reference or preparation. Share only the actual immutable daughter,
+ * with its complete evidence, in this one parser context. */
+interface MarkedComplement {
+  connector: HpsgSign;
+  independent: boolean;
+  sign?: HpsgSign;
+}
+const markedComplements = new WeakMap<HpsgClauseContext, WeakMap<HpsgSign, MarkedComplement>>();
+
+function markedComplement(context: HpsgClauseContext, connector: HpsgSign,
+  second: HpsgSign, independent: boolean): HpsgSign | undefined {
+  let index: WeakMap<HpsgSign, MarkedComplement> | undefined;
+  if (canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)) {
+    index = markedComplements.get(context);
+    if (!index) markedComplements.set(context, index = new WeakMap());
+    const prior = index.get(second);
+    if (prior && prior.connector === connector && prior.independent === independent) return prior.sign;
+  }
+  const value = unifySynsem(connector.synsem, second.synsem, context.deps);
+  const sign = value && clauseMother(connector, second, value,
+    independent ? "hpsg.cx.utterance.marked-preparation-administration" : "hpsg.cx.utterance.marked-reference-action");
+  if (index) index.set(second, { connector, independent, sign });
+  return sign;
+}
+
 /** The actual reference Time makes its measured action a continuation of the
  * preceding instruction program. The existing reference binder selects its
  * primary administration; no follow-up date or second regimen is invented. */
@@ -6526,9 +6553,7 @@ function fuseReferencedMembers(
   const connector = connectiveSigns.get(link), first = memberSigns.get(left)!, second = memberSigns.get(right)!;
   if (!connector || first.span.end !== connector.span.start || connector.span.end !== second.span.start ||
       independentPreparation && (!closed(first) || !closed(second))) return undefined;
-  const markedSynsem = unifySynsem(connector.synsem, second.synsem, context.deps);
-  const marked = markedSynsem && clauseMother(connector, second, markedSynsem,
-    independentPreparation ? "hpsg.cx.utterance.marked-preparation-administration" : "hpsg.cx.utterance.marked-reference-action");
+  const marked = markedComplement(context, connector, second, independentPreparation);
   const selected = marked && combineSigns(first, marked, context.deps,
     independentPreparation ? "hpsg.cx.utterance.preparation-administration" : "hpsg.cx.utterance.referenced-action",
     undefined, undefined, undefined,
@@ -12662,7 +12687,8 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     if (acceptMother && (left.synsem.cont.utterance && right.synsem.cont.instructionRelationMarkers?.length ||
         right.synsem.cont.utterance?.adjuncts && left.synsem.cont.instructionRelationMarkers?.length) &&
         admittedRecipient(context, left, right, acceptMother)) return undefined;
-    const scope = acceptMother?.sharedDaughterDemand ? composeSharedAdjunct : composeAdjunct;
+    const scope = acceptMother?.nativeInstructionRelations || acceptMother?.sharedDaughterDemand
+      ? composeSharedAdjunct : composeAdjunct;
     const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase" ||
       pendingConditionalTarget(right.synsem) || unmarkedCalendarAdjunct(right)
       ? extend(left, right, "left", context, scope)
