@@ -933,7 +933,9 @@ function baseAdministration(
       (limits ??= []).push({ scope: "lifetime", amount: measureFromR5(input.maxDosePerLifetime) });
     if (limits) output.limits = limits;
   }
-  if (sourceContext) {
+  // A timed administration can carry relative clock limits on its primary
+  // action. Execution needs that graph even without a presentation request.
+  if (sourceContext || hasInstructionGraph && raw.timing) {
     output.syntax = deserializeCanonicalContext({
       text: raw.text,
       extension: raw.extension,

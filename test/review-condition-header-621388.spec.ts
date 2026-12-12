@@ -242,42 +242,46 @@ describe("FULL621621 counted events and complete temporal ownership", () => {
   });
 
   it("retains twice every meal as an authored per-event count without a daily interval", () => {
-    const source = "Take 1 tablet twice every meal", parsed = parseSig(source), saved = structuredClone(parsed);
-    for (const input of views(parsed.meta.canonical.course!)) {
-      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
-      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(member.schedule?.recurrence?.frequency).toBeUndefined();
-      expect(member.schedule?.recurrence?.period).toBeUndefined();
-      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
-      for (const locale of ["en", "th"]) expect(preview(input, locale).toLowerCase()).toContain("twice every meal");
-      expect(nextDueDoses(input, eventQuery)).toEqual([]);
-      expect(() => calculateTotalUnits({ dosage: input, ...eventQuery,
-        durationValue: 3, durationUnit: FhirPeriodUnit.Day })).toThrow(/no executable frequency/);
-      expect(input).toStrictEqual(before);
+    for (const phrase of ["twice every meal", "twice per meal"]) {
+      const source = "Take 1 tablet " + phrase, parsed = parseSig(source), saved = structuredClone(parsed);
+      for (const input of views(parsed.meta.canonical.course!)) {
+        const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.schedule?.recurrence?.frequency).toBeUndefined();
+        expect(member.schedule?.recurrence?.period).toBeUndefined();
+        expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+        for (const locale of ["en", "th"]) expect(preview(input, locale).toLowerCase()).toContain(phrase);
+        expect(nextDueDoses(input, eventQuery)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage: input, ...eventQuery,
+          durationValue: 3, durationUnit: FhirPeriodUnit.Day })).toThrow(/no executable frequency/);
+        expect(input).toStrictEqual(before);
+      }
+      expect(parsed).toStrictEqual(saved);
     }
-    expect(parsed).toStrictEqual(saved);
   });
 
   it("preserves the selected daily interval of a named breakfast count", () => {
-    const parsed = parseSig("Take 1 tablet twice every breakfast");
-    for (const input of views(parsed.meta.canonical.course!)) {
-      const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
-      expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
-      expect(member.schedule?.recurrence).toMatchObject({
-        frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, anchors: ["CM"]
-      });
-      // One breakfast clock cannot locate two independent administrations.
-      // Keep the useful authored suggestion; execution must not count one.
-      expect(preview(input, "en")).toMatch(/twice daily.*breakfast/iu);
-      expect(preview(input, "th")).toMatch(/วันละ 2 ครั้ง.*อาหารเช้า/u);
-      expect(() => nextDueDoses(input, eventQuery))
-        .toThrow(expect.objectContaining({ code: "timing-required" }));
-      expect(() => nextDueDosesDetailed(input, eventQuery))
-        .toThrow(expect.objectContaining({ code: "timing-required" }));
-      expect(() => calculateTotalUnits({ dosage: input, ...eventQuery,
-        durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
-        .toThrow(expect.objectContaining({ code: "timing-required" }));
-      expect(input).toStrictEqual(before);
+    for (const connector of ["every", "per"]) {
+      const parsed = parseSig("Take 1 tablet twice " + connector + " breakfast");
+      for (const input of views(parsed.meta.canonical.course!)) {
+        const before = structuredClone(input), member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+        expect(member.schedule?.recurrence).toMatchObject({
+          frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day, anchors: ["CM"]
+        });
+        // One breakfast clock cannot locate two independent administrations.
+        // Keep the useful authored suggestion; execution must not count one.
+        expect(preview(input, "en")).toMatch(/twice daily.*breakfast/iu);
+        expect(preview(input, "th")).toMatch(/วันละ 2 ครั้ง.*อาหารเช้า/u);
+        expect(() => nextDueDoses(input, eventQuery))
+          .toThrow(expect.objectContaining({ code: "timing-required" }));
+        expect(() => nextDueDosesDetailed(input, eventQuery))
+          .toThrow(expect.objectContaining({ code: "timing-required" }));
+        expect(() => calculateTotalUnits({ dosage: input, ...eventQuery,
+          durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toThrow(expect.objectContaining({ code: "timing-required" }));
+        expect(input).toStrictEqual(before);
+      }
     }
   });
 

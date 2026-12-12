@@ -956,6 +956,10 @@ function eventComplementAt(context: QuantityLexicalContext, start: number):
   return event ? { end: start + event.length, when: event.timing } : undefined;
 }
 
+function genericMealCount(when: EventTiming): boolean {
+  return when === EventTiming.Meal || when === EventTiming["Before Meal"] || when === EventTiming["After Meal"];
+}
+
 function countedIntervalAt(context: QuantityLexicalContext, start: number): CadenceNominal | undefined {
   // A complete registered event nominal precedes a shorter interval spelling.
   const alternate = alternateEventCadenceAt(context, start);
@@ -983,8 +987,7 @@ function countedIntervalAt(context: QuantityLexicalContext, start: number): Cade
   if (!event || event.when === EventTiming.Immediate) return undefined;
   // A generic meal can have several configured positions per day. The
   // selected count applies to each meal, not to an invented daily interval.
-  if (event.when === EventTiming.Meal || event.when === EventTiming["Before Meal"] ||
-      event.when === EventTiming["After Meal"]) return {
+  if (genericMealCount(event.when)) return {
     end: event.end, unresolved: true, schedule: {}, rule: "hpsg.lex.schedule.frequency", score: 0
   };
   return {
@@ -1021,7 +1024,7 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
   if (value === 0 && valueMax === undefined) return undefined;
 
   let cursor = start + 1;
-  let sawCue = simple !== undefined;
+  let sawCue = simple !== undefined, perEvent = false;
   let cadence: HpsgScheduleFeature | undefined;
   let countedIntervalStart: number | undefined;
   let score = 10;
@@ -1056,8 +1059,11 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
           return { end: qualifiedEnd, unresolved: true, schedule: {}, rule: "hpsg.lex.schedule.frequency", score: 0 };
         }
         const complete = resolveEventTimingExpression(eventExpressionPartsAt(context, cursor).parts);
-        cadence = { period: 1, periodUnit: FhirPeriodUnit.Day, when: [complete?.timing ?? event] };
+        const when = complete?.timing ?? event;
         cursor += complete?.length ?? 1;
+        if (perEvent && genericMealCount(when))
+          return { end: cursor, unresolved: true, schedule: {}, rule: "hpsg.lex.schedule.frequency", score: 0 };
+        cadence = { period: 1, periodUnit: FhirPeriodUnit.Day, when: [when] };
         break;
       } else if (sawCue || (token.kind !== LexKind.Number && token.kind !== LexKind.NumberRange) ||
           mapFrequencyAdverb(surface)) {
@@ -1066,6 +1072,7 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
       if (cadence) cursor += 1;
       break;
     }
+    if (FREQUENCY_CONNECTOR_WORDS.has(surface)) perEvent = true;
     sawCue = true;
     cursor += 1;
   }
@@ -2745,15 +2752,23 @@ function measuredEventOffsetSign(
     return end !== undefined && tokensAvailable(context, start, end - start) ? end : undefined;
   };
   const precedingConnective = context.tokens[start - 1];
-  const followsQuantityChoice = !sharedQuantity && precedingConnective &&
+  const priorArms = !sharedQuantity && precedingConnective &&
     !context.state.consumed.has(precedingConnective.index) &&
-    coordinationConnectorKind(normalizeTokenLower(precedingConnective)) === "disjunction" &&
-    eventOffsetQuantityStartsEndingAt(context, start - 1).length > 0;
+    coordinationConnectorKind(normalizeTokenLower(precedingConnective)) === "disjunction"
+    ? eventOffsetQuantityStartsEndingAt(context, start - 1) : undefined;
+  const followsQuantityChoice = Boolean(priorArms?.length);
   const events = relatedEventSpanAt(context, relationIndex + 1, relation, true, 1, undefined, qualifiedEndAt,
     Boolean(sharedQuantity || followsQuantityChoice));
   if (!events) return undefined;
   if (events.hasQualifiedNominal) return authoredEventOffset(context, context.tokens.slice(start, events.next),
     "hpsg.lex.instruction.eventOffset.qualifiedNominal");
+  // The complete comparison owns both quantities. Its exact second arm
+  // cannot independently establish an executable offset.
+  if (priorArms?.length) {
+    const first = Math.min(...priorArms);
+    if (tokensAvailable(context, first, events.next - first) &&
+        eventOffsetQuantityAt(context, first)?.minutes === undefined) return undefined;
+  }
   const { timings, members: eventTokens } = events;
   const schedule = eventOffsetSchedule(quantity, timings);
   if (sharedQuantity) {

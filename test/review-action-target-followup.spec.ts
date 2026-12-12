@@ -1373,6 +1373,38 @@ describe("FULL626347 elapsed procedure clock ownership", () => {
     }
   });
 
+  it.each([
+    ["before 8 am", ["06:00", "07:30"], ["09:00", "21:00"]],
+    ["before 8 am and before 8 pm", ["07:30", "19:30"], ["09:00", "21:00"]],
+    ["after 9 am", ["09:30", "21:00"], ["09:00", "21:00"]]
+  ] as const)("checks daily rounds against the primary action's limits %s", (constraint, valid, invalid) => {
+    const parsed = parseSig("Rinse 10 mL for 30 seconds twice daily " + constraint);
+    const orderedAt = "2027-01-01T00:00:00Z";
+    const options = (clocks: readonly string[]) => ({ orderedAt, from: orderedAt, timeZone: "UTC", limit: 2,
+      frequencyDefaults: { byCode: { BID: [...clocks] }, byFrequency: { "freq:2/d": [...clocks] } } });
+    for (const dosage of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      expect(nextDueDosesDetailed(dosage, options(valid)).map(d => d.time.slice(11, 16))).toEqual(valid);
+      expect(calculateTotalUnits({ dosage, ...options(valid), durationValue: 1, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(20);
+      const conflict = expect.objectContaining({ code: "timing-required" });
+      expect(() => nextDueDosesDetailed(dosage, options(invalid))).toThrow(conflict);
+      expect(() => nextDueDoses(dosage, options(invalid))).toThrow(conflict);
+      expect(() => calculateTotalUnits({ dosage, ...options(invalid), durationValue: 1, durationUnit: FhirPeriodUnit.Day })).toThrow(conflict);
+    }
+  });
+
+  it("updates a surviving clock's daily count after a bedtime dose replacement", () => {
+    const parsed = parseSig("Take 1 tablet twice daily at 8 am and at bedtime for 1 week, then increase bedtime dose to 2 tablets");
+    for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const stages = importCanonicalCourse(input).stages;
+      const survivor = stages[1].administrations.find(member => member.schedule?.recurrence?.clocks?.length);
+      expect(survivor?.schedule?.recurrence?.frequency).toBe(1);
+      expect(survivor?.amounts?.[0].quantity?.value).toBe(1);
+      const bedtime = stages[1].administrations.find(member => member.schedule?.recurrence?.anchors?.includes(EventTiming["Before Sleep"]));
+      expect(bedtime?.amounts?.[0].quantity?.value).toBe(2);
+      expect(formatSig(input, "long", { locale: "en" }).split("Then").pop()).not.toContain("twice daily");
+    }
+  });
+
   it("I06 retains every relative rinse clock without converting it to an absolute administration time", () => {
     const rows = [
       { source: "Rinse 10 mL for 30 seconds twice daily before 8 am and before 8 pm",

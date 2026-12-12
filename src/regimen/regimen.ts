@@ -1462,9 +1462,11 @@ export function expandRegimenAdjustmentPhases(
                 const remaining = oldEvents.filter(event => event !== removedEvent);
                 if (!remaining.length && !schedule.timeOfDay?.length && !schedule.eventAlternatives?.length) continue;
                 schedule.when = remaining;
-                if (!schedule.eventAlternatives?.length && schedule.frequency === oldEvents.length && schedule.period === 1 &&
-                    schedule.periodUnit === 'd') {
-                  schedule.frequency = remaining.length;
+                const clocks = schedule.timeOfDay?.length ?? 0;
+                if (!schedule.eventAlternatives?.length && schedule.frequency === oldEvents.length + clocks &&
+                    schedule.frequencyMax === undefined && schedule.periodMax === undefined &&
+                    schedule.period === 1 && schedule.periodUnit === 'd') {
+                  schedule.frequency = remaining.length + clocks;
                   // The surviving partition has its own cadence; the donor's
                   // coded frequency no longer describes this administration.
                   delete schedule.timingCode;

@@ -84,6 +84,7 @@ import type {
   NextDueDoseOptions,
   TotalUnitsResult,
 } from "../types";
+import { AdviceArgumentRole, AdviceRelation } from "../types";
 import { arrayIncludes } from "../utils/array";
 import { convertValue, convertQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
@@ -1519,11 +1520,39 @@ function canFallbackToCadence(
         usesIntervalCadence(repeat) && isDayFilteredIntervalSupported(repeat, enforceDayFilter)));
 }
 
+/** A relative clock on the selected administration constrains default
+ * rounds. It is not an exact clock or a limit on an unrelated instruction.
+ * A single boundary applies throughout. Repeated boundaries with the same
+ * relation pair in chronological order with their respective rounds. */
+function checkAdministrationRounds(dosage: CanonicalAdministration, clocks: readonly string[]): void {
+  const graph = dosage.syntax?.instructionGraph;
+  const primary = graph?.primaryOwnership?.administrationActionIndex;
+  if (primary === undefined || !graph || !clocks.length) return;
+  const action = graph.actions[primary];
+  let before: string[] | undefined, after: string[] | undefined;
+  for (const arg of action.args) {
+    if (arg.role !== AdviceArgumentRole.Time || !arg.normalized ||
+        !/^\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/u.test(arg.normalized)) continue;
+    if (arg.relation === AdviceRelation.Before) (before ??= []).push(normalizeClock(arg.normalized));
+    else if (arg.relation === AdviceRelation.After) (after ??= []).push(normalizeClock(arg.normalized));
+  }
+  if (!before && !after) return;
+  before?.sort();
+  after?.sort();
+  for (let i = 0; i < clocks.length; i++) {
+    const time = normalizeClock(clocks[i]);
+    if (before && (before.length !== 1 && before.length !== clocks.length || time >= before[before.length === 1 ? 0 : i]) ||
+        after && (after.length !== 1 && after.length !== clocks.length || time <= after[after.length === 1 ? 0 : i]))
+      throw new MedicationQuantityCalculationError("timing-required",
+        "The default rounds do not satisfy the administration time limits. Specify compatible clocks.");
+  }
+}
+
 /** One owner for fallback clocks and daily-versus-period frequency routing.
  * Enumeration, historical counts and supply retain their own window loops. */
 function resolveFrequencyCadence(
   timing: CanonicalTiming, effectiveRepeat: CanonicalRecurrence, config: NextDueDoseConfig,
-  coding = executionTimingCoding(timing), capture = false
+  coding = executionTimingCoding(timing), capture = false, dosage?: CanonicalAdministration
 ): { origins?: ClockOrigins; clocks: string[]; anchors?: CanonicalRecurrence["anchors"]; daily: boolean; configured: boolean } {
   let configuredClocks = false;
   let eventEntries: ExpandedTime[] | undefined;
@@ -1607,6 +1636,7 @@ function resolveFrequencyCadence(
       (effectiveRepeat.period === 1 && effectiveRepeat.periodUnit === DurationUnit.Day),
     configured: configuredClocks,
   };
+  if (dosage && result.daily) checkAdministrationRounds(dosage, result.clocks);
   if (codeAnchors) result.anchors = codeAnchors;
   if (capture) {
     const origins: ClockOrigins = new Map();
@@ -7919,7 +7949,7 @@ function nextDueDosesSingle(
     // Pure frequency schedules (e.g., BID/TID) rely on institution clocks that
     // clinicians expect. These can be overridden via configuration when
     // facilities use bespoke medication rounds.
-    const { clocks, daily, configured, origins } = resolveFrequencyCadence(timing, repeat, config, undefined, !!detail);
+    const { clocks, daily, configured, origins } = resolveFrequencyCadence(timing, repeat, config, undefined, !!detail, dosage);
     const emit: FrequencyOccurrence<Occurrence> | undefined = origins?.size
       ? (iso, entry) => withOccurrenceOrigin(iso, typeof entry === "string" ? origins.get(entry) : undefined)
       : undefined;
@@ -8174,7 +8204,7 @@ function derivePriorCountFromHistory(
     return generated.length;
   }
   if (repeat.frequency && repeat.period && repeat.periodUnit) {
-    const { clocks, daily, configured } = resolveFrequencyCadence(timing, repeat, config);
+    const { clocks, daily, configured } = resolveFrequencyCadence(timing, repeat, config, undefined, false, dosage);
     if (!daily) {
       const generated = generateFrequencyPerPeriodSeries(
           orderedAt,
@@ -9229,7 +9259,7 @@ function countScheduleEvents(
     return count;
   }
   if (repeat.frequency && repeat.period && repeat.periodUnit) {
-    const { clocks, daily, configured } = resolveFrequencyCadence(timing, repeat, config);
+    const { clocks, daily, configured } = resolveFrequencyCadence(timing, repeat, config, undefined, false, dosage);
     if (!daily) {
       const generated = generateFrequencyPerPeriodSeries(
         baseTime,
