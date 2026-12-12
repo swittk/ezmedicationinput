@@ -3578,15 +3578,18 @@ function hasDeclaredAdministrationCompletion(a: CanonicalAdministration): boolea
  * use an existing eligibility floor without establishing a phase start. */
 function firstExplicitOpening(
   events: readonly string[], zone: string, displacement: number, acceptDate: boolean,
-  allowLaterPartial = false, visitFloor?: Date
+  allowLaterPartial = false, visitFloor?: Date, partialFloor?: Date
 ): Date | null {
   let start: Date | null = null, earliestPartial: Date | null = null;
   for (const event of events) {
     if (allowLaterPartial && event.length < 10 && CALENDAR_DATE_BOUND.test(event)) {
-      // A month/year can prove that it lies after the first appointment.
-      // Its lower bound is never a dose or a phase opening.
-      const floor = resolveRepeatBoundsStart({ calendarWindow: { start: event } }, zone);
+      // A partial month or year that closed before admission cannot precede
+      // the first eligible visit. Neither bound supplies a dose or an opening.
+      const { start: floor, end } = resolveRepeatBoundsPeriod({ calendarWindow: {
+        start: event, end: partialFloor ? event : undefined
+      } }, zone, displacement);
       if (!floor) return null;
+      if (partialFloor && end && end <= partialFloor) continue;
       earliestPartial = earlierDate(earliestPartial, floor);
       continue;
     }
@@ -3652,7 +3655,7 @@ function independentAppointmentOpening(
     ? displacement > 0 ? new Date(visitFloor.getTime() - displacement) : visitFloor
     : undefined;
   return firstExplicitOpening(events, zone, Math.min(0, displacement), false,
-    !displacement && !repeat?.anchors?.length && !repeat?.activityTiming?.length, floor);
+    !displacement && !repeat?.anchors?.length && !repeat?.activityTiming?.length, floor, visitFloor);
 }
 
 /** A dated replacement owns its calendar opening and selected clock/weekday.
@@ -4036,8 +4039,7 @@ function treatmentStepWindow(
       const floor = independentVisitFloor({ administrations, dependencies }, nextStage);
       let opening: Date | null = null;
       for (const successor of nextStage.administrations) {
-        const completeDates = floor && successor.schedule?.explicitEvents?.every(event => event.length >= 10);
-        const first = independentAppointmentOpening(successor, timeZone, "stage", completeDates ? floor : undefined, options);
+        const first = independentAppointmentOpening(successor, timeZone, "stage", floor, options);
         if (!first) { opening = null; break; }
         opening = earlierDate(opening, first);
       }
