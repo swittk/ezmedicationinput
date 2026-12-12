@@ -1208,6 +1208,13 @@ function codedActivity(start: number, starts: LexicalBoundaries) {
   if (readings?.length !== 2) return;
   const head = readings[0].sign?.type === "event-head-sign" ? readings[0].sign : readings[1].sign;
   const phrase = readings[0].sign === head ? readings[1].sign : readings[0].sign;
+  const activity = selectedActivity(head, phrase);
+  if (!activity) return;
+  const link = soleSequenceLink(starts[activity.nominal.end]);
+  if (link) return { ...activity, link };
+}
+
+function selectedActivity(head: HpsgSign | undefined, phrase: HpsgSign | undefined) {
   if (head?.type !== "event-head-sign" || phrase?.type !== "event-complement-phrase" ||
       phrase.warnings?.length) return;
   const syntax = head.synsem.cont.eventSyntax, events = phrase.synsem.cont.eventSelections;
@@ -1217,8 +1224,7 @@ function codedActivity(start: number, starts: LexicalBoundaries) {
   if (nominal.kind !== "activity" || nominal.start !== head.span.end || nominal.end !== phrase.span.end ||
       daughter.relation !== syntax.heads[0].relation || nominal.argument?.role !== AdviceArgumentRole.Activity ||
       !nominal.argument.codings?.length) return;
-  const link = soleSequenceLink(starts[nominal.end]);
-  if (link) return { head, phrase, nominal, link, event: events[0], codings: nominal.argument.codings };
+  return { head, phrase, nominal, event: events[0], codings: nominal.argument.codings };
 }
 
 /** A bare Method selected by a required Event head is still available
@@ -2738,7 +2744,7 @@ function scheduledPreparationRun(context: HpsgClauseContext, starts: LexicalBoun
         (v.instructionActions || h.method) && !context.clinicalCache.supportActivities?.get(sign)) return;
   }
   return {
-    head,
+    head, last, end, procedure,
     admits(low: number, high: number): boolean {
       // A fragment strictly inside the procedure cannot take the
       // next external argument away from its own head.
@@ -2797,7 +2803,7 @@ function selectedTargetChoice(context: HpsgClauseContext, starts: LexicalBoundar
   method: HpsgSign, markers: HpsgSign[]) {
   const { tokens, limit } = context;
   const start = method.span.start, owners: AdviceFrame[] = [];
-  const first = markers[0].span.start;
+  const first = markers[0]?.span.start ?? limit;
   const operands = new Map<number, { start: number; end: number; owner: AdviceFrame }>();
   let end = method.span.end, internal = false, lexicalProcedure = false;
   for (let i = 0; ; i++) {
@@ -2855,7 +2861,7 @@ function selectedTargetChoice(context: HpsgClauseContext, starts: LexicalBoundar
     method = right;
   }
   return {
-    start, internal, owners, markers, operands, lexicalProcedure,
+    start, end, internal, owners, markers, operands, lexicalProcedure,
     admits(low: number, high: number) {
       // Keep every association of full operands. A cut inside an
       // operand cannot send its head and argument to different peers.
@@ -2886,6 +2892,88 @@ function selectedTargetChoice(context: HpsgClauseContext, starts: LexicalBoundar
             equalStructuredValues(edge.sourceRange, marker.sourceRange))) return false;
       }
       return true;
+    }
+  };
+}
+
+/** A selected Activity can end at a conjunction as well as a sequence
+ * delimiter. A bare Method there must be the same coded nominal. */
+function incidentActivity(context: HpsgClauseContext, starts: LexicalBoundaries, start: number) {
+  let head: HpsgSign | undefined, phrase: HpsgSign | undefined;
+  for (const { sign } of starts[start] ?? []) {
+    if (!sign) return;
+    if (sign.type === "event-head-sign" && !head) head = sign;
+    else if (sign.type === "event-complement-phrase" && !phrase) phrase = sign;
+    else if (sign.type !== "instruction-sign" || !sign.synsem.valence.patientInstruction) return;
+  }
+  const activity = selectedActivity(head, phrase);
+  if (!activity || activity.event.owner || !activity.event.timing ||
+      activity.event.representation !== "instruction") return;
+  const { nominal } = activity;
+  for (const { sign } of starts[nominal.start] ?? []) {
+    if (!sign || sign.span.end !== nominal.end) return;
+    if (sign.type === "event-nominal-sign" || sign.type === "event-modifier-sign") continue;
+    const syntax = context.clinicalCache.supportActivities?.get(sign)?.synsem.cont.eventSyntax;
+    if (syntax?.kind !== "nominal" || syntax.nominal !== nominal) return;
+  }
+  return activity;
+}
+
+/** Between a closed procedure and its sole Site-bearing peer, the
+ * selected Activity cannot supply an independent administration.
+ * The conjunction can mark either complete operand. */
+function scheduledProcedurePeer(context: HpsgClauseContext, starts: LexicalBoundaries,
+  run: NonNullable<ReturnType<typeof scheduledPreparationRun>>, start: number, seam: number,
+  recipient: AdviceFrame | undefined, choice: ReturnType<typeof selectedTargetChoice>) {
+  const activity = incidentActivity(context, starts, run.end);
+  if (!activity) return;
+  const cut = activity.phrase.span.end;
+  let marker: HpsgSign | undefined;
+  for (const { sign } of starts[cut] ?? []) {
+    if (!sign) return;
+    if (sign.type === "event-coordinator-sign") continue;
+    const coord = sign.synsem.cont.coordinationMarker;
+    if (!coord || coord.implicit || coord.coordination !== "conjunction" || marker) return;
+    marker = sign;
+  }
+  const method = marker && followingMethod(marker, starts);
+  if (!method || choice && (!choice.internal || choice.start !== method.span.start)) return;
+  const peer = choice ?? selectedTargetChoice(context, starts, method, []);
+  if (!peer || peer.end > seam || (recipient ? peer.owners[0] !== recipient : !method.synsem.head.method?.procedureHead)) return;
+  const tail = peer.end < seam && incidentActivity(context, starts, peer.end);
+  if (peer.end < seam && (!tail || tail.phrase.span.end !== seam)) return;
+  const admits = (low: number, high: number): boolean => {
+    if (low >= seam || high <= run.last) return true;
+    if (high > seam) return !low && high === context.limit;
+    // Neither the inside of a sequence marker nor the nominal of a
+    // selected Activity can introduce the following predicate.
+    if (low > run.last && low < run.head && high > run.head ||
+        low > run.end && low < cut && high > cut) return false;
+    if (!recipient) {
+      if (low < run.head && high > run.head) return !low && high === seam;
+      return low !== run.end || high <= cut;
+    }
+    // A direct recipient must attach through its own conjunction
+    // before taking the earlier measured argument.
+    if (low < peer.start && high > peer.start)
+      return low === cut || high === seam && (!low || low === start);
+    if (low === run.end && high > cut) return false;
+    return low >= run.head || high <= run.head || low === run.last ||
+      low === start && (high === cut || high === peer.start);
+  };
+  const action = peer.owners[0], source = activity.event.source;
+  const following = tail && tail.event.source;
+  return {
+    admits,
+    witnessed(root: HpsgSign): boolean {
+      const s = root.synsem.cont.utterance?.members[0]?.synsem ?? root.synsem;
+      const events = s.cont.eventSelections;
+      if (!events || !s.valence.instructionActions?.some(a => selectedActionOrigin(a) === action &&
+          a.args.indexOf(action.args[0]) >= 0)) return false;
+      return events.some(e => e.owner && selectedActionOrigin(e.owner) === run.procedure &&
+        e.source.start === source.start && e.source.end === source.end) &&
+        (!following || events.some(e => e.owner && selectedActionOrigin(e.owner) === action &&
+          e.source.start === following.start && e.source.end === following.end));
     }
   };
 }
@@ -3033,6 +3121,8 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   // Procedures internal to a closed sequence can still share one
   // neutral support. A free-standing group retains its own choices.
   const separate = alternatives && (!!recipient || !run && !choice.lexicalProcedure);
+  const peer = run && !coordinated && run.end < seam &&
+    scheduledProcedurePeer(context, starts, run, bound.end, seam, recipient, choice);
   function single(sign: HpsgSign) {
     const u = sign.synsem.cont.utterance;
     return !u ? sign.synsem : u.members.length === 1 && !u.members[0].choice && !u.members[0].allowance
@@ -3181,6 +3271,7 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
         return high === start && (low === choice.start || low === run.head) ||
           high === limit && low === run.head;
       }
+      if (peer) return peer.admits(low, high);
       return high <= seam || low >= start || !low && high === start ||
         (low === seam || low === 0) && (high === stop || high === limit);
     },
@@ -3206,7 +3297,7 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     compareRoots(candidate: HpsgSign, prior: HpsgSign) {
       return Number(owns(candidate)) - Number(owns(prior));
     },
-    owns
+    owns: peer ? (root: HpsgSign) => owns(root) && peer.witnessed(root) : owns
   };
 }
 
