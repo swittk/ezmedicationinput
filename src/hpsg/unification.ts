@@ -9666,6 +9666,34 @@ function finalizeCombinedSynsem(
       }
     }
   }
+  // A Manner that follows a timed Repeat must close on that
+  // occurrence before its explicit link to a separate Dose. The
+  // successor need not yet have selected its own schedule.
+  const trailingPrn = synsem.valence.prn;
+  const range = trailingPrn?.sourceRange;
+  if (retained && retained.length > 1 && range && trailingPrn.enabled && !trailingPrn.conditional &&
+      trailingPrn.instructionArguments?.some(arg => arg.role === AdviceArgumentRole.Manner &&
+        arg.span?.start === range.start && arg.span.end === range.end)) {
+    const displaced = (first: AdviceFrame, next: AdviceFrame, marker: TextRange) =>
+      first.predicate.semanticClass === "repeat" && first.force === AdviceForce.Sequence &&
+      !first.polarity && !first.modality && first.span.end <= range.start && range.end <= marker.start &&
+      marker.end <= next.span.start && first.args.some(isCadenceArgument) &&
+      !sentenceBoundaryBetween(left, first.span.end, range.start) &&
+      !sentenceBoundaryBetween(right, first.span.end, range.start) &&
+      synsem.valence.instructionAmounts?.some(({ dose }) => {
+        const binding = dose.actionBinding;
+        return binding && !dose.defaulted && dose.attachmentClass !== "procedure" &&
+          selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(next);
+      });
+    for (const edge of synsem.valence.instructionCoordinations ?? [])
+      if (!edge.implicit && displaced(edge.left, edge.right, edge.sourceRange)) return undefined;
+    const count = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
+    for (let i = 0; i < count; i++) {
+      const edge = relationView ? relationView.relationAtSlot(i) : synsem.cont.instructionRelations![i];
+      if (edge && !edge.implicit && edge.kind === AdviceRelation.Then && edge.from.action && edge.to.action &&
+          displaced(edge.from.action, edge.to.action, edge.sourceRange)) return undefined;
+    }
+  }
   // A resolved withholding Action cannot donate a local suffix to an
   // executable schedule. Bind the entire cadence on its actual adjacent
   // Action first. A preceding prescription keeps its own source ranges.
