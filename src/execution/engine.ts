@@ -1557,10 +1557,20 @@ function resolveFrequencyCadence(
       }
     }
   }
+  // Clinic clocks locate the supplied daily opportunities. A lookup key
+  // cannot change their count. Compare distinct normalized positions so
+  // equivalent clock spellings cannot collapse an exact repeat.
+  const exactDaily = liveDailyFrequency !== undefined && positiveInteger(liveDailyFrequency) &&
+    (repeat.frequencyMax === undefined || repeat.frequencyMax === liveDailyFrequency) &&
+    (repeat.periodMax === undefined || repeat.periodMax === repeat.period) ? liveDailyFrequency : undefined;
   if (codeClocks) {
-    if (codeClocks.length && codeClocks === configuredCodeClocks)
-      configuredClocks = true;
     for (const clock of codeClocks) collected.add(normalizeClock(clock));
+    if (codeClocks.length && codeClocks === configuredCodeClocks) {
+      if (exactDaily !== undefined && collected.size !== exactDaily) {
+        collected.clear();
+        codeClocks = undefined;
+      } else configuredClocks = true;
+    }
   }
   // A code and a frequency describe the same opportunities. A local code can
   // use institution clocks without acquiring the standard code's cadence.
@@ -1570,9 +1580,12 @@ function resolveFrequencyCadence(
     const clocks = configured?.byFrequency?.[perPeriodKey] ?? DEFAULT_FREQUENCY_DEFAULTS.byFrequency[perPeriodKey] ??
       configured?.byFrequency?.[key] ?? DEFAULT_FREQUENCY_DEFAULTS.byFrequency[key];
     if (clocks) {
-      if (clocks.length && (clocks === configured?.byFrequency?.[perPeriodKey] ||
-          clocks === configured?.byFrequency?.[key])) configuredClocks = true;
       for (const clock of clocks) collected.add(normalizeClock(clock));
+      if (clocks.length && (clocks === configured?.byFrequency?.[perPeriodKey] ||
+          clocks === configured?.byFrequency?.[key])) {
+        if (exactDaily !== undefined && collected.size !== exactDaily) collected.clear();
+        else configuredClocks = true;
+      }
     }
     if (collected.size === 0 && repeat.period === 1 && repeat.periodUnit === "d") {
       for (const clock of inferDailyFrequencyClocks(repeat.frequency)) collected.add(clock);
