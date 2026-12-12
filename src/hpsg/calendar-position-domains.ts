@@ -52,9 +52,10 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
           sign.synsem.nonlocal || sign.warnings?.length)) return;
   }
   for (let i = 1; i < limit; i++) if (tokens[i - 1].sourceEnd > tokens[i].sourceStart) return;
-  const positions = calendarPositions(context, starts, amount.span.end, entrance.length > 1, !utterance);
+  const positions = calendarPositions(context, starts, amount.span.end, entrance.length > 1, !utterance,
+    utterance ? undefined : dose);
   if (!positions) return;
-  const { members, extension, final } = positions;
+  const { members, extension, final, alternative } = positions;
   const domainEnd = new Int32Array(limit), boundary = new Uint8Array(limit + 1);
   for (let i = 0; i < members.length; i++) {
     const m = members[i], next = members[i + 1];
@@ -113,7 +114,10 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
     unrestricted(start: number, end: number): boolean { return end <= Math.abs(domainEnd[start]); },
     admits(start: number, end: number): boolean {
       const bound = domainEnd[start];
-      return end <= bound || !local && (end <= -bound || start === 0 && boundary[end] === 1);
+      // An alternative between executable administrations stays open
+      // in a flattened prefix. The utterance production combines its
+      // branches. Keep the marker and every local attachment available.
+      return end <= bound || !local && (end <= -bound || !alternative && start === 0 && boundary[end] === 1);
     },
     owns(root: HpsgSign): boolean {
       return positions.owns(root, dose, entrance.length > 1);
@@ -125,7 +129,7 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
  * head supplying their Amount. A shared directive still needs the same
  * calendar agreement and connective proof as a bare measured Method. */
 export function calendarPositions(context: HpsgClauseContext, starts: Daughters, start: number,
-  requireDisjoint: boolean, allowExtension: boolean) {
+  requireDisjoint: boolean, allowExtension: boolean, measured?: HpsgDoseFeature) {
   const { tokens, limit } = context;
   const members: { end: number; day: string; when?: EventTiming; clock?: string; timeRange: TextRange; dayRange: TextRange; link?: HpsgSign }[] = [];
   const daysSeen = new Set<string>();
@@ -205,7 +209,13 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
     low = link.span.end;
   }
   if (members.length < 2 || members[members.length - 1].link) return;
-  if (requireDisjoint || extension) {
+  // Weekday unification closes a conjunction only. A disjunctive
+  // Clock can close inside a procedure's selected Time but not between
+  // administration positions. The staged measured head must witness a
+  // distinct choice for every argument even when Times coincide.
+  const administration = measured?.actionBinding?.frame.predicate.semanticClass === "administration";
+  const alternative = administration && connective === "disjunction";
+  if (!alternative && (requireDisjoint || extension)) {
     // If adjacent positions can share a schedule, they must compete
     // as a single head as well as independently measured members.
     const projection = (m: typeof members[number]) => ({
@@ -226,13 +236,22 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
     if (!sign) continue;
     const { head: h, valence: v, cont: c, nonlocal } = sign.synsem;
     const internal = extension && extension < i && h.dose && !h.dose.actionBinding;
+    // The sole complete indication at the attachment boundary may
+    // contain another lexical indication. Both are local to the final
+    // interval. Reject an edge reaching into it from an earlier slot.
+    if (administration && indication && i < extension && sign.span.end > extension) return;
+    const inside = administration && indication && i > extension && sign.span.end <= indication.span.end &&
+      sign.type === "prn-sign" && !v.prn?.conditional && completeIndication(sign);
+    if (alternative && (h.schedule?.attachmentClass === "procedure" ||
+        v.temporal?.clocks?.some(t => t.selectedScope === "procedure") ||
+        v.temporal?.eventAnchors?.some(t => t.selectedScope === "procedure"))) return;
     if (h.dose && !internal || h.method || h.route || v.site || v.instructionActions?.length || v.instructionReferences?.length ||
-        v.instructionCondition || v.prn && sign !== indication || v.instructionWithholding?.length || c.guard || c.utterance ||
+        v.instructionCondition || v.prn && sign !== indication && !inside || v.instructionWithholding?.length || c.guard || c.utterance ||
         nonlocal?.scopeRequirements?.length || sign.selectedScheduleDaughters?.length) return;
   }
   const kind = connective === "disjunction" ? "alternative" : "coordination";
   return {
-    members, final, extension, indication,
+    members, final, extension, indication, alternative,
     owns(root: HpsgSign, dose: HpsgDoseFeature, requireArgument: boolean): boolean {
       const u = root.synsem.cont.utterance;
       if (u?.kind !== kind || u.pending || u.members.length !== members.length || u.links.length !== members.length - 1)
