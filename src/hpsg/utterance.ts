@@ -26,7 +26,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem, localPreparationSchedule } from "./unification";
+import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence } from "./cadence-argument";
 import { intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
@@ -4020,6 +4020,10 @@ function conditionalTargetDaughter(
 ): HpsgSynsem {
   adjunct = bindConditionalTargetReferences(adjunct, targets);
   const clinical = pendingConditionalTarget(adjunct)!;
+  // Selecting the recipient does not date a bounded hold. Preserve
+  // its condition separately from the recipient's own eligibility.
+  const bounded = targets.some(target => target.durationBounded && !target.allocationUnresolved);
+  const pending = bounded && targets.length === 1 ? targets[0] : clinical.conditionTarget;
   const withheld = clinical.withholding!.frames;
   const withheldOccurrences = selectedActionOccurrences(withheld);
   const selected: AdviceFrame[] = [];
@@ -4186,17 +4190,9 @@ function conditionalTargetDaughter(
     // A target-owned Event cannot become an ownerless schedule on another dose.
     eventSelections,
     clinicalAdjunct: { ...clinical, condition: undefined, calendarDayCondition: undefined, withholding: undefined,
-      conditionTarget: unresolved && !incompatible ? { ...clinical.conditionTarget, condition: clinical.condition,
-        allocationUnresolved: true } : undefined }
+      conditionTarget: bounded || (unresolved && !incompatible) ? { ...pending, condition: clinical.condition,
+        ...(bounded ? { durationBounded: true as const } : {}), allocationUnresolved: true } : undefined }
   } };
-}
-
-function targetConditions(
-  prior: HpsgClinicalAdjunctFeature["condition"], added: HpsgClinicalAdjunctFeature["condition"]
-): HpsgClinicalAdjunctFeature["condition"] {
-  if (!prior) return added;
-  if (!added || equalStructuredValues(prior, added)) return prior;
-  return { kind: "all", conditions: [prior, added] };
 }
 
 function filterMatchingAnatomicalTargets(

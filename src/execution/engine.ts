@@ -7163,7 +7163,10 @@ function scheduleDue(
   if (hasUntimedSupplyCapacity(one)) return [];
   const guard = getDosageCondition(one);
   const targetClock = one.conditionAllocationUnresolved ? measuredTargetClock(one, options) : undefined;
-  const allocationUnresolved = requiresCompleteSupplyTiming(options) && one.conditionAllocationUnresolved;
+  // A conditional hold with a selected duration has no established
+  // interval of effect. It needs review on a due query as well as supply.
+  const allocationUnresolved = one.conditionAllocationUnresolved &&
+    (one.conditionTarget?.durationBounded || requiresCompleteSupplyTiming(options));
   const exclusions = getDosageExcludedDates(one);
   // Small exclusion sets are common; avoid allocating a Set for one date.
   // Larger lists must not perform O(doses × excludedDates) array searches.
@@ -7615,11 +7618,14 @@ function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDo
     return inferredLocalClock(new Date(at), zone) !== clock ||
       conditionAllowsAdministration(one.conditionTarget!.condition, options, at);
   }
-  if (supply) requireResolvedConditionAllocation(one, options, at);
+  if (supply || one.conditionTarget?.durationBounded) requireResolvedConditionAllocation(one, options, at);
   return true;
 }
 
-function unresolvedConditionAllocation(): never {
+function unresolvedConditionAllocation(dosage: CanonicalAdministration): never {
+  if (dosage.conditionTarget?.durationBounded)
+    throw new MedicationQuantityCalculationError("condition-allocation-unresolved",
+      "Confirm the affected dose and hold interval before scheduling or calculating supply.");
   throw new MedicationQuantityCalculationError("condition-allocation-unresolved",
     "The authored amount has no allocation to the conditionally selected target. " +
     "Resolve that allocation or verify that its condition allows the complete dose at every occurrence; " +
@@ -7636,7 +7642,7 @@ function requireResolvedConditionAllocation(
   const condition = dosage.conditionTarget?.condition;
   if (!condition || !options.evaluateCondition ||
       at !== undefined && options.evaluateCondition(condition, at) !== true)
-    unresolvedConditionAllocation();
+    unresolvedConditionAllocation(dosage);
 }
 /** Known cycle-day eligibility cannot be replaced by an independent HS/QD cadence. */
 function requireResolvedCycleDays(dosage: CanonicalAdministration): void {
@@ -10518,7 +10524,7 @@ function calculateTotalUnitsSingle(
     count = 0;
   } else if (capacityOnly) {
     // Untimed capacity cannot prove a selective allowance at actual doses.
-    if (dosage.conditionAllocationUnresolved) unresolvedConditionAllocation();
+    if (dosage.conditionAllocationUnresolved) unresolvedConditionAllocation(dosage);
     count = maximumUnscheduledCapCount(
       dosage,
       capacityCap,

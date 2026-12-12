@@ -339,6 +339,7 @@ function writeAllocationTarget(target: AllocationTarget, children: FhirExtension
     const child = activityTimingOffsetChild(key, target[key]);
     if (child) children.push(child);
   }
+  if (target.durationBounded) children.push({ url: "durationBounded", valueBoolean: true });
   if (target.quantifier) children.push({ url: "quantifier", valueCode: target.quantifier });
   for (const member of target.members ?? []) {
     const parts: FhirExtension[] = [];
@@ -395,6 +396,8 @@ function readAllocationTarget(marker: FhirR6Extension, target: AllocationTarget)
     } else if (child.url === "offset" || child.url === "offsetMin" || child.url === "offsetMax") {
       const minutes = activityTimingQuantityMinutes(child);
       if (minutes !== undefined) target[child.url] = minutes;
+    } else if (child.url === "durationBounded" && child.valueBoolean === true) {
+      target.durationBounded = true;
     } else if (child.url === "quantifier" && (code === "both" || code === "all")) {
       target.quantifier = code;
     } else if (child.url === "targetMember" && child.extension?.length) {

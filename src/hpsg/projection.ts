@@ -333,7 +333,9 @@ function applyClinicalAdjunct(
     // An active withholding antecedent may instead scope a separate fallback.
     if (adjunct.conditionTarget.allocationUnresolved ||
         adjunct.conditionTarget.condition && !adjunct.withholding) {
-      const warning = "Unresolved medication-condition target: confirm which administration the instruction refers to.";
+      const warning = adjunct.conditionTarget.durationBounded
+        ? "Confirm the affected dose and interval of the conditional hold."
+        : "Unresolved medication-condition target: confirm which administration the instruction refers to.";
       if (state.warnings.indexOf(warning) === -1) state.warnings.push(warning);
     }
   }

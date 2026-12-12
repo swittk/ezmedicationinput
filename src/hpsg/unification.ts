@@ -1984,6 +1984,14 @@ function mergeConditionTargetOccurrences(
   };
 }
 
+export function targetConditions(
+  prior: HpsgClinicalAdjunctFeature["condition"], added: HpsgClinicalAdjunctFeature["condition"]
+): HpsgClinicalAdjunctFeature["condition"] {
+  if (!prior) return added;
+  if (!added || equalStructuredValues(prior, added)) return prior;
+  return { kind: "all", conditions: [prior, added] };
+}
+
 function mergeConditionTargets(
   left: HpsgClinicalAdjunctFeature["conditionTarget"],
   right: HpsgClinicalAdjunctFeature["conditionTarget"]
@@ -1992,6 +2000,13 @@ function mergeConditionTargets(
   if (!right || equalStructuredValues(left, right)) return left;
   if (equalStructuredValues(conditionTargetMeaning(left), conditionTargetMeaning(right)))
     return mergeConditionTargetOccurrences(left, right);
+  // Both holds have selected this administration. Its full dose is
+  // available only if both negative guards permit it. Keep each guard
+  // on its own Action and Duration as well as the joint allowance.
+  if (left.durationBounded && right.durationBounded && left.allocationUnresolved &&
+      right.allocationUnresolved && left.condition && right.condition)
+    return { durationBounded: true, allocationUnresolved: true, members: [left, right],
+      condition: targetConditions(left.condition, right.condition) };
   const members: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>[] = [];
   const append = (target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>) => {
     // An aggregate owns its shared restriction; its members name selectors.
