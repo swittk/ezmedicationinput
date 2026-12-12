@@ -1,4 +1,4 @@
-import { EVENT_CONSTITUENT_PHRASE_RULE, sharedDaypartMeal } from "./event-constituents";
+import { EVENT_CONSTITUENT_PHRASE_RULE, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
 import { completeIndication, parallelPositions, parallelMeasuredChoice } from "./utterance";
 import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
 import { selectedActionOrigin } from "./action-binding";
@@ -238,6 +238,11 @@ function measuredActivity(context: HpsgClauseContext, starts: Daughters, measure
   return result;
 }
 
+function accompaniesTime(first: HpsgSign, next: HpsgSign): boolean {
+  const left = first.synsem.cont.eventSelections, right = next.synsem.cont.eventSelections;
+  return left?.length === 1 && right?.length === 1 && timedAccompaniment(left[0], right[0]);
+}
+
 function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: number, unify?: HpsgPhraseRule<HpsgClauseContext>) {
   const { limit } = context;
   const members: Administration[] = [];
@@ -288,6 +293,9 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       // lexical and phrasal readings on the agenda. A repeated local
       // bound (or weekday) belongs to the same slot as its predecessors.
       if (time && marker && (relation === "coordination" || relation === "alternative")) {
+        // This Time may still be the local Substance. Resolve both
+        // readings before admitting a common temporal modifier.
+        if (actual && accompaniesTime(time, actual)) return;
         const schedule = actual?.synsem.head.schedule;
         // A right-edge Course can close a complete coordination at
         // a phase boundary. It is not a daughter of the last dose.
@@ -602,7 +610,7 @@ function selectedPatientArguments(context: HpsgClauseContext, starts: Daughters,
   return { members, relation, mixed, end: member.end };
 }
 
-/** An independent Amount and its first Time can remain compulsory even
+/** An independent Amount and its governing Time can remain compulsory even
  * when Material, Site, Calendar or another complement still has several
  * lexical and phrasal readings. Project only those obligations. The
  * ordinary chart supplies every local derivation, including coordination
@@ -657,7 +665,15 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
           !d.synsem.cont.coordinationMarker && !d.synsem.cont.instructionRelationMarkers)?.sign;
         if (intro) previous.daughters.push(intro);
         previous.daughters.push(sign);
-      } else if (!previous.time && (schedule.when || schedule.timeOfDay || schedule.frequency || schedule.period)) {
+      } else if (previous.time) {
+        // A With complement can accompany the following named Time.
+        // Require the occurrence itself and let the local grammar
+        // attach the Substance to this same administration.
+        if (accompaniesTime(previous.time, sign)) {
+          previous.daughters[previous.daughters.indexOf(previous.time)] = sign;
+          previous.time = sign;
+        }
+      } else if (schedule.when || schedule.timeOfDay || schedule.frequency || schedule.period) {
         // A homographic Site cannot establish an independent Time
         // requirement. Leave that ambiguity to the local productions.
         if (starts[i]?.some(({ sign: other }) => other?.synsem.valence.site &&
