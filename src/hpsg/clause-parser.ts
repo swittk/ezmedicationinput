@@ -4816,6 +4816,31 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       live.args.some(candidate => candidate.role === argument.role && candidate.relation === argument.relation &&
         candidate.span?.start === argument.span?.start && candidate.span?.end === argument.span?.end &&
         equalStructuredValues(candidate.coding, argument.coding) && candidate.conceptId === argument.conceptId);
+    const choiceOwners: { frame: AdviceFrame; argument: AdviceFrame["args"][number]; marker: HpsgSign }[] = [];
+    if (alternative) {
+      let previous = b;
+      for (let k = i + 1; k < inventory.length; k++) {
+        const frame = selectedActionOrigin(inventory[k].frame), argument = nominal(frame);
+        if (!argument) continue;
+        if (argument.role !== second.role || argument.relation !== second.relation || frame.span.start <= previous.span.end) break;
+        const source = tokenSpanForSource(context, frame.span);
+        if (!source?.start) break;
+        let link: HpsgSign | undefined;
+        for (const {sign} of starts[source.start - 1] ?? []) {
+          const coordinator = sign?.synsem.cont.coordinationMarker;
+          if (sign?.type !== "connector-sign" || sign.span.end !== source.start ||
+              coordinator?.coordination !== "disjunction" || coordinator.implicit) continue;
+          if (link && link !== sign) { link = undefined; break; }
+          link = sign;
+        }
+        if (!link || selectedActionOrigin(independentSuccessor(starts, link, true) ?? a) !== frame) break;
+        choiceOwners.push({ frame, argument, marker: link });
+        previous = frame;
+      }
+    }
+    const choiceByOrigin = choiceOwners.length
+      ? new Map(choiceOwners.map((branch, index) => [branch.frame, index]))
+      : undefined;
     const native = {
       admits(start: number, end: number) {
         // The producer for the whole source can connect the two native
@@ -4858,9 +4883,46 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
             firstChoice.branchId === secondChoice.branchId) return false;
         // The two linked native choices are separate. A third or correlated
         // branch is still an outside observer and needs the complete chart.
+        let additionalMembers: Set<number> | undefined;
+        if (choiceByOrigin) {
+          const selected = new Array<number>(choiceOwners.length).fill(-1);
+          const branchIds = new Set([firstChoice.branchId, secondChoice.branchId]);
+          for (let index = bMember + 1; index < value.members.length; index++) {
+            const row = value.members[index], choice = row.choice;
+            if (choice?.groupId !== firstChoice.groupId || branchIds.has(choice.branchId)) continue;
+            for (const frame of row.synsem.valence.instructionActions ?? []) {
+              const expected = choiceByOrigin.get(selectedActionOrigin(frame));
+              if (expected === undefined || !matches(frame, choiceOwners[expected].frame,
+                  choiceOwners[expected].argument)) continue;
+              if (selected[expected] >= 0) return false;
+              selected[expected] = index;
+            }
+          }
+          const typedLinks = new Map<number, typeof value.links[number]>();
+          for (const link of value.links) {
+            if (link.kind !== "alternative" || link.implicit || link.condition) continue;
+            // Multiple candidate links for the same endpoint are not a
+            // unique branch interface. Leave that native choice open.
+            if (typedLinks.has(link.to)) return false;
+            typedLinks.set(link.to, link);
+          }
+          additionalMembers = new Set<number>();
+          let previousIndex = bMember;
+          for (let index = 0; index < selected.length; index++) {
+            const member = selected[index], marker = choiceOwners[index].marker, link = typedLinks.get(member);
+            if (member <= previousIndex || !link || link.from !== previousIndex ||
+                link.sourceRange.start !== tokens[marker.span.start].sourceStart ||
+                link.sourceRange.end !== tokens[marker.span.end - 1].sourceEnd) return false;
+            const branchId = value.members[member].choice!.branchId;
+            if (branchIds.has(branchId)) return false;
+            branchIds.add(branchId);
+            additionalMembers.add(member);
+            previousIndex = member;
+          }
+        }
         for (let index = 0; index < value.members.length; index++) {
           const member = value.members[index], choice = member.choice;
-          if (!choice || index === aMember || index === bMember) continue;
+          if (!choice || index === aMember || index === bMember || additionalMembers?.has(index)) continue;
           // The actual preceding conjunct can observe the first OR
           // branch without forming a third branch. Require the original
           // source link, occupied native Action and shared branch identity.
