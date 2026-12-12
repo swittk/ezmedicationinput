@@ -4374,26 +4374,45 @@ function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
     guard.targetStart <= amount.start && amount.end <= guard.targetEnd;
 }
 
-/** The first guard can select two overt, independently timed Methods.
- * The second Method then has the same selected antecedent, although
- * its own source begins after the disjunction. A following fronted
- * measurement closes that shared scope at the second Amount's Time. */
-function frontedMeasuredChoice(value: HpsgUtterance, firstIndex = 0): boolean {
-  const first = value.members[firstIndex], second = value.members[firstIndex + 1], link = value.links[firstIndex];
-  if (!first?.choice || !second?.choice || first.choice.groupId !== second.choice.groupId ||
-      first.choice.branchId === second.choice.branchId || first.phase !== second.phase ||
-      !link || link.kind !== "alternative" || link.condition || link.implicit ||
-      value.pending || value.adjuncts?.length !== 1) return false;
-  const scope = value.adjuncts[0];
-  if (scope.from !== firstIndex || scope.to !== firstIndex + 1 || !frontedConditionScope(scope, first) ||
-      !frontedConditionScope(scope, second)) return false;
-  const a = memberSigns.get(first), b = memberSigns.get(second);
-  if (!a || !b || a.synsem !== first.synsem || b.synsem !== second.synsem) return false;
-  const from = doseSource(a), to = doseSource(b);
-  return !!from && !!to && from.end <= link.sourceRange.start && link.sourceRange.end <= to.start &&
-    frontedMeasuredCommand(a, from) && independentlyTimedAmount(a) &&
-    frontedMeasuredCommand(b, to, a.synsem.valence.instructionConditionAntecedents![0]) &&
-    (independentlyTimedAmount(b) || recurringAmount(b.synsem, to, second.sourceRange.end));
+/** A fronted measurement can select a whole series of independently
+ * timed Amounts. Require the same signed antecedent on each, including
+ * an elided Method whose own measured target has no Action frame. */
+function frontedMeasuredGroup(value: HpsgUtterance, start = 0): boolean {
+  if (value.pending || value.adjuncts?.length !== 1) return false;
+  const scope = value.adjuncts[0], first = value.members[start];
+  if (scope.from !== start || scope.to <= start || !first || !frontedConditionScope(scope, first)) return false;
+  const head = memberSigns.get(first);
+  if (!head || head.synsem !== first.synsem || !independentlyTimedAmount(head)) return false;
+  let prior = doseSource(head);
+  if (!prior || !frontedMeasuredCommand(head, prior)) return false;
+  const primary = first.synsem.valence.instructionConditionAntecedents![0];
+  for (let i = start + 1; i <= scope.to; i++) {
+    const item = value.members[i], link = value.links[i - 1];
+    if (!item || item.phase !== first.phase || !link || link.condition || link.implicit ||
+        link.from !== i - 1 || link.to !== i) return false;
+    if (link.kind === "alternative") {
+      if (!first.choice || !item.choice || first.choice.groupId !== item.choice.groupId ||
+          first.choice.branchId === item.choice.branchId) return false;
+    } else if (link.kind !== "coordination" || first.choice || item.choice) return false;
+    const sign = memberSigns.get(item), s = item.synsem;
+    if (!sign || sign.synsem !== s) return false;
+    const amount = doseSource(sign);
+    if (!amount || prior.end > link.sourceRange.start || link.sourceRange.end > amount.start ||
+        !(independentlyTimedAmount(sign) || recurringAmount(s, amount, item.sourceRange.end))) return false;
+    if (s.head.dose?.actionBinding) {
+      if (!frontedConditionScope(scope, item) || !frontedMeasuredCommand(sign, amount, primary)) return false;
+    } else {
+      const guard = s.valence.instructionConditionAntecedents?.[0];
+      if (!guard || guard.frames.length || guard.predicate !== primary.predicate ||
+          guard.sourceStart !== primary.sourceStart || guard.sourceEnd !== primary.sourceEnd ||
+          guard.targetStart !== amount.start || guard.targetEnd !== item.sourceRange.end ||
+          s.valence.instructionConditionAntecedents!.length !== 1 || s.valence.instructionActions?.length ||
+          s.valence.prn || !s.head.dose?.unit || s.head.dose.unit !== first.synsem.head.dose?.unit ||
+          !s.head.schedule?.sourceRanges?.some(r => r.start >= amount.end && r.end === guard.targetEnd)) return false;
+    }
+    prior = amount;
+  }
+  return true;
 }
 
 /** Prefer an actual link between two separately positioned commands
@@ -4465,24 +4484,26 @@ export function parallelGuardOwnership(local: HpsgSign, other: HpsgSign): boolea
   if (!a || !b || a.pending || b.pending || a.members.length < 2 ||
       a.members.length !== b.members.length ||
       !a.members[0].synsem.valence.instructionConditionAntecedents?.length) return false;
-  const choice = a.adjuncts?.[0]?.from ?? -1;
-  if (choice >= 0 && (a.members.length < 3 || !frontedMeasuredChoice(a, choice))) return false;
+  const group = a.adjuncts?.[0]?.from ?? -1, end = a.adjuncts?.[0]?.to ?? -1;
+  if (group >= 0 && (a.members.length < 3 || !frontedMeasuredGroup(a, group))) return false;
   let displaced = false;
   for (let i = 0; i < a.members.length; i++) {
     const item = a.members[i], rival = b.members[i];
     if (item.daughters || rival.daughters || item.allowance || rival.allowance) return false;
-    const branchMember = choice >= 0 && (i === choice || i === choice + 1);
-    if (branchMember) {
+    const grouped = group >= 0 && i >= group && i <= end;
+    if (grouped) {
       // A guard delimiter may belong to either daughter, changing the
-      // branch's left edge. Compare the overt connector and both Amounts.
-      const link = b.links[choice], branch = b.members[choice].choice;
-      if (!item.choice || !rival.choice || !branch || branch.groupId !== rival.choice.groupId ||
-          i === choice + 1 && branch.branchId === rival.choice.branchId || link?.kind !== "alternative" ||
-          link.condition || link.implicit || link.sourceRange.start !== a.links[choice].sourceRange.start ||
-          link.sourceRange.end !== a.links[choice].sourceRange.end) return false;
+      // member's left edge. Compare the overt connector and the Amounts.
+      const at = i === group ? i : i - 1;
+      const link = b.links[at], branch = b.members[group].choice;
+      if (item.choice ? !rival.choice || !branch || branch.groupId !== rival.choice.groupId ||
+          i > group && branch.branchId === rival.choice.branchId : !!rival.choice) return false;
+      if (link?.kind !== a.links[at].kind || link.condition || link.implicit ||
+          link.sourceRange.start !== a.links[at].sourceRange.start ||
+          link.sourceRange.end !== a.links[at].sourceRange.end) return false;
     } else if (item.choice || rival.choice &&
-        (i >= choice || rival.choice.groupId !== b.members[choice].choice?.groupId)) return false;
-    if (i && i !== choice + 1) {
+        (i >= group || rival.choice.groupId !== b.members[group].choice?.groupId)) return false;
+    if (i && (!grouped || i === group)) {
       const l = a.links[i - 1], r = b.links[i - 1];
       if (!l?.implicit || !r?.implicit || l.kind !== r.kind || l.condition || r.condition ||
           l.kind !== "coordination" && l.kind !== "independent") return false;
@@ -4491,14 +4512,19 @@ export function parallelGuardOwnership(local: HpsgSign, other: HpsgSign): boolea
     if (!command || command.synsem !== item.synsem || !competing) return false;
     const amount = doseSource(command), reference = doseSource(competing);
     if (!amount || !reference || reference.start !== amount.start || reference.end !== amount.end ||
-        (!branchMember && !frontedMeasuredCommand(command, amount))) return false;
+        (!grouped && !frontedMeasuredCommand(command, amount))) return false;
     const guard = item.synsem.valence.instructionConditionAntecedents![0];
     const matches = (g: HpsgClosedInstructionCondition) =>
       g.sourceStart === guard.sourceStart && g.predicate === guard.predicate;
     if (rival.synsem.valence.instructionConditionAntecedents?.some(matches)) continue;
-    // Both branches select the same comparison. Moving it backwards
-    // onto the preceding command displaces it from the whole choice.
-    const start = branchMember ? choice : i;
+    // A shared measurement can be lost on later conjuncts or
+    // displaced backwards onto the preceding administration.
+    if (grouped && !item.choice && i > group &&
+        !rival.synsem.valence.instructionConditionAntecedents?.length) {
+      displaced = true;
+      continue;
+    }
+    const start = grouped ? group : i;
     if (!start || !b.members[start - 1].synsem.valence.instructionConditionAntecedents?.some(g =>
         matches(g) && g.targetEnd <= g.sourceStart)) return false;
     displaced = true;
@@ -4890,7 +4916,7 @@ function juxtapositionOperand(sign: HpsgSign): boolean {
     qualifiedMeasuredDirective(sign) || !!sign.synsem.valence.site &&
       (independentlyTimedRecipient(sign) || proceduralOperand(sign)) ||
     !!sign.synsem.cont.utterance &&
-      (frontedMeasuredChoice(sign.synsem.cont.utterance) || coordinatedPreparation(sign) === 1);
+      (frontedMeasuredGroup(sign.synsem.cont.utterance) || coordinatedPreparation(sign) === 1);
 }
 
 function distinctTimedSites(left: NonNullable<HpsgSynsem["valence"]["site"]>,
@@ -4983,9 +5009,9 @@ function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext)
   // Each predicate has already closed over its own dose. Its position
   // relative to that dose is independent of the other conjunct.
   const parallel = measuredGuardOwnsDose(first, from) && measuredGuardOwnsDose(second, to);
-  const separateChoice = a?.choice && left.synsem.cont.utterance!.members.length === 2 &&
-    frontedMeasuredCommand(second, to) && frontedMeasuredChoice(left.synsem.cont.utterance!);
-  if (!followUp && !parallel && !separateChoice && (!independentlyTimedAmount(first) || !independentlyTimedAmount(second)) &&
+  const separateGroup = a && left.synsem.cont.utterance!.adjuncts?.[0]?.to === left.synsem.cont.utterance!.members.length - 1 &&
+    frontedMeasuredCommand(second, to) && frontedMeasuredGroup(left.synsem.cont.utterance!);
+  if (!followUp && !parallel && !separateGroup && (!independentlyTimedAmount(first) || !independentlyTimedAmount(second)) &&
       !indexedAdministrationPair(first, second)) {
     // A complete indication can also close an independently recurring
     // measured Action before the next timed, measured command.
@@ -5029,7 +5055,7 @@ function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext)
         condition.targetStart !== undefined && condition.targetEnd !== undefined &&
         condition.sourceEnd <= condition.targetStart && condition.sourceStart < to.start &&
         condition.targetStart <= to.start && to.end <= condition.targetEnd &&
-        !separateChoice && !(frontedMeasuredCommand(first, from) && frontedMeasuredCommand(second, to))) return false;
+        !separateGroup && !(frontedMeasuredCommand(first, from) && frontedMeasuredCommand(second, to))) return false;
   }
   return true;
 }
@@ -12457,13 +12483,12 @@ function join(
     if (count !== undefined)
       leftMembers[leftMembers.length - 1] = selectOrderedPoints(predecessor, count, connective, context);
   }
-  // A fronted measurement following a complete guarded choice
-  // governs a new administration. Its trailing Course cannot extend
-  // the preceding choice, nor can the first predicate cross this edge.
-  const localGuards = prior.choice && connective.kind === "coordination" &&
+  // A new fronted measurement closes the preceding guard. Neither
+  // its predicate nor the following Course crosses this edge.
+  const localGuards = a.adjuncts?.[0]?.to === a.members.length - 1 && connective.kind === "coordination" &&
     next.synsem.valence.instructionConditionAntecedents?.some(g =>
       g.sourceStart === next.sourceRange.start && g.clinicalCondition?.kind === "measurement" &&
-      frontedPrimaryCondition(next.synsem, g)) && frontedMeasuredChoice(a);
+      frontedPrimaryCondition(next.synsem, g)) && frontedMeasuredGroup(a);
   let cadenceDonor: number | undefined;
   if (!localGuards && !separate && connective.kind !== "independent") {
     // The connected daughter may contain later phases; its trailing schedule
@@ -17674,7 +17699,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
           u.members.length !== members.length + choices || u.links.length !== u.members.length - 1) return false;
       // A predicate can appear as a shared adjunct of the very same
       // alternatives. Its scope must stop at the local phase boundary.
-      if (choices && coordinated && !frontedMeasuredChoice(u, members.findIndex(m => !!m.otherHead))) return false;
+      if (choices && coordinated && !frontedMeasuredGroup(u, members.findIndex(m => !!m.otherHead))) return false;
       if (choices) for (const adjunct of u.adjuncts ?? []) {
         const first = u.members[adjunct.from], last = u.members[adjunct.to];
         if (!first || !last || first.phase !== last.phase || first.sourceRange.start !== adjunct.sourceRange.start ||

@@ -2732,7 +2732,7 @@ export function selectCoordinatedAdministrationComplements(
     rightBinding && rightBinding.argument === binding.argument &&
     selectedActionOrigin(rightBinding.administration ?? rightBinding.frame) === origin;
   const isDisjunction = connective.synsem.cont.coordinationMarker.coordination === "disjunction";
-  const separateDose = connective.synsem.cont.coordinationMarker.coordination === "conjunction" &&
+  const separateDose = (isDisjunction || connective.synsem.cont.coordinationMarker.coordination === "conjunction") &&
     right.consumedTokenIndices.length === right.span.end - right.span.start &&
     !connective.synsem.cont.coordinationMarker.implicit &&
     second.head.dose?.unit && !second.head.dose.defaulted && !second.valence.instructionActions?.length &&
@@ -2837,6 +2837,7 @@ export function selectCoordinatedAdministrationComplements(
     }
   }
   const locativeGovernor = first.valence.site?.locativeGovernor;
+  let boundAnchor: AdviceArgument | undefined;
   const discharged: AdviceArgument[] = [];
   for (let i = 0; i < owner.args.length; i++) {
     const argument = owner.args[i];
@@ -2846,10 +2847,12 @@ export function selectCoordinatedAdministrationComplements(
     // and the coordinated daughters account for the entire intervening source.
     if (separateDose && events.length && coordinatedAmount && argument.role === AdviceArgumentRole.Time &&
         argument.span && coordinatedAmount.end <= argument.span.start && !argument.quantity &&
-        unannotatedCoordinatedArgument(argument) && rightEvents.some(event =>
-          event.representation === "schedule" && event.timing!.arguments.some(time =>
-            time.role === argument.role && time.relation === argument.relation &&
-            time.span?.start === argument.span!.start && time.span?.end === argument.span!.end))) {
+        rightEvents.some(event => event.representation === "schedule" && event.timing!.arguments.some(time =>
+          time.role === argument.role && time.relation === argument.relation &&
+          time.span?.start === argument.span!.start && time.span?.end === argument.span!.end &&
+          // A coded Time is also covered if the selected Event preserves
+          // every field of that very same argument.
+          (unannotatedCoordinatedArgument(argument) || equalStructuredValues(time, argument))))) {
       const coverage = rightRanges.slice();
       for (const manner of second.valence.instructionManners ?? []) {
         if (manner.argument.span && selectedActionOrigin(manner.frame) === origin)
@@ -2858,6 +2861,22 @@ export function selectCoordinatedAdministrationComplements(
       if (coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens,
           { start: coordinatedAmount.start, end: argument.span.end }, coverage)) {
         discharged.push(argument); continue;
+      }
+    }
+    // A bare Event can realize that same Time without a governor.
+    // Retain the actual lexical argument on its selected anchor.
+    if (separateDose && events.length && coordinatedAmount && argument.role === AdviceArgumentRole.Time &&
+        argument.span && argument.span.start >= coordinatedAmount.end && !argument.quantity &&
+        !argument.relation && !boundAnchor && rightAnchors?.length === 1) {
+      const anchor = rightAnchors[0];
+      if (anchor.bare && !anchor.owner && !anchor.relation && !anchor.lexicalArgument &&
+          anchor.selectedScope === "administration" && anchor.sourceRange.start === argument.span.start &&
+          anchor.sourceRange.end === argument.span.end && anchor.event === argumentEventTiming(argument) &&
+          coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens,
+            { start: coordinatedAmount.start, end: argument.span.end }, [coordinatedAmount, anchor.sourceRange])) {
+        discharged.push(argument);
+        boundAnchor = argument;
+        continue;
       }
     }
     const relationChoice = coordinatedRelationChoice(argument, isDisjunction, events);
@@ -2970,13 +2989,16 @@ export function selectCoordinatedAdministrationComplements(
   let firstSelected: HpsgSynsem = { ...first, cont: nextCont, valence: nextValence };
   if (selectedSite || frame !== originalOwner)
     firstSelected = publishSelectedAdministrationAction(firstSelected, method, frame, selected);
-  if (owner === originalOwner) return { left: firstSelected, right: second };
+  const recipient = boundAnchor && rightAnchors ? { ...second, valence: { ...second.valence,
+    temporal: { ...second.valence.temporal, eventAnchors: [{ ...rightAnchors[0], lexicalArgument: boundAnchor }] }
+  } } : second;
+  if (owner === originalOwner) return { left: firstSelected, right: recipient };
   // Publish the selected reading through the actual Amount/head references.
   // Original lexical daughters remain reachable as derivation provenance.
   const primaryDose = coordinatedDoseOwner(firstSelected.head.dose, origin, frame);
   return {
     left: coordinatedSynsemOwner(firstSelected, first.head.dose, primaryDose, origin, frame),
-    right: coordinatedSynsemOwner(second, first.head.dose, primaryDose, origin, frame)
+    right: coordinatedSynsemOwner(recipient, first.head.dose, primaryDose, origin, frame)
   };
 }
 
