@@ -27,7 +27,7 @@ it("preserves wildcard, parent conjunction, and declaration order after a gramma
     const rules = [rule("inherited-a", a, right), rule("wildcard"), both, rule("right-only", undefined, right)];
     if (expand) for (let i = 0; i < 128; i++) rules.splice(1, 0, rule("unrelated-" + i, irrelevant, irrelevant));
     const grammar: HpsgGrammar<Context> = {
-      lexicalRules: [{ id: "posting-fixture", match: (context, index) => [lexicalSign({
+      lexicalRules: [{ id: "posting-fixture", type: "sign", match: (context, index) => [lexicalSign({
         type: index ? right : child, rule: "posting-fixture", tokens: [context.tokens[index]], synsem: emptySynsem()
       })] }],
       phraseRules: rules
@@ -81,7 +81,7 @@ it("activates a declared value only when an actual matching daughter becomes ava
       }
     });
     const grammar: HpsgGrammar<Context> = {
-      lexicalRules: [{ id: "scoped-source", match: (ctx, index) => [lexicalSign({
+      lexicalRules: [{ id: "scoped-source", type: "sign", match: (ctx, index) => [lexicalSign({
         type: index === 0 ? "method-sign" : index === 1 ? "event-modifier-sign" : "connector-sign",
         rule: "scoped-source", tokens: [ctx.tokens[index]],
         synsem: index === 2 ? { ...emptySynsem(), cont: { clauseKind: "administration" } } : emptySynsem()
@@ -110,7 +110,7 @@ it("opens many late value demands from their reached entries without sweeping th
     reads = 0;
     const offered: string[] = [];
     const rules: HpsgPhraseRule<Context>[] = [];
-    const left = [];
+    const left: ReturnType<typeof lexicalSign>[] = [];
     for (let i = 0; i < count; i++) {
       const value = "site-" + i, synsem = emptySynsem();
       synsem.valence.site = { text: value, source: "text" };
