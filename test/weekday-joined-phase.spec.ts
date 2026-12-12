@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
   eventClock: { MORN: "08:00", HS: "22:00" }, limit: 2 };
@@ -12,15 +12,42 @@ function views(source: string, locale?: "en" | "th") {
     JSON.parse(JSON.stringify(toFhirR5Dosages(p.fhir, p.course)))];
 }
 
+type Rows = ReturnType<typeof importCanonicalCourse>["stages"][number]["administrations"];
+
+function checkHandWashing(rows: Rows, hands: string) {
+  // A single unmeasured preparation owns its Site. It has no medication
+  // amount or clock of its own, even when the following dose has two days.
+  const actions = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? []);
+  expect(actions).toHaveLength(1);
+  expect(rows[0].syntax?.instructionGraph?.actions?.[0]).toBe(actions[0]);
+  expect(actions[0].predicate.lemma).toBe("wash");
+  expect(actions[0].args).toHaveLength(1);
+  expect(actions[0].args[0]).toMatchObject({ role: "site", text: hands });
+  for (const row of rows) {
+    expect(row.method?.text).toBe("Take");
+    expect(row.route?.text).toBe("by mouth");
+    expect(row.target).toBeUndefined();
+    expect(row.amounts).toHaveLength(1);
+  }
+}
+
 function checkPair(source: string, locale?: "en" | "th", prepared = false) {
   for (const input of views(source, locale)) {
     const rows = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
-    expect(rows).toHaveLength(3);
-    expect(rows[0].amounts?.length ?? 0).toBe(0);
-    expect(rows[0].schedule?.recurrence?.dayOfWeek).toBeUndefined();
-    expect(rows.slice(1).map(m => m.schedule?.recurrence?.dayOfWeek)).toEqual([["mon"], ["wed"]]);
-    expect(rows.slice(1).map(m => m.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
-    for (const row of rows.slice(1)) {
+    if (prepared) {
+      expect(rows).toHaveLength(3);
+      expect(rows[0].amounts?.length ?? 0).toBe(0);
+      expect(rows[0].schedule?.recurrence?.dayOfWeek).toBeUndefined();
+    } else {
+      expect(rows).toHaveLength(2);
+      checkHandWashing(rows, locale === "th" ? "มือ" : "your hands");
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 4, unit: "tab" });
+    }
+    const doses = prepared ? rows.slice(1) : rows;
+    expect(doses.map(m => m.schedule?.recurrence?.dayOfWeek)).toEqual([["mon"], ["wed"]]);
+    expect(doses.map(m => m.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
+    for (const row of doses) {
       expect(row.amounts?.[0].quantity).toMatchObject({ value: prepared ? 1 : 2, unit: "tab" });
       if (prepared) expect(row.syntax?.instructionGraph?.actions.slice(0, 2).map(a => a.predicate.lemma))
         .toEqual(["dissolve", "drink"]);
@@ -44,9 +71,14 @@ it("retains the preparation on each weekday position after an independent proced
 
 it("keeps the paired weekday amounts local after two preceding phases", () => {
   for (const input of views("Wash your hands. Take 1 tablet on Sunday, then take 2 tablets" + weekdays)) {
-    const rows = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
-    expect(rows.map(m => m.amounts?.[0].quantity?.value)).toEqual([undefined, 1, 2, 2]);
-    expect(rows.map(m => m.schedule?.recurrence?.dayOfWeek)).toEqual([undefined, ["sun"], ["mon"], ["wed"]]);
+    const stages = importCanonicalCourse(input).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1, 2]);
+    const rows = stages.flatMap(s => s.administrations);
+    checkHandWashing(rows, "your hands");
+    expect(rows.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2, 2]);
+    expect(rows.map(m => m.amounts?.[0].quantity?.unit)).toEqual(["tab", "tab", "tab"]);
+    expect(rows.map(m => m.schedule?.recurrence?.dayOfWeek)).toEqual([["sun"], ["mon"], ["wed"]]);
+    expect(stages[1].administrations.map(m => m.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
   }
 });
 
