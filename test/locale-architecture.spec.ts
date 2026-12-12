@@ -12869,3 +12869,52 @@ describe("FULL6294756902 procedure and course ownership", () => {
     }
   });
 });
+
+import { localizedTemporalInstruction as selectedTemporal631 } from "../src/instruction-action-locale-adapter";
+import * as clinical631 from "../src";
+
+describe("Selected conditional and temporal provider capabilities", () => {
+  const api = clinical631;
+  const A = api.AdviceArgumentRole, R = api.AdviceRelation;
+  it("realizes a typed OR even when the provider omits the optional join", () => {
+    const locale = "qz", stock = api.getInstructionActionLocaleAdapter("en");
+    const graph: clinical631.CanonicalInstructionGraph = {
+      sourceText: "Contact the clinic", sourceLocale: locale,
+      actions: [{ force: api.AdviceForce.Instruction, predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+        args: [{ role: A.Object, text: "the clinic" }], span: { start: 0, end: 18 }, sourceText: "Contact the clinic" }],
+      relations: [{ kind: R.If, toActionIndex: 0, condition: { operator: "any",
+        operands: [["404640003", "Dizziness"], ["422587007", "Nausea"]].map(([code, display]) =>
+          ({ role: A.Condition, text: "", coding: { system: "http://snomed.info/sct", code, display } })) } }]
+    };
+    const previous = api.getInstructionActionLocaleAdapter(locale);
+    try {
+      api.registerInstructionActionLocaleAdapter({ ...stock, locale, joinConditionOperands: undefined });
+      expect(api.realizeInstructionGraph(graph, locale)).toBe("Call the clinic if dizziness or nausea");
+      api.registerInstructionActionLocaleAdapter({ ...stock, locale, joinConditionOperands: (_, parts) => parts.join(" OR ") });
+      expect(api.realizeInstructionGraph(graph, locale)).toBe("Call the clinic if dizziness OR nausea");
+    } finally { api.registerInstructionActionLocaleAdapter({ ...previous, locale }); }
+  });
+  it("delegates a joined governed time label and leaves extra context independent", () => {
+    const locale = "qz", previous = api.getInstructionActionLocaleAdapter(locale);
+    const coding = { system: "http://snomed.info/sct", code: "21029003", display: "Bedtime" };
+    const label = "AtLightsOut";
+    try {
+      api.registerInstructionActionLocaleAdapter({ ...previous, locale,
+        governedTimeLabel: (text, concept) => concept.code === "bedtime" && text === label });
+      for (const text of ["Bedtime", "Bedtime after removing contact lenses"]) {
+        const result = selectedTemporal631({ coding, text, i18n: { [locale]: label } }, locale);
+        expect(result).toEqual(text === "Bedtime" ? { text: label, placement: "inline" } : { text, placement: "independent" });
+      }
+    } finally { api.registerInstructionActionLocaleAdapter({ ...previous, locale, governedTimeLabel: previous.governedTimeLabel }); }
+  });
+  it("separates the elapsed Thai ring duration from a numeric clock lead", () => {
+    const graph: clinical631.CanonicalInstructionGraph = { sourceLocale: "en", sourceText: "Reinsert the ring",
+      actions: [{ force: api.AdviceForce.Sequence, sourceText: "Reinsert the ring", span: { start: 0, end: 17 },
+        predicate: { lemma: "reinsert", display: "Reinsert", semanticClass: "manipulate", i18n: { th: "ใส่กลับ" }, realizer: "object-time" },
+        args: [{ role: A.Object, text: "the ring", i18n: { th: "วงแหวน" } },
+          { role: A.Duration, text: "for 3 weeks", relation: R.For, quantity: { value: 3, unit: "wk" } },
+          { role: A.Time, text: "15 minutes before 08:00", normalized: "08:00:00", relation: R.Before,
+            quantity: { value: 15, unit: "min" } }] }] };
+    expect(api.realizeInstructionGraph(graph, "th")).toContain("วงแหวน 3 สัปดาห์ 15 นาทีก่อน08:00");
+  });
+});

@@ -2958,14 +2958,19 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const measuredRelation = relationToken ? actionArgumentRelation(key(relationToken)) : undefined;
     const start = partIndexForAbsoluteSourceStart(c.parts, c.duration.span.start, c.offset);
     const event = timeArgumentFromParts(c.parts, time.start, timeEnd, c.input, true, c.options);
-    if (time.otherLimits && start !== undefined && start >= c.argumentStart &&
+    if ((time.otherLimits || time.argument.clockAlternatives?.length) && start !== undefined && start >= c.argumentStart &&
         measuredRelationIndex === time.start && time.argument.span && c.duration.quantity) {
       // Only the first limit owns an adjacent measured lead.
       if (c.duration.relation) selectedDuration = c.duration;
       else {
         const span = { start: c.duration.span.start, end: time.argument.span.end };
-        time.argument = { ...time.argument, quantity: c.duration.quantity, span,
-          text: c.input.slice(span.start - c.offset, span.end - c.offset) };
+        const choices = time.argument.clockAlternatives;
+        const text = c.input.slice(span.start - c.offset, span.end - c.offset);
+        if (choices?.length) {
+          const clockAlternatives = choices.slice();
+          clockAlternatives[0] = { ...choices[0], quantity: c.duration.quantity };
+          time.argument = { ...time.argument, clockAlternatives, text, span };
+        } else time.argument = { ...time.argument, quantity: c.duration.quantity, span, text };
       }
       time.start = start;
     } else if (measuredRelationIndex !== undefined && measuredRelationIndex < time.start &&
@@ -4177,7 +4182,8 @@ function buildActionFrame(
       realizer: definition.realizer,
       realizerConfig: cloneMedicationInstructionActionRealizerConfig(definition.realizerConfig),
       codings,
-      semanticComponents: medicationInstructionActionSemanticComponentsForArgs(definition, args)
+      semanticComponents: medicationInstructionActionSemanticComponentsForArgs(definition, args,
+        definition.aliasSemanticComponents ? sourceFor(parts, actionIndex, argumentStart, input) : undefined)
     },
     relation: frameRelation,
     args,

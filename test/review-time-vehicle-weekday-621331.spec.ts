@@ -509,7 +509,8 @@ describe("FULL623589 selected temporal boundaries", () => {
       expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       expect(members[0].schedule?.recurrence).toMatchObject({ period: 1, periodUnit: unit });
       expect(members[0].limits).toBeUndefined();
-      expect(nextDueDoses(input, q589Query)).toHaveLength(2);
+      expect(nextDueDoses(input, q589Query).map(value => value.slice(0, 10)))
+        .toEqual(["2027-01-01", unit === "wk" ? "2027-01-08" : "2027-02-01"]);
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
     }

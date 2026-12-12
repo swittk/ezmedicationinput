@@ -1572,6 +1572,7 @@ describe("FULL6293349824 administration and observation boundaries", () => {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
           expect(text).toContain("38 C for 2 hours");
           expect(text.match(locale === "en" ? /for 2 days/gu : /2\s*วัน/gu) ?? []).toHaveLength(bounded ? 1 : 0);
+          if (bounded) expect(text).toContain(locale === "en" ? "every 6 hours for 2 days only if" : "ทุก 6 ชั่วโมง เป็นเวลา 2 วัน เฉพาะเมื่อ");
         }
         expect(input).toStrictEqual(before);
       }

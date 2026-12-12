@@ -1237,6 +1237,8 @@ export interface InstructionActionSemanticComponent {
 export interface AdviceClockLimit {
   relation: AdviceRelation.Before | AdviceRelation.After;
   time: string;
+  /** A relative lead belongs to this limit alone, never to other windows. */
+  quantity?: AdviceArgument["quantity"];
   source?: FhirExtension;
 }
 
@@ -1661,6 +1663,8 @@ export interface MedicationInstructionActionDefinition {
   contextualCodings?: MedicationInstructionActionContextualCodingRule[];
   /** Add accurate standard-coded constituents only in the matched argument context. */
   contextualSemanticComponents?: MedicationInstructionActionContextualSemanticComponentRule[];
+  /** Typed constituents contributed by the complete selected lexical head. */
+  aliasSemanticComponents?: Array<{ aliases: string[]; component: InstructionActionSemanticComponent }>;
   /** A method-capable procedural action that may serve as the primary administration head. */
   primaryAdministrationHead?: boolean;
   /** Semantically light verb that yields to an immediately following stronger administration head. */

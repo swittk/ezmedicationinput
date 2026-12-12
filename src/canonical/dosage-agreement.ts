@@ -653,7 +653,10 @@ function sameClockAlternatives(
   left: AdviceArgument["clockAlternatives"], right: AdviceArgument["clockAlternatives"], state?: ComparisonState
 ): boolean {
   if (left === right) return true;
-  const key = (limit: NonNullable<typeof left>[number]) => limit.relation + limit.time;
+  const key = (limit: NonNullable<typeof left>[number]) => {
+    const q = limit.quantity;
+    return limit.relation + limit.time + (q ? JSON.stringify([q.comparator, q.value, q.range?.low, q.range?.high, q.unit]) : "");
+  };
   const window = (option: NonNullable<typeof left>[number]) => {
     if (!option.and?.length) return key(option);
     const bounds = [key(option), ...option.and.map(key)];
@@ -1117,15 +1120,19 @@ function conditionSources(a: CanonicalAdministration) {
   return a.provenance?.retained?.condition ?? (a.provenance?.data as FhirR6Dosage | undefined)?.condition;
 }
 
-function unmodeledConditions(source: ReturnType<typeof conditionSources>, other: typeof source) {
+function unmodeledConditions(source: ReturnType<typeof conditionSources>, other: typeof source,
+  sourceLocale: string, otherLocale: string) {
   let qualifiers: string[] | undefined;
   const opaque = (source ?? []).filter((condition, index) => {
     const native = getDosageCondition({ condition: [condition] });
     // The typed predicate owns its generated wording. Independent context
     // on the enclosing R6 condition must agree before merging or comparing.
     const text = condition.text?.trim();
-    if (native && text && text !== other?.[index]?.text?.trim() &&
+    const peer = other?.[index], peerText = peer?.text?.trim();
+    if (native && text && text !== peerText &&
         condition.extension?.some(entry => entry.url === DOSAGE_CONDITION_R6_LOGIC_URL) &&
+        !(peerText && (getPrimitiveTranslation(condition._text, otherLocale) === peerText ||
+          getPrimitiveTranslation(peer?._text, sourceLocale) === text)) &&
         !conditionLogicCoversWording(native, text)) (qualifiers ??= [])[index] = text;
     const details = condition.details;
     if (native?.kind === "text" || condition.modifierExtension?.length) return true;
@@ -1283,8 +1290,10 @@ function canonicalCourseDifference(
       }
       const source = conditionSources(first), other = conditionSources(translated);
       if (source?.length || other?.length) {
-        const { opaque: primaryConditions, qualifiers } = unmodeledConditions(source, other);
-        const { opaque: otherConditions, qualifiers: otherQualifiers } = unmodeledConditions(other, source);
+        const { opaque: primaryConditions, qualifiers } = unmodeledConditions(source, other,
+          wording.primaryLocale, wording.otherLocale);
+        const { opaque: otherConditions, qualifiers: otherQualifiers } = unmodeledConditions(other, source,
+          wording.otherLocale, wording.primaryLocale);
         if ((qualifiers || otherQualifiers) && state?.policy.unknownContent !== "ignore") {
           const slot = comparisonPath(state, memberPath, "condition.text");
           if (state?.policy.unknownContent === "indeterminate")

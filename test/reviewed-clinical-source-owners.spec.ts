@@ -2601,12 +2601,21 @@ describe("PR16 6286757495 selected timing and amount roles", () => {
       expect(member.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
       expect(member.syntax?.instructionGraph?.relations).toMatchObject(graph.relations!);
       const text = api.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      for (const sentence of selected.replace(/\.$/u, "").split(". ")) expect(text).toContain(sentence);
+      for (const sentence of selected.replace(/\.$/u, "").split(". ")) {
+        if (!sentence.includes(", and ")) expect(text).toContain(sentence);
+        else for (const clause of sentence.split(", and ")) expect(text).toContain(clause);
+      }
       check(text);
       expect(input).toStrictEqual(before);
     }
     expect(row).toStrictEqual(original);
   }
+
+  it("keeps a timed guard on the comma-delimited contact instruction", () => {
+    checkRow("Contact the clinic if you feel dizzy, and leave a message if nobody answers.", text => {
+      expect(text).toContain("Contact the clinic if you feel dizzy (if you feel dizzy before breakfast), and leave a message if nobody answers");
+    });
+  });
 
   it("B04 retains a complete timed guard once after a translated action", () => {
     checkRow("Contact the clinic if you feel dizzy before breakfast.", text => {
@@ -2771,6 +2780,22 @@ describe("FULL6288888445 independently supplied R6 conditions", () => {
     }
     expect([left, right, options]).toStrictEqual(before);
   };
+
+  it("pairs explicit translations on the enclosing Boolean condition and preserves unpaired context", () => {
+    const thai = "น้ำหนักน้อยและเวียนศีรษะขณะยืน";
+    const make = (text: string, translated?: string) => {
+      const wire = source(5, "kg", "Dizziness");
+      const condition = wire.step![0].component![0].condition![0];
+      condition.text = text;
+      if (translated) condition._text = review628034.withPrimitiveTranslation(undefined, "th", translated);
+      return wire;
+    };
+    for (const translated of [undefined, thai, "น้ำหนักน้อยและเวียนศีรษะขณะนั่ง"]) {
+      const en = make("Low weight and dizziness while standing", translated), th = make(thai);
+      expect(review628034.combineMultilingualDosages({ en, th }).ok).toBe(translated === thai);
+      expect(review628034.combineMultilingualDosages({ th, en }).ok).toBe(translated === thai);
+    }
+  });
 
   it("B01 recognizes a registered weight conversion without losing independent wording", () => {
     const kg = source(5, "kg", "Dizziness"), grams = source(5000, "g", "Dizziness");
@@ -3110,5 +3135,99 @@ describe("FULL6296828592 bounded clinical predicates and duration ranges", () =>
         expect(course.instruction).toBe(source);
       }
     }
+  });
+});
+
+describe("Regional clinical wording and typed observation keys", () => {
+  const api = incremental628675;
+  const system = "http://snomed.info/sct";
+  const dose = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const en = { locale: "en-GB", realizationMode: "normalized" } as const;
+  const th = { ...en, locale: "th" };
+  const label = (text: string) => api.withPrimitiveTranslation(undefined, "en-GB", text);
+  function inputs(row: incremental628675.FhirR6Dosage) {
+    const wire = fresh({ step: [{ component: [row] }] });
+    return [wire, api.importCanonicalCourse(wire), fresh(api.toFhirR5Dosages(wire))];
+  }
+  it("retains the translated loading restriction beside the exact stock role", () => {
+    const loading = "Ordered for the loading dose only";
+    const coding = [{ system: "http://terminology.hl7.org/CodeSystem/dose-rate-type",
+      code: "ordered", _display: label(loading) }];
+    for (const text of ["Ordered", "Ordered for maintenance only"]) {
+      for (const input of inputs({ doseAndRate: [{ type: { text, coding }, rateQuantity: { value: 25, unit: "mL/h" } }] })) {
+        const preview = api.formatSig(input, "long", en);
+        expect(preview).toMatch(/25\s*mL\/h/u);
+        expect(preview).toContain(text === "Ordered" ? loading : text);
+        if (text === "Ordered") expect(api.hasUntranslatedText(input, "th")).toBe(true);
+        else expect(preview).not.toContain(loading);
+      }
+    }
+  });
+  it("keeps a whole waking restriction alongside a local timing identifier", () => {
+    const code = { coding: [{ system: "urn:clinic", code: "waking" }], _text: label("During waking hours") };
+    const repeat = { frequency: 1, period: 1, periodUnit: api.FhirPeriodUnit.Day };
+    for (const input of inputs({ ...dose, timing: { code, repeat } })) {
+      expect(api.importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence).toMatchObject(repeat);
+      const preview = api.formatSig(input, "long", en);
+      expect(preview).toMatch(/once daily/iu);
+      expect(preview).toContain("During waking hours");
+    }
+  });
+  it("honors the regional thin application technique", () => {
+    const regional = "Apply a thin layer without rubbing";
+    const _display = api.withPrimitiveTranslation(api.withPrimitiveTranslation(undefined, "en", "Apply thinly"), "en-GB", regional);
+    for (const input of inputs({ method: { coding: [{ system, code: "420162004", _display }] },
+      route: { coding: [{ system, code: "6064005" }] }, doseAndRate: [{ doseQuantity: { value: 1, unit: "g" } }] })) {
+      expect(api.formatSig(input, "long", en)).toContain(regional);
+      expect(api.formatSig(input, "long", { ...en, locale: "en" })).toContain("Apply thinly");
+    }
+  });
+  it("exports the side selected by an eye resolver even when its translation is broader", () => {
+    for (const [text, code, supplied, whole] of [["left eye","1290031003","ตา","ตาซ้าย"],
+      ["left eye","1290031003","ตาซ้าย","ตาซ้าย"], ["eye","81745001","ตา","ตา"]]) {
+      const parsed = api.parseSig("Instill 1 drop into the eye daily", {
+        siteCodeResolvers: [() => ({ text, coding: { code, system }, i18n: { th: supplied } })]
+      });
+      for (const site of [parsed.fhir[0].site, parsed.fhirNext.step?.[0].component?.[0].site?.concept]) {
+        expect(site?.coding?.[0].code).toBe(code);
+        expect(api.getPrimitiveTranslation(site?._text, "th")).toBe(whole);
+      }
+    }
+  });
+  it("keeps the capitalized IV phase in authored directions", () => {
+    const course: incremental628675.CanonicalCourse = { kind: "course", stages: [
+      { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }] }] },
+      { administrations: [{ kind: "administration", text: "IV infusion over one hour",
+        amounts: [{ quantity: { value: 25, unit: "mL" }, rate: { value: 25, unit: "mL/h" } }] }] }
+    ] };
+    expect(api.formatSig(course, "long", { locale: "en", realizationMode: "roundtrip" })).toContain("Then: IV infusion over one hour");
+  });
+  it("uses the plural finding key in both coordinated and expanded observations", () => {
+    for (const condition of ["nausea and tender breasts persist", "nausea persists and tender breasts persist"]) {
+      const parsed = api.parseSig("Take 1 tablet daily only when " + condition);
+      for (const input of [parsed.meta.canonical.course!, fresh(parsed.fhirNext), fresh(parsed.fhir)]) {
+        expect(api.importCanonicalCourse(input).stages[0].administrations[0].predicate).toMatchObject({
+          kind: "all", conditions: [{ name: "nausea persists" }, { name: "tender breasts persist" }]
+        });
+      }
+    }
+  });
+  it("audits only the actual route wording and prints the stock Thai IV phrase once", () => {
+    for (const input of inputs({ ...dose, route: { coding: [{ system, code: "26643006" }], text: "ทางปาก" } }))
+      expect(api.hasUntranslatedText(input, "th")).toBe(false);
+    const iv = "เข้าหลอดเลือดดำ";
+    for (const input of inputs({ doseAndRate: [{ doseQuantity: { value: 25, unit: "mL" } }],
+      route: { coding: [{ system, code: "47625008", _display: api.withPrimitiveTranslation(undefined, "th", iv) }] } }))
+      expect(api.formatSig(input, "long", th).split(iv)).toHaveLength(2);
+  });
+  it("does not assign graph language to separate route directions", () => {
+    const text = "by mouth using the blue cup";
+    const graph: incremental628675.CanonicalInstructionGraph = { sourceText: "รับประทาน 1 เม็ด", sourceLocale: "th", actions: [] };
+    const course: incremental628675.CanonicalCourse = { kind: "course", stages: [{ administrations: [{
+      kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+      route: { text, coding: [{ system, code: "26643006" }] }, syntax: { ...api.parseSig("รับประทาน 1 เม็ด").meta.canonical.course!.stages[0].administrations[0].syntax!, instructionGraph: graph }
+    }] }] };
+    expect(api.formatSig(course, "long", th)).toContain(text);
+    expect(api.hasUntranslatedText(course, "th")).toBe(true);
   });
 });

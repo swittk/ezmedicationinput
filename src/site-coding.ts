@@ -320,10 +320,10 @@ function applySiteDefinition(
     // inherited side. A missing capability retains the complete label.
     // A local identifier stays on the Site. Its selected nominal supplies
     // the anatomical head for a registered whole-label translation.
-    const selectedSite = suppliedI18n && selectedText && (local || !coding?.code || modifiers?.length)
+    const selectedSite = suppliedI18n && selectedText
       ? resolveBodySitePhrase(selectedText) : undefined;
     const selectedHead = selectedSite?.resolutionCanonical;
-    const translationHead = local && selectedText || !coding?.code && selectedHead && splitBodySiteLaterality(selectedHead)
+    const translationHead = local && selectedText || selectedHead && splitBodySiteLaterality(selectedHead)
       ? selectedHead : internal.siteLookupRequest?.canonical;
     const wholeI18n = suppliedI18n
       ? objectFromEntries(objectEntries(suppliedI18n).map(([locale, text]) => {

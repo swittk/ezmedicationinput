@@ -1148,7 +1148,7 @@ function courseHasClinicalFacts(course: CanonicalCourse): boolean {
 }
 
 export function amountRoleCodingApplies(roleText: string | undefined, coding: FhirCoding): boolean {
-  return !roleText || roleText === coding.display?.trim();
+  return !roleText || roleText === coding.display?.trim() || roleText.toLowerCase() === standardAmountRoleCode(coding);
 }
 
 /** A supplied role translation covers the whole role or its selected Coding
@@ -1289,7 +1289,7 @@ export function independentTimingDisplay(
 ): { text: string; retained?: boolean; scalarDisplay?: boolean; scalarText?: boolean } | undefined {
   // Whole-concept translations do not require a Coding. A repeat still
   // supplies cadence, the literal wording can restrict it independently.
-  if (!coding?.code && concept._text?.extension?.length) {
+  if (concept._text?.extension?.length && (!coding?.code || !isPreviewTimingCoding(coding))) {
     const shorthand = concept.text?.trim() ? { code: concept.text.trim() } : undefined;
     if (shorthand && isPreviewTimingCoding(shorthand)) coding = shorthand;
     else {
@@ -1420,7 +1420,7 @@ function formatCanonicalBaseNative(
   environment?: CourseFormatEnvironment,
   source: CanonicalAdministration = a,
   authored?: AuthoredDirectionsState,
-  deferredDirections?: { text?: string; current?: string },
+  deferredDirections?: { text?: string; current?: string; authoredPrimary?: boolean },
   sharedCountAlreadyDisplayed = false,
   sharedInstructions?: { alreadyRendered: boolean; rendered: boolean },
   primaryRateLabelled = false
@@ -1473,6 +1473,7 @@ function formatCanonicalBaseNative(
       options?.realizationMode !== "normalized" && !a.predicate && !ifExceeded &&
       a.text?.trim() && (maxima || rich)) {
     if (authored && authored.text === a.text) authored.rendered = true;
+    if (deferredDirections) deferredDirections.authoredPrimary = true;
     return a.text;
   }
   // With no structured administration, the live guard qualifies the supplied
@@ -2366,7 +2367,7 @@ function formatCourseStages(
           }
           // Rich rates and expressions belong to the current member. Append
           // its separate original directions after those current facts.
-          let deferredDirections: { text?: string; current?: string } | undefined = component.text ? {} : undefined;
+          let deferredDirections: { text?: string; current?: string; authoredPrimary?: boolean } | undefined = component.text ? {} : undefined;
           const expressions: string[] = [];
           if (hasOffsets && repeat) appendOffsetWindow(expressions, repeat, environment);
           let primaryRateLabelled = false;
@@ -2419,6 +2420,7 @@ function formatCourseStages(
             instructionDisplay,
             primaryRateLabelled
           );
+          if (deferredDirections?.authoredPrimary) generatedPrimary = false;
           if (instructionView && instructionDisplay?.rendered) sharedInstructions!.push(instructionView);
           let body = joinGeneratedClauses([recognized, ...expressions].filter(Boolean));
           if (sharedAmountLabel) body = sharedAmountLabel + " (" + body + ")";

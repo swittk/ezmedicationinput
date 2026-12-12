@@ -1926,8 +1926,13 @@ function administrationToWire(
       return projected;
     });
   }
-  const warnings = independentGraphWarningAdvice((clause ?? a.syntax)?.instructionGraph,
-    (clause ?? a.syntax)?.additionalInstructions);
+  // The lightweight timed import reads its graph for round limits only.
+  // Its original wire advice already owns the list. Only a presentation
+  // clause can associate and regenerate additional graph warnings.
+  const view = clause ?? a.syntax;
+  const warnings = !clause && a.provenance && additionalInstructions?.length &&
+    !view?.additionalInstructions?.length && primaryRoundLimits(view?.instructionGraph)
+    ? undefined : independentGraphWarningAdvice(view?.instructionGraph, view?.additionalInstructions);
   if (warnings) additionalInstructions = [...(additionalInstructions ?? []), ...warnings];
   assign(output, "additionalInstruction", additionalInstructions);
   // A supplied indication already expresses PRN meaning. Keep an absent

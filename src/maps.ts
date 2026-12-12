@@ -181,8 +181,8 @@ export function routeDisplayForFormat(
     if (route.text !== undefined) return route.text;
     const codingDisplay = routeCodingTranslation(coding, locale);
     if (codingDisplay !== undefined) {
-      const registered = DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(codingDisplay)];
-      return registered?.code === code && registered.text === ROUTE_TEXT[code] ? undefined : { codingDisplay };
+      return stockRouteLabel(code, codingDisplay) && hasNativeRouteWording(locale, code, codingDisplay)
+        ? undefined : { codingDisplay };
     }
     const display = coding?.display;
     const registered = display && DEFAULT_ROUTE_SYNONYMS[normalizeLoosePhraseKey(display)];

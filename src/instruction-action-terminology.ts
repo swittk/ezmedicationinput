@@ -373,9 +373,16 @@ export function medicationInstructionActionContextualCodings(
  * Do not place fragment/finding/qualifier codes in whole-predicate Codings. */
 export function medicationInstructionActionSemanticComponentsForArgs(
   definition: MedicationInstructionActionDefinition,
-  args: readonly AdviceArgument[]
+  args: readonly AdviceArgument[], head?: string
 ): MedicationInstructionActionDefinition["semanticComponents"] {
-  const fixed = cloneMedicationInstructionActionSemanticComponents(definition.semanticComponents);
+  let fixed = cloneMedicationInstructionActionSemanticComponents(definition.semanticComponents);
+  if (head && definition.aliasSemanticComponents) {
+    const selected = normalizeActionSurface(head);
+    for (const rule of definition.aliasSemanticComponents) {
+      if (rule.aliases.indexOf(selected) < 0) continue;
+      (fixed ??= []).push({ ...rule.component, coding: cloneCoding(rule.component.coding)! });
+    }
+  }
   if (!definition.contextualSemanticComponents?.length) return fixed;
   const combined = fixed ?? [];
   for (const rule of definition.contextualSemanticComponents) {
@@ -446,6 +453,10 @@ function normalizeDefinition(sourceDefinition: ActionSource): MedicationInstruct
     preferredRelationSemanticClasses: sourceDefinition.preferredRelationSemanticClasses ? [...sourceDefinition.preferredRelationSemanticClasses] : undefined,
     contextualCodings: cloneContextualCodings(sourceDefinition.contextualCodings),
     contextualSemanticComponents: cloneContextualSemanticComponents(sourceDefinition.contextualSemanticComponents),
+    aliasSemanticComponents: sourceDefinition.aliasSemanticComponents?.map(rule => ({
+      aliases: rule.aliases.map(normalizeActionSurface),
+      component: { ...rule.component, coding: cloneCoding(rule.component.coding)! }
+    })),
     administrationMethod: cloneCoding(sourceDefinition.administrationMethod),
     verbRouteHint: sourceDefinition.verbRouteHint,
     methodRouteOverride: sourceDefinition.methodRouteOverride,
@@ -500,6 +511,10 @@ function normalizeCustomDefinition(
     preferredRelationSemanticClasses: input.preferredRelationSemanticClasses ? [...input.preferredRelationSemanticClasses] : undefined,
     contextualCodings: cloneContextualCodings(input.contextualCodings),
     contextualSemanticComponents: cloneContextualSemanticComponents(input.contextualSemanticComponents),
+    aliasSemanticComponents: input.aliasSemanticComponents?.map(rule => ({
+      aliases: rule.aliases.map(normalizeActionSurface),
+      component: { ...rule.component, coding: cloneCoding(rule.component.coding)! }
+    })),
     administrationMethod: cloneCoding(input.administrationMethod),
     verbRouteHint: input.verbRouteHint,
     methodRouteOverride: input.methodRouteOverride,

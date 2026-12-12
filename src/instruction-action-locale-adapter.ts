@@ -122,6 +122,8 @@ export interface InstructionActionLocaleAdapter {
   coordinatedAdviceSeparator?(moreSiblings?: boolean): string;
   continuationText(text: string, understood: boolean): string;
   withAuthoredDirections?(current: string, source: string): string;
+  /** Recognize complete governed Time labels written without a word boundary. */
+  governedTimeLabel?(text: string, concept: MedicationInstructionConceptDefinition): boolean;
   /** Return undefined to retain an explicit relation for an unrecognized Time. */
   directTime?(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale?: string): string | undefined;
   /** Wording for a typed meal qualification beside an authored clock. */
@@ -200,22 +202,18 @@ export function realizeMedicationMeasurement(
 /** A complete registered governor can introduce the same selected Time head.
  * The whole remaining nominal must match; additional authored qualifiers stay intact. */
 function isRegisteredTemporalInstructionText(
-  text: string, concept: MedicationInstructionConceptDefinition
+  text: string, concept: MedicationInstructionConceptDefinition, locale: string
 ): boolean {
   const exact = resolveMedicationInstructionConcept(text);
-  return exact ? exact === concept : isGovernedTemporalInstructionText(text, concept);
+  return exact ? exact === concept : isGovernedTemporalInstructionText(text, concept, locale);
 }
 
 function isGovernedTemporalInstructionText(
-  text: string, concept: MedicationInstructionConceptDefinition
+  text: string, concept: MedicationInstructionConceptDefinition, locale: string
 ): boolean {
   const source = text.trim(), boundary = source.search(/\s/u);
-  if (boundary < 0) {
-    // A governed Thai Time may have no word separator. Its complete
-    // instruction wording is not a bare event alias at a phase boundary.
-    const head = concept.i18n?.th;
-    return !!head && source !== head && source === thaiTimeHead(head);
-  }
+  if (boundary < 0)
+    return getInstructionActionLocaleAdapter(locale).governedTimeLabel?.(source, concept) ?? false;
   const relation = resolveActionRelationSurfaceByGrammarFeature(source.slice(0, boundary), "timeComplement");
   return relation !== undefined && (resolveMedicationInstructionConcept(source) === concept ||
     relationHasGrammarFeature(relation, "directTimeRealization") &&
@@ -267,16 +265,16 @@ export function localizedTemporalInstruction(
   if (selectedWording && resolveMedicationInstructionConcept(selectedWording) !== concept) {
     // An already governed head is complete wording only when the source has
     // no further qualification; keep its governor without realizing it twice.
-    const selectedHead = isRegisteredTemporalInstructionText(selectedWording, concept);
-    if (suppliedText && selectedHead && !isRegisteredTemporalInstructionText(suppliedText, concept))
+    const selectedHead = isRegisteredTemporalInstructionText(selectedWording, concept, locale);
+    if (suppliedText && selectedHead && !isRegisteredTemporalInstructionText(suppliedText, concept, locale))
       return { text: suppliedText, placement: "independent" };
     return { text: selectedWording, placement: selectedHead ? "inline" : "independent" };
   }
-  if (suppliedText && !isRegisteredTemporalInstructionText(suppliedText, concept))
+  if (suppliedText && !isRegisteredTemporalInstructionText(suppliedText, concept, locale))
     return { text: suppliedText, placement: "independent" };
   const argument = argumentFromConceptDefinition(concept, instruction.text ?? concept.display);
   const time = selectedWording ?? localizedValue(argument.i18n, locale);
-  const text = time && (isGovernedTemporalInstructionText(time, concept) ? time
+  const text = time && (isGovernedTemporalInstructionText(time, concept, locale) ? time
     : getInstructionActionLocaleAdapter(locale).directTime?.(time, argument, undefined, locale));
   return text ? { text, placement: "inline" } : undefined;
 }
@@ -1174,6 +1172,12 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
   if (!c.time) return undefined;
   const relation = c.timeRelation;
   const selected = c.selectedTime;
+  // The alternative limits supply their own governors. Retain the complete
+  // authored or translated choice without adding a shared clock prefix.
+  if (selected?.clockAlternatives?.length) {
+    if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+    return c.time;
+  }
   if (selected?.role === AdviceArgumentRole.Time && !selected.quantity && !selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
     const wording = localizedValue(selected.i18n, c.locale) ?? selected.text;
@@ -1798,7 +1802,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const amount = c.amount ? " " + c.amount : "";
       const site = c.theme && c.site ? "บริเวณ" + c.site : "";
       return c.label + (object ?? "") + amount + site +
-        (c.duration ? " " + realizeDurationArgument(c, "") : "") + (time ?? "");
+        (c.duration ? " " + realizeDurationArgument(c, "") + thaiAsciiSeparated(time) : time ?? "");
     }
     case "separable-object-relation": {
       const object = c.theme ?? c.site;
@@ -2191,6 +2195,10 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       if (!source || !/[A-Za-z]/u.test(source) || inferMedicationLocale(source, "en") === "th") return false;
       return translateArgument(argument, locale) === (argument.normalized ?? argument.text);
     });
+  },
+  governedTimeLabel(source, concept) {
+    const head = concept.i18n?.th;
+    return !!head && source !== head && source === thaiTimeHead(head);
   },
   directTime: thaiDirectTime,
   withAuthoredDirections: THAI_COURSE.withAuthoredDirections,

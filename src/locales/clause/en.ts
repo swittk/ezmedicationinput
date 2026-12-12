@@ -228,8 +228,9 @@ function resolveRouteGrammar(clause: CanonicalSigClause, textRoute?: RouteCode):
 function resolveMethodVerb(clause: CanonicalSigClause, grammar: RouteGrammar,
   resolvedMethod?: SigLongContext["resolvedMethod"], locale = "en"): string {
   const manner = registeredMethodManner(clause.method, resolvedMethod);
-  if (manner?.text) return getPrimitiveTranslation(clause.method?._text, "en") ??
-    clause.method?.coding?.i18n?.en ?? getPrimitiveTranslation(clause.method?.coding?._display, "en") ?? manner.text;
+  if (manner?.text) return getPrimitiveTranslation(clause.method?._text, locale) ??
+    localizedValue(clause.method?.coding?.i18n, locale) ??
+    getPrimitiveTranslation(clause.method?.coding?._display, locale) ?? manner.text;
   const methodText = clause.method?.text?.trim();
   if (methodText) {
     return methodText;

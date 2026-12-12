@@ -10,12 +10,12 @@ import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
-import { inheritedFrameTimeRelation, patientInstructionRanges } from "./instruction-graph-ownership";
+import { inheritedFrameTimeRelation, instructionSourceRange, patientInstructionRanges } from "./instruction-graph-ownership";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
-import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeCodingForDisplay, retainedRouteQualification, stockRouteLabel, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeCodingForDisplay, retainedRouteQualification, stockRouteLabel, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "./instruction-action-terminology";
@@ -103,9 +103,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     // Check the complete selected route wording before the native-code exit.
     const retained = retainedRouteQualification(value.coding, route, locale, text, hasNativeRouteWording);
     if (retained) return !retained.translated && !compatibleLocale(getPrimitiveLanguage(retained.scalar), locale);
-    complete = Boolean(route && (!label ||
-      registered && registered.text === ROUTE_TEXT[registered.code] ||
-      key === ROUTE_TEXT[route]?.toLowerCase() || key === ROUTE_SNOMED[route].display.toLowerCase()));
+    complete = Boolean(route && (!label || stockRouteLabel(route, label)));
     if (complete && route && hasNativeRouteWording(locale, codedRoute, label)) return false;
   } else if (kind === "site") {
     const registered = text ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)] : undefined;
@@ -508,7 +506,9 @@ function untranslatedSpatialTarget(
 function untranslatedAdministration(a: CanonicalAdministration, locale: string): boolean {
   const syntax = a.syntax, graph = syntax?.instructionGraph;
   const sourceLocale = graph?.sourceLocale;
-  if (untranslatedWording(a.route, locale, "route", undefined, sourceLocale) ||
+  const routeLocale = graph && a.route?.text && compatibleLocale(sourceLocale, locale) &&
+    instructionSourceRange(graph, a.route.text) ? sourceLocale : undefined;
+  if (untranslatedWording(a.route, locale, "route", undefined, routeLocale) ||
       untranslatedWording(a.method, locale, "method", undefined, sourceLocale) ||
       untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, sourceLocale) ||
       syntax?.site?.restrictions?.some(restriction => !realizeBodySiteRestriction(restriction, locale, true)) ||

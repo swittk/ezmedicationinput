@@ -177,43 +177,7 @@ function clockLimitExtension(limit: AdviceClockLimit): FhirExtension {
   return { ...limit.source, url, valueTime: limit.time };
 }
 
-function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
-  const nested: FhirExtension[] = [];
-  add(nested, valueCode("role", argument.role));
-  const sourceRelation = addRelation(nested, "relation", argument.relation, argument.sourceRelationCoding);
-  add(nested, valueString("text", argument.text || undefined));
-  add(nested, valueString("normalized", argument.normalized));
-  if (argument.clockAlternatives) for (const option of argument.clockAlternatives) {
-    const first = clockLimitExtension(option);
-    if (!option.and?.length && !option.windowId && !option.windowExtensions) nested.push(first);
-    else {
-      const extension = [first];
-      for (const limit of option.and ?? []) extension.push(clockLimitExtension(limit));
-      if (option.windowExtensions) extension.push(...option.windowExtensions);
-      const field: FhirExtension = { url: "clockWindowOption", extension };
-      if (option.windowId) field.id = option.windowId;
-      nested.push(field);
-    }
-  }
-  add(nested, valueString("conceptId", argument.conceptId));
-  add(nested, valueInteger("administrationTargetCount", argument.administrationTargetCount));
-  add(nested, valueCoding("coding", argument.coding));
-  for (const coding of argument.codings ?? []) {
-    nested.push({ url: "argumentCoding", valueCoding: wireCoding(coding) });
-  }
-  for (const component of argument.components ?? []) {
-    const parts: FhirExtension[] = [
-      { url: "role", valueCode: component.role },
-      { url: "text", valueString: component.text }
-    ];
-    add(parts, valueCoding("coding", component.coding));
-    addFieldSources(parts, component.sourceExtensions);
-    nested.push({ ...(component.sourceId ? { id: component.sourceId } : {}), url: "component", extension: parts });
-  }
-  if (argument.span) {
-    add(nested, valueInteger("spanStart", argument.span.start));
-    add(nested, valueInteger("spanEnd", argument.span.end));
-  }
+function appendArgumentQuantity(nested: FhirExtension[], argument: Pick<AdviceArgument, "quantity">): void {
   if (argument.quantity) {
     const quantity: FhirExtension[] = [];
     let displacedFields: FhirExtension[] | undefined;
@@ -276,6 +240,52 @@ function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
     }
     nested.push({ url: "quantity", extension: quantity });
   }
+}
+
+function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
+  const nested: FhirExtension[] = [];
+  add(nested, valueCode("role", argument.role));
+  const sourceRelation = addRelation(nested, "relation", argument.relation, argument.sourceRelationCoding);
+  add(nested, valueString("text", argument.text || undefined));
+  add(nested, valueString("normalized", argument.normalized));
+  if (argument.clockAlternatives) for (const option of argument.clockAlternatives) {
+    const first = clockLimitExtension(option);
+    if (!option.quantity && !option.and?.length && !option.windowId && !option.windowExtensions) nested.push(first);
+    else {
+      // Each measure immediately follows the limit it qualifies. A bare
+      // option keeps the original simple valueTime representation.
+      const extension = [first];
+      if (option.quantity) appendArgumentQuantity(extension, option);
+      for (const limit of option.and ?? []) {
+        extension.push(clockLimitExtension(limit));
+        if (limit.quantity) appendArgumentQuantity(extension, limit);
+      }
+      if (option.windowExtensions) extension.push(...option.windowExtensions);
+      const field: FhirExtension = { url: "clockWindowOption", extension };
+      if (option.windowId) field.id = option.windowId;
+      nested.push(field);
+    }
+  }
+  add(nested, valueString("conceptId", argument.conceptId));
+  add(nested, valueInteger("administrationTargetCount", argument.administrationTargetCount));
+  add(nested, valueCoding("coding", argument.coding));
+  for (const coding of argument.codings ?? []) {
+    nested.push({ url: "argumentCoding", valueCoding: wireCoding(coding) });
+  }
+  for (const component of argument.components ?? []) {
+    const parts: FhirExtension[] = [
+      { url: "role", valueCode: component.role },
+      { url: "text", valueString: component.text }
+    ];
+    add(parts, valueCoding("coding", component.coding));
+    addFieldSources(parts, component.sourceExtensions);
+    nested.push({ ...(component.sourceId ? { id: component.sourceId } : {}), url: "component", extension: parts });
+  }
+  if (argument.span) {
+    add(nested, valueInteger("spanStart", argument.span.start));
+    add(nested, valueInteger("spanEnd", argument.span.end));
+  }
+  if (argument.quantity) appendArgumentQuantity(nested, argument);
   for (const locale of Object.keys(argument.i18n ?? {})) {
     const translated = argument.i18n?.[locale];
     if (!translated) continue;
@@ -835,8 +845,17 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
         let option: NonNullable<AdviceArgument["clockAlternatives"]>[number] | undefined;
         if (entry.url === "clockWindowOption") {
           let sources: FhirExtension[] | undefined;
+          let selected: AdviceClockLimit | undefined;
           for (const part of entry.extension ?? []) {
-            const limit = parseClockLimit(part);
+            if (selected && part.url === "quantity") {
+              const quantity = parseArgumentQuantity(part);
+              if (quantity) {
+                selected.quantity = quantity;
+                selected = undefined;
+                continue;
+              }
+            }
+            const limit = selected = parseClockLimit(part);
             if (!limit) (sources ??= []).push(part);
             else if (!option) option = limit;
             else (option.and ??= []).push(limit);

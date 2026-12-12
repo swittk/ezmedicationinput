@@ -2765,8 +2765,14 @@ function realizeAction(
     }
     if (preparationPhrases && trailingPreparations) trailingPreparations.push(
       preparationPhrases.length === 1 ? preparationPhrases[0] : advice.joinArguments(preparationPhrases)!);
-    if (temporalPhrases.length) complete = joinLocalizedTokens(locale, [complete,
-      temporalPhrases.length === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases)]);
+    if (temporalPhrases.length) {
+      const phrase = temporalPhrases.length === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases);
+      // A separate measured Time can follow an elapsed Duration even
+      // when the locale normally joins adjacent words without a space.
+      complete = input.duration && temporalAdjuncts[0].quantity && phrase && complete
+        ? complete + localeRealizationProfile(locale).quantitySeparator + phrase
+        : joinLocalizedTokens(locale, [complete, phrase]);
+    }
   }
   const purpose = firstArguments[AdviceArgumentRole.Free];
   if (purpose && relationHasSemanticClass(purpose.relation, "purpose"))
@@ -3353,7 +3359,7 @@ export function realizeCodedCondition(condition: CanonicalInstructionCondition, 
   retainSourceWording = false): string | undefined {
   const adapter = getInstructionActionLocaleAdapter(locale);
   if ("operator" in condition) {
-    if (!words && !adapter.joinConditionOperands) return undefined;
+    if (!words && !adapter.joinConditionOperands) words = resolveCourseLanguage(locale);
     const parts: string[] = [];
     for (const operand of condition.operands) {
       const text = realizeCodedCondition(operand, locale, words, retainSourceWording);
@@ -4770,7 +4776,7 @@ function completeDirectGuard(
       stop = end + medicationGuardClauseBoundary(directNode.text.slice(end));
     }
   }
-  if (text && stop < directNode.text.length && /[.!?;]/u.test(directNode.text[stop])) {
+  if (text && stop < directNode.text.length && /[,.!?;]/u.test(directNode.text[stop])) {
     directNode.text = joinLocalizedTokens(locale, [directNode.text.slice(0, stop), text]) +
       directNode.text.slice(stop);
   } else if (text) nodes.push({

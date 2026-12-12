@@ -3578,7 +3578,7 @@ describe("FULL6282200340 selected clinical wording and eligible phase coverage",
     for (const text of ["ก่อนนอน", "bedtime"]) {
       const wire: Wire = fresh({ step: [{ end: { contextCode: { text } }, component: [tablet()] }] });
       for (const input of [wire, importCanonicalCourse(wire)]) {
-        expect(formatSig(input, "long", th)).toContain(text === "bedtime" ? "นอน" : text);
+        expect(formatSig(input, "long", th)).toContain(text === "bedtime" ? "จนถึงนอน" : text);
         if (text === "ก่อนนอน") expect(formatSig(input, "long", en)).toContain(text);
       }
     }
@@ -4782,5 +4782,56 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
       const args = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions[0].args;
       expect(args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity).toMatchObject({ value: 1, unit: "tab" });
     }
+  });
+});
+
+describe("Measured limits, active warnings and lexical techniques", () => {
+  it("puts only the adjacent measure on the first alternative and keeps the object intact", () => {
+    for (const [measure, value, unit] of [["15 minutes", 15, "min"], ["1 hour", 1, "h"]] as const) {
+      const source = "Reinsert the ring " + measure + " before 08:00 or after 17:00";
+      for (const input of views(parseSig(source))) {
+        const action = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions[0];
+        const time = action.args.find(arg => arg.role === AdviceArgumentRole.Time)!;
+        expect(time.clockAlternatives).toEqual([
+          { relation: "before", time: "08:00:00", quantity: { value, unit } },
+          { relation: "after", time: "17:00:00" }
+        ]);
+        expect(time.quantity).toBeUndefined();
+        expect(time.text).toBe(measure + " before 08:00 or after 17:00");
+        expect(action.args.find(arg => arg.role === AdviceArgumentRole.Object)?.text).toBe("the ring");
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(source);
+      }
+    }
+  });
+  it("preserves one active warning when projecting a timed primary procedure", () => {
+    const source = "Rinse 10 mL for 30 seconds twice daily before 08:00 or after 17:00. Do not drive";
+    const wire = fresh(parseSig(source).fhirNext), saved = structuredClone(wire);
+    const r5 = fresh(toFhirR5Dosages(wire));
+    expect(r5[0].additionalInstruction?.map(row => row.text)).toEqual(["Do not drive"]);
+    for (const input of [wire, r5]) {
+      const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.actions.map(a => a.predicate.lemma)).toEqual(["rinse", "drive"]);
+      const rounds = ["07:00", "18:00"];
+      const options = { ...query, limit: 2, frequencyDefaults: { byCode: { BID: rounds }, byFrequency: { "freq:2/d": rounds } } };
+      expect(nextDueDoses(input, options).map(x => x.slice(11, 16))).toEqual(rounds);
+      expect(() => nextDueDoses(input, query)).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+    expect(wire).toStrictEqual(saved);
+  });
+  it("keeps oral technique for affirmative and prohibited doubling without changing neutral doubling", () => {
+    for (const lead of ["", "ห้าม"]) for (const verb of ["กิน", "รับประทาน", ""]) {
+      const parsed = parseSig(lead + verb + "เพิ่มเป็นสองเท่า");
+      for (const input of views(parsed)) {
+        const action = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions[0];
+        expect(action.predicate.lemma).toBe("double");
+        expect(action.polarity === "negate").toBe(Boolean(lead));
+        const components = action.predicate.semanticComponents!;
+        expect(components.find(c => c.role === "operation")?.coding.code).toBe("1305003");
+        expect(components.find(c => c.role === "technique")?.coding.code).toBe(verb ? "26643006" : undefined);
+      }
+    }
+    const symptoms = parseSig("Contact the clinic if you experience double vision");
+    const graph = symptoms.meta.canonical.course!.stages[0].administrations[0].syntax!.instructionGraph!;
+    expect(graph.actions.some(a => a.predicate.lemma === "double")).toBe(false);
   });
 });

@@ -2827,6 +2827,7 @@ describe("FULL621954 complete clinical preview oracles", () => {
           expect(Array.from(option.matchAll(new RegExp("\\bInstill\\s+(?<![\\d.])1\\s+drop\\s+" + timing + "\\s+in the left eye\\b", "giu")))).toHaveLength(1);
           expect(Array.from(option.matchAll(new RegExp("\\bInstill\\s+(?<![\\d.])2\\s+drops\\s+" + timing + "\\s+in the right eye\\b", "giu")))).toHaveLength(1);
           expect(option.match(/\bInstill\b/giu)).toHaveLength(2);
+          expect(option).toMatch(new RegExp("^Instill 1 drop " + timing + " in the left eye[,;] Instill 2 drops " + timing + " in the right eye$", "iu"));
         } else {
           const timing = index === 0 ? "ก่อนอาหารเช้า\\s*30\\s*นาที" : "หลังอาหารเช้า\\s*(?:1\\s*ชั่วโมง|60\\s*นาที)";
           expect(option).toMatch(new RegExp("หยอดตาซ้าย\\s*ครั้งละ\\s*(?<![\\d.])1\\s*หยด\\s*" + timing, "u"));
@@ -2834,6 +2835,7 @@ describe("FULL621954 complete clinical preview oracles", () => {
           expect(Array.from(option.matchAll(new RegExp("หยอดตาซ้าย\\s*ครั้งละ\\s*(?<![\\d.])1\\s*หยด\\s*" + timing, "gu")))).toHaveLength(1);
           expect(Array.from(option.matchAll(new RegExp("หยอดตาขวา\\s*ครั้งละ\\s*(?<![\\d.])2\\s*หยด\\s*" + timing, "gu")))).toHaveLength(1);
           expect(option.match(/หยอดตา/gu)).toHaveLength(2);
+          expect(option).toMatch(new RegExp("^หยอดตาซ้าย ครั้งละ 1 หยด " + timing + "[,;] หยอดตาขวา ครั้งละ 2 หยด " + timing + "$", "u"));
         }
       }
     }
