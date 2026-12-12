@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, getInstructionActionLocaleAdapter, importCanonicalCourse, nextDueDoses,
+  calculateTotalUnits, FhirPeriodUnit, getInstructionActionLocaleAdapter, importCanonicalCourse, nextDueDoses,
   parseSig, registerInstructionActionLocaleAdapter, toFhirR5Dosages
 } from "../src";
 
@@ -22,7 +22,7 @@ function dailyDose(source: string, time: string, totalUnits: number, unit: strin
     expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
       "2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"
     ]);
-    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits, unit });
   }
 }
@@ -43,7 +43,7 @@ it("keeps the Thai preparation time on the Mix instruction and the later time on
 it("does not turn an explicit Repeat into a new bare daily administration", () => {
   const source = "Mix 1 sachet twice daily in 30 mL water then repeat 5 mL daily";
   for (const input of views(parseSig(source))) {
-    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
+    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
       .toThrowError(expect.objectContaining({ code: "missing-dose" }));
   }
 });
@@ -69,6 +69,35 @@ it("keeps morning before meals as one daily pre-breakfast event following a choi
       expect(members[3].schedule?.recurrence).toMatchObject({
         frequency: 1, period: 1, periodUnit: "d", anchors: ["ACM"]
       });
+    }
+  } finally {
+    registerInstructionActionLocaleAdapter(original);
+  }
+});
+
+it("keeps each site's activity on that application when a registered adapter renders the preparation", () => {
+  const original = getInstructionActionLocaleAdapter("en");
+  let calls = 0;
+  registerInstructionActionLocaleAdapter({
+    ...original,
+    bodySiteObject(features) {
+      calls++;
+      return original.bodySiteObject!(features);
+    }
+  });
+  try {
+    const target = (text: string) => ({ text, coding: { system: "urn:example:site", code: text, display: text } });
+    const parsed = parseSig("Pour 2 mL into the palm, mix with water, then rinse with water and " +
+      "apply to the wound after use and apply to the scalp before use. Use in the morning.", {
+      locale: "en", siteCodeMap: { wound: target("wound"), scalp: target("scalp") }
+    });
+    expect(calls).toBeGreaterThan(0);
+    for (const view of views(parsed)) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages.flatMap(s => s.administrations);
+      expect(rows.map(r => r.target?.text)).toEqual([undefined, "wound", "scalp", undefined]);
+      expect(rows.map(r => r.schedule?.recurrence?.activityTiming?.map(t => t.relation)))
+        .toEqual([undefined, ["after"], ["before"], undefined]);
+      expect(rows[3].schedule?.recurrence?.anchors).toEqual(["MORN"]);
     }
   } finally {
     registerInstructionActionLocaleAdapter(original);
