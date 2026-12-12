@@ -1110,6 +1110,19 @@ function initialIndication(sign: HpsgSign): boolean {
   return sign.span.start === 0 && !sign.synsem.valence.prn?.conditional && completeIndication(sign);
 }
 
+/** The Amount of a closed prohibition is the complement of the
+ * manipulation itself. It cannot fill an open administration Dose. */
+function measuredProhibition(sign: HpsgSign): boolean {
+  const dose = sign.synsem.head.dose;
+  const frames = sign.synsem.valence.instructionActions;
+  if (dose?.attachmentClass !== "procedure" || !dose.actionBinding || !frames || frames.length < 2 ||
+      sign.synsem.head.method && sign.synsem.head.method.headClass !== "procedure") return false;
+  const last = frames[frames.length - 1];
+  return last === dose.actionBinding.frame && last.args.length === 1 && last.args[0] === dose.actionBinding.argument &&
+    last.args[0].role === AdviceArgumentRole.Amount && !!last.args[0].quantity &&
+    frames.every(frame => frame.predicate.semanticClass === "manipulate" && frame.force === AdviceForce.Warning &&
+      (frame === last || !frame.args.length)) && sharedProhibition(sign);
+}
 function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   type: HpsgSign["type"]; rule: string; programBoundary?: HpsgClinicalAdjunctFeature["programBoundary"];
 } | undefined {
@@ -1126,7 +1139,7 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   // awaiting a new Dose. The adjacent measured Method must license it.
   if (connective.implicit && mannerFragment(right))
     return { type: "utterance-adjunct-phrase", rule: "hpsg.cx.utterance.marked-method-manner" };
-  const negative = negativeAdjunct(right) && !separateInstructionWarning(right);
+  const negative = negativeAdjunct(right) && !separateInstructionWarning(right) || measuredProhibition(right);
   // A complete shared prohibition with a bound Time remains an
   // adjunct across an overt conjunction, including after terminal
   // closure. Its own cadence cannot license a medication member.
@@ -1294,8 +1307,10 @@ function markedClauseAdjunct(
   const selected = selectedClauseAdjunct(left, right);
   if (!selected) return undefined;
   const { type, programBoundary } = selected;
+  const local = programBoundary && type === "utterance-adjunct-phrase" && measuredProhibition(right);
   const synsem = programBoundary
     ? Object.assign({}, right.synsem, {
+        ...(local ? { head: { ...right.synsem.head, dose: undefined, method: undefined } } : {}),
         cont: Object.assign({}, right.synsem.cont, {
           clinicalAdjunct: Object.assign({}, right.synsem.cont.clinicalAdjunct, {
             localRanges: right.synsem.cont.clinicalAdjunct?.localRanges ?? [],
@@ -8239,15 +8254,25 @@ function measuredManipulationRecipient(
   adjunct: HpsgSign, members: readonly HpsgUtteranceMember[], from: number, to: number
 ): number | undefined {
   const actions = adjunct.synsem.valence.instructionActions;
-  if (from === to || actions?.length !== 1 || !markedInstructionWarning(adjunct)) return undefined;
-  const action = actions[0], argument = action.args[0];
+  if (from === to || !actions?.length || !negativeAdjunct(adjunct)) return undefined;
+  if (actions.length === 1 ? !markedInstructionWarning(adjunct) :
+      !sharedProhibition(adjunct) || actions.some((a, index) => index !== actions.length - 1 &&
+        (a.args.length || a.predicate.semanticClass !== "manipulate"))) return undefined;
+  return measuredManipulationTarget(actions[actions.length - 1], members, from, to);
+}
+
+function measuredManipulationTarget(
+  action: AdviceFrame, members: readonly HpsgUtteranceMember[], from: number, to: number
+): number | undefined {
+  const argument = action.args[0];
   if (action.predicate.semanticClass !== "manipulate" || action.polarity !== AdvicePolarity.Negate ||
       action.force !== AdviceForce.Warning || action.args.length !== 1 ||
       argument.role !== AdviceArgumentRole.Amount || !argument.quantity || !argument.span) return undefined;
   let recipient: number | undefined;
   for (let i = from; i <= to; i++) {
     const dose = members[i].synsem.head.dose;
-    const match = dose && sameScalarTargetDose(argument.quantity, dose);
+    if (!dose || dose.attachmentClass === "procedure" || members[i].phase !== members[from].phase) return undefined;
+    const match = sameScalarTargetDose(argument.quantity, dose);
     if (match === undefined || match && recipient !== undefined) return undefined;
     if (match) recipient = i;
   }
@@ -8268,7 +8293,7 @@ function extendSelectedScope(
     const actions = recipient.synsem.valence.instructionActions;
     const links = recipient.synsem.valence.instructionCoordinations;
     const scoped = scope.synsem.valence.instructionActions;
-    if (scoped?.length === 1 && actions?.length && selectedActionOccurrences(actions).current(scoped[0])) {
+    if (scoped?.length && actions?.length && selectedActionOccurrences(actions).current(scoped[0])) {
       const owner = measuredManipulationRecipient(adjunct, members, from, to);
       if (owner === scope.from) return scope;
       // A trailing warning can attach to the group as a whole. A competing
@@ -8284,7 +8309,17 @@ function extendSelectedScope(
         if (tail?.polaritySource !== "shared" || tail.polarity !== AdvicePolarity.Negate) continue;
         const head = selected.current(link.left);
         if (head?.force === AdviceForce.Warning && head.polarity === AdvicePolarity.Negate &&
-            !!carried.current(head) !== !!carried.current(tail)) return scope;
+            !!carried.current(head) !== !!carried.current(tail)) {
+          // Shared negation keeps the conjuncts in one domain. An Amount
+          // on the final conjunct can disprove this local attachment even
+          // when the initial adjunct contained only the first predicate.
+          if (head.predicate.semanticClass === "manipulate" && !head.args.length &&
+              scope.from === to && tail.span.end === recipient.sourceRange.end) {
+            const owner = measuredManipulationTarget(tail, members, from, to);
+            if (owner !== undefined && owner !== scope.from) return undefined;
+          }
+          return scope;
+        }
       }
     }
   }
@@ -11700,7 +11735,7 @@ function extend(
       else { domainEnd = link.from; break; }
     }
   }
-  let measuredOwner = distribute && entirePhrase
+  let measuredOwner = distribute && (entirePhrase || sharedProhibition(adjunct))
     ? measuredManipulationRecipient(adjunct, value.members, domainStart, domainEnd) : undefined;
   // The actual weekday and position can select one measured recipient
   // inside the choice. Only that branch owns the complete warning.
