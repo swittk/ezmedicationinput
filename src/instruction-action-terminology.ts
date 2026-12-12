@@ -418,6 +418,13 @@ export function licensesAdministrationDuration(
   return !units || unit !== undefined && units.indexOf(unit) >= 0;
 }
 
+function cloneObjectLicenses(licenses: Record<string, readonly string[]> | undefined): Record<string, readonly string[]> | undefined {
+  if (!licenses) return undefined;
+  const result: Record<string, readonly string[]> = Object.create(null);
+  for (const alias of Object.keys(licenses)) result[normalizeActionSurface(alias)] = licenses[alias].slice();
+  return result;
+}
+
 function normalizeDefinition(sourceDefinition: ActionSource): MedicationInstructionActionDefinition {
   return {
     code: sourceDefinition.code,
@@ -430,6 +437,7 @@ function normalizeDefinition(sourceDefinition: ActionSource): MedicationInstruct
     activityAliases: sourceDefinition.activityAliases?.map(normalizeActionSurface),
     dualUseActivityAliases: sourceDefinition.dualUseActivityAliases?.map(normalizeActionSurface),
     directiveOnlyAliases: sourceDefinition.directiveOnlyAliases ? [...sourceDefinition.directiveOnlyAliases] : undefined,
+    objectLicensedAliases: cloneObjectLicenses(sourceDefinition.objectLicensedAliases),
     sequenceAliases: sourceDefinition.sequenceAliases ? [...sourceDefinition.sequenceAliases] : undefined,
     localeAliases: cloneLocaleAliases(sourceDefinition.localeAliases),
     separableAliases: sourceDefinition.separableAliases?.map((alias) => ({ ...alias })),
@@ -486,6 +494,7 @@ function normalizeCustomDefinition(
     activityAliases: input.activityAliases?.map(normalizeActionSurface),
     dualUseActivityAliases: input.dualUseActivityAliases?.map(normalizeActionSurface),
     directiveOnlyAliases: input.directiveOnlyAliases ? [...input.directiveOnlyAliases] : undefined,
+    objectLicensedAliases: cloneObjectLicenses(input.objectLicensedAliases),
     sequenceAliases: input.sequenceAliases ? [...input.sequenceAliases] : undefined,
     localeAliases: cloneLocaleAliases(input.localeAliases),
     separableAliases: input.separableAliases?.map((alias) => ({ ...alias })),
@@ -670,6 +679,19 @@ export function resolveMedicationInstructionAction(
   includeCode = false
 ): MedicationInstructionActionDefinition | undefined {
   const target = normalizeActionSurface(surface);
+  const candidate = findActionCandidate(surface, target, options, includeCode);
+  return candidate?.objectLicensedAliases?.[target] ? undefined : candidate;
+}
+
+/** Only the finite lexical production with the following typed nominal
+ * can admit an object-licensed alias. Other lookups must not create a bare
+ * Action, including the opaque instruction fallback and renderer. */
+export function resolveMedicationInstructionActionCandidate(surface: string): MedicationInstructionActionDefinition | undefined {
+  return DEFAULT_BY_ALIAS.get(normalizeActionSurface(surface));
+}
+
+function findActionCandidate(surface: string, target: string, options: ParseOptions | undefined,
+  includeCode: boolean): MedicationInstructionActionDefinition | undefined {
   const builtin = DEFAULT_BY_ALIAS.get(target);
   const map = options?.instructionActionMap;
   if (!map) return builtin;

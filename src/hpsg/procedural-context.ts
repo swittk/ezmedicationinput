@@ -24,6 +24,24 @@ import { hasKnownPrnNominalBefore, hasSymptomOnsetPrnAt, knownPrnNominalEndBefor
 
 type InstructionCandidates = Pick<InstructionActionProgram, "frames" | "interleavedCadences" | "governedElapsedNominals">;
 const INSTRUCTION_CANDIDATE_CACHE = new WeakMap<object, InstructionCandidates>();
+const FRAME_POSITIONS = new WeakMap<InstructionCandidates, Map<number, number[]>>();
+const NO_POSITIONS: readonly number[] = [];
+
+/** Original declaration order for the frames whose actual source head
+ * starts here. Adjacent-sibling users can still read the original list. */
+export function actionCandidatePositions(candidates: InstructionCandidates, start: number): readonly number[] {
+  let index = FRAME_POSITIONS.get(candidates);
+  if (!index) {
+    index = new Map();
+    for (let i = 0; i < candidates.frames.length; i++) {
+      const source = candidates.frames[i].span.start, prior = index.get(source);
+      if (prior) prior.push(i);
+      else index.set(source, [i]);
+    }
+    FRAME_POSITIONS.set(candidates, index);
+  }
+  return index.get(start) ?? NO_POSITIONS;
+}
 
 /** Retain intrinsic lexical alternatives once per clause. No candidate supplies
  * another head's scope, opacity, polarity or completed argument ownership. */

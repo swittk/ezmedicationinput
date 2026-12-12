@@ -1,7 +1,8 @@
 import { compareAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
 import { completeSpanPaths, constraintForest } from "./constraint-forest";
 import { intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
-import { AdviceArgumentRole, type CanonicalInstructionCondition } from "../types";
+import { codingEquivalent } from "../instruction-graph-ownership";
+import { AdviceArgumentRole, AdviceRelation, type CanonicalInstructionCondition } from "../types";
 import { hasAdviceArgumentFacts } from "../advice";
 import type { HpsgEventComplement } from "./event-constituents";
 import { hasOpenInstructionDirective } from "./action-directives";
@@ -165,6 +166,14 @@ export function ownedClinicalSourceRanges(
       const shared = includeIntrinsicHeads && binding?.preparation && binding.frame === action &&
         binding.administration && valence.site?.actionOwner && valence.site.actionOwner !== action &&
         (binding.administration === valence.site.administrationOwner && valence.site.treatmentLocus ||
+          // A subsequent ordered step at the same coded Site
+          // confirms the patient. A provisional or anaphoric target
+          // alone cannot discharge the transfer's local destination.
+          binding.administration === valence.site.actionOwner && head.method?.applicationVerb &&
+          selectedActionOwnsMethod(binding.administration, head.method) &&
+          synsem.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then && !edge.implicit &&
+            edge.from.action === binding.administration && edge.to.action?.args.some(arg =>
+              arg.role === AdviceArgumentRole.Site && !!arg.span && codingEquivalent(arg.coding, valence.site?.coding))) ||
           head.method?.supportVerb && valence.site.attachmentClass === "procedure" &&
           selectedActionOwnsMethod(binding.administration, head.method)) &&
         action.args.indexOf(binding.argument) >= 0;

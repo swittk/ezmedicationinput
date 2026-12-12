@@ -133,6 +133,7 @@ import {
 } from "./instruction-concept-terminology";
 import {
   isMedicationInstructionActivityOnlyAlias,
+  resolveMedicationInstructionActionCandidate,
   isMedicationWithholdingHeadCandidate,
   medicationInstructionActionTypedWithholdingTarget,
   refineMedicationInstructionWithholdingSense,
@@ -373,8 +374,8 @@ export function actionMatchAt(
       const candidate = candidates[i];
       const lexical = selected?.surface === candidate ? selected.definition
         : afterSequence && !map
-          ? resolveMedicationInstructionSequenceAction(candidate) ?? resolveMedicationInstructionAction(candidate)
-          : resolveMedicationInstructionAction(candidate);
+          ? resolveMedicationInstructionSequenceAction(candidate) ?? resolveMedicationInstructionActionCandidate(candidate)
+          : resolveMedicationInstructionActionCandidate(candidate);
       const joined = length === 1 && lexical?.supportVerb && current
         ? resolveCompoundMedicationMethod(current, next, options, productComplement) : undefined;
       const definition = joined ?? lexical;
@@ -385,6 +386,32 @@ export function actionMatchAt(
         if (!joined && previous && productRouteHint(key(previous) + " " + key(current))) continue;
         const selectedSurface = joined ? key(next) : candidate;
         if (isInstructionConditionActivity(parts, index, definition, selectedSurface)) continue;
+        const objectLicenses = definition.objectLicensedAliases;
+        let licensedObjects: readonly string[] | undefined;
+        if (objectLicenses) {
+          // Both a source alias and a canonical/localized candidate can name
+          // the same definition. Normalizing the spelling cannot discharge
+          // the source occurrence's outstanding nominal requirement.
+          let authored = parts[index].original;
+          for (let token = index + 1; token < index + headLength; token++) {
+            if (parts[token - 1].sourceEnd !== parts[token].sourceStart) authored += " ";
+            authored += parts[token].original;
+          }
+          licensedObjects = objectLicenses[normalizeActionSurface(authored)] ??
+            objectLicenses[normalizeActionSurface(selectedSurface)];
+        }
+        if (licensedObjects) {
+          let start = index + headLength;
+          while (start < endExclusive && INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[start]))) start++;
+          if (start >= endExclusive) continue;
+          const end = Math.min(endExclusive, start + medicationInstructionConceptSpanLimit(key(parts[start]), options));
+          let accepted = false;
+          for (let stop = start + 1; stop <= end; stop++) {
+            const nominal = resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, stop), options);
+            if (nominal && licensedObjects.indexOf(nominal.code) >= 0) { accepted = true; break; }
+          }
+          if (!accepted) continue;
+        }
         if ((definition.directiveOnlyAliases?.indexOf(normalizeActionSurface(selectedSurface)) ?? -1) >= 0 &&
             !actionAtDirectiveBoundary(parts, index) && !actionDirectiveLicenseAt(parts, index)) continue;
         // A recognized nominal owns its modifier, even when the modifier is

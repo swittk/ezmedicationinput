@@ -1602,6 +1602,8 @@ export interface MedicationInstructionActionDefinition {
   dualUseActivityAliases?: string[];
   /** Ambiguous aliases licensed only at a directive boundary or after an explicit directive. */
   directiveOnlyAliases?: string[];
+  /** An ambiguous alias is licensed only by one of these immediately selected concept codes. */
+  objectLicensedAliases?: Record<string, readonly string[]>;
   /** Surface forms licensed only when immediately sequence-scoped (e.g. `then off`). */
   sequenceAliases?: string[];
   /** Locale-specific parser lexemes. Display translation belongs in `i18n`; parsing aliases are explicit. */

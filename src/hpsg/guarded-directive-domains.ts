@@ -156,15 +156,36 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
   const leftHigh = tokens[seam].sourceStart;
   const localBoundary = new Uint8Array(limit + 1);
   localBoundary[limit] = 1;
+  type Terminal = { cut: number; range: { start: number; end: number }; origin: AdviceFrame };
+  let terminal: Terminal | undefined;
+  let conflictingTerminal = false;
   if (!firstGuard) for (let i = successor.end + 1; i < limit; i++) {
     for (const { sign } of starts[i] ?? []) {
       const links = sign?.synsem.cont.instructionRelationMarkers;
       if (sign?.type === "connector-sign" && links?.length === 1 &&
           links[0].kind === AdviceRelation.Then && !links[0].implicit && sign.span.end < limit &&
-          starts[sign.span.end]?.some(e => e.sign?.synsem.valence.instructionDirectives?.length))
+          starts[sign.span.end]?.some(e => e.sign?.synsem.valence.instructionDirectives?.length)) {
         localBoundary[i] = localBoundary[sign.span.end] = 1;
+        const range = links[0].sourceRange;
+        if (coordination || range.start !== tokens[i].sourceStart ||
+            range.end !== tokens[sign.span.end - 1].sourceEnd) continue;
+        for (const { sign: tail } of starts[sign.span.end] ?? []) {
+          if (!tail || tail.span.end !== limit || tail.synsem.head.dose || tail.synsem.head.schedule) continue;
+          const directives = tail.synsem.valence.instructionDirectives;
+          const frames = tail.synsem.valence.instructionActions;
+          if (directives?.length !== 1 || frames?.length !== 1 || directives[0].frame !== frames[0] ||
+              directives[0].dependent || directives[0].complementRelation ||
+              directives[0].head.start !== tokens[sign.span.end].sourceStart ||
+              frames[0].span.end !== tokens[limit - 1].sourceEnd) continue;
+          const origin = selectedActionOrigin(frames[0]);
+          if (terminal && (terminal.cut !== i || terminal.range.end !== range.end || terminal.origin !== origin))
+            conflictingTerminal = true;
+          else terminal = { cut: i, range, origin };
+        }
+      }
     }
   }
+  const closedTerminal = conflictingTerminal ? undefined : terminal;
   function localDaughterClosed(sign: HpsgSign, port: Port): boolean {
     const { valence, cont, head } = sign.synsem;
     const frames = valence.instructionActions;
@@ -191,6 +212,11 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       // the typed guard/connector join. This filters duplicate outer
       // readings before they form a Cartesian product, not local valence.
       const middle = l.span.end;
+      if (closedTerminal && l.span.start < closedTerminal.cut && r.span.end > closedTerminal.cut) {
+        // Commit neither operand. Independently finish the earlier local
+        // arguments before applying the same selected terminal relation.
+        if (l.span.start !== left.start || r.span.end !== limit || middle !== closedTerminal.cut) return false;
+      }
       // For two independently owned, closed temporally localized Actions,
       // this selected terminal Then is one relation, not two interpretations
       // depending on which side transports its lexical sign. A right-head
@@ -215,6 +241,8 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       return true;
     },
     admits(start: number, end: number): boolean {
+      if (closedTerminal && start < closedTerminal.cut && end > closedTerminal.cut &&
+          (start !== left.start || end !== limit)) return false;
       if (end <= seamEnd || start >= seam) return true;
       return (start === 0 || start === left.start) && !!localBoundary[end];
     },
@@ -228,6 +256,10 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       if (!a || !b || a.span.end > leftHigh || b.span.start < rightLow ||
           !c.eventSelections?.some(e => e.owner && selectedActionOrigin(e.owner) === left.origin && e.source.end <= leftHigh) ||
           !measuredPort && !c.eventSelections.some(e => e.owner && selectedActionOrigin(e.owner) === successor.origin && e.source.start >= rightLow))
+        return false;
+      if (closedTerminal && !c.instructionRelations?.some(edge => !edge.implicit && edge.kind === AdviceRelation.Then &&
+          edge.sourceRange.start === closedTerminal.range.start && edge.sourceRange.end === closedTerminal.range.end &&
+          edge.from.action === b && edge.to.action && selectedActionOrigin(edge.to.action) === closedTerminal.origin))
         return false;
       if (measuredPort) {
         const { dose, schedule } = root.synsem.head, guard = rightGuard!, prn = v.prn;

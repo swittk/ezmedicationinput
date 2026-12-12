@@ -2184,8 +2184,10 @@
       },
       "aliases": [
         "touch",
-        "สัมผัส"
+        "สัมผัส",
+        "จับ"
       ],
+      "objectLicensedAliases": { "จับ": ["tube-tip"] },
       "procedural": true
     },
     {

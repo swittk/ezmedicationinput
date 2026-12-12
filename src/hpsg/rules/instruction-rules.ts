@@ -35,7 +35,7 @@ import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-de
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { getInstructionActionCandidates, getProceduralFrames, actionArgumentSpan, localProcedureDurationSpan } from "../procedural-context";
+import { actionCandidatePositions, getInstructionActionCandidates, getProceduralFrames, actionArgumentSpan, localProcedureDurationSpan } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
@@ -311,10 +311,34 @@ function proceduralFrames(context: HpsgClauseContext): AdviceFrame[] {
   );
 }
 
+const orderedActionTokens = new WeakMap<readonly Token[], boolean>();
 function frameTokens(context: HpsgClauseContext, frame: AdviceFrame): Token[] {
-  return context.tokens.filter((token) =>
-    token.sourceStart >= frame.span.start && token.sourceEnd <= frame.span.end
-  );
+  const tokens = context.tokens, { start, end } = frame.span;
+  let ordered = orderedActionTokens.get(tokens);
+  if (ordered === undefined) {
+    ordered = true;
+    for (let i = 1; i < tokens.length; i++) if (tokens[i - 1].sourceStart > tokens[i].sourceStart) {
+      ordered = false;
+      break;
+    }
+    orderedActionTokens.set(tokens, ordered);
+  }
+  const result: Token[] = [];
+  if (!ordered) {
+    for (const token of tokens) if (token.sourceStart >= start && token.sourceEnd <= end) result.push(token);
+    return result;
+  }
+  let from = 0, to = tokens.length;
+  while (from < to) {
+    const i = (from + to) >>> 1;
+    if (tokens[i].sourceStart < start) from = i + 1;
+    else to = i;
+  }
+  for (let i = from; i < tokens.length && tokens[i].sourceStart <= end; i++) {
+    const token = tokens[i];
+    if (token.sourceEnd <= end) result.push(token);
+  }
+  return result;
 }
 
 type SelectedScheduleDaughterBuilder = Omit<HpsgSelectedScheduleDaughter, "tokenIndices"> & {
@@ -1062,9 +1086,8 @@ function matchProceduralActionAt(
         score: 12 + members.length
       }));
     }
-    for (let frameIndex = 0; frameIndex < selectedFrames.length; frameIndex++) {
+    for (const frameIndex of actionCandidatePositions(candidates, startToken.sourceStart)) {
       const frame = selectedFrames[frameIndex];
-      if (frame.span.start !== startToken.sourceStart) continue;
       const head = actionMatchAt(context.tokens, frameStart, context.options);
       const definition = frameActionDefinition(frame, context.options);
       if (unresolvedMaterialQualifier(frame, definition)) {
@@ -1262,8 +1285,9 @@ function matchProceduralActionAt(
           if (!link || link.implicit) continue;
           const next = context.tokens[marker.span.end];
           if (!next) continue;
-          for (const candidate of selectedFrames) {
-            if (candidate.span.start !== next.sourceStart || candidate.polarity || candidate.modality ||
+          for (const index of actionCandidatePositions(candidates, next.sourceStart)) {
+            const candidate = selectedFrames[index];
+            if (candidate.polarity || candidate.modality ||
                 !unresolvedMaterialQualifier(candidate, frameActionDefinition(candidate, context.options))) continue;
             const tail = frameTokens(context, candidate);
             if (!tail.length || tail[0] !== next || tail[tail.length - 1].sourceEnd !== candidate.span.end ||
@@ -1279,8 +1303,8 @@ function matchProceduralActionAt(
         // candidate list. Each actual adjacent operand supplies its own span.
         const first = context.tokens[tokens[tokens.length - 1].index + 1];
         const previous = signs.length;
-        if (first) for (const next of selectedFrames) {
-          if (next.span.start !== first.sourceStart) continue;
+        if (first) for (const index of actionCandidatePositions(candidates, first.sourceStart)) {
+          const next = selectedFrames[index];
           const tail = negativeCoordinateTail(context, frame, tokens, next);
           if (tail) signs.push(opaqueSourceInstruction(context, tokens.concat(tail), context.tokens.slice(start, frameStart)));
         }
@@ -1638,9 +1662,8 @@ function proceduralActionDaughtersAt(context: HpsgClauseContext, start: number):
     const startLower = normalizeTokenLower(startToken);
     const subjectLead = ACTION_DIRECTIVE_SUBJECTS.has(startLower);
     let hasEligibleAtStart = false;
-    for (let i = 0; i < selectedFrames.length; i++) {
+    for (const i of actionCandidatePositions(candidates, startToken.sourceStart)) {
       const f = selectedFrames[i];
-      if (f.span.start !== startToken.sourceStart) continue;
       if (f.modality !== undefined || subjectLead ||
           isProceduralInstructionFrame(context, f) ||
           Boolean(frameActionDefinition(f, context.options)?.procedural)) {
