@@ -17,7 +17,7 @@ import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { selectedActionLink, measuredRepeatBinding, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureConjunction, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
-import { endsInImmediateDoseGuard, ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
+import { guardedRepeatCadence, endsInImmediateDoseGuard, ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationBeforeCadence, selectedPrnRepeatTime, intrinsicActionDirective, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
@@ -2688,6 +2688,16 @@ function scopeSynsem(
       condition.targetEnd <= condition.sourceStart && target.head.dose &&
       unmeasuredRepeat(condition.frames[condition.frames.length - 1]) &&
       !target.valence.instructionCoordinations?.some(edge => !edge.implicit)) return undefined;
+  if (condition.frames.length === 1 && condition.frames[0].predicate.semanticClass === "repeat") {
+    const frame = condition.frames[0], temporal = target.valence.temporal;
+    // An Immediate event before a Repeat supplies its antecedent.
+    // A postfix condition cannot bind that earlier event, even
+    // when there is no overt verb on the original Dose.
+    if (predicateDaughter?.relation === AdviceRelation.If && condition.targetEnd <= condition.sourceStart &&
+        frame.force === AdviceForce.Sequence && frame.polarity !== AdvicePolarity.Negate &&
+        condition.targetStart < frame.span.start && temporal?.eventAnchors?.some(anchor =>
+          anchor.event === EventTiming.Immediate && anchor.sourceRange.end <= frame.span.start)) return undefined;
+  }
   let timed = localRepeatTime(target, condition);
   if (condition.frames.length === 1 && (condition.sourceEnd <= condition.targetStart ||
       timed || modalRepeat(condition.frames[0]) && target.valence.instructionActions?.length === 1))
@@ -3007,6 +3017,16 @@ function scopeSynsem(
     instructions: target.valence.instructions,
     patientInstruction: target.valence.patientInstruction
   };
+  // A procedural Object which occupies the entire measured
+  // nominal owns it exclusively if that head rejects an Amount.
+  // Keep the actual Object and its Time on the selected frame.
+  if (!administrationTarget && frames.length === 1 && frames[0].predicate.semanticClass === "repeat" &&
+      target.head.dose && !target.head.dose.actionBinding) {
+    const nominal = frames[0].args[0], range = target.valence.temporal?.doseRanges?.[0];
+    if (range && nominal?.role === AdviceArgumentRole.Object && nominal.span?.start === range.start &&
+        nominal.span.end === range.end && frameActionDefinition(frames[0], options)?.acceptsAmount === false)
+      scoped.head = { ...target.head, dose: undefined };
+  }
   if (!administrationTarget && !scoped.prn && !scoped.clinicalAdjunct &&
       procedureOwnsScopedHead(scoped.head, scoped.condition.frames, scoped.site)) scoped.head = {};
   if (!administrationTarget && procedureOwnsScopedSite(scoped))
@@ -7281,7 +7301,11 @@ function completeSelectedProcedureCoordination(
   const procedure = administration === left ? right : left;
   const a = administration.synsem, b = procedure.synsem, dose = a.head.dose!;
   const ranges = a.valence.temporal?.doseRanges;
-  const frame = b.valence.instructionActions?.length === 1 ? b.valence.instructionActions[0] : undefined;
+  // The same timed reference that licenses the implicit Then
+  // discharges its comma, including before a coordinated procedure.
+  const scopes = b.cont.scopedAdministrations;
+  const timed = scopes?.length === 1 && guardedRepeatCadence(scopes[0]);
+  const frame = timed || (b.valence.instructionActions?.length === 1 ? b.valence.instructionActions[0] : undefined);
   const site = frame?.args.length === 1 ? frame.args[0] : undefined;
   const binding = dose.actionBinding, owner = binding && (binding.administration ?? binding.frame);
   const anonymous = !binding && !a.head.method && !a.valence.instructionActions?.length &&
@@ -7292,11 +7316,12 @@ function completeSelectedProcedureCoordination(
   // An omitted head still supplies the selected administration endpoint.
   // Its implicit Then can bind a measured Repeat, an ingestion Method
   // or a finite Pause. Only the ingestion can give the Dose a Method.
-  const current = synsem.valence.instructionActions?.length === 1 ? synsem.valence.instructionActions[0] : undefined;
+  const current = (timed || synsem.valence.instructionActions?.length === 1)
+    ? synsem.valence.instructionActions?.[0] : undefined;
   const repeat = frame && current && frame.predicate.semanticClass === "repeat" &&
     a.head.schedule?.when?.[0] === EventTiming.Immediate &&
     selectedActionOrigin(current) === selectedActionOrigin(frame) &&
-    (frame.args.length === 1 && isElapsedRepeatReference(frame.args[0]) ||
+    (timed || frame.args.length === 1 && isElapsedRepeatReference(frame.args[0]) ||
      frame.args.length === 2 && isElapsedRepeatReference(frame.args[1]) &&
     (current.args[0]?.role === AdviceArgumentRole.Amount && !!current.args[0].quantity ||
       current.args[0] && repeatObject(current.args[0]) && current.args[0] === frame.args[0] &&

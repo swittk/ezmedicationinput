@@ -1,5 +1,5 @@
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
-import { isRepeatTime } from "./cadence-argument";
+import { isCadenceArgument, isRepeatTime } from "./cadence-argument";
 import { isDirectElapsedRepeat, isElapsedRepeatReference, selectsRepeatDose, isMeasuredFollowUpAdministration } from "../instruction-concept-terminology";
 import { LexKind } from "../lexer/token-types";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type TextRange } from "../types";
@@ -138,14 +138,27 @@ function appendRelation(result: HpsgInstructionRelation[], relation: HpsgInstruc
   result[index] = relation;
 }
 
+/** An affirmative Repeat can own a local calendar even when
+ * its Object is a procedure with no medication reference. */
+function guardedRepeat(scope: HpsgScopedAdministrationFeature): AdviceFrame | undefined {
+  if (scope.condition.frames.length !== 1) return;
+  const action = scope.condition.frames[0];
+  if (action.predicate.semanticClass === "repeat" && action.force === AdviceForce.Sequence &&
+      action.polarity !== AdvicePolarity.Negate) return action;
+}
+
+export function guardedRepeatCadence(scope: HpsgScopedAdministrationFeature): AdviceFrame | undefined {
+  const action = guardedRepeat(scope);
+  if (action && (action.args.some(isCadenceArgument) || scope.head.schedule?.period)) return action;
+}
+
 /** A single timed Repeat can refer across the boundary to a prior
  * administration. A separate procedure object blocks this dependency. */
 function timedRepeat(scope: HpsgScopedAdministrationFeature): AdviceFrame | undefined {
-  if (scope.condition.frames.length !== 1) return;
-  const action = scope.condition.frames[0], time = action.args[action.args.length - 1];
-  if (action.predicate.semanticClass === "repeat" && action.force === AdviceForce.Sequence &&
-      action.polarity !== AdvicePolarity.Negate && selectsRepeatDose(action, !!scope.head.dose) &&
-      time && (isElapsedRepeatReference(time) || isRepeatTime(time))) return action;
+  const action = guardedRepeat(scope);
+  if (!action || !selectsRepeatDose(action, !!scope.head.dose)) return;
+  const time = action.args[action.args.length - 1];
+  if (time && (isElapsedRepeatReference(time) || isRepeatTime(time))) return action;
 }
 
 /** Punctuation alone does not order independently qualified advice.
@@ -230,7 +243,8 @@ export function completeImplicitProcedureSequence(
     if (repeat && boundary && (guard
         ? (guard.relation === AdviceRelation.If || guard.relation === AdviceRelation.When) &&
           (guard.sourceStart === boundary.end && guard.sourceEnd <= repeat.span.start ||
-           anonymous && repeat.span.start === boundary.end && repeat.span.end <= guard.sourceStart)
+           // A local Time can follow the postposed predicate.
+           anonymous && repeat.span.start === boundary.end && repeat.span.start < guard.sourceStart)
         : repeat.span.start === boundary.end && repeat.predicate.semanticClass === "repeat" &&
           (anonymous && isMeasuredFollowUpAdministration(repeat) || repeat.force === AdviceForce.Sequence &&
            repeat.polarity !== AdvicePolarity.Negate && repeat.args.length === 1 && isElapsedRepeatReference(repeat.args[0])))) {
