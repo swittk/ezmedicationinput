@@ -1867,10 +1867,24 @@ describe("round33 mixed clock carrier ownership", () => {
         expect(JSON.stringify(candidate)).toContain("retain without a clock");
         expect(importCanonicalCourse(candidate).stages[0].administrations[0].schedule?.recurrence?.clocks)
           .toEqual(["09:00:00"]);
-        expect(nextDueDoses(candidate, {
+        const options = {
           orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
           timeZone: "UTC", eventClock: { MORN: "08:00" }, limit: 3,
-        })).toEqual(["2026-12-01T08:00:00+00:00", "2026-12-01T09:00:00+00:00", "2026-12-02T08:00:00+00:00"]);
+        };
+        // The original once-daily order cannot cover both distinct times.
+        // The metadata-only tail is never another administration.
+        expect(() => nextDueDoses(candidate, options)).toThrowError(
+          expect.objectContaining({ code: "frequency-clock-count-conflict" })
+        );
+        expect(nextDueDoses(candidate, { ...options, eventClock: { MORN: "09:00" } })).toEqual([
+          "2026-12-01T09:00:00+00:00", "2026-12-02T09:00:00+00:00", "2026-12-03T09:00:00+00:00",
+        ]);
+        const twiceDaily = persist(candidate);
+        const component = Array.isArray(twiceDaily) ? twiceDaily[0] : twiceDaily.step![0].component[0];
+        component.timing!.repeat!.frequency = 2;
+        expect(nextDueDoses(twiceDaily, options)).toEqual([
+          "2026-12-01T08:00:00+00:00", "2026-12-01T09:00:00+00:00", "2026-12-02T08:00:00+00:00",
+        ]);
       }
       wire = toDosageDetails(rows);
     }
