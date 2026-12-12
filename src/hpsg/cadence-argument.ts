@@ -1,7 +1,8 @@
 import { relationHasSemanticClass } from "../relation-terminology";
 import { timingCodeForDailyFrequency } from "./timing-lexicon";
 import { modalRepeat, repeatObject } from "../instruction-concept-terminology";
-import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceRelation, EventTiming, type AdviceArgument, type AdviceFrame, type TextRange } from "../types";
+import { objectValues } from "../utils/object";
 import { TIMING_ABBREVIATIONS } from "../maps";
 import { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM, isCadenceArgument } from "../timing-coding";
 import type { HpsgScheduleFeature, HpsgSynsem } from "./signature";
@@ -86,9 +87,13 @@ export function cadenceTimeArgument(
   };
 }
 
-/** The point or event restricts a recurrence without itself expressing it. */
+const eventTimings = new Set<string>(objectValues(EventTiming));
+
+/** A governed point restricts a recurrence. A quantified Event also
+ * supplies its recurrence, but remains a single local Time on Repeat. */
 export function isLocalRepeatEvent(arg: AdviceArgument): boolean {
-  return arg.role === AdviceArgumentRole.Time && !!arg.relation && !isCadenceArgument(arg);
+  return arg.role === AdviceArgumentRole.Time && (arg.relation ? !isCadenceArgument(arg) :
+    !!arg.authoredPhrase && !!arg.normalized && !arg.quantity && eventTimings.has(arg.normalized));
 }
 
 /** A local indication can scope over an Activity as well as a point in time. */

@@ -1916,7 +1916,12 @@ function possibleMeasuredRepeatObject(
   if (options?.instructionConceptMap && object.coding && object.span &&
       object.role === AdviceArgumentRole.Object && object.span.start === parts[start]?.sourceStart) {
     const end = partIndexAfterAbsoluteSourceEnd(parts, object.span.end, 0, start);
-    if (end === undefined || !isExplicitPrnClauseLead(parts, end)) return;
+    // A selected local Event can intervene between the nominal
+    // and the indication. It does not extend the measure itself.
+    const time = frame.args[1];
+    const edge = end !== undefined && time?.span && time.span.start >= object.span.end
+      ? partIndexAfterAbsoluteSourceEnd(parts, time.span.end, 0, end) : end;
+    if (end === undefined || edge === undefined || !isExplicitPrnClauseLead(parts, edge)) return;
     const amount = parseQuantityArgument(parts, start, end, input, 0, options);
     if (amount?.quantity?.unit && amount.span?.start === object.span.start && amount.span.end === object.span.end)
       return amount;
@@ -2514,9 +2519,11 @@ function resolveDefaultDirectObjectTimeOrSlot(
   // A measured administration can select a complete recurring Event.
   // Keep its quantifier with Time, outside the direct nominal and Amount.
   // Whole registered Objects and dose slots have already closed above.
-  if (!referenceTime && amountSpan && index >= argumentStart + 2 &&
-      amountSpan.end === offset + parts[index - 2].sourceEnd &&
-      definitionCanRepresentPrimaryAdministration(c.definition)) {
+  if (!referenceTime && index >= argumentStart + 2 &&
+      (amountSpan?.end === offset + parts[index - 2].sourceEnd &&
+        definitionCanRepresentPrimaryAdministration(c.definition) ||
+        c.definition.semanticClass === "repeat" && !c.definition.definesDose &&
+          isExplicitPrnClauseLead(parts, timeEnd))) {
     const recurring = recurringEventTime(parts, index - 1, timeEnd, input, offset, options);
     if (recurring) return { matched: true, objectEnd: index - 1,
       selectedMeasuredDoseSlot: false, typedLocalTimes: recurring };
@@ -7193,6 +7200,20 @@ export function instructionActionLexicalCandidates(
             }
           }
           repeatNeed = index;
+        }
+        // A complete quantified Event selects its own time nominal.
+        // An explicit indication follows that constituent, outside the
+        // direct Object. An unregistered suffix still belongs to the Object.
+        if (index > argumentStart && EVERY_INTERVAL_TOKENS.has(lower) && !definition.definesDose &&
+            !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+          const event = eventTimingExpressionAt(parts, index + 1);
+          const next = event && index + 1 + event.length;
+          if (next && next < end && isExplicitPrnClauseLead(parts, next) &&
+              !PRN_STANDALONE_REASON_LEADS.has(key(parts[next])) &&
+              recurringEventTime(parts, index, next, sourceText, 0, options)) {
+            end = next;
+            break;
+          }
         }
         // A measured Activity and any explicit indication beside it
         // are separate adjuncts. Neither can extend the direct Object.
