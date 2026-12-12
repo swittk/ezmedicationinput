@@ -153,6 +153,12 @@ function instructionComplementsFeature(synsem: HpsgSynsem): HpsgFeatureNode {
       ARGUMENT: selectedActionArgumentFeature(measure),
       SOURCE_START: featureAtom(measure.span.start, "number"), SOURCE_END: featureAtom(measure.span.end, "number")
     }));
+    const site = directive.indicatedSite;
+    if (site?.span) members.push(featureNode("instruction-complement-feature", {
+      KIND: featureAtom("indicated-site", "string"), OWNER: selectedActionFeature(directive.frame),
+      ARGUMENT: selectedActionArgumentFeature(site),
+      SOURCE_START: featureAtom(site.span.start, "number"), SOURCE_END: featureAtom(site.span.end, "number")
+    }));
     const manner = directive.terminalMethodManner;
     if (manner?.span) members.push(featureNode("instruction-complement-feature", {
       KIND: featureAtom("terminal-method-manner", "string"), OWNER: selectedActionFeature(directive.frame),

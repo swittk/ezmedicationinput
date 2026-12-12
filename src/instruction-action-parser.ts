@@ -7780,6 +7780,7 @@ export function instructionActionLexicalCandidates(
     if (referenceCadence && measuredReference && built.frame.args.indexOf(measuredReference) >= 0)
       built.frame.args.push(referenceCadence);
     const candidates: Array<NonNullable<typeof built> & {
+      indicatedSite?: AdviceArgument;
       unresolvedCoordinationTail?: HpsgInstructionDirective["unresolvedCoordinationTail"];
       directObjectCoordinations?: HpsgInstructionDirective["directObjectCoordinations"];
     }> = governedNominal && governedNominal.frame.span.end > built.frame.span.end
@@ -7831,13 +7832,13 @@ export function instructionActionLexicalCandidates(
         // At a cadence boundary both readings compete. A complete
         // indication before a measured successor excludes the opaque
         // Object only if its entire extent is accounted for.
-        if (!primary && definition.argumentParser === "site-relation" &&
+        if (definition.argumentParser === "site-relation" &&
             !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
             match.separableParticleIndex === undefined &&
             !PRN_STANDALONE_REASON_LEADS.has(key(parts[boundary])) &&
             isExplicitPrnClauseLead(parts, boundary)) {
           const next = heads[end + 1];
-          if (cadenceBoundary === end || definition.procedural && next && !next.prefix &&
+          if (cadenceBoundary === end ? !primary : definition.procedural && next && !next.prefix &&
               nativeGrammarCallbacks() && !options?.siteCodeResolvers && !options?.siteCodeSuggestionResolvers &&
               !options?.prnReasonResolvers && !options?.prnReasonSuggestionResolvers &&
               actionAtDirectiveBoundary(parts, end + 1) &&
@@ -7852,7 +7853,10 @@ export function instructionActionLexicalCandidates(
                 candidate.frame.span.end === parts[boundary - 1].sourceEnd &&
                 site.text === sourceFor(parts, argumentStart, boundary, sourceText)) {
               if (cadenceBoundary === end) candidates.push(candidate);
-              else candidates[0] = candidate;
+              // A dual-use Method has selected a direct Site before
+              // this indication. Retain that very argument so a
+              // locative or a different Method keeps its own scope.
+              else candidates[0] = primary ? { ...candidate, indicatedSite: site } : candidate;
             }
           }
         }
@@ -7947,7 +7951,7 @@ export function instructionActionLexicalCandidates(
     const activityForm = actionActivityForm(parts, actionStart, argumentStart, definition, options);
     const requiredPolarity = definition.argumentParserConfig?.requiredDirectivePolarity;
     const directObjectRole = definition.argumentParserConfig?.directObjectRole;
-    for (const { frame, accompanimentAmounts, possibleRepeatAmount: nested,
+    for (const { frame, accompanimentAmounts, indicatedSite, possibleRepeatAmount: nested,
       unresolvedCoordinationTail: nominalTail, directObjectCoordinations: nominalOperands } of candidates) {
       const modifier = prefix?.preposedModifier;
       const prefixMethodManner = modifier?.argument.role === AdviceArgumentRole.Manner &&
@@ -7960,6 +7964,7 @@ export function instructionActionLexicalCandidates(
         ? nested ?? possibleMeasuredRepeatObject(frame, parts, argumentStart, sourceText, options) : undefined;
       registerIntrinsicActionDirective(frame, {
         ...(possibleRepeatAmount ? { possibleRepeatAmount } : {}),
+        ...(indicatedSite ? { indicatedSite } : {}),
         head: { start: parts[actionStart].sourceStart, end: parts[argumentStart - 1].sourceEnd },
         ...(prefixMethodManner ? { prefixMethodManner } : {}),
         ...(prefix?.explicitDirective || definition.semanticClass === "avoidance" ? { explicit: true as const } : {}),

@@ -350,6 +350,8 @@ export interface HpsgInstructionDirective {
   frame: AdviceFrame;
   head: TextRange;
   explicit?: true;
+  /** Direct Site of an undosed procedural Method before a local indication. */
+  indicatedSite?: AdviceArgument;
   /** This lexical prefix requires an already established coordinated directive. */
   dependent?: true;
   /** The selected lexical head owns guarded safety advice. */

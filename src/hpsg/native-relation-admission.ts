@@ -90,7 +90,7 @@ type CompleteRangeFields = AssertNoMissingFields<Exclude<keyof TextRange, "start
 type CompleteDirectiveFields = AssertNoMissingFields<
   Exclude<keyof HpsgInstructionDirective,
     "frame" | "head" | "explicit" | "dependent" | "safetyScopeTarget" | "activityForm" | "implicitComplement" |
-    "directObjectRole" | "directObjectCategory" | "directObjectCoordinations" |
+    "directObjectRole" | "directObjectCategory" | "directObjectCoordinations" | "indicatedSite" |
     "unresolvedCoordinationTail" | "possibleRepeatAmount" | "terminalMethodManner" | "prefixMethodManner" | "accompanimentAmounts" | "complementRelation" | "complementSource" | "requiredPolarity">
 >;
 type CompleteCoordinationFields = AssertNoMissingFields<
@@ -332,6 +332,7 @@ const K_DIR_SAFETY = hashKey("safetyScopeTarget");
 const K_DIR_OBJ_ROLE = hashKey("directObjectRole"), K_DIR_OBJ_CAT = hashKey("directObjectCategory");
 const K_DIR_OBJ_COORDS = hashKey("directObjectCoordinations"), K_UNRES_TAIL = hashKey("unresolvedCoordinationTail");
 const K_POSSIBLE_REPEAT_AMOUNT = hashKey("possibleRepeatAmount");
+const K_INDICATED_SITE = hashKey("indicatedSite");
 const K_METHOD_MANNER = hashKey("terminalMethodManner");
 const K_PREFIX_METHOD_MANNER = hashKey("prefixMethodManner");
 const K_ACCOMP_AMOUNTS = hashKey("accompanimentAmounts"), K_COMP_REL = hashKey("complementRelation"), K_COMP_SOURCE = hashKey("complementSource"), K_REQ_POL = hashKey("requiredPolarity");
@@ -1001,6 +1002,7 @@ function equalDirective(
       !equalStructuredValues(a.unresolvedCoordinationTail, b.unresolvedCoordinationTail)) return false;
   if (a.possibleRepeatAmount !== b.possibleRepeatAmount &&
       !equalStructuredValues(a.possibleRepeatAmount, b.possibleRepeatAmount)) return false;
+  if (a.indicatedSite !== b.indicatedSite && !equalStructuredValues(a.indicatedSite, b.indicatedSite)) return false;
   if (a.terminalMethodManner !== b.terminalMethodManner &&
       !equalStructuredValues(a.terminalMethodManner, b.terminalMethodManner)) return false;
   if (a.prefixMethodManner !== b.prefixMethodManner &&
@@ -2117,6 +2119,7 @@ export class NativeRelationAdmissionHash {
       hash = (hash + Math.imul(K_POSSIBLE_REPEAT_AMOUNT ^ hashStructuredValue(d.possibleRepeatAmount, this.values), 0x01000193)) >>> 0;
       count++;
     }
+    if (d.indicatedSite !== undefined) { hash = (hash + Math.imul(K_INDICATED_SITE ^ hashStructuredValue(d.indicatedSite, this.values), 0x01000193)) >>> 0; count++; }
     if (d.terminalMethodManner !== undefined) { hash = (hash + Math.imul(K_METHOD_MANNER ^ hashStructuredValue(d.terminalMethodManner, this.values), 0x01000193)) >>> 0; count++; }
     if (d.prefixMethodManner !== undefined) { hash = (hash + Math.imul(K_PREFIX_METHOD_MANNER ^ hashStructuredValue(d.prefixMethodManner, this.values), 0x01000193)) >>> 0; count++; }
     if (d.accompanimentAmounts !== undefined) { hash = (hash + Math.imul(K_ACCOMP_AMOUNTS ^ hashStructuredValue(d.accompanimentAmounts, this.values), 0x01000193)) >>> 0; count++; }

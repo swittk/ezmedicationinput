@@ -486,8 +486,10 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
     for (const actionValence of valences) {
       // Dose capability leaves a procedure provisional. Its actual selected
       // Amount binding can promote the method when the daughters compose.
+      const indicated = methodDefinition.procedural && methodDefinition.primaryAdministrationHead && actionValence &&
+        intrinsicActionDirective(actionValence.frame)?.indicatedSite;
       const headClass = actionValence?.frame.polarity === AdvicePolarity.Negate ||
-        methodDefinition.adviceClauseHead ||
+        methodDefinition.adviceClauseHead || indicated && actionValence?.frame.args[0] === indicated ||
         methodDefinition.procedural && !methodDefinition.primaryAdministrationHead &&
           (!actionValence || !licensesAdministrationSite(actionValence.frame, actionValence.definition))
         ? "procedure" : "administration";
