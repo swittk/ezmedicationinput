@@ -96,7 +96,12 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
   const domainEnd = new Int32Array(limit), boundary = new Uint8Array(limit + 1);
   for (let i = 0; i < members.length; i++) {
     const m = members[i], next = members[i + 1];
-    domainEnd.fill(m.end, i ? members[i - 1].end : 0, next ? m.end : limit);
+    // Only the utterance production consumes inter-member markers in
+    // the independent product. A local mother containing one cannot
+    // contribute to any of the spans ranked in completeProduct.
+    const previous = i ? members[i - 1] : undefined;
+    if (previous) domainEnd.fill(-m.end, previous.end, previous.link!.span.end);
+    domainEnd.fill(m.end, previous?.link?.span.end ?? 0, next ? m.end : limit);
     boundary[m.end] = 1;
     if (m.link) boundary[m.link.span.end] = 1;
   }
@@ -142,9 +147,10 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
       }
       return root;
     } : undefined,
-    unrestricted(start: number, end: number): boolean { return end <= domainEnd[start]; },
+    unrestricted(start: number, end: number): boolean { return end <= Math.abs(domainEnd[start]); },
     admits(start: number, end: number): boolean {
-      return end <= domainEnd[start] || !local && start === 0 && boundary[end] === 1;
+      const bound = domainEnd[start];
+      return end <= bound || !local && (end <= -bound || start === 0 && boundary[end] === 1);
     },
     owns(root: HpsgSign): boolean {
       const u = root.synsem.cont.utterance;
