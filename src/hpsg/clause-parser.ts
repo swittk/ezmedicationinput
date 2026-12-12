@@ -2728,8 +2728,13 @@ function scheduledPreparationRun(context: HpsgClauseContext, starts: LexicalBoun
   // A distinct clinical argument, action or crossing sign can give the
   // measured prefix another recipient. An Activity's own nominal Method
   // remains available to its selecting Event head.
+  let connector = target;
   for (let i = 0; i < target; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign || sign.span.end > target || i < start && sign.span.end > start) return;
+    if (direct && sign.type === "connector-sign" && sign.span.end === target) {
+      if (connector !== target && connector !== i) return;
+      connector = i;
+    }
     // A coordinated recipient is selected within the continuation,
     // not directly by the preparation. Keep the local projections.
     if (!direct && i < last && sign.span.end > last) return;
@@ -2744,7 +2749,7 @@ function scheduledPreparationRun(context: HpsgClauseContext, starts: LexicalBoun
         (v.instructionActions || h.method) && !context.clinicalCache.supportActivities?.get(sign)) return;
   }
   return {
-    head, last, end, procedure,
+    head, last, end, procedure, links, connector,
     admits(low: number, high: number): boolean {
       // A fragment strictly inside the procedure cannot take the
       // next external argument away from its own head.
@@ -3116,13 +3121,24 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   // Without an alternative, multiple explicit applications can
   // still introduce distinct administrations outside this domain.
   if (!alternatives && firstTarget?.synsem.head.method?.applicationVerb) return;
-  const run = incoming && scheduledPreparationRun(context, starts, preparer, bound.end, target,
+  // If the measured transfer itself opens the source, the marked
+  // support can still travel with its direct application to the
+  // transfer. It can only enter across a selected procedure link.
+  const initialTransfer = !!context.clinicalCache.preparationDestinations && !bound.start && !!recipient && !coordinated &&
+    preparer.span.start === tokens[0].sourceStart;
+  const run = (incoming || initialTransfer) && scheduledPreparationRun(context, starts, preparer, bound.end, target,
     !!recipient && !coordinated, !!alternatives && !!recipient);
   // Procedures internal to a closed sequence can still share one
   // neutral support. A free-standing group retains its own choices.
   const separate = alternatives && (!!recipient || !run && !choice.lexicalProcedure);
   const peer = run && !coordinated && run.end < seam &&
     scheduledProcedurePeer(context, starts, run, bound.end, seam, recipient, choice);
+  const entrances = initialTransfer && run ? new Set<number>() : undefined;
+  const bare = patientEnd === tokens[seam - 1].sourceEnd;
+  if (entrances && run) for (const edge of run.links) {
+    if (bare) entrances.add(edge.span.start);
+    entrances.add(edge.span.end);
+  }
   function single(sign: HpsgSign) {
     const u = sign.synsem.cont.utterance;
     return !u ? sign.synsem : u.members.length === 1 && !u.members[0].choice && !u.members[0].allowance
@@ -3243,6 +3259,16 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     // establishes the left boundary even without a longer procedure.
     restrict: !coordinated || !!run || !!alternatives && !!opening,
     admits(low: number, high: number): boolean {
+      // The transfer has no preceding Event to anchor the left edge.
+      // A complete left prefix may carry a selected link. Its right
+      // daughter can then reach the recipient with either transport
+      // of the connector, or carry the complete marked support.
+      if (entrances && run) {
+        if (!low && entrances.has(high)) return true;
+        if (bare && high === start && (!low || low >= run.connector || entrances.has(low))) return true;
+        if (entrances.has(low) && high > run.last && !(low >= run.last && high <= run.end))
+          return high === run.head || high === run.connector || high === target || high === seam || high === limit;
+      }
       if (run && !run.admits(low, high) || choice && !choice.admits(low, high)) return false;
       if (!separate && prior && low > 0 && (low < prior.phrase.span.end && high > prior.phrase.span.end ||
           low < bound.end && high > target)) return false;
