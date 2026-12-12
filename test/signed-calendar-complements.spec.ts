@@ -346,3 +346,53 @@ it("retains the same measured conflict at either inclusive interval endpoint", (
     }
   }
 });
+
+it("checks the complete prohibition against the clinic clock only when it falls inside", () => {
+  for (const warning of [
+    "Do not take 1 tablet between 8:15 am and 8:45 am.",
+    "No alcohol or taking 1 tablet daily between 8:15 am and 8:45 am."
+  ]) for (const input of views(parseSig("Take 1 tablet daily. " + warning))) {
+    const [row] = importCanonicalCourse(input).stages[0].administrations;
+    expect(row.conditionTarget?.clockWindow).toEqual({ start: "08:15:00", end: "08:45:00", endInclusive: true });
+    expect(row.schedule?.recurrence?.clockWindow).toBeUndefined();
+    for (const clock of ["08:15", "08:30", "08:45"]) {
+      const options = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": [clock] } } };
+      const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      expect(() => nextDueDoses(input, options)).toThrow(error);
+      expect(() => calculateTotalUnits({ ...options, ...week, dosage: input })).toThrow(error);
+    }
+    expect(nextDueDoses(input, query)).toEqual(daily);
+    expect(calculateTotalUnits({ ...query, ...week, dosage: input }).totalUnits).toBe(7);
+  }
+});
+
+it("uses the clinic positions on a weekday without excluding another position", () => {
+  const source = "Take 1 tablet twice daily. Do not take 1 tablet between 8 am and 8 pm on Mondays.";
+  const clinic = { ...timing, frequencyDefaults: { byCode: { BID: ["08:00", "21:00"] } } };
+  for (const input of views(parseSig(source))) {
+    expect(nextDueDoses(input, clinic)).toEqual(["2027-01-04T21:00:00+00:00", daily[1]]);
+    expect(calculateTotalUnits({ ...clinic, ...week, dosage: input }).totalUnits).toBe(13);
+  }
+});
+
+it("requests the measured guard only for occurrences inside the signed window", () => {
+  const source = "Take 1 tablet daily. No alcohol or taking 1 tablet daily between 8 am and 8 pm if dizzy.";
+  for (const input of views(parseSig(source))) {
+    const check = { ...query, ...week, dosage: input };
+    const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+    expect(() => nextDueDoses(input, query)).toThrow(error);
+    expect(() => calculateTotalUnits(check)).toThrow(error);
+    const days: string[] = [];
+    const active = (_condition: unknown, at: string) => {
+      days.push(at);
+      return at !== daily[0];
+    };
+    expect(calculateTotalUnits({ ...check, evaluateCondition: active }).totalUnits).toBe(6);
+    expect(days).toHaveLength(7);
+    expect(days[0]).toBe(daily[0]);
+    expect(nextDueDoses(input, { ...query, evaluateCondition: () => true })).toEqual(daily);
+    const outside = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": ["07:00"] } },
+      evaluateCondition: () => { throw new Error("unrelated occurrence"); } };
+    expect(nextDueDoses(input, outside)).toEqual(daily.map(d => d.replace("08:00", "07:00")));
+  }
+});
