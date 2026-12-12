@@ -5702,6 +5702,32 @@ function actionTailPhraseTokens(phrases: ReadonlySet<string>): string[][] {
   return tokens;
 }
 
+/** An overt indication can stand alone or take a complete registered
+ * reason. It cannot consume an outstanding duration or another adjunct. */
+function completeSiteIndication(parts: Lexeme[], start: number, index: number, end: number,
+  input: string, options?: ParseOptions): boolean {
+  let reason = index + 1;
+  if (!PRN_LEADS.has(key(parts[index]))) {
+    if (reason >= end || !AS_NEEDED_LEAD_PHRASES.has(canonicalTokenRange(parts, index, reason + 1))) return false;
+    reason++;
+  }
+  if (reason < end) {
+    if (PRN_STANDALONE_REASON_LEADS.has(key(parts[reason]))) reason++;
+    if (reason >= end || !resolveSymptomDefinition(canonicalTokenRange(parts, reason, end),
+        options?.prnReasonMap, options?.symptomMap)) return false;
+  }
+  if (options?.instructionConceptMap || options?.siteCodeMap) {
+    let bare = start;
+    while (bare < index && EVENT_ARTICLE_TOKENS.has(key(parts[bare]))) bare++;
+    if (declaredNominalRole(parts, start, end, input, options) !== undefined ||
+        bare !== start && declaredNominalRole(parts, bare, end, input, options) !== undefined ||
+        lookupBodySiteDefinition(options.siteCodeMap, normalizeBodySiteKey(sourceFor(parts, index, end, input)))) return false;
+    const reasonRole = declaredNominalRole(parts, index, end, input, options);
+    if (reasonRole !== undefined && reasonRole !== AdviceArgumentRole.Condition) return false;
+  }
+  return true;
+}
+
 function actionTailStartsPhrase(parts: Lexeme[], index: number, phrases: ReadonlySet<string>): boolean {
   for (const words of actionTailPhraseTokens(phrases)) {
     if (!words.length || index + words.length > parts.length) continue;
@@ -7740,24 +7766,34 @@ export function instructionActionLexicalCandidates(
     // longer opaque Object; the chart still selects the following Amount's owner.
     if (!wholeNominal && opaqueObject?.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(opaqueObject)) {
       for (let boundary = argumentStart + 1; boundary < end; boundary++) {
-        // At an already licensed cadence boundary, keep the longer
-        // provisional Object and offer a registered direct Site before
-        // an explicit PRN. Only the chart can attach the two adjuncts.
-        // Primary Methods retain their own administration valence.
-        if (cadenceBoundary === end && !definitionCanRepresentPrimaryAdministration(definition) &&
-            definition.argumentParser === "site-relation" &&
+        // A registered direct Site can precede a separate indication.
+        // At a cadence boundary both readings compete. A complete
+        // indication before a measured successor excludes the opaque
+        // Object only if its entire extent is accounted for.
+        if (!primary && definition.argumentParser === "site-relation" &&
             !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
             match.separableParticleIndex === undefined &&
             !PRN_STANDALONE_REASON_LEADS.has(key(parts[boundary])) &&
             isExplicitPrnClauseLead(parts, boundary)) {
-          const candidate = buildActionFrame(parts, start, boundary, argumentStart, sourceText, 0, 0,
-            options, prefix, undefined, undefined, undefined, match, routeEndAt);
-          const site = candidate?.frame.args[0];
-          if (candidate && candidate.frame.args.length === 1 && site?.role === AdviceArgumentRole.Site &&
-              !site.relation && (site.conceptId || site.coding?.code) &&
-              candidate.frame.span.end === parts[boundary - 1].sourceEnd &&
-              site.text === sourceFor(parts, argumentStart, boundary, sourceText))
-            candidates.push(candidate);
+          const next = heads[end + 1];
+          if (cadenceBoundary === end || definition.procedural && next && !next.prefix &&
+              nativeGrammarCallbacks() && !options?.siteCodeResolvers && !options?.siteCodeSuggestionResolvers &&
+              !options?.prnReasonResolvers && !options?.prnReasonSuggestionResolvers &&
+              actionAtDirectiveBoundary(parts, end + 1) &&
+              definitionCanRepresentPrimaryAdministration(next.match.definition) &&
+              explicitDoseLexicalEnd(parts, next.argumentStart, options) !== undefined &&
+              completeSiteIndication(parts, argumentStart, boundary, end, sourceText, options)) {
+            const candidate = buildActionFrame(parts, start, boundary, argumentStart, sourceText, 0, 0,
+              options, prefix, undefined, undefined, undefined, match, routeEndAt);
+            const site = candidate?.frame.args[0];
+            if (candidate && candidate.frame.args.length === 1 && site?.role === AdviceArgumentRole.Site &&
+                !site.relation && (site.conceptId || site.coding?.code) &&
+                candidate.frame.span.end === parts[boundary - 1].sourceEnd &&
+                site.text === sourceFor(parts, argumentStart, boundary, sourceText)) {
+              if (cadenceBoundary === end) candidates.push(candidate);
+              else candidates[0] = candidate;
+            }
+          }
         }
         if (!ACTION_COORDINATION_CONNECTORS.has(key(parts[boundary])) ||
             match.separableParticleIndex !== undefined && match.separableParticleIndex >= boundary) continue;

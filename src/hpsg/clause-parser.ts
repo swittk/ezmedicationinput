@@ -17,7 +17,7 @@ import { independentlyGuardedConjunct } from "./action-scope";
 import { hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation } from "./instruction-relations";
-import { selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
+import { ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -2727,6 +2727,44 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     for (; cursor < args.length; cursor++) if (args[cursor].role === AdviceArgumentRole.Time) return false;
     return true;
   }
+  // A direct procedure can be realized as a directive on the
+  // measured member itself. It must close its own selected Site and
+  // indication before the actual implicit link. No medication row
+  // may borrow that indication, its Site or its frequency.
+  function selectedInstruction(u: NonNullable<HpsgSynsem["cont"]["utterance"]>): boolean {
+    const rows = u.members;
+    if (!times || !following || procedure || indicated && indicated.owner !== owner || !rows.length) return false;
+    const first = rows[0], initial = first.synsem, actions = initial.valence.instructionActions;
+    const step = actions?.[0], administration = actions?.[1];
+    if (!step || initial.valence.site?.actionOwner !== step || !administration || selectedActionOrigin(administration) !== owner ||
+        step.span.start !== context.tokens[0].sourceStart || step.span.end !== context.tokens[end - 1].sourceEnd ||
+        step.polarity || step.modality || step.force !== AdviceForce.Sequence ||
+        !initial.cont.instructionRelations?.some(r => r.kind === AdviceRelation.Then && r.implicit &&
+          r.from.action === step && r.to.action === administration &&
+          r.sourceRange.start === edge.start && r.sourceRange.end === edge.end)) return false;
+    const site = step.args[0], manner = step.args[step.args.length - 1];
+    if (site?.role !== AdviceArgumentRole.Site || site.relation || !site.span ||
+        site.span.end !== selectedActionOrigin(step).span.end || !site.conceptId && !site.coding?.code ||
+        manner?.role !== AdviceArgumentRole.Manner || !manner.span || manner.span.end !== step.span.end ||
+        !ownsProcedureIndication(step, manner) ||
+        indicated && (manner.span.start !== indicated.range.start || manner.span.end !== indicated.range.end) ||
+        step.args.length !== 2 && !(step.args.length === 3 && step.args[1].role === AdviceArgumentRole.Time &&
+          initial.valence.temporal?.constraints?.some(c =>
+            c.owner === step && c.argument === step.args[1] && c.selectedScope === "procedure"))) return false;
+    let found = false;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i], b = row.synsem, binding = b.head.dose?.actionBinding;
+      if (i && (row.sourceRange.start !== source || b.valence.site || !u.links.some(link =>
+          link.from === i - 1 && link.to === i && link.kind === "coordination" && link.implicit &&
+          !link.condition && link.sourceRange.start === source && link.sourceRange.end === owner.span.end))) return false;
+      if (row.phase !== first.phase || row.choice || row.allowance || !binding || binding.preparation ||
+          selectedActionOrigin(binding.administration ?? binding.frame) !== owner || binding.argument !== argument ||
+          b.valence.prn || !b.head.method || !selectedActionOwnsMethod(owner, b.head.method) ||
+          !ownsTimes(row, initial)) return false;
+      if (b.valence.instructionActions?.some(action => selectedActionOrigin(action) === following)) found = true;
+    }
+    return found;
+  }
   // A bare procedure can accompany every position of a rejoined
   // Event. Only reopen the selected procedural Site and the complete
   // measured calendar when independent ownership actually failed.
@@ -2806,7 +2844,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
               c.argument?.role === AdviceArgumentRole.Time && c.sourceRange.start >= procedure.span.end &&
               c.sourceRange.end === indicated.range.end && c.owner.args.indexOf(c.argument) >= 0));
       }
-      if (!shared || !u.members.length) return false;
+      if (!shared || !u.members.length) return selectedInstruction(u);
       let found = false;
       for (let index = 0; index < u.members.length; index++) {
         const row = u.members[index], b = row.synsem, binding = b.head.dose?.actionBinding;

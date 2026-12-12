@@ -8954,7 +8954,7 @@ function finalizeCombinedSynsem(
   }
   // Close the earlier procedure before composing an independently
   // measured successor. Both bracketings see the same actual relation.
-  if (left.span.start === 0 && synsem.valence.prn?.sourceRange && synsem.valence.temporal?.independentCadence &&
+  if (left.span.start === 0 && synsem.valence.prn?.sourceRange &&
       synsem.head.method?.headClass === "administration" && !synsem.head.method.procedureHead &&
       synsem.head.dose?.actionBinding && !synsem.head.dose.defaulted &&
       synsem.head.dose.attachmentClass !== "procedure") {
@@ -8968,7 +8968,8 @@ function finalizeCombinedSynsem(
           selectedActionOrigin(edge.to.action) === recipient && selectedActionOwnsMethod(edge.to.action, synsem.head.method) &&
           synsem.valence.prn.sourceRange.end <= edge.sourceRange.start &&
           edge.sourceRange.end <= edge.to.sourceRange.start &&
-          directProcedureIndication(edge.from.action, synsem.valence)) return undefined;
+          directProcedureIndication(edge.from.action, synsem.valence,
+            canPlanNativeUnification(context) ? context.sourceText : undefined)) return undefined;
     }
   }
   // A timed medication pronoun following the very same measured Action

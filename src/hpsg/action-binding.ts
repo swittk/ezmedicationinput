@@ -282,18 +282,31 @@ export function selectedActionAttachment(
   return "procedure";
 }
 
-/** A selected direct complement, one independent cadence and its
- * trailing manner belong to one affirmative procedure. A different administration
- * cannot borrow these two temporal daughters across its own delimiter. */
-export function directProcedureIndication(owner: AdviceFrame, v: HpsgSynsem["valence"]): boolean {
+/** A composed procedure can retain the very Manner selected by
+ * its PRN daughter even after projection into a measured member. */
+export function ownsProcedureIndication(frame: AdviceFrame, manner: AdviceArgument): boolean {
+  return bindings.get(frame)?.localPrn === manner;
+}
+
+/** A trailing indication can select a procedure's direct complement
+ * or its following cadence. At a measured boundary the actual source
+ * must also establish adjacency for a bare indication. */
+export function directProcedureIndication(owner: AdviceFrame, v: HpsgSynsem["valence"],
+  sourceText?: (start: number, end: number) => string): boolean {
   const { prn, temporal } = v, recurrences = temporal?.recurrenceRanges;
   if (!prn?.enabled || prn.conditional || !prn.sourceRange ||
-      prn.instructionArguments?.length !== 1 || !temporal?.independentCadence ||
-      recurrences?.length !== 1 || owner.force !== AdviceForce.Sequence ||
+      prn.instructionArguments?.length !== 1 || owner.force !== AdviceForce.Sequence ||
       owner.polarity === AdvicePolarity.Negate || owner.modality ||
       owner.predicate.semanticClass === "administration" ||
       owner.args.length > 1 || selectedActionAttachment(owner, undefined, undefined) !== "procedure") return false;
-  const nominal = owner.args[0], manner = prn.instructionArguments[0], recurrence = recurrences[0];
+  const nominal = owner.args[0], manner = prn.instructionArguments[0];
+  if (manner.role !== AdviceArgumentRole.Manner || manner.span?.start !== prn.sourceRange.start ||
+      manner.span.end !== prn.sourceRange.end) return false;
+  if (sourceText && nominal?.role === AdviceArgumentRole.Site && !nominal.relation &&
+      nominal.span?.end === owner.span.end && (nominal.conceptId || nominal.coding?.code) &&
+      owner.span.end <= prn.sourceRange.start && !sourceText(owner.span.end, prn.sourceRange.start).trim()) return true;
+  if (!temporal?.independentCadence || recurrences?.length !== 1) return false;
+  const recurrence = recurrences[0];
   // Repeat can select an overt object, a measured amount or the
   // preceding dose. In each case the calendar precedes its Manner.
   const repeat = owner.predicate.semanticClass === "repeat";
@@ -301,9 +314,7 @@ export function directProcedureIndication(owner: AdviceFrame, v: HpsgSynsem["val
       nominal.role !== AdviceArgumentRole.Site && !(repeat &&
         (nominal.role === AdviceArgumentRole.Amount || nominal.role === AdviceArgumentRole.Object)) : !repeat)
     return false;
-  return owner.span.end <= recurrence.start && recurrence.end <= prn.sourceRange.start &&
-    manner.role === AdviceArgumentRole.Manner && manner.span?.start === prn.sourceRange.start &&
-    manner.span.end === prn.sourceRange.end;
+  return owner.span.end <= recurrence.start && recurrence.end <= prn.sourceRange.start;
 }
 
 /** A PRN selected by Repeat owns its adjacent cadence. An
