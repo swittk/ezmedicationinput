@@ -80,6 +80,36 @@ it("preserves separate measurements when the second imperative is explicit", () 
 }, 30000);
 
 it.each([
+  ...[" and ", ", ", "; ", ". ", " "].map(link => ({
+    source: first + link + "take " + second + ", if dizzy hold the morning dose.", locale: "en" as const
+  })),
+  ...[" และ ", ", ", "; ", ". ", " "].map(link => ({
+    source: "กิน 1 เม็ดทุกเช้าพร้อมอาหาร" + link + "กิน 2 เม็ดทุกเย็นหลังอาหารเย็น ถ้าเวียนหัวให้งดมื้อเช้า",
+    locale: "th" as const
+  })),
+  { source: "Take 1 tablet at 08:00; take 2 tablets at 20:00, hold the morning dose if dizzy.", locale: "en" as const }
+])("keeps the named hold on its own measured imperative in $source", ({ source, locale }) => {
+  const p = parseSig(source, { locale });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+    expect(rows.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+    expect(rows.map(m => m.syntax?.instructionGraph?.actions.some(a =>
+      a.predicate.lemma === (locale === "th" ? "avoid" : "hold")) ?? false)).toEqual([true, false]);
+    for (const active of [true, false]) {
+      const evaluateCondition: MedicationConditionEvaluator = condition =>
+        evaluateMedicationCondition(condition, { dizzy: active, เวียนหัว: active, เวียนศีรษะ: active });
+      const week = { ...query, durationValue: 7, limit: 16, evaluateCondition };
+      const due = nextDueDosesDetailed(dosage, week).filter(d => d.time < "2027-01-11");
+      expect(due).toHaveLength(active ? 7 : 14);
+      expect(calculateTotalUnits({ ...week, dosage }).totalUnits).toBe(active ? 14 : 21);
+    }
+  }
+}, 30000);
+
+it.each([
   { tail: ", if dizzy hold the morning dose.", held: 0 },
   { tail: "; If SBP < 90, hold the morning dose", held: 0 },
   { tail: "; If SBP < 90, hold the evening dose", held: 1 }
