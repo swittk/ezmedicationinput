@@ -2519,6 +2519,20 @@ function indicatedTransfer(context: HpsgClauseContext, starts: LexicalBoundaries
   };
 }
 
+/** Both a syntactic conjunction and a relational marker can
+ * license this junction. All lexical paths must agree on its edge. */
+function conjunctionEnd(starts: LexicalBoundaries, start: number): number | undefined {
+  let end: number | undefined;
+  for (const { sign } of starts[start] ?? []) {
+    if (!sign || end !== undefined && end !== sign.span.end) return;
+    const { eventSyntax, coordinationMarker } = sign.synsem.cont;
+    if (eventSyntax?.kind === "connector" ? eventSyntax.coordination !== "conjunction" :
+        coordinationMarker?.coordination !== "conjunction") return;
+    end = sign.span.end;
+  }
+  return end;
+}
+
 /** The measured Action selects an ordered sequence of Time arguments.
  * Each has an overt head and a complete scheduled Event. A neutral
  * governor may also select the whole coordination from the nominal
@@ -2531,15 +2545,8 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
     if (arg.role !== AdviceArgumentRole.Time) continue;
     if (!arg.span || next >= boundary) return;
     if (next !== first) {
-      let edge = next;
-      for (const { sign } of starts[next] ?? []) {
-        if (!sign || edge > next && edge !== sign.span.end) return;
-        const { eventSyntax, coordinationMarker } = sign.synsem.cont;
-        if (eventSyntax?.kind === "connector" ? eventSyntax.coordination !== "conjunction" :
-            coordinationMarker?.coordination !== "conjunction") return;
-        edge = sign.span.end;
-      }
-      if (edge === next || edge >= boundary) return;
+      const edge = conjunctionEnd(starts, next);
+      if (!edge || edge >= boundary) return;
       next = edge;
     }
     let head: HpsgSign | undefined, phrase: HpsgSign | undefined;
@@ -2571,6 +2578,37 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
   }
   if (next === first) return;
   return { inside, entrance, end: next };
+}
+
+/** A complete weekday coordination modifies the same measured
+ * Action as the ordered Event group. All paths must agree on the
+ * boundaries of each overt day, its governor and conjunctions. */
+function measuredWeekdayComplement(starts: LexicalBoundaries, start: number, end: number): boolean {
+  let first: number | undefined, on = false;
+  for (const { sign } of starts[start] ?? []) {
+    if (!sign || sign.warnings?.length || sign.span.end >= end ||
+        first !== undefined && first !== sign.span.end) return false;
+    first = sign.span.end;
+    const syntax = sign.synsem.cont.eventSyntax;
+    if (syntax?.kind === "head" && syntax.heads.length === 1) {
+      const relation = syntax.heads[0].argumentRelation;
+      if (relation === AdviceRelation.On) on = true;
+      else if (relation) return false;
+    } else if (sign.type !== "connector-sign") return false;
+  }
+  if (!first || !on) return false;
+  let position = first;
+  while (position < end) {
+    const readings = starts[position], day = readings?.length === 1 && readings[0].sign;
+    if (!day || day.type !== "schedule-sign" || day.warnings?.length || day.span.end > end) return false;
+    const constraints = day.synsem.valence.temporal?.constraints;
+    if (constraints?.length !== 1 || constraints[0].owner || constraints[0].value.dayOfWeek?.length !== 1) return false;
+    if (day.span.end === end) return position > first;
+    const next = conjunctionEnd(starts, day.span.end);
+    if (!next) return false;
+    position = next;
+  }
+  return false;
 }
 
 /** An independent Method and its own Amount form a source boundary.
@@ -2632,7 +2670,20 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   if (!procedure && !following) return;
   const times = following && canPlanNativeUnification(context.deps) &&
     measuredEventComplements(context, starts, owner, first, boundary);
+  const calendar = times && times.end < boundary && measuredWeekdayComplement(starts, times.end, boundary) ? times : undefined;
+  const terminal = calendar && soleSequenceLink(starts[context.limit - 1]);
+  const final = terminal && terminal.synsem.cont.instructionRelationMarkers?.[0].implicit &&
+    following?.span.end === context.tokens[terminal.span.start - 1].sourceEnd;
   function local(start: number, stop: number) {
+    // The measured head can take the whole ordered Event, including
+    // its nominal projection. A partial weekday list cannot feed back
+    // into that Event before the last coordinated weekday is present.
+    if (calendar) {
+      if (start === next) return stop <= first || stop === calendar.end || stop >= boundary;
+      if (start < calendar.end && calendar.end < stop && stop < boundary) return false;
+      // Only the complete measured sequence takes the final delimiter.
+      if (final && start > next && stop === context.limit) return false;
+    }
     // The Amount cannot attach a Time ahead of its own Method.
     // The shared modifier can attach to the full Event sequence
     // (including a neutral governor's complement) or its Action.
@@ -2713,7 +2764,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       return stop <= end && (!transfer || transfer.local(start, stop)) || start >= next && local(start, stop);
     },
     admits(start: number, stop: number): boolean {
-      if (start >= next) return start === next || local(start, stop);
+      if (start >= next) return start === next && !calendar || local(start, stop);
       if (shared && prior && following && (start === prior.span.end && stop === next ||
           !start && (stop === boundary || context.tokens[stop - 1].sourceEnd === following.span.end))) return true;
       return stop <= end && (!transfer || transfer.admits(start, stop)) || start === 0 && stop === next ||
