@@ -119,6 +119,55 @@ function directiveActions(root: HpsgSign): readonly AdviceFrame[] | undefined {
   return actions;
 }
 
+/** Free patient text can cover a whole series beginning at the same
+ * governor as a native Activity. Defer that one fallback only if every
+ * remaining token belongs to an agreed finite head or its sequence link.
+ * The selected Activity and every following occurrence must survive. */
+function activityContinuation(context: HpsgClauseContext, starts: Daughters,
+  fallback: HpsgSign, governor: AdviceFrame) {
+  const { tokens } = context, { start, end } = fallback.span;
+  if (!start || governor.span.end !== tokens[start - 1].sourceEnd || governor.polarity || governor.modality ||
+      fallback.warnings?.length || fallback.synsem.valence.instructionActions || fallback.synsem.nonlocal) return;
+  const phrase = starts[start]?.find(({ sign }) => sign?.type === "event-complement-phrase")?.sign;
+  const selections = phrase?.synsem.cont.eventSelections, event = selections?.[0];
+  if (!event || selections?.length !== 1 || event.kind !== "complement" || event.representation !== "instruction" ||
+      event.start !== start || event.end >= end || event.daughters.length !== 1 || event.owner) return;
+  const daughter = event.daughters[0], { nominal, relation } = daughter;
+  if (nominal.kind !== "activity" || nominal.argument?.role !== AdviceArgumentRole.Activity ||
+      nominal.start >= nominal.end || daughter.quantity || !relation || nominal.end !== event.end) return;
+  const following: AdviceFrame[] = [];
+  let cursor = event.end;
+  while (cursor < end) {
+    const row = starts[cursor];
+    const action = directiveOrigin(row, tokens[cursor].sourceStart, false);
+    if (!action || action.span.end < tokens[cursor].sourceEnd || !row?.some(({ sign }) => sign && sign.span.end <= end &&
+        tokens[sign.span.end - 1].sourceEnd === action.span.end)) return;
+    following.push(action);
+    while (cursor < end && tokens[cursor].sourceEnd <= action.span.end) cursor++;
+    if (cursor < end && starts[cursor]?.some(({ sign }) => sign?.type === "connector-sign" &&
+        sign.span.end === cursor + 1 && sign.synsem.cont.instructionRelationMarkers?.[0]?.kind === AdviceRelation.Then)) {
+      if (++cursor === end) return;
+    }
+  }
+  return { fallback, end: event.end, owns(root: HpsgSign, actions: readonly AdviceFrame[]) {
+    const selected = root.synsem.cont.eventSelections?.find(e => e.start === start &&
+      e.end === event.end && e.representation === "instruction" && e.daughters.length === 1 &&
+      e.daughters[0] === daughter);
+    const owner = selected?.owner;
+    if (!owner || selectedActionOrigin(owner) !== governor || owner.span.end !== tokens[event.end - 1].sourceEnd ||
+        !owner.args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.relation === relation &&
+          arg.span?.start === tokens[nominal.start].sourceStart && arg.span.end === tokens[nominal.end - 1].sourceEnd)) return false;
+    let position = actions.indexOf(owner);
+    if (position < 0) return false;
+    for (const origin of following) {
+      const action = actions[++position];
+      if (!action || selectedActionOrigin(action) !== origin || action.span.start !== origin.span.start ||
+          action.span.end < origin.span.end || !origin.args.every(arg => action.args.indexOf(arg) >= 0)) return false;
+    }
+    return true;
+  } };
+}
+
 /** A lexical edge or selected argument across a head prevents an independent
  * boundary. Each actual linking token can still attach to either member.
  * A chain may have its own local directive tail after the last agreed head. */
@@ -129,6 +178,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
   let previous = first, through = 0, sourceEnd = 0, activityGovernor = false;
   let localHeads: Map<AdviceFrame, AdviceFrame[]> | undefined, localCount = 0;
   let sharedTime = false;
+  let continuation: ReturnType<typeof activityContinuation>;
   let timeSelectors: Uint8Array | undefined;
   let terminalDelimiter = -1, requiredThrough = 0;
   let localDurations: Map<AdviceFrame, AdviceArgument> | undefined;
@@ -149,7 +199,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
         // the entire interval in one domain with both attachments live.
         // A later independently governed directive can still close it.
         if (!marked) unmarked = true;
-        if (marked || temporalEnd !== i && !(requireDelimited && sharedTime)) {
+        if (marked || (temporalEnd !== i || continuation?.end === i) && !(requireDelimited && sharedTime)) {
           (members ??= [{ start: 0, origin: first }]).push({
             start: i, delimiter: marked ? linkStart : undefined, origin
           });
@@ -180,6 +230,11 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
       const sign = entries[j].sign;
       if (!sign) continue;
       const { head, cont, valence, nonlocal } = sign.synsem;
+      if (!requireDelimited && !continuation && sign.type === "instruction-sign" && valence.patientInstruction) {
+        const locals = localHeads?.get(previous);
+        continuation = activityContinuation(context, starts, sign, locals?.[locals.length - 1] ?? previous);
+        if (continuation) continue;
+      }
       const syntax = cont.eventSyntax;
       if (!activityGovernor && syntax?.kind === "head" && syntax.heads.some(h => h.relation || h.quantity ||
           relationHasGrammarFeature(h.argumentRelation, "activityFallback"))) activityGovernor = true;
@@ -307,8 +362,10 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
     boundary[terminalDelimiter] = 1;
     domains[terminalDelimiter] = -1;
   }
-  const selected = members;
+  const selected = members, activity = continuation;
   return {
+    admitsDaughters: activity ? (left: HpsgSign, right: HpsgSign) =>
+      left !== activity.fallback && right !== activity.fallback : undefined,
     admits(start: number, end: number): boolean {
       // A shared Time has no unique selector until the actual heads
       // compose. Keep every prefix including later adjuncts, separators
@@ -324,6 +381,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
     owns(root: HpsgSign): boolean {
       const actions = directiveActions(root);
       if (!actions || actions.length < selected.length || !unmarked && actions.length !== selected.length + localCount) return false;
+      if (activity && !activity.owns(root, actions)) return false;
       // Each agreed head opens its own member. Other locally selected
       // actions can occur inside a bare member or its unrestricted tail.
       let cursor = 0;
