@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+import {
+  AdviceArgumentRole, AdvicePolarity, calculateTotalUnits, importCanonicalCourse,
+  nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages
+} from "../src";
+
+function orders(source: string) {
+  const p = parseSig(source);
+  const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  return [p.meta.canonical.course!, wire(p.fhir), wire(p.fhirNext), wire(toFhirR5Dosages(p.fhir, p.course))];
+}
+
+const start = "2027-01-04T00:00:00Z";
+const query = { from: start, orderedAt: start, timeZone: "UTC", limit: 2, durationValue: 2, durationUnit: "d" as const };
+const clock = ["08:00:00", "20:00:00"];
+
+describe("preposed exact clocks and their recipients", () => {
+  it.each([
+    ["At 8 am or 8 pm, gargle 5 mL for 30 seconds.", 5, 5, "mL"],
+    ["At 8 am or 8 pm, take 1 tablet daily.", 1, 1, "tab"],
+    ["At 8 am, take 1 tablet or at 8 pm, take 2 tablets.", 1, 2, "tab"],
+    ["เวลา 08:00, รับประทาน 1 เม็ด หรือ เวลา 20:00, รับประทาน 2 เม็ด", 1, 2, "tab"],
+    ["At 8 am or 8 pm, take 8 tablets.", 8, 8, "tab"]
+  ] as const)("schedules only the selected administration in %s", (source, first, second, unit) => {
+    for (const order of orders(source)) {
+      const { stages } = importCanonicalCourse(order);
+      expect(stages).toHaveLength(1);
+      const members = stages[0].administrations;
+      expect(members).toHaveLength(2);
+      expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+      expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+      expect(() => calculateTotalUnits({ ...query, dosage: order }))
+        .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+      for (const [index, member] of members.entries()) {
+        const choice = member.choice!, amount = index ? second : first;
+        expect(member.amounts[0].quantity).toMatchObject({ value: amount, unit });
+        expect(member.schedule?.recurrence?.clocks).toEqual([clock[index]]);
+        const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        expect(nextDueDosesDetailed(order, selected).map(row =>
+          [row.time.slice(8, 16), row.administration.amounts[0].quantity?.value])).toEqual([
+          ["04T" + clock[index].slice(0, 5), amount], ["05T" + clock[index].slice(0, 5), amount]
+        ]);
+        expect(calculateTotalUnits({ ...selected, dosage: order })).toMatchObject({ totalUnits: 2 * amount, unit });
+      }
+    }
+  });
+
+  it("keeps a conjunctive clock list on a single measured gargle", () => {
+    for (const order of orders("At 8 am and 8 pm, gargle 5 mL for 30 seconds.")) {
+      const members = importCanonicalCourse(order).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].choice).toBeUndefined();
+      expect(members[0].schedule?.recurrence?.clocks).toEqual(clock);
+      expect(calculateTotalUnits({ ...query, dosage: order })).toMatchObject({ totalUnits: 20, unit: "mL" });
+    }
+  });
+
+  it.each([
+    "At 8 am or 8 pm, do not take 1 tablet.",
+    "At 8 am and 8 pm, do not take 1 tablet.",
+    "เวลา 08:00 หรือ 20:00, ห้ามรับประทาน 1 เม็ด"
+  ])("keeps the complete prohibition without a positive amount in %s", source => {
+    for (const order of orders(source)) {
+      const members = importCanonicalCourse(order).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.length ?? 0).toBe(0);
+      expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
+      const actions = members[0].syntax!.instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0].polarity).toBe(AdvicePolarity.Negate);
+      expect(actions[0].args.find(a => a.role === AdviceArgumentRole.Amount)?.quantity?.value).toBe(1);
+      const times = actions[0].args.filter(a => a.role === AdviceArgumentRole.Time);
+      if (times.length === 1) expect(times[0].text).toBe(source.split(",")[0]);
+      else expect(times.map(a => a.normalized)).toEqual(clock);
+      expect(nextDueDoses(order, query)).toEqual([]);
+    }
+  });
+});
