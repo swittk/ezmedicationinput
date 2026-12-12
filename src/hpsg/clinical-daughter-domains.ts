@@ -679,8 +679,23 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
         if (starts[i]?.some(({ sign: other }) => other?.synsem.valence.site &&
             other.span.end === sign.span.end)) continue;
         if (!schedule.sourceRanges?.length) return;
-        previous.time = sign;
-        previous.daughters.push(sign);
+        // A single Event can cover the same tokens as an instruction
+        // followed by a narrower Time. Only their shared timing span is
+        // compulsory. Keep the full Event and the split reading in play.
+        let time = sign;
+        if (schedule.when) for (const { sign: prefix } of starts[i]!) {
+          if (!prefix || prefix.span.end <= time.span.start || prefix.span.end >= sign.span.end ||
+              prefix.synsem.cont.eventSelections?.[0]?.representation !== "instruction") continue;
+          for (const { sign: inner } of starts[prefix.span.end] ?? []) {
+            if (inner?.span.end === sign.span.end && inner.synsem.head.schedule?.when?.length &&
+                inner.synsem.head.schedule.sourceRanges?.length) {
+              time = inner;
+              break;
+            }
+          }
+        }
+        previous.time = time;
+        previous.daughters.push(time);
       }
       previous.end = sign.span.end;
     }
