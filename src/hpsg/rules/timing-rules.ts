@@ -2355,14 +2355,24 @@ function treatmentRelativePeriodSign(context: HpsgClauseContext, start: number):
   const duration = header.bounded && header.offsetDays === 0
     ? durationNominalAt(context.tokens, start, header.tokenEnd) : undefined;
   const measure = duration?.span.end === header.tokenEnd ? duration.synsem : undefined;
+  // A bounded ordinal is a whole period at an explicit origin.
+  // Its occurrence can be selected locally just like an initial
+  // bound, but the ordinal must travel with the duration.
+  // Two independently specified origins cannot form a single bound.
+  const period = header.bounded && header.offsetDays > 0 &&
+    !treatmentRelativePeriodStartAt(context.tokens, header.tokenEnd)
+    ? { start: members[0].sourceStart, end: members[members.length - 1].sourceEnd } : undefined;
   return lexicalSign({
     type: "schedule-sign", rule: "hpsg.lex.schedule.treatmentRelativePeriod", tokens: members,
     synsem: { head: { schedule: {
       treatmentStartOffsetDays: header.offsetDays,
       phaseStartReference: "treatment-day-start",
       ...(header.bounded ? { duration: 1, durationUnit: header.unit } : {}),
-      ...(measure?.head.schedule?.sourceRanges ? { sourceRanges: measure.head.schedule.sourceRanges } : {})
-    } }, valence: measure?.valence ?? {}, cont: { clauseKind: "administration" } },
+      ...(period ? { sourceRanges: [period] } :
+        measure?.head.schedule?.sourceRanges ? { sourceRanges: measure.head.schedule.sourceRanges } : {})
+    } }, valence: period ? { temporal: { durations: [{
+      kind: "duration", relation: AdviceRelation.For, treatmentOrigin: true, sourceRange: period
+    }] } } : measure?.valence ?? {}, cont: { clauseKind: "administration" } },
     score: 52 + members.length
   });
 }

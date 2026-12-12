@@ -1478,6 +1478,11 @@ function relationDurationContent(c: InstructionActionRealizationInput, wording: 
   const complement = c.frame.args.find(argument => argument.role ===
     (c.duration ? AdviceArgumentRole.Duration : AdviceArgumentRole.Activity));
   const targetRelation = complement?.relation ?? c.frame.relation;
+  // A qualified period contains its own governor and ordinal.
+  // Rendering its length alone loses the treatment position.
+  if (c.duration && complement?.authoredPhrase)
+    return { object, target: complement.text, relation: undefined, objectRelation: undefined,
+      time: realizeTimeArgument(c), course: true };
   // A Duration and its Activity share a directional governor. Realize
   // the complete offset with the same locale rule as a relative Time.
   if (c.duration && c.activity && complement?.quantity && c.selectedActivity?.relation === complement.relation &&
