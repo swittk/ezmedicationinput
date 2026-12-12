@@ -6,6 +6,7 @@ import type { FormatBatchOptions, FormatOptions, FhirCoding, FhirR6PrimitiveElem
 import type {
   CanonicalCourse,
   CanonicalBoundary,
+  CanonicalRecurrence,
   CanonicalAdministration,
   CanonicalAmount,
   CanonicalMeasure,
@@ -1976,6 +1977,203 @@ function courseChoiceLabels(
   return { labels, labelIndex };
 }
 
+/** Add only the separate terms that this amount supplies. The primary
+ * dose and its live wording are already owned by the clause. */
+function appendRateAndExpressions(
+  expressions: string[], amount: CanonicalAmount, amountIndex: number,
+  component: CanonicalAdministration, environment: CourseFormatEnvironment
+): boolean {
+  const words = environment.words;
+  const beforeRate = expressions.length;
+  // A selected ordered amount's independent wording belongs in primary directions.
+  const roleAlreadyCovered = amountIndex === 0 && primaryAdministrationAmount(component) === amount;
+  // Native R6 Quantity comparators are absent from R5 SimpleQuantity.
+  // Keep their actual amount visible in source-less R6 suggestions,
+  // without introducing invalid R5 dose/rate choices.
+  if (amount.rate) {
+    const rate = amount.rate;
+    const unit = measureUnitTranslation(rate, environment.locale) ?? rate.unit ?? rate.code;
+    if (rate.value !== undefined || rate.unit || rate.code || unit) expressions.push(
+      amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered) +
+        (rate.value === undefined
+          ? words.unspecified
+          : (getQuantityComparator(rate) ?? "") + rate.value) +
+        (unit ? " " + unit : "")
+    );
+  }
+  const numerator = amount.rateRatio?.numerator;
+  const denominator = amount.rateRatio?.denominator;
+  const numeratorUnit = measureUnitTranslation(numerator, environment.locale) ?? numerator?.unit ?? numerator?.code;
+  const denominatorUnit = measureUnitTranslation(denominator, environment.locale) ?? denominator?.unit ?? denominator?.code;
+  // The existing carrier quantity belongs to the first dose/rate entry.
+  const carrierMaterial = amountIndex === 0
+    ? component.syntax?.clinicalQuantity?.carrierMaterial?.text : undefined;
+  const hasNumerator = numerator?.value !== undefined || Boolean(numeratorUnit);
+  const hasDenominator = denominator?.value !== undefined || Boolean(denominatorUnit);
+  if (hasNumerator || hasDenominator) {
+    const unspecified = words.unspecified;
+    const numeratorValue =
+      numerator?.value === undefined
+        ? unspecified
+        : (getQuantityComparator(numerator) ?? "") + numerator.value;
+    const denominatorValue =
+      denominator?.value === undefined
+        ? unspecified
+        : (getQuantityComparator(denominator) ?? "") + denominator.value;
+    expressions.push(
+      amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered) +
+        numeratorValue +
+        (numeratorUnit ? " " + numeratorUnit : "") +
+        (carrierMaterial ? " " + carrierMaterial : "") +
+        (hasDenominator
+          ? " / " + denominatorValue + (denominatorUnit ? " " + denominatorUnit : "")
+          : "")
+    );
+  }
+  const rateRange = amount.rateRange && rateRangePreview(amount.rateRange, environment.locale);
+  if (rateRange) expressions.push(amountLabel(amount, "rateRange", words, environment.locale, roleAlreadyCovered) + rateRange);
+  if (amount.expression)
+    expressions.push(amountLabel(amount, "dose", words, environment.locale, roleAlreadyCovered, true) +
+      unevaluatedExpressionText(amount.expression, "dose", words, environment.locale));
+  if (amount.rateExpression)
+    expressions.push(amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered, true) +
+      unevaluatedExpressionText(amount.rateExpression, "rate", words, environment.locale));
+  return roleAlreadyCovered && expressions.length > beforeRate;
+}
+
+/** An independently bounded member may cover only part of its stage. */
+function memberBoundaryWording(
+  component: CanonicalAdministration, oneOrCourse: CanonicalCourse,
+  index: number, environment: CourseFormatEnvironment, cycleStart: string | undefined
+): string | undefined {
+  const origin = component.phaseOrigin, words = environment.words;
+  const step = oneOrCourse.stages[index];
+  let memberTiming = component.phasePredecessors?.length && !component.phaseStart && !origin
+    ? words.afterPreviousPhase : undefined;
+  let memberStartPoint: string | undefined, memberEndPoint: string | undefined;
+  const boundaryLocale = environment.locale ?? environment.localization?.locale;
+  if (component.phaseStart) {
+    const boundary = component.phaseStart;
+    const quantity = treatmentStepOffsetQuantity(boundary);
+    const days = boundary.anchor === "treatment-day-start" ? exactCourseDays(quantity) : undefined;
+    const point = treatmentBoundaryRangeText(boundary, words, cycleStart) ??
+      courseBoundaryPoint(quantity, boundary.anchor, words, cycleStart) ?? boundaryEventText(boundary, words, cycleStart, environment.locale ?? environment.localization?.locale);
+    const knownOrigin = boundary.anchor === "treatment-start" || boundary.anchor === "treatment-day-start" ||
+      (isPreviousPhaseAnchor(boundary.anchor) && (index > 0 || Boolean(component.phasePredecessors?.length)));
+    const originText = boundary.anchor === "treatment-start" ? cycleStart ?? words.treatmentStart
+      : boundary.anchor === "previous-phase-next-day" ? words.nextDayAfterPreviousPhase
+      : boundary.anchor === "previous-phase-end" ? words.previousPhaseEnd ?? words.afterPreviousPhase : words.treatmentDayStart;
+    if (knownOrigin) memberStartPoint = point ??
+      (!boundary.displacement && !boundary.displacementRange ? originText : undefined);
+    memberTiming = knownOrigin && memberStartPoint
+      ? component.phaseEnd || step.end || index + 1 < oneOrCourse.stages.length ? memberStartPoint
+        : days !== undefined ? words.fromDay(days + 1)
+        : words.calendarWindow(memberStartPoint)
+      : words.reviewTiming(point ?? boundaryDescriptionText(boundary, environment.locale ?? environment.localization?.locale) ?? (knownOrigin ? originText : undefined));
+  }
+  if (!memberTiming && origin && origin.value !== undefined && origin.value !== 0) {
+    const stageOrigin = treatmentStepOffsetQuantity(step.start);
+    let stageCoversOrigin = false;
+    if (step.start?.anchor === "treatment-start" && stageOrigin &&
+        !getQuantityComparator(stageOrigin) && !getQuantityComparator(origin)) {
+      const memberPosition = treatmentPosition(origin), stagePosition = treatmentPosition(stageOrigin);
+      const order = memberPosition && stagePosition ? compareRegimenPositions(stagePosition, memberPosition) : undefined;
+      const stageUnit = getQuantityDurationUnit(stageOrigin);
+      stageCoversOrigin = order === 0 || order === 1 ||
+        stageUnit !== undefined && stageUnit === getQuantityDurationUnit(origin) &&
+        stageOrigin.value !== undefined && stageOrigin.value >= origin.value;
+    }
+    if (!stageCoversOrigin) {
+      memberStartPoint = afterCourseStart(formatCourseTimeQuantity(origin, words), words, cycleStart);
+      memberTiming = component.phaseEnd || step.end || index + 1 < oneOrCourse.stages.length
+        ? memberStartPoint : words.calendarWindow(memberStartPoint);
+    }
+  }
+  if (component.phaseEnd) {
+    const boundary = component.phaseEnd;
+    const point = treatmentBoundaryRangeText(boundary, words, cycleStart) ??
+      courseBoundaryPoint(treatmentStepOffsetQuantity(boundary), boundary.anchor, words, cycleStart) ??
+      boundaryEventText(boundary, words, cycleStart, boundaryLocale);
+    memberEndPoint = point;
+    const endTiming = point ? words.calendarWindow(undefined, point) : words.reviewTiming(boundaryDescriptionText(boundary, environment.locale ?? environment.localization?.locale), "end");
+    memberTiming = memberStartPoint && point ? words.calendarWindow(memberStartPoint, point)
+      : memberTiming ? memberTiming + "; " + endTiming : endTiming;
+  }
+  if (memberTiming) {
+    const opening = calendarBoundaryNote(component.phaseStart, memberStartPoint, memberTiming, boundaryLocale);
+    const closing = calendarBoundaryNote(component.phaseEnd, memberEndPoint, memberTiming, boundaryLocale);
+    if (opening) memberTiming += " (" + opening + ")";
+    if (closing && closing !== opening) memberTiming += " (" + closing + ")";
+  }
+  return memberTiming;
+}
+
+/** Describe the relative window within a period using the original
+ * cadence, after the ordinary dose wording has relinquished that cadence. */
+function appendOffsetWindow(
+  expressions: string[], repeat: CanonicalRecurrence,
+  environment: CourseFormatEnvironment
+): void {
+  const words = environment.words;
+  const period = formatRecurrencePeriod(repeat, words);
+  const frequency =
+    repeat.frequency !== undefined
+      ? repeat.frequencyMax !== undefined
+        ? `${repeat.frequency}–${repeat.frequencyMax}`
+        : String(repeat.frequency)
+      : repeat.frequencyMax !== undefined
+      ? words.upTo(String(repeat.frequencyMax))
+      : undefined;
+  if (frequency) expressions.push(words.administrations(frequency, period));
+  else if (period && repeat.periodMax !== undefined) expressions.push(words.dosingPeriod(period));
+  const periodContext = period ? words.periodContext(period) : "";
+  if (repeat.startOffset) {
+    const offset = formatCourseTimeQuantity(repeat.startOffset, words, environment.locale);
+    expressions.push(words.startsWithinPeriod(offset, periodContext));
+  }
+  if (repeat.endOffset) {
+    const offset = formatCourseTimeQuantity(repeat.endOffset, words, environment.locale);
+    expressions.push(words.endsWithinPeriod(offset, periodContext));
+  }
+}
+
+/** A structured offset defines the active part of the period. */
+function offsetAdministrationView(
+  display: CanonicalAdministration, clause: CanonicalSigClause
+): CanonicalAdministration {
+  const timing = display.schedule;
+  if (!timing?.recurrence) return display;
+  const {
+    frequency: _frequency,
+    frequencyMax: _frequencyMax,
+    period: _period,
+    periodMax: _periodMax,
+    periodUnit: _periodUnit,
+    ...rest
+  } = timing.recurrence;
+  // A structured count owns cadence. Its stale code must not restore
+  // the full-period frequency that this offset-only preview omits.
+  const structuredCount = _frequency !== undefined || _frequencyMax !== undefined;
+  const { code: timingCode, ...withoutCode } = timing;
+  const coding = preferredTimingCoding(timing);
+  const literalCode = coding !== undefined && !isPreviewTimingCoding(coding);
+  const codeAgrees = !(_period === undefined && _periodMax !== undefined) &&
+    timingCodeMatchesRecurrence(timing.recurrence,
+      coding?.code ?? timingCode?.text);
+  const independentText = clause.schedule?.timingTextIsLiteral ? clause.schedule.timingText
+    : independentTimingText(timingCode?.text, timing.recurrence);
+  // Select a compatible event from the complete timing before the
+  // display view removes cadence. Explicit events/clocks still own it.
+  const eventSchedule = timingEventPreviewSchedule(clause.schedule);
+  if (eventSchedule !== clause.schedule && eventSchedule?.when)
+    rest.anchors = eventSchedule.when;
+  return { ...display, schedule: {
+    ...(!literalCode && (structuredCount || !codeAgrees)
+      ? { ...withoutCode, ...(independentText ? { code: { text: independentText } } : {}) }
+      : timing), recurrence: rest
+  } };
+}
+
 // Only courses that reach stage composition need the group, window and pause
 // rendering body. Keep every resolved value and the original ownership state.
 function formatCourseStages(
@@ -2121,37 +2319,7 @@ function formatCourseStages(
           // Once R6 offsets restrict the active window, a plain R5 formatter
           // cannot safely describe the entire period as the dose cadence.
           // The read-only display copy drops that misleading interpretation.
-          if (hasOffsets && display.schedule?.recurrence) {
-            const {
-              frequency: _frequency,
-              frequencyMax: _frequencyMax,
-              period: _period,
-              periodMax: _periodMax,
-              periodUnit: _periodUnit,
-              ...rest
-            } = display.schedule.recurrence;
-            // A structured count owns cadence. Its stale code must not restore
-            // the full-period frequency that this offset-only preview omits.
-            const structuredCount = _frequency !== undefined || _frequencyMax !== undefined;
-            const { code: timingCode, ...withoutCode } = display.schedule;
-            const coding = preferredTimingCoding(display.schedule);
-            const literalCode = coding !== undefined && !isPreviewTimingCoding(coding);
-            const codeAgrees = !(_period === undefined && _periodMax !== undefined) &&
-              timingCodeMatchesRecurrence(display.schedule.recurrence,
-                coding?.code ?? timingCode?.text);
-            const independentText = clause.schedule?.timingTextIsLiteral ? clause.schedule.timingText
-              : independentTimingText(timingCode?.text, display.schedule.recurrence);
-            // Select a compatible event from the complete timing before the
-            // display view removes cadence. Explicit events/clocks still own it.
-            const eventSchedule = timingEventPreviewSchedule(clause.schedule);
-            if (eventSchedule !== clause.schedule && eventSchedule?.when)
-              rest.anchors = eventSchedule.when;
-            display = { ...display, schedule: {
-              ...(!literalCode && (structuredCount || !codeAgrees)
-                ? { ...withoutCode, ...(independentText ? { code: { text: independentText } } : {}) }
-                : display.schedule), recurrence: rest
-            } };
-          }
+          if (hasOffsets) display = offsetAdministrationView(display, clause);
           // The clause owns one untyped dose, including its qualifier and target.
           // Multiple or role-bearing amounts and rate qualifiers remain labelled
           // native entries rather than an unqualified positional dose.
@@ -2178,87 +2346,14 @@ function formatCourseStages(
           // its separate original directions after those current facts.
           let deferredDirections: { text?: string; current?: string } | undefined = component.text ? {} : undefined;
           const expressions: string[] = [];
-          if (hasOffsets && repeat) {
-            const period = formatRecurrencePeriod(repeat, words);
-            const frequency =
-              repeat.frequency !== undefined
-                ? repeat.frequencyMax !== undefined
-                  ? `${repeat.frequency}–${repeat.frequencyMax}`
-                  : String(repeat.frequency)
-                : repeat.frequencyMax !== undefined
-                ? words.upTo(String(repeat.frequencyMax))
-                : undefined;
-            if (frequency) expressions.push(words.administrations(frequency, period));
-            else if (period && repeat.periodMax !== undefined) expressions.push(words.dosingPeriod(period));
-            const periodContext = period ? words.periodContext(period) : "";
-            if (repeat.startOffset) {
-              const offset = formatCourseTimeQuantity(repeat.startOffset, words, environment.locale);
-              expressions.push(words.startsWithinPeriod(offset, periodContext));
-            }
-            if (repeat.endOffset) {
-              const offset = formatCourseTimeQuantity(repeat.endOffset, words, environment.locale);
-              expressions.push(words.endsWithinPeriod(offset, periodContext));
-            }
-          }
+          if (hasOffsets && repeat) appendOffsetWindow(expressions, repeat, environment);
           let primaryRateLabelled = false;
           let sharedAmountLabel: string | undefined;
           for (let amountIndex = 0; amountIndex < (component.amounts?.length ?? 0); amountIndex++) {
             const amount = component.amounts![amountIndex];
-            const beforeRate = expressions.length;
-            // A selected ordered amount's independent wording belongs in primary directions.
-            const roleAlreadyCovered = amountIndex === 0 && primaryAdministrationAmount(component) === amount;
-            // Native R6 Quantity comparators are absent from R5 SimpleQuantity.
-            // Keep their actual amount visible in source-less R6 suggestions,
-            // without introducing invalid R5 dose/rate choices.
-            if (amount.rate) {
-              const rate = amount.rate;
-              const unit = measureUnitTranslation(rate, environment.locale) ?? rate.unit ?? rate.code;
-              if (rate.value !== undefined || rate.unit || rate.code || unit) expressions.push(
-                amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered) +
-                  (rate.value === undefined
-                    ? words.unspecified
-                    : (getQuantityComparator(rate) ?? "") + rate.value) +
-                  (unit ? " " + unit : "")
-              );
-            }
-            const numerator = amount.rateRatio?.numerator;
-            const denominator = amount.rateRatio?.denominator;
-            const numeratorUnit = measureUnitTranslation(numerator, environment.locale) ?? numerator?.unit ?? numerator?.code;
-            const denominatorUnit = measureUnitTranslation(denominator, environment.locale) ?? denominator?.unit ?? denominator?.code;
-            // The existing carrier quantity belongs to the first dose/rate entry.
-            const carrierMaterial = amountIndex === 0
-              ? component.syntax?.clinicalQuantity?.carrierMaterial?.text : undefined;
-            const hasNumerator = numerator?.value !== undefined || Boolean(numeratorUnit);
-            const hasDenominator = denominator?.value !== undefined || Boolean(denominatorUnit);
-            if (hasNumerator || hasDenominator) {
-              const unspecified = words.unspecified;
-              const numeratorValue =
-                numerator?.value === undefined
-                  ? unspecified
-                  : (getQuantityComparator(numerator) ?? "") + numerator.value;
-              const denominatorValue =
-                denominator?.value === undefined
-                  ? unspecified
-                  : (getQuantityComparator(denominator) ?? "") + denominator.value;
-              expressions.push(
-                amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered) +
-                  numeratorValue +
-                  (numeratorUnit ? " " + numeratorUnit : "") +
-                  (carrierMaterial ? " " + carrierMaterial : "") +
-                  (hasDenominator
-                    ? " / " + denominatorValue + (denominatorUnit ? " " + denominatorUnit : "")
-                    : "")
-              );
-            }
-            const rateRange = amount.rateRange && rateRangePreview(amount.rateRange, environment.locale);
-            if (rateRange) expressions.push(amountLabel(amount, "rateRange", words, environment.locale, roleAlreadyCovered) + rateRange);
-            if (amount.expression)
-              expressions.push(amountLabel(amount, "dose", words, environment.locale, roleAlreadyCovered, true) +
-                unevaluatedExpressionText(amount.expression, "dose", words, environment.locale));
-            if (amount.rateExpression)
-              expressions.push(amountLabel(amount, "rate", words, environment.locale, roleAlreadyCovered, true) +
-                unevaluatedExpressionText(amount.rateExpression, "rate", words, environment.locale));
-            if (roleAlreadyCovered && expressions.length > beforeRate) {
+            if (!amount.rate && !amount.rateRatio && !amount.rateRange && !amount.expression && !amount.rateExpression)
+              continue;
+            if (appendRateAndExpressions(expressions, amount, amountIndex, component, environment)) {
               primaryRateLabelled = true;
               if (amount.role && (amount.quantity || amount.range)) {
                 const selected = suppliedAmountRoleWording(amount.role, environment.locale);
@@ -2307,63 +2402,8 @@ function formatCourseStages(
           if (sharedAmountLabel) body = sharedAmountLabel + " (" + body + ")";
           if (deferredDirections?.text)
             body = words.withAuthoredDirections(body.replace(/\.\s*$/u, ""), deferredDirections.text);
-          let memberTiming = component.phasePredecessors?.length && !component.phaseStart && !origin
-            ? words.afterPreviousPhase : undefined;
-          let memberStartPoint: string | undefined, memberEndPoint: string | undefined;
-          const boundaryLocale = environment.locale ?? environment.localization?.locale;
-          if (component.phaseStart) {
-            const boundary = component.phaseStart;
-            const quantity = treatmentStepOffsetQuantity(boundary);
-            const days = boundary.anchor === "treatment-day-start" ? exactCourseDays(quantity) : undefined;
-            const point = treatmentBoundaryRangeText(boundary, words, cycleStart) ??
-              courseBoundaryPoint(quantity, boundary.anchor, words, cycleStart) ?? boundaryEventText(boundary, words, cycleStart, environment.locale ?? environment.localization?.locale);
-            const knownOrigin = boundary.anchor === "treatment-start" || boundary.anchor === "treatment-day-start" ||
-              (isPreviousPhaseAnchor(boundary.anchor) && (index > 0 || Boolean(component.phasePredecessors?.length)));
-            const originText = boundary.anchor === "treatment-start" ? cycleStart ?? words.treatmentStart
-              : boundary.anchor === "previous-phase-next-day" ? words.nextDayAfterPreviousPhase
-              : boundary.anchor === "previous-phase-end" ? words.previousPhaseEnd ?? words.afterPreviousPhase : words.treatmentDayStart;
-            if (knownOrigin) memberStartPoint = point ??
-              (!boundary.displacement && !boundary.displacementRange ? originText : undefined);
-            memberTiming = knownOrigin && memberStartPoint
-              ? component.phaseEnd || step.end || index + 1 < oneOrCourse.stages.length ? memberStartPoint
-                : days !== undefined ? words.fromDay(days + 1)
-                : words.calendarWindow(memberStartPoint)
-              : words.reviewTiming(point ?? boundaryDescriptionText(boundary, environment.locale ?? environment.localization?.locale) ?? (knownOrigin ? originText : undefined));
-          }
-          if (!memberTiming && origin && origin.value !== undefined && origin.value !== 0) {
-            const stageOrigin = treatmentStepOffsetQuantity(step.start);
-            let stageCoversOrigin = false;
-            if (step.start?.anchor === "treatment-start" && stageOrigin &&
-                !getQuantityComparator(stageOrigin) && !getQuantityComparator(origin)) {
-              const memberPosition = treatmentPosition(origin), stagePosition = treatmentPosition(stageOrigin);
-              const order = memberPosition && stagePosition ? compareRegimenPositions(stagePosition, memberPosition) : undefined;
-              const stageUnit = getQuantityDurationUnit(stageOrigin);
-              stageCoversOrigin = order === 0 || order === 1 ||
-                stageUnit !== undefined && stageUnit === getQuantityDurationUnit(origin) &&
-                stageOrigin.value !== undefined && stageOrigin.value >= origin.value;
-            }
-            if (!stageCoversOrigin) {
-              memberStartPoint = afterCourseStart(formatCourseTimeQuantity(origin, words), words, cycleStart);
-              memberTiming = component.phaseEnd || step.end || index + 1 < oneOrCourse.stages.length
-                ? memberStartPoint : words.calendarWindow(memberStartPoint);
-            }
-          }
-          if (component.phaseEnd) {
-            const boundary = component.phaseEnd;
-            const point = treatmentBoundaryRangeText(boundary, words, cycleStart) ??
-              courseBoundaryPoint(treatmentStepOffsetQuantity(boundary), boundary.anchor, words, cycleStart) ??
-              boundaryEventText(boundary, words, cycleStart, boundaryLocale);
-            memberEndPoint = point;
-            const endTiming = point ? words.calendarWindow(undefined, point) : words.reviewTiming(boundaryDescriptionText(boundary, environment.locale ?? environment.localization?.locale), "end");
-            memberTiming = memberStartPoint && point ? words.calendarWindow(memberStartPoint, point)
-              : memberTiming ? memberTiming + "; " + endTiming : endTiming;
-          }
-          if (memberTiming) {
-            const opening = calendarBoundaryNote(component.phaseStart, memberStartPoint, memberTiming, boundaryLocale);
-            const closing = calendarBoundaryNote(component.phaseEnd, memberEndPoint, memberTiming, boundaryLocale);
-            if (opening) memberTiming += " (" + opening + ")";
-            if (closing && closing !== opening) memberTiming += " (" + closing + ")";
-          }
+          const memberTiming = component.phaseStart || component.phaseEnd || origin || component.phasePredecessors?.length
+            ? memberBoundaryWording(component, oneOrCourse, index, environment, cycleStart) : undefined;
           return memberTiming ? memberTiming + ": " + body : body;
         };
         const rendered = formatCanonicalClause(clause, style, environment.localization, options, nativeDefault);

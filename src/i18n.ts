@@ -2505,10 +2505,7 @@ function formatLongThai(
     "th"
   );
   const baseVerb = resolveThaiMethodVerb(clause, grammar, resolvedMethod, conditionLocale);
-  const integratedQualifiers = new Map<
-    NonNullable<CanonicalSigClause["additionalInstructions"]>[number],
-    string
-  >();
+  let integratedQualifiers: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined;
   let temporalQualifiers: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined;
   let independentTemporalInstructions: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined;
   if (options?.realizationMode !== "roundtrip") {
@@ -2523,11 +2520,11 @@ function formatLongThai(
         continue;
       }
       const qualifier = thaiIntegratedAdministrationQualifier(instruction, adviceLocale);
-      if (qualifier) integratedQualifiers.set(instruction, qualifier);
+      if (qualifier) (integratedQualifiers ??= new Map()).set(instruction, qualifier);
     }
   }
   const modalVerb = applyThaiAdministrationModality(baseVerb, clause);
-  const qualifierSuffix = Array.from(integratedQualifiers.values()).join("");
+  const qualifierSuffix = integratedQualifiers ? Array.from(integratedQualifiers.values()).join("") : "";
   const verb = `${modalVerb}${qualifierSuffix}`;
   const perTargetSite = perTargetSiteThai(clause);
   const distributedPerTarget = options?.realizationMode !== "roundtrip" && Boolean(perTargetSite);
@@ -2725,7 +2722,9 @@ function formatLongThai(
     return independent === undefined ? formatAdditionalInstructionThai(instruction, baseVerb, adviceLocale)
       : formatPatientInstructionSentence(independent, false);
   },
-    [...integratedQualifiers.keys(), ...(temporalQualifiers?.keys() ?? [])], formatPatientInstructionSentence);
+    integratedQualifiers || temporalQualifiers
+      ? [...(integratedQualifiers?.keys() ?? []), ...(temporalQualifiers?.keys() ?? [])] : undefined,
+    formatPatientInstructionSentence);
   const preGraphInstruction = instructionPreview.pre;
   const postGraphInstruction = instructionPreview.post;
   const wholeGraphInstruction = instructionPreview.whole;

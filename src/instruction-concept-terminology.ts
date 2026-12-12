@@ -66,7 +66,7 @@ interface ConceptSource {
 
 const DEFAULT_CONCEPTS = (source.concepts as ConceptSource[]).map(normalizeDefinition);
 const DEFAULT_BY_CODE = new Map<string, MedicationInstructionConceptDefinition>();
-const DEFAULT_BY_CODING = new Map<string, MedicationInstructionConceptDefinition>();
+const DEFAULT_BY_CODING = new Map<string, Map<string, MedicationInstructionConceptDefinition>>();
 const DEFAULT_BY_ALIAS = new Map<string, MedicationInstructionConceptDefinition>();
 const DEFAULT_SPAN_BY_LEAD = new Map<string, number>();
 const DEFAULT_SPAN_BY_END = new Map<string, number>();
@@ -76,8 +76,9 @@ for (const definition of DEFAULT_CONCEPTS) {
   DEFAULT_BY_CODE.set(definition.code, definition);
   for (const coding of [definition.coding, ...(definition.externalCodings ?? [])]) {
     if (!coding?.system || !coding.code) continue;
-    const key = coding.system + "|" + coding.code;
-    if (!DEFAULT_BY_CODING.has(key)) DEFAULT_BY_CODING.set(key, definition);
+    let codes = DEFAULT_BY_CODING.get(coding.system);
+    if (!codes) DEFAULT_BY_CODING.set(coding.system, codes = new Map());
+    if (!codes.has(coding.code)) codes.set(coding.code, definition);
   }
   for (const alias of [
     definition.code, definition.display, ...(definition.aliases ?? []),
@@ -263,7 +264,7 @@ export function getMedicationInstructionConcept(
 ): MedicationInstructionConceptDefinition | undefined {
   const definition = !system || system === MEDICATION_INSTRUCTION_CONCEPT_SYSTEM
     ? DEFAULT_BY_CODE.get(code)
-    : DEFAULT_BY_CODING.get(system + "|" + code);
+    : DEFAULT_BY_CODING.get(system)?.get(code);
   return definition;
 }
 
