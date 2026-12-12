@@ -394,3 +394,45 @@ it("keeps the bounded as-needed repeat as an alternative", () => {
     expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(error);
   }
 });
+
+it.each([
+  ["repeat 2 tablets", "every 4-6 hours", "PRN"],
+  ["repeat 2 tablets", "every 4–6 hours", "for pain"],
+  ["repeat 2 tablets", "every 4 to 6 hours", "PRN"],
+  ["repeat 2 tablets", "every 4-6 hours", "as needed"],
+  ["retake 2 tablets", "every 4-6 hours", "PRN"],
+  ["กินซ้ำ 2 เม็ด", "ทุก 4-6 ชั่วโมง", "PRN"],
+  ["กินซ้ำ 2 เม็ด", "ทุก 4-6 ชั่วโมง", "สำหรับปวด"]
+])("keeps the ranged interval with %s %s %s", (head, time, indication) => {
+  const source = (head.startsWith("กิน") ? "กิน 1 เม็ดทันที, " : "Take 1 tablet now, ") + [head, time, indication].join(" ");
+  const custom = head.startsWith("retake");
+  for (const acceptsAmount of custom ? [true, false] : [true]) {
+    const options = custom ? { instructionActionMap: { retake: { ...provider, definesDose: false, acceptsAmount } } } : undefined;
+    for (const dosage of views(source, options)) {
+      const stages = importCanonicalCourse(dosage).stages;
+      expect(stages.map(s => s.administrations.length)).toEqual([1]);
+      const row = stages[0].administrations[0];
+      expect(row.asNeeded).toBeFalsy();
+      expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect(row.schedule?.recurrence?.courseLengthRange).toBeUndefined();
+      expect(row.syntax!.instructionGraph!.actions[0].args).toMatchObject([
+        { role: acceptsAmount ? "amount" : "object" },
+        { role: "time", text: time, normalized: "recurrence-interval", quantity: { unit: "h", range: { low: 4, high: 6 } } },
+        { role: "manner", text: indication }
+      ]);
+      expect(nextDueDoses(dosage, query)).toEqual(first);
+      if (!acceptsAmount) expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+      else expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  }
+});
+
+it.each(["Take 1 tablet every 4-6 hours for 3-5 days", "กิน 1 เม็ด ทุก 4-6 ชั่วโมง เป็นเวลา 3-5 วัน"])(
+  "keeps the interval and its separate duration range in %s", source => {
+    for (const dosage of views(source)) {
+      const recurrence = importCanonicalCourse(dosage).stages[0].administrations[0].schedule?.recurrence;
+      expect(recurrence).toMatchObject({ period: 4, periodMax: 6, periodUnit: "h",
+        courseLengthRange: { low: { value: 3 }, high: { value: 5 } } });
+    }
+  }
+);
