@@ -1272,6 +1272,93 @@ function fixedAdministrationOperand({ head, valence, cont }: HpsgSynsem): boolea
     !cont.eventSelections?.length && !cont.clinicalAdjunct && !cont.regimenAdjustment;
 }
 
+/** Only a single administration can own the common Site slot. A second
+ * Action, a Material/Object reading or a Destination can instead leave two
+ * independent readings. Project those possibilities on the actual selected
+ * Action list, shared by its different timing and coordination parents. */
+// null means unclaimed, false leaves the ordinary scope search open.
+type SiteArgument = AdviceFrame | null | false;
+const siteArguments = new WeakMap<AdviceFrame[], WeakMap<TextRange, SiteArgument>>();
+
+function siteArgument(actions: AdviceFrame[], range: TextRange): SiteArgument {
+  let row = siteArguments.get(actions);
+  const prior = row?.get(range);
+  if (prior !== undefined) return prior;
+  let owner: SiteArgument = null;
+  search: for (const action of actions) for (const argument of action.args) {
+    const span = argument.span;
+    if (!span || span.end <= range.start || range.end <= span.start) continue;
+    if (argument.role !== AdviceArgumentRole.Site || owner && owner !== action) {
+      owner = false;
+      break search;
+    }
+    owner = action;
+  }
+  if (!row) siteArguments.set(actions, row = new WeakMap());
+  row.set(range, owner);
+  return owner;
+}
+
+function independentSiteSlot(site: HpsgSiteFeature, route: HpsgRouteFeature | undefined): TextRange | undefined {
+  const range = site.range;
+  if (!range || site.attachmentClass === "procedure" || site.administrationOwner || site.destination ||
+      site.preparationHeads || site.coordination || site.restrictions?.length ||
+      route?.sourceRange?.start === range.start && route.sourceRange.end === range.end) return;
+  return range;
+}
+
+function eventTouchesSites(events: HpsgSynsem["cont"]["eventSelections"], a: TextRange, b: TextRange): boolean {
+  if (!events) return false;
+  for (const event of events) {
+    const range = event.source;
+    if (range.start < a.end && a.start < range.end || range.start < b.end && b.start < range.end) return true;
+    const args = event.arguments ?? event.timing?.arguments;
+    if (args) for (const argument of args) {
+      const span = argument.span;
+      if (argument.quantity || span && (span.start < a.end && a.start < span.end ||
+          span.start < b.end && b.start < span.end)) return true;
+    }
+  }
+  return false;
+}
+
+/** After daughter selection, two unrelated nominals cannot both occupy
+ * one administration Site. Require the same Method, ownership and route
+ * scope that mergeSite would see. A competing assignment stays open. */
+export function conflictingSiteDemands(left: HpsgSynsem, right: HpsgSynsem, context: HpsgUnificationContext): boolean {
+  const a = left.valence.site, b = right.valence.site;
+  if (!a || !b || left.head.method && right.head.method || left.head.dose && right.head.dose ||
+      left.valence.instructionActions?.length && right.valence.instructionActions?.length ||
+      (left.valence.instructionAmounts?.length ?? 0) + (right.valence.instructionAmounts?.length ?? 0) > 1 ||
+      hasConditionDaughters(left, right) || !canPlanNativeUnification(context)) return false;
+  const x = independentSiteSlot(a, left.head.route), y = independentSiteSlot(b, right.head.route);
+  if (!x || !y || x.start < y.end && y.start < x.end) return false;
+  if (!(a.coding && b.coding && !sameCoding(a.coding, b.coding)) &&
+      !(a.text && b.text && context.normalizeSiteText(a.text) !== context.normalizeSiteText(b.text))) return false;
+  const method = left.head.method ?? right.head.method;
+  const dose = left.head.dose ?? right.head.dose;
+  if (method?.doseReference || method && method.headClass !== "administration" || dose?.actionBinding?.nominal ||
+      eventTouchesSites(left.cont.eventSelections, x, y) || eventTouchesSites(right.cont.eventSelections, x, y))
+    return false;
+  const actions = left.valence.instructionActions?.length ? left.valence.instructionActions : right.valence.instructionActions;
+  if (!actions?.length) return !a.actionOwner && !b.actionOwner;
+  const first = siteArgument(actions, x), second = siteArgument(actions, y);
+  if (first === false || second === false || first && second && first !== second) return false;
+  const owner = first ?? second;
+  if (!owner) return !a.actionOwner && !b.actionOwner;
+  if (!method || !selectedActionOwnsMethod(owner, method) ||
+      selectedActionAttachment(owner, dose, method) !== "administration") return false;
+  const origin = selectedActionOrigin(owner);
+  if (a.actionOwner && (!first || selectedActionOrigin(a.actionOwner) !== origin) ||
+      b.actionOwner && (!second || selectedActionOrigin(b.actionOwner) !== origin)) return false;
+  // A separately bound Amount can move into procedural scope on merge.
+  const binding = dose?.actionBinding;
+  if (binding && (!binding.preparation || !binding.administration ||
+      selectedActionOrigin(binding.administration) !== origin)) return false;
+  return selectedMethodScopePair(method, left.head.dose, right.head.dose, actions, undefined,
+    right.head.method ? context.sourceTokens : undefined) === method;
+}
+
 /** An ordinary lexical Amount may already name an Action. It cannot
  * select a Site without that Action in the daughters. A preparation,
  * reference, Route or treatment locus can still change the owner. */
@@ -10572,6 +10659,8 @@ export function combineSigns(
       return retained || undefined;
     }
   }
+  if (ordinary && prepared.selectedLeft.valence.site && prepared.selectedRight.valence.site &&
+      conflictingSiteDemands(prepared.selectedLeft, prepared.selectedRight, context)) return undefined;
   const rawSynsem = ordinary
     ? unifySynsem(prepared.selectedLeft, prepared.selectedRight, context)
     : combineSpecialOperation(selectedConstruction, left, right, target, nonHead, leftHeads,
