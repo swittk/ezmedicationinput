@@ -13,6 +13,7 @@ import {
   preservesAdviceComponents
 } from "./advice";
 import { EVENT_TIMING_TOKENS } from "./maps";
+import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
 import { resolveEventTimingExpression } from "./event-timing-expression";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import {
@@ -548,6 +549,11 @@ export function argumentEventTiming(arg: AdviceArgument): EventTiming | undefine
   return expression?.length === words.length ? expression.timing : undefined;
 }
 
+function eventSpecifiesRelation(timing: EventTiming, relation: AdviceRelation | undefined): boolean {
+  return timingEventHasDirectionalRelation(timing) &&
+    relation === (signedTimingEventOffset(timing, 1) < 0 ? AdviceRelation.Before : AdviceRelation.After);
+}
+
 function relatedArgumentEventTiming(
   frame: AdviceFrame, arg: AdviceArgument, timing: EventTiming
 ): EventTiming | undefined {
@@ -555,11 +561,11 @@ function relatedArgumentEventTiming(
   const relationMapping = relation
     ? MEAL_TIMING_BY_RELATION.get(relation as "before" | "after" | "with")
     : undefined;
-  // HS already encodes before sleep, so retain that authored qualifier.
-  // Declared direct-time heads (IN/ON) preserve the event point. Other
-  // unmapped relations, such as UNTIL or AFTER sleep, do not claim it.
-  return relation === "before" && timing === EventTiming["Before Sleep"]
-    ? timing : relationMapping ? relationMapping.get(timing)
+  // The schedule can supply an unqualified event and its direction.
+  // Keep a measured complement with its own action and wording provider.
+  if (!arg.quantity && !arg.authoredPhrase && !arg.i18n &&
+      eventSpecifiesRelation(timing, relation)) return timing;
+  return relationMapping ? relationMapping.get(timing)
     : !relation || relationHasGrammarFeature(relation, "directTimeRealization") ? timing : undefined;
 }
 
@@ -628,10 +634,11 @@ function courseOwnsDuration(arg: AdviceArgument, schedule: NonNullable<Canonical
     quantity.comparator === schedule.durationComparator && schedule.durationMaxComparator === undefined);
 }
 
-/** A canonical Activity owns only the complete same elapsed offset. Unknown
- * units, strict/approximate comparisons and unmatched endpoints stay authored. */
-function activityOwnsDuration(
-  timing: CanonicalActivityTimingExpr, duration: AdviceArgument | undefined
+/** Activity and coded Event schedules can own only the same complete
+ * elapsed offset. Non-equivalent units, bounds and comparisons stay authored. */
+function offsetCoversDuration(
+  timing: Pick<CanonicalActivityTimingExpr, "offset" | "offsetMin" | "offsetMax">,
+  duration: AdviceArgument | undefined
 ): boolean {
   if (!duration) return timing.offset === undefined && timing.offsetMin === undefined && timing.offsetMax === undefined;
   const quantity = duration.quantity;
@@ -682,7 +689,7 @@ function canonicalActivityArgumentCoverage(
     const duration = durationIsActivityOffset(activityDuration, relation) ? activityDuration : undefined;
     if (duration && (!ownsActivityOffset || arg.authoredPhrase || arg.relationAlternatives?.length)) continue;
     for (const timing of schedule!.activityTiming!) {
-      if (timing.relation !== relation || !activityOwnsDuration(timing, duration) ||
+      if (timing.relation !== relation || !offsetCoversDuration(timing, duration) ||
           !(timing.activity.text.trim() === arg.text.trim() ||
             timing.activity.text.trim() === arg.normalized?.trim() ||
             clause.instructionGraph?.sourceLocale !== undefined &&
@@ -788,7 +795,9 @@ export function frameWithCanonicalPrimaryContext(
       // A prepared-use Immediate selected as local is absent from the standing
       // event list. Its action argument remains visible beside that schedule.
       if (directClock && (ownsClocks || mirrorsClock) || relatedEvent !== undefined &&
-          schedule?.when?.length && (currentEvent ? hasOffset || schedule.when.length > 1 || scheduledPhrase
+          schedule?.when?.length && (currentEvent
+            ? scheduledPhrase || (hasOffset || schedule.when.length > 1) &&
+              (!arg.quantity || offsetCoversDuration(schedule, arg))
             : relatedEvent !== EventTiming.Immediate)) {
         changed = true;
         if (frameRelationNamesTemporalArgument(frame, arg)) removedFrameTime = true;
@@ -885,9 +894,17 @@ export function timeArgumentCoversSingleScheduledEvent(
   arg: AdviceArgument,
   clause: CanonicalSigClause
 ): boolean {
-  if (arg.role !== AdviceArgumentRole.Time || clause.schedule?.when?.length !== 1 ||
-      clause.schedule.offset !== undefined || clause.schedule.offsetMin !== undefined ||
-      clause.schedule.offsetMax !== undefined) return false;
+  const schedule = clause.schedule;
+  if (arg.role !== AdviceArgumentRole.Time || schedule?.when?.length !== 1) return false;
+  const hasOffset = schedule.offset !== undefined || schedule.offsetMin !== undefined ||
+    schedule.offsetMax !== undefined;
+  const point = schedule.when[0];
+  // A rendered, measured Time can also supply a bare scheduled event.
+  // Shared direction alone cannot cover a different elapsed offset.
+  if (arg.normalized === point && eventSpecifiesRelation(point, arg.relation ?? inheritedFrameTimeRelation(frame)))
+    return !arg.authoredPhrase && !arg.relationAlternatives?.length &&
+      (!hasOffset || Boolean(arg.quantity && offsetCoversDuration(schedule, arg)));
+  if (hasOffset) return false;
   if (timeArgumentCoveredBySchedule(frame, arg, clause)) return true;
   if (arg.normalized && KNOWN_EVENT_TIMINGS.has(arg.normalized)) return false;
   const words = normalizeActionSurface(arg.normalized ?? arg.text)
@@ -990,7 +1007,8 @@ export function primaryActionCoveredByCanonicalClause(
   return frame.args.every((arg) =>
     (arg.role === AdviceArgumentRole.Site && siteArgumentCoveredByClause(arg, clause)) ||
     (arg.role === AdviceArgumentRole.Amount && quantityCoveredByDose(arg, clause.dose)) ||
-    timeArgumentCoveredBySchedule(frame, arg, clause) ||
+    (timeArgumentCoveredBySchedule(frame, arg, clause) &&
+      (!arg.quantity || offsetCoversDuration(clause.schedule!, arg))) ||
     (selectedClockArguments?.indexOf(arg) ?? -1) >= 0 ||
     mannerCoveredBySelectedInstruction(arg, sourceFrame, clause) ||
     conditionCoveredBySelectedPrn(arg, sourceFrame, clause) ||

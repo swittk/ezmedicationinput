@@ -2269,13 +2269,18 @@ function realizeAction(
     for (const adjunct of temporalAdjuncts) {
       if (entailed?.has(adjunct.role + "\0" + adjunct.conceptId + "\0" + adjunct.relation)) continue;
       const value = argumentText(adjunct);
+      // A separately rendered Time needs the same display evidence as a
+      // head complement. An arbitrary provider phrase cannot replace the
+      // clinical measurement supplied by the schedule.
+      const timeInput = adjunct.role === AdviceArgumentRole.Time ? {
+        locale, time: value, selectedTime: adjunct, timeRelation: adjunct.relation, frame,
+        timeWasRendered: coverage && adjunct.quantity ? false : undefined
+      } : undefined;
       const temporalPhrase = adjunct.role === AdviceArgumentRole.Duration
         ? [localizeAdviceRelation(adjunct.relation, locale, "duration") ?? adjunct.relation, value]
           .join(localeRealizationProfile(locale).quantitySeparator)
         : selectedActivitySourcePhrase(frame, adjunct, value, locale, clause) ??
-          ((adjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
-            locale, time: value, selectedTime: adjunct, timeRelation: adjunct.relation, frame
-          })) || joinLocalizedTokens(locale, [
+          ((timeInput && realizeTimeArgument(timeInput)) || joinLocalizedTokens(locale, [
             localizeAdviceRelation(adjunct.relation!, locale) ?? adjunct.relation, value
           ]));
       if (!temporalPhrase) continue;
@@ -2293,7 +2298,8 @@ function realizeAction(
           : temporalPhrase);
       } else temporalPhrases.push(temporalPhrase);
       if (coverage && clause) {
-        if (timeArgumentCoversSingleScheduledEvent(frame, adjunct, clause)) coverage.singleScheduledEvent = true;
+        if (timeInput?.timeWasRendered !== false && timeArgumentCoversSingleScheduledEvent(frame, adjunct, clause))
+          coverage.singleScheduledEvent = true;
         if (!registeredWording) recordRenderedClock(coverage, frame, adjunct, clause);
       }
     }

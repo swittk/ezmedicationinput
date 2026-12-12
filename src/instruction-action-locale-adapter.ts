@@ -1395,7 +1395,11 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
       const complete = covered && suppliedAnchor === undefined && rendered === supplied
         ? selected.text : qualified !== undefined && (rendered === undefined || rendered === relative(bare))
           ? relative(qualified) : rendered ?? relative(bare);
-      if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+      // A caller replacement can be independent of the scheduled event.
+      // Claim its display only when the complete selected Time was used.
+      // A prohibition already consumed its own Time, including an override.
+      if (c.timeWasRendered !== undefined && (c.frame?.polarity === AdvicePolarity.Negate ||
+          rendered === undefined || complete !== rendered || rendered === relative(bare))) c.timeWasRendered = true;
       return complete;
     }
   }
