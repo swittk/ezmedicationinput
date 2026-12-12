@@ -2884,7 +2884,18 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // A competing Route still needs at least one actual Time
   // selected by the Hold. A wholly unmatched target keeps its
   // independent form and route alternatives.
-  if (route && !restriction?.count) return;
+  // A bare preparation can still be shared by every branch of a
+  // routed Action. Only a local procedure with its own cadence and
+  // indication establishes a separate left member at this boundary.
+  if (route && !restriction?.count && !(choice && indicated)) return;
+  // Both a form's route and an authored Route can accompany every
+  // member of the selected partition. An explicit Route must also
+  // keep its own source on each actual administration.
+  function ownsRoute(b: HpsgSynsem): boolean {
+    return !route || b.head.route?.code === route.synsem.head.route?.code &&
+      (!explicit || !!b.head.route?.sourceRanges?.some(range =>
+        equalStructuredValues(range, explicit.synsem.head.route?.sourceRange)));
+  }
   // The two governors belong to the measured Calendar and the
   // weekday of the withholding Action respectively.
   const native = restriction && planned;
@@ -3076,6 +3087,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // Reuse their argument boundaries and verify them up to the actual join.
   const prefix = canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)
     ? selectedDirectiveDomains(context, starts, end) : undefined;
+  if (choice && route && !procedure && !prefix) return;
   // A sequence marker can also express coordination. Do not
   // distribute a measured hold over an undosed procedure once
   // its own Site and every medication position are closed.
@@ -3108,9 +3120,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       const constraints = b.valence.temporal?.constraints;
       if (sharedOn && !constraints?.some(c => !c.owner && c.value.dayOfWeek?.length &&
           c.sourceRange.start === sharedOn.tokens[0].sourceStart)) return false;
-      if (route && b.head.route?.code !== route.synsem.head.route?.code) return false;
-      if (explicit && !b.head.route?.sourceRanges?.some(range =>
-          equalStructuredValues(range, explicit.synsem.head.route?.sourceRange))) return false;
+      if (!ownsRoute(b)) return false;
       const when = b.head.schedule?.when, days = b.head.schedule?.dayOfWeek;
       if (!when?.length || !days?.length || row.choice || row.allowance) return false;
       for (const day of restriction.days) if (day !== restriction.day && days.indexOf(day) < 0) return false;
@@ -3153,7 +3163,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
           !binding || binding.preparation || binding.argument !== argument ||
           selectedActionOrigin(binding.administration ?? binding.frame) !== owner ||
           b.valence.prn || !b.head.method || !selectedActionOwnsMethod(owner, b.head.method) ||
-          !ownsTimes(row, row.synsem)) return false;
+          !ownsRoute(b) || !ownsTimes(row, row.synsem)) return false;
       const changed = index === from || row.choice.branchId !== rows[index - 1].choice?.branchId;
       if (changed) {
         if (branches.has(row.choice.branchId) || day >= 0 && position !== choicePositions.length) return false;
