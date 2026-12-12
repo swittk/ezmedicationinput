@@ -40,10 +40,42 @@ it.each([
   }
 });
 
-it("retains both coordinated positions with the weekly period", () => {
-  for (const dosage of views("Take 1 tablet now, take 2 tablets every morning and evening weekly")) {
+it.each([
+  "Take 1 tablet now, take 2 tablets every morning and evening weekly",
+  "กิน 1 เม็ดทันที, กิน 2 เม็ด ทุกเช้าและเย็น ทุกสัปดาห์"
+])("executes every coordinated weekly position in %s", source => {
+  const opts = { ...query, eventClock: { MORN: "08:00", EVE: "18:00" }, limit: 5 };
+  for (const dosage of views(source)) {
     const rows = importCanonicalCourse(dosage).stages[0].administrations;
-    expect(rows[1].schedule?.recurrence).toMatchObject({ period: 1, periodUnit: "wk", anchors: ["MORN", "EVE"] });
+    expect(rows[1].schedule?.recurrence).toMatchObject({
+      frequency: 2, period: 1, periodUnit: "wk", anchors: ["MORN", "EVE"]
+    });
+    expect(nextDueDosesDetailed(dosage, opts).map(d => d.time.slice(5, 16))).toEqual([
+      "01-01T00:00", "01-01T08:00", "01-01T18:00", "01-08T08:00", "01-08T18:00"
+    ]);
+    expect(nextDueDosesDetailed(dosage, { ...opts, from: "2027-01-01T12:20:00Z", limit: 1 })[0]
+      .time.slice(5, 16)).toBe("01-01T18:00");
+    for (const [durationValue, total] of [[4, 5], [8, 9]])
+      expect(calculateTotalUnits({ ...opts, durationValue, durationUnit: FhirPeriodUnit.Day, dosage }).totalUnits)
+        .toBe(total);
+  }
+});
+
+it.each([
+  ["Take 2 tablets every morning and evening once weekly", 1, "01-08"],
+  ["กิน 2 เม็ด เช้าและเย็น สัปดาห์ละครั้ง", 1, "01-08"],
+  ["กิน 2 เม็ด เช้าและเย็น เดือนละครั้ง", 1, "02-01"],
+  ["Take 2 tablets every morning and evening every two weeks", 2, "01-15"],
+  ["กิน 2 เม็ด ทุกเช้าและเย็น ทุกเดือน", 2, "02-01"],
+  ["Take 2 tablets every morning, noon and evening weekly", 3, "01-08"]
+] as const)("uses only the positions licensed by %s", (source, count, next) => {
+  for (const dosage of views(source)) {
+    const options = { ...query, eventClock: { MORN: "08:00", NOON: "12:00", EVE: "18:00" }, limit: count + 1 };
+    const times = nextDueDosesDetailed(dosage, options).map(d => d.time.slice(5, 16));
+    expect(times).toEqual(["01-01T08:00", ...(count === 3 ? ["01-01T12:00"] : []),
+      ...(count > 1 ? ["01-01T18:00"] : []), next + "T08:00"]);
+    expect(calculateTotalUnits({ ...options, durationUnit: FhirPeriodUnit.Day, durationValue: 4, dosage }).totalUnits)
+      .toBe(2 * count);
   }
 });
 
