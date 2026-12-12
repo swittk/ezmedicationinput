@@ -762,9 +762,25 @@ function repeatsAdministration(source: HpsgSynsem, target: HpsgSynsem): boolean 
     prior.polarity !== AdvicePolarity.Negate && current.polarity !== AdvicePolarity.Negate;
 }
 
+/** An overt repeated technique keeps its own Method and Amount.
+ * Its omitted recipient can be shared only across the same coded
+ * administration technique. A plain second administration has no
+ * Repeat operation to license the missing Site. */
+function repeatedTechniqueRecipient(source: HpsgSynsem, target: HpsgSynsem, context: HpsgClauseContext): boolean {
+  const method = target.head.method, previous = source.head.method, site = source.valence.site;
+  if (!site?.coding?.code || !site.routeHint || site.attachmentClass === "procedure" ||
+      !method?.coding?.code || !previous?.coding || !codingEquivalent(method.coding, previous.coding) ||
+      source.valence.prn || source.cont.guard || source.cont.condition || !source.head.dose?.unit ||
+      source.head.dose.defaulted || target.head.dose?.unit !== source.head.dose.unit ||
+      !administrationHeadCompatible(target, source)) return false;
+  const owner = measuredAdministrationOwner(target);
+  return !!owner && owner.force === AdviceForce.Sequence && !owner.modality &&
+    isRepeatedAdministrationAction(frameActionDefinition(owner, context.options));
+}
+
 /** The Amount reference is a native link obligation, closed only after the
  * actual full predecessor phase is present, in every admitted bracketing. */
-function closeSequenceAmounts(value: HpsgUtterance): HpsgUtterance | undefined {
+function closeSequenceAmounts(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance | undefined {
   if (value.pending) return value;
   let members = value.members;
   for (const link of value.links) {
@@ -773,23 +789,31 @@ function closeSequenceAmounts(value: HpsgUtterance): HpsgUtterance | undefined {
     // Head ellipsis can compose before all the preceding conjuncts
     // have joined. An omitted Site needs agreement across the entire
     // selected predecessor phase. An overt Site is a distinct daughter.
-    const site = target.synsem.valence.site;
     const priorSite = predecessor.synsem.valence.site;
+    const technique = priorSite && !target.synsem.valence.site && link.kind === "sequence" && link.phaseBoundary &&
+      !link.condition && !target.choice && !predecessor.choice &&
+      repeatedTechniqueRecipient(predecessor.synsem, target.synsem, context);
+    const site = technique ? priorSite : target.synsem.valence.site;
     if (link.kind === "sequence" && link.phaseBoundary && site && priorSite &&
         (site === priorSite || site.range && site.range === priorSite.range) &&
-        target.synsem.head.dose && (target.synsem.valence.prn ||
+        target.synsem.head.dose && (technique || target.synsem.valence.prn ||
           target.synsem.valence.instructionActions?.some(action => action.predicate.semanticClass === "repeat"))) {
+      let agreed = true;
       for (let index = link.from - 1; index >= 0 && members[index].phase === predecessor.phase; index--) {
         const prior = members[index];
         if (!compatibleSequenceBranch(target, prior)) continue;
         const other = prior.synsem.valence.site;
         if (site === other || site.coding?.code && codingEquivalent(site.coding, other?.coding) &&
             other && other.administrationTargetCount === site.administrationTargetCount) continue;
+        agreed = false;
+        break;
+      }
+      if (target.synsem.valence.site !== (agreed ? site : undefined)) {
         const changed = members.slice();
-        target = changedMember(target, { ...target.synsem, valence: { ...target.synsem.valence, site: undefined } });
+        target = changedMember(target, { ...target.synsem, valence: { ...target.synsem.valence,
+          site: agreed ? site : undefined } });
         changed[link.to] = target;
         members = changed;
-        break;
       }
     }
     if (!link.prnAmountEllipsis && (link.kind !== "sequence" || !link.phaseBoundary ||
@@ -8323,7 +8347,7 @@ function composeUtteranceDaughters(
   if (completeSource) {
     if (value.members.length > 1 && value.adjuncts && !sharedProhibitionsAgree(value.members)) return undefined;
     value = closeAdditionSequenceAmounts(value, context);
-    const amounts = closeSequenceAmounts(value);
+    const amounts = closeSequenceAmounts(value, context);
     if (!amounts) return;
     value = amounts;
     value = closeRecipientDomainTimes(value, context);

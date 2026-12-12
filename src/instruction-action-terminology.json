@@ -1583,6 +1583,33 @@
       }
     },
     {
+      "code": "reinstill",
+      "semanticClass": "administration",
+      "display": "Instill again",
+      "i18n": { "th": "หยอดซ้ำ" },
+      "aliases": ["instill again", "หยอดซ้ำ"],
+      "semanticComponents": [
+        {
+          "role": "operation",
+          "coding": { "system": "http://ncicb.nci.nih.gov/xml/owl/EVS/Thesaurus.owl", "code": "C47886", "display": "Repeat" }
+        },
+        {
+          "role": "technique",
+          "coding": { "system": "http://snomed.info/sct", "code": "738994005", "display": "Instill" }
+        }
+      ],
+      "procedural": false,
+      "acceptsAmount": true,
+      "definesDose": true,
+      "primaryAdministrationHead": true,
+      "administrationMethod": {
+        "system": "http://snomed.info/sct",
+        "code": "738994005",
+        "display": "Instill",
+        "i18n": { "th": "หยอด" }
+      }
+    },
+    {
       "code": "spray",
       "semanticClass": "administration",
       "display": "Spray",
