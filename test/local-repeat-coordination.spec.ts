@@ -76,6 +76,9 @@ it("retains a definite second point when no choice qualifies the explicit sequen
 it.each([
   { source: "1 tablet now, repeat 2 tablets after 6 hours if needed or call the clinic" },
   { source: "1 tablet now then repeat 2 tablets after 6 hours when needed or call the clinic", when: true },
+  { source: "1 tablet now then repeat 2 tablets if needed after 6 hours or call the clinic" },
+  { source: "1 เม็ดทันที แล้วกินซ้ำ 2 เม็ดถ้าจำเป็นหลัง 6 ชั่วโมง หรือโทรติดต่อคลินิก" },
+  { source: "1 tablet now then retake 2 tablets if needed after 6 hours or call the clinic", custom: true, procedure: true },
   { source: "1 tablet now, repeat 2 tablets in 30 minutes if pain persists or call the clinic", pain: true },
   { source: "1 tablet now, repeat the dose after 6 hours if needed or call the clinic", reference: true },
   { source: "1 tablet now, repeat blood test after 6 hours if needed or call the clinic", procedure: true },
@@ -124,3 +127,52 @@ it.each([
       expect(JSON.stringify(input)).toBe(before);
     }
   });
+
+it.each([
+  { source: "1 tablet now then repeat 2 tablets if needed after 6 hours" },
+  { source: "1 เม็ดทันที แล้วกินซ้ำ 2 เม็ดถ้าจำเป็นหลัง 6 ชั่วโมง" },
+  { source: "1 tablet now then retake 2 tablets if needed after 6 hours", procedure: true },
+  { source: "1 tablet now then retake 2 tablets after 6 hours as needed", manner: true },
+  { source: "1 tablet now then retake 2 tablets after 6 hours as needed or call the clinic", manner: true, choice: true }
+])("anchors the elapsed instruction to its own action in $source", ({ source, procedure, manner, choice }) => {
+  const options = procedure || manner ? { instructionActionMap: { retake: {
+    ...registered.instructionActionMap.retake, acceptsAmount: !procedure, definesDose: false
+  } } } : undefined;
+  for (const input of views(source, options)) {
+    const before = JSON.stringify(input), stages = importCanonicalCourse(input).stages;
+    expect(stages).toHaveLength(1);
+    expect(stages[0].administrations).toHaveLength(1);
+    const m = stages[0].administrations[0], graph = m.syntax?.instructionGraph;
+    expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(m.delayMinutes).toBeUndefined();
+    expect(m.asNeeded).not.toBe(true);
+    expect(graph?.actions).toHaveLength(choice ? 2 : 1);
+    const repeat = graph!.actions[0];
+    expect(repeat.args[0]).toMatchObject(procedure ? { role: "object", text: "2 tablets" } :
+      { role: "amount", quantity: { value: 2, unit: "tab" } });
+    expect(repeat.args[1]).toMatchObject({ role: "duration", relation: "after", quantity: { value: 6, unit: "h" } });
+    if (manner) expect(repeat.args[2]).toMatchObject({ role: "manner", text: "as needed" });
+    else expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+    if (choice) {
+      expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+        coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+      }));
+      // The duration already supplies AFTER. It is not a link to Call.
+      expect(graph?.connectorSpans?.map(span => span.text)).toEqual(["then", "or"]);
+    }
+    const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en.split("6 hours")).toHaveLength(2);
+    expect(th.split("6 ชั่วโมง")).toHaveLength(2);
+    expect(nextDueDoses(input, query)).toEqual([immediate]);
+    const total = () => calculateTotalUnits({ dosage: input, ...duration });
+    if (procedure) {
+      expect(m.unresolvedFollowUpDose).not.toBe(true);
+      expect(total()).toMatchObject({ totalUnits: 1, unit: "tab" });
+    } else {
+      expect(m.unresolvedFollowUpDose).toBe(true);
+      expect(total).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+    expect(JSON.stringify(input)).toBe(before);
+  }
+});
