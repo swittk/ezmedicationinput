@@ -3442,7 +3442,11 @@ function ownsObjectCadence(
 ): boolean {
   if (!openObjectCadence(frame)) return false;
   const span = frame.args[0].span!;
-  return !completeRepeatMeasure(span, span.start >= right.tokens[0]?.sourceStart ? right : left, context);
+  return localRepeatNominal(frame, span.start >= right.tokens[0]?.sourceStart ? right : left, context);
+}
+
+function localRepeatNominal(frame: AdviceFrame, sign: HpsgSign, context: HpsgUnificationContext): boolean {
+  return frame.args[0].role === AdviceArgumentRole.Amount || !completeRepeatMeasure(frame.args[0].span!, sign, context);
 }
 
 function selectsActionCadence(value: HpsgSynsem, options?: ParseOptions): boolean {
@@ -3683,7 +3687,7 @@ function selectedActionCalendarDaughters(
     let action: AdviceFrame | undefined;
     const nominal = recurrence && !member && nominalRepeatTarget(target);
     const localObject = elapsed && timedObject ||
-      nominal && !completeRepeatMeasure(nominal.args[0].span!, targetSign, context) && nominal;
+      nominal && localRepeatNominal(nominal, targetSign, context) && nominal;
     const independent = timeRange && !member && (localObject || independentNominalDirective(target, context.options));
     const guard = timeRange ? postposedActionCondition(target, !!elapsed) : undefined;
     if (restricted) {

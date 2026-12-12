@@ -181,11 +181,16 @@ function indicatedRepeatOperand(s: HpsgSynsem, action: AdviceFrame, end: number)
  * or calendar. */
 function repeatChoiceOperand(sign: HpsgSign, allowGuard = true): boolean {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
-  if (actions?.length !== 1 || head.dose || cont.utterance) return false;
+  if (actions?.length !== 1 || cont.utterance) return false;
   const frame = actions[0];
+  // A procedural Amount can travel on its own bound feature. It
+  // contributes no independent administration to this alternative.
+  if (head.dose && !(head.dose.attachmentClass === "procedure" &&
+      head.dose.actionBinding?.argument === frame.args[0] && timedNominalRepeat(frame))) return false;
   if (frame.polarity === AdvicePolarity.Negate || frame.predicate.semanticClass !== "repeat") return false;
   let end = frame.span.end;
-  if (cont.condition || !selectedPrnRepeatTime(frame) && !timedNominalRepeat(frame)) {
+  if (cont.condition || cont.scopedAdministrations?.length ||
+      !selectedPrnRepeatTime(frame) && !timedNominalRepeat(frame)) {
     const guard = allowGuard && postposedRepeatGuard(sign.synsem, frame);
     if (!guard) return false;
     end = Math.max(end, guard.sourceEnd);

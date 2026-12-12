@@ -114,6 +114,15 @@ export function registerActionLexicalValence(
   actionLexicalValences.set(frame, { dose, localDuration, nominal, method });
 }
 
+/** A procedure may select an Amount without introducing a Dose. Only
+ * the very argument licensed by this head carries that distinction. */
+export function selectedProcedureAmount(frame: AdviceFrame): boolean {
+  const amount = frame.args[0];
+  if (amount?.role !== AdviceArgumentRole.Amount || !amount.quantity?.unit) return false;
+  const origin = selectedActionOrigin(frame), license = actionLexicalValences.get(origin);
+  return !!license && !license.dose && origin.args[0] === amount;
+}
+
 export function selectedActionOrigin(frame: AdviceFrame): AdviceFrame {
   return bindings.get(frame)?.origin ?? frame;
 }

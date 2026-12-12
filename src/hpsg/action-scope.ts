@@ -13,7 +13,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { selectedProcedureAmount, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A refinement keeps the coordination selected by its lexical heads. */
@@ -470,14 +470,14 @@ export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem, nat
   return result;
 }
 
-/** An affirmative Repeat selecting a distinct direct Object. A
+/** An affirmative Repeat selecting its own procedural nominal. A
  * medication reference can instead depend on a prior administration. */
 export function nominalRepeat(action: AdviceFrame): boolean {
   const object = action.args[0];
   return action.predicate.semanticClass === "repeat" && action.force === AdviceForce.Sequence &&
     action.polarity !== AdvicePolarity.Negate && !action.modality &&
-    object?.role === AdviceArgumentRole.Object && !object.relation && !!object.span &&
-    !repeatMedicationReference(object);
+    !!object?.span && !object.relation && (selectedProcedureAmount(action) ||
+      object.role === AdviceArgumentRole.Object && !repeatMedicationReference(object));
 }
 
 export function timedNominalRepeat(action: AdviceFrame): boolean {
@@ -556,7 +556,8 @@ export function selectedReviewOnlyFollowUp(
     // Its quantity cannot discharge a full supply calculation, nor
     // does it independently license a second administration.
     const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
-    const embedded = prior && prior.end <= action.span.start && selectedRepeatObjectMeasure(action);
+    const embedded = prior && prior.end <= action.span.start &&
+      (selectedProcedureAmount(action) || selectedRepeatObjectMeasure(action));
     // Selecting a recurrence on the product resolves its Time, but
     // cannot license the embedded measure for the prior prescription.
     if (embedded && timedNominalRepeat(action)) return true;
