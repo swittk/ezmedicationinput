@@ -3927,6 +3927,60 @@ function measuredGuardOwnsDose(sign: HpsgSign, amount: TextRange): boolean {
   return false;
 }
 
+/** A fronted measurement can license an adjacent measured command
+ * when the selected predicate owns its entire administration. A free
+ * guard after a dose cannot supply this evidence. */
+function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange): boolean {
+  const s = sign.synsem, { head, valence, cont } = s;
+  const guard = valence.instructionConditionAntecedents?.[0], binding = head.dose?.actionBinding;
+  if (!guard || valence.instructionConditionAntecedents!.length !== 1 || guard.frames.length !== 1 ||
+      guard.clinicalCondition?.kind !== "measurement" || !frontedPrimaryCondition(s, guard) ||
+      !selectedConditionPredicateSign(guard) || guard.sourceStart !== sourceRange(sign).start ||
+      guard.targetEnd !== sourceRange(sign).end || valence.prn || !cont.scopeClosed ||
+      cont.clinicalAdjunct?.condition !== guard.clinicalCondition || !binding ||
+      binding.preparation || binding.administration || !binding.argument.quantity ||
+      valence.instructionActions?.length !== 1 || head.method?.headClass !== "administration") return false;
+  const action = valence.instructionActions[0];
+  return guard.frames[0] === action && binding.frame === action && !action.polarity && !action.modality &&
+    action.predicate.semanticClass === "administration" && action.args.indexOf(binding.argument) >= 0 &&
+    guard.targetStart === action.span.start && action.span.end === guard.targetEnd &&
+    guard.targetStart <= amount.start && amount.end <= guard.targetEnd;
+}
+
+/** Compare the same measured commands and the same comparisons.
+ * A separate fronted predicate for each command is more specific than
+ * a shared outer guard with the following predicate attached backwards.
+ * The other reading remains available for genuine postfix conditions. */
+export function parallelGuardOwnership(local: HpsgSign, other: HpsgSign): boolean {
+  const a = local.synsem.cont.utterance, b = other.synsem.cont.utterance;
+  if (!a || !b || a.pending || b.pending || a.members.length < 2 ||
+      a.members.length !== b.members.length || a.adjuncts?.length ||
+      !a.members[0].synsem.valence.instructionConditionAntecedents?.length) return false;
+  let displaced = false;
+  for (let i = 0; i < a.members.length; i++) {
+    const item = a.members[i], rival = b.members[i];
+    if (item.choice || rival.choice || item.daughters || rival.daughters || item.allowance || rival.allowance) return false;
+    if (i) {
+      const l = a.links[i - 1], r = b.links[i - 1];
+      if (!l?.implicit || !r?.implicit || l.kind !== r.kind || l.condition || r.condition ||
+          l.kind !== "coordination" && l.kind !== "independent") return false;
+    }
+    const command = memberSigns.get(item), competing = memberSigns.get(rival);
+    if (!command || command.synsem !== item.synsem || !competing) return false;
+    const amount = doseSource(command), reference = doseSource(competing);
+    if (!amount || !reference || reference.start !== amount.start || reference.end !== amount.end ||
+        !frontedMeasuredCommand(command, amount)) return false;
+    const guard = item.synsem.valence.instructionConditionAntecedents![0];
+    const matches = (g: HpsgClosedInstructionCondition) =>
+      g.sourceStart === guard.sourceStart && g.predicate === guard.predicate;
+    if (rival.synsem.valence.instructionConditionAntecedents?.some(matches)) continue;
+    if (!i || !b.members[i - 1].synsem.valence.instructionConditionAntecedents?.some(g =>
+        matches(g) && g.targetEnd <= g.sourceStart)) return false;
+    displaced = true;
+  }
+  return displaced;
+}
+
 function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   if (!administration(left) || !administration(right)) return false;
   const a = left.synsem.cont.utterance?.members[left.synsem.cont.utterance.members.length - 1], b = right.synsem.cont.utterance?.members[0];
@@ -3972,13 +4026,14 @@ function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
         ownsAdministrationAmount(second, link.to)) return false;
   }
   // Unmarked Amount succession cannot move a preposed condition across the
-  // preceding complete administration. The measured follow-up above
-  // already owns its local predicate. Other guards require a connector.
+  // preceding complete administration. Two fully guarded commands
+  // each keep their own predicate, as does the measured follow-up.
   for (const condition of second.synsem.valence.instructionConditionAntecedents ?? []) {
     if (!followUp && condition.clinicalGuard && condition.clinicalCondition &&
         condition.targetStart !== undefined && condition.targetEnd !== undefined &&
         condition.sourceEnd <= condition.targetStart && condition.sourceStart < to.start &&
-        condition.targetStart <= to.start && to.end <= condition.targetEnd) return false;
+        condition.targetStart <= to.start && to.end <= condition.targetEnd &&
+        !(frontedMeasuredCommand(first, from) && frontedMeasuredCommand(second, to))) return false;
   }
   return true;
 }
@@ -14608,10 +14663,52 @@ function guardedTimeWidth(sign: HpsgSign): number {
   return sourceLength(ranges, sign.tokens);
 }
 
+const GUARD_ANTECEDENTS = new Set(["instructionConditionAntecedents"]);
+const GUARD_TARGET_START = new Set(["targetStart"]);
+
+/** The delimiter can complete the predicate or prefix its consequent.
+ * An independent member must start its target at the selected Action.
+ * Keep local competition and require an earlier equally ranked witness
+ * with exactly that extent before declining a cross-member product. */
+function earlierGuardExtent(sign: HpsgSign, guard: HpsgClosedInstructionCondition, inventory: GuardLexicon): boolean {
+  const s = sign.synsem, action = s.valence.instructionActions?.[0];
+  const predicate = selectedConditionPredicateSign(guard);
+  if (!action || !predicate || guard.targetStart >= action.span.start || guard.targetEnd !== action.span.end ||
+      guard.frames.length !== 1 || guard.frames[0] !== action || s.valence.instructionActions!.length !== 1 ||
+      s.valence.instructionConditionAntecedents!.length !== 1 || !guard.clinicalGuard ||
+      sign.type !== "conditional-instruction-phrase" || sign.warnings?.length ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+      !frontedPrimaryCondition(s, guard) || predicate.type !== "medication-guard-phrase" ||
+      s.head.dose?.actionBinding?.frame !== action || member(sign).synsem !== s) return false;
+  for (const { sign: prior } of inventory[sign.span.start] ?? []) {
+    if (prior === sign) break;
+    if (!prior || prior.span.end !== sign.span.end || prior.type !== sign.type || prior.warnings?.length ||
+        prior.consumedTokenIndices.length !== sign.consumedTokenIndices.length ||
+        prior.score !== sign.score || prior.evidence.length !== sign.evidence.length) continue;
+    const other = prior.synsem, candidate = other.valence.instructionConditionAntecedents?.[0];
+    if (candidate?.targetStart !== action.span.start || candidate.predicate !== guard.predicate ||
+        candidate.clinicalCondition !== guard.clinicalCondition ||
+        other.valence.instructionConditionAntecedents!.length !== 1 ||
+        !other.valence.instructionActions?.length ||
+        selectedActionOrigin(other.valence.instructionActions[0]) !== selectedActionOrigin(action) ||
+        member(prior).synsem !== other || !frontedPrimaryCondition(other, candidate)) continue;
+    const marked = selectedConditionPredicateSign(candidate);
+    if (marked?.type !== "head-marker-phrase" || marked.span.start !== predicate.span.start ||
+        marked.span.end !== predicate.span.end + 1 ||
+        marked.tokens[marked.tokens.length - 1].sourceStart !== guard.targetStart ||
+        marked.tokens[marked.tokens.length - 1].sourceEnd > action.span.start) continue;
+    if (equalStructuredValues(s.head, other.head) && equalStructuredValues(s.cont, other.cont) &&
+        equalStructuredValues(s.nonlocal, other.nonlocal) && sameFields(s.valence, other.valence, GUARD_ANTECEDENTS) &&
+        sameFields(guard, candidate, GUARD_TARGET_START) &&
+        equalStructuredValues(ownedClinicalSourceRanges(prior), ownedClinicalSourceRanges(sign))) return true;
+  }
+  return false;
+}
 function retainsGuardedTime(sign: HpsgSign, inventory: GuardLexicon): boolean {
   const { head, valence, cont } = sign.synsem;
   const event = cont.eventSelections?.[0], guard = valence.instructionConditionAntecedents?.[0];
-  if (!guard || event && head.schedule?.duration !== undefined) return true;
+  if (!guard) return true;
+  if (event && head.schedule?.duration !== undefined) return !earlierGuardExtent(sign, guard, inventory);
   const owned = guardedTimeWidth(sign);
   if (owned < 0) return true;
   for (const { sign: other } of inventory[sign.span.start] ?? []) {
@@ -14635,8 +14732,9 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   if (starts[0]?.[0].sign?.type !== "medication-guard-phrase" || context.clinicalCache.procedureSpans?.pending?.length) return;
   const { tokens, limit } = context;
   const members: { start: number; end: number; head: HpsgSign; amount: HpsgSign; guards: HpsgSign[];
-    choice?: HpsgSign; elapsed?: HpsgSign; bound?: HpsgSign }[] = [];
-  let choices = 0, overlapping = false, measuredDirectives = 0;
+    priorEnd: number; choice?: HpsgSign; elapsed?: HpsgSign; bound?: HpsgSign }[] = [];
+  let choices = 0, overlapping = false, measuredDirectives = 0, implicit = false;
+  let priorEnd = -1;
   let start = 0;
   while (start < limit) {
     const guards: HpsgSign[] = [];
@@ -14735,9 +14833,33 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     let end = amount.span.end, furthest = 0;
     let choice: HpsgSign | undefined, elapsed: HpsgSign | undefined;
     let endpoint: HpsgSign | undefined, bound: HpsgSign | undefined;
+    let next = limit;
     while (end < limit) {
       const link = soleGuardLeaf(starts, end);
-      if (link && marker(link)?.kind === "independent") break;
+      if (link && marker(link)?.kind === "independent") {
+        next = link.span.end;
+        break;
+      }
+      // The following signed comparison supplies the next left edge.
+      // A local measured Action must close on each side. Juxtaposition
+      // still requires the ordinary utterance rule to license the join.
+      if (!choice && end > amount.span.end) {
+        const row = starts[end];
+        if (row?.[0].sign?.type === "medication-guard-phrase") {
+          next = end;
+          implicit = true;
+          break;
+        }
+        if (starts[end + 1]?.[0].sign?.type === "medication-guard-phrase" &&
+            row?.some(entry => implicitCoordinationDelimiter(entry.sign)) &&
+            row.every(({ sign }) => sign && sign.span.end === end + 1 &&
+              (sign.type === "event-coordinator-sign" || sign.type === "connector-sign" &&
+                implicitCoordinationDelimiter(sign) && !sign.synsem.valence.instructionCondition))) {
+          next = end + 1;
+          implicit = true;
+          break;
+        }
+      }
       if (end > amount.span.end) for (const { sign } of starts[end] ?? []) {
         if (sign?.type !== "connector-sign") continue;
         const edge = marker(sign);
@@ -14890,12 +15012,18 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     }
     if (furthest > tokens[end - 1].sourceEnd) return;
     if (choice) choices++;
-    members.push({ start, end, head, amount, guards, choice, elapsed, bound });
+    members.push({ start, end, head, amount, guards, choice, elapsed, bound, priorEnd });
     if (end === limit) break;
-    start = soleGuardLeaf(starts, end)!.span.end;
+    priorEnd = end;
+    start = next;
     if (start === limit) return;
   }
   if (members.length < 2 || overlapping && !choices && measuredDirectives !== members.length) return;
+  if (implicit && (choices || members.some(arm => {
+    const action = arm.head.synsem.valence.instructionActions![0];
+    return !arm.bound && !arm.elapsed || action.span.end !== tokens[arm.end - 1].sourceEnd ||
+      arm.guards.some(g => g.synsem.valence.instructionCondition?.clinicalCondition?.kind !== "measurement");
+  }))) return;
   const indications = !members[0].guards[0].synsem.valence.instructionCondition!.clinicalGuard;
   if (!choices && members.some(arm => !arm.guards[0].synsem.valence.instructionCondition!.clinicalGuard !== indications)) return;
   const localEnd = new Int32Array(limit), completeEnds = new Uint8Array(limit + 1);
@@ -14903,7 +15031,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   for (const arm of members) {
     localEnd.fill(arm.end, arm.start, arm.end);
     completeEnds[arm.end] = 1;
-    if (arm.start) localEnd[arm.start - 1] = -arm.end;
+    if (arm.start && arm.priorEnd < arm.start) localEnd[arm.start - 1] = -arm.end;
     if (choices) continue;
     if (overlapping) {
       // Both heads select this Amount and the same complete Time.
@@ -14942,7 +15070,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       selectedOperand[arm.guards[0].span.end] = arm.head.span.start;
     if (hasRoute) selectedOperand[route.span.start] = route.span.end;
   }
-  let grounded = !overlapping && members.every(arm => guardedBody[arm.start] !== 0 &&
+  let grounded = !implicit && !overlapping && members.every(arm => guardedBody[arm.start] !== 0 &&
     (!arm.start || tokens[arm.start - 2].sourceEnd <= tokens[arm.start - 1].sourceStart &&
       tokens[arm.start - 1].sourceEnd <= tokens[arm.start].sourceStart));
   if (!choices && indications && !grounded) return;
@@ -14950,7 +15078,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   // A local maximum is sufficient only after every complete alternative
   // proves the same closed Action, Event and bound. Otherwise the chart
   // resumes the unrestricted joins with all competing readings intact.
-  const bounded = !grounded && !choices && !overlapping && !indications && members.every(arm => {
+  const bounded = !implicit && !grounded && !choices && !overlapping && !indications && members.every(arm => {
     const nominal = arm.elapsed, duration = nominal?.synsem.valence.nominalArgument;
     if (!nominal || !duration?.quantity?.unit || duration.quantity.value === undefined ||
         duration.quantity.range || duration.quantity.comparator || nominal.span.start <= arm.amount.span.end ||
@@ -15017,9 +15145,11 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     // Never constrain local production. Source ownership adds across
     // disjoint independent links, before score or features break ties.
     admitsDaughters: overlapping && !choices && !indications && !context.clinicalCache.procedureIndication &&
-      members.every(arm => !!arm.elapsed) ? (left: HpsgSign, right: HpsgSign, inventory: GuardLexicon) => {
+      members.every(arm => arm.elapsed || arm.bound) ? (left: HpsgSign, right: HpsgSign, inventory: GuardLexicon) => {
         if (localEnd[left.span.start] < 0 && right.span.end === -localEnd[left.span.start])
           return retainsGuardedTime(right, inventory);
+        if (implicit && completeEnds[left.span.end] && right.span.end === localEnd[right.span.start] &&
+            !retainsGuardedTime(right, inventory)) return false;
         return !!left.span.start || left.span.end !== members[0].end || retainsGuardedTime(left, inventory);
       } : undefined,
     // The bound head and explicit Route precede every competing Event.
@@ -15108,7 +15238,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     owns(root: HpsgSign): boolean {
       if (context.clinicalCache.procedureSpans?.pending?.length || !choices && indications && root !== certifiedIndications) return false;
       const u = root.synsem.cont.utterance;
-      if (u?.kind !== "independent" || u.pending ||
+      if (!u || u.kind !== "independent" && !(implicit && u.kind === "coordination") || u.pending ||
           u.members.length !== members.length + choices || u.links.length !== u.members.length - 1) return false;
       // A predicate can appear as a shared adjunct of the very same
       // alternatives. Its scope must stop at the local phase boundary.
@@ -15154,9 +15284,18 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
               guard.predicate !== primary.predicate || guard.frames.length !== 1 ||
               selectedActionOrigin(guard.frames[0]) !== origin)) return false;
           const link = u.links[index - 1];
-          if (index && (link.kind !== (branch ? "alternative" : "independent") ||
-              link.from !== index - 1 || link.to !== index ||
-              link.sourceRange.start !== tokens[branch ? choice!.span.start : arm.start - 1].sourceStart)) return false;
+          if (index) {
+            if (link.from !== index - 1 || link.to !== index) return false;
+            if (implicit && (arm.priorEnd === arm.start ||
+                starts[arm.priorEnd]?.some(entry => implicitCoordinationDelimiter(entry.sign)))) {
+              if (link.kind !== "coordination" || !link.implicit || link.condition ||
+                  link.sourceRange.start !== (arm.priorEnd === arm.start
+                    ? tokens[arm.start - 1].sourceEnd : tokens[arm.priorEnd].sourceStart) ||
+                  link.sourceRange.end !== (arm.priorEnd === arm.start
+                    ? start : tokens[arm.priorEnd].sourceEnd)) return false;
+            } else if (link.kind !== (branch ? "alternative" : "independent") ||
+                link.sourceRange.start !== tokens[branch ? choice!.span.start : arm.start - 1].sourceStart) return false;
+          }
         }
       }
       return true;

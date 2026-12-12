@@ -1077,7 +1077,16 @@ function guardPredicateConstituent(
             if (sequence) {
               const next = finiteGuardAdministration(context, members, index + 1, markerIndex, from + marker.end);
               if (next?.amount.lexeme.end !== markerIndex) continue;
-            } else if (!completeGuardMedicationOperand(members.slice(index + 1, markerIndex), context.options)) continue;
+            } else if (!completeGuardMedicationOperand(members.slice(index + 1, markerIndex), context.options)) {
+              // A measured consequent can have its own Time and Duration.
+              // Between two measurements it cannot be part of the second
+              // variable name. Registered names were resolved above.
+              if (following.kind !== "predicate" || following.value.kind !== "measurement" ||
+                  !finiteGuardAdministration(context, members, index + 1, markerIndex, from + marker.end)) continue;
+              const prior = atom(from, delimiter)?.synsem.cont.guard?.expression;
+              if (prior?.kind === "predicate" && prior.value.kind === "measurement") return undefined;
+              continue;
+            }
             const previous = atom(from, delimiter)?.synsem.cont.guard?.expression;
             if (previous && guardFinalPredicateScope(previous, context.lexicon, context.options) !== "unresolved")
               return undefined;

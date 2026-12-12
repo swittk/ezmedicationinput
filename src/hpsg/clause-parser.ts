@@ -100,7 +100,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  ownsProcedureWeekdays, positionAgreement, guardedMemberDomains, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
+  ownsProcedureWeekdays, positionAgreement, parallelGuardOwnership, guardedMemberDomains, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -5162,6 +5162,11 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         a.consumedTokenIndices.length === context.limit) {
       if (joinsPreparatoryConjunction(a, b)) return 1;
       if (joinsPreparatoryConjunction(b, a)) return -1;
+    }
+    if (a.span.start === 0 && a.synsem.cont.utterance && b.synsem.cont.utterance &&
+        a.consumedTokenIndices.length === a.span.end) {
+      if (parallelGuardOwnership(a, b)) return 1;
+      if (parallelGuardOwnership(b, a)) return -1;
     }
     const selected = terminalQualifierRanks.get(context)?.(a, b);
     if (selected) return selected;
