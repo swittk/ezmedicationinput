@@ -2178,6 +2178,7 @@ function shareSchedule(
   if (!schedule || !hasScheduleKeys(schedule, keys) || hasScheduleKeys(target.synsem.head.schedule, keys) ||
       keys === CADENCE && target.synsem.valence.temporal?.singleDayOnset &&
         target.synsem.head.schedule?.timingReference !== "previous") return target;
+  if (keys === COURSE && successorOwnsCourse(target.synsem, donor.synsem, donor.synsem)) return target;
   const original = memberSigns.get(target)!, source = memberSigns.get(donor)!;
   let sharesTime = false;
   for (const key of keys) if ((CONTINUATION_TIME as readonly SharedScheduleKey[]).indexOf(key) >= 0) {
@@ -2441,6 +2442,16 @@ function measuredSuccessorOfImmediate(left: HpsgSynsem, right: HpsgSynsem): Text
   const range = dose.actionBinding?.argument.span ?? right.valence.temporal?.doseRanges?.[0];
   const event = left.valence.temporal?.eventAnchors?.[0];
   if (range && event && event.sourceRange.end <= range.start) return range;
+}
+
+/** A course after a new measured administration cannot turn its
+ * preceding Immediate point into a course. Check the same selected
+ * duration both inside the right clause and as a trailing adjunct. */
+function successorOwnsCourse(initial: HpsgSynsem, successor: HpsgSynsem, time: HpsgSynsem): boolean {
+  const durations = time.valence.temporal?.durations;
+  if (!durations?.length || time.head.schedule?.attachmentClass === "procedure") return false;
+  const amount = measuredSuccessorOfImmediate(initial, successor);
+  return !!amount && durations.some(duration => amount.end <= duration.sourceRange.start);
 }
 
 /** A repeated lexical Method has a new source identity; an inherited head
@@ -10786,6 +10797,7 @@ function postposedAdjunctHasLocalTiming(
         prior.synsem.valence.instructionActions?.length === 1 &&
         elapsedRepeatHead(prior.synsem.valence.instructionActions[0])) &&
       measuredAdministrationOwner(adjacent.synsem)) return true;
+  if (successorOwnsCourse(prior.synsem, adjacent.synsem, adjunct.synsem)) return true;
   // A trailing delay or occurrence maximum belongs to the
   // Repeat branch, even if its predicate has already closed.
   if (prior.choice && adjacent.choice && (selectedOccurrenceCount(adjunct) || adjunct.synsem.valence.relativeInterval) &&
