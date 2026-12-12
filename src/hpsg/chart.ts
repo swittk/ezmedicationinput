@@ -70,7 +70,10 @@ export interface HpsgLexicalClosure<TContext> {
    * phrase is attempted. Other grammars need no extra dependency pass. */
   bindArguments?(context: TContext, candidates: readonly LiveDaughter[],
     starts: readonly (readonly LiveDaughter[] | undefined)[],
-    ends: readonly (readonly LiveDaughter[] | undefined)[]): void;
+    ends: readonly (readonly LiveDaughter[] | undefined)[]): void | {
+      compareRoots(candidate: HpsgSign, incumbent: HpsgSign): number;
+      domains?: LocalChartDomains;
+    };
   /** Mark source proven by the grammar's closed local lexical constituents.
    * A typed compound may own a word without a standalone lexical analysis. */
   closedCoverage?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[],
@@ -1464,7 +1467,9 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       } else connected = proof;
     }
   }
-  if (argumentsToBind) lexicalClosure!.bindArguments!(context, argumentsToBind, byStart, byEnd);
+  // A provider can require exhaustive deduction and still license the
+  // same selected arguments. Keep that evidence through root selection.
+  const argumentsBound = argumentsToBind && lexicalClosure!.bindArguments!(context, argumentsToBind, byStart, byEnd);
   if (!connected && options.bestOnly && lexicalClosure?.lexicalRoot) {
     const best = lexicalClosure.lexicalRoot(context, byStart);
     if (best && closedRoot(best, limit)) return { best };
@@ -1472,7 +1477,9 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   // Staging serves a consumer that can stop under a declared rank bound.
   // When the lexical family already excludes that bound, execute the original
   // production in this same agenda and avoid a second execution structure.
-  for (const rule of grammar.phraseRules) if (rule.restricted?.ranking &&
+  // A complete signed dependency already bounds the required root. A
+  // weaker feature-count bound cannot discharge these lexical obligations.
+  if (!argumentsBound?.domains) for (const rule of grammar.phraseRules) if (rule.restricted?.ranking &&
       rule.restricted.ranking.memberFeatures(context, signs) !== undefined) stagedRules.add(rule);
   recordingOrder = stagedRules.size > 0;
   if (recordingOrder) for (let index = 0; index < grammar.phraseRules.length; index++)
@@ -1497,7 +1504,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   }
   const resolve = !recordingOrder && !beforeUnparsed.size && !nextAfterUnparsed.size ? lexicalClosure?.resolve : undefined;
   const lexicalDomains = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size
-    ? resolve ? independent ?? lexicalClosure?.directiveDomains?.(context, byStart)
+    ? resolve ? independent ?? argumentsBound?.domains ?? lexicalClosure?.directiveDomains?.(context, byStart)
       : lexicalClosure?.stagedDirectiveDomains?.(context, byStart) : undefined;
   const makeAcceptance = (): HpsgMotherAcceptance => {
     const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence, relations) => {
@@ -1748,7 +1755,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       sourceCoverage.set(sign, length);
       return length;
     };
-    const compare = sections?.compareRoots;
+    const compare = sections?.compareRoots ?? argumentsBound?.compareRoots;
     const prefer = (candidate: HpsgSign, incumbent: HpsgSign | undefined): boolean => {
       if (incumbent && candidate.span.start === incumbent.span.start && candidate.span.end === incumbent.span.end &&
           candidate.consumedTokenIndices.length === incumbent.consumedTokenIndices.length) {

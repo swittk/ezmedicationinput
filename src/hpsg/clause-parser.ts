@@ -19,7 +19,7 @@ import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { inferMedicationLocale } from "../locale-detection";
 import { completesProceduralIndication, parseHpsgChart, type HpsgLexicalClosure } from "./chart";
-import { canPlanNativeUnification, nativeDependencyOptions } from "./native-unification-context";
+import { canPlanNativeUnification, isNativeUnificationContext, nativeDependencyOptions } from "./native-unification-context";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { admittedActivity, eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
 import { projectHpsgSignToState } from "./projection";
@@ -2688,9 +2688,9 @@ function scheduledPreparationRun(context: HpsgClauseContext, starts: LexicalBoun
 /** A terminal support Method has its own complete Time arguments.
  * A measured preparation before the implicit sequence delimiter can
  * combine with that Method, but cannot govern a bare interior Time. */
-function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries) {
+function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
+  transfers = context.clinicalCache.preparationDestinations) {
   const { limit, tokens } = context;
-  const transfers = context.clinicalCache.preparationDestinations;
   if (transfers?.size !== 1) return;
   const [destination, binding] = transfers.entries().next().value!;
   const preparer = selectedActionOrigin(binding.frame);
@@ -2748,7 +2748,8 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries)
       if (warning && warning !== selectedActionOrigin(actions[0])) return;
       warning = selectedActionOrigin(actions[0]);
     }
-    if (!warning) return;
+    // A final implicit delimiter has no further Action to select.
+    if (!warning && marker.span.end !== limit) return;
   }
   // One selected patient Site follows the transfer. A second possible
   // recipient, an open reference or a crossing lexical sign keeps the
@@ -2953,7 +2954,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   directiveDomains(context, starts) {
     if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps) ||
         !nativeDependencyOptions(context)) return;
-    return scheduledSupport(context, starts) ?? directiveDomains(context, starts) ?? guardedDirectiveDomains(context, starts) ??
+    return directiveDomains(context, starts) ?? guardedDirectiveDomains(context, starts) ??
       (experimentalCoordinationCuts.get(context)?.membership.scope ? lexicalClosure.stagedDirectiveDomains?.(context, starts) : undefined) ??
       terminalClosedDirectiveDomain(context, starts);
   },
@@ -3325,8 +3326,34 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     }
   },
   bindArguments(context, candidates, starts, ends) {
-    if (!canPlanNativeUnification(context.deps)) return;
-    if (!nativeDependencyOptions(context)) return;
+    if (!isNativeUnificationContext(context.deps) || !nativeDependencyOptions(context)) return;
+    const native = canPlanNativeUnification(context.deps);
+    let destinations: HpsgClauseContext["clinicalCache"]["preparationDestinations"];
+    // A fully selected transfer and its separate daughters share one
+    // binding. This is a fact about the supplied signs, independent of
+    // the provider. Only native execution can suppress its fragments.
+    for (const { sign: nominal } of candidates) {
+      if (nominal?.type !== "site-sign" || starts[nominal.span.start]?.length !== 1) continue;
+      const incoming = ends[nominal.span.start];
+      if (incoming?.length !== 1 || incoming[0].sign?.type !== "dose-sign") continue;
+      const head = incoming[0].sign, binding = head.synsem.head.dose?.actionBinding;
+      if (binding?.preparation !== "amount" || !soleSequenceLink(starts[nominal.span.end])) continue;
+      for (const { sign } of ends[nominal.span.end] ?? []) {
+        if (sign?.type !== "instruction-sign" || !ownsPreparationDestination(head, nominal, sign)) continue;
+        (destinations ??= new Map()).set(nominal, binding);
+        if (native) for (const { sign: part } of ends[nominal.span.end] ?? []) {
+          if (part && sameDestinationNominal(nominal, part))
+            (context.clinicalCache.leftDependentFragments ??= new Set()).add(part);
+        }
+        break;
+      }
+    }
+    if (!native) {
+      const proof = destinations && scheduledSupport(context, starts, destinations);
+      if (proof) return { compareRoots: proof.compareRoots };
+      return;
+    }
+    if (destinations) context.clinicalCache.preparationDestinations = destinations;
     const opening = measuredOpening(context, starts);
     if (opening) {
       context.clinicalCache.measuredOpening = opening;
@@ -3391,23 +3418,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       const incoming = ends[nominal.span.start];
       if (incoming?.length !== 1 || !incoming[0].sign) continue;
       const head = incoming[0].sign, siblings = starts[head.span.start];
-      if (head.type === "dose-sign") {
-        const next = soleSequenceLink(starts[nominal.span.end]);
-        if (!next) continue;
-        const binding = head.synsem.head.dose?.actionBinding;
-        if (!binding || binding.preparation !== "amount") continue;
-        for (const { sign } of ends[nominal.span.end] ?? []) {
-          if (sign?.type === "instruction-sign" && ownsPreparationDestination(head, nominal, sign)) {
-            (context.clinicalCache.preparationDestinations ??= new Map()).set(nominal, binding);
-            for (const { sign: part } of ends[nominal.span.end] ?? []) {
-              if (part && sameDestinationNominal(nominal, part))
-                (context.clinicalCache.leftDependentFragments ??= new Set()).add(part);
-            }
-            break;
-          }
-        }
-        continue;
-      }
+      if (head.type === "dose-sign") continue;
       if (siblings?.length !== 2) continue;
       const full = siblings[siblings[0].sign === head ? 1 : 0].sign;
       if (!full || !ownsProcedureSite(context, head, full, nominal)) continue;
@@ -3438,6 +3449,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     }
     // Every local Site and form-dependent Route has now seen its sibling.
     if (procedure && closedProcedureCover(context, starts)) context.clinicalCache.closedProcedureCover = true;
+    else if (destinations) {
+      const domains = scheduledSupport(context, starts, destinations);
+      if (domains) return { compareRoots: domains.compareRoots, domains };
+    }
   }
 };
 

@@ -946,6 +946,27 @@ export function selectedReciprocalPreparation(
     codingSystemWithSnomedDefault(target) !== codingSystemWithSnomedDefault(site.coding) : Boolean(locus.routeHint);
 }
 
+/** A transfer may have closed on its actual application before the
+ * support head arrives. A local Activity qualifies that application
+ * without setting an independent cadence. Preserve competing times,
+ * explicit alternatives and any second administration. */
+export function boundApplicationSupport(a: HpsgSynsem, b: HpsgSynsem): boolean {
+  const binding = a.head.dose?.actionBinding, patient = binding?.administration;
+  if (binding?.preparation !== "amount" || !patient || patient !== a.valence.site?.actionOwner ||
+      !a.head.method?.applicationVerb || !b.head.method?.supportVerb || !b.head.schedule ||
+      b.head.dose || b.valence.site || a.valence.instructionSupports?.length ||
+      a.head.dose?.attachmentClass !== "administration" || a.cont.condition || b.cont.condition ||
+      a.cont.clinicalAdjunct || b.cont.clinicalAdjunct && !b.cont.clinicalAdjunct.programBoundary ||
+      a.valence.prn || b.valence.prn) return false;
+  const schedule = a.head.schedule;
+  if (schedule) {
+    if (!schedule.activityTiming?.length) return false;
+    for (const key in schedule)
+      if (key !== "activityTiming" && key !== "sourceRanges" && key !== "attachmentClass") return false;
+  }
+  return true;
+}
+
 /** The preparation/use mother selects its actual consumable nominal and
  * adjacent consuming head. Unknown gaps and another measured administration
  * cannot supply this complement. */
@@ -954,7 +975,7 @@ export function preparationUseDaughters(
 ): { left: HpsgSynsem; right: HpsgSynsem } | undefined {
   const dose = leftSynsem.head.dose, binding = dose?.actionBinding;
   const method = rightSynsem.head.method;
-  if (!dose || !binding?.preparation || binding.administration ||
+  if (!dose || !binding?.preparation || binding.administration && !boundApplicationSupport(leftSynsem, rightSynsem) ||
       left.span.end !== right.span.start ||
       left.consumedTokenIndices.length !== left.span.end - left.span.start ||
       right.consumedTokenIndices.length !== right.span.end - right.span.start) return undefined;
@@ -988,7 +1009,7 @@ export function preparationUseDaughters(
   const patient = leftSynsem.valence.site?.actionOwner, located = leftSynsem.head.method;
   let application: AdviceFrame | undefined;
   if (patient && located?.applicationVerb && method?.supportVerb && use &&
-      binding.preparation === "amount" && dose.attachmentClass === "procedure" &&
+      binding.preparation === "amount" && (binding.administration || dose.attachmentClass === "procedure") &&
       !rightSynsem.head.dose && !locus && !method.productFormKey && !method.doseReference &&
       !method.actionOwner && !method.sourceRanges && !rightSynsem.valence.instructionSupports?.length &&
       !leftSynsem.valence.prn && !rightSynsem.valence.prn && !leftSynsem.cont.guard && !rightSynsem.cont.guard &&
@@ -1009,6 +1030,8 @@ export function preparationUseDaughters(
       if (complete) application = patient;
     }
   }
+  // Once discharged, the Amount cannot acquire a different recipient.
+  if (binding.administration && !application) return;
   // An intervening unmeasured action retains its own arguments.
   const continuesPreparation = (action: AdviceFrame): boolean =>
     (action === local || action === application || action.predicate.semanticClass === "prepare" ||
@@ -1132,6 +1155,7 @@ export function preparationUseDaughters(
     leftSynsem = { ...leftSynsem, head: { ...leftSynsem.head, method: { ...selected,
       sourceRanges: [selected.sourceRange, method.sourceRange] } } };
   }
+  if (binding.administration) return { left: leftSynsem, right: rightSynsem };
   return { left: { ...leftSynsem, head: { ...leftSynsem.head, dose: { ...dose,
     attachmentClass: "administration", actionBinding: { ...binding, administration: application ?? use } } } }, right: rightSynsem };
 }
