@@ -367,7 +367,7 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
     // Inflect the licensed verb for this daughter. Keep the selected
     // verb family (persist, continue, remain, worsen, get worse).
     sharedAspectName(subject, suffix) {
-      const plural = /\b(?:aches|pains|cramps|chills|spasms|stools|eyes|symptoms|pimples|breakouts|hives|sores|blisters|ulcers|ha?emorrhoids|piles)$/iu.test(subject);
+      const plural = /\b(?:aches|pains|cramps|chills|spasms|palpitations|stools|eyes|symptoms|pimples|breakouts|hives|sores|blisters|ulcers|ha?emorrhoids|piles)$/iu.test(subject);
       return subject + suffix.replace(/^ (persist|continue|remain|worsen|get)s?\b/iu,
         (_, verb) => " " + verb + (plural ? "" : "s"));
     },

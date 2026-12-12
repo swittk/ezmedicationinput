@@ -136,7 +136,8 @@ function addFieldSources(parts: FhirExtension[], sources: FhirExtension[] | unde
   for (const source of quantityAnnotationExtensions(sources, "r5")) {
     // Uninterpreted repeated components retain their own occurrence; they do
     // not annotate the first independently understood component.
-    if (source.url === "component" || source.url === "predicateComponent") { parts.push(source); continue; }
+    if (source.url === "component" || source.url === "predicateComponent" ||
+        source.url === "beforeClockOption" || source.url === "afterClockOption") { parts.push(source); continue; }
     let index = -1;
     const optionalField = source.url === "normalized" || source.url === "conceptId" || source.url === "quantity";
     const translation = source.url === "translation" || source.url === "predicateTranslation";
@@ -176,6 +177,10 @@ function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
   const sourceRelation = addRelation(nested, "relation", argument.relation, argument.sourceRelationCoding);
   add(nested, valueString("text", argument.text || undefined));
   add(nested, valueString("normalized", argument.normalized));
+  if (argument.clockAlternatives) for (const option of argument.clockAlternatives) {
+    const url = option.relation === AdviceRelation.Before ? "beforeClockOption" : "afterClockOption";
+    nested.push({ ...option.source, url, valueTime: option.time });
+  }
   add(nested, valueString("conceptId", argument.conceptId));
   add(nested, valueInteger("administrationTargetCount", argument.administrationTargetCount));
   add(nested, valueCoding("coding", argument.coding));
@@ -732,6 +737,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     quantity:FhirExtension|undefined;
   const codings: FhirCoding[] = [];
   let components: AdviceArgument["components"];
+  let clockAlternatives: AdviceArgument["clockAlternatives"];
   let i18n:Record<string,string>|undefined,sourceExtensions:FhirExtension[]|undefined;
   let codingSources: FhirExtension[] | undefined;
   const fields = extension.extension;
@@ -803,6 +809,14 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
         if (value.source) (sourceExtensions ??= []).push(entry);
         break;
       }
+      case "beforeClockOption": case "afterClockOption":
+        if (entry.valueTime) {
+          const relation = entry.url === "beforeClockOption" ? AdviceRelation.Before : AdviceRelation.After;
+          const option: NonNullable<AdviceArgument["clockAlternatives"]>[number] = { relation, time: entry.valueTime };
+          if (hasFieldMetadata(entry, "valueTime")) option.source = entry;
+          (clockAlternatives ??= []).push(option);
+        } else (sourceExtensions ??= []).push(entry);
+        break;
       case "component": {
         const component = parseArgumentComponent(entry);
         if (component) (components ??= []).push(component);
@@ -824,6 +838,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
   if(extension.id!==undefined)result.sourceId=extension.id;
   if(relationCoding?.valueCoding)result.sourceRelationCoding=readCoding(relationCoding.valueCoding);
   if (components) result.components = components;
+  if (clockAlternatives) result.clockAlternatives = clockAlternatives;
   if (codingSources) for (let index = 0; index < codingSources.length; index++)
     (sourceExtensions ??= []).push(codingSources[index]);
   sourceExtensions = retainIncompleteSpanFields(spanStart, spanEnd, sourceExtensions);

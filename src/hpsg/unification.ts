@@ -1670,22 +1670,22 @@ function scheduleRefinementSynsems(
 
 /** A bare daily interval repeats every independently coordinated position.
  * The lexical daughters own both the cadence and the connective. Adjacent
- * qualifiers contribute no link, and punctuation alone never adds a dose. */
+ * qualifiers contribute no link. A plain comma joins only two clocks. */
 function bindDailyPositions(
   left: HpsgSign, right: HpsgSign, mother: HpsgSynsem
 ): HpsgSynsem {
   const schedule = mother.head.schedule;
-  if (!schedule?.timeOfDay?.length || schedule.attachmentClass === "procedure" ||
+  if (!schedule || schedule.attachmentClass === "procedure" ||
       schedule.period !== 1 || schedule.periodUnit !== FhirPeriodUnit.Day ||
       schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
       schedule.eventAlternatives?.length || schedule.offset !== undefined ||
       schedule.offsetMin !== undefined || schedule.offsetMax !== undefined) return mother;
-  const positions = schedule.timeOfDay.length + (schedule.when?.length ?? 0);
+  const positions = (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0);
   const marker = mother.cont.coordinationMarker;
   if (positions < 2 || schedule.frequency === positions ||
-      (marker ? marker.coordination !== "conjunction" : schedule.timeOfDay.length < 2)) return mother;
+      marker && marker.coordination !== "conjunction") return mother;
 
-  let daily = false, selected = 0, joined = false;
+  let daily = false, selected = 0, joined = false, lastClock = false, comma = false;
   for (const daughter of [left, right]) {
     for (const item of daughter.evidence) {
       const fields = item.scheduleFields;
@@ -1693,13 +1693,15 @@ function bindDailyPositions(
         if (item.scheduleDefault !== "daily-frequency") return mother;
         daily = true;
       }
-      if (item.coordination === "conjunction" && !item.implicitCoordination) {
-        joined = selected > 0;
+      if (item.coordination === "conjunction") {
+        comma = !!item.implicitCoordination && lastClock;
+        joined = !item.implicitCoordination && selected > 0;
       } else if (fields && (fields.indexOf("when") >= 0 || fields.indexOf("timeOfDay") >= 0)) {
-        if (!selected || joined) selected += item.conjunctivePositionCount ?? 1;
-        joined = false;
+        lastClock = fields.indexOf("timeOfDay") >= 0;
+        if (!selected || joined || comma && lastClock) selected += item.conjunctivePositionCount ?? 1;
+        joined = comma = false;
       } else if (item.lexicalCategory === "dose" || item.lexicalCategory === "method") {
-        joined = false;
+        joined = comma = lastClock = false;
       }
     }
   }

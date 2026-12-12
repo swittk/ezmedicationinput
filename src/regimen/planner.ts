@@ -1232,8 +1232,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
 
   const quantifiedAdministrationHead = (index: number): boolean => {
     const token = tokens[index];
-    if (!token || !CLAUSE_LEAD_WORDS.has(lexeme(token)) ||
-        !medicationAmountAt({ tokens, options }, index + 1)) return false;
+    if (!token || !medicationAmountAt({ tokens, options }, index + 1)) return false;
     const action = resolveMedicationInstructionAction(lexeme(token), options);
     return Boolean(action?.primaryAdministrationHead || action?.definesDose && action.administrationMethod);
   };
@@ -1735,6 +1734,16 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           get rightAfterFirstAdministration() { return rightActions().some(a =>
             a.args.some(isFirstAdministrationReference)); }
         }, rejected));
+        // A complete offset choice owns its internal OR even after earlier
+        // clocks or meals have already supplied a viable left schedule.
+        if (proposals.some(p => p.rule === 'regimen.disjunctive-event-timing') &&
+            MEAL_RELATION_BY_TOKEN.has(lexeme(tokens[site.tokenIndex - 1]))) {
+          const whole = evidence.probe(start, end);
+          if (whole.complete && whole.clause.schedule?.evidence?.some(item =>
+              item.scheduleFields && item.scheduleFields.indexOf('eventAlternatives') >= 0 &&
+              item.spans.some(span => whole.start + span.start < site.start && whole.start + span.end > site.end)))
+            proposals.push(keep('regimen.measured-event-choice', 896, 'whole.measured-event-choice', true));
+        }
       }
 
       if (site.kind === 'comma' && !procedural) {

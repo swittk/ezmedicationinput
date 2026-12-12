@@ -2422,6 +2422,7 @@
           }
         }
       ],
+      "acceptsAmount": true,
       "procedural": true,
       "realizer": "relation-duration"
     },

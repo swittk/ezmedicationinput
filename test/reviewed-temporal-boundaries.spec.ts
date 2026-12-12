@@ -4039,3 +4039,133 @@ describe("FULL6302684421 appointment, restart and clock ownership", () => {
     }
   });
 });
+
+describe("daily positions, admitted visits and infusion occupancy", () => {
+  type Member = CanonicalCourse["stages"][number]["administrations"][number];
+  const day = FhirPeriodUnit.Day;
+  const daily = { period: 1, periodUnit: day, frequency: 1 };
+  const amount = (value: number, unit = "tab"): Member => ({
+    kind: "administration", amounts: [{ quantity: { value, unit } }]
+  });
+  const forms = (course: CanonicalCourse) => {
+    const projected = projectCanonicalCourse(course);
+    return [course, fresh(projected.fhir), fresh(projected.fhirNext)];
+  };
+
+  it("keeps alternative rinse windows distinct from successive rounds and shared windows", () => {
+    for (const link of [", and", " or", ", or", "window"]) {
+      const tail = link === "window" ? "after 08:00 and before 20:00" : "before 08:00" + link + " after 20:00";
+      for (const input of views(parseSig("Rinse 10 mL for 30 seconds twice daily " + tail))) {
+        const saved = structuredClone(input);
+        for (const rounds of [["07:00", "21:00"], ["09:00", "15:00"], ["06:00", "07:30"]]) {
+          const options = { ...query, limit: 2, frequencyDefaults: { byCode: { BID: rounds }, byFrequency: { "freq:2/d": rounds } } };
+          const supply = () => calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: day });
+          const valid = link === "window" ? rounds[0] === "09:00"
+            : rounds[0] === "07:00" || link !== ", and" && rounds[0] === "06:00";
+          if (valid) {
+            const expected = rounds.map(t => "2027-01-01T" + t + ":00+00:00");
+            expect(nextDueDoses(input, options)).toEqual(expected);
+            expect(nextDueDosesDetailed(input, options).map(d => d.time)).toEqual(expected);
+            expect(supply()).toMatchObject({ totalUnits: 20, unit: "mL" });
+          } else {
+            const unresolved = expect.objectContaining({ code: "timing-required" });
+            expect(() => nextDueDoses(input, options)).toThrowError(unresolved);
+            expect(() => nextDueDosesDetailed(input, options)).toThrowError(unresolved);
+            expect(supply).toThrowError(unresolved);
+          }
+        }
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  });
+
+  it("counts coordinated clock and meal positions under the interval that governs them", () => {
+    for (const [tail, count] of [["daily at 08:00, at 12:00, and at 20:00", 3],
+      ["every 1 day before breakfast and dinner", 2]] as const) {
+      for (const input of views(parseSig("Take 1 tablet " + tail))) {
+        const repeat = importCanonicalCourse(input).stages[0].administrations[0].schedule!.recurrence!;
+        expect(repeat).toMatchObject({ ...daily, frequency: count });
+        expect(repeat.offset).toBeUndefined();
+        expect(calculateTotalUnits({ ...query, dosage: input, durationUnit: day, durationValue: 1 }).totalUnits).toBe(count);
+      }
+    }
+    expect(parseSig("Take 1 tablet once daily before breakfast and dinner").fhir[0].timing?.repeat?.frequency).toBe(1);
+  });
+
+  it("partitions the clock and bedtime independently of either breakfast offset", () => {
+    const choice = "30 minutes before or 1 hour after breakfast";
+    for (const tail of [choice + ", at 2 pm, and at bedtime", "at 2 pm, at bedtime, and " + choice]) {
+      for (const input of views(parseSig("Take 1 tablet three times daily: " + tail))) {
+        const members = importCanonicalCourse(input).stages[0].administrations;
+        expect(members.map(m => m.schedule?.recurrence?.frequency)).toEqual([2, 1, 1]);
+        for (const [i, time] of ["07:30", "09:00"].entries()) {
+          const selected = members[i + 1].choice!;
+          const options = { ...query, limit: 3, eventClock: { CM: "08:00", HS: "22:00" },
+            alternativeChoices: { [selected.groupId]: selected.branchId } };
+          expect(nextDueDoses(input, options).map(t => t.slice(11, 16))).toEqual([time, "14:00", "22:00"]);
+          expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 1, durationUnit: day }).totalUnits).toBe(3);
+        }
+      }
+    }
+  });
+
+  it("enforces fixed daily counts for equal endpoints and retains a single authored dinner clock", () => {
+    for (const maximum of [{ frequencyMax: 1 }, { periodMax: 1 }]) {
+      const base = { ...daily, ...maximum };
+      for (const input of forms({ kind: "course", stages: [{ administrations: [{ ...amount(1),
+        schedule: { recurrence: { ...base, clocks: ["08:00:00", "20:00:00"] } } }] }] })) {
+        const conflict = expect.objectContaining({ code: "frequency-clock-count-conflict" });
+        expect(() => nextDueDoses(input, query)).toThrowError(conflict);
+        expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: day })).toThrowError(conflict);
+      }
+      for (const input of forms({ kind: "course", stages: [{ administrations: [{ ...amount(1),
+        schedule: { recurrence: { ...base, clocks: ["17:30:00"], anchors: [Q628Event["After Dinner"]] } } }] }] })) {
+        expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual(["2027-01-01T17:30:00+00:00", "2027-01-02T17:30:00+00:00"]);
+        expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: day }).totalUnits).toBe(1);
+      }
+    }
+  });
+
+  const from = "2027-01-03T00:00:00Z";
+  it("checks a timestamped independent visit at its displaced instant exactly once", () => {
+    const options = { ...query, orderedAt: "2027-01-02T08:30:00Z", from };
+    for (const delayMinutes of [29, 30, 60]) {
+      const induction = { ...amount(1), schedule: { recurrence: { ...daily, clocks: ["08:30:00"],
+        courseLength: { value: 1, unit: "d", comparator: "~" as const } } } };
+      const visit = { ...amount(2), delayMinutes, schedule: { explicitEvents: ["2027-01-03T08:00:00Z"] } };
+      for (const input of forms({ kind: "course", stages: [{ administrations: [induction] }, { administrations: [visit] }] })) {
+        const expected = delayMinutes === 29 ? [] : ["2027-01-03T" + (delayMinutes === 30 ? "08:30" : "09:00") + ":00+00:00"];
+        expect(nextDueDoses(input, options)).toEqual(expected);
+        expect(nextDueDosesDetailed(input, options).map(d => d.time)).toEqual(expected);
+        expect(calculateTotalUnits({ dosage: input, ...options, durationUnit: day, durationValue: 1 }).totalUnits).toBe(2 * expected.length);
+      }
+    }
+  });
+
+  it("opens NEXT from admitted infusion occupancy under monthly and yearly limits", () => {
+    const options = { ...query, orderedAt: "2027-01-02T00:00:00Z", from };
+    for (const unit of ["mo", "a"]) {
+      const infusion: Member = { ...amount(250, "mL"), sourceMember: 0,
+        limits: [{ scope: "period", amount: { value: 250, unit: "mL" }, period: { value: 1, unit } }],
+        schedule: { explicitEvents: ["2027-01-02T08:00:00Z", "2027-01-02T20:00:00Z"],
+          recurrence: { courseLength: { value: 1, unit: "d", comparator: "~" }, occurrenceDuration: 12,
+            occurrenceDurationUnit: FhirPeriodUnit.Hour } } };
+      const course: CanonicalCourse = { kind: "course", cycleInterval: { value: 7, unit: "d" }, cycleCount: 2,
+        stages: [{ administrations: [infusion] }, { start: { anchor: "previous-phase-next-day" },
+          administrations: [{ ...amount(500, "mL"), sourceMember: 1, schedule: { recurrence: { ...daily, count: 1, clocks: ["09:00:00"] } } }] }] };
+      for (const input of forms(course)) {
+        expect(nextDueDoses(input, options)).toEqual(["2027-01-03T09:00:00+00:00"]);
+        expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 1, durationUnit: day }))
+          .toMatchObject({ totalUnits: 500, unit: "mL" });
+      }
+    }
+  });
+
+  it("retains an untimed nebulized dose and a quantified repeat lozenge", () => {
+    expect(parseSig("Take 1 tablet daily. Nebulize 2.5 mg.").fhir.map(r => r.doseAndRate?.[0].doseQuantity?.value)).toEqual([1, 2.5]);
+    for (const input of views(parseSig("อมซ้ำ 1 เม็ด หลัง 2 ชั่วโมง"))) {
+      const args = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions[0].args;
+      expect(args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    }
+  });
+});

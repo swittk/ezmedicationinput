@@ -651,6 +651,7 @@ function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?
     left.conceptId === right.conceptId &&
     preservesAdviceCoding(left.coding, right.coding) && preservesAdviceCoding(right.coding, left.coding) &&
     equalStructuredValues(left.components, right.components) &&
+    equalStructuredValues(left.clockAlternatives, right.clockAlternatives) &&
     sameArgumentQuantity(left.quantity, right.quantity, state, comparisonPath(state, path, "quantity")) &&
     (left.conceptId || left.coding?.code || left.quantity ? true : (left.normalized ?? left.text) === (right.normalized ?? right.text));
 }

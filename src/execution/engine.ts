@@ -1530,10 +1530,15 @@ function checkAdministrationRounds(dosage: CanonicalAdministration, clocks: read
   if (!limits) return;
   const before = limits.before?.map(time => normalizeClock(time)).sort();
   const after = limits.after?.map(time => normalizeClock(time)).sort();
+  // Disjoint early and late limits cannot both describe the same round.
+  // Overlapping limits still describe a shared window for every round.
+  const paired = clocks.length === 2 && before?.length === 1 && after?.length === 1 && before[0] <= after[0];
   for (let i = 0; i < clocks.length; i++) {
     const time = normalizeClock(clocks[i]);
-    if (before && (before.length !== 1 && before.length !== clocks.length || time >= before[before.length === 1 ? 0 : i]) ||
-        after && (after.length !== 1 && after.length !== clocks.length || time <= after[after.length === 1 ? 0 : i]))
+    if (limits.choices?.some(options => !options.some(option =>
+          option.relation === "before" ? time < normalizeClock(option.time) : time > normalizeClock(option.time))) ||
+        before && (!paired || i === 0) && (before.length !== 1 && before.length !== clocks.length || time >= before[before.length === 1 ? 0 : i]) ||
+        after && (!paired || i === 1) && (after.length !== 1 && after.length !== clocks.length || time <= after[after.length === 1 ? 0 : i]))
       throw new MedicationQuantityCalculationError("timing-required",
         "The default rounds do not satisfy the administration time limits. Specify compatible clocks.");
   }
@@ -3406,8 +3411,7 @@ function resolveAdministrationWindow(
         !getTimingOccurrenceCap(recurrence) && !readOccurrenceDurationRange(recurrence) &&
         !hasAuthoredQuantityRange(administration) && !hasLifetimeLimit(administration) && hasPeriodLimits(administration)) {
       const caps = executableQuantityCaps(administration, capContext);
-      if (caps.length && caps.every(cap => cap.periodUnit !== DurationUnit.Month && cap.periodUnit !== DurationUnit.Year))
-        explicitThrough = completion.explicitThrough;
+      if (caps.length) explicitThrough = completion.explicitThrough;
     }
     if (completion && !explicitThrough) {
       const fence = completion.point ? new Date(completion.end.getTime() + 1) : completion.end;
@@ -3618,7 +3622,14 @@ function independentAppointmentOpening(
   }
   const first = firstExplicitOpening(events, zone, Math.min(0, displacement), false,
     !repeat?.anchors?.length && !repeat?.activityTiming?.length, visitFloor);
-  return first && clippedAt && first.instant < clippedAt ? null : first;
+  if (first && clippedAt && first.instant < clippedAt) {
+    // Test admission in actual time. The member still owns the nominal
+    // timestamp and applies its positive displacement exactly once.
+    if (visitFloor && displacement > 0 && first.instant.getTime() + displacement >= visitFloor.getTime())
+      return first;
+    return null;
+  }
+  return first;
 }
 
 /** A dated replacement owns its calendar opening and selected clock/weekday.
@@ -5711,15 +5722,17 @@ function chronologicalCapAcceptor(
     if (rollingOccurrence && policy.occurrenceTimes) policy.occurrenceTimes.push(at);
     const through = event.quota.explicitThrough;
     if (through && !event.quota.shared && !state.rangePlan && !memberRange) {
-      // The new start is irrevocable. If the most recent cap.max admitted
-      // starts are still inside an elapsed window at the LAST opportunity,
-      // that cap bars every intervening start too. Never advance heads into
-      // the future or backdate a successor after a later rejection.
-      if (at === through.getTime() || at < through.getTime() && caps.some(cap =>
-          cap.periodUnit !== DurationUnit.Month && cap.periodUnit !== DurationUnit.Year &&
-          state.times.length >= cap.max &&
-          state.times[state.times.length - cap.max] > quantityCapWindowStart(through, cap, zone)))
-        event.quota.explicitExhausted = true;
+      // The last possible start bounds the search. Its elapsed cutoff is
+      // monotone. A clamped month or year can revisit earlier hours of the
+      // same day, so prove coverage beyond the entire cutoff day instead.
+      if (at === through.getTime() || at < through.getTime() && caps.some(cap => {
+        if (state.times.length < cap.max) return false;
+        const oldest = state.times[state.times.length - cap.max];
+        const cutoff = quantityCapWindowStart(through, cap, zone);
+        if (cap.periodUnit === DurationUnit.Month || cap.periodUnit === DurationUnit.Year)
+          return oldest >= addLocalDays(startOfLocalDay(new Date(cutoff), zone), 1, zone).getTime();
+        return oldest > cutoff;
+      })) event.quota.explicitExhausted = true;
     }
     return true;
   };

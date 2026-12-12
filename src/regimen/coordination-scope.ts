@@ -2525,15 +2525,20 @@ function partitionCoordinatedDailyMealCadence(
     const local = daughters[index];
     if (local.clockWindow || local.eventWindow || local.activityTiming?.length || local.eventAlternatives)
       return undefined;
-    if (alternativeStart !== undefined && index < alternativeStart && local.timeOfDay?.length && !local.when?.length) {
-      // An explicitly authored clock is an independent daily position just as
-      // bedtime is. It spends one share, without inheriting a meal offset.
-      const count = inferDailyOccurrenceCount({ timeOfDay: local.timeOfDay }, { includeTimesPerDaySummary: true });
-      if (count !== local.timeOfDay.length) return undefined;
-      for (const clock of local.timeOfDay) {
+    if (alternativeStart !== undefined && index < alternativeStart) {
+      // An independent daughter can carry both clocks and named events.
+      // Count each once before assigning the remainder to each option.
+      const count = inferDailyOccurrenceCount({ timeOfDay: local.timeOfDay, when: local.when },
+        { includeTimesPerDaySummary: true });
+      if (!count || count !== (local.timeOfDay?.length ?? 0) + (local.when?.length ?? 0)) return undefined;
+      for (const clock of local.timeOfDay ?? []) {
         const normalized = normalizeClock(clock);
         if (!normalized || clocks?.has(normalized)) return undefined;
         (clocks ??= new Set()).add(normalized);
+      }
+      for (const event of local.when ?? []) {
+        if (events.has(event)) return undefined;
+        events.add(event);
       }
       total += count;
       shares.push(count);
@@ -2551,16 +2556,6 @@ function partitionCoordinatedDailyMealCadence(
       if (!sameAnchorScheduleContext(schedule, local)) return undefined;
       for (const event of local.when) {
         if (!isSpecificMealTimingEvent(event) || events.has(event)) return undefined;
-        events.add(event);
-      }
-      total += local.when.length;
-    } else if (index < alternativeStart) {
-      // Reuse the existing standard daily-event owner for an independent
-      // position such as bedtime. No default clock or opportunity is invented.
-      if (inferDailyOccurrenceCount({ when: local.when }, { includeTimesPerDaySummary: true }) !== local.when.length)
-        return undefined;
-      for (const event of local.when) {
-        if (events.has(event)) return undefined;
         events.add(event);
       }
       total += local.when.length;

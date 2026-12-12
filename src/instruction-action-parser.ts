@@ -5095,7 +5095,13 @@ function referenceClocksAt(
     // choice as authored Time wording without assigning either relation to both.
     if (relativeLimits && alternative) {
       const span = rangeFor(parts, start, extent, offset);
-      return { args: [{ role: AdviceArgumentRole.Time, span,
+      const clockAlternatives: NonNullable<AdviceArgument["clockAlternatives"]> = [];
+      for (const limit of args) {
+        if (!limit.normalized || limit.relation !== AdviceRelation.Before && limit.relation !== AdviceRelation.After)
+          return undefined;
+        clockAlternatives.push({ relation: limit.relation, time: limit.normalized });
+      }
+      return { args: [{ role: AdviceArgumentRole.Time, span, clockAlternatives,
         text: input.slice(parts[start].sourceStart, parts[extent - 1].sourceEnd) }], end, extent,
         clockAlternatives: args };
     }

@@ -162,12 +162,12 @@ describe("complete typed conditions across fresh projections", () => {
   }] }] });
 
   it("uses the plural observation for chills with a shared persistence guard", () => {
-    for (const body of ["chills or fever persist", "chills persist or fever persists"]) {
+    for (const term of ["chills", "palpitations"]) for (const body of [term + " or fever persist", term + " persist or fever persists"]) {
       const parsed = parseSig("Take 1 tablet daily only when " + body);
       for (const input of views(parsed.meta.canonical.course!)) {
         const options = { ...query, frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"] } },
           evaluateCondition: (condition: Predicate) =>
-            evaluateMedicationCondition(condition, { "chills persist": true, "fever persists": false }) };
+            evaluateMedicationCondition(condition, { [term + " persist"]: true, "fever persists": false }) };
         expect(nextDueDoses(input, options)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
       }
     }

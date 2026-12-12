@@ -925,6 +925,8 @@ export function singleOccurrencePhraseRule(): HpsgLexicalRule<HpsgClauseContext>
 }
 
 function singleUnitCadence(surface: string): HpsgScheduleFeature | undefined {
+  // A list introducer can close the cadence immediately before its positions.
+  if (surface.endsWith(":")) surface = surface.slice(0, -1);
   const unit = mapFrequencyAdverb(surface) ?? mapIntervalUnit(surface);
   if (!unit) return undefined;
   const period = normalizePeriodValue(1, unit);
@@ -2396,6 +2398,10 @@ export function eventOffsetQuantityAt(
 ): EventOffsetQuantity | undefined {
   const first = context.tokens[start];
   if (!first || !quantityTokenAvailable(context, start)) return undefined;
+  // A quantity selected by EVERY is the recurrence interval. It cannot
+  // also displace the following meal by that interval.
+  if (start > 0 && EVERY_INTERVAL_TOKENS.has(normalizeTokenLower(context.tokens[start - 1])) &&
+      separatedIntervalAt(context, start - 1)) return undefined;
   const firstLower = normalizeTokenLower(first);
   const canStartWithValue =
     (first.kind === LexKind.Number && first.value !== undefined) || first.kind === LexKind.NumberRange ||

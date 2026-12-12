@@ -12,7 +12,8 @@ export function dailyClockConflict(member: CanonicalAdministration | undefined):
   const timing = member?.schedule, repeat = timing?.recurrence;
   if (!repeat?.clocks || !repeat.frequency || repeat.clocks.length <= repeat.frequency ||
       repeat.period !== 1 || repeat.periodUnit !== "d" ||
-      repeat.periodMax !== undefined || repeat.frequencyMax !== undefined ||
+      repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
+      repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
       member?.asNeeded || timing?.explicitEvents?.length) return undefined;
   const times = new Set<string>();
   for (const time of repeat.clocks) {
@@ -306,20 +307,11 @@ export function isUnshiftedSingleDailyPosition(
       timing.offsetMin === 0 && timing.offsetMax === 0);
 }
 
-/** On a single unshifted daily position the authored clock locates the
- * meal itself. A directional meal or sleep cue retains its daypart proof. */
+/** The explicit time of a single daily meal dose takes precedence over
+ * the institution's meal hours. Bedtime retains its daypart requirement. */
 export function isSingleDailyClockAnchor(anchor: EventTiming, clock: string): boolean {
   if (anchor === EventTiming["Before Sleep"]) return positionQualifiesClock(EventTiming.Night, clock);
-  const meal = MEAL_TIMING_DETAILS[anchor];
-  if (meal?.relation === "with") return true;
-  switch (meal?.meal) {
-    case "breakfast": return positionQualifiesClock(EventTiming.Morning, clock);
-    case "lunch": return positionQualifiesClock(EventTiming.Afternoon, clock) ||
-      meal.relation === "before" && positionQualifiesClock(EventTiming.Morning, clock);
-    case "dinner": return positionQualifiesClock(EventTiming.Evening, clock) ||
-      meal.relation === "before" && positionQualifiesClock(EventTiming.Afternoon, clock);
-    default: return false;
-  }
+  return isSpecificMealTimingEvent(anchor);
 }
 
 const MEAL_ORDER: Record<MealName, number> = {

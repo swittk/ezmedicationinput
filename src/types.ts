@@ -1237,6 +1237,12 @@ export interface InstructionActionSemanticComponent {
 export interface AdviceArgument {
   role: AdviceArgumentRole;
   text: string;
+  /** Alternative clock limits under a single authored Time phrase. */
+  clockAlternatives?: Array<{
+    relation: AdviceRelation.Before | AdviceRelation.After;
+    time: string;
+    source?: FhirExtension;
+  }>;
   /** Independent typed relation from this action to its argument.
    * Permits material WITH and event BEFORE to coexist on one action. */
   relation?: AdviceRelation;

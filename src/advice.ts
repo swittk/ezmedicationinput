@@ -98,6 +98,7 @@ export function preservesAdviceArgumentFacts(selected: AdviceArgument, actual: A
       !preservesAdviceCoding(selected.coding, actual.coding) ||
       !preservesAdviceCodings(selected.codings, actual.codings) ||
       !preservesAdviceCoding(selected.sourceRelationCoding, actual.sourceRelationCoding) ||
+      selected.clockAlternatives && !equalStructuredValues(selected.clockAlternatives, actual.clockAlternatives) ||
       !preservesAdviceComponents(selected.components, actual.components) ||
       !preservesAdviceTranslations(selected.i18n, actual.i18n)) return false;
   const quantity = selected.quantity;
