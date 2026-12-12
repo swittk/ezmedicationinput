@@ -2980,6 +2980,28 @@ function laterMeasuredPhase(context: HpsgClauseContext, starts: LexicalBoundarie
   return { link, head, amount, successor, schedule, stop: timing.span.end };
 }
 
+/** A clinical guard can follow a complete withholding Action.
+ * Keep every coextensive lexical reading, including a possible
+ * indication. Only an actual scoped withholding can discharge it. */
+function laterHoldCondition(context: HpsgClauseContext, starts: LexicalBoundaries, held: AdviceFrame,
+  first: HpsgSign) {
+  if (first.type !== "medication-guard-phrase" || held.predicate.semanticClass !== "withhold-administration" ||
+      !first.span.start || context.tokens[first.span.start - 1].sourceEnd !== held.span.end) return;
+  const terminal = soleSequenceLink(starts[first.span.end]);
+  if (first.span.end !== context.limit && (first.span.end + 1 !== context.limit ||
+      !terminal?.synsem.cont.instructionRelationMarkers?.[0]?.implicit)) return;
+  const condition = first.synsem.valence.instructionCondition;
+  if (!condition?.clinicalCondition || condition.sourceStart !== first.tokens[0].sourceStart ||
+      condition.sourceEnd !== first.tokens[first.tokens.length - 1].sourceEnd) return;
+  for (const { sign } of starts[first.span.start] ?? []) {
+    const reading = sign?.synsem.valence.instructionCondition;
+    if (sign?.type !== first.type || sign.span.end !== first.span.end || !reading ||
+        reading.sourceStart !== condition.sourceStart || reading.sourceEnd !== condition.sourceEnd ||
+        !equalStructuredValues(reading.clinicalCondition, condition.clinicalCondition)) return;
+  }
+  return { condition, span: first.span };
+}
+
 /** An independent Method and its own Amount form a source boundary.
  * Keep both marker transports and the local argument alternatives.
  * The selected root must re-establish the actual lexical ownership. */
@@ -3005,12 +3027,18 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   const planned = canPlanNativeUnification(context.deps);
   const phase = extent && planned && !procedure && context.clinicalCache.explicitPhaseSequence
     ? laterMeasuredPhase(context, starts, extent.following, extent.boundary) : undefined;
+  let guarded: ReturnType<typeof laterHoldCondition>;
   let choice: ReturnType<typeof weekdayChoiceExtent> = undefined;
   for (const entries of starts) for (const { sign } of entries ?? []) {
     if (!sign || sign === link) continue;
     if (sign.type === "event-coordinator-sign" && sign.span.start === end && sign.span.end === next) continue;
+    if (!procedure && sign.synsem.valence.instructionCondition) {
+      if (!planned || !extent || indicated || phase) return;
+      guarded ??= laterHoldCondition(context, starts, extent.following, sign);
+      if (!guarded || sign.span.start !== guarded.span.start) return;
+    }
     if (!procedure && (sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length ||
-        sign.synsem.valence.instructionCondition || sign.synsem.valence.instructionReferences ||
+        sign.synsem.valence.instructionReferences ||
         sign.synsem.cont.condition || sign.synsem.cont.guard || sign.synsem.cont.regimenAdjustment ||
         sign.type === "guard-marker-sign")) return;
     if (sign.synsem.cont.coordinationMarker?.coordination === "disjunction") {
@@ -3075,7 +3103,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // phrase would close it before its Time positions can separate.
   const selection = !choice && calendar?.selection && nativeDependencyOptions(context)
     ? calendar.selection : undefined;
-  const ending = phase?.link.span.start ?? (final && terminal ? terminal.span.start : context.limit);
+  const ending = guarded?.span.start ?? phase?.link.span.start ?? (final && terminal ? terminal.span.start : context.limit);
   const time = following?.args[1];
   // The Hold selects one complete Time argument. A coordinated
   // weekday group must be governed as a whole, even when only some
@@ -3108,6 +3136,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   const disjointRoute = route && !choice && !restriction?.count;
   if (disjointRoute && (!planned || !restriction || !calendar?.rejoin || indicated)) return;
   if (phase && (!partition || !restriction.covered)) return;
+  if (guarded && (!partition || !restriction.covered || !calendar?.rejoin)) return;
   // Both a form's route and an authored Route can accompany every
   // member of the selected partition. An explicit Route must also
   // keep its own source on each actual administration.
@@ -3304,7 +3333,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // them can rejoin. The preceding Site is still a single procedure.
   const joinedSite = complete && restriction && calendar?.whole ? bare : undefined;
   let shared = calendar?.rejoin || coordinated || instruction || localSite ? bare : undefined;
-  if (disjointRoute && (!bare || !sharedOn || !heldOn)) return;
+  if ((disjointRoute || guarded) && (!bare || !sharedOn || !heldOn)) return;
   const transfer = procedure && indicatedTransfer(context, starts, procedure);
   // An independent left member may itself contain selected directives.
   // Reuse their argument boundaries and verify them up to the actual join.
@@ -3368,8 +3397,33 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       for (const position of when) {
         if (restriction.target.indexOf(position) < 0) {
           if (restriction.covered) for (const day of restriction.days) if (days.indexOf(day) < 0) return false;
+          if (guarded && (b.cont.clinicalAdjunct?.conditionTarget || b.valence.prn ||
+              b.valence.instructionActions?.some(action => selectedActionOrigin(action) === following))) return false;
           other = true;
         } else {
+          if (guarded) {
+            const { condition: guard } = guarded;
+            const clinical = b.cont.clinicalAdjunct, target = clinical?.conditionTarget;
+            // The conditional carries the weekday target. The
+            // schedule itself must retain all its original days.
+            if (!equalStructuredValues(days, restriction.days) ||
+                clinical?.excludedWeekdays?.length || b.valence.prn?.enabled ||
+                !target || !equalStructuredValues(target.excludedWeekdays, restriction.held) ||
+                (target.when?.indexOf(position) ?? -1) < 0 || !target.sourceActionRanges?.some(r =>
+                  r.start === following?.span.start && r.end === following?.span.end) ||
+                target.condition?.kind !== "not" ||
+                !equalStructuredValues(target.condition.condition, guard.clinicalCondition) ||
+                !b.valence.instructionActions?.some(op => selectedActionOrigin(op) === following) ||
+                !b.cont.scopedAdministrations?.some(({ condition }) =>
+                  condition.sourceStart === guard.sourceStart &&
+                  condition.sourceEnd === guard.sourceEnd &&
+                  condition.targetStart === following?.span.start && condition.targetEnd === following?.span.end &&
+                  condition.boundWithholdingActions?.length === 1 &&
+                  selectedActionOrigin(condition.boundWithholdingActions[0]) === following)) return false;
+            bound = true;
+            selected++;
+            continue;
+          }
           if (heldOn && !targetTime) return false;
           const excluded = b.cont.clinicalAdjunct?.excludedWeekdays;
           for (const day of restriction.held) if (days.indexOf(day) >= 0) return false;
@@ -3475,6 +3529,8 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       return stop <= end && (!prefix || prefix.unrestricted(start, stop)) && (!transfer || transfer.local(start, stop)) || start >= next && local(start, stop);
     },
     admits(start: number, stop: number): boolean {
+      // A terminal delimiter can scope over the entire conditional.
+      if (guarded && (!start || start === end) && stop === guarded.span.end) return true;
       if (phase) {
         if (stop > ending) return start >= ending || start === 0 &&
           (stop === phase.link.span.end || stop === phase.stop || stop === context.limit);
@@ -3483,7 +3539,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       if (start >= next) return start === next && !calendar || local(start, stop);
       // The marked Method may select the entire measured Event or
       // its separate Time positions, with or without the final stop.
-      if (route && calendar && following && start === end &&
+      if ((route || guarded) && calendar && following && start === end &&
           (stop === first || stop === calendar.end || stop === boundary ||
             context.tokens[stop - 1].sourceEnd === following.span.end)) return true;
       if (complete && calendar && following && (start === end && stop === first || !start &&
