@@ -414,6 +414,17 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     if (sign?.synsem.valence.instructionWithholding?.some(
         h => h.target.when?.length && !h.requiresNegation && !h.adviceOnly)) targeted = true;
   }
+  function completed(sign: HpsgSign): boolean {
+    const member = cells[sign.span.start];
+    if (!member || member.start !== sign.span.start || member.end !== sign.span.end) return true;
+    // Before publishing an independent member, require its actual
+    // timing arguments. A neutral introducer must be owned by the
+    // associated temporal constraint.
+    return member.daughters.every(d => d.type === "connector-sign"
+      ? sign.synsem.valence.temporal?.constraints?.some(c =>
+        c.sourceRange.start <= tokens[d.span.start].sourceStart && c.sourceRange.end >= tokens[d.span.end - 1].sourceEnd)
+      : !d.synsem.head.schedule || realizes(d.synsem, sign.synsem, member.owner, true, true));
+  }
   const domain = {
     provisional: undefined as { signs: HpsgSign[]; discard(): void } | undefined,
     complete(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
@@ -483,6 +494,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     },
     admitsDaughters(left: HpsgSign, right: HpsgSign): boolean {
       const start = left.span.start, split = left.span.end;
+      if (!domain.provisional && (!completed(left) || !completed(right))) return false;
       if (start < begin) return split <= begin || split >= end;
       if (start >= end) return true;
       if (split >= end) return !targeted || start === begin;
