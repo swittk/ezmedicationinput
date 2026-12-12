@@ -1,0 +1,81 @@
+import { expect, it } from "vitest";
+import {
+  calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
+} from "../src";
+import type { MedicationCondition } from "../src";
+
+const pressure = "ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ดทุกเช้า 7 วัน";
+const fever = "ถ้าไข้สูงกว่า 38 ให้กิน 3 เม็ดทุกเช้า 5 วัน";
+const pulse = "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ดทุกเย็น 3 วัน";
+const temperature = "If temperature > 38, take 3 tablets every morning for 5 days";
+const evening = "If pulse < 60, take 2 tablets every evening for 3 days";
+const from = "2027-01-04T00:00:00Z";
+const query = {
+  from, orderedAt: from, timeZone: "UTC", limit: 4, eventClock: { MORN: "08:00", EVE: "18:00" },
+  durationValue: 1, durationUnit: FhirPeriodUnit.Day, evaluateCondition: () => true
+};
+
+function views(text: string, locale: string, leftover?: string) {
+  const result = parseSig(text, { locale });
+  if (leftover) expect(result.meta.leftoverText).toBe(leftover);
+  const full = toFhirR5Dosages(result.fhir, result.course);
+  return [result.meta.canonical.course, result.fhir, result.fhirNext, full].map(value => JSON.parse(JSON.stringify(value)));
+}
+
+it.each(["; ", ". ", ", ", " "])("keeps the measured guard and endpoint with each command across %j", separator => {
+  for (const locale of ["en", "th"]) {
+    const th = locale === "th";
+    const end = th ? "หรือจนกว่าจะดีขึ้น" : "or until symptoms improve";
+    const members = th ? [pressure + end, fever, pulse] :
+      ["If SBP < 90, take 1 tablet every morning for 7 days " + end, temperature, evening];
+    for (const dosage of views(members.join(separator), locale)) {
+      const saved = JSON.stringify(dosage);
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(3);
+      const names = th ? ["sbp", "ไข้", "ชีพจร"] : ["sbp", "temperature", "pulse"];
+      for (let i = 0; i < rows.length; i++) {
+        expect(rows[i]).toMatchObject({
+          predicate: { kind: "measurement", name: names[i], operation: i === 1 ? "gt" : "lt", value: [90, 38, 60][i] },
+          amounts: [{ quantity: { value: [1, 3, 2][i], unit: "tab" } }],
+          schedule: { recurrence: {
+            anchors: [i === 2 ? "EVE" : "MORN"], courseLength: { value: [7, 5, 3][i], unit: expect.stringMatching(/^(d|days)$/) }
+          } }
+        });
+        expect(rows[i].choice).toBeUndefined();
+        if (i === 0) expect(rows[i].phaseEnd).toMatchObject({ anchor: "unresolved", description: end });
+        else expect(rows[i].phaseEnd).toBeUndefined();
+      }
+      expect(() => nextDueDoses(dosage, query)).toThrow(/RelativeTime/);
+      expect(() => calculateTotalUnits({ ...query, dosage })).toThrow(/RelativeTime/);
+      expect(JSON.stringify(dosage)).toBe(saved);
+    }
+  }
+});
+
+it.each([["en", temperature, evening], ["th", fever, pulse]])(
+  "executes adjacent measured commands independently in %s", (locale, first, second) => {
+    for (const dosage of views(first + " " + second, locale)) {
+      for (const [temp, rate, expected] of [[39, 59, 5], [38, 59, 2], [39, 60, 3], [38, 60, 0]]) {
+        const evaluateCondition = (condition: MedicationCondition) => condition.kind === "measurement" &&
+          (condition.operation === "gt" ? temp > condition.value : rate < condition.value);
+        expect(calculateTotalUnits({ ...query, dosage, evaluateCondition }).totalUnits).toBe(expected);
+      }
+    }
+  });
+
+it("leaves an incomplete endpoint unresolved and retains the two preceding predicates", () => {
+  for (const dosage of views(pulse + " " + pressure + "หรือจนกว่า", "th", "หรือ จนกว่า")) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.predicate)).toMatchObject([
+      { name: "ชีพจร", value: 60 }, { name: "sbp", value: 90 }
+    ]);
+    for (const row of rows) expect(row.phaseEnd).toBeUndefined();
+  }
+});
+
+it("allows an embedded IF in a measurement name", () => {
+  for (const dosage of views("If serum IF level > 5, take 1 tablet every morning for 3 days", "en")) {
+    expect(importCanonicalCourse(dosage).stages[0].administrations[0].predicate)
+      .toMatchObject({ kind: "measurement", name: "serum if level", operation: "gt", value: 5 });
+  }
+});
