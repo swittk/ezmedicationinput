@@ -11915,7 +11915,18 @@ export const positionAgreement = {
       // Only single-event schedules can refine a daypart on either side.
       if (a.event !== true && b.event !== true &&
           (qualifiesDaypartEvent(a.event, b.event) || qualifiesDaypartEvent(b.event, a.event))) return false;
-    } else if (a.event && b.time || b.event && a.time) return false;
+    } else if (a.event && b.time || b.event && a.time) {
+      // A meal or matching daypart can modify a fixed Clock. Otherwise
+      // the two actual Times survive independently in the schedule and
+      // have the same alternating-weekday constraint as two Clocks.
+      const event = a.event ?? b.event, clock = a.event ? b.time : a.time;
+      if (!event || event === true || typeof clock !== "string") return false;
+      const range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
+      if (range ? clockHourInRange(Number(clock.slice(0, 2)), range)
+          : event !== EventTiming.Noon && event !== EventTiming["Before Sleep"]) return false;
+      for (const values of MEAL_TIMING_BY_RELATION.values())
+        for (const timing of values.values()) if (timing === event) return false;
+    }
     if (a.marker && b.marker && (a.marker.start !== b.marker.start || a.marker.end !== b.marker.end)) return true;
     return !positionUnion(a, b);
   }
@@ -11923,7 +11934,7 @@ export const positionAgreement = {
 interface UtteranceConstraint extends HpsgActiveConstraint {
   position?: WeekdayPosition;
   members: number;
-  rankMode?: 4 | 5 | 6 | 7 | 8 | 12;
+  rankMode?: 4 | 5 | 6 | 7 | 8 | 9 | 12;
   actionCount?: number;
   literalDoseRun?: LiteralDoseRun;
   hasLiteralClock?: boolean;
@@ -11953,7 +11964,7 @@ function featureMaskBound(active: HpsgActiveConstraint): number {
   // Their finite boundary masks do not bound every recipient's features.
   if (state.rankMode === 12) return Infinity;
   // Every recipient may inherit the one affirmative administration Action.
-  if (state.rankMode === 8) return state.members * 6;
+  if (state.rankMode === 8 || state.rankMode === 9) return state.members * 6;
   // Mode six conserves one actual Action across all five-field members.
   if (state.rankMode === 6) return state.members * 5 + 1;
   // Multiple/distributed heads retain the bound from actual Action operations.
@@ -12047,7 +12058,10 @@ function potentialOwnedSourceRanges(
   // utterance continuation before their ranges appear in canonical slots.
   for (const action of synsem.valence.instructionActions ?? []) {
     for (const argument of action.args) if (argument.span &&
-      (argument.role === AdviceArgumentRole.Duration || !sharedSources && argument.role === AdviceArgumentRole.Time ||
+      // Distributed affirmative heads have no intrinsic Duration.
+      // Its temporal daughter, when present, owns the source. A
+      // procedure nominal on its own supplies no clinical source.
+      (!sharedSources && (argument.role === AdviceArgumentRole.Duration || argument.role === AdviceArgumentRole.Time) ||
        argument.role === AdviceArgumentRole.Destination)) {
       coreRanges.push(argument.span);
     }
@@ -12345,16 +12359,30 @@ function multipleActionClockFeatureBound(
  * introduce a second head, a condition, a Site or an Activity.
  * Joins add their daughter counts, fusion retains the daughters, and an
  * adjunct can only fill the six slots of its existing recipients. */
-function distributedTimeFamily(context: HpsgClauseContext, signs: readonly HpsgSign[]): boolean {
+function distributedTimeFamily(context: HpsgClauseContext, signs: readonly HpsgSign[]): 8 | 9 | false {
   if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return false;
+  // A lexical Amount may have competing nominal and selected
+  // arguments. A Duration may be either a nominal or a Schedule.
+  // These affect ownership and score, but neither creates a new
+  // recipient or predicate. Keep their position agreement open.
+  let general = false;
   let owner: AdviceFrame | undefined;
   let days = false, clock = false, event = false, inRelation = false, measured = false;
   const admits = (frame: AdviceFrame): boolean => {
     if (frame.predicate.semanticClass !== "administration" || frame.force !== AdviceForce.Sequence ||
         frame.polarity || frame.relation && frame.relation !== AdviceRelation.On && frame.relation !== AdviceRelation.In ||
         !onlyDefinedFields(frame, ["predicate", "force", "args", "span", "sourceText", "relation", "sequenceIndex"])) return false;
-    for (const arg of frame.args)
-      if (arg.role !== AdviceArgumentRole.Amount && arg.role !== AdviceArgumentRole.Time) return false;
+    for (const arg of frame.args) {
+      if (arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Time) continue;
+      if (arg.role === AdviceArgumentRole.Duration && arg.quantity && arg.span && !selectedActionLocalDuration(frame) ||
+          arg.role === AdviceArgumentRole.Object && arg.span && !arg.relation && !arg.coding &&
+          !arg.codings?.length && !arg.conceptId && frame.args.some(a => a.role === AdviceArgumentRole.Amount &&
+            a.span && a.span.start >= arg.span!.start && a.span.end === arg.span!.end)) {
+        general = true;
+        continue;
+      }
+      return false;
+    }
     const origin = selectedActionOrigin(frame);
     if (owner && origin !== owner) return false;
     if (frame.relation === AdviceRelation.In) inRelation = true;
@@ -12376,10 +12404,18 @@ function distributedTimeFamily(context: HpsgClauseContext, signs: readonly HpsgS
   // complements and alternate owners throughout the ordinary inventory.
   const direct = (value: EventTiming) => DOSE_TARGET_DAYPART_CLOCK_RANGES.has(value) ||
     value === EventTiming.Noon || value === EventTiming["Before Sleep"];
-  const anchor = (a: NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"]>[number]) =>
-    onlyDefinedFields(a, ["event", "nominalEvent", "phraseRange", "sourceRange", "bare", "selectedScope", "administration"]) &&
-    a.selectedScope !== "procedure" && onlyDefinedFields(a.administration, ["head"]) &&
-    a.nominalEvent === a.event && direct(a.event);
+  const anchor = (a: NonNullable<NonNullable<HpsgSynsem["valence"]["temporal"]>["eventAnchors"]>[number]) => {
+    if (!onlyDefinedFields(a, ["event", "nominalEvent", "phraseRange", "sourceRange", "bare",
+        "selectedScope", "administration", "owner"]) || a.selectedScope === "procedure" ||
+        !onlyDefinedFields(a.administration, ["head"]) || a.nominalEvent !== a.event || !direct(a.event)) return false;
+    if (!a.owner) return true;
+    // A selected Time can retain the same Action on its anchor.
+    // Its source enters the shared projection with the other Times.
+    general = true;
+    return a.selectedScope === "administration" && admits(a.owner) && a.owner.args.some(arg =>
+      arg.role === AdviceArgumentRole.Time && arg.span?.start === a.sourceRange.start &&
+        arg.span.end === a.sourceRange.end);
+  };
   const selected = (e: HpsgEventSelection): boolean => {
     if (e.kind !== "complement" || e.representation !== "schedule" || !e.timing ||
         e.daughters.length !== 1 || e.owner && !admits(e.owner) ||
@@ -12399,8 +12435,27 @@ function distributedTimeFamily(context: HpsgClauseContext, signs: readonly HpsgS
   };
   for (const sign of signs) {
     const { head, valence: v, cont, nonlocal } = sign.synsem;
-    if (sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
-        !onlyDefinedFields(head, ["method", "route", "dose", "schedule"]) ||
+    if (sign.consumedTokenIndices.length !== sign.span.end - sign.span.start) {
+      if (sign.span.start !== 0 || !head.dose?.actionBinding || !v.instructionActions?.length ||
+          sign.consumedTokenIndices.length > sign.span.end ||
+          sign.consumedTokenIndices.some(i => i < 0 || i >= sign.span.end)) return false;
+      general = true;
+    }
+    if (v.nominalArgument) {
+      if (sign.type !== "procedure-duration-sign" || v.nominalArgument.role !== AdviceArgumentRole.Duration ||
+          !v.nominalArgument.quantity || !v.nominalArgument.span || !onlyDefinedFields(head, []) ||
+          !onlyDefinedFields(cont, []) || !onlyDefinedFields(v, ["nominalArgument"]) || nonlocal) return false;
+      general = true;
+      continue;
+    }
+    if (v.temporal?.durations || head.schedule?.duration !== undefined || head.schedule?.durationUnit !== undefined) {
+      const ds = v.temporal?.durations;
+      if (ds?.length !== 1 || ds[0].kind !== "duration" ||
+          !onlyDefinedFields(ds[0], ["kind", "sourceRange", "introducer", "relation", "selectedScope"]) ||
+          !head.schedule?.durationUnit || !head.schedule.duration) return false;
+      general = true;
+    }
+    if (!onlyDefinedFields(head, ["method", "route", "dose", "schedule"]) ||
         !onlyDefinedFields(v, ["temporal", "instructionActions", "instructionAmounts",
           "instructionWithholding", "instructionDirectives"]) ||
         !onlyDefinedFields(cont, ["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections", "instructionRelationMarkers"]) ||
@@ -12409,10 +12464,13 @@ function distributedTimeFamily(context: HpsgClauseContext, signs: readonly HpsgS
         !method(head.method) || !amount(head.dose) ||
         !onlyDefinedFields(head.route, ["code", "text", "sourceRange", "sourceRanges", "productFormKey", "attachmentClass"]) ||
         head.route?.attachmentClass === "procedure" ||
-        !onlyDefinedFields(head.schedule, ["dayOfWeek", "timeOfDay", "when", "sourceRanges", "attachmentClass"]) ||
+        !onlyDefinedFields(head.schedule, ["dayOfWeek", "timeOfDay", "when", "duration", "durationUnit", "sourceRanges", "attachmentClass"]) ||
         head.schedule?.attachmentClass === "procedure" ||
-        !onlyDefinedFields(v.temporal, ["doseRanges", "coordinationRanges", "clocks", "eventAnchors", "constraints"])) return false;
-    if (cont.coordinationMarker && cont.coordinationMarker.coordination !== "conjunction") return false;
+        !onlyDefinedFields(v.temporal, ["doseRanges", "coordinationRanges", "clocks", "eventAnchors", "constraints", "durations"])) return false;
+    if (cont.coordinationMarker && cont.coordinationMarker.coordination !== "conjunction") {
+      if (cont.coordinationMarker.coordination !== "disjunction") return false;
+      general = true;
+    }
     if (cont.instructionRelationMarkers?.length && (sign.type !== "connector-sign" ||
         sign.span.end !== context.limit || cont.instructionRelationMarkers.some(r =>
           !r.implicit || r.kind !== AdviceRelation.Then))) return false;
@@ -12463,7 +12521,8 @@ function distributedTimeFamily(context: HpsgClauseContext, signs: readonly HpsgS
       days = true;
     }
   }
-  return days && measured && (clock ? !event && !inRelation : event);
+  if (!days || !measured || !(clock || event)) return false;
+  return general || clock && (event || inRelation) ? 9 : 8;
 }
 
 /** A Time argument can extend beyond its selecting Method's current span.
@@ -12537,7 +12596,7 @@ function utteranceMemberRankBound(context: HpsgClauseContext, signs: readonly Hp
     }
     if (hasEventConnector && hasActivityDirective) return undefined;
   }
-  return distributedTimeFamily(context, signs) ? 8 : 12;
+  return distributedTimeFamily(context, signs) || 12;
 }
 /** This inventory is the completed ordinary native chart, not a token guess.
  * Every later operand of this restricted family is drawn from these leaves.
@@ -12873,15 +12932,15 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
   },
   prepareContinuation: prepareClockContinuations,
   ranking: { memberFeatures: utteranceMemberRankBound,
-    sharedSources: (signs, mode) => mode === 8 ? sharedTimeSources(signs) : undefined,
+    sharedSources: (signs, mode) => mode === 8 || mode === 9 ? sharedTimeSources(signs) : undefined,
     memberCount: active => (active as UtteranceConstraint).members, featureBound: featureMaskBound,
     ownedSourceBound: constraintOwnedSourceBound, familyOwnedSourceBound: literalActionOwnedSourceBound,
     isPending: constraintIsPending,
     scoreIncrement: UTTERANCE_SCORE_INCREMENT, evidenceIncrement: UTTERANCE_EVIDENCE_INCREMENT },
   classify(context, sign, identity, rankFeatureLimit, sharedSources): UtteranceConstraint {
     const connective = marker(sign), isAdministration = administration(sign);
-    const general = rankFeatureLimit === 8 || rankFeatureLimit === 12 || rankFeatureLimit === 6 || rankFeatureLimit === 7;
-    const rankMode = rankFeatureLimit === 4 || rankFeatureLimit === 5 || general ? rankFeatureLimit as 4 | 5 | 6 | 7 | 8 | 12 : undefined;
+    const general = rankFeatureLimit === 8 || rankFeatureLimit === 9 || rankFeatureLimit === 12 || rankFeatureLimit === 6 || rankFeatureLimit === 7;
+    const rankMode = rankFeatureLimit === 4 || rankFeatureLimit === 5 || general ? rankFeatureLimit as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined;
     const s = sign.synsem;
     const guarded = !isAdministration && !connective && guardedInstruction(sign);
     const frontedPendingRight = guarded || general && Boolean(
@@ -12979,7 +13038,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       // in this family. A missing local Day or Time cannot be inherited.
       if (right.position && (!right.position.day || !right.position.time)) return undefined;
       return make(undefined, undefined, left.members + right.members,
-        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 12 : undefined,
+        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined,
         undefined, right.pending.kind === "coordination" ? joinedLiteralDoseRun(left, right) : undefined,
         Boolean(left.hasLiteralClock || right.hasLiteralClock), right.position);
     }
@@ -12991,7 +13050,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       // excludes pause, sequence and phase-origin producers, so two known
       // same-phase Dose runs remain in one phase after this join.
       return make(undefined, undefined, left.members + right.members,
-        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 12 : undefined,
+        left.rankMode !== undefined && right.rankMode !== undefined ? Math.max(left.rankMode, right.rankMode) as 4 | 5 | 6 | 7 | 8 | 9 | 12 : undefined,
         undefined, joinedLiteralDoseRun(left, right),
         Boolean(left.hasLiteralClock || right.hasLiteralClock));
     const adjunct = !a && b ? b : a && !b ? a : b && (leftAdministration || a && weekdayProcedure(a) && eventCalendarTargets(b) ||
