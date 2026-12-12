@@ -2798,7 +2798,7 @@ function selectedTargetChoice(context: HpsgClauseContext, starts: LexicalBoundar
   const { tokens, limit } = context;
   const start = method.span.start, owners: AdviceFrame[] = [];
   const first = markers[0].span.start;
-  const operands = new Map<number, { start: number; end: number }>();
+  const operands = new Map<number, { start: number; end: number; owner: AdviceFrame }>();
   let end = method.span.end, internal = false;
   for (let i = 0; ; i++) {
     const actions = method.synsem.valence.instructionActions, head = method.synsem.head.method;
@@ -2821,7 +2821,7 @@ function selectedTargetChoice(context: HpsgClauseContext, starts: LexicalBoundar
     if (end === method.span.end || tokens[end - 1].sourceEnd !== span.end) return;
     if (!i) internal = first < end;
     if (internal && (method.span.end >= first || markers[markers.length - 1].span.end >= end)) return;
-    const interval = { start: method.span.start, end };
+    const interval = { start: method.span.start, end, owner };
     for (let j = interval.start + 1; j < end; j++) operands.set(j, interval);
     for (let j = method.span.end; j < end; j++) for (const { sign } of starts[j] ?? []) {
       if (!sign || sign.span.end > end) return;
@@ -2846,7 +2846,7 @@ function selectedTargetChoice(context: HpsgClauseContext, starts: LexicalBoundar
     method = right;
   }
   return {
-    start, internal, owners, markers,
+    start, internal, owners, markers, operands,
     admits(low: number, high: number) {
       // Keep every association of full operands. A cut inside an
       // operand cannot send its head and argument to different peers.
@@ -2900,13 +2900,14 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
         nonlocal?.scopeRequirements?.length || cont.condition || cont.guard || cont.regimenAdjustment ||
         head.method?.doseReference) return;
     const action = valence.instructionActions?.[0];
-    if (head.method?.procedureHead && action?.args.length === 1 &&
+    if ((head.method?.procedureHead || head.method?.applicationVerb) && action?.args.length === 1 &&
         action.args[0].role === AdviceArgumentRole.Site) governor = sign;
     const marker = cont.coordinationMarker;
     if (marker) {
       const span = governor?.synsem.valence.instructionActions![0].args[0].span;
       if (governor && span && marker.sourceRange && !marker.implicit && marker.sourceRange.start > span.start &&
-          (marker.sourceRange.end < span.end || span.end === tokens[sign.span.start - 1]?.sourceEnd)) {
+          (governor.synsem.head.method!.procedureHead && marker.sourceRange.end < span.end ||
+            span.end === tokens[sign.span.start - 1]?.sourceEnd)) {
         firstTarget ??= governor;
         (choices ??= []).push(sign);
       } else if (marker.coordination === "disjunction") return;
@@ -2963,14 +2964,16 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   const choice = choices && firstTarget && selectedTargetChoice(context, starts, firstTarget, choices);
   if (choices && !choice) return;
   let opening: HpsgSign | undefined;
-  // One selected patient Site follows the transfer. A second possible
-  // recipient, an open reference or a crossing lexical sign keeps the
-  // original unrestricted chart.
+  // Each application must be licensed by its own selected Site.
+  // Several patients are possible only inside the same actual choice.
+  const coordinated = choice && !choice.internal;
+  const alternatives = coordinated && choice.markers.some(link =>
+    link.synsem.cont.coordinationMarker!.coordination === "disjunction");
   let recipient: AdviceFrame | undefined;
   for (const entries of starts) for (const { sign } of entries ?? []) {
     if (!sign || sign === link) continue;
     if (sign.span.start < seam && sign.span.end > seam) return;
-    if (choice && !choice.internal && sign.span.end === choice.start &&
+    if (coordinated && sign.span.end === choice.start &&
         (sign.synsem.cont.coordinationMarker || sign.synsem.cont.instructionRelationMarkers)) {
       if (opening && opening !== sign) return;
       opening = sign;
@@ -2987,8 +2990,10 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
         !selectedActionOwnsMethod(heads[0], method) || heads[0].span.start <= preparer.span.end ||
         !heads[0].args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span)) return;
     const patient = selectedActionOrigin(heads[0]);
-    if (recipient && recipient !== patient) return;
-    recipient = patient;
+    if (alternatives) {
+      if (choice.operands.get(sign.span.end)?.owner !== patient) return;
+    } else if (recipient && recipient !== patient) return;
+    recipient ??= patient;
   }
   const bound = selected.span, patientEnd = recipient?.span.end;
   let target = seam;
@@ -3011,15 +3016,14 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     initial.link.synsem.cont.instructionRelationMarkers![0].implicit &&
     independentSuccessor(starts, initial.link) === preparer ? initial : undefined;
   const prior = recipient && incoming;
-  const coordinated = choice && !choice.internal;
-  // A selected application inside an alternative is not the unique
-  // patient of the measured transfer. Preserve the competing branches
-  // and the common support outside them.
-  const separate = coordinated && recipient && choice.markers.some(link =>
-    link.synsem.cont.coordinationMarker!.coordination === "disjunction");
-  if (separate && (!recipient || choice.owners.indexOf(recipient) < 0)) return;
+  // Without an alternative, multiple explicit applications can
+  // still introduce distinct administrations outside this domain.
+  if (!alternatives && firstTarget?.synsem.head.method?.applicationVerb) return;
   const run = incoming && scheduledPreparationRun(context, starts, preparer, bound.end, target,
-    !!recipient && !coordinated, !!separate);
+    !!recipient && !coordinated, !!alternatives && !!recipient);
+  // Procedures internal to a closed sequence can still share one
+  // neutral support. A free-standing group retains its own choices.
+  const separate = alternatives && (!!recipient || !run);
   function single(sign: HpsgSign) {
     const u = sign.synsem.cont.utterance;
     return !u ? sign.synsem : u.members.length === 1 && !u.members[0].choice && !u.members[0].allowance
@@ -3167,11 +3171,12 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     // missing application Site or transfer. A final warning cannot
     // repair missing scheduled ownership on its left.
     admitsDaughters(left: HpsgSign, right: HpsgSign): boolean {
-      if (!recipient || left.span.start || left.span.end < seam) return true;
+      if (left.span.start || left.span.end < seam) return true;
       if (separate) {
         const u = left.synsem.cont.utterance;
         return left.span.end !== seam || !!u && ownsBranches(u, false);
       }
+      if (!recipient) return true;
       const b = single(left);
       if (!b || !body(b)) return false;
       if (left.span.end === stop) return !!b.head.schedule && !!b.head.dose?.actionBinding?.administration;
