@@ -9,7 +9,7 @@ import { clinicalDaughterDomains, coordinatedDaughterDomains } from "./clinical-
 import { procedureSequenceDomains, scheduledProcedureRoot } from "./procedure-sequence-domains";
 import { guardedDirectiveDomains, postposedConditionDomains } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains } from "./directive-domains";
-import { calendarPositionAt, calendarPositionDomains, calendarPositionRoot } from "./calendar-position-domains";
+import { calendarPositionAt, positionTimeAt, calendarPositionDomains, calendarPositionRoot } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
 import type { FhirDayOfWeek, PrnReasonLookupRequest } from "../types";
 import { ScheduleConstituents } from "./schedule-constituents";
@@ -5734,6 +5734,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       }
       return {
         secondStart: right.start, after: right.end,
+        requiresRank: !direct,
         admits: (start: number, end: number) => (localBranch?.(start, end) || nativePortSpan?.(start, end) !== false) &&
           !support?.overlapsUnclosed(start, end),
         admitsMother(type: HpsgSign["type"], start: number, end: number, synsem: HpsgSynsem,
@@ -6510,10 +6511,13 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
           arg.relation === nominal?.locativeGovernor && arg.span?.start === site.tokens[1]?.sourceStart &&
           arg.span?.end === nominal?.range?.end))) return;
       const begin = site?.span.end ?? at;
-      const point = calendarPositionAt(starts, begin, limit);
-      if (!point || point.time.span.start !== begin || point.time.warnings?.length || point.daySign.warnings?.length ||
-          !emptyCalendarMarker(starts[point.time.span.end], point.daySign.span.start)) return;
-      return { site, nominal, local, begin, on: point.time.span.end, ...point };
+      const calendar = calendarPositionAt(starts, begin, limit);
+      const point = calendar ?? positionTimeAt(starts, begin);
+      if (!point || point.time.warnings?.length || calendar && (calendar.daySign.warnings?.length ||
+          !emptyCalendarMarker(starts[point.time.span.start === begin ? point.time.span.end : begin],
+            calendar.daySign.span.start))) return;
+      return { site, nominal, local, begin, on: point.time.span.end, ...point, day: calendar?.day,
+        dayEnd: calendar?.daySign.span.end, end: calendar?.end ?? point.time.span.end };
     }
     const first = position(head.span.end);
     if (!first?.site || first.nominal?.locativeGovernor !== target.relation ||
@@ -6526,13 +6530,13 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
       const at = coordinationEnd(starts, end, alternative ? "disjunction" : "conjunction");
       if (!at) break;
       const next = position(at, alternative);
-      if (!next || alternative && !next.site && !!first.clock !== !!next.clock) return;
+      if (!next || !!next.day !== !!first.day) return;
       positions.push(next);
       end = next.end;
     }
     const independent = positions.some(p => !!p.local);
-    if (positions.length === 1 || !independent && !time ||
-        independent && (positions.length !== 2 || !method.applicationVerb)) return;
+    if (positions.length === 1 || !independent && (!time || !first.day || first.time.span.start !== first.begin) ||
+        independent && (!method.applicationVerb || positions.some(p => p !== first && !p.local))) return;
     // The same recipient and weekday license a shared set of times.
     // Distinct local calendars instead need the marked dependent
     // under the full left Action, with each local time still attached.
@@ -6542,7 +6546,9 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
       end, independent,
       admits(a: number, b: number) {
         if (separate && !alternative && terminal && a >= first.end && b > end) return false;
-        if (a > start && a < first.begin && b > first.begin ||
+        // A single Time, unlike a full Day and Time argument, can
+        // still form a constituent with the nominal below its governor.
+        if (first.day && a > start && a < first.begin && b > first.begin ||
             a < start && a !== edge.end && b > start && b < first.begin ||
             a > first.begin && a < first.on && b > first.on ||
             a < first.begin && b > first.begin && b < first.on) return false;
@@ -6555,9 +6561,11 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
         const a = left.span.start, b = left.span.end, c = right.span.end;
         const { head, valence } = left.synsem;
         const current = head.dose?.actionBinding;
-        // The full lexical transfer already owns its own Destination.
-        // A projected Site cannot also stand in for the next recipient.
-        if (a === edge.head && b === edge.end && current === binding && valence.site) return false;
+        // An Event anchor can also attach above a selected anatomical
+        // Destination of the transfer. Retain this competing projection
+        // without allowing a free Site to supply the next recipient.
+        if (a === edge.head && b === edge.end && current === binding && valence.site &&
+            (!first.when || valence.site.actionOwner !== current.frame)) return false;
         // A shared calendar closes on the selected Method, with a
         // terminal marker still inside the same right constituent.
         if (!separate && (a === start && b === first.begin && c > first.end ||
@@ -6586,11 +6594,11 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
                 !independentApplicationChoice(members[0].synsem, s, link.sourceRange)) return false;
           } else if (current?.argument !== binding.argument || !current.administration ||
               selectedActionOrigin(current.administration) !== edge.next) return false;
-          if (!schedule?.dayOfWeek?.some(day => day === p.day) ||
+          if (!schedule || p.day && !schedule.dayOfWeek?.some(day => day === p.day) ||
               p.when && !schedule.when?.some(value => value === p.when) ||
               p.clock && !schedule.timeOfDay?.some(value => value === p.clock) ||
-              !schedule.sourceRanges?.some(r => r.end === tokens[p.end - 1].sourceEnd) ||
-              !schedule.sourceRanges.some(r => r.end === tokens[p.on - 1].sourceEnd)) return false;
+              !schedule.sourceRanges?.some(r => r.end === tokens[p.on - 1].sourceEnd) ||
+              p.dayEnd && !schedule.sourceRanges.some(r => r.end === tokens[p.dayEnd! - 1].sourceEnd)) return false;
           const actual = s.valence.site, expected = p.nominal ?? first.nominal;
           return actual?.range?.start === expected?.range?.start && actual?.range?.end === expected?.range?.end &&
             !!s.head.method && selectedActionOwnsMethod(p.local ?? edge.next, s.head.method);

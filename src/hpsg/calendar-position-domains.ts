@@ -500,6 +500,24 @@ export function calendarPositionRoot(context: HpsgClauseContext, starts: Daughte
   return root && positions.owns(root, dose, true) ? root : undefined;
 }
 
+/** The position can select a Clock or a single event anchor.
+ * The calendar and the application share this lexical obligation. */
+export function positionTimeAt(starts: Daughters, low: number) {
+  let time: HpsgSign | undefined, when: EventTiming | undefined, clock: string | undefined;
+  for (const { sign } of starts[low] ?? []) {
+    if (!sign) continue;
+    const t = sign.synsem.head.schedule, v = sign.synsem.valence.temporal;
+    const ev = t?.when?.length === 1 && v?.eventAnchors?.length === 1 ? t.when[0] : undefined;
+    const ct = t?.timeOfDay?.length === 1 && v?.clocks?.length === 1 ? t.timeOfDay[0] : undefined;
+    if (!ev && !ct) continue;
+    if (time || t?.dayOfWeek || t?.attachmentClass === "procedure" || t?.frequency !== undefined ||
+        sign.synsem.valence.instructionActions?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+    time = sign; when = ev; clock = ct;
+  }
+  if (!time) return;
+  return { time, when, clock };
+}
+
 export function calendarPositionAt(starts: Daughters, low: number, limit: number, sharedGovernor = false) {
   // A measured position has both a governed Day argument and a local
   // Time. Bind the same two source ranges in either constituent order.
@@ -517,23 +535,14 @@ export function calendarPositionAt(starts: Daughters, low: number, limit: number
     }
     return daySign;
   }
-  let time: HpsgSign | undefined, when: EventTiming | undefined, clock: string | undefined;
   // An overt calendar governor can be shared by the coordinated
   // positions. A following bare Day must be a complete, unique nominal.
   const bare = sharedGovernor && starts[low]?.length === 1 ? starts[low]![0].sign : undefined;
   const preceding = bare?.type === "schedule-sign" && bare.synsem.head.schedule?.dayOfWeek?.length === 1 &&
     bare.synsem.valence.temporal?.constraints?.length === 1 ? bare : governedDay(low);
-  for (const { sign } of starts[preceding?.span.end ?? low] ?? []) {
-    if (!sign) continue;
-    const t = sign.synsem.head.schedule, v = sign.synsem.valence.temporal;
-    const ev = t?.when?.length === 1 && v?.eventAnchors?.length === 1 ? t.when[0] : undefined;
-    const ct = t?.timeOfDay?.length === 1 && v?.clocks?.length === 1 ? t.timeOfDay[0] : undefined;
-    if (!ev && !ct) continue;
-    if (time || t?.dayOfWeek || t?.attachmentClass === "procedure" || t?.frequency !== undefined ||
-        sign.synsem.valence.instructionActions?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
-    time = sign; when = ev; clock = ct;
-  }
-  if (!time) return;
+  const position = positionTimeAt(starts, preceding?.span.end ?? low);
+  if (!position) return;
+  const { time, when, clock } = position;
   const daySign = preceding ?? governedDay(time.span.end);
   if (!daySign) return;
   const day = daySign.synsem.head.schedule!.dayOfWeek![0], end = preceding ? time.span.end : daySign.span.end;

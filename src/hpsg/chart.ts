@@ -45,6 +45,8 @@ interface LocalChartDomains {
   /** Keep a local link competition intact until it releases the scope
    * needed by the ranked root. */
   deferRank?: boolean;
+  /** This projection can close only under the ranked recipient scope. */
+  requiresRank?: boolean;
   /** Lexical variants offered only under a complete ownership proof. */
   provisional?: {
     signs: readonly HpsgSign[];
@@ -2610,7 +2612,11 @@ function runChartAgenda<TContext extends HpsgChartContext>(
 
   // Lexical requests run in their original order. Only ordinary agenda
   // turns have a reversible suffix from which to retry the full chart.
-  domains = lexicalDomains;
+  // A domain which needs the ranked scope cannot intersect one
+  // that defers that very scope. Preserve it with its own competition
+  // on rewind, keeping both ownership checks on their respective roots.
+  const rankDomain = goal && incident?.deferRank && lexicalDomains?.requiresRank ? lexicalDomains : undefined;
+  domains = rankDomain ? undefined : lexicalDomains;
   if (incident) {
     if (domains) {
       const outer = incident;
@@ -2638,7 +2644,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   if (observed) domains = {
     admits: () => true, owns: observed.owns, coversArguments: observed.coversArguments, unrestricted: observed.unrestricted
   };
-  const originalDomains = domains?.deferRank ? undefined : domains;
+  const originalDomains = domains?.deferRank ? rankDomain : domains;
   let ranked: LocalChartDomains | undefined;
   if (goal) {
     ranked = {
