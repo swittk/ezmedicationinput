@@ -1,3 +1,4 @@
+import { scheduleDaughterRelation } from "./schedule-relation";
 import { signedLocalIndicationAlternative } from "../instruction-action-parser";
 import { equalSynsemMeaning } from "./native-relation-admission";
 import { signedDependencyPrefixDomain } from "./signed-dependency-domain";
@@ -29,6 +30,7 @@ import { hasRegisteredLocaleDetectors, inferMedicationLocale } from "../locale-d
 import { completesProceduralIndication, parseHpsgChart, requestsLexicalBinding, type HpsgLexicalClosure } from "./chart";
 import { providerRevision } from "../native-callbacks";
 import { canPlanNativeUnification, isNativeUnificationContext, nativeDependencyOptions } from "./native-unification-context";
+import { directiveDaughterRelation } from "./directive-relation";
 import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
 import { admittedActivity, isCalendarGovernor, needsLeftEventGovernor, eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
 import { projectHpsgSignToState } from "./projection";
@@ -5575,6 +5577,14 @@ function selectedTerminalQualifiers(context: HpsgClauseContext, starts: LexicalB
 }
 
 const terminalQualifierRanks = new WeakMap<HpsgClauseContext, (left: HpsgSign, right: HpsgSign) => number>();
+function nativePhraseGrammar(context: HpsgClauseContext, grammar: HpsgGrammar<HpsgClauseContext>): boolean {
+  // Only these native productions concatenate adjacent spans and opt
+  // into retention after their own agenda-dependent checks.
+  return (grammar.phraseRules === PHRASE_RULES || grammar.phraseRules === ELAPSED_GRAMMAR.phraseRules ||
+    grammar.phraseRules === DURATION_GRAMMAR.phraseRules) &&
+    canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   fragmentDomain(context, starts) {
     const limit = Math.max(measuredConsequentBoundary(context, starts), measuredProhibitionBoundary(context, starts));
@@ -5848,13 +5858,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         sign.synsem.cont.coordinationMarker?.implicit || !hasOpenConstituentValence(sign))) return true;
     return false;
   },
-  adjacentSpans(context, grammar) {
-    // Ordinary and staged mothers span their adjacent daughters. Only
-    // lexical Methods or inherited schedule slots can request interiors.
-    return (grammar.phraseRules === PHRASE_RULES || grammar.phraseRules === ELAPSED_GRAMMAR.phraseRules ||
-      grammar.phraseRules === DURATION_GRAMMAR.phraseRules) &&
-      canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
-  },
+  retainsDeductions: nativePhraseGrammar,
+  adjacentSpans: nativePhraseGrammar,
   closedCoverage(context, starts, coverage) {
     if (context.clinicalCache.accompanimentEventLexemes) bindAccompanimentCounts(context, starts);
     if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
@@ -8834,6 +8839,11 @@ function closedUniformCoordinationTail(left: HpsgSign, right: HpsgSign): boolean
 }
 
 const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
+  daughterRelation(context) {
+    const directive = directiveDaughterRelation(context);
+    const schedule = scheduleDaughterRelation(context);
+    return directive && schedule ? [directive, schedule] : directive ?? schedule;
+  },
   id: "hpsg.phrase.unify-adjacent",
   outside(context, byStart) {
     if (context.clinicalCache.closedProcedureCover || !canPlanNativeUnification(context.deps) ||

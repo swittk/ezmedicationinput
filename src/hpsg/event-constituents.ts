@@ -41,7 +41,7 @@ import {
 } from "./event-lexicon";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./nominal-coordination";
 import {
-  lexicalSign, type HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgMotherAcceptance,
+  lexicalSign, type HpsgDaughterRelation, type HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgMotherAcceptance,
   type HpsgSynsem, type HpsgClockDaughter, type HpsgType, type HpsgScheduleFeature, type HpsgSiteFeature, type HpsgConditionFeature
 } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
@@ -1030,6 +1030,8 @@ function eventMother(context: HpsgClauseContext, acceptMother: HpsgMotherAccepta
   const requirements = [...(left.synsem.nonlocal?.scopeRequirements ?? []),
     ...(right.synsem.nonlocal?.scopeRequirements ?? [])];
   if (requirements.length) synsem.nonlocal = { scopeRequirements: [...new Set(requirements)] };
+  const prior = acceptMother?.retained?.();
+  if (prior !== undefined) return prior || undefined;
   if (acceptMother && !acceptMother(type, left.span.start, right.span.end, synsem,
       left.tokens.length + right.tokens.length, left.score + right.score + 8,
       left.evidence.length + right.evidence.length + 1)) return undefined;
@@ -2248,22 +2250,104 @@ function ordinaryEventDaughter(sign: HpsgSign): boolean {
     !(event.kind === "phrase" && event.selection.representation === "condition");
 }
 
-/** The only untyped right inputs the Event grammar can select. Reuse
- * these necessary capabilities in the chart's daughter postings. */
+/** An Event governor and its complement must share a construction.
+ * Each bit names a slot the right daughter can supply. Preserve every
+ * role on ambiguous signs, including clinical readings without Event
+ * syntax. Exact lexical selection stays with the original production. */
+const enum EventSlot {
+  Head = 1, Nominal = 2, Phrase = 4, Connector = 8, HeadList = 16,
+  ComplementList = 32, Displacement = 64, Clock = 128,
+  Site = 256, Amount = 512, Constraint = 1024, Action = 2048, Actions = 4096
+}
+
+/** These are the same clinical obligations for an indexed and a
+ * directly invoked production. A bare site retains its own selection. */
+function clinicalEventSlots(value: HpsgEventSyntax): number {
+  let slots = EventSlot.Site;
+  if (value.kind === "head" && value.heads.length === 1) {
+    const h = value.heads[0];
+    const directed = h.relation === "before" || h.relation === "after";
+    if (directed && !h.quantity && !h.recurring && !h.cadence) slots |= EventSlot.Amount;
+    if (h.argumentRelation === AdviceRelation.On && !h.relation) slots |= EventSlot.Constraint;
+    if (directed || h.relation === "without") slots |= EventSlot.Action;
+  } else if (value.kind === "connector") slots |= EventSlot.Action;
+  else if (value.kind === "phrase" && value.selection.daughters.every(d => d.relation === "without"))
+    slots |= EventSlot.Actions;
+  return slots;
+}
+
+function clinicalEventSupply(sign: HpsgSign, context?: HpsgClauseContext): number {
+  const { head, valence } = sign.synsem;
+  const count = valence.instructionActions?.length;
+  let slots = !count ? 0 : count === 1 ? EventSlot.Action : EventSlot.Actions;
+  if (valence.site?.range && !head.method && !head.dose && !head.schedule) slots |= EventSlot.Site;
+  if (valence.temporal?.constraints?.length) slots |= EventSlot.Constraint;
+  const ranges = valence.temporal?.doseRanges;
+  if (head.dose && !head.method && ranges?.length === 1 &&
+      (!context || ranges[0].start === context.tokens[sign.span.start].sourceStart)) slots |= EventSlot.Amount;
+  return slots;
+}
+
 function implicitEventDaughter(sign: HpsgSign): boolean {
-  const { head, valence, cont } = sign.synsem;
-  return !cont.eventSyntax && Boolean(
-    valence.site?.range && !head.method && !head.dose && !head.schedule ||
-    head.dose && !head.method && valence.temporal?.doseRanges?.length === 1 ||
-    valence.temporal?.constraints?.length ||
-    valence.instructionActions?.length
-  );
+  return !sign.synsem.cont.eventSyntax && !!clinicalEventSupply(sign);
+}
+
+function eventDemand(sign: HpsgSign): number {
+  const value = sign.synsem.cont.eventSyntax;
+  if (!value) return 0;
+  if (value.kind === "clock-reference") return value.link ? EventSlot.Clock : EventSlot.Connector;
+  const clinical = clinicalEventSlots(value);
+  switch (value.kind) {
+    case "modifier": return clinical | EventSlot.Nominal;
+    case "head": return clinical | EventSlot.Head | EventSlot.Nominal | EventSlot.Phrase | EventSlot.HeadList;
+    case "measure": return clinical | EventSlot.Head | EventSlot.HeadList | EventSlot.Phrase |
+      (value.quantity.bound ? EventSlot.Nominal : 0) |
+      (!value.quantity.ranged && licensesTrailingEventOffset(value.quantity) ? EventSlot.Clock : 0);
+    case "connector": return clinical | EventSlot.Nominal | EventSlot.Phrase | EventSlot.Head |
+      (LIST_SEPARATORS.has(value.connector) ? EventSlot.Connector : 0);
+    case "phrase": return clinical | EventSlot.Nominal | EventSlot.Phrase |
+      EventSlot.ComplementList | EventSlot.Displacement;
+    case "nominal": return clinical | EventSlot.Nominal | EventSlot.Phrase | EventSlot.ComplementList;
+    case "tail": return clinical;
+  }
+}
+
+/** Project the bound once for the signed measure. Whole unmarked
+ * days belong to Course and cannot supply a trailing displacement. */
+function eventSupply(context: HpsgClauseContext, sign: HpsgSign): number {
+  const value = sign.synsem.cont.eventSyntax;
+  // An open reference can select a lexical Clock even if that sign
+  // also carries Event syntax. Keep both roles for the same daughter.
+  const clock = sign.type === "schedule-sign" && !sign.construction &&
+    sign.synsem.valence.temporal?.clocks?.length === 1 ? EventSlot.Clock : 0;
+  return clock | (value ? syntacticEventSupply(value) : clinicalEventSupply(sign, context));
+}
+
+function syntacticEventSupply(value: HpsgEventSyntax): number {
+  switch (value.kind) {
+    case "head": return EventSlot.Head;
+    case "nominal": return EventSlot.Nominal;
+    case "phrase": return EventSlot.Phrase;
+    case "connector": return EventSlot.Connector;
+    case "tail": return value.daughter.kind === "head" ? EventSlot.HeadList : EventSlot.ComplementList;
+    case "measure": return licensesTrailingEventOffset(value.quantity) ? EventSlot.Displacement : 0;
+    default: return 0;
+  }
+}
+
+function eventDaughterRelation(context: HpsgClauseContext): HpsgDaughterRelation {
+  return {
+    left: eventDemand,
+    right: sign => eventSupply(context, sign),
+    admits: (left, right) => !!((left as number) & (right as number))
+  };
 }
 
 /** All alternatives live in the main chart. Head/complement, coordinator/tail,
  * and shared-relation constructions produce actual typed daughter graphs. */
 export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.event.constituents",
+  daughterRelation: eventDaughterRelation,
   daughterKeys: [
     { left: ordinaryEventDaughter, right: ordinaryEventDaughter },
     { left: ordinaryEventDaughter, right: implicitEventDaughter },
@@ -2313,28 +2397,8 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         return eventMother(context, acceptMother, left, right, "event-complement-phrase",
           { kind: "measured-clock", clock: { ...clock, sourceRange: span, arguments: [argument] } }, "right");
       }
-      if (!implicitEventDaughter(right)) return undefined;
-      const rs = right.synsem;
-      if (rs.valence.site?.range && !rs.head.method && !rs.head.dose && !rs.head.schedule) {
-        return combineEventLeftWithClinicalRight(context, left, right, l, acceptMother);
-      }
-      if (l.kind === "head" && l.heads.length === 1) {
-        const h = l.heads[0];
-        if ((h.relation === "before" || h.relation === "after") && !h.quantity && !h.recurring && !h.cadence &&
-            rs.head.dose && !rs.head.method &&
-            rs.valence.temporal?.doseRanges?.length === 1 &&
-            rs.valence.temporal.doseRanges[0].start === context.tokens[right.span.start].sourceStart ||
-            h.argumentRelation === AdviceRelation.On && !h.relation && rs.valence.temporal?.constraints?.length ||
-            (h.relation === "before" || h.relation === "after" || h.relation === "without") &&
-            rs.valence.instructionActions?.length === 1) {
-          return combineEventLeftWithClinicalRight(context, left, right, l, acceptMother);
-        }
-      } else if (l.kind === "connector" && rs.valence.instructionActions?.length === 1 ||
-          l.kind === "phrase" && l.selection.daughters.every(daughter => daughter.relation === "without") &&
-          (rs.valence.instructionActions?.length ?? 0) > 1) {
-        return combineEventLeftWithClinicalRight(context, left, right, l, acceptMother);
-      }
-      return undefined;
+      if (!(clinicalEventSlots(l) & clinicalEventSupply(right, context))) return undefined;
+      return combineEventLeftWithClinicalRight(context, left, right, l, acceptMother);
     }
     if (l.kind === "head" && r.kind === "nominal") {
       const head = l.heads[0];

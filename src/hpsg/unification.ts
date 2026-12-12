@@ -7544,7 +7544,7 @@ function calendarCommandLink(cont: HpsgSynsem["cont"], start: number, end: numbe
 
 /** A complete calendar still selects its actual administration.
  * Generic Action sequencing cannot discharge that target. */
-function pendingMedicationCalendarTarget(sign: HpsgSign, following?: HpsgSign): boolean {
+export function pendingMedicationCalendarTarget(sign: HpsgSign, following?: HpsgSign): boolean {
   const synsem = sign.synsem;
   // A measured withholding head still owes its selected weekday. It must
   // close that Time before the separate Dose can select a calendar target.
@@ -7697,7 +7697,7 @@ function explicitWarningList(marker: HpsgSign, daughter: HpsgSign): boolean {
 /** A flow rate and an administration duration are dependents of an Amount,
  * not scalar doses. A bare argument may carry its local separator until
  * the complementary Amount is actually selected. */
-function administrationMeasure(s: HpsgSynsem): boolean {
+export function administrationMeasure(s: HpsgSynsem): boolean {
   if (s.head.method || s.head.route || s.valence.site || s.valence.prn ||
       s.valence.instructionActions?.length || s.cont.utterance || s.cont.condition || s.cont.guard) return false;
   const amount = s.head.dose, schedule = s.head.schedule;
@@ -7752,51 +7752,54 @@ function localMeasureArgument(marked: HpsgSign, owner: HpsgSign, before: boolean
     coordinationMarker: undefined, instructionRelationMarkers: undefined } } };
 }
 
-function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): boolean {
+/** A selected implicit boundary is either an utterance separator or
+ * the final edge of a closed guard. Only a free marker can look left. */
+export const enum BoundaryTiming {
+  Open = 0, Administration = 1, Schedule = 2, Recurring = 4,
+  Independent = Administration | Schedule | Recurring
+}
+
+export function implicitScheduleBoundary(marker: HpsgSign, before: boolean): BoundaryTiming {
   const links = marker.synsem.cont.instructionRelationMarkers;
-  if (!links?.length) return false;
+  if (!links?.length) return BoundaryTiming.Open;
   const carried = marker.type !== "connector-sign";
-  const edge = carried ? marker.tokens[marker.tokens.length - 1] : undefined;
-  if (carried && (!edge || marker.span.end !== daughter.span.start)) return false;
-  let hasImplicitThen = false;
-  for (let i = 0; i < links.length; i++) {
-    const link = links[i];
+  if (carried && !before) return BoundaryTiming.Open;
+  for (const link of links) {
     if (link.kind !== AdviceRelation.Then || !link.implicit) continue;
-    if (carried) {
-      // A closed guard or exclusion can retain its actual final delimiter.
-      // That independent boundary still selects an utterance daughter; it
-      // cannot attach a following Time backwards through ordinary unification.
-      if (link.sourceRange.start !== edge!.sourceStart || link.sourceRange.end !== edge!.sourceEnd) continue;
-      const coordination = marker.synsem.cont.coordinationMarker;
-      if (coordination?.sourceRange?.start === link.sourceRange.start &&
-          coordination.sourceRange.end === link.sourceRange.end) continue;
-    }
-    hasImplicitThen = true;
-    break;
-  }
-  if (!hasImplicitThen || !carried && explicitWarningList(marker, daughter)) return false;
-  const synsem = daughter.synsem;
-  if (carried) {
-    // Only a completed administration guard/exclusion closes the earlier
-    // recipient to a later independent Time. A modifier's delimiter has no
-    // recipient of its own, and a complete next administration is not a Time.
+    const coordination = marker.synsem.cont.coordinationMarker;
+    if (!carried) return coordination ? BoundaryTiming.Administration : BoundaryTiming.Independent;
+    const edge = marker.tokens[marker.tokens.length - 1];
+    if (!edge || link.sourceRange.start !== edge.sourceStart || link.sourceRange.end !== edge.sourceEnd ||
+        coordination?.sourceRange?.start === link.sourceRange.start &&
+        coordination.sourceRange.end === link.sourceRange.end) continue;
     const owner = marker.synsem, adjunct = owner.cont.clinicalAdjunct;
-    if (!owner.head.dose || !(owner.cont.scopeClosed ||
-        adjunct?.excludedWeekdays?.length || adjunct?.excludedDates?.length) ||
-        synsem.head.method || synsem.head.dose || synsem.valence.instructionActions?.length) return false;
-    // Maximum-only schedules carry constraints, not an occurrence position
-    // or cadence; their existing constraint construction still owns admission.
-    return hasRecurringTiming(synsem.head.schedule);
+    if (owner.head.dose && (owner.cont.scopeClosed ||
+        adjunct?.excludedWeekdays?.length || adjunct?.excludedDates?.length)) return BoundaryTiming.Recurring;
   }
+  return BoundaryTiming.Open;
+}
+
+/** The administration and its own schedule cannot be taken as ordinary
+ * modifiers of a sequence boundary. A nested procedure retains its Time. */
+export function independentTiming(synsem: HpsgSynsem): BoundaryTiming {
+  if (synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
+      synsem.head.method?.headClass === "administration") return BoundaryTiming.Administration;
+  if (!synsem.head.schedule ||
+      synsem.valence.instructionActions?.some(action => nestedProcedureTiming(synsem, action)) ||
+      synsem.cont.eventSelections && synsem.cont.eventSelections.length > 1 && selectedProcedureActivities(synsem)) return BoundaryTiming.Open;
+  return !synsem.head.method && !synsem.head.dose && !synsem.valence.instructionActions?.length &&
+    hasRecurringTiming(synsem.head.schedule) ? BoundaryTiming.Recurring : BoundaryTiming.Schedule;
+}
+
+function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): boolean {
+  const edge = implicitScheduleBoundary(marker, marker.span.end === daughter.span.start);
+  if (!edge) return false;
+  const synsem = daughter.synsem;
+  if (edge === BoundaryTiming.Recurring) return !!(edge & independentTiming(synsem));
+  if (explicitWarningList(marker, daughter)) return false;
   if (marker.tokens.length === 1 && (marker.tokens[0].original === "," || marker.tokens[0].original === ";") &&
       administrationMeasure(synsem)) return false;
-  // A procedure's own temporal complement closes with its action. It
-  // contributes no independent schedule at an utterance boundary.
-  if (synsem.head.schedule && !marker.synsem.cont.coordinationMarker &&
-        !synsem.valence.instructionActions?.some(action => nestedProcedureTiming(synsem, action)) &&
-        !(synsem.cont.eventSelections && synsem.cont.eventSelections.length > 1 && selectedProcedureActivities(synsem)) ||
-      synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
-      synsem.head.method?.headClass === "administration") return true;
+  if (edge & independentTiming(synsem)) return true;
   const actions = synsem.valence.instructionActions;
   if (actions) for (let i = 0; i < actions.length; i++) {
     const action = actions[i];
@@ -10526,6 +10529,14 @@ export function combineSigns(
       lacksPreparedAdministration(prepared.selectedLeft, prepared.selectedRight)) return undefined;
   if (ordinary && fixedWeekdayPositionConflict(prepared.selectedLeft, prepared.selectedRight) &&
       canPlanNativeUnification(context)) return undefined;
+  if (acceptMother?.retained && !projectClosedProgram) {
+    const retained = acceptMother.retained();
+    if (retained !== undefined) {
+      if (retained && temporal && !prepared.refined && prepared.selectedLeft === ls && prepared.selectedRight === rs)
+        temporal.record(left, right, retained);
+      return retained || undefined;
+    }
+  }
   const rawSynsem = ordinary
     ? unifySynsem(prepared.selectedLeft, prepared.selectedRight, context)
     : combineSpecialOperation(selectedConstruction, left, right, target, nonHead, leftHeads,

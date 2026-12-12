@@ -1,7 +1,11 @@
 import { compareAgendaOrder, pairAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
-import type { HpsgActiveConstraint, HpsgGrammar, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
+import { DaughterRelationIndex } from "./daughter-relation";
+import type { HpsgDaughterRelation, HpsgActiveConstraint, HpsgGrammar, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
 import { equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
 import { HPSG_TYPE_SYSTEM } from "./type-system";
+
+export type ForestDaughterRelations<TContext> = Map<HpsgPhraseRule<TContext>,
+  HpsgDaughterRelation | readonly HpsgDaughterRelation[]>;
 
 interface ConstraintEdge {
   left: ConstraintNode; right: ConstraintNode;
@@ -81,7 +85,8 @@ export function completeSpanPaths<T>(
 export function constraintForest<TContext>(context: TContext, grammar: HpsgGrammar<TContext>,
   stagedRules: ReadonlySet<HpsgPhraseRule<TContext>>, native: HpsgSign[], limit: number,
   compare: CompareDerivation, orders: WeakMap<HpsgSign, SignAgendaOrder>, projectRootRanks = false,
-  admits?: (start: number, end: number) => boolean, deferredLeaves?: ReadonlySet<HpsgSign>) {
+  admits?: (start: number, end: number) => boolean, deferredLeaves?: ReadonlySet<HpsgSign>,
+  relations?: ForestDaughterRelations<TContext>) {
   const stats = { filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, goalNodes: 0, restarts: 0,
@@ -91,6 +96,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
 
   function buildFamily(rule: HpsgPhraseRule<TContext>, ruleIndex: number) {
     const production = rule.restricted!;
+    const relation = relations?.get(rule);
     const output: HpsgSign[] = [];
     const features = production.ranking?.memberFeatures(context, native);
     const spanStride = limit + 1;
@@ -500,6 +506,27 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         ? new Array<LiveValue[] | undefined>(nodes.length) : undefined;
       let detachedStarts: (LiveValue[] | undefined)[] | undefined;
       let detachedEnds: (LiveValue[] | undefined)[] | undefined;
+      // Resolve constraints on the live operands, including partners
+      // outside the compiled incidence graph. No deferred Work or active
+      // product is created for an impossible binding. The pair agenda
+      // orders every surviving construction before rule.combine executes.
+      const index = relation && new DaughterRelationIndex<LiveValue>(relation);
+      function connect(value: LiveValue, entries: LiveValue[], onLeft: boolean,
+        mother?: ConstraintNode, onlyNative = false) {
+        if (index) index.select(value.sign, onLeft, entries, post);
+        else post(entries);
+        function post(group: LiveValue[]) {
+          const length = group.length;
+          for (let i = 0; i < length; i++) {
+            const neighbor = group[i];
+            if (!neighbor.live || onlyNative && !neighbor.node.leaf ||
+                !onLeft && neighbor.nativePrior && !value.node.leaf) continue;
+            const left = onLeft ? neighbor : value, right = onLeft ? value : neighbor;
+            if (mother) schedule(left, right, mother);
+            else offer(left, right);
+          }
+        }
+      }
       function deliver(value: LiveValue, nativePrior: boolean, active: (LiveValue[] | undefined)[]) {
         const node = value.node;
         for (let e = node.asRight; e; e = e.nextRight) {
@@ -510,16 +537,14 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             e.nextLeft = e.left.asLeft; e.left.asLeft = e;
           }
           const prior = active[e.left.id];
-          if (prior) for (const left of prior) if (left.live) schedule(left, value, e.mother!);
+          if (prior) connect(value, prior, true, e.mother!);
         }
         for (let e = node.asLeft; e; e = e.nextLeft) {
           if (node.leaf && !e.right.leaf) {
             e.nextRight = e.right.asRight; e.right.asRight = e;
           }
           const following = active[e.right.id];
-          if (following) for (const right of following) {
-            if (right.live && (!right.nativePrior || node.leaf)) schedule(value, right, e.mother!);
-          }
+          if (following) connect(value, following, false, e.mother!);
         }
         if (nativePrior) value.nativePrior = true;
         (active[node.id] ??= []).push(value);
@@ -533,10 +558,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           deliver(value, Boolean(nativeOnly), domains!);
           // Only earlier disconnected partners need dynamic composition.
           const before = detachedEnds?.[start], after = detachedStarts?.[end];
-          if (before) for (const prior of before)
-            if (!nativeOnly || prior.node.leaf) offer(prior, value);
-          if (after) for (const following of after)
-            if (!following.nativePrior || value.node.leaf) offer(value, following);
+          if (before) connect(value, before, true, undefined, Boolean(nativeOnly));
+          if (after) connect(value, after, false);
         } else if (domains) {
           if (nativeOnly) value.nativePrior = true;
           ((detachedStarts ??= [])[start] ??= []).push(value);
@@ -552,12 +575,12 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           }
           priors = boundary.priors;
         }
-        if (!covered && priors) for (let i = 0; i < priors.length; i++) offer(priors[i], value);
+        if (!covered && priors) connect(value, priors, true);
         const followings = actualStarts[end];
-        if (!covered && followings) for (let i = 0; i < followings.length; i++) offer(value, followings[i]);
+        if (!covered && followings) connect(value, followings, false);
         const boundary = nativeBoundaries?.[end];
         if (boundary && value.node.leaf) {
-          if (!covered) for (const following of boundary.followings) offer(value, following);
+          if (!covered) connect(value, boundary.followings, false);
           boundary.priors.push(value);
         }
         if (nativeOnly) nativeBoundaries![start]!.followings.push(value);

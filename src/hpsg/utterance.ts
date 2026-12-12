@@ -26,7 +26,7 @@ import { eventChoiceBranch, eventChoiceGroup, memberSigns, utteranceAdjunctSigns
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode } from "../types";
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
-import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgDaughterRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
@@ -953,30 +953,34 @@ export function selectUtteranceDefaults(sign: HpsgSign, options?: ParseOptions):
   return { ...sign, synsem, fs: { ...sign.fs, features: { ...sign.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
 }
 
-function marker(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
+function utteranceLink(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
   if (sign.type !== "connector-sign") return undefined;
   const condition = sign.synsem.valence.instructionCondition;
   if (condition?.alternative && !condition.predicate && !sign.synsem.head.dose &&
       !sign.synsem.head.method && !sign.synsem.head.schedule && !sign.synsem.valence.instructionActions?.length)
-    return selectedConnective(sign, { kind: "alternative", condition,
-      sourceRange: { start: condition.sourceStart, end: condition.sourceEnd } });
+    return { kind: "alternative", condition,
+      sourceRange: { start: condition.sourceStart, end: condition.sourceEnd } };
   const coordination = sign.synsem.cont.coordinationMarker;
   if (coordination?.sourceRange) {
     const kind = coordination.coordination === "disjunction" ? "alternative" as const : "coordination" as const;
-    return selectedConnective(sign, coordination.implicit
+    return coordination.implicit
       ? { kind, sourceRange: coordination.sourceRange, implicit: true }
-      : { kind, sourceRange: coordination.sourceRange });
+      : { kind, sourceRange: coordination.sourceRange };
   }
   // An exclamation can close a command between independent utterance
   // members. It supplies no action-level sequencing relation.
   if (sign.tokens.length === 1 && sign.tokens[0].original === "!")
-    return selectedConnective(sign, { kind: "independent", sourceRange: sourceRange(sign), implicit: true });
+    return { kind: "independent", sourceRange: sourceRange(sign), implicit: true };
   const relation = sign.synsem.cont.instructionRelationMarkers;
   if (relation?.length !== 1 || relation[0].kind !== AdviceRelation.Then) return undefined;
   const kind = relation[0].implicit ? "independent" as const : "sequence" as const;
-  return selectedConnective(sign, relation[0].implicit
+  return relation[0].implicit
     ? { kind, sourceRange: relation[0].sourceRange, implicit: true }
-    : { kind, sourceRange: relation[0].sourceRange });
+    : { kind, sourceRange: relation[0].sourceRange };
+}
+function marker(sign: HpsgSign): HpsgUtterance["pending"] | undefined {
+  const value = utteranceLink(sign);
+  return value && selectedConnective(sign, value);
 }
 /** Punctuation can delimit an explicit linker on either side. The explicit
  * daughter owns the relation. A following implicit marker must agree with
@@ -1418,6 +1422,8 @@ function markedClauseAdjunct(
 ): HpsgSign | undefined {
   const selected = selectedClauseAdjunct(left, right);
   if (!selected) return undefined;
+  const prior = acceptMother?.retained?.();
+  if (prior !== undefined) return prior || undefined;
   const { type, programBoundary } = selected;
   const local = programBoundary && type === "utterance-adjunct-phrase" && measuredProhibition(right);
   const synsem = programBoundary
@@ -2013,6 +2019,10 @@ function makeMother(
   left: HpsgSign, right: HpsgSign, value: HpsgUtterance, context: HpsgClauseContext, rule: string,
   acceptMother?: HpsgMotherAcceptance, saturated = false
 ): HpsgSign | undefined {
+  if (acceptMother?.retained) {
+    const prior = retainedRecipient(context, acceptMother);
+    if (prior !== undefined) return prior || undefined;
+  }
   const leftConsumed = left.consumedTokenIndices, rightConsumed = right.consumedTokenIndices;
   let consumed: Set<number> | undefined;
   let consumedCount: number;
@@ -2060,15 +2070,25 @@ function makeMother(
     consumedTokenIndices: consumed ? [...consumed] : [...leftConsumed, ...rightConsumed],
     evidence: [...left.evidence, ...right.evidence, { rule, tokenIndices: tokens.map(token => token.index) }],
     score };
+  recordRecipient(context, acceptMother, mother);
+  return mother;
+}
+
+function retainedRecipient(context: HpsgClauseContext, acceptMother: HpsgMotherAcceptance) {
+  const prior = acceptMother.retained!();
+  if (prior) recordRecipient(context, acceptMother, prior);
+  return prior;
+}
+
+function recordRecipient(context: HpsgClauseContext, acceptMother: HpsgMotherAcceptance | undefined, mother: HpsgSign) {
   const table = context.clinicalCache.procedureSpans;
-  if (table?.shareQualifiedEdges && table.accept === acceptMother && singleRecipient(value)) {
+  if (table?.shareQualifiedEdges && table.accept === acceptMother && singleRecipient(mother.synsem.cont.utterance!)) {
     const index = table.recipients ??= new Map();
-    const key = left.span.start * (context.limit + 1) + right.span.end;
+    const key = mother.span.start * (context.limit + 1) + mother.span.end;
     const cell = index.get(key);
     if (cell) cell.push(mother);
     else index.set(key, [mother]);
   }
-  return mother;
 }
 const CADENCE = ["frequency", "frequencyMax", "period", "periodMax", "periodUnit", "timingCode"] as const;
 const MONTHLY_CADENCE = [...CADENCE, "weekdayOrdinal", "dayOfWeek", "dayOfMonth"] as const;
@@ -12689,7 +12709,18 @@ function extend(
   let changed = false;
   const members = value.members.slice();
   const adjRange = sourceRange(adjunct);
-  for (let index = 0; index < members.length; index++) {
+  // A distributed modifier first needs its direct signed recipient.
+  // The adjacent selection depends on the original member, its own
+  // targets and the scope domain, never on earlier inherited results.
+  // Demand that local binding once. Keep sibling-sensitive constraints,
+  // source ranges and evidence in member order. External lookup order
+  // remains the authored order whenever a provider may participate.
+  const demandEdge = edge > 0 && distribute && !deferredSchedule && measuredOwner === undefined &&
+    !preparedCourse && !completedCourseEdge && scope === composeSharedAdjunct &&
+    canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
+  let recipientSelection: HpsgSign | undefined;
+  for (let request = demandEdge ? -1 : 0; request < members.length; request++) {
+    const index = request < 0 ? edge : request;
     if (measuredOwner !== undefined && index !== measuredOwner) continue;
     if (index !== edge && !deferredPosition && (deferredSchedule || !distribute || !entirePhrase && members[index].phase !== phase ||
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
@@ -12767,13 +12798,18 @@ function extend(
       !adjunct.synsem.head.schedule && adjunct.synsem.valence.instructionActions?.length &&
       canPlanNativeUnification(context.deps) && nativeDependencyOptions(context) &&
       negativeAdjunct(adjunct) && administration(original) ? "administration" : undefined;
-    const selected = index === edge && completedCourseEdge ? completedCourseEdge
-      : (anatomical || linkedAmount) && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
+    const boundEdge = index === edge && (recipientSelection ?? completedCourseEdge);
+    const selected = boundEdge || ((anatomical || linkedAmount) && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
       : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)
       : scope(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
-          !!continuation, index !== warningOwner, requiredHead);
-    if (!selected || !closed(selected) || patternHead && !selectedDirectiveClosure(selected).closed) return undefined;
+          !!continuation, index !== warningOwner, requiredHead));
+    if (!selected || !(index === edge && recipientSelection) &&
+        (!closed(selected) || patternHead && !selectedDirectiveClosure(selected).closed)) return undefined;
     if (splitRepeatTime(selected, context)) return undefined;
+    if (request < 0) {
+      recipientSelection = selected;
+      continue;
+    }
     if (index === edge && edge > 0 && distribute && !entirePhrase &&
         members[edge - 1] !== value.members[edge - 1] && adjunct.synsem.valence.temporal?.clocks?.length === 1 &&
         value.links.some(link => link.from === edge - 1 && link.to === edge && link.kind === "coordination") &&
@@ -13110,12 +13146,121 @@ const enum UtteranceRole {
   BeforePending = 8192,
   AfterPhrase = 16384,
   PreparationUse = 32768,
-  ClockRecipient = 65536
+  ClockRecipient = 65536,
+  BeforeDistant = 131072,
+  AfterDistant = 262144
 }
 function markerDomain(connective: NonNullable<HpsgUtterance["pending"]>): number {
   return 8 | (connective.kind === "coordination" ? 1 : connective.kind === "alternative" ? 2 :
     connective.kind === "sequence" ? 4 : connective.implicit ? 16 : 0);
 }
+function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean): number {
+  return (isAdministration || eventFragment(sign) || timedRecipientFragment(sign) ? 8 : 0) |
+    (indexedAddition(sign) ? 16 : 0) | (nextDayFragment(sign) ? 5 : 0) |
+    (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || measuredActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
+    (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ? 2 : 0) |
+    (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) ? 4 : 0);
+}
+function initialPendingModifier(sign: HpsgSign): boolean {
+  const s = sign.synsem;
+  return Boolean(
+    frontedAdministrationInstruction(sign) || initialIndication(sign) || initialCadence(sign) ||
+    scheduleAdjunct(sign) && (frontedTreatmentIndex(sign) || cycleDefinition(sign) ||
+      frontedDuration(s) ||
+      s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval) ||
+    completeAffirmedPreparation(sign) || terminalInstruction(sign) || frontedWithholdingDirective(sign) || frontedInstructionHead(sign)
+  );
+}
+
+/** A Then needs endpoints on both sides of its marker. When the
+ * modifier has no Action, Method or Amount, no boundary of that
+ * modifier can supply one. An ordinary closed scope cannot retain
+ * the open link. Keep noncontiguous, specialized and guarded scopes
+ * available to their own recipient operations. */
+function requiresDistantRecipient(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  return !!cont.instructionRelationMarkers?.some(edge => edge.kind === AdviceRelation.Then) &&
+    !head.dose && !head.method && !head.schedule && !valence.instructionActions?.length &&
+    !valence.instructionCondition && !valence.instructionConditionAntecedents?.length &&
+    !valence.prn && !cont.clinicalAdjunct && !cont.coordinationMarker && !cont.scopedAdministrations &&
+    !cont.condition && !cont.guard;
+}
+
+/** Member projections keep the adjacent recipient distinct from a
+ * noncontiguous one. Relation composition may leave an endpoint outside
+ * the latter. The two needs do not depend on the other members. */
+function directRecipient(sign: HpsgSign, first: boolean): boolean {
+  const u = sign.synsem.cont.utterance!;
+  if (u.mealPattern || first && u.pending) return false;
+  const item = u.members[first ? 0 : u.members.length - 1];
+  const head = memberSigns.get(item);
+  if (!head || head.synsem.valence.prn || head.synsem.valence.instructionCondition ||
+      head.synsem.valence.instructionConditionAntecedents?.length) return false;
+  return first ? head.span.start === sign.span.start : head.span.end === sign.span.end;
+}
+
+/** Project the same production slots on ordinary signs. A complete clause
+ * may supply either edge of a join. A pending clause still requires its
+ * left operand. Only a fronted modifier can enter that open scope. Keep
+ * member-dependent and referenced selections for the actual join. */
+function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterRelation | undefined {
+  if (!isNativeUnificationContext(context.deps)) return;
+  const native = canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
+  return {
+    left(sign) {
+      const clock = clockPositionChoice(sign.synsem) ? UtteranceRole.ClockRecipient : 0;
+      if (sign.type === "connector-sign") {
+        const link = utteranceLink(sign);
+        return link && !sign.synsem.head.method && !sign.synsem.head.dose && !sign.synsem.head.schedule &&
+          !sign.synsem.valence.instructionActions?.length && !sign.synsem.cont.utterance
+          ? markerDomain(link) | UtteranceRole.Link | clock : undefined;
+      }
+      const body = sign.synsem.cont.utterance;
+      if (body) return UtteranceRole.Terminal | UtteranceRole.AfterPhrase |
+        (native && directRecipient(sign, false) ? 0 : UtteranceRole.AfterDistant) |
+        (body.pending ? 0 : UtteranceRole.Pending | UtteranceRole.Juxtaposition);
+      if (sign.synsem.valence.site?.actionOwner || preparationDayChoice(sign.synsem)) return;
+      const recipient = administration(sign);
+      let roles = recipient ? UtteranceRole.Pending | UtteranceRole.Juxtaposition |
+        UtteranceRole.Terminal | UtteranceRole.Following : 0;
+      if (!sign.span.start) roles |= UtteranceRole.Pending;
+      if (!recipient) {
+        if (closedTerminalInstruction(sign)) roles |= UtteranceRole.Terminal;
+        if (weekdayProcedure(sign) || independentInstructionBody(sign)) roles |= UtteranceRole.Following;
+        if (frontedMeasuredWarning(sign)) roles |= UtteranceRole.BeforePending;
+        if (frontedCalendarWarning(sign)) roles |= UtteranceRole.Warning;
+        // An open Method may still select an entire meal pattern.
+        if (selectedDirectiveClosure(sign).closed) {
+          roles |= native && requiresDistantRecipient(sign) ? UtteranceRole.BeforeDistant : UtteranceRole.BeforePhrase;
+          if (initialPendingModifier(sign) || frontedPendingCalendar(sign) ||
+              independentPreparationWarning(sign) || sign.synsem.valence.instructionConditionAntecedents?.length ||
+              localWithholdingDirective(sign, true)) roles |= UtteranceRole.BeforePending;
+        } else if (sign.type === "method-sign") roles |= UtteranceRole.BeforePhrase | UtteranceRole.BeforePending;
+      }
+      return roles | clock;
+    },
+    right(sign) {
+      const body = sign.synsem.cont.utterance;
+      if (body) return body.pending ? UtteranceRole.Link | UtteranceRole.Pending | UtteranceRole.BeforePending |
+          acceptedUtteranceLinks(sign, false) : 8 |
+        UtteranceRole.Juxtaposition | UtteranceRole.BeforePhrase |
+          (native && directRecipient(sign, true) ? 0 : UtteranceRole.BeforeDistant);
+      if (sign.type === "connector-sign") return;
+      if (sign.synsem.valence.site?.actionOwner || markedConsumer(sign)) return;
+      const clock = clockRecipient(sign.synsem) ? UtteranceRole.ClockRecipient : 0;
+      if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | clock;
+      let roles = acceptedUtteranceLinks(sign, false) | clock;
+      if (!selectedDirectiveClosure(sign).closed) return roles;
+      roles |= native && requiresDistantRecipient(sign) ? UtteranceRole.AfterDistant : UtteranceRole.AfterPhrase;
+      if (sign.type === "utterance-adjunct-phrase" || pendingConditionalTarget(sign.synsem) ||
+          unmarkedCalendarAdjunct(sign) || markedInstructionWarning(sign) || eventCalendarTargets(sign))
+        roles |= UtteranceRole.Following;
+      return roles;
+    },
+    admits(left, right) { return !!((left as number) & (right as number)); }
+  };
+}
+
 function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: number } {
   const active = input as UtteranceConstraint;
   const a = active.native, n = active.nativeConstraints;
@@ -14363,22 +14508,13 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const s = sign.synsem;
     const guarded = !isAdministration && !connective && guardedInstruction(sign);
     const measuredWarning = frontedMeasuredWarning(sign);
-    const frontedPendingRight = guarded || measuredWarning || independentPreparationWarning(sign) || general && Boolean(
-      frontedAdministrationInstruction(sign) || initialIndication(sign) || initialCadence(sign) ||
-      scheduleAdjunct(sign) && (frontedTreatmentIndex(sign) || cycleDefinition(sign) ||
-        frontedDuration(s) ||
-        s.valence.relativeInterval?.kind === "relative-interval" && s.head.schedule?.relativeAdministrationInterval) ||
-      completeAffirmedPreparation(sign) || terminalInstruction(sign) || frontedWithholdingDirective(sign) || frontedInstructionHead(sign)
-    );
+    const frontedPendingRight = guarded || measuredWarning || independentPreparationWarning(sign) ||
+      general && initialPendingModifier(sign);
     const nativeConstraints: NativeUtteranceConstraints = {
       administration: isAdministration,
       juxtaposition: juxtapositionOperand(sign), connective,
       terminalBody: isAdministration || closedTerminalInstruction(sign),
-      acceptsMarker: (isAdministration || eventFragment(sign) || timedRecipientFragment(sign) ? 8 : 0) |
-        (indexedAddition(sign) ? 16 : 0) | (nextDayFragment(sign) ? 5 : 0) |
-        (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || measuredActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
-        (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ? 2 : 0) |
-        (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) ? 4 : 0),
+      acceptsMarker: acceptedUtteranceLinks(sign, isAdministration),
       adjunct: guarded || measuredWarning || !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
         (sign.type === "utterance-adjunct-phrase" || Boolean(pendingConditionalTarget(sign.synsem)) || generalEventOperandClosed(sign)),
       terminal: sign.type === "connector-sign" && Boolean(sign.synsem.cont.coordinationMarker?.implicit ||
@@ -14639,6 +14775,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       Boolean(pendingConditionalTarget(sign.synsem)) || unmarkedCalendarAdjunct(sign) }
   ],
   restricted: restrictedUtteranceProduction,
+  daughterRelation: utteranceDaughterRelation,
   excludesPair: {
     left(sign) {
       // A signed marker may punctuate the open clause. A complete
@@ -14776,6 +14913,10 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     if (acceptMother && (left.synsem.cont.utterance && right.synsem.cont.instructionRelationMarkers?.length ||
         right.synsem.cont.utterance?.adjuncts && left.synsem.cont.instructionRelationMarkers?.length) &&
         admittedRecipient(context, left, right, acceptMother)) return undefined;
+    if (acceptMother?.retained) {
+      const prior = retainedRecipient(context, acceptMother);
+      if (prior !== undefined) return prior || undefined;
+    }
     const scope = acceptMother?.nativeInstructionRelations || acceptMother?.sharedDaughterDemand
       ? composeSharedAdjunct : composeAdjunct;
     const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase" ||

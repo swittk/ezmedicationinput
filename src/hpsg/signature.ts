@@ -958,6 +958,10 @@ export type HpsgMotherAcceptance = ((
   readonly improvesKnown?: (type: HpsgType, synsem: HpsgSynsem, consumed: number, score: number,
     evidenceCount: number, existing: HpsgSign) => boolean;
   readonly resolvesLocalJoins?: true;
+  /** The exact native rule and original daughters have reached the same
+   * construction after widening. False discharges a duplicate, undefined
+   * requests the ordinary derivation. */
+  readonly retained?: () => HpsgSign | false | undefined;
   /** Sibling forest alternatives may request the same local scope operation. */
   readonly sharedDaughterDemand?: true;
 };
@@ -1041,6 +1045,16 @@ export interface HpsgPhraseDaughterKeys {
   right?(sign: HpsgSign): boolean;
 }
 
+/** A necessary relation between stable, interned projections of native
+ * daughters. An absent projection leaves the pair unrestricted. A rejected
+ * binding cannot produce a mother or any observable provider effect.
+ * Projections are pure and must remain valid through chart widening. */
+export interface HpsgDaughterRelation {
+  left(sign: HpsgSign): object | number | undefined;
+  right(sign: HpsgSign): object | number | undefined;
+  admits(left: object | number, right: object | number): boolean;
+}
+
 export interface HpsgPhraseRule<TContext> {
   id: string;
   left?: HpsgType;
@@ -1048,6 +1062,8 @@ export interface HpsgPhraseRule<TContext> {
   restricted?: HpsgRestrictedProduction<TContext>;
   /** Local necessary keys; undeclared rules retain unrestricted retrieval. */
   daughterKeys?: readonly HpsgPhraseDaughterKeys[];
+  /** Independent conjuncts can share a projection across key alternatives. */
+  daughterRelation?(context: TContext): HpsgDaughterRelation | readonly HpsgDaughterRelation[] | undefined;
   /** A rectangle of positively incompatible daughter classes. Both
    * predicates are pure, and polarity is fixed for every native join. */
   readonly excludesPair?: {
