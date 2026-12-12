@@ -553,3 +553,77 @@ it("keeps a separately qualified PRN dose outside the registered repeat choice",
     expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(" or call");
   }
 });
+
+it.each([
+  { source: "Take 1 tablet now, retake 2 tablets if needed after 6 hours" },
+  { source: "1 tablet now, retake 2 tablets if needed after 6 hours or call the clinic", choice: true },
+  { source: "Take 1 tablet now then retake 2 tablets if needed after 6 hours up to 3 doses", cap: 3 },
+  { source: "Take 1 tablet now, retake 2 tablets if pain persists in 30 minutes", pain: true },
+  { source: "Take 1 tablet now, retake 2 tablets if pain persists in 30 minutes or repeat in 4 hours", pain: true, choice: true }
+])("selects the interval after the registered repeat predicate in $source", ({ source, pain, choice, cap }) => {
+  for (const input of views(source, registered)) {
+    const before = JSON.stringify(input), course = importCanonicalCourse(input);
+    expect(course.stages.map(s => s.administrations.length)).toEqual([1]);
+    const m = course.stages[0].administrations[0], graph = m.syntax?.instructionGraph;
+    expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(m.delayMinutes).toBeUndefined();
+    expect(m.asNeeded).not.toBe(true);
+    expect(m.unresolvedFollowUpDose).toBe(true);
+    expect(m.schedule?.recurrence?.countMax).toBe(cap);
+    expect(graph?.actions[0]).toMatchObject({ predicate: { lemma: "retry" }, args: [
+      { role: "amount", quantity: { value: 2, unit: "tab" } },
+      { role: "duration", relation: pain ? "in" : "after",
+        quantity: pain ? { value: 30, unit: "min" } : { value: 6, unit: "h" } }
+    ] });
+    expect(graph?.relations?.find(r => r.kind === "if")).toMatchObject({
+      toActionIndex: 0, condition: pain ? { coding: { code: "22253000" } } : { conceptId: "needed" }
+    });
+    if (choice) expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    }));
+    const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en).toContain((pain ? "in 30 minutes if pain persists" : "after 6 hours if needed") + (choice ? " or " : ""));
+    expect(th).toContain((pain ? "ในอีก 30 นาที ถ้ายังปวด" : "หลัง 6 ชั่วโมง ถ้าจำเป็น") + (choice ? " หรือ " : ""));
+    expect(nextDueDoses(input, query)).toEqual(immediate);
+    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    expect(JSON.stringify(input)).toBe(before);
+  }
+});
+
+it.each([
+  { wording: "if needed after 6 hours", value: 6, unit: "h" },
+  { wording: "if pain persists in 30 minutes", value: 30, unit: "min" }
+])("keeps the registered interval on one side of an explicit choice for $wording", ({ wording, value, unit }) => {
+  for (const input of views("Take 1 tablet now or retake 2 tablets " + wording, registered)) {
+    const [initial, other] = importCanonicalCourse(input).stages[0].administrations;
+    expect(initial.delayMinutes).toBeUndefined();
+    expect(initial.asNeeded).not.toBe(true);
+    expect(other.asNeeded).toBe(true);
+    expect(other.syntax?.instructionGraph?.actions[0].args[1]).toMatchObject({ role: "duration", quantity: { value, unit } });
+    expect(() => nextDueDoses(input, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+  }
+});
+
+it.each(["", "Take 1 tablet as needed for pain now, "])("bounds the independently indicated retake after %s", lead => {
+  for (const input of views(lead + "retake 2 tablets if needed after 6 hours up to 3 doses", registered)) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(lead ? 2 : 1);
+    if (lead) {
+      expect(members[0].syntax?.prn?.reason?.text).toBe("pain");
+      expect(members[0].delayMinutes).toBeUndefined();
+    }
+    const repeat = members[members.length - 1];
+    expect(repeat.asNeeded).toBe(true);
+    expect(repeat.schedule?.recurrence?.countMax).toBe(3);
+    expect(repeat.syntax?.instructionGraph?.actions[0].args[1]).toMatchObject({
+      role: "duration", relation: "after", quantity: { value: 6, unit: "h" }
+    });
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: lead ? 7 : 6, unit: "tab", quantityKind: "maximum" });
+    if (!lead) expect(nextDueDoses(input, query)).toEqual([]);
+  }
+});
