@@ -2507,6 +2507,9 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
   const time = selectedCadenceTimeArgument(target, span, frame.args, source(span));
   if (!time.quantity && !time.coding) return undefined;
 
+  const duration = course?.kind === "duration" && !course.selectedScope && !course.followsCourse &&
+    !course.treatmentOrigin && !course.phaseOrigin && course.relation === AdviceRelation.For &&
+    schedule.duration && schedule.durationUnit ? course.sourceRange : undefined;
   // A point can already be a selected argument, or a clock can
   // arrive with the cadence. Only that very occurrence can take
   // both Times. Keep the point's governor off the recurrence.
@@ -2528,9 +2531,6 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
     const argument = point ?? open;
     if (!argument || !restriction || restriction.start < nominal.span.end ||
         span.start < restriction.end && restriction.start < span.end) return;
-    const duration = course?.kind === "duration" && !course.selectedScope && !course.followsCourse &&
-      !course.treatmentOrigin && !course.phaseOrigin && course.relation === AdviceRelation.For &&
-      schedule.duration && schedule.durationUnit ? course.sourceRange : undefined;
     const local = frame.args[2];
     // A course can be selected with the point before its cadence arrives.
     if (local && (duration || !repeatCourse(local) || !local.span || local.span.end > span.start)) return;
@@ -2552,8 +2552,10 @@ function localRepeatTime(target: HpsgSynsem, frame: AdviceFrame, end: number,
     if (local) args.push(local);
     if (duration) args.push(procedureDuration(schedule, duration, source(duration), course!.relation));
   } else {
-    if (schedule.sourceRanges.length !== 1 || frame.span.end > span.start || span.end !== end) return;
+    if (frame.span.end > span.start || !completeProcedureTimeRanges(schedule.sourceRanges, duration) ||
+        (duration ?? span).end !== end) return;
     args = [...frame.args, time];
+    if (duration) args.push(procedureDuration(schedule, duration, source(duration), course!.relation));
   }
   return preserveSelectedActionOrigin(frame, { ...frame, args, sourceText: sourceText(frame.span.start, end),
     ...(point && frame.relation === point.relation ? { relation: undefined } : {}),
@@ -8467,6 +8469,24 @@ function blockedByPreposedGuardBoundary(left: HpsgSign, right: HpsgSign, synsem:
   if (!actions?.length) return false;
   let occurrences: ReturnType<typeof selectedActionOccurrences> | undefined;
   for (const antecedent of antecedents) {
+    // On a timed Repeat, a closed need immediately before Then
+    // qualifies the Repeat. Its own following course may intervene.
+    // A new sentence or another action can introduce a fresh condition.
+    if (antecedent.consequentMarker && !antecedent.alternative && antecedent.sourceEnd <= antecedent.targetStart &&
+        antecedent.frames.length === 1 && antecedent.predicate && "conceptId" in antecedent.predicate &&
+        antecedent.predicate.conceptId === "needed") {
+      occurrences ??= selectedActionOccurrences(actions);
+      const index = occurrences.get(antecedent.frames[0]);
+      if (index !== undefined && index > 0 && procedureOperand(synsem, actions[index])) {
+        const action = actions[index - 1];
+        if (action.span.end <= antecedent.sourceStart && repeatCadenceNominal(action) &&
+            (timedNominalRepeat(action) || action.args.some(isIndicatedRepeatEvent) ||
+              synsem.valence.temporal?.recurrenceRanges?.some(range =>
+                action.span.end <= range.start && range.end <= antecedent.sourceStart)) &&
+            !sentenceBoundaryBetween(left, action.span.end, antecedent.sourceStart) &&
+            !sentenceBoundaryBetween(right, action.span.end, antecedent.sourceStart)) return true;
+      }
+    }
     // An adjacent UNLESS is the preceding Action's exception unless a native
     // boundary separates it. IF can instead introduce its own following
     // consequent, including an independent clinical instruction without punctuation.
@@ -10039,8 +10059,8 @@ function finalizeCombinedSynsem(
     }
   }
   // A Manner that follows a timed Repeat must close on that
-  // occurrence before its explicit link to a separate Dose. The
-  // successor need not yet have selected its own schedule.
+  // occurrence before its explicit link to a separate Dose or
+  // procedure. The successor need not have its own schedule.
   const trailingPrn = synsem.valence.prn;
   const range = trailingPrn?.sourceRange;
   if (retained && retained.length > 1 && range && trailingPrn.enabled && !trailingPrn.conditional &&
@@ -10058,11 +10078,12 @@ function finalizeCombinedSynsem(
           sentenceBoundaryBetween(right, end, range.start)) return false;
       return (first.args.some(isCadenceArgument) || first.args.some(isIndicatedRepeatEvent) ||
         synsem.valence.temporal?.recurrenceRanges?.some(time => end <= time.start && time.end <= range.start)) &&
-      synsem.valence.instructionAmounts?.some(({ dose }) => {
-        const binding = dose.actionBinding;
-        return binding && !dose.defaulted && dose.attachmentClass !== "procedure" &&
-          selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(next);
-      });
+        (procedureOperand(synsem, next) && !measuredRepeatBinding(synsem) ||
+          synsem.valence.instructionAmounts?.some(({ dose }) => {
+            const binding = dose.actionBinding;
+            return binding && !dose.defaulted && dose.attachmentClass !== "procedure" &&
+              selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(next);
+          }));
     };
     for (const edge of synsem.valence.instructionCoordinations ?? [])
       if (!edge.implicit && displaced(edge.left, edge.right, edge.sourceRange)) return undefined;
@@ -10189,8 +10210,16 @@ function finalizeCombinedSynsem(
               return binding && !dose.defaulted && dose.attachmentClass !== "procedure" &&
                 selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(edge.to.action!);
             })) return undefined;
-        if (prior && independentProcedureNominal(prior, context.options, true) &&
-            pending(prior, edge.sourceRange.start, prior.args.some(isCadenceArgument))) return undefined;
+        // A procedure following Then cannot receive an earlier
+        // Repeat's pending recurrence or its explicitly selected course.
+        if (prior && (independentProcedureNominal(prior, context.options, true) ||
+            repeatCadenceNominal(prior) && procedureOperand(synsem, edge.to.action) &&
+              !measuredRepeatBinding(synsem)) &&
+            pending(prior, edge.sourceRange.start, prior.args.some(isCadenceArgument) ||
+              prior.predicate.semanticClass === "repeat" && prior.args.some(isIndicatedRepeatEvent) &&
+                !!synsem.valence.instructionConditionAntecedents?.some(guard =>
+                  guard.followingCourse && guard.followingCourse.end <= edge.sourceRange.start &&
+                  predicateSelectsRepeat(prior, guard)))) return undefined;
       }
     }
     const withholding = synsem.valence.instructionWithholding?.some(member =>

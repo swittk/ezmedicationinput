@@ -24,7 +24,7 @@ import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { medicationAmountAt } from "./quantity-lexicon";
 import { clinicalDurationAt, maximumConstituentAt, isIndependentMaximum, type MaximumPredicateScope } from "./rule-context";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
-import { closedCadenceNominalEnd, cycleSchedulesForContext, type CycleSchedule } from "./rules/timing-rules";
+import { closedCadenceNominalEnd, durationNominalAt, cycleSchedulesForContext, type CycleSchedule } from "./rules/timing-rules";
 import { hasSymptomOnsetPrnAt } from "./rules/prn-rules";
 import { lexicalSign, type HpsgGuardFeature, type HpsgGuardExpression, type HpsgInstructionPredicateSelection, type HpsgSynsem, type HpsgPhraseRule } from "./signature";
 import { combineSignFeatureStructures } from "./feature-structure";
@@ -1151,6 +1151,11 @@ function guardPredicateConstituent(
         resolveMedicationInstructionConcept(members[0].original, context.options)?.code === "needed") {
       const head = actionMatchAt(members, 1, context.options);
       if (head?.definition.semanticClass === "repeat" && head.length + 1 === members.length) return undefined;
+      // The complete course is an independent temporal daughter.
+      // Its measure cannot extend the need into an unknown state.
+      const duration = durationNominalAt(members, 1);
+      if (duration?.synsem.head.schedule?.duration &&
+          duration.tokens[duration.tokens.length - 1].sourceEnd === to) return undefined;
     }
     // An opaque predicate is one lexical atom. A clause delimiter or an
     // actual sequence marker and action head belongs to a selected mother,

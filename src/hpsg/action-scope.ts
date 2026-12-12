@@ -97,7 +97,9 @@ export function measuredPrnRepeatCadence(s: HpsgSynsem, first: AdviceFrame, end:
 /** A suffix predicate must select the actual Repeat occurrence.
  * A guard on the nominal alone cannot license another Dose. A later
  * Time complement may extend the target beyond the predicate. */
-export function predicateSelectsRepeat(frame: AdviceFrame, condition: HpsgConditionFeature): boolean {
+export function predicateSelectsRepeat(
+  frame: AdviceFrame, condition: Pick<HpsgConditionFeature, "frames" | "targetStart" | "targetEnd" | "sourceStart" | "relation">
+): boolean {
   return frame.predicate.semanticClass === "repeat" && frame.polarity !== AdvicePolarity.Negate &&
     condition.frames.length === 1 && condition.targetStart === frame.span.start &&
     condition.targetEnd === frame.span.end && condition.targetStart < condition.sourceStart &&

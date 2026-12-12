@@ -5498,7 +5498,12 @@ function realizeInstructionGraphInternal(
             (previous.temporalReferenceSource !== undefined
               ? graph.relations?.find(relation => relation.fromActionIndex === previous!.temporalReferenceSource &&
                   relation.toActionIndex === ownerIndex) : undefined)
-          : undefined;
+          // A postfix condition ends the preceding action's wording.
+          // Its selected target still owns an explicit outgoing Then.
+          : previous.postposedCondition && previous.conditionTargetActionIndex !== undefined && ownerIndex !== undefined
+            ? graph.relations?.find(relation => relation.fromActionIndex === previous!.conditionTargetActionIndex &&
+                relation.toActionIndex === ownerIndex && relation.kind === AdviceRelation.Then && !relation.implicit)
+            : undefined;
         // A plain conjunction can carry the default sequence edge without
         // authoring an order between warnings or repeated action conditions.
         const canCoordinate = !node.understood || previous.warning && node.warning;
