@@ -3515,7 +3515,8 @@ function terminalClosedDirectiveDomain(context: HpsgClauseContext, starts: Lexic
  * can each be completed locally. The sequence construction can take its
  * marker on either side. Both local charts retain all argument readings. */
 function terminalProcedureAfterDose(context: HpsgClauseContext, starts: LexicalBoundaries) {
-  if (prepareInstructionCandidates(context).actions.length < 2) return;
+  const candidates = prepareInstructionCandidates(context).actions;
+  if (candidates.length < 2) return;
   const { limit, tokens } = context;
   for (let cut = limit - 2; cut > 0; cut--) {
     const marker = soleSequenceLink(starts[cut]);
@@ -3552,6 +3553,11 @@ function terminalProcedureAfterDose(context: HpsgClauseContext, starts: LexicalB
     }
     const binding = amount?.actionBinding;
     if (!binding) return;
+    // This local product requires the measured action itself to govern
+    // the immediately preceding step. An intervening action can own its
+    // own time or site, so leave the whole sequence to the normal chart.
+    for (const { frame } of candidates)
+      if (frame.span.start > binding.frame.span.start && frame.span.start < tokens[cut].sourceStart) return;
     const procedure = terminal, origin = selectedActionOrigin(procedure);
     return {
       admits(start: number, end: number): boolean {
