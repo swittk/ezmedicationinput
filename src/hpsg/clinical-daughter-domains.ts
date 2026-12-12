@@ -666,10 +666,18 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
         if (intro) previous.daughters.push(intro);
         previous.daughters.push(sign);
       } else if (previous.time) {
-        // A With complement can accompany the following named Time.
-        // Require the occurrence itself and let the local grammar
-        // attach the Substance to this same administration.
-        if (accompaniesTime(previous.time, sign)) {
+        // Conjoined Times belong to this Amount until another Amount
+        // enters. Require both source spans even when a shorter reading
+        // could close the last operand before the coordinator.
+        if (schedule.when && previous.time.synsem.head.schedule?.when &&
+            starts[previous.time.span.end]?.some(({ sign: link }) => link?.span.end === i &&
+              link.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+              !link.synsem.cont.coordinationMarker.implicit)) {
+          previous.daughters.push(sign);
+          previous.time = sign;
+        } else if (accompaniesTime(previous.time, sign)) {
+          // A With complement can accompany the following named Time.
+          // Only the occurrence is compulsory in this reading.
           previous.daughters[previous.daughters.indexOf(previous.time)] = sign;
           previous.time = sign;
         }
@@ -769,12 +777,17 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       }
     }
   }
-  let targeted = false, localEnd = end;
+  let targeted = false, localEnd = end, requiredEnd = end;
   // A position-selecting Action needs the complete list of recipients,
   // including their own Calendar. Keep a common duration outside.
   for (let i = end; i < limit; i++) for (const { sign } of starts[i] ?? []) {
     if (sign?.synsem.valence.instructionWithholding?.some(
         h => h.target.when?.length && !h.requiresNegation && !h.adviceOnly)) targeted = true;
+    // A Time, quantity or PRN may still modify an earlier member.
+    // Keep both attachment orders, but a partial winner cannot certify
+    // independence while leaving that argument outside its coverage.
+    if (sign && (sign.synsem.valence.temporal || sign.synsem.valence.prn))
+      requiredEnd = Math.max(requiredEnd, sign.span.end);
     const schedule = sign?.synsem.head.schedule;
     if (!closed && !targeted && sign && schedule && !schedule.duration) localEnd = Math.max(localEnd, sign.span.end);
   }
@@ -915,10 +928,10 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     coversArguments(sign: HpsgSign): boolean {
       const count = sign.consumedTokenIndices.length;
       if (count <= Math.max(limit - members[0].end, members[members.length - 1].start) ||
-          sign.span.start !== 0 || sign.span.end < end) return false;
+          sign.span.start !== 0 || sign.span.end < requiredEnd) return false;
       if (count === sign.span.end - sign.span.start) return true;
-      let remaining = end;
-      for (const i of sign.consumedTokenIndices) if (i < end) remaining--;
+      let remaining = requiredEnd;
+      for (const i of sign.consumedTokenIndices) if (i < requiredEnd) remaining--;
       return remaining === 0;
     },
     // Inside an open operand every local combination still runs,
