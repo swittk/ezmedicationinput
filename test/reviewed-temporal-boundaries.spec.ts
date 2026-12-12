@@ -4820,6 +4820,65 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
   });
 
   const from = "2027-01-03T00:00:00Z";
+  it("checks the actual counted visit start against the preceding course cutoff", () => {
+    const options = { ...query, orderedAt: "2027-01-02T08:15:00Z", from: "2027-01-03T08:15:00Z" };
+    for (const delayMinutes of [30, 15, 14]) {
+      const prior: Member = { ...amount(1), schedule: { recurrence: { ...daily, clocks: ["08:15:00"],
+        courseLength: { value: 1, unit: "d", comparator: "~" } } } };
+      const visit: Member = { ...amount(2), delayMinutes, schedule: {
+        explicitEvents: ["2027-01-03T08:00:00Z"], recurrence: { count: 1 }
+      } };
+      const next: Member = { ...amount(4), schedule: { recurrence: { ...daily, clocks: ["12:00:00"], count: 1 } } };
+      const course: CanonicalCourse = { kind: "course", stages: [
+        { administrations: [prior] }, { administrations: [visit] },
+        { start: { anchor: "previous-phase-next-day" }, administrations: [next] }
+      ] };
+      const times = delayMinutes === 14 ? [] :
+        [delayMinutes === 15 ? "2027-01-03T08:15:00+00:00" : "2027-01-03T08:30:00+00:00"];
+      for (const input of forms(course)) {
+        expect(nextDueDoses(input, options)).toEqual(times);
+        expect(nextDueDosesDetailed(input, options).map(d => d.time)).toEqual(times);
+        expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 2,
+          durationUnit: FhirPeriodUnit.Hour }).totalUnits).toBe(times.length * 2);
+      }
+    }
+  });
+
+  it("charges an early recorded PRN dose against the same local day on a fixed list", () => {
+    const member: Member = { ...amount(1), asNeeded: true, schedule: { recurrence: {
+      ...daily, clocks: ["20:00:00"] } } };
+    for (const input of forms({ kind: "course", stages: [{ administrations: [member] }] })) {
+      for (const sameDay of [true, false]) {
+        const options = { ...query, orderedAt: "2026-12-31T00:00:00Z", from: "2027-01-01T19:56:00Z", limit: 1,
+          priorDoseTimes: [sameDay ? "2027-01-01T19:55:00Z" : "2026-12-31T19:55:00Z"] };
+        const times = [sameDay ? "2027-01-02T20:00:00+00:00" : "2027-01-01T20:00:00+00:00"];
+        expect(nextDueDoses(input, options)).toEqual(times);
+        expect(nextDueDosesDetailed(input, options).map(d => d.time)).toEqual(times);
+        expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 4,
+          durationUnit: FhirPeriodUnit.Hour }).totalUnits).toBe(sameDay ? 0 : 1);
+      }
+    }
+  });
+
+  it("retains all three Thai clocks with a registered suffix adjacent to a slash", () => {
+    for (const gap of ["", " "]) {
+      const parsed = parseSig("รับประทาน 1 เม็ด เวลา 8 น." + gap + "/20:00/22:00");
+      expect(parsed.fhir).toHaveLength(1);
+      expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
+      expect(parsed.fhir[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00", "20:00:00", "22:00:00"]);
+    }
+  });
+
+  it("normalizes the inflected observation keys while keeping the selected suffix text", () => {
+    for (const condition of ["RASH AND ITCHING WORSEN", "rash and itching worsen"]) {
+      const parsed = parseSig("Take 1 tablet daily only when " + condition);
+      const value = parsed.meta.canonical.clauses[0].clinicalAdjuncts?.condition;
+      expect(value).toMatchObject({ kind: "all", conditions: [
+        { kind: "state", name: "rash worsens" }, { kind: "state", name: "itching worsens" }
+      ] });
+    }
+  });
+
   it("checks a timestamped independent visit at its displaced instant exactly once", () => {
     const options = { ...query, orderedAt: "2027-01-02T08:30:00Z", from };
     for (const delayMinutes of [29, 30, 60]) {

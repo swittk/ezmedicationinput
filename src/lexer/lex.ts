@@ -928,7 +928,7 @@ function tryNumericSlashToken(
       const separator = buildToken("/", [left], input, start, start + 1, true);
       if (!hasClockListContext(preceding, input, locale, separator)) {
         const tail = preceding[preceding.length - 1];
-        if (!tail || !/^\s+$/u.test(input.slice(tail.sourceEnd, start))) return undefined;
+        if (!tail || tail.sourceEnd > start || !/^\s*$/u.test(input.slice(tail.sourceEnd, start))) return undefined;
         // A previous operand may have proved this entire suffix already.
         // Otherwise probe only a declared suffix ending just before the slash.
         const proved = precedingSuffix?.tokens[precedingSuffix.tokens.length - 1];

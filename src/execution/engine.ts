@@ -3665,10 +3665,11 @@ function independentAppointmentOpening(
   }
   // Advances already move the opening. Positive delays are applied by the
   // member window, so test each nominal instant against the shifted floor.
-  const floor = visitFloor && displacement > 0 ? new Date(visitFloor.getTime() - displacement) : visitFloor;
+  const nominalCutoff = clippedAt && displacement > 0
+    ? new Date(clippedAt.getTime() - displacement) : clippedAt;
   const first = firstExplicitOpening(events, zone, Math.min(0, displacement), false,
-    !repeat?.anchors?.length && !repeat?.activityTiming?.length, floor);
-  return !visitFloor && first && clippedAt && first.instant < clippedAt ? null : first;
+    !repeat?.anchors?.length && !repeat?.activityTiming?.length, visitFloor && nominalCutoff);
+  return !visitFloor && first && nominalCutoff && first.instant < nominalCutoff ? null : first;
 }
 
 /** A dated replacement owns its calendar opening and selected clock/weekday.
@@ -6952,7 +6953,9 @@ type AdmissionCap = CanonicalOccurrenceCapExpr & { [prnDailyMaximum]?: number };
 /** Optional clocks retain the choice of which dose to take. The exact
  * daily frequency limits admitted administrations on the local calendar.
  * Apply once at the public boundary, before any uncapped candidate scan. */
-function prnMemberForExecution(member: CanonicalAdministration, detail?: DetailedExecution): CanonicalAdministration {
+function prnMemberForExecution(
+  member: CanonicalAdministration, hasHistory: boolean, detail?: DetailedExecution
+): CanonicalAdministration {
   if (!member.asNeeded) return member;
   const repeat = member.schedule?.recurrence;
   // The exact daily allowance is independent of the number of displayed
@@ -6962,9 +6965,10 @@ function prnMemberForExecution(member: CanonicalAdministration, detail?: Detaile
       repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
       member.schedule?.explicitEvents?.length) return member;
   const max = positiveInteger(repeat.frequency);
-  // A fixed list already within the allowance cannot expand. Installing a
-  // new cap there would incorrectly pool independent overlapping cycles.
-  if (!max || !repeat.anchors?.length && repeat.clocks?.length && repeat.clocks.length <= max) return member;
+  // A fixed list bounds generated opportunities only. Recorded administrations
+  // may already have consumed today's allowance away from those positions.
+  // Without history, keep independent cycles separate when the list fits.
+  if (!max || !hasHistory && !repeat.anchors?.length && repeat.clocks?.length && repeat.clocks.length <= max) return member;
   const cap = repeat.occurrenceCap;
   const daily = cap?.period === 1 && cap.periodUnit === DurationUnit.Day;
   if (daily && cap.max <= max) return member;
@@ -6976,9 +6980,11 @@ function prnMemberForExecution(member: CanonicalAdministration, detail?: Detaile
   return execution;
 }
 
-function prnExecutionInput(input: CanonicalScheduleInput, detail?: DetailedExecution): CanonicalScheduleInput {
+function prnExecutionInput(
+  input: CanonicalScheduleInput, priorDoseTimes: NextDueDoseOptions["priorDoseTimes"], detail?: DetailedExecution
+): CanonicalScheduleInput {
   if (Array.isArray(input)) input = courseFromCanonicalRows(input);
-  if (!("stages" in input)) return prnMemberForExecution(input as CanonicalAdministration, detail);
+  if (!("stages" in input)) return prnMemberForExecution(input as CanonicalAdministration, Boolean(priorDoseTimes?.length), detail);
   let stages: CanonicalStage[] | undefined;
   for (let i = 0; i < input.stages.length; i++) {
     const step = input.stages[i];
@@ -6986,7 +6992,7 @@ function prnExecutionInput(input: CanonicalScheduleInput, detail?: DetailedExecu
     for (let j = 0; j < step.administrations.length; j++) {
       const item = step.administrations[j];
       if (!item.asNeeded) continue;
-      const prepared = prnMemberForExecution(item, detail);
+      const prepared = prnMemberForExecution(item, Boolean(priorDoseTimes?.length), detail);
       if (prepared !== item) (members ??= step.administrations.slice())[j] = prepared;
     }
     if (members) (stages ??= input.stages.slice())[i] = { ...step, administrations: members };
@@ -6995,7 +7001,7 @@ function prnExecutionInput(input: CanonicalScheduleInput, detail?: DetailedExecu
 }
 
 export function nextDueDoses(dosage: CanonicalScheduleInput, options: NextDueDoseOptions): string[] {
-  return dueTimes(prnExecutionInput(dosage), options);
+  return dueTimes(prnExecutionInput(dosage, options?.priorDoseTimes), options);
 }
 
 function dueTimes(dosage: CanonicalScheduleInput, options: NextDueDoseOptions): string[] {
@@ -7028,7 +7034,7 @@ export function nextDueDosesDetailed(dosage: CanonicalScheduleInput, options: Ne
     scalar = dueOwner(detail, administration);
     detail.owners.set(administration, scalar);
   }
-  return scheduleDue(prnExecutionInput(dosage, detail), options, detail).map(value => {
+  return scheduleDue(prnExecutionInput(dosage, options?.priorDoseTimes, detail), options, detail).map(value => {
     const occurrence = typeof value === "string" ? undefined : value;
     const { administration, source } = occurrence?.owner ?? scalar!;
     return {
@@ -11817,7 +11823,7 @@ function requireCourseSupplyTimeZone(options: Pick<CanonicalSupplyOptions, "time
 export function calculateTotalUnits(options: CanonicalSupplyOptions): TotalUnitsResult {
   const clockReview: NonNullable<PhaseCountOptions["clockReview"]> = {};
   const result = calculateSupply({ ...options,
-    dosage: options?.dosage && prnExecutionInput(options.dosage), clockReview } as CanonicalSupplyOptions);
+    dosage: options?.dosage && prnExecutionInput(options.dosage, options.priorDoseTimes), clockReview } as CanonicalSupplyOptions);
   if (clockReview.coincident) {
     result.quantityKind ??= "scheduled";
     result.explanation = (result.explanation ? result.explanation + " " : "") +

@@ -1287,9 +1287,10 @@ function shareGuardClosingAspect(expression: HpsgGuardExpression, lexicon: Medic
       // Each observation has its own subject. A shared plural verb can
       // also need singular agreement on the closing daughter itself.
       const suffix = selection.closingAspectSuffix!.replace(/\s+/gu, " ");
+      const stateSuffix = suffix.toLowerCase();
       if (trailingNominalStart < index && lexicon.sharedAspectName && selection.condition.aspect &&
-          member.kind === "predicate" && member.value.kind === "state" && member.value.name.endsWith(suffix)) {
-        const subject = member.value.name.slice(0, -suffix.length);
+          member.kind === "predicate" && member.value.kind === "state" && member.value.name.endsWith(stateSuffix)) {
+        const subject = member.value.name.slice(0, -stateSuffix.length);
         const name = lexicon.sharedAspectName(subject, suffix).toLowerCase();
         if (name !== member.value.name) {
           parts[index] = { ...member, value: { ...member.value, name } };
