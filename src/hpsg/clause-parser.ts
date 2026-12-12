@@ -28,6 +28,7 @@ import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { hasRegisteredLocaleDetectors, inferMedicationLocale } from "../locale-detection";
 import { completesProceduralIndication, parseHpsgChart, requestsLexicalBinding, type HpsgLexicalClosure } from "./chart";
+import { instructionActionLocaleAdapterRevision } from "../instruction-action-locale-adapter";
 import { providerRevision } from "../native-callbacks";
 import { canPlanNativeUnification, isNativeUnificationContext, nativeDependencyOptions, nativeNonActionCallbacks, nativeOutsideAction } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
@@ -6127,7 +6128,15 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         return syntax?.kind === "head" && syntax.heads.some(head => head.relation === AdviceRelation.With);
       })) withHeads[at + 1]++;
     }
-    const initial = providerRevision;
+    // This proof includes every Action and material consumer, regardless
+    // of the registered callback. Each completed Action registration advances
+    // both revisions. Any other change, including an interrupted registration,
+    // still releases the speculative chart. All actual reads stay live.
+    const initial = providerRevision, actions = instructionActionLocaleAdapterRevision();
+    function current() {
+      return initial === providerRevision ||
+        providerRevision - initial === instructionActionLocaleAdapterRevision() - actions;
+    }
     const independent = !localProcedureIndicationRanks.has(context) && !terminalQualifierRanks.has(context) &&
       !context.clinicalCache.procedureIndication;
     return {
@@ -6140,7 +6149,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           recipientScope({ synsem });
       },
       admits(rule, left, right) {
-        if (initial !== providerRevision || rule === EVENT_CONSTITUENT_PHRASE_RULE) return true;
+        if (!current() || rule === EVENT_CONSTITUENT_PHRASE_RULE) return true;
         const lo = left.span.start, hi = right.span.end;
         if (rank.supports(left) && rank.supports(right) && owners.admitsDaughters(left, right) &&
             (rule === UTTERANCE_RULE ? rank.joins(left, right) &&
@@ -6160,7 +6169,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             (!a.valence.instructionActions?.length || withHeads[left.span.end] < withHeads[hi]);
       },
       owns(root) {
-        return initial === providerRevision && rank.owns(root) && owners.owns(root) && activities?.owns(root) !== false;
+        return current() && rank.owns(root) && owners.owns(root) && activities?.owns(root) !== false;
       }
     };
   },
