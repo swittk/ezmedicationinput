@@ -2,6 +2,22 @@ import { describe, expect, it } from "vitest";
 import { importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse } from "../src/index";
 
 describe("procedural arguments and their source", () => {
+  it("keeps the old and new patches on their own procedures and the cadence on the application", () => {
+    const source = "Remove old patch, apply new patch to clean dry hairless skin twice weekly; rotate sites";
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+      const graph = course.stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.actions.map(action => action.predicate.lemma)).toEqual(["remove", "apply", "rotate"]);
+      expect(graph.actions[0].args).toMatchObject([{ role: "object", text: "old patch" }]);
+      expect(graph.actions[1].args).toMatchObject([{ role: "object", text: "new patch" },
+        { role: "site", text: "clean dry hairless skin" }]);
+      const [row] = projectCanonicalCourse(course).fhir;
+      expect(row.route?.text).toBe("transdermal");
+      expect(row.timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "wk" });
+    }
+  });
+
   it("keeps the needle dwell on the procedure and executes the authored injection time", () => {
     const now = "2026-12-01T00:00:00Z";
     const query = { orderedAt: now, from: now, timeZone: "UTC", limit: 1 };
