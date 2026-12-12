@@ -4246,6 +4246,19 @@ export function selectedActionEventsCompatible(
         // registered head plus location must not weaken that same source into an
         // opaque Time wrapper; genuinely expanded unknown events remain eligible.
         const eventArguments = event.arguments;
+        // Repeat can select a complete WITH meal as its Time. The
+        // same nominal cannot then become a Substance or shed its
+        // article as an independent Object. Keep wider coordinations.
+        if (argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.With &&
+            action.predicate.semanticClass === "repeat" && action.force === AdviceForce.Sequence &&
+            !actionLexicalValences.get(selectedActionOrigin(action))?.dose &&
+            event.kind === "complement" && !event.timing && eventArguments?.length === 1 &&
+            (!event.owner || selectedActionOrigin(event.owner) === selectedActionOrigin(action))) {
+          const selected = eventArguments[0];
+          if (selected.relation === argument.relation && selected.span?.start === argument.span.start &&
+              selected.span.end <= argument.span.end && (selected.role === AdviceArgumentRole.Substance ||
+                selected.role === AdviceArgumentRole.Object) && argumentEventTiming(argument)) return false;
+        }
         // A warning or a typed direct participant with its own WITH Site
         // cannot lose that Site to a coincident opaque Object or a prefix
         // plus an independent Site. Wider or typed arguments still compete.

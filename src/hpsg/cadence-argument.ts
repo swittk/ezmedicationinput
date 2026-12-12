@@ -104,7 +104,10 @@ export function isIndicatedRepeatEvent(arg: AdviceArgument): boolean {
 /** The dependent action has selected an actual event or cadence. */
 export function isRepeatTime(argument: AdviceArgument): boolean {
   return isCadenceArgument(argument) ||
-    argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.On ||
+    // A meal selected as Time can be governed by WITH. A material
+    // selected by the same preposition keeps its own nominal role.
+    argument.role === AdviceArgumentRole.Time &&
+      (argument.relation === AdviceRelation.On || argument.relation === AdviceRelation.With) ||
     (argument.role === AdviceArgumentRole.Time || argument.role === AdviceArgumentRole.Activity) &&
     relationHasSemanticClass(argument.relation, "temporal");
 }
