@@ -4792,37 +4792,54 @@ function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundari
   for (let i = 0; i < end; i++) for (const { sign } of starts[i] ?? []) {
     if (sign && !local(i, sign.span.end) && !(i <= start && sign.span.end >= end)) return;
   }
+  function retainsHead(scope: HpsgSynsem): boolean {
+    const result = scope.head.dose, selected = result?.actionBinding, method = scope.head.method;
+    return !!method && !!result && !!selected && selected.argument === binding.argument &&
+      selectedActionOrigin(selected.frame) === origin && result.unit === dose.unit && result.value === dose.value &&
+      !!scope.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === origin &&
+        selectedActionOwnsMethod(frame, method) && frame.args.indexOf(binding.argument) >= 0);
+  }
+  // A timing coordination can project the same measured head onto
+  // multiple recipients. Every projection, including the daughters
+  // of a grouped time, must still carry the original head and argument.
+  function projectsHead(member: HpsgUtteranceMember): boolean {
+    const s = member.synsem;
+    if (member.choice || member.allowance || member.administrationGroup || member.authored === false ||
+        member.sourceRange.start > context.tokens[start].sourceStart ||
+        member.sourceRange.end < context.tokens[end - 1].sourceEnd ||
+        s.valence.instructionActions?.[0] !== binding.frame ||
+        s.head.dose?.actionBinding !== binding || !s.head.method ||
+        !selectedActionOwnsMethod(binding.frame, s.head.method) || !retainsHead(s)) return false;
+    for (const daughter of member.daughters ?? []) if (!projectsHead(daughter)) return false;
+    return true;
+  }
   return {
     admits(left: number, right: number) { return local(left, right) || left <= start && right >= end; },
     unrestricted: local,
     owns(root: HpsgSign) {
-      let scope = root.synsem;
-      // A coordination projects the actual Method and Amount on
-      // the member containing both source daughters. Validate that
-      // member in place and leave its other attachments in competition.
-      const course = scope.cont.utterance;
-      if (course && !scope.head.dose) {
-        if (course.pending || course.adjuncts?.length || course.mealPattern ||
-            course.links.length !== course.members.length - 1) return false;
-        for (const link of course.links) if (!link.implicit || link.condition || link.recipientDomain ||
-            link.cadenceDonor !== undefined || link.prnAmountEllipsis ||
-            link.kind !== "coordination" && link.kind !== "independent") return false;
-        let local: HpsgSynsem | undefined;
-        for (const member of course.members) {
-          if (member.choice || member.allowance || member.authored === false || member.daughters ||
-              member.administrationGroup) return false;
-          if (!member.synsem.head.dose) continue;
-          if (local || member.sourceRange.start > origin.span.start || member.sourceRange.end < origin.span.end) return false;
-          local = member.synsem;
-        }
-        if (!local) return false;
-        scope = local;
+      const course = root.synsem.cont.utterance;
+      if (!course || root.synsem.head.dose) return retainsHead(root.synsem);
+      if (course.pending || course.mealPattern) return false;
+      if ((course.members.length > 1 || course.members[0]?.daughters) && course.members.every(projectsHead)) {
+        const from = context.tokens[start].sourceStart, to = context.tokens[end - 1].sourceEnd;
+        for (const adjunct of course.adjuncts ?? []) if (adjunct.synsem.head.dose ||
+            adjunct.sourceRange.start < to && adjunct.sourceRange.end > from) return false;
+        return true;
       }
-      const result = scope.head.dose, selected = result?.actionBinding, method = scope.head.method;
-      return !!method && !!result && !!selected && selected.argument === binding.argument &&
-        selectedActionOrigin(selected.frame) === origin && result.unit === dose.unit && result.value === dose.value &&
-        !!scope.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === origin &&
-          selectedActionOwnsMethod(frame, method) && frame.args.indexOf(binding.argument) >= 0);
+      // Otherwise only one independently authored member may own the pair.
+      if (course.adjuncts?.length || course.links.length !== course.members.length - 1) return false;
+      for (const link of course.links) if (!link.implicit || link.condition || link.recipientDomain ||
+          link.cadenceDonor !== undefined || link.prnAmountEllipsis ||
+          link.kind !== "coordination" && link.kind !== "independent") return false;
+      let local: HpsgSynsem | undefined;
+      for (const member of course.members) {
+        if (member.choice || member.allowance || member.authored === false || member.daughters ||
+            member.administrationGroup) return false;
+        if (!member.synsem.head.dose) continue;
+        if (local || member.sourceRange.start > origin.span.start || member.sourceRange.end < origin.span.end) return false;
+        local = member.synsem;
+      }
+      return !!local && retainsHead(local);
     }
   };
 }
