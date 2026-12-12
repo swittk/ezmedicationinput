@@ -157,3 +157,52 @@ it.each(["repeat", "repeat 2 tablets", "repeat the dose", "repeat 2 blood tests"
     }
   }
 );
+
+it.each([
+  ["Take 1 tablet now, repeat twice daily", "for week 2", "wk", true],
+  ["Take 1 tablet now, repeat 2 tablets twice daily", "for the second week", "wk", true],
+  ["Take 1 tablet now, repeat the dose twice daily", "for week two", "wk", true],
+  ["Take 1 tablet now, repeat 2 blood tests twice daily", "for week 2", "wk", false],
+  ["Take 1 tablet now, repeat 2 tablets twice daily", "for the third day", "d", true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด วันละ 2 ครั้ง", "สำหรับสัปดาห์ที่ 2", "wk", true]
+] as const)("leaves the mandatory dose at the origin in %s %s PRN", (head, period, unit, open) => {
+  const source = head + " " + period + " PRN";
+  const window = { ...query, durationValue: 14 };
+  for (const dosage of views(source)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const initial = stages[0].administrations[0];
+    expect(initial.asNeeded).toBeFalsy();
+    expect(initial.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(initial.schedule?.recurrence?.courseLength).toBeUndefined();
+    const args = initial.syntax!.instructionGraph!.actions[0].args;
+    expect(args[args.length - 3]).toMatchObject({ role: "time", coding: { code: "BID" } });
+    expect(args[args.length - 2]).toMatchObject({
+      role: "duration", text: period, relation: "for", authoredPhrase: true, quantity: { value: 1, unit }
+    });
+    expect(args[args.length - 1]).toMatchObject({ role: "manner", text: "PRN" });
+    const label = formatSig(dosage, "long", { locale: head.startsWith("กิน") ? "th" : "en", realizationMode: "normalized" });
+    expect(label.split(period)).toHaveLength(2);
+    expect(nextDueDosesDetailed(dosage, window).map(d => [d.time, d.asNeeded]))
+      .toEqual([["2027-01-01T00:00:00+00:00", false]]);
+    if (open) expect(() => calculateTotalUnits({ dosage, ...window }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    else expect(calculateTotalUnits({ dosage, ...window }).totalUnits).toBe(1);
+  }
+});
+
+it("keeps an independently prescribed second-week dose on its own calendar", () => {
+  for (const dosage of views("Take 1 tablet now, take 2 tablets twice daily for week 2 PRN")) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].schedule?.recurrence?.courseLength).toBeUndefined();
+    const length = rows[1].schedule?.recurrence?.courseLength;
+    expect(length?.value).toBe(1);
+    expect(length?.code ?? length?.unit).toBe("wk");
+    const due = nextDueDosesDetailed(dosage, { ...query, limit: 32 });
+    expect(due).toHaveLength(15);
+    expect(due[0]).toMatchObject({ time: "2027-01-01T00:00:00+00:00", asNeeded: false });
+    expect(due[1]).toMatchObject({ time: "2027-01-08T08:00:00+00:00", asNeeded: true });
+    expect(due[14]).toMatchObject({ time: "2027-01-14T20:00:00+00:00", asNeeded: true });
+  }
+});
