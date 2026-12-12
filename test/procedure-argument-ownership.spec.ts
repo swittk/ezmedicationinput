@@ -48,6 +48,36 @@ describe("procedural arguments and their source", () => {
     }
   });
 
+  it.each([
+    ["Measure 10 mL with an oral syringe, take 5 mL after 10 minutes", false],
+    ["Shake bottle before use measure 10 mL with water, take 5 mL once daily as needed for pain", true]
+  ] as const)("keeps the consuming dose and its authored qualification in %s", (source, asNeeded) => {
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 5, unit: "mL" });
+      const [member] = course.stages[0].administrations;
+      const measure = member.syntax!.instructionGraph!.actions.find(action => action.predicate.lemma === "measure")!;
+      expect(measure.args).toContainEqual(expect.objectContaining({ role: "amount", quantity: { value: 10, unit: "mL" } }));
+      if (asNeeded) {
+        expect(rows[0].asNeeded).toBe(true);
+        expect(rows[0].asNeededFor?.[0].text).toBe("pain");
+        expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      } else {
+        const now = "2026-12-01T00:00:00Z";
+        expect(nextDueDoses(course, { orderedAt: now, from: now, timeZone: "UTC", limit: 2 }))
+          .toEqual(["2026-12-01T00:10:00+00:00"]);
+      }
+    }
+  });
+
+  it("keeps independently authored PRN reasons on their own actions", () => {
+    const parsed = parseSig("Measure 10 mL as needed for pain, then take 5 mL as needed for fever");
+    expect(parsed.fhir.map(row => row.asNeededFor?.[0].text)).toEqual(["pain", "fever"]);
+  });
+
   it("keeps the old and new patches on their own procedures and the cadence on the application", () => {
     const source = "Remove old patch, apply new patch to clean dry hairless skin twice weekly; rotate sites";
     const parsed = parseSig(source);
