@@ -47,6 +47,7 @@ it.each([
 
 it.each([
   ["every morning at 08:00 for 3 days PRN", 7],
+  ["every morning at 08:00 for 3 weeks PRN", 9],
   ["every morning slowly PRN", 9],
   ["every morning and evening PRN", 17]
 ] as const)("retains the provider's independent schedule for %s", (tail, total) => {
@@ -56,5 +57,46 @@ it.each([
     expect(repeat.asNeeded).toBe(true);
     expect(repeat.amounts?.[0]?.quantity?.value).toBe(2);
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(total);
+  }
+});
+
+it.each([
+  [lead, "2", "every morning PRN"],
+  [lead, "two", "every morning PRN"],
+  [lead, "2", "every morning at 08:00 for 3 weeks PRN"],
+  [lead, "2", "every morning with Zorbel PRN"],
+  [lead, "2", "with Zorbel PRN"],
+  ["กิน 1 เม็ดทันที, ", "2", "ทุกเช้า พร้อม Zorbel PRN"]
+])("requires a unit before a provider can schedule %sretake %s %s", (start, count, tail) => {
+  for (const dosage of views(start + "retake " + count + " " + tail, options)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const first = stages[0].administrations[0];
+    expect(first.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(first.asNeeded).toBeFalsy();
+    const args = first.syntax!.instructionGraph!.actions[0].args;
+    expect(args[0]).toMatchObject({ role: "object", text: count });
+    expect(args[0].quantity).toBeUndefined();
+    expect(args[args.length - 1]).toMatchObject({ role: "manner", text: "PRN" });
+    if (tail.includes("Zorbel")) expect(args[args.length - 2]).toMatchObject({ role: "object", text: "Zorbel" });
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    for (const locale of ["en", "th"]) {
+      const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+      expect(label.toLowerCase().split("retake " + count)).toHaveLength(2);
+      expect(label).not.toMatch(/(?:2|two)\s*(?:tablet|เม็ด)/iu);
+    }
+  }
+});
+
+it("keeps a possible quantity open inside an unresolved position", () => {
+  const object = "2 every morning sickness PRN";
+  for (const dosage of views(lead + "retake " + object, options)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const first = stages[0].administrations[0];
+    expect(first.asNeeded).toBeFalsy();
+    expect(first.syntax?.instructionGraph?.actions[0].args).toMatchObject([{ role: "object", text: object }]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
   }
 });
