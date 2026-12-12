@@ -7722,14 +7722,16 @@ export function instructionActionLexicalCandidates(
             }
           }
           const time = recurringEventAt(parts, index, end, sourceText, 0, options, true);
-          // A registered reason or a purpose of a counted
-          // procedure can select its own FOR after a complete
-          // position. Courses retain their own governor.
+          // FOR after a complete position can introduce a purpose
+          // even when its wording has no registered symptom. The
+          // purpose daughter owns its whole text. Courses keep FOR.
           if (time && time.end + 1 < end && PRN_STANDALONE_REASON_LEADS.has(key(parts[time.end])) &&
               !durationNominalAt(parts, time.end) &&
-              (resolveSymptomDefinition(canonicalTokenRange(parts, time.end + 1, end),
-                options?.prnReasonMap, options?.symptomMap) ||
-                countedProcedureObject(parts, argumentStart, index, options))) {
+              (relationHasSemanticClass(actionArgumentRelation(key(parts[time.end])), "purpose") &&
+                !parseAnyDurationArgument(parts, time.end + 1, end, sourceText, 0) ||
+               resolveSymptomDefinition(canonicalTokenRange(parts, time.end + 1, end),
+                 options?.prnReasonMap, options?.symptomMap) ||
+               countedProcedureObject(parts, argumentStart, index, options))) {
             end = time.end;
             break;
           }
