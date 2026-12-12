@@ -2592,7 +2592,9 @@ function indicatedRepeatCalendar(
   // Only a complete local calendar can be discharged. An independent
   // weekday, event, course origin or quantity retains its own owner.
   const temporal = target.valence.temporal;
+  const initial = temporal.independentPhaseOrigin && initialProcedureCourse(target);
   if (Object.keys(temporal).some(key => temporal[key as keyof typeof temporal] !== undefined &&
+      !(initial && key === "independentPhaseOrigin") &&
       key !== "recurrenceRanges" && key !== "independentFrequency" && key !== "independentCadence" &&
       key !== "countCadences" && key !== "dailyFrequencyDefault" && key !== "clocks" && key !== "durations")) return;
   const completed = localRepeatTime(target, action, edge, context.sourceText);
@@ -3864,12 +3866,26 @@ function completeProcedureTimeRanges(
       ranges[1].start === duration.start && ranges[1].end === duration.end);
 }
 
+/** A bounded initial period starts at the treatment origin. Its
+ * zero offset and duration describe the same selected course.
+ * A later week or a separate onset cannot be consumed this way. */
+function initialProcedureCourse(calendar: HpsgSynsem): boolean {
+  const schedule = calendar.head.schedule, temporal = calendar.valence.temporal;
+  const bound = temporal?.durations?.length === 1 && temporal.durations[0];
+  return !!(bound && bound.kind === "duration" && bound.relation === AdviceRelation.For &&
+    !bound.selectedScope && !bound.phaseOrigin && !bound.followsCourse && !bound.treatmentOrigin &&
+    temporal?.independentPhaseOrigin && schedule?.treatmentStartOffsetDays === 0 &&
+    schedule.phaseStartReference === "treatment-day-start" && schedule.duration && schedule.durationUnit &&
+    completeProcedureTimeRanges(schedule.sourceRanges, bound.sourceRange));
+}
+
 /** An independent recurrence and its optional course must account
  * for the entire temporal constituent before a procedure can take it. */
 function procedureRecurrence(
   calendar: HpsgSynsem, duration?: TextRange, relative = false, owner?: AdviceFrame
 ): TextRange | undefined {
   const schedule = calendar.head.schedule, temporal = calendar.valence.temporal;
+  const initial = duration && !relative && temporal?.independentPhaseOrigin && initialProcedureCourse(calendar);
   return schedule?.period && schedule.periodUnit && completeProcedureTimeRanges(schedule.sourceRanges, duration) &&
       temporal?.independentCadence && temporal.recurrenceRanges?.length === 1 &&
       schedule.sourceRanges[0].start === temporal.recurrenceRanges[0].start &&
@@ -3877,13 +3893,15 @@ function procedureRecurrence(
       Object.keys(schedule).every(key => schedule[key as keyof HpsgScheduleFeature] === undefined ||
         duration && (key === "attachmentClass" || (relative
           ? key === "relativeAdministrationInterval" || key === "administrationOffsetMinutes"
-          : key === "duration" || key === "durationMax" || key === "durationUnit")) ||
+          : key === "duration" || key === "durationMax" || key === "durationUnit" ||
+            key === "durationComparator" || initial && (key === "treatmentStartOffsetDays" || key === "phaseStartReference"))) ||
         key === "sourceRanges" || key === "frequency" || key === "frequencyMax" ||
         key === "period" || key === "periodMax" || key === "periodUnit" || key === "timingCode") &&
       Object.keys(temporal).every(key => temporal[key as keyof typeof temporal] === undefined ||
         key === "doseRanges" && owner?.polarity === AdvicePolarity.Negate &&
           temporal.doseRanges?.every(range => owner.args.some(arg => arg.role === AdviceArgumentRole.Amount &&
             arg.span?.start === range.start && arg.span.end === range.end)) ||
+        initial && key === "independentPhaseOrigin" ||
         duration && key === "durations" || key === "recurrenceRanges" || key === "countCadences" ||
         key === "independentFrequency" || key === "dailyFrequencyDefault" || key === "independentCadence")
       ? schedule.sourceRanges[0] : undefined;
@@ -3895,7 +3913,8 @@ function procedureDuration(
   const quantity = schedule.durationMax === undefined
     ? { value: schedule.duration, unit: schedule.durationUnit }
     : { range: { low: schedule.duration!, high: schedule.durationMax }, unit: schedule.durationUnit };
-  return { role: AdviceArgumentRole.Duration, quantity, relation, span, text };
+  return { role: AdviceArgumentRole.Duration, relation, span, text,
+    quantity: schedule.durationComparator ? { ...quantity, comparator: schedule.durationComparator } : quantity };
 }
 
 /** Only the actual selected date nominal can supply its authored range.
@@ -5398,7 +5417,6 @@ function unifySelectedScheduleAndRelative(
           ["attachmentClass", "sourceRanges", "duration", "durationUnit", "durationMax", "durationMaxUnit",
            "durationComparator"].indexOf(key) >= 0)) {
       const arg = procedureDuration(rightSchedule, range, context.sourceText(range.start, range.end), bound.relation);
-      if (rightSchedule.durationComparator) arg.quantity!.comparator = rightSchedule.durationComparator;
       const span = { start: owner.span.start, end: range.end };
       const selected = preserveSelectedActionOrigin(owner, { ...owner, args: owner.args.concat(arg), span,
         sourceText: context.sourceText(span.start, span.end) });
