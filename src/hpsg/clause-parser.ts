@@ -4,7 +4,7 @@ import { equalSynsemMeaning } from "./native-relation-admission";
 import { signedDependencyPrefixDomain } from "./signed-dependency-domain";
 import { selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
 import { measuredPhaseDomains } from "./measured-phase-sequence";
-import { clinicalDaughterDomains } from "./clinical-daughter-domains";
+import { clinicalDaughterDomains, coordinatedDaughterDomains } from "./clinical-daughter-domains";
 import { procedureSequenceDomains, scheduledProcedureRoot } from "./procedure-sequence-domains";
 import { guardedDirectiveDomains, postposedConditionDomains } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, selectedDirectiveDomains } from "./directive-domains";
@@ -6305,7 +6305,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (!context.clinicalCache.closedProcedureCover && canPlanNativeUnification(context.deps) &&
           nativeDependencyOptions(context)) return directiveDomains(context, starts, true) ?? calendarPositionDomains(context, starts) ??
             selectedDirectiveDomains(context, starts) ?? clinicalDaughterDomains(context, starts) ?? measuredHeadDomains(context, starts) ??
-            postposedConditionDomains(context, starts);
+            postposedConditionDomains(context, starts) ?? coordinatedDaughterDomains(context, starts);
       return;
     }
     const body = new Int32Array(context.limit);

@@ -14,7 +14,7 @@ interface Slot {
   readings: HpsgSign[];
 }
 
-function realizes(reading: HpsgSynsem, actual: HpsgSynsem, owner: AdviceFrame,
+function realizes(reading: HpsgSynsem, actual: HpsgSynsem, owner: AdviceFrame | undefined,
   local: boolean, requireTypedNominal: boolean): boolean {
   const event = reading.cont.eventSelections?.[0];
   if (event && !actual.cont.eventSelections?.some(selected => {
@@ -181,6 +181,143 @@ export function clinicalDaughterDomains(context: HpsgClauseContext, starts: Daug
     },
     owns(root: HpsgSign): boolean {
       return owns(root, true);
+    }
+  };
+}
+
+interface Administration {
+  start: number;
+  end: number;
+  daughters: HpsgSign[];
+  owner?: AdviceFrame;
+  marker?: HpsgSign;
+}
+
+/** Repeated, independently measured and timed administrations constrain
+ * both sides of a coordinator. Keep all local bracketings between their
+ * signed daughters, but combine homogeneous links only at a saturated
+ * prefix. A trailing instruction still competes for local and wider scope.
+ * Require the actual selected members to discharge every lexical obligation
+ * before releasing the pending unrestricted chart. */
+export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: Daughters) {
+  const { limit, tokens } = context;
+  if (!starts[0]?.some(({ sign }) => sign?.synsem.head.method || sign?.synsem.head.dose)) return;
+  const members: Administration[] = [], cells: (Administration | undefined)[] = [], tails: (Administration | undefined)[] = [];
+  let at = 0, marker: HpsgSign | undefined, relation: "coordination" | "alternative" | undefined;
+  for (;;) {
+    const member: Administration = { start: at, end: at, marker, daughters: [] };
+    let dose: HpsgSign | undefined, time = false, site = false, route = false;
+    while (at < limit) {
+      const row = starts[at];
+      if (!row) return;
+      let actual: HpsgSign | undefined;
+      for (const { sign } of row) {
+        if (!sign) continue;
+        const { head, valence } = sign.synsem;
+        if (!head.method && !head.dose && !head.route && !head.schedule && !valence.site) continue;
+        if (actual) return;
+        actual = sign;
+      }
+      if (!actual) break;
+      const { head, valence, cont } = actual.synsem;
+      if (head.method) {
+        const action = valence.instructionActions?.[0];
+        if (member.owner || !action || valence.instructionActions!.length !== 1 ||
+            head.method.headClass !== "administration" || head.method.procedureHead || !head.method.sourceRange) return;
+        member.owner = selectedActionOrigin(action);
+      } else if (head.dose) {
+        const d = head.dose;
+        if (dose || !d.unit || d.clinicalQuantity || d.unresolvedAmount || d.actionBinding?.preparation ||
+            !valence.temporal?.doseRanges?.length) return;
+        dose = actual;
+      } else if (head.schedule) {
+        const event = cont.eventSelections?.[0];
+        if (time || !head.schedule.sourceRanges?.length || !(head.schedule.when || head.schedule.timeOfDay) ||
+            event && (cont.eventSelections!.length !== 1 || event.kind !== "complement" ||
+              event.daughters.length !== 1 || event.representation !== "schedule" || event.owner)) return;
+        time = true;
+      } else if (valence.site) {
+        if (site || !valence.site.range) return;
+        site = true;
+      } else {
+        if (route || !head.route?.sourceRange) return;
+        route = true;
+      }
+      const end = actual.span.end;
+      if (actual.consumedTokenIndices.length !== end - at) return;
+      for (let i = at; i < end; i++) for (const { sign } of starts[i] ?? []) {
+        if (!sign) continue;
+        const s = sign.synsem;
+        if (sign.span.end > end || sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
+            s.nonlocal?.scopeRequirements?.length || s.cont.coordinationMarker || s.cont.eventSyntax?.kind === "connector" ||
+            s.cont.guard || s.cont.condition || s.valence.prn || s.valence.instructionCondition ||
+            sign !== actual && (s.head.method || s.head.dose || s.valence.instructionActions?.length ||
+              s.valence.site && !valence.site || s.head.schedule && !head.schedule ||
+              s.head.route && !valence.site && !head.dose)) return;
+      }
+      cells[at] = member;
+      member.daughters.push(actual);
+      at = end;
+    }
+    if (!dose || !time) return;
+    const binding = dose.synsem.head.dose!.actionBinding;
+    if (binding ? selectedActionOrigin(binding.frame) !== member.owner : member.owner) return;
+    member.end = at;
+    members.push(member);
+    if (marker) tails[marker.span.start] = member;
+    marker = undefined;
+    for (const { sign } of starts[at] ?? []) {
+      const link = sign?.synsem.cont.coordinationMarker;
+      if (!sign || !link || link.implicit) continue;
+      const kind = link.coordination === "disjunction" ? "alternative" : "coordination";
+      if (marker || !link.sourceRange || relation && kind !== relation) return;
+      marker = sign;
+      relation = kind;
+    }
+    if (!marker) break;
+    for (const { sign } of starts[at]!) if (sign && sign !== marker &&
+        (sign.span.end !== marker.span.end || sign.type !== "event-coordinator-sign")) return;
+    at = marker.span.end;
+  }
+  if (!relation) return;
+  const end = at;
+  // Open times, shared indications and further coordinators need their
+  // ordinary competition. An independent instruction can carry a guard.
+  if (end < limit) {
+    const from = starts[end]?.find(({ sign }) => sign?.type === "connector-sign")?.sign?.span.end ?? end;
+    if (!starts[from]?.some(({ sign }) => sign?.synsem.valence.instructionActions?.length)) return;
+    for (let i = from; i < limit; i++) for (const { sign } of starts[i] ?? []) {
+      if (sign && (sign.synsem.head.dose || sign.synsem.head.method || sign.synsem.valence.prn ||
+          sign.synsem.cont.coordinationMarker)) return;
+    }
+  }
+  return {
+    admits(start: number, stop: number): boolean {
+      if (start >= end) return true;
+      const member = cells[start];
+      return !!member && (stop === member.end || stop < member.end && cells[stop] === member || member.end === end && stop > end);
+    },
+    admitsStaged(start: number, stop: number): boolean {
+      if (start >= end) return true;
+      if (!start) return stop >= end || !!tails[stop];
+      const tail = tails[start];
+      return tail ? stop === tail.end || cells[stop] === tail || tail.end === end && stop > end :
+        cells[start]?.start === start && cells[start]?.end === end && stop > end;
+    },
+    owns(root: HpsgSign): boolean {
+      const course = root.synsem.cont.utterance;
+      if (!course || course.members.length !== members.length || course.links.length !== members.length - 1) return false;
+      return members.every((member, index) => {
+        const selected = course.members[index];
+        if (selected.sourceRange.start !== tokens[member.start].sourceStart ||
+            selected.sourceRange.end < tokens[member.end - 1].sourceEnd || selected.phase !== course.members[0].phase) return false;
+        if (index) {
+          const link = course.links[index - 1], range = member.marker!.synsem.cont.coordinationMarker!.sourceRange!;
+          if (link.from !== index - 1 || link.to !== index || link.kind !== relation || link.implicit ||
+              link.sourceRange.start !== range.start || link.sourceRange.end !== range.end) return false;
+        }
+        return member.daughters.every(d => realizes(d.synsem, selected.synsem, member.owner, true, true));
+      });
     }
   };
 }
