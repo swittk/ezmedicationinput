@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse,
+  calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, formatSig, importCanonicalCourse,
   nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages
 } from "../src";
 import {
@@ -447,6 +447,72 @@ describe("Direct clock intervals and independent amounts", () => {
       const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
       expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
       expect(rows[1].schedule?.recurrence?.clocks).toEqual(["22:00:00"]);
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet after 8 pm to 10 pm.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet at 8 to 10 pm.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet at 8 pm to 10.",
+    "Take 1 tablet at 9 pm. Hold 1 tablet before 8 pm to 10 pm.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet after 8 pm to 10 pm. Call your doctor.",
+    "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00",
+    "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด เวลา 8 ถึง 10 pm"
+  ])("binds an unresolved time without requiring a second recurrence in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      const row = rows[0];
+      expect(row.amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(row.schedule?.recurrence?.clocks).toEqual(["21:00:00"]);
+      expect(row.conditionTarget).toMatchObject({
+        dose: { value: 1, unit: "tab" }, allocationUnresolved: true, incompleteClockWindow: true
+      });
+      const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      expect(() => nextDueDoses(order, query)).toThrowError(error);
+      expect(() => nextDueDosesDetailed(order, query)).toThrowError(error);
+      expect(() => calculateTotalUnits({ ...query, dosage: order })).toThrowError(error);
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 9 pm. Do not take 1 tablet daily before 8 pm to 10 pm if dizzy.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet daily at 8 to 10 pm if dizzy.",
+    "Take 1 tablet at 9 pm. No alcohol or taking 1 tablet daily before 8 pm to 10 pm if dizzy.",
+    "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด วันละครั้ง ก่อน 20:00 ถึง 22:00 ถ้าเวียนศีรษะ"
+  ])("requires a decision on the clock interval only while the warning applies in %s", source => {
+    for (const order of orders(source)) {
+      const row = importCanonicalCourse(order).stages[0].administrations[0];
+      expect(row.schedule?.recurrence?.clocks).toEqual(["21:00:00"]);
+      expect(row.conditionTarget).toMatchObject({
+        condition: { kind: "not", condition: { kind: "state" } },
+        dose: { value: 1, unit: "tab" }, incompleteClockWindow: true, allocationUnresolved: true
+      });
+      const options = (dizzy: boolean) => ({ ...query, limit: 1,
+        evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { dizzy, "เวียนศีรษะ": dizzy })
+      });
+      expect(nextDueDoses(order, options(false))).toEqual(["2027-01-04T21:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...options(false), dosage: order }).totalUnits).toBe(7);
+      const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      expect(() => nextDueDoses(order, options(true))).toThrowError(error);
+      expect(() => nextDueDosesDetailed(order, options(true))).toThrowError(error);
+      expect(() => calculateTotalUnits({ ...options(true), dosage: order })).toThrowError(error);
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 9 pm. Do not take 2 tablets before 8 pm to 10 pm.",
+    "Take 1 tablet at 9 pm. Do not take 2 tablets daily before 8 pm to 10 pm."
+  ])("leaves a different measured prohibition off the standing dose in %s", source => {
+    for (const order of orders(source)) {
+      const row = importCanonicalCourse(order).stages[0].administrations[0];
+      expect(row.amounts?.[0]?.quantity?.value).toBe(1);
+      expect(row.conditionTarget).toBeUndefined();
+      expect(calculateTotalUnits({ ...query, dosage: order }).totalUnits).toBe(7);
+      expect(formatSig(order, "long", { realizationMode: "normalized", locale: "en" }))
+        .toContain("Do not take 2 tablets");
     }
   });
 });
