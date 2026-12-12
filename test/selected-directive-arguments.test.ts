@@ -54,3 +54,45 @@ it("keeps the authored local Thai preparation actions in order", () => {
     expect(member.schedule).toBeUndefined();
   }
 });
+
+it.each([
+  "Use 3 mL twice daily in the morning and in the evening.",
+  "ใช้ครั้งละ 3 มล. วันละ 2 ครั้ง ตอนเช้าและตอนเย็น"
+])("selects the Activity and all further directives after %s", lead => {
+  const source = lead + " เขย่าขวดก่อนใช้ เทลงฝ่ามือ แล้วล้างออกด้วยน้ำสะอาด.";
+  const from = "2027-01-04T00:00:00Z";
+  const week = { from, orderedAt: from, timeZone: "UTC", eventClock: { MORN: "08:00", EVE: "18:00" },
+    durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  for (const view of views(source)) {
+    const input = JSON.parse(JSON.stringify(view));
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    const member = members[0];
+    expect(member.amounts[0].quantity).toMatchObject({ value: 3, unit: "mL" });
+    expect(member.schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
+    const actions = member.syntax!.instructionGraph!.actions;
+    expect(actions).toMatchObject([
+      { predicate: { lemma: "shake" }, args: [{ role: "container" }, { role: "activity", relation: "before", text: "ใช้" }] },
+      { predicate: { lemma: "pour" }, args: [{ role: "destination", text: "ฝ่ามือ" }] },
+      { predicate: { lemma: "rinse" }, args: [{ role: "substance", text: "น้ำสะอาด" }] }
+    ]);
+    for (const action of actions) for (const arg of action.args) {
+      expect(source.slice(arg.span!.start, arg.span!.end)).toEqual(arg.text);
+    }
+    expect(nextDueDoses(input, { ...week, limit: 2 })).toEqual([
+      "2027-01-04T08:00:00+00:00", "2027-01-04T18:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...week, dosage: input })).toMatchObject({ totalUnits: 42, unit: "mL" });
+  }
+});
+
+it("retains the measured morning and evening use before a distinct wound application", () => {
+  const source = "ใช้ครั้งละ 2 มล. เช้าเย็น เขย่าขวดก่อนใช้ เทลงฝ่ามือ แล้วทาที่แผล";
+  for (const view of views(source)) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(view)));
+    const member = course.stages[0].administrations[0];
+    expect(member.amounts[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(member.schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
+    expect(member.syntax?.instructionGraph?.actions[1].args[0]).toMatchObject({ role: "destination", text: "ฝ่ามือ" });
+  }
+});
