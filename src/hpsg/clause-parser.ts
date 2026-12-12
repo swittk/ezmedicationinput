@@ -551,7 +551,11 @@ const SELECTED_AMOUNT_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
 const SELECTED_SCHEDULE_DAUGHTER_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.phrase.selected-schedule-daughter",
   selectedDaughters(_context, owner) {
+    // This construction fills a hole inside the current owner. A
+    // projected slot beyond either edge cannot combine yet. A larger
+    // mother reissues the request after its own span reaches the slot.
     return owner.selectedScheduleDaughters?.filter(slot =>
+      owner.span.start <= slot.span.start && slot.span.end <= owner.span.end &&
       !slot.tokenIndices.some(index => owner.consumedTokenIndices.indexOf(index) >= 0))
       .map(slot => slot.span) ?? [];
   },
