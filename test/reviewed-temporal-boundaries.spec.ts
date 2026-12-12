@@ -4101,12 +4101,17 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
     }
   });
 
-  it("preserves the stated count and refuses extra named meals in a fixed daily schedule", () => {
+  it("preserves the stated count and refuses extra named positions in a fixed daily schedule", () => {
     const code = "frequency-clock-count-conflict";
     for (const [source, frequency, when] of [
       ["Take 1 tablet once daily before breakfast and dinner", 1, ["ACM", "ACV"]],
       ["กิน 1 เม็ด วันละครั้ง ก่อนอาหารเช้าและเย็น", 1, ["ACM", "ACV"]],
-      ["Take 1 tablet twice daily before breakfast, lunch and dinner", 2, ["ACM", "ACD", "ACV"]]
+      ["Take 1 tablet twice daily before breakfast, lunch and dinner", 2, ["ACM", "ACD", "ACV"]],
+      ["Take 1 tablet once daily before breakfast and at bedtime", 1, ["ACM", "HS"]],
+      ["กิน 1 เม็ด วันละครั้ง ก่อนอาหารเช้าและก่อนนอน", 1, ["ACM", "HS"]],
+      ["Take 1 tablet once daily with breakfast and after breakfast", 1, ["CM", "PCM"]],
+      ["Take 1 tablet once daily in the morning and evening", 1, ["MORN", "EVE"]],
+      ["กิน 1 เม็ด วันละครั้ง เช้าและเย็น", 1, ["MORN", "EVE"]]
     ] as const) {
       const parsed = parseSig(source);
       expect(parsed.fhir[0].timing?.repeat).toMatchObject({ frequency, when });
@@ -4120,8 +4125,16 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
           .toThrowError(conflict);
       }
     }
-    for (const input of views(parseSig("Take 1 tablet once daily before breakfast or dinner")))
-      expect(() => nextDueDoses(input, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    for (const tail of ["before breakfast or dinner", "before breakfast or at bedtime", "in the morning or evening"]) {
+      const parsed = parseSig("Take 1 tablet once daily " + tail);
+      expect(parsed.warnings.some(text => text.includes(code))).toBe(false);
+      for (const input of views(parsed))
+        expect(() => nextDueDoses(input, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    }
+    for (const input of views(parseSig("Take 1 tablet once daily in the morning before breakfast"))) {
+      expect(nextDueDoses(input, { ...query, limit: 1 })[0].slice(11, 16)).toBe("07:30");
+      expect(calculateTotalUnits({ ...query, dosage: input, durationUnit: day, durationValue: 1 }).totalUnits).toBe(1);
+    }
   });
 
   it("partitions the clock and bedtime independently of either breakfast offset", () => {

@@ -6,8 +6,8 @@ import { TIMING_ABBREVIATIONS } from "./maps";
 import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA, positionQualifiesClock } from "./hpsg/lexical-classes";
 import { mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
 
-/** Count distinct clock times and named meals separately. A clock can
- * qualify a meal. A PRN ceiling or event list need not use every opportunity. */
+/** Count distinct clocks and daily events separately. A clock can
+ * qualify an event. A PRN ceiling or event list need not use every opportunity. */
 export function dailyClockConflict(member: CanonicalAdministration | undefined): string | undefined {
   const timing = member?.schedule, repeat = timing?.recurrence;
   if (!repeat?.frequency || (repeat.clocks?.length ?? 0) <= repeat.frequency &&
@@ -25,12 +25,14 @@ export function dailyClockConflict(member: CanonicalAdministration | undefined):
     }
   }
   if (repeat.anchors && repeat.anchors.length > repeat.frequency) {
-    const meals = new Set<MealName>();
+    // Use the same daily positions as frequency inference. "With breakfast"
+    // and "after breakfast" are distinct, while an unqualified AC is not
+    // a fixed list of three independent meals.
+    const events = new Set<EventTiming>();
     for (const anchor of repeat.anchors) {
-      const detail = MEAL_TIMING_DETAILS[anchor];
-      if (detail) meals.add(detail.meal);
-      if (meals.size > repeat.frequency)
-        return "Unresolved schedule (frequency-clock-count-conflict). More named meals than prescribed daily doses. Confirm the meals or daily count before execution.";
+      if (INFERABLE_DAILY_EVENT_TIMINGS.has(anchor)) events.add(anchor);
+      if (events.size > repeat.frequency)
+        return "Unresolved schedule (frequency-clock-count-conflict). More distinct daily events than prescribed doses. Confirm the events or daily count before execution.";
     }
   }
   return undefined;
