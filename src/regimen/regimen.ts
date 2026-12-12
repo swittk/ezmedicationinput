@@ -933,7 +933,7 @@ export function scopeSequentialPhaseSemantics(
       const donorStart = segments[prior[0]]?.start ?? 0;
       const recipientStart = segments[index]?.start ?? 0;
       if (edge.relation.semanticLicense === 'dose-continuation' &&
-          (clause.prn?.enabled || edge.relation.rule === 'regimen.recurring-repeat') &&
+          (clause.prn?.enabled || edge.relation.repeatsAdministration) &&
           !clause.clinicalQuantity && !clause.evidence.some(item => item.lexicalCategory === 'dose' &&
             item.spans.some(span => span.start >= 0 && span.end <= clause.rawText.length))) {
         // A PRN or Repeat successor can omit the repeated administration, but only

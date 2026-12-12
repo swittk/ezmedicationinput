@@ -1311,7 +1311,6 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     if (site.start < start) continue;
     metrics.candidates++;
     const proposals: Proposal[] = [];
-    let repeatEnd: number | undefined;
     let inheritedActivityProbe: ProbeSummary | undefined;
     let inheritedSiteProbe: { probe: ProbeSummary; site: CanonicalSiteExpr } | undefined;
     const rejected: RejectedConstruction[] | undefined = experiment.trace ? [] : undefined;
@@ -1563,8 +1562,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             const continuation = evidence.probe(recipient.sourceStart, end);
             if (continuation.complete && continuation.hasRecurringCadence &&
                 (continuation.hasDose || !action.args.length)) {
-              repeatEnd = tokens[site.rightIndex].sourceEnd;
-              proposals.push({ action: "split", rule: "regimen.recurring-repeat", priority: 910,
+              const repeatEnd = tokens[site.rightIndex].sourceEnd;
+              proposals.push({ action: "split", rule: "regimen.recurring-repeat", priority: 910, repeatHeadEnd: repeatEnd,
                 relation: "sequence", semanticLicense: "dose-continuation",
                 evidence: [{ feature: "right.repeat-cadence", value: true, range: { start: rightStart, end: repeatEnd } }] });
             }
@@ -1837,7 +1836,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     const decision = arbitrate(site, proposals);
     if (experiment.trace) { decision.rejectedRules = rejected; plan.decisions.push(decision); }
     if (decision.selected.action === 'split') {
-      const connectorEnd = decision.selected.rule === "regimen.recurring-repeat" ? repeatEnd! : site.end;
+      const connectorEnd = decision.selected.repeatHeadEnd ?? site.end;
       const hasPredecessor = segment(
         site.start,
         decision.selected.inheritFollowingDuration === true
@@ -1859,6 +1858,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           // construction licenses a coordinated administration relation.
           connectorKind: site.kind === 'comma' && decision.selected.relation === 'coordination'
             ? 'conjunction' : semanticConnectorKind(site),
+          ...(decision.selected.repeatHeadEnd !== undefined ? { repeatsAdministration: true as const } : {}),
           ...(site.complementCondition ? { complementCondition: site.complementCondition } : {}),
           ...(site.complementDayConstant ? { complementDayConstant: true } : {}),
           range: { start: site.start, end: connectorEnd } });

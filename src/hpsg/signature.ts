@@ -618,6 +618,8 @@ export interface Proposal {
   relation?: RegimenRelation;
   /** Typed boundary license to inherit a following sibling's course duration. */
   inheritFollowingDuration?: boolean;
+  /** The repeated operation introduces the successor's recurring cadence. */
+  repeatHeadEnd?: number;
   /** Typed construction license, never inferred from its display rule id. */
   semanticLicense?: "dose-continuation" | "target-transition" | "delayed-target" | "event-timing-ellipsis" | "additive-timing" | "interval-origin" | "withholding-target";
   evidence: Evidence[];
@@ -692,6 +694,7 @@ export interface BoundaryRelation {
   connectorKind: CoordinationConnectorKind;
   rule: string;
   semanticLicense?: Proposal["semanticLicense"];
+  repeatsAdministration?: true;
   complementCondition?: MedicationCondition;
   /** The selected antecedent is invariant within its calendar day. */
   complementDayConstant?: boolean;
