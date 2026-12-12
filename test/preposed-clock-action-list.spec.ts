@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import {
+  AdviceArgumentRole, AdvicePolarity, AdviceRelation,
+  importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
+} from "../src";
+
+function orders(source: string) {
+  const p = parseSig(source);
+  const wire = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  return [p.meta.canonical.course!, wire(p.fhir), wire(p.fhirNext), wire(toFhirR5Dosages(p.fhir, p.course))];
+}
+
+const limits = ["08:00:00", "20:00:00"].map(time => ({ relation: AdviceRelation.Before, time }));
+
+describe("preposed relative clocks and their action", () => {
+  it.each([
+    "Before 8 am or 8 pm, gargle 5 mL for 30 seconds.",
+    "Before 8 am or before 8 pm, gargle 5 mL for 30 seconds.",
+    "ก่อน 08:00 หรือ 20:00 กลั้วคอ 5 มล. นาน 30 วินาที"
+  ])("binds both points without an extra dose in %s", source => {
+    for (const order of orders(source)) {
+      const { stages } = importCanonicalCourse(order);
+      expect(stages).toHaveLength(1);
+      const members = stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
+      const action = members[0].syntax!.instructionGraph!.actions[0];
+      expect(action.args.find(a => a.role === AdviceArgumentRole.Time)?.clockAlternatives).toMatchObject(limits);
+    }
+  });
+
+  it.each([
+    "Before 8 am or 8 pm, do not take 1 tablet.",
+    "ก่อน 08:00 หรือ 20:00, ห้ามรับประทาน 1 เม็ด"
+  ])("keeps the prohibition without any executable quantity in %s", source => {
+    for (const order of orders(source)) {
+      const course = importCanonicalCourse(order);
+      expect(course.stages).toHaveLength(1);
+      const members = course.stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.length ?? 0).toBe(0);
+      const actions = members[0].syntax!.instructionGraph!.actions;
+      expect(actions).toHaveLength(1);
+      expect(actions[0].polarity).toBe(AdvicePolarity.Negate);
+      expect(actions[0].args.find(a => a.role === AdviceArgumentRole.Amount)?.quantity?.value).toBe(1);
+      expect(actions[0].args.find(a => a.role === AdviceArgumentRole.Time)?.clockAlternatives).toMatchObject(limits);
+      const start = "2027-01-04T00:00:00Z";
+      expect(nextDueDoses(order, { from: start, orderedAt: start, timeZone: "UTC", limit: 2 })).toEqual([]);
+    }
+  });
+
+  it("keeps the measured offset apart from procedure and course duration", () => {
+    for (const order of orders("30 minutes before 8 am, gargle 5 mL for 30 seconds.")) {
+      const members = importCanonicalCourse(order).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.[0]?.quantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(members[0].schedule?.recurrence?.courseLength).toBeUndefined();
+      const { args } = members[0].syntax!.instructionGraph!.actions[0];
+      expect(args.find(a => a.role === AdviceArgumentRole.Duration)?.quantity).toMatchObject({ value: 30, unit: "s" });
+      expect(args.find(a => a.role === AdviceArgumentRole.Time)).toMatchObject({
+        relation: AdviceRelation.Before, quantity: { value: 30, unit: "min" }, normalized: "08:00:00"
+      });
+    }
+  });
+
+  it("keeps the separate instruction after the procedure", () => {
+    for (const order of orders("Before 8 am or 8 pm, swish 10 mL for 30 seconds, then spit.")) {
+      const members = importCanonicalCourse(order).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      const actions = members[0].syntax!.instructionGraph!.actions;
+      expect(actions.map(a => a.predicate.lemma)).toEqual(["swish", "spit"]);
+      expect(actions[0].args.find(a => a.role === AdviceArgumentRole.Time)?.clockAlternatives).toMatchObject(limits);
+      expect(actions[1].args.some(a => a.role === AdviceArgumentRole.Time)).toBe(false);
+    }
+  });
+});
