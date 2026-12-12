@@ -4504,6 +4504,11 @@ function independentSupportTime(context: HpsgClauseContext, starts: LexicalBound
     };
     return {
       first,
+      hasSelectedHead(source: HpsgSign): boolean {
+        const members = source.synsem.cont.utterance?.members;
+        const visible = members?.[members.length - 1]?.synsem ?? source.synsem;
+        return !!visible.head.method?.supportVerb && selectedActionOwnsMethod(frame, visible.head.method);
+      },
       // An exterior consumer can wait for this signed local Time domain.
       // Leave complete crossings and both ways of building them intact.
       overlapsUnclosed(start: number, end: number) {
@@ -5453,7 +5458,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     const terminalOwner = linkedOwners.length ? linkedOwners[linkedOwners.length - 1].frame : b;
     const boundaryAfter = tokenSpanForSource(context, terminalOwner.span)?.end;
     const outerChoice = !joint && !alternative && boundaryAfter !== undefined &&
-      starts[boundaryAfter]?.some(({ sign }) => {
+      starts[boundaryAfter]?.find(({ sign }) => {
         if (sign?.type !== "connector-sign" ||
             sign.synsem.cont.coordinationMarker?.coordination !== "disjunction" ||
             sign.synsem.cont.coordinationMarker.implicit) return false;
@@ -5520,6 +5525,8 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
 
       // The actual connective chain before the first disjunction can
       // carry a selected choice, but cannot introduce its missing alias.
+      const firstChoice = outerChoice && outerChoice.sign && independentSuccessor(starts, outerChoice.sign, true);
+      const choiceEnd = firstChoice ? tokenSpanForSource(context, firstChoice.span)?.end : undefined;
       const entrances = new Map<number, HpsgSign>();
       const bodies = new Set<number>();
       if (support) for (const link of [connector, marker, ...linkedOwners.map(owner => owner.marker)]) {
@@ -5544,7 +5551,10 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         secondStart: right.start, after: right.end,
         admits: (start: number, end: number) => !support?.overlapsUnclosed(start, end),
         admitsMother(type: HpsgSign["type"], start: number, end: number, synsem: HpsgSynsem) {
-          if (!support || end !== limit && end !== support.first) return true;
+          if (!support) return true;
+          if (!start && choiceEnd !== undefined && end >= choiceEnd && end < support.first &&
+              type === "utterance-phrase") return recipientScope({ synsem }) && coordinatedPreparation({ synsem }, true) === 1;
+          if (end !== limit && end !== support.first) return true;
           const withSupport = end === limit;
           if (!start && type === "utterance-phrase")
             return recipientScope({ synsem }) && coordinatedPreparation({ synsem }, true) === (withSupport ? 2 : 1);
@@ -5559,7 +5569,19 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         },
         admitsDaughters(left: HpsgSign, right: HpsgSign) {
           if (!incident(left, right, connector) || support?.overlapsUnclosed(left.span.start, right.span.end)) return false;
-          return true;
+          if (support && right.span.end === limit && left.synsem.cont.utterance && !left.synsem.cont.utterance.pending) {
+            const pending = right.synsem.cont.utterance?.pending;
+            // An unconditional alternative projects its choice over its
+            // complete right member list. It cannot consume the separate
+            // terminal owner and still satisfy this native scope demand.
+            if (pending?.kind === "alternative" && !pending.implicit && !pending.condition &&
+                support.hasSelectedHead(right)) return false;
+          }
+          // With a signed body to the left, the terminal Time belongs to
+          // the independent right member. A flat procedural modifier can
+          // carry its words but no selected Method for that member.
+          return !support || right.span.start !== support.first || right.span.end !== limit ||
+            !left.synsem.cont.utterance || support.hasSelectedHead(right);
         },
         owns(root: HpsgSign) {
           // The established clinical comparator gives this maximum only

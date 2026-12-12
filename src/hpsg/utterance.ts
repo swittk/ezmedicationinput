@@ -14113,7 +14113,8 @@ const enum UtteranceRole {
   BeforeImplicitCoordination = 524288,
   BeforeConjunction = 1048576,
   BeforeCalendar = 2097152,
-  LeadingChoice = 4194304
+  LeadingChoice = 4194304,
+  AfterOpenExterior = 8388608
 }
 function markerDomain(connective: NonNullable<HpsgUtterance["pending"]>): number {
   return 8 | (connective.kind === "coordination" ? 1 : connective.kind === "alternative" ? 2 :
@@ -14205,6 +14206,18 @@ function directRecipient(sign: HpsgSign, first: boolean): boolean {
   return first ? head.span.start === sign.span.start : head.span.end === sign.span.end;
 }
 
+/** A postposed far-boundary marker cannot be plugged into a stable
+ * adjacent recipient. A lexical Course, calendar target, or measured
+ * warning can change the recipient and must retain its own binding. */
+function openExteriorAfterPort(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  const { head, cont, valence } = sign.synsem;
+  if (!cont.instructionRelationMarkers?.length || head.schedule?.duration !== undefined ||
+      cont.clinicalAdjunct || cont.guard || cont.condition || !unfilledExteriorLink(sign, context, "left", undefined)) return false;
+  for (const action of valence.instructionActions ?? [])
+    if (action.predicate.semanticClass === "manipulate" && action.polarity === AdvicePolarity.Negate &&
+        action.force === AdviceForce.Warning && action.args.some(arg => arg.role === AdviceArgumentRole.Amount)) return false;
+  return true;
+}
 /** Project the same production slots on ordinary signs. A complete clause
  * may supply either edge of a join. A pending clause still requires its
  * left operand. Only a fronted modifier can enter that open scope. Keep
@@ -14222,9 +14235,13 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterRela
           ? markerDomain(link) | UtteranceRole.Link | clock : undefined;
       }
       const body = sign.synsem.cont.utterance;
-      if (body) return UtteranceRole.Terminal | UtteranceRole.AfterPhrase |
-        (native && directRecipient(sign, false) ? 0 : UtteranceRole.AfterDistant) |
-        (body.pending ? 0 : UtteranceRole.Pending | UtteranceRole.Juxtaposition);
+      if (body) {
+        const direct = native && directRecipient(sign, false);
+        return UtteranceRole.Terminal | UtteranceRole.AfterPhrase |
+          (direct ? 0 : UtteranceRole.AfterDistant) |
+          (!direct || body.members[body.members.length - 1].daughters?.length ? UtteranceRole.AfterOpenExterior : 0) |
+          (body.pending ? 0 : UtteranceRole.Pending | UtteranceRole.Juxtaposition);
+      }
       if (preparationDayChoice(sign.synsem) || !native && sign.synsem.valence.site?.actionOwner) return;
       const recipient = administration(sign);
       let roles = recipient ? UtteranceRole.Pending | UtteranceRole.Juxtaposition |
@@ -14258,7 +14275,8 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterRela
       // A selected connector cannot also extend the preceding scope.
       if (utteranceLink(sign) || native && !scopeOperand(sign)) return roles;
       if (!selectedDirectiveClosure(sign).closed) return roles;
-      roles |= native && requiresDistantRecipient(sign) ? UtteranceRole.AfterDistant : UtteranceRole.AfterPhrase;
+      roles |= native && requiresDistantRecipient(sign) ? UtteranceRole.AfterDistant :
+        native && openExteriorAfterPort(sign, context) ? UtteranceRole.AfterOpenExterior : UtteranceRole.AfterPhrase;
       if (sign.type === "utterance-adjunct-phrase" || pendingConditionalTarget(sign.synsem) ||
           unmarkedCalendarAdjunct(sign) || markedInstructionWarning(sign) || eventCalendarTargets(sign))
         roles |= UtteranceRole.Following;
