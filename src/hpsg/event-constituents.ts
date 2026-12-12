@@ -2361,7 +2361,7 @@ function modifiableNominal(nominal: HpsgEventNominal): boolean {
     !!nominal.event && !!MEAL_TIMING_BY_RELATION.get("with")?.has(nominal.event.timing);
 }
 
-function openEventDisplacement(selection: HpsgEventSelection): boolean {
+export function openEventDisplacement(selection: HpsgEventSelection): boolean {
   for (const daughter of selection.daughters) {
     if (daughter.quantity || daughter.relation !== "before" && daughter.relation !== "after") return false;
   }

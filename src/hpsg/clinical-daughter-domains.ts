@@ -1,4 +1,5 @@
-import { EVENT_CONSTITUENT_PHRASE_RULE, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
+import { licensesTrailingEventOffset } from "./event-lexicon";
+import { EVENT_CONSTITUENT_PHRASE_RULE, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
 import { completeIndication, parallelPositions, parallelMeasuredChoice } from "./utterance";
 import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
 import { selectedActionOrigin } from "./action-binding";
@@ -713,6 +714,14 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
   // Beyond the last actual Time a postposed phrase can select the
   // last administration or an entire coordination. Retain both.
   last.end = last.time.span.end;
+  // An unfilled Before/After relation can still select its adjacent
+  // offset. Let the Event and Measure close within the operand.
+  const selection = last.time.synsem.cont.eventSelections?.[0];
+  if (selection && openEventDisplacement(selection)) for (const { sign } of starts[last.end] ?? []) {
+    const syntax = sign?.synsem.cont.eventSyntax;
+    if (sign && syntax?.kind === "measure" && licensesTrailingEventOffset(syntax.quantity))
+      last.end = Math.max(last.end, sign.span.end);
+  }
   return { members, relation, mixed, end: last.end };
 }
 
@@ -778,6 +787,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     }
   }
   let targeted = false, localEnd = end, requiredEnd = end;
+  let cadence = false;
   // A position-selecting Action needs the complete list of recipients,
   // including their own Calendar. Keep a common duration outside.
   for (let i = end; i < limit; i++) for (const { sign } of starts[i] ?? []) {
@@ -788,8 +798,25 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     // independence while leaving that argument outside its coverage.
     if (sign && (sign.synsem.valence.temporal || sign.synsem.valence.prn))
       requiredEnd = Math.max(requiredEnd, sign.span.end);
+    if (sign?.synsem.valence.temporal?.independentCadence) cadence = true;
     const schedule = sign?.synsem.head.schedule;
     if (!closed && !targeted && sign && schedule && !schedule.duration) localEnd = Math.max(localEnd, sign.span.end);
+  }
+  // A recurrent Event can take an independent cadence before it
+  // attaches to the measured coordination. Its governor can attach
+  // on either side. Keep both the whole Event and its nominal open.
+  const final = members[members.length - 1];
+  const at = closed ? -1 : final.daughters[0].span.end;
+  let core = -1, nominal = -1, occurrenceEnd = -1;
+  if (!closed && cadence && !targeted) for (const { sign } of starts[at] ?? []) {
+    const event = sign?.synsem.cont.eventSelections?.[0], part = event?.daughters[0];
+    if (!sign || event?.representation !== "schedule" || !part?.recurring ||
+        part.nominal.start <= at || part.nominal.end !== sign.span.end || sign.span.end > end ||
+        !final.daughters.some(d => d.span.start === at && d.span.end === sign.span.end)) continue;
+    core = at;
+    nominal = part.nominal.start;
+    occurrenceEnd = sign.span.end;
+    break;
   }
   const competing = !!closed && members.some(m => m.openSite);
   const cells: (Administration | undefined)[] = [], tails: (Administration | undefined)[] = [];
@@ -824,9 +851,17 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (schedule.dayOfWeek) return schedule.dayOfWeek.every(day => (actual.head.schedule?.dayOfWeek?.indexOf(day) ?? -1) >= 0);
       // The selected Time can acquire further arguments. Its actual
       // source still belongs to this same measured recipient.
+      // A higher attachment can consume the governor separately.
+      // The same nominal must still be timed on this actual recipient.
+      if (member === final && d.span.start === core && d.span.end === occurrenceEnd &&
+          actual.head.schedule?.sourceRanges?.some(r => r.start <= tokens[nominal].sourceStart &&
+            r.end >= tokens[d.span.end - 1].sourceEnd)) return true;
       return schedule.sourceRanges?.every(x => actual.head.schedule?.sourceRanges?.some(y =>
         y.start <= x.start && y.end >= x.end));
     });
+  }
+  function precedesTime(at: number) {
+    return at === core || at === nominal;
   }
   function completed(sign: HpsgSign): boolean {
     const member = cells[sign.span.start];
@@ -945,6 +980,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     adjacent: !!closed && !partition && relation === "adjacent",
     admits(start: number, stop: number): boolean {
       if (stop <= begin || start >= end) return true;
+      if (core >= 0 && start >= core) return true;
+      if (precedesTime(stop) && (start === begin || tails[start] === final)) return true;
       if (start < begin) return stop >= end;
       const member = cells[start] ?? tails[start];
       if (!member) return false;
@@ -972,6 +1009,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     admitsDaughters(left: HpsgSign, right: HpsgSign): boolean {
       const start = left.span.start, split = left.span.end;
       if ((!domain.provisional || competing) && (!completed(left) || !completed(right))) return false;
+      if (core >= 0 && start >= core) return true;
+      if (start === begin && precedesTime(split) && right.span.end >= end) return true;
       if (start < begin) return split <= begin || split >= end;
       if (start >= end) return true;
       if (split >= end) return !targeted || start === begin;
@@ -981,13 +1020,15 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (tail) {
         if (partition && tail.programEnd && right.span.end < tail.programEnd) return false;
         if (!closed && split > tail.start) return right.span.end <= tail.end;
-        return left === tail.marker && right.span.end >= (closed ? tail.end : tail.time!.span.end);
+        return left === tail.marker && (tail === final && precedesTime(right.span.end) ||
+          right.span.end >= (closed ? tail.end : tail.time!.span.end));
       }
       if (partition && cells[split]?.link === "adjacent" && cells[split]?.start === split)
         return right.span.end >= cells[split]!.programEnd!;
       const next = tails[split];
       if (partition && next?.programEnd && right.span.end < next.programEnd) return false;
-      if (next) return right.type === "utterance-coordination-tail" && right.span.end >= next.end &&
+      if (next) return right.type === "utterance-coordination-tail" &&
+        (right.span.end >= next.end || next === final && precedesTime(right.span.end)) &&
         (!domain.provisional || mixed || competing || left === domain.provisional.signs[0]);
       if (domain.provisional && !cells[start]?.openSite) return false;
       return right.span.end <= (cells[start]?.end ?? -1);
