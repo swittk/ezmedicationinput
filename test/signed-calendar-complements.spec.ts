@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
 
 const timing = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
 
@@ -11,7 +11,7 @@ const query = { ...timing, frequencyDefaults: {
   byCode: { QD: ["08:00"], BID: ["08:00", "20:00"] },
   byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] }
 } };
-const week = { durationUnit: "d" as const, durationValue: 7 };
+const week = { durationUnit: FhirPeriodUnit.Day, durationValue: 7 };
 const daily = ["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"];
 
 type Input = ReturnType<typeof views>[number];
@@ -157,5 +157,27 @@ it("retains the weekday and both actual condition endpoints on the guarded warni
       expect(action.polarity).toBe("negate");
       expect(action.args.some(arg => arg.role === "time" && arg.text === "Mondays")).toBe(true);
     }
+  }
+});
+
+it("matches the measured member of a shared weekday prohibition to its dose and cadence", () => {
+  const twice = "Take 1 tablet twice daily.";
+  const warning = "No alcohol or taking 1 tablet twice daily on Mondays.";
+  for (const [source, units, first] of [
+    ["Take 1 tablet daily. No alcohol or taking 1 tablet daily on Mondays.", 6, daily[1]],
+    [twice + " " + warning, 12, daily[1]],
+    [warning + " " + twice, 12, daily[1]],
+    [twice + " No alcohol or taking 1 tablet daily on Mondays.", 14, daily[0]],
+    ["Take 1 tablet daily. No alcohol or taking 2 tablets daily on Mondays.", 7, daily[0]]
+  ] as const) for (const input of views(parseSig(source))) {
+    expect(calculateTotalUnits({ ...query, ...week, dosage: input }))
+      .toMatchObject({ totalUnits: units, unit: "tab", quantityKind: "scheduled" });
+    const due = nextDueDoses(input, query);
+    expect(due[0]).toBe(first);
+    if (units === 12 || units === 14) expect(due[1]).toBe(first.replace("08:00", "20:00"));
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+      .toContain("do not take");
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+      .toContain("ห้ามรับประทาน");
   }
 });
