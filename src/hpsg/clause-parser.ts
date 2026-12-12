@@ -4595,10 +4595,32 @@ function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundari
     admits(left: number, right: number) { return local(left, right) || left <= start && right >= end; },
     unrestricted: local,
     owns(root: HpsgSign) {
-      const result = root.synsem.head.dose, selected = result?.actionBinding, method = root.synsem.head.method;
+      let scope = root.synsem;
+      // A coordination projects the actual Method and Amount on
+      // the member containing both source daughters. Validate that
+      // member in place and leave its other attachments in competition.
+      const course = scope.cont.utterance;
+      if (course && !scope.head.dose) {
+        if (course.pending || course.adjuncts?.length || course.mealPattern ||
+            course.links.length !== course.members.length - 1) return false;
+        for (const link of course.links) if (!link.implicit || link.condition || link.recipientDomain ||
+            link.cadenceDonor !== undefined || link.prnAmountEllipsis ||
+            link.kind !== "coordination" && link.kind !== "independent") return false;
+        let local: HpsgSynsem | undefined;
+        for (const member of course.members) {
+          if (member.choice || member.allowance || member.authored === false || member.daughters ||
+              member.administrationGroup) return false;
+          if (!member.synsem.head.dose) continue;
+          if (local || member.sourceRange.start > origin.span.start || member.sourceRange.end < origin.span.end) return false;
+          local = member.synsem;
+        }
+        if (!local) return false;
+        scope = local;
+      }
+      const result = scope.head.dose, selected = result?.actionBinding, method = scope.head.method;
       return !!method && !!result && !!selected && selected.argument === binding.argument &&
         selectedActionOrigin(selected.frame) === origin && result.unit === dose.unit && result.value === dose.value &&
-        !!root.synsem.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === origin &&
+        !!scope.valence.instructionActions?.some(frame => selectedActionOrigin(frame) === origin &&
           selectedActionOwnsMethod(frame, method) && frame.args.indexOf(binding.argument) >= 0);
     }
   };
