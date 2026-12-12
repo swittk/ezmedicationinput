@@ -1,5 +1,6 @@
 import { AdviceRelation } from "../types";
 import { equalStructuredValues } from "../stable-structure";
+import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { selectedActionOrigin } from "./action-binding";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
@@ -130,18 +131,35 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     completeProduct: utterance ? (inventory: Lexicon, uniqueMaximum: (signs: HpsgSign[]) => HpsgSign | undefined) => {
       local = false;
       let course: HpsgSign | undefined;
+      const fullSources: { sign: HpsgSign; width: number }[] = [];
       for (let i = 0; i < parts.length; i++) {
         const part = parts[i], alternatives: HpsgSign[] = [];
         for (const { sign } of inventory[part.start] ?? []) if (sign?.span.end === part.end &&
             sign.consumedTokenIndices.length === part.end - part.start) alternatives.push(sign);
-        const member = uniqueMaximum(alternatives);
+        // A different phase can supply inherited values but cannot own a
+        // missing word here. Rank the full-source tier first when it exists.
+        // All tied clinical readings still compete on the native rank.
+        let candidates = alternatives, width = 0;
+        if (alternatives.length > 1 && !alternatives.some(sign =>
+            sign.synsem.head.dose?.actionBinding?.preparation ||
+            sign.synsem.cont.eventSelections?.some(event => event.daughters.some(d => d.nominal.kind === "activity")))) {
+          for (const token of alternatives[0].tokens) width += token.sourceEnd - token.sourceStart;
+          const full = alternatives.filter(sign => sourceLength(ownedClinicalSourceRanges(sign), sign.tokens) === width);
+          if (full.length) candidates = full;
+        }
+        const member = uniqueMaximum(candidates);
         if (!member || !phaseReading(part, member.synsem)) return;
+        if (candidates.length < alternatives.length) fullSources.push({ sign: member, width });
         if (!course) course = member;
         else {
           const marked = utterance.combine(context, links[i - 1], member);
           course = marked && utterance.combine(context, course, marked);
           if (!course) return;
         }
+      }
+      if (course && fullSources.length) {
+        const ranges = ownedClinicalSourceRanges(course);
+        if (!fullSources.every(({ sign, width }) => sourceLength(ranges, sign.tokens) === width)) return;
       }
       return course;
     } : undefined,
