@@ -1,4 +1,4 @@
-import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
+import { getAdviceLocaleAdapter, guardPredicatesShareBareHead } from "./advice-locale-adapter";
 import { MedicationCondition, type FhirDayOfWeek } from "./types";
 import type { HpsgGuardExpression, HpsgGuardFeature } from "./hpsg/signature";
 import lexicalSource, {
@@ -124,10 +124,13 @@ export interface MedicationGuardLeadLexeme {
 export function medicationGuardLeadLexeme(source: string, licensedConsequent = false,
   lexicon = medicationConditionLexicalFeatures()): MedicationGuardLeadLexeme | undefined {
   const explicit = lexicon.guardLead.exec(source);
-  const numeric = lexicon.numericGuard.exec(source);
-  const day = lexicon.contextDayGuard.exec(source);
+  const sharedHead = guardPredicatesShareBareHead(lexicon);
+  const head = sharedHead ? lexicon.bareLead.exec(source) : undefined;
+  const qualify = !sharedHead || head;
+  const numeric = qualify ? lexicon.numericGuard.exec(source) : undefined;
+  const day = qualify ? lexicon.contextDayGuard.exec(source) : undefined;
   const circumstance = licensedConsequent ? lexicon.circumstantialGuard.exec(source) : undefined;
-  const bare = licensedConsequent ? lexicon.bareLead.exec(source) : undefined;
+  const bare = licensedConsequent ? (sharedHead ? head : lexicon.bareLead.exec(source)) : undefined;
   let lead = explicit ?? numeric ?? day ?? circumstance ?? bare;
   if (!lead) return undefined;
   // Source order owns independent guards; marker precedence only breaks ties.

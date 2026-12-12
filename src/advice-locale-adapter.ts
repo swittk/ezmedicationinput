@@ -246,6 +246,15 @@ const CYCLE_ORDINAL_START = /^(?:starting\b|from\b|เริ่ม|ตั้ง�
 const CYCLE_DAY_FRAME = `(?:(${CYCLE_NAMED_DAY_LEAD})|${CYCLE_WORDS.dayLead})(${CYCLE_DAY_LIST})(?:\\s+(?:of\\s+)?${CYCLE_WORDS.periodLead}(\\d{1,3})\\s*[-–]?\\s*${CYCLE_WORDS.periodUnit}(?:\\s+cycles?\\b)?)?(\\s+of\\s+(?:the\\s+)?${CYCLE_WORDS.name}|\\s*ของ\\s*รอบ(?:ประจำ)?เดือน)?`;
 const CYCLE_TREATMENT_MAXIMUM_FRAME = String.raw`(?:\b(?:do\s+not\s+(?:take|use)\s+(?:for\s+)?(?:more\s+than|longer\s+than)|(?:for\s+)?(?:no\s+more\s+than|at\s+most|maximum(?:\s+of)?))\s+|(?:ห้าม(?:รับประทาน|กิน|ใช้)(?:ยา)?\s*เกิน|ไม่\s*เกิน|สูงสุด)\s*)(\d{1,3})\s*(?:days?\s+(?:per|in\s+each)\s+(?:(?:the|a)\s+)?|วัน\s*(?:ต่อ|ในแต่ละ)\s*)(${MENSTRUAL_CYCLE_NAME})`;
 
+// A constrained predicate can only match where its lexical head matches.
+// Record the actual compiled expressions so a provider replacing either
+// predicate or the head always retains its own recognition semantics.
+const requiredGuardHeads = new WeakMap<RegExp, RegExp>();
+export function guardPredicatesShareBareHead(features: MedicationConditionLexicalFeatures): boolean {
+  return requiredGuardHeads.get(features.numericGuard) === features.bareLead &&
+    requiredGuardHeads.get(features.contextDayGuard) === features.bareLead;
+}
+
 const STOCK_MEDICATION_CONDITIONS: MedicationConditionLexicalFeatures = (() => {
 const conditionLexicon = fixedLexicalMedicationConditionLexicon;
 const OPERATOR_MEANINGS = conditionLexicon.operators.map(entry => ({
@@ -273,16 +282,21 @@ const OPERATOR = conditionLexicon.operator;
 // The guard lead and its measurement daughter share one comparison grammar.
 // Otherwise a valid operator (e.g. "under") can be consumed as mere advice.
 // A PRN lead cannot borrow a comparison from a later registered guard.
-const GUARD_BOUNDARY = `(?:${conditionLexicon.guardLead}|${conditionLexicon.bareLead})`;
+const bareLead = conditionLexicon.bareGuardHeads.map(entry => entry.lead).join("|");
+const BARE_CONDITIONAL_LEAD = new RegExp(bareLead, "iu");
+const GUARD_BOUNDARY = `(?:${conditionLexicon.guardLead}|${bareLead})`;
 const NUMERIC_IF_GUARD = new RegExp(
-  String.raw`(?:${conditionLexicon.bareLead})(?=(?:(?!${GUARD_BOUNDARY})[^,;])*?(?:${OPERATOR}|${conditionLexicon.changeLead})\s*${NUMBER})`, "iu"
+  String.raw`(?:${bareLead})(?=(?:(?!${GUARD_BOUNDARY})[^,;])*?(?:${OPERATOR}|${conditionLexicon.changeLead})\s*${NUMBER})`, "iu"
 );
 // Qualified day membership (e.g. a named treatment/work day) is a
 // context-dependent condition, not a recurrence or a symptom PRN phrase.
 // The caller supplies membership; this lexical constituent invents no dates.
 // Daily recurrence is not a named calendar-day condition. This applies
 // regardless of whether a PRN reason precedes the cadence ("if pain each day").
-const CONTEXT_DAY_IF_GUARD = new RegExp(stockLetterClass(conditionLexicon.contextDayGuard), "iu");
+const contextDay = conditionLexicon.bareGuardHeads.map(entry => entry.lead + "(?=" + entry.contextDayAhead + ")").join("|");
+const CONTEXT_DAY_IF_GUARD = new RegExp(stockLetterClass(contextDay), "iu");
+requiredGuardHeads.set(NUMERIC_IF_GUARD, BARE_CONDITIONAL_LEAD);
+requiredGuardHeads.set(CONTEXT_DAY_IF_GUARD, BARE_CONDITIONAL_LEAD);
 const CONTEXT_DAY_NOMINAL = new RegExp(stockLetterClass(conditionLexicon.contextDayNominal), "iu");
 const MEASUREMENT_UNIT = conditionLexicon.measurementUnit;
 const MEASUREMENT = new RegExp(`^(.+?)\\s*(${OPERATOR})\\s*(${NUMBER})\\s*(${MEASUREMENT_UNIT})?$`, "iu");
@@ -300,7 +314,6 @@ const ALTERNATE_CUE = new RegExp(conditionLexicon.alternative, "iu");
 const CIRCUMSTANTIAL_GUARD_LEAD = new RegExp(
   "\\b(?:" + fixedLexicalCircumstantialConditionLeads.map(parts => parts.join("\\s+")).join("|") + ")\\s+", "iu"
 );
-const BARE_CONDITIONAL_LEAD = new RegExp(conditionLexicon.bareLead, "iu");
 
   return {
     countedAdviceSituation(source) {
