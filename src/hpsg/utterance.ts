@@ -5981,25 +5981,33 @@ function unqualifiedProcedureRecipient(synsem: HpsgSynsem, recipient: AdviceFram
 /** Each preparatory step must retain its own local recipient. An ordered
  * list may be divided across the two daughters; the measured mother proves
  * the crossing edge after unification. */
-function localPreparation(action: AdviceFrame): boolean {
+function localPreparation(action: AdviceFrame, allowsManner = false): boolean {
   if (action.force !== AdviceForce.Sequence || action.polarity === AdvicePolarity.Negate ||
       action.modality || action.predicate.semanticClass === "administration" ||
       selectedActionAttachment(action, undefined, undefined) !== "procedure") return false;
   for (const argument of action.args) {
     if (argument.quantity || !argument.span ||
-        argument.role !== AdviceArgumentRole.Site && argument.role !== AdviceArgumentRole.Object) return false;
+        argument.role !== AdviceArgumentRole.Site && argument.role !== AdviceArgumentRole.Object &&
+        !(allowsManner && argument.role === AdviceArgumentRole.Manner && (argument.conceptId || argument.coding?.code))) return false;
   }
   return action.args.length > 0;
 }
 function selectedPreparationList(
-  local: ProcedureOccurrences, actions: readonly AdviceFrame[], primary: ProcedureOccurrences, owner: AdviceFrame
+  local: ProcedureOccurrences, actions: readonly AdviceFrame[], primary: ProcedureOccurrences, owner: AdviceFrame,
+  procedure: HpsgSynsem
 ): AdviceFrame | undefined {
   const target = primary.frames.has(owner) ? owner : selectedActionOccurrences(primary.actions).current(owner);
   if (!target || !actions.length) return undefined;
   const recipient = primary.actions.indexOf(target);
-  if (recipient < 0 || actions.length + recipient < 2) return undefined;
+  if (recipient < 0) return undefined;
+  // A single overt local Site establishes the preparation's own recipient.
+  // Its measured successor need not borrow that Site. A coordinated
+  // instruction can select a coded Manner following the same local head.
+  const ownsSite = !procedure.head.schedule && !procedure.valence.prn && !procedure.valence.instructionCondition &&
+    !procedure.cont.guard && selectedLocalSite(procedure) === actions[0];
+  if (actions.length + recipient < 2 && !ownsSite) return undefined;
   function ordered(index: ProcedureOccurrences, steps: readonly AdviceFrame[], end: number): boolean {
-    for (let i = 0; i < end; i++) if (!localPreparation(steps[i])) return false;
+    for (let i = 0; i < end; i++) if (!localPreparation(steps[i], ownsSite && index === local && i > 0)) return false;
     const count = Math.min(steps.length - 1, end);
     if (!count) return true;
     const positions = new Map<AdviceFrame, number>();
@@ -6073,7 +6081,7 @@ function preparationBeforeDose(prior: HpsgUtteranceMember, next: HpsgUtteranceMe
   if (!actions?.length || owner.polarity === AdvicePolarity.Negate ||
       !selectedActionOwnsMethod(owner, b.head.method) || !selectedActionOwnsMethod(actions[0], a.head.method) ||
       !unqualifiedProcedureRecipient(a, actions[0]) || !unqualifiedProcedureRecipient(b, owner)) return false;
-  return !!selectedPreparationList(procedureOccurrences(a), actions, procedureOccurrences(b), owner);
+  return !!selectedPreparationList(procedureOccurrences(a), actions, procedureOccurrences(b), owner, a);
 }
 
 /** A numeric recipient keeps its actual Amount; procedure sharing is licensed
@@ -6137,7 +6145,7 @@ function selectedMeasuredProcedure(
     binding.frame.args.indexOf(binding.argument) >= 0 && localActions.length === localIndex.actions.length &&
     orderedActivityPrefix(b, localIndex) ? binding.frame : undefined;
   const preparationList = transfer ?? (completeSource && fronted && (comma || sequence || independent) && owner && localActions[0] === action
-    ? selectedPreparationList(localIndex, localActions, primaryIndex, owner) : undefined);
+    ? selectedPreparationList(localIndex, localActions, primaryIndex, owner, b) : undefined);
   if (!preparationList) {
     if (independent) return undefined;
     if (localActions.length > 1 && (memberSigns.get(procedure)?.construction?.kind !== "procedure-sequence" ||
