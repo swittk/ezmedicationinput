@@ -651,10 +651,23 @@ function selectedRepeatPoint(member: HpsgUtteranceMember): AdviceFrame | undefin
   return member.synsem.valence.relativeInterval && selectedElapsedRepeat(memberSigns.get(member)!);
 }
 
+/** The direct nominal can contain both a bare Site and a measure.
+ * Neither order adds an independent Object if the two selected
+ * daughters account for the full span, including their boundary. */
+function completeRecipientMeasure(s: HpsgSynsem, arg: AdviceArgument, context: HpsgClauseContext): boolean {
+  const site = s.valence.site?.range, amount = s.head.dose?.actionBinding?.argument.span;
+  if (!site || !amount || arg.role !== AdviceArgumentRole.Object || hasAdviceArgumentFacts(arg) || !arg.span) return false;
+  const first = site.start < amount.start ? site : amount, last = first === site ? amount : site;
+  return first.start === arg.span.start && last.end === arg.span.end && first.end <= last.start &&
+    !context.state.input.slice(first.end, last.start).trim();
+}
+
 /** A single affirmative administration supplies the omitted Amount.
  * Recheck at closure because an earlier conjunct or bound may still
  * attach when the right-hand sequence was built first. */
-function immediateRepeatSource(item: HpsgUtteranceMember, members: readonly HpsgUtteranceMember[]): boolean {
+function immediateRepeatSource(
+  item: HpsgUtteranceMember, members: readonly HpsgUtteranceMember[], context?: HpsgClauseContext
+): boolean {
   const { head, valence, cont } = item.synsem, dose = head.dose, timing = head.schedule;
   if (item.choice || !dose?.unit || dose.value === undefined || dose.defaulted || dose.comparator ||
       dose.actionBinding?.preparation || dose.attachmentClass === "procedure" || valence.prn ||
@@ -667,7 +680,7 @@ function immediateRepeatSource(item: HpsgUtteranceMember, members: readonly Hpsg
   const actions = valence.instructionActions;
   if (actions?.length && (actions.length !== 1 || actions[0].modality || actions[0].polarity === AdvicePolarity.Negate ||
       actions[0].args.some(arg => arg.role !== AdviceArgumentRole.Time && arg.role !== AdviceArgumentRole.Amount &&
-        arg.role !== AdviceArgumentRole.Site))) return false;
+        arg.role !== AdviceArgumentRole.Site && !(context && completeRecipientMeasure(item.synsem, arg, context))))) return false;
   for (const other of members) if (other !== item && other.phase === item.phase) return false;
   return true;
 }
@@ -771,11 +784,17 @@ function repeatedTechniqueRecipient(source: HpsgSynsem, target: HpsgSynsem, cont
   if (!site?.coding?.code || !site.routeHint || site.attachmentClass === "procedure" ||
       !method?.coding?.code || !previous?.coding || !codingEquivalent(method.coding, previous.coding) ||
       source.valence.prn || source.cont.guard || source.cont.condition || !source.head.dose?.unit ||
-      source.head.dose.defaulted || target.head.dose?.unit !== source.head.dose.unit ||
-      !administrationHeadCompatible(target, source)) return false;
-  const owner = measuredAdministrationOwner(target);
-  return !!owner && owner.force === AdviceForce.Sequence && !owner.modality &&
-    isRepeatedAdministrationAction(frameActionDefinition(owner, context.options));
+      source.head.dose.defaulted || !administrationHeadCompatible(target, source)) return false;
+  const owner = target.head.dose ? measuredAdministrationOwner(target)
+    : target.valence.instructionActions?.length === 1 && selectedMethodAction(target.valence.instructionActions, method);
+  if (!owner || owner.force !== AdviceForce.Sequence || owner.modality ||
+      owner.polarity === AdvicePolarity.Negate) return false;
+  const definition = frameActionDefinition(owner, context.options);
+  if (!isRepeatedAdministrationAction(definition)) return false;
+  if (target.head.dose) return true;
+  const recipient = target.valence.site;
+  return !!definition?.definesDose && eligibleRepeatRecipient(owner, context) && !!recipient &&
+    recipient.actionOwner === owner && selectsCompleteSite(owner, recipient);
 }
 
 /** The Amount reference is a native link obligation, closed only after the
@@ -792,6 +811,7 @@ function closeSequenceAmounts(value: HpsgUtterance, context: HpsgClauseContext):
     const priorSite = predecessor.synsem.valence.site;
     const technique = priorSite && !target.synsem.valence.site && link.kind === "sequence" && link.phaseBoundary &&
       !link.condition && !target.choice && !predecessor.choice &&
+      target.synsem.head.dose?.unit === predecessor.synsem.head.dose?.unit &&
       repeatedTechniqueRecipient(predecessor.synsem, target.synsem, context);
     const site = technique ? priorSite : target.synsem.valence.site;
     if (link.kind === "sequence" && link.phaseBoundary && site && priorSite &&
@@ -816,8 +836,17 @@ function closeSequenceAmounts(value: HpsgUtterance, context: HpsgClauseContext):
         members = changed;
       }
     }
-    if (!link.prnAmountEllipsis && (link.kind !== "sequence" || !link.phaseBoundary ||
-        predecessor.choice || target.choice || !repeatsAdministration(predecessor.synsem, target.synsem))) continue;
+    if (!link.prnAmountEllipsis) {
+      if (link.kind !== "sequence" || !link.phaseBoundary || predecessor.choice || target.choice) continue;
+      const next = target.synsem;
+      // With the same declared technique a local cadence may select a
+      // new compatible Site, leaving only the measured Amount open.
+      const omitted = !link.condition && !next.head.dose && !next.valence.prn && !next.cont.guard &&
+        !next.cont.condition && next.valence.temporal?.independentCadence && next.head.schedule?.period &&
+        next.valence.site?.coding?.code && next.valence.site.routeHint === priorSite?.routeHint &&
+        immediateRepeatSource(predecessor, members, context) && repeatedTechniqueRecipient(predecessor.synsem, next, context);
+      if (!omitted && !repeatsAdministration(predecessor.synsem, next)) continue;
+    }
     // A lexical IF with its own overt measured consequent cannot also
     // introduce an omitted administration between Then and that consequent.
     // A standalone PRN phase keeps its ordinary inherited Amount.
