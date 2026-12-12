@@ -7148,7 +7148,7 @@ function allDirectiveArgumentsLocal(sign: HpsgSign,
  * cadence inside the original preparation frame.
  * Only the very recurrence that fills the gap between selected arguments
  * is local. External schedules and bounds stay with their own daughters. */
-function localPreparationSchedule(
+export function localPreparationSchedule(
   value: HpsgSynsem, sourceText: HpsgUnificationContext["sourceText"], independent = false
 ): HpsgSynsem {
   const binding = value.head.dose?.actionBinding;
@@ -8837,6 +8837,21 @@ function finalizeCombinedSynsem(
     }
   }
   synsem = completeSelectedProcedureCoordination(left, right, synsem, relationView);
+  // A coordinated Site needs its own recipient. A procedure's bound
+  // ingredient cannot be that recipient across the explicit connector.
+  // A route hint on this same Site is not an independent Route.
+  // Keep Sites governed by an actual application, transfer or Method.
+  if (synsem.valence.site && synsem.head.dose?.attachmentClass === "procedure" &&
+      !synsem.head.method) {
+    const site = synsem.valence.site, binding = synsem.head.dose.actionBinding, route = synsem.head.route;
+    const link = selectedLeft.cont.coordinationMarker ?? selectedRight.cont.coordinationMarker;
+    if (binding?.preparation && !binding.administration && site.range && !site.actionOwner &&
+        !site.administrationOwner && !site.destination && site.attachmentClass !== "procedure" &&
+        link?.sourceRange && !link.implicit && binding.frame.span.end <= link.sourceRange.start &&
+        link.sourceRange.end <= site.range.start &&
+        (!route || route.code === site.routeHint && route.sourceRange?.start === site.range.start &&
+          route.sourceRange.end === site.range.end)) return undefined;
+  }
   if ((operation === "coordinate-actions" || selectedConstruction.construction.kind === "procedure-sequence") &&
       (synsem.valence.temporal?.independentCadence && selectedRight.head.dose?.actionBinding ||
        selectedLeft.head.dose?.actionBinding && synsem.valence.instructionCoordinations?.[0]?.coordination === "disjunction")) {

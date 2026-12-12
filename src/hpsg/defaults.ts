@@ -5,6 +5,7 @@ import { EventTiming, FhirPeriodUnit, MedicationContext, ParseOptions, RouteCode
 import { enforceHouseholdUnitPolicy, isDiscreteUnit } from "../unit-lexicon";
 import { signFeatureStructure, synsemFeatureStructure } from "./feature-structure";
 import { selectedClauseDose, selectOwnedRouteMethod } from "./action-binding";
+import { localPreparationSchedule } from "./unification";
 import type {
   HpsgDoseFeature, HpsgMethodFeature, HpsgRouteFeature, HpsgScheduleFeature,
   HpsgSign, HpsgSiteFeature, HpsgSynsem, HpsgTemporalValence
@@ -408,9 +409,19 @@ function selectScheduleDefaults(
 /** Unary clause/context construction: defaulted meaning exists in SYNSEM before
  * projection. Its consumers neither search unused source nor resolve labels. */
 export function selectHpsgClauseDefaults(sign: HpsgSign | undefined, options?: ParseOptions): HpsgSign | undefined {
-  const source: HpsgSynsem = sign ? selectOwnedRouteMethod(sign.synsem) : {
+  let source: HpsgSynsem = sign ? selectOwnedRouteMethod(sign.synsem) : {
     head: {}, valence: {}, cont: { clauseKind: "administration" }, nonlocal: {}
   };
+  // A selected fragment can end before all source tokens are covered.
+  // It has no remaining consumer. Close only the recurrence internal
+  // to its own preparation, using the original frame for exact wording.
+  const binding = source.head.dose?.actionBinding;
+  if (binding?.preparation && !binding.administration && source.head.schedule &&
+      source.head.schedule.attachmentClass !== "procedure" && !source.valence.temporal?.durations?.length) {
+    const { sourceText, span } = binding.frame;
+    if (sourceText && sourceText.length === span.end - span.start)
+      source = localPreparationSchedule(source, (start, end) => sourceText.slice(start - span.start, end - span.start));
+  }
   let warnings = sign?.warnings;
   const warn = (warning: string) => {
     if (warnings && warnings.indexOf(warning) >= 0) return;
