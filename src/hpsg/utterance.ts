@@ -4170,7 +4170,7 @@ function independentlyTimedRecipient(sign: HpsgSign): boolean {
   const { method, schedule } = head, site = valence.site;
   const binding = head.dose?.actionBinding;
   if (method?.headClass !== "administration" ||
-      !schedule?.sourceRanges?.length || !independentlyTimed(sign) || valence.instructionCondition ||
+      !schedule?.sourceRanges?.length || valence.instructionCondition ||
       cont.guard || cont.condition || cont.clinicalAdjunct || sign.tokens[0].parenthesis) return false;
   const selected = selectedDirectiveClosure(sign);
   if (!selected.closed || selected.heads.length !== 1) return false;
@@ -4191,7 +4191,19 @@ function independentlyTimedRecipient(sign: HpsgSign): boolean {
   if (frame.polarity || frame.modality || !selectedActionOwnsMethod(frame, method)) return false;
   for (const range of schedule.sourceRanges)
     if (range.start < verb.end || range.end > end) return false;
-  return frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span && arg.span.start >= verb.end);
+  if (independentlyTimed(sign) &&
+      frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span && arg.span.start >= verb.end))
+    return true;
+  // An independently selected recurrence can be a complete adjunct
+  // outside the action frame. Require the frame's actual Site argument
+  // and its following recurrence on this same administration.
+  const target = site?.range, temporal = valence.temporal;
+  if (!target || !temporal?.independentCadence || !hasRecurringTiming(schedule, false, false) ||
+      schedule.attachmentClass === "procedure" || !temporal.recurrenceRanges?.length ||
+      !frame.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span &&
+        arg.span.start <= target.start && arg.span.end === target.end)) return false;
+  return temporal.recurrenceRanges.every(r => target.end <= r.start && r.end <= end) &&
+    schedule.sourceRanges.every(r => target.end <= r.start);
 }
 
 /** The same lexical licenses admit a possible juxtaposition in
@@ -4200,6 +4212,30 @@ function juxtapositionOperand(sign: HpsgSign): boolean {
   return independentlyTimedAmount(sign) || independentlyTargetedCadence(sign) ||
     qualifiedMeasuredDirective(sign) || !!sign.synsem.valence.site && independentlyTimedRecipient(sign) ||
     !!sign.synsem.cont.utterance && frontedMeasuredChoice(sign.synsem.cont.utterance);
+}
+
+function distinctTimedSites(left: NonNullable<HpsgSynsem["valence"]["site"]>,
+  right: NonNullable<HpsgSynsem["valence"]["site"]>): boolean {
+  if (left.coding?.code && right.coding?.code)
+    return left.coding.system !== right.coding.system || left.coding.code !== right.coding.code;
+  const a = timedSiteNominal(left), b = timedSiteNominal(right);
+  return a !== undefined && b !== undefined && a !== b;
+}
+
+/** A selected Site can precede or follow the Amount. In either
+ * order the explicit administration owns both daughters before its
+ * own temporal complement. Keep the headless cadence license. */
+function timedMeasuredSite(sign: HpsgSign, amount: TextRange): boolean {
+  if (independentlyTargetedCadence(sign)) return true;
+  const { head, valence } = sign.synsem, site = valence.site?.range;
+  const binding = head.dose?.actionBinding, verb = head.method?.sourceRange;
+  if (!site || !verb || !binding || binding.argument.span !== amount ||
+      binding.preparation || binding.administration || binding.nominal ||
+      !binding.argument.quantity || binding.argument.role !== AdviceArgumentRole.Amount ||
+      !measuredAdministrationOwner(sign.synsem) || verb.end > amount.start ||
+      !(site.end <= amount.start || amount.end <= site.start)) return false;
+  return independentlyTimedRecipient(sign) &&
+    head.schedule!.sourceRanges!.every(r => r.start >= amount.end && r.start >= site.end);
 }
 
 function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
@@ -4218,11 +4254,7 @@ function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
         !equalStructuredValues(a.schedule!.timeOfDay, b.schedule!.timeOfDay) ||
         !equalStructuredValues(a.schedule!.dayOfWeek, b.schedule!.dayOfWeek);
     }
-    const leftSite = first.synsem.valence.site, rightSite = second.synsem.valence.site;
-    if (leftSite.coding?.code && rightSite.coding?.code)
-      return leftSite.coding.system !== rightSite.coding.system || leftSite.coding.code !== rightSite.coding.code;
-    const x = timedSiteNominal(leftSite), y = timedSiteNominal(rightSite);
-    return x !== undefined && y !== undefined && x !== y;
+    return distinctTimedSites(first.synsem.valence.site, second.synsem.valence.site);
   }
   if (from.end > to.start) return false;
   const followUp = immediateMeasuredAntecedent(first.synsem) && qualifiedMeasuredDirective(second);
@@ -4235,11 +4267,8 @@ function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
     frontedMeasuredCommand(second, to) && frontedMeasuredChoice(left.synsem.cont.utterance!);
   if (!followUp && !parallel && !separateChoice && (!independentlyTimedAmount(first) || !independentlyTimedAmount(second)) &&
       !indexedAdministrationPair(first, second)) {
-    if (!independentlyTargetedCadence(first) || !independentlyTargetedCadence(second)) return false;
-    const firstTarget = first.synsem.valence.site!.coding!, secondTarget = second.synsem.valence.site!.coding!;
-    // Distinct selected recipient nominals establish this unmarked boundary.
-    // Equal target codes still require the ordinary independent-time license.
-    if (firstTarget.system === secondTarget.system && firstTarget.code === secondTarget.code) return false;
+    if (!timedMeasuredSite(first, from) || !timedMeasuredSite(second, to) ||
+        !distinctTimedSites(first.synsem.valence.site!, second.synsem.valence.site!)) return false;
   }
   // A parenthesis can restate the preceding Amount and Time to
   // qualify them. Its free wording remains an instruction of that
