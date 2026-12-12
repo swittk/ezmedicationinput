@@ -4501,8 +4501,15 @@ function closeAlternativeCalendar(value: HpsgUtterance, context: HpsgClauseConte
             frame.span.start === target.sourceActionRanges![0].start && frame.span.end === target.sourceActionRanges![0].end))
         continue;
       selected ??= value.members.slice();
-      selected[i] = changedMember(item, { ...item.synsem, cont: { ...item.synsem.cont,
-        clinicalAdjunct: { ...clinical, conditionTarget: { ...target, allocationUnresolved: true } } } });
+      // A quantified pair covers both daily occurrences without inventing
+      // either clock. An individual position still needs an explicit grid.
+      if (target.quantifier === "both") {
+        const bound = selectCalendarTargets(memberSigns.get(item), [target]);
+        if (bound) selected[i] = changedMember(item, bound.synsem, bound);
+      } else {
+        selected[i] = changedMember(item, { ...item.synsem, cont: { ...item.synsem.cont,
+          clinicalAdjunct: { ...clinical, conditionTarget: { ...target, allocationUnresolved: true } } } });
+      }
     }
     if (selected) value = { ...value, members: selected };
   }
@@ -4684,8 +4691,11 @@ function selectedClockTargetDomains(
 }
 
 /** Only a complete, fixed daily cadence can be divided among its positions. */
-function countedDailyPositions(schedule: HpsgScheduleFeature): boolean {
-  return schedule.frequency === (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) &&
+function countedDailyPositions(
+  schedule: HpsgScheduleFeature,
+  positions = (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0)
+): boolean {
+  return schedule.frequency === positions &&
     schedule.period === 1 && schedule.periodUnit === FhirPeriodUnit.Day &&
     schedule.frequencyMax === undefined && !schedule.frequencyWithinDay && schedule.periodMax === undefined;
 }
@@ -5115,6 +5125,13 @@ function closeCalendarRecipient(value: HpsgUtterance, context: HpsgClauseContext
   return adjuncts[last].from === from ? value : { ...refined, members, adjuncts };
 }
 
+function calendarTargetCount(item: HpsgUtteranceMember): number {
+  const dose = item.synsem.head.dose, site = item.synsem.valence.site;
+  return dose && (dose.allocation === "per-target" || doseUnitUsesTargetScope(dose.unit, dose.allocation))
+    ? site?.coordination?.coordination === "conjunction" ? site.coordination.targets.length
+      : site?.administrationTargetCount ?? 1 : 1;
+}
+
 function eventCalendarPair(value: Pick<HpsgUtterance, "members">, from: number, to: number, phase?: number): boolean {
   let independent = 0;
   const groups = new Map<string, Map<string, number>>();
@@ -5122,9 +5139,7 @@ function eventCalendarPair(value: Pick<HpsgUtterance, "members">, from: number, 
     const item = value.members[index], schedule = item.synsem.head.schedule;
     if (phase !== undefined && item.phase !== phase || !item.synsem.head.dose) continue;
     const dose = item.synsem.head.dose, site = item.synsem.valence.site;
-    const sites = dose && (dose.allocation === "per-target" || doseUnitUsesTargetScope(dose.unit, dose.allocation))
-      ? site?.coordination?.coordination === "conjunction" ? site.coordination.targets.length
-        : site?.administrationTargetCount ?? 1 : 1;
+    const sites = calendarTargetCount(item);
     let positions = (schedule?.when?.length ?? 0) + (schedule?.timeOfDay?.length ?? 0);
     if (schedule?.eventAlternatives?.length) {
       let alternatives: number | undefined;
@@ -5508,10 +5523,14 @@ function deferredWeekdayTarget(item: HpsgUtteranceMember, target: SelectedCalend
   // A daily order contains each weekday. Choosing between orders requires
   // an actual shared weekday between this member and the selected hold.
   if (s.dayOfWeek?.length ? !s.dayOfWeek.some(day => days.indexOf(day) >= 0) : item.choice) return false;
-  return !!(!s.timeOfDay?.length && !s.when?.length && !s.eventAlternatives?.length &&
-    !s.activityTiming?.length && !target.dose && !target.site &&
-    !target.quantifier && !target.hasUnconsumedSource && !target.durationBounded && !target.members &&
-    !target.condition && !target.allocationUnresolved && (target.clockRanges?.length || target.timeOfDay?.length));
+  if (s.timeOfDay?.length || s.when?.length || s.eventAlternatives?.length ||
+      s.activityTiming?.length || target.dose || target.site || target.hasUnconsumedSource ||
+      target.durationBounded || target.members || target.condition || target.allocationUnresolved) return false;
+  if (target.quantifier) return target.quantifier === "both" && countedDailyPositions(s, 2) &&
+    !s.clockWindow && !s.eventWindow && !s.calendarEvents?.length && !item.synsem.valence.prn &&
+    calendarTargetCount(item) === 1 &&
+    !target.when?.length && !target.timeOfDay?.length && !target.clockRanges?.length && !target.excludedDates?.length;
+  return !!(target.clockRanges?.length || target.timeOfDay?.length);
 }
 
 function disjointChoiceWeekdays(target: SelectedCalendarTarget, member: HpsgUtteranceMember): boolean {
@@ -11656,7 +11675,7 @@ function extend(
   const choice = value.members[edge].choice;
   let deferredPosition = false;
   if (choice && !choice.nested && selectedDay && selectedDay.excludedWeekdays?.length &&
-      !selectedDay.dose && !selectedDay.quantifier && !selectedDay.site &&
+      !selectedDay.dose && !selectedDay.site &&
       adjunct.synsem.valence.instructionActions?.length === 1) {
     let match: number | undefined;
     for (let i = domainStart; i <= domainEnd; i++) {
