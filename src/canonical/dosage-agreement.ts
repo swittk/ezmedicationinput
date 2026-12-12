@@ -1,3 +1,4 @@
+import { normalizeClock } from "../execution/calendar";
 import {
   DOSAGE_CONDITION_R6_LOGIC_URL, isModeledR6ConditionLogic,
   COURSE_CYCLE_COUNT_EXTENSION_URL, COURSE_TRACK_CYCLE_EXTENSION_URL, DOSAGE_ALTERNATIVE_CHOICE_URL,
@@ -589,24 +590,37 @@ function sameClockAlternatives(
   if (left === right) return true;
   // Share the comparison's quantity equivalence within these windows. The
   // same clock with a different displacement denotes a different limit.
-  const limits: NonNullable<typeof left> = [];
-  const key = (limit: NonNullable<typeof left>[number]) => {
-    const index = limits.findIndex(other => other.relation === limit.relation && other.time === limit.time &&
+  type Window = NonNullable<typeof left>[number];
+  const limits: Window[] = [], clocks: string[] = [], windows: Window[] = [];
+  const key = (limit: Window) => {
+    let clock = limit.time;
+    // Compare civil values without changing the supplied primitive. Invalid
+    // external values remain distinct from valid clocks.
+    if (/^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/u.test(clock)) {
+      try { clock = normalizeClock(clock); } catch { /* compare out-of-range values literally */ }
+    }
+    const index = limits.findIndex((other, i) => other.relation === limit.relation && clocks[i] === clock &&
       other.quantity?.comparator === limit.quantity?.comparator && sameClockDisplacement(other.quantity, limit.quantity, state) &&
       (state?.policy.unknownContent !== "exact" || equalStructuredValues(other.source, limit.source) &&
-        equalStructuredValues(other.windowExtensions, limit.windowExtensions) &&
         equalStructuredValues(other.quantity?.fieldMetadata, limit.quantity?.fieldMetadata) &&
         equalStructuredValues(other.quantity?.comparatorElement, limit.quantity?.comparatorElement) &&
         equalStructuredValues(other.quantity?.comparatorExtensions, limit.quantity?.comparatorExtensions)) &&
-      (state?.policy.generatedIds !== "preserve" || other.windowId === limit.windowId &&
-        other.source?.id === limit.source?.id && other.quantity?.id === limit.quantity?.id));
-    return String(index < 0 ? limits.push(limit) - 1 : index);
+      (state?.policy.generatedIds !== "preserve" || other.source?.id === limit.source?.id && other.quantity?.id === limit.quantity?.id));
+    if (index >= 0) return index;
+    clocks.push(clock);
+    return limits.push(limit) - 1;
   };
-  const window = (option: NonNullable<typeof left>[number]) => {
-    if (!option.and?.length) return key(option);
-    const bounds = [key(option), ...option.and.map(key)];
+  const window = (option: Window) => {
+    const bounds = [key(option)];
+    if (option.and) for (const limit of option.and) bounds.push(key(limit));
     if (state?.policy.ordering !== "preserve") bounds.sort();
-    return bounds.join("&");
+    // IDs and annotations belong to the entire window, even when its
+    // first serialized bound moves under an order-insensitive policy.
+    const index = windows.findIndex(other =>
+      (state?.policy.generatedIds !== "preserve" || other.windowId === option.windowId) &&
+      (state?.policy.unknownContent !== "exact" || equalStructuredValues(other.windowExtensions, option.windowExtensions)));
+    const identity = index < 0 ? windows.push(option) - 1 : index;
+    return identity + ":" + bounds.join("&");
   };
   return sameOrderedPolicy(left?.map(window), right?.map(window), state);
 }

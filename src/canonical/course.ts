@@ -12,6 +12,8 @@
  * adapters serialize those fields and preserve unrelated source metadata.
  */
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
+import { completeClockOptions } from "../instruction-graph-fhir";
+import { inheritedFrameTimeRelation } from "../instruction-graph-ownership";
 import { additionalInstructionHasAdministrationAmount } from "../advice";
 import { isCadenceArgument } from "../timing-coding";
 import { relationHasSemanticClass } from "../relation-terminology";
@@ -74,12 +76,14 @@ export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]
   let choices: NonNullable<AdviceArgument["clockAlternatives"]>[] | undefined;
   for (const arg of action.args) {
     if (arg.role !== AdviceArgumentRole.Time) continue;
-    if (arg.clockAlternatives?.length) (choices ??= []).push(arg.clockAlternatives);
+    const options = completeClockOptions(arg);
+    if (options) (choices ??= []).push(options);
     if (!arg.normalized ||
         !/^\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/u.test(arg.normalized)) continue;
-    if (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After) {
-      const limit: AdviceClockLimit = { relation: arg.relation, time: arg.normalized, quantity: arg.quantity };
-      if (arg.relation === AdviceRelation.Before) (before ??= []).push(limit);
+    const relation = arg.relation ?? inheritedFrameTimeRelation(action);
+    if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
+      const limit: AdviceClockLimit = { relation, time: arg.normalized, quantity: arg.quantity };
+      if (relation === AdviceRelation.Before) (before ??= []).push(limit);
       else (after ??= []).push(limit);
     }
   }

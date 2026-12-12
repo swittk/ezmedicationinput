@@ -604,6 +604,19 @@ function quantityFieldMetadata(field: FhirExtension | undefined, valueKey: "valu
   return metadata;
 }
 
+/** Retained clock primitives without usable values still constrain a round.
+ * An empty list means that no supplied option is complete. An absent list
+ * means the argument did not specify clock alternatives. */
+export function completeClockOptions(argument: AdviceArgument): AdviceArgument["clockAlternatives"] {
+  if (argument.clockAlternatives?.length) {
+    return argument.clockAlternatives.filter(option => !option.windowExtensions?.some(field =>
+      field.url === "beforeClockOption" || field.url === "afterClockOption"));
+  }
+  if (argument.sourceExtensions?.some(field => field.url === "clockWindowOption" ||
+      field.url === "beforeClockOption" || field.url === "afterClockOption")) return [];
+  return undefined;
+}
+
 function parseClockLimit(entry: FhirExtension): AdviceClockLimit | undefined {
   if (typeof entry.valueTime !== "string" || entry.url !== "beforeClockOption" && entry.url !== "afterClockOption") return undefined;
   const relation = entry.url === "beforeClockOption" ? AdviceRelation.Before : AdviceRelation.After;
