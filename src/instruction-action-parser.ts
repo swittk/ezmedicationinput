@@ -2501,6 +2501,7 @@ function resolveDefaultDirectObjectTimeOrSlot(
   matched: boolean;
   objectEnd: number;
   selectedDoseSlot?: MedicationDoseSlotEventSelection;
+  measuredManner?: AdviceArgument;
   selectedMeasuredDoseSlot: boolean;
   typedLocalTimes?: AdviceArgument[];
 } {
@@ -2561,12 +2562,18 @@ function resolveDefaultDirectObjectTimeOrSlot(
     const clocks = repeat && timeEnd === c.relIndex && CLOCK_LEAD_TOKENS.has(key(parts[timeEnd]))
       ? referenceClocksAt(parts, timeEnd, input, offset, options) : undefined;
     const end = clocks?.extent ?? timeEnd;
-    if (amountSpan?.end === offset + parts[index - 2].sourceEnd &&
-        definitionCanRepresentPrimaryAdministration(c.definition) ||
+    // A lexical Manner may separate the complete Amount from the Event.
+    // All three daughters keep their own spans. An unrecognized interval
+    // between them is still part of the open nominal.
+    const measured = definitionCanRepresentPrimaryAdministration(c.definition) ? amountSpan : undefined;
+    const manner = measured && measured.end < offset + parts[index - 2].sourceEnd
+      ? terminalMannerArgument(parts, argumentStart, index - 1, input, offset, options) : undefined;
+    const boundary = manner?.start ?? index - 1;
+    if (measured && boundary > argumentStart && measured.end === offset + parts[boundary - 1].sourceEnd ||
         repeat && end <= c.segmentEnd &&
           (isExplicitPrnClauseLead(parts, end) || indicatedRepeatTimeEnd(parts, end))) {
       const recurring = recurringEventTime(parts, index - 1, end, input, offset, options);
-      if (recurring) return { matched: true, objectEnd: index - 1,
+      if (recurring) return { matched: true, objectEnd: boundary, measuredManner: manner?.argument,
         selectedMeasuredDoseSlot: false, typedLocalTimes: recurring };
     }
   }
@@ -2924,6 +2931,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       const resolved = resolveDefaultDirectObjectTimeOrSlot(c, index, objectEnd, localDurationStart);
       if (!resolved.matched) continue;
       objectEnd = resolved.objectEnd;
+      if (resolved.measuredManner) finalManner = resolved.measuredManner;
       selectedDoseSlot = resolved.selectedDoseSlot;
       selectedMeasuredDoseSlot = resolved.selectedMeasuredDoseSlot;
       if (resolved.typedLocalTimes) typedLocalTimes = resolved.typedLocalTimes;
