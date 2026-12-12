@@ -129,3 +129,21 @@ it("executes the last timed Site in a shared application choice", () => {
   expect(calculateTotalUnits({ ...selected, dosage, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
     .toMatchObject({ totalUnits: 21, unit: "mL" });
 });
+
+it("executes both sites in a conjunctive branch of one measured choice", () => {
+  const parsed = parseSig("Pour 3 mL into a cup and apply to the wound at 08:00 or to the rash at 12:00 and to the scalp at 19:00.");
+  const dosage = JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)));
+  const rows = importCanonicalCourse(dosage).stages[0].administrations;
+  expect(rows.map(row => row.target?.text)).toEqual(["wound", "rash", "scalp"]);
+  const from = "2027-01-04T00:00:00Z";
+  expect(rows.slice(0, 2).map(row => {
+    const { groupId, branchId } = row.choice!;
+    const selected = { from, orderedAt: from, timeZone: "UTC", alternativeChoices: { [groupId]: branchId } };
+    const due = nextDueDosesDetailed(dosage, { ...selected, limit: 2 });
+    const total = calculateTotalUnits({ ...selected, dosage, durationValue: 7, durationUnit: FhirPeriodUnit.Day });
+    return [due.map(d => [d.administration.target?.text, d.time]), total.totalUnits, total.unit];
+  })).toEqual([
+    [[["wound", "2027-01-04T08:00:00+00:00"], ["wound", "2027-01-05T08:00:00+00:00"]], 21, "mL"],
+    [[["rash", "2027-01-04T12:00:00+00:00"], ["scalp", "2027-01-04T19:00:00+00:00"]], 42, "mL"]
+  ]);
+});
