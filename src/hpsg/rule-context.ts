@@ -167,6 +167,14 @@ export interface HpsgClauseContext {
       governor: HpsgSign;
       selected: Set<HpsgInstructionRelationMarker | HpsgEventSelection>;
     }>;
+    /** A unique measured Method whose complete timed argument extent
+     * excludes a following independent governor. Null denotes competition. */
+    measuredEntrance?: {
+      link: HpsgSign;
+      owner: AdviceFrame;
+      following: AdviceFrame;
+      boundary: number;
+    } | null;
     /** Overt measured owner following a single independent indication. */
     indicationSuccessor?: {
       owner: AdviceFrame;
