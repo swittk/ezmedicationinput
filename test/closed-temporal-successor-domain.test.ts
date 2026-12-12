@@ -15,4 +15,12 @@ describe("A complete successor does not reopen earlier temporal arguments", () =
       expect(result.fhir.every(row => !row.timing && !row.doseAndRate?.length)).toBe(true);
     });
   }
+  it("leaves a conjunction between the independently sourced temporal arguments", () => {
+    const text = opening.replace(". Clean", " and clean") + " then avoid contact with eyes";
+    const graph = parseSig(text, { locale: "en" }).meta.canonical!.clauses[0].instructionGraph!;
+    expect(graph.actions.map(a => a.predicate.semanticClass)).toEqual(["cleanse", "cleanse", "avoidance"]);
+    expect(graph.actions[0].args.find(a => a.relation === AdviceRelation.Before)?.text).toBe("rinse with water");
+    expect(graph.actions[1].args.find(a => a.relation === AdviceRelation.After)?.text).toBe("rinse with clean water before shake bottle");
+    expect(graph.relations?.some(r => r.kind === AdviceRelation.Then && r.fromActionIndex === 1 && r.toActionIndex === 2)).toBe(true);
+  });
 });
