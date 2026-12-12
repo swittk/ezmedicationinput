@@ -1874,7 +1874,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       // A non-adjacent request needs every possible derivation of the
       // selected daughter. Its owner and the whole requested interval
       // must lie in a single unrestricted domain, including the gap.
-      let external = requestedDaughters.size !== 0;
+      let external = staged ? !requestsConnected : requestedDaughters.size !== 0;
       if (external && !staged && sections?.unrestricted && undo) {
         external = false;
         boundaries: for (const [start, requests] of requestedDaughters) {
@@ -1887,7 +1887,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
           }
         }
       }
-      const product = !releasedProduct && sections?.completeProduct && !requestedDaughters.size &&
+      const product = !releasedProduct && sections?.completeProduct && !external &&
         sections.completeProduct(byStart, uniqueIndependentMaximum);
       if (product && closedRoot(product, limit) && sections.owns(product)) return { best: product };
       const selection = sections && undo && !external ? selectBest(sections) : undefined;
@@ -1901,7 +1901,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         agreement = undefined;
         rewindAgenda(undo, agenda, signs, replaced, spanStride, flatPhraseCells, phraseCellsMap,
           cells, meaningHashes, byStart, byEnd, daughterRetrievals, requestedDaughters);
-        if (sections?.completeProduct && !requestedDaughters.size && !releasedProduct) {
+        if (sections?.completeProduct && !external && !releasedProduct) {
           releasedProduct = true;
           domains = sections;
           paths = staged;

@@ -107,9 +107,8 @@ const BODY_SITE_REFINEMENTS: Readonly<Record<string, {
 };
 
 /** Resolve existing anatomical identities, never a rendered direction or source phrase. */
-function bodySiteSelectionIdentity(site: {
-  coding?: FhirCoding; administrationTargetCount?: number
-}): { siteCode: string; lateralityCode: string } | undefined {
+type SiteSelection = Pick<CanonicalSiteExpr, "administrationTargetCount" | "spatialRelation"> & { coding?: FhirCoding };
+function bodySiteSelectionIdentity(site: SiteSelection): { siteCode: string; lateralityCode: string } | undefined {
   const coding = site.coding;
   if (!coding?.code || codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return undefined;
   const postcoordinated = parseSnomedBodySiteLateralityPostcoordinationCode(coding.code);
@@ -220,15 +219,16 @@ const DISTINCT_ADMINISTRATION_REGIONS = new Set([
 ]);
 
 /** An elliptical recipient must be the opposite side of the same
- * region. A named hold can also exclude a distinct registered region.
+ * region. Two explicitly measured targets can name different anatomy on
+ * opposite sides. A named hold can also exclude a distinct registered region.
  * Counts and differences in surface wording cannot prove exclusion. */
 export function disjointBodySiteSelections(
-  target: CanonicalSiteExpr, member: CanonicalSiteExpr, use: "ellipsis" | "withholding"
+  target: SiteSelection, member: SiteSelection, use: "ellipsis" | "withholding" | "measured"
 ): boolean {
   const left = bodySiteSelectionIdentity(target), right = bodySiteSelectionIdentity(member);
   if (!left || !right) return false;
   const a = bodySiteSelectionBase(left.siteCode), b = bodySiteSelectionBase(right.siteCode);
-  if (a !== b) return use === "withholding" && !target.spatialRelation && !member.spatialRelation &&
+  if (a !== b && use !== "measured") return use === "withholding" && !target.spatialRelation && !member.spatialRelation &&
     DISTINCT_ADMINISTRATION_REGIONS.has(a) && DISTINCT_ADMINISTRATION_REGIONS.has(b);
   return left.lateralityCode === SNOMED_CT_LEFT_QUALIFIER_CODE && right.lateralityCode === SNOMED_CT_RIGHT_QUALIFIER_CODE ||
     right.lateralityCode === SNOMED_CT_LEFT_QUALIFIER_CODE && left.lateralityCode === SNOMED_CT_RIGHT_QUALIFIER_CODE;

@@ -2516,6 +2516,8 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     })] : [];
     const sequenceRelation = sequenceTokens && getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation");
     if (sequence || sequenceRelation) context.clinicalCache.explicitPhaseSequence = true;
+    if (ordinary && coordination === "conjunction" && !synsem.cont.coordinationMarker?.implicit)
+      context.clinicalCache.explicitConjunction = true;
     if (sequenceTokens && sequenceRelation) {
       const selected = emptySynsem();
       selected.cont.instructionRelationMarkers = [{
@@ -2526,6 +2528,7 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         tokens: sequenceTokens, synsem: selected, score: 0 }));
     }
     for (const phrase of phrases) {
+      if (phrase.coordination === "conjunction") context.clinicalCache.explicitConjunction = true;
       const selected = emptySynsem();
       selected.cont.coordinationMarker = { coordination: phrase.coordination,
         sourceRange: { start: token.sourceStart, end: phrase.tokens[phrase.tokens.length - 1].sourceEnd } };

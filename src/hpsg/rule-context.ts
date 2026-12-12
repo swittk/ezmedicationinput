@@ -98,6 +98,7 @@ export interface HpsgClauseContext {
     procedureIndication?: true;
     /** A sequence connector was proposed. The phase grammar checks its admitted sign. */
     explicitPhaseSequence?: true;
+    explicitConjunction?: true;
     /** Actual distributive Site daughters indexed by the adjacent Amount position. */
     distributionSites?: Map<number, HpsgSign[]>;
     distributionMarkers?: Map<number, HpsgSign>;
