@@ -181,3 +181,27 @@ it("keeps the daily application separate from the whole weekday list and its hel
     ]);
   }
 });
+
+it("applies a held bedtime only to its own weekday after the earlier times rejoin", () => {
+  const source = "Wash your hands. Take 2 capsules in the morning and at noon and at bedtime on Tuesdays and Thursdays, hold the bedtime dose on Thursday.";
+  for (const v of views(source)) {
+    const options = { ...query, eventClock: { ...query.eventClock, NOON: "12:00" } };
+    const week = nextDueDosesDetailed(v, options).filter(d => d.time < "2027-01-11");
+    expect(week.map(d => d.time)).toEqual([
+      "2027-01-05T08:00:00+00:00", "2027-01-05T12:00:00+00:00", "2027-01-05T22:00:00+00:00",
+      "2027-01-07T08:00:00+00:00", "2027-01-07T12:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...options, dosage: v })).toMatchObject({ totalUnits: 10, unit: "cap" });
+  }
+});
+
+it("applies the same weekday exclusion to both selected morning positions", () => {
+  const source = "Wash your hands. Take 2 capsules in the morning and after breakfast on Tuesdays and Thursdays, hold the morning dose on Tuesday.";
+  for (const v of views(source)) {
+    const options = { ...query, eventClock: { ...query.eventClock, PCM: "09:00" } };
+    const oral = nextDueDosesDetailed(v, options)
+      .filter(d => d.time < "2027-01-11" && d.administration.amounts?.[0].quantity?.unit === "cap");
+    expect(oral.map(d => d.time)).toEqual(["2027-01-07T08:00:00+00:00", "2027-01-07T09:00:00+00:00"]);
+    expect(oral.map(d => d.administration.amounts?.[0].quantity?.value)).toEqual([2, 2]);
+  }
+});
