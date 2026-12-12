@@ -13689,7 +13689,7 @@ function scheduledProcedureRecipient(
 }
 
 interface SharedGuardFactor {
-  value: HpsgUtterance;
+  value?: HpsgUtterance;
   parent: number[];
   revision: number;
 }
@@ -13698,7 +13698,7 @@ interface GuardFactors {
   count: number;
   results: Map<string, SharedGuardFactor>;
 }
-const guardFactors = new WeakMap<HpsgClauseContext, GuardFactors>();
+const guardFactors = new WeakMap<HpsgMotherAcceptance, GuardFactors>();
 function guardOperandIdentity(cache: GuardFactors, value: object | undefined): number {
   if (!value) return 0;
   let id = cache.ids.get(value);
@@ -13710,20 +13710,21 @@ function guardOperandIdentity(cache: GuardFactors, value: object | undefined): n
  * The independent anatomical selector reads original Amount, Site, scope
  * and source evidence, but no alternative group's alias. The aliases stay
  * on the original distinct native derivations and are reattached below. */
-function terminalScopeFactor(phrase: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext) {
+function terminalScopeFactor(phrase: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext, acceptance: HpsgMotherAcceptance) {
   const body = phrase.synsem.cont.utterance, s = adjunct.synsem, clinical = s.cont.clinicalAdjunct;
   const target = clinical?.conditionTarget, selectedScope = s.cont.scopedAdministrations?.[0];
   if (!body || body.pending || body.adjuncts || body.mealPattern || body.members.length < 2 ||
       phrase.span.start || phrase.span.end !== adjunct.span.start || adjunct.span.end + 1 < context.limit ||
-      adjunct.type !== "utterance-adjunct-phrase" || !clinical?.condition || !target?.site ||
+      (adjunct.type !== "utterance-adjunct-phrase" && adjunct.type !== "conditional-instruction-phrase") ||
+      !clinical?.condition || !target?.site ||
       !onlyDefinedFields(target, ["site", "sourceActionRanges"]) || target.sourceActionRanges?.length !== 1 ||
       s.head.dose || s.head.method || s.head.schedule || s.valence.instructionCondition || s.valence.prn ||
       s.valence.temporal || s.cont.eventSelections?.length || s.cont.coordinationMarker ||
       s.nonlocal?.scopeRequirements?.length || !selectedScope || s.cont.scopedAdministrations?.length !== 1 ||
       selectedScope.condition.boundWithholdingActions?.length !== 1 ||
       !canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
-  let cache = guardFactors.get(context);
-  if (!cache) guardFactors.set(context, cache = { ids: new WeakMap(), count: 0, results: new Map() });
+  let cache = guardFactors.get(acceptance);
+  if (!cache) guardFactors.set(acceptance, cache = { ids: new WeakMap(), count: 0, results: new Map() });
   const original = new Map<AdviceArgument, number>();
   let key = guardOperandIdentity(cache, adjunct) + ":" + (body.kind ?? "");
   for (let index = 0; index < body.members.length; index++) {
@@ -13737,8 +13738,10 @@ function terminalScopeFactor(phrase: HpsgSign, adjunct: HpsgSign, context: HpsgC
         n.cont.eventSelections?.length || n.cont.scopedAdministrations?.length || n.nonlocal?.scopeRequirements?.length)
       return;
     original.set(amount, index);
+    const group = member.administrationGroup;
     key += "/" + guardOperandIdentity(cache, sign) + ":" + member.phase + ":" + member.sourceRange.start +
-      ":" + member.sourceRange.end + ":" + (member.administrationGroup ?? "") + ":" + Number(!!member.choice) + ":" + Number(member.authored === true);
+      ":" + member.sourceRange.end + ":" + (group === undefined ? "-" : group.length + ":" + group) +
+      ":" + Number(!!member.choice) + ":" + Number(member.authored === true);
   }
   for (const link of body.links) {
     if (!onlyDefinedFields(link, ["kind", "from", "to", "sourceRange", "implicit", "phaseBoundary"]) ||
@@ -13755,13 +13758,14 @@ function terminalScopeFactor(phrase: HpsgSign, adjunct: HpsgSign, context: HpsgC
 
 function extend(
   phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext,
-  scope: typeof composeAdjunct
+  scope: typeof composeAdjunct, acceptance?: HpsgMotherAcceptance
 ): HpsgUtterance | undefined {
-  const factor = headSide === "left" && scope === composeSharedAdjunct &&
-    terminalScopeFactor(phrase, adjunct, context);
+  const factor = headSide === "left" && scope === composeSharedAdjunct && acceptance &&
+    terminalScopeFactor(phrase, adjunct, context, acceptance);
   if (!factor) return extendCore(phrase, adjunct, headSide, context, scope);
   const saved = factor.cache.results.get(factor.key);
   if (saved?.revision === providerRevision) {
+    if (!saved.value) return undefined;
     const members = new Array<HpsgUtteranceMember>(saved.value.members.length);
     for (let i = 0; i < members.length; i++) {
       const native = saved.value.members[i], choice = factor.body.members[saved.parent[i]].choice;
@@ -13776,7 +13780,14 @@ function extend(
   }
   const revision = providerRevision, reads = providerReads;
   const value = extendCore(phrase, adjunct, headSide, context, scope);
-  if (!value || value.pending || revision !== providerRevision || reads !== providerReads) return value;
+  if (revision !== providerRevision || reads !== providerReads) return value;
+  // A terminal predicate with this exact fixed clinical read-set
+  // may fail on all aliases of an immutable recipient vector.
+  if (!value) {
+    factor.cache.results.set(factor.key, { parent: [], revision });
+    return undefined;
+  }
+  if (value.pending) return value;
   const parent: number[] = [];
   for (const member of value.members) {
     const amount = member.synsem.head.dose?.actionBinding?.argument;
@@ -16570,7 +16581,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       ? composeSharedAdjunct : composeAdjunct;
     const value = left.synsem.cont.utterance || right.type === "utterance-adjunct-phrase" ||
       pendingConditionalTarget(right.synsem) || unmarkedCalendarAdjunct(right)
-      ? extend(left, right, "left", context, scope)
+      ? extend(left, right, "left", context, scope, acceptMother)
       : right.synsem.cont.utterance || frontedCalendarWarning(left)
         ? extend(right, left, "right", context, scope) : undefined;
     const selected = value && composeUtteranceDaughters(value, context,
