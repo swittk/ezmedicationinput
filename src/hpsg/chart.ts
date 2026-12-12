@@ -44,7 +44,8 @@ interface LocalChartDomains {
   /** Every subspan of this interval retains ordinary local competition. */
   unrestricted?(start: number, end: number): boolean;
   compareRoots?(candidate: HpsgSign, incumbent: HpsgSign): number;
-  admitsDaughters?(left: HpsgSign, right: HpsgSign): boolean;
+  admitsDaughters?(left: HpsgSign, right: HpsgSign,
+    inventory: readonly (readonly LiveDaughter[] | undefined)[]): boolean;
 }
 
 type LexicalCover = readonly (readonly { sign: HpsgSign }[] | undefined)[];
@@ -1744,7 +1745,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => {
     if (!canCombine(rule, left, right)) return;
     if (domains && left.span.end === right.span.start && (!domains.admits(left.span.start, right.span.end) ||
-          domains.admitsDaughters?.(left, right) === false) ||
+          domains.admitsDaughters?.(left, right, byStart) === false) ||
         paths && !rule.selectedDaughters && (!paths.prefix[left.span.start] || !paths.suffix[right.span.end]) ||
         rule.outside && outside?.get(rule)?.(left, right) === false) {
       resume ??= { turn: agendaCursor - 1, length: turnStart };

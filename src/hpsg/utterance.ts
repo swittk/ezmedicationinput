@@ -13747,6 +13747,77 @@ function guardedEventReadings(starts: GuardLexicon, start: number, end: number) 
   return phrases;
 }
 
+/** An independent clause may license both a signed recurring Event and
+ * its bare daypart, or an elapsed nominal with and without a Schedule.
+ * Compare actual closed daughters only. A different target, nominal or
+ * amount remains an independent competitor, even at the same boundary. */
+function guardedTimeWidth(sign: HpsgSign): number {
+  const s = sign.synsem, { valence: v, head: h, cont: c } = s;
+  const g = v.instructionConditionAntecedents?.[0], action = v.instructionActions?.[0];
+  const binding = h.dose?.actionBinding, t = h.schedule;
+  if (sign.type !== "conditional-instruction-phrase" || sign.warnings?.length ||
+      sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
+      s.nonlocal?.scopeRequirements?.length || !c.scopeClosed || hasOpenActionDose(s) ||
+      hasOpenInstructionDirective(s) || hasOpenInstructionRelation(s) || member(sign).synsem !== s ||
+      !g || v.instructionConditionAntecedents!.length !== 1 || !g.predicate || !selectedConditionPredicateSign(g) ||
+      !frontedPrimaryCondition(s, g) || g.clinicalCondition?.kind !== "measurement" ||
+      c.clinicalAdjunct?.condition !== g.clinicalCondition || g.sourceStart !== sign.tokens[0].sourceStart ||
+      g.targetEnd !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+      !action || v.instructionActions!.length !== 1 || g.frames.length !== 1 || g.frames[0] !== action ||
+      action.modality || action.polarity || action.predicate.semanticClass !== "administration" ||
+      action.span.end !== g.targetEnd || !binding || binding.frame !== action || binding.preparation ||
+      binding.administration || action.args.length !== 3 || action.args.indexOf(binding.argument) < 0 ||
+      !t || t.when?.length !== 1 ||
+      !onlyDefinedFields(c, ["clauseKind", "scopeClosed", "clinicalAdjunct", "eventSelections"]) ||
+      !onlyDefinedFields(v, ["temporal", "instructionActions", "instructionConditionAntecedents",
+        "instructionDirectives", "instructionAmounts", "instructionWithholding"]) ||
+      !onlyDefinedFields(v.temporal, ["doseRanges", "durations", "eventAnchors", "recurrenceRanges"]) ||
+      !onlyDefinedFields(h, ["method", "route", "dose", "schedule"]) ||
+      !onlyDefinedFields(t, ["sourceRanges", "attachmentClass", "when", "period", "periodUnit", "duration", "durationUnit"]))
+    return -1;
+  const time = action.args.find(arg => arg.role === AdviceArgumentRole.Time)?.span;
+  const elapsed = action.args.find(arg => arg.role === AdviceArgumentRole.Duration);
+  if (!time || !elapsed?.span || !elapsed.quantity?.unit || elapsed.quantity.value === undefined ||
+      elapsed.quantity.range || elapsed.quantity.comparator || elapsed.span.end !== g.targetEnd ||
+      time.end > elapsed.span.start || !binding.argument.span || binding.argument.span.end > time.start) return -1;
+
+  const event = c.eventSelections?.[0], duration = v.temporal?.durations?.[0];
+  if (event) {
+    const timing = event.timing?.schedule, daughter = event.daughters[0];
+    if (c.eventSelections!.length !== 1 || event.owner !== action || event.condition ||
+        event.representation !== "schedule" || event.daughters.length !== 1 || event.alternativeDaughters ||
+        !daughter.recurring || daughter.nominal.kind !== "event" || event.source.start !== time.start ||
+        event.source.end !== time.end || !timing?.period || timing.period !== t.period ||
+        timing.periodUnit !== t.periodUnit || timing.when?.[0] !== t.when[0]) return -1;
+  } else if (t.period !== undefined || t.periodUnit !== undefined) return -1;
+  if (duration) {
+    if (v.temporal!.durations!.length !== 1 || duration.kind !== "duration" ||
+        duration.sourceRange.start !== elapsed.span.start || duration.sourceRange.end !== elapsed.span.end ||
+        t.duration !== elapsed.quantity.value || t.durationUnit !== elapsed.quantity.unit) return -1;
+  } else if (t.duration !== undefined || t.durationUnit !== undefined) return -1;
+  const ranges = ownedClinicalSourceRanges(sign);
+  for (const range of ranges) if (range.start < g.sourceStart || range.end > g.targetEnd) return -1;
+  return sourceLength(ranges, sign.tokens);
+}
+
+function retainsGuardedTime(sign: HpsgSign, inventory: GuardLexicon): boolean {
+  const { head, valence, cont } = sign.synsem;
+  const event = cont.eventSelections?.[0], guard = valence.instructionConditionAntecedents?.[0];
+  if (!guard || event && head.schedule?.duration !== undefined) return true;
+  const owned = guardedTimeWidth(sign);
+  if (owned < 0) return true;
+  for (const { sign: other } of inventory[sign.span.start] ?? []) {
+    if (!other || other.span.end !== sign.span.end) continue;
+    const s = other.synsem, g = s.valence.instructionConditionAntecedents?.[0], selected = s.cont.eventSelections?.[0];
+    if (g && g.predicate === guard.predicate && g.clinicalCondition === guard.clinicalCondition &&
+        g.sourceEnd === guard.sourceEnd && g.targetStart === guard.targetStart &&
+        s.head.method === head.method && s.head.dose === head.dose && s.head.route === head.route &&
+        selected && (!event || selected === event) && s.head.schedule?.duration !== undefined &&
+        s.head.schedule.when?.[0] === head.schedule?.when?.[0] && guardedTimeWidth(other) > owned) return false;
+  }
+  return true;
+}
+
 /** A mandatory predicate and a separately authored measured Action on each
  * side of an independent connector delimit local grammar charts. Alternative
  * lexical routes, events and predicate readings still compete inside each
@@ -14025,6 +14096,14 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     return root;
   }
   return {
+    // Never constrain local production. Source ownership adds across
+    // disjoint independent links, before score or features break ties.
+    admitsDaughters: overlapping && !choices && !indications && !context.clinicalCache.procedureIndication &&
+      members.every(arm => !!arm.elapsed) ? (left: HpsgSign, right: HpsgSign, inventory: GuardLexicon) => {
+        if (localEnd[left.span.start] < 0 && right.span.end === -localEnd[left.span.start])
+          return retainsGuardedTime(right, inventory);
+        return !!left.span.start || left.span.end !== members[0].end || retainsGuardedTime(left, inventory);
+      } : undefined,
     // The bound head and explicit Route precede every competing Event.
     // Share their construction, then send *all* licensed Event readings
     // to the same independent-member comparison as chart-built signs.
