@@ -2305,6 +2305,8 @@ export interface CanonicalInstructionGraph {
     dose?: {
       actionIndex: number;
       argumentIndex: number;
+      /** Retained Time argument which qualifies this dose's selected daily clock. */
+      clockDaypartArgumentIndex?: number;
       /** Selected preparation role of this bound quantity; it is not an administration action. */
       preparation?: "amount" | "theme";
     };

@@ -729,6 +729,13 @@ export function frameWithCanonicalPrimaryContext(
   const coveredActivityArguments = hasActivities
     ? canonicalActivityArgumentCoverage(frame, clause, nativeActivityOffsetWording, hasCourseDuration, retainedCoverage) : undefined;
   const ownsClocks = clause.sourceHasStructuredClocks === true;
+  const dose = nativeActivityOffsetWording && hasClocks ? clause.instructionGraph?.primaryOwnership?.dose : undefined;
+  const daypart = dose?.clockDaypartArgumentIndex !== undefined &&
+    clause.instructionGraph?.actions[dose.actionIndex] === frame && !hasOffset && !schedule?.when?.length &&
+    schedule?.period === 1 && schedule.periodUnit === FhirPeriodUnit.Day && schedule.periodMax === undefined &&
+    schedule.frequency === undefined && schedule.frequencyMax === undefined && schedule.timeOfDay?.length === 1 &&
+    frame.args.some(arg => scheduledClockForTimeArgument(frame, arg, clause))
+      ? frame.args[dose.clockDaypartArgumentIndex] : undefined;
   // A saved false means the graph event was independent. Native clauses
   // without source evidence keep their existing schedule-owned interpretation.
   const ownsEvents = clause.sourceHasStructuredEvents === true ||
@@ -794,7 +801,8 @@ export function frameWithCanonicalPrimaryContext(
       // authored wording. Unmapped relations and independent Times remain.
       // A prepared-use Immediate selected as local is absent from the standing
       // event list. Its action argument remains visible beside that schedule.
-      if (directClock && (ownsClocks || mirrorsClock) || relatedEvent !== undefined &&
+      if (arg === daypart && arg.authoredPhrase && !arg.relation && !arg.quantity ||
+          directClock && (ownsClocks || mirrorsClock) || relatedEvent !== undefined &&
           schedule?.when?.length && (currentEvent
             ? scheduledPhrase || (hasOffset || schedule.when.length > 1) &&
               (!arg.quantity || offsetCoversDuration(schedule, arg))

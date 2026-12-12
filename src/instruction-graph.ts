@@ -65,6 +65,7 @@ import {
   InstructionActionRealizationInput,
   type InstructionActionLocaleAdapter
 } from "./instruction-action-locale-adapter";
+import { FhirPeriodUnit } from "./types";
 import { nativeGrammarCallbacks } from "./hpsg/native-unification-context";
 import { localAsNeededLabels, joinLocalizedTokens, localeRealizationProfile, localizedTimeArgument, registeredTimeArgument, medicationDoseSlotNominalLabels, renderLocaleTemplate } from "./locale-realization";
 import {
@@ -79,6 +80,7 @@ import {
 } from "./relation-terminology";
 import {
   ACTION_COORDINATION_CONNECTORS,
+  DOSE_TARGET_DAYPART_CLOCK_RANGES,
   ACTION_COORDINATION_CONNECTOR_I18N,
   ACTION_DISCOURSE_CONNECTORS,
   coordinationConnectorKind,
@@ -1384,6 +1386,26 @@ function finalizeInstructionGraph(
       const argumentIndex = action.args.indexOf(binding.argument);
       if (argumentIndex >= 0) ownership.dose = { actionIndex, argumentIndex,
         ...(binding.preparation ? { preparation: binding.preparation } : {}) };
+      // Refinement removes the Event from WHEN but retains its lexical
+      // anchor. Carry the selected occurrence, not a guess from the hour,
+      // through detached graphs. Both daughters must name this same dose.
+      const timing = selection.coordinationValence?.temporal, schedule = clause.schedule;
+      const anchor = timing?.eventAnchors?.length === 1 ? timing.eventAnchors[0] : undefined;
+      const clock = selection.clocks?.length === 1 ? selection.clocks[0] : undefined;
+      if (ownership.dose && anchor?.administration && !anchor.relation && !anchor.onset &&
+          anchor.administration.head.start === action.span.start && anchor.administration.head.end === action.span.end &&
+          DOSE_TARGET_DAYPART_CLOCK_RANGES.has(anchor.event) && !schedule?.when?.length &&
+          schedule?.period === 1 && schedule.periodUnit === FhirPeriodUnit.Day &&
+          clock?.selectedScope === "administration" && clock.owner && selectedActionOrigin(clock.owner) === origin &&
+          clock.values.length === 1 && clock.arguments?.length === 1 && schedule.timeOfDay?.length === 1 &&
+          clock.values[0] === schedule.timeOfDay[0] && action.args.some(arg => arg.span &&
+            arg.span.start >= clock.sourceRange.start && arg.span.end <= clock.sourceRange.end &&
+            sameAdviceArgumentMeaning(arg, clock.arguments![0]))) {
+        const span = anchor.phraseRange ?? anchor.sourceRange;
+        const index = action.args.findIndex(arg => arg.role === AdviceArgumentRole.Time && arg.authoredPhrase &&
+          arg.normalized === anchor.event && !arg.relation && arg.span?.start === span.start && arg.span.end === span.end);
+        if (index >= 0) ownership.dose.clockDaypartArgumentIndex = index;
+      }
     }
   }
   return graph;
@@ -2479,15 +2501,16 @@ export function realizeSelectedOpaqueDirective(
 
 /** The renderer owns callback capabilities; graph coverage receives only the
  * known native wording fact and never consults a provider registry. */
-function hasNativeActivityOffsetWording(clause: CanonicalSigClause): boolean {
-  return Boolean(clause.schedule?.activityTiming?.length) &&
+function usesNativeTimeWording(clause: CanonicalSigClause): boolean {
+  return (Boolean(clause.schedule?.activityTiming?.length) ||
+    clause.instructionGraph?.primaryOwnership?.dose?.clockDaypartArgumentIndex !== undefined) &&
     !hasRegisteredAdviceCallbacks() && !hasRegisteredInstructionActionCallbacks();
 }
 
 /** Use the same native Activity ownership for selecting and displaying a
  * primary action. Registered wording providers keep their complete frames. */
 export function instructionGraphRichPrimaryAction(clause: CanonicalSigClause): AdviceFrame | undefined {
-  return selectRichPrimaryAction(clause, hasNativeActivityOffsetWording(clause));
+  return selectRichPrimaryAction(clause, usesNativeTimeWording(clause));
 }
 
 /** A rich source action can carry its own Manner/Time but no Amount because a
@@ -2505,7 +2528,7 @@ export function realizeRichPrimaryWithCanonicalDose(
 ): string {
   const sourceFrame = frame;
   const sourceAmount = amountOwner?.action === sourceFrame ? amountOwner.argument : undefined;
-  frame = frameWithCanonicalPrimaryContext(frame, clause, hasNativeActivityOffsetWording(clause), coverage);
+  frame = frameWithCanonicalPrimaryContext(frame, clause, usesNativeTimeWording(clause), coverage);
   const conflictingAmount = primaryAmountConflicts(sourceAmount, clause.dose,
     !clause.dose && clause.sourceProjectionVerified === false);
   // Generated realization composes an owned Amount from its typed facts,
@@ -4728,7 +4751,7 @@ function realizeInstructionGraphInternal(
       ? actionIndex === primaryAction : !graph.primaryOwnership && sourceFrame === amountOwner;
     const frame = ownsPrimary && options?.omitCanonicalAdministration
       ? frameWithCanonicalPrimaryContext(sourceFrame, options.omitCanonicalAdministration,
-        hasNativeActivityOffsetWording(options.omitCanonicalAdministration)) : sourceFrame;
+        usesNativeTimeWording(options.omitCanonicalAdministration)) : sourceFrame;
     if (sourceFrame === amountOwner) displayedAmountOwner = frame;
     const inPosition = inRequestedPosition(frame.span.start, frame.span.end, actionIndex);
     // A preposed condition can precede its canonically rendered primary
