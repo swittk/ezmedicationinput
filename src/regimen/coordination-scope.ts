@@ -1558,7 +1558,8 @@ function selectedConditionAnchors(
   const times = (schedule?.timeOfDay ?? []).filter(clock => target.timeOfDay?.some(targetClock => normalizeClock(targetClock) === normalizeClock(clock)));
   // A clock within one dose nominal narrows its event/daypart qualifier;
   // that qualifier cannot independently select another occurrence.
-  if (target.timeOfDay?.length) return { times, events: [] };
+  const measured = target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined;
+  if (target.timeOfDay?.length && !measured) return { times, events: [] };
   if (target.clockRanges) for (const range of target.clockRanges) {
     const within = (schedule?.timeOfDay ?? []).filter(clock => {
       const hour = Number(clock.slice(0, 2));
@@ -1567,7 +1568,6 @@ function selectedConditionAnchors(
     // A singular daypart dose must have a unique existing clock antecedent.
     if (within.length === 1 && times.indexOf(within[0]) < 0) times.push(within[0]);
   }
-  const measured = target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined;
   const concreteOffset = schedule?.offset;
   const sameOffset = !measured || target.offset === concreteOffset &&
     target.offsetMin === schedule?.offsetMin && target.offsetMax === schedule?.offsetMax &&
@@ -1584,6 +1584,9 @@ function selectedConditionAnchors(
     (target.offsetMaxExclusive ? schedule.offsetMax < target.offsetMax : schedule.offsetMax <= target.offsetMax);
   const events = sameOffset
     ? (schedule?.when ?? []).filter(event => (target.when?.indexOf(event) ?? -1) >= 0) : [];
+  // Both modifiers of a clock-qualified measured event must match
+  // this administration. Neither fact independently selects a dose.
+  if (target.timeOfDay?.length) return { times: events.length ? times : [], events: [] };
   return { times, events };
 }
 

@@ -634,6 +634,7 @@ function withholdingDoseTarget(
   // dose noun. Other wider nominals still precede less-specific Time tokens.
   nominalSpans.sort((a, b) => Number(Boolean(b.measuredEvent)) - Number(Boolean(a.measuredEvent)) ||
     a.start - b.start || b.end - a.end);
+  let measuredAt: Map<number, typeof target> | undefined;
   const qualifierTokens = new Set<number>();
   const words = context.tokens.map(normalizeTokenLower);
   let targetLexicon: MedicationConditionLexicalFeatures | undefined;
@@ -645,7 +646,9 @@ function withholdingDoseTarget(
     while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
     if (span.measuredEvent) {
       Object.assign(target, span.measuredEvent);
-      selectors.push({ ...span.measuredEvent });
+      const measured = { ...span.measuredEvent };
+      selectors.push(measured);
+      (measuredAt ??= new Map()).set(start, measured);
       for (let index = start; index < end; index++) qualifierTokens.add(index);
       continue;
     }
@@ -670,7 +673,19 @@ function withholdingDoseTarget(
     for (let index = start; index < end; index++) {
       const token = context.tokens[index];
       if (amount?.span && token.sourceStart >= amount.span.end) amount = amountAt(index);
-      if (qualifierTokens.has(index)) continue;
+      if (qualifierTokens.has(index)) {
+        // A measured Time nested in this same dose noun qualifies its
+        // current slot. A coordination boundary resets that slot below.
+        const measured = span.allowsSite && measuredAt?.get(index);
+        if (measured) {
+          if (selector && selector !== measured) {
+            Object.assign(selector, measured);
+            selectors.splice(selectors.indexOf(measured), 1);
+            measuredAt!.set(index, selector);
+          } else selector = measured;
+        }
+        continue;
+      }
       if (amount?.span && token.sourceStart >= amount.span.start && token.sourceEnd <= amount.span.end) {
         if (!selector) selectors.push(selector = {});
         selector.dose = amount.quantity;

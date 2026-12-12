@@ -30,6 +30,8 @@ export interface LexToken {
   canonical?: string;
   /** Provider-owned clock suffix extent, starting at this token and retaining all source tokens. */
   clockSuffixLength?: number;
+  /** A complete strength nominal qualifies an explicit amount or its presentation. */
+  productStrength?: "attributive" | "complement";
   /** Provider-owned period denominator, distinct from a frequency adverb with the same canonical lexeme. */
   unitDenominator?: true;
   /** This provider phrase states a count, even if it shares an interval's canonical form. */

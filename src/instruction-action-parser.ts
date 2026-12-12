@@ -2657,20 +2657,36 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
         span: rangeFor(parts, argumentStart, segmentEnd, offset) }] };
       const words = parts.slice(argumentStart, durationIndex).concat(parts.slice(relIndex, segmentEnd)).map(key);
       const slot: MedicationDoseSlotEventSelection = {};
-      const nominalEnd = medicationDoseSlotNominalEnd(words, options, true, slot);
+      let completeSlot = medicationDoseSlotNominalEnd(words, options, true, slot) === words.length;
+      let clockQualified = false;
+      if (!completeSlot) {
+        // One clock can qualify the same measured dose noun. Require the
+        // ordinary slot grammar to license the entire remainder, including
+        // its dose head, event and governor.
+        for (let index = argumentStart; index < durationIndex; index++) {
+          const clock = parseClockAt(parts, index, durationIndex);
+          if (!clock) continue;
+          const rest = words.slice();
+          rest.splice(index - argumentStart, clock.tokens.length);
+          completeSlot = medicationDoseSlotNominalEnd(rest, options, true, slot) === rest.length;
+          clockQualified = completeSlot;
+          break;
+        }
+      }
       const eventWords = parts.slice(relIndex + 1, segmentEnd).map(key);
       const event = resolveEventTimingExpression(eventWords);
       const related = event && relatedEventTimingExpression(eventWords.slice(0, event.length), c.relation);
       const dose = getMedicationInstructionConcept("medication-dose");
-      if (nominalEnd === words.length && slot.timing && !slot.restrictive &&
+      if (completeSlot && slot.timing && !slot.restrictive &&
           slot.relation === c.relation && related && event && dose) {
         const eventEnd = relIndex + 1 + event.length;
         const quantity = measured.bound
           ? { ...duration.quantity, comparator: measured.bound === "minimum" ? ">=" as const : "<=" as const }
           : duration.quantity;
         return { ownsFrameRelation: true, args: [
-          { role: AdviceArgumentRole.Object, text, normalized: dose.display,
-            i18n: { en: dose.display, ...dose.i18n },
+          { role: AdviceArgumentRole.Object, text,
+            ...(clockQualified ? { normalized: sourceFor(parts, argumentStart, durationIndex, input) }
+              : { normalized: dose.display, i18n: { en: dose.display, ...dose.i18n } }),
             span: rangeFor(parts, argumentStart, segmentEnd, offset) },
           { role: AdviceArgumentRole.Time, text: sourceFor(parts, durationIndex, eventEnd, input),
             normalized: event.timing, relation: c.relation, quantity,

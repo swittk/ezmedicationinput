@@ -1,3 +1,4 @@
+import { parseClockAt } from "../../hpsg/lexical-classes";
 import { mergeLexicalSourceSpan as mergeSourceSpan } from "../surface";
 import { englishCompactClockLexeme, englishRelationPhraseAt } from "./en";
 import { findMedicationDateListSpans } from "../../date-interpretation";
@@ -588,11 +589,43 @@ function appendThaiQuantityToken(result: LexToken[], token: LexToken, input: str
   result.push(numeric);
 }
 
+// The same complete suffix is required whether or not its first
+// word shares a surface token with the clock.
+function clockSuffixMatches(
+  tokens: readonly LexToken[], start: number, first: LexToken, suffix: readonly string[]
+): boolean {
+  if (start + suffix.length > tokens.length) return false;
+  for (let offset = 0; offset < suffix.length; offset++) {
+    const member = offset ? tokens[start + offset] : first;
+    if (member.original.toLowerCase() !== suffix[offset] && (member.canonical ?? member.lower) !== suffix[offset])
+      return false;
+  }
+  return true;
+}
+
+function attachedClockParts(tokens: readonly LexToken[], index: number, input: string): LexToken[] | undefined {
+  const token = tokens[index];
+  if (token.kind !== LexKind.Word || token.canonical || !/^[0-9]/u.test(token.original)) return undefined;
+  for (const suffix of lexicalSource.clockSuffixSequences) {
+    if (!token.lower.endsWith(suffix[0])) continue;
+    const boundary = token.sourceEnd - suffix[0].length;
+    const unit = fragmentToken(token, input, boundary, token.sourceEnd);
+    if (!clockSuffixMatches(tokens, index, unit, suffix)) continue;
+    const time = fragmentToken(token, input, token.sourceStart, boundary);
+    unit.clockSuffixLength = suffix.length;
+    if (parseClockAt([time, unit, ...tokens.slice(index + 1, index + suffix.length)], 0))
+      return [time, unit];
+  }
+  return undefined;
+}
+
 function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string): readonly LexToken[] {
   let result: LexToken[] | undefined;
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
-    const numericParts = splitThaiCompactNumericToken(tokens, index, input);
+    // A completed product strength already owns all numeric daughters.
+    const numericParts = token.productStrength ? undefined
+      : attachedClockParts(tokens, index, input) ?? splitThaiCompactNumericToken(tokens, index, input);
     if (numericParts) {
       result ??= tokens.slice(0, index);
       for (const part of numericParts) appendThaiQuantityToken(result, part, input);
@@ -1212,20 +1245,8 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
       (durationRangeStarts ??= []).push(end);
     token.index = end;
     // This provider owns raw suffix recognition; shared readers consume only its extent.
-    const originalLower = token.original.toLowerCase();
-    const canonical = token.canonical ?? token.lower;
     for (const suffix of lexicalSource.clockSuffixSequences) {
-      if (index + suffix.length > normalized.length ||
-          originalLower !== suffix[0] && canonical !== suffix[0]) continue;
-      let matched = true;
-      for (let offset = 1; offset < suffix.length; offset++) {
-        const member = normalized[index + offset], part = suffix[offset];
-        if (member.original.toLowerCase() !== part && (member.canonical ?? member.lower) !== part) {
-          matched = false;
-          break;
-        }
-      }
-      if (matched) {
+      if (clockSuffixMatches(normalized, index, token, suffix)) {
         token.clockSuffixLength = suffix.length;
         break;
       }

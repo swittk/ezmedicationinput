@@ -1,6 +1,6 @@
 {
   "terms": [
-    { "unit": "mg", "kind": "metric" },
+    { "unit": "mg", "kind": "metric", "aliases": ["มก", "มก."] },
     { "unit": "g", "kind": "metric" },
     { "unit": "kg", "kind": "metric" },
     { "unit": "mcg", "kind": "metric" },

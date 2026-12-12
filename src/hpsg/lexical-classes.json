@@ -2036,6 +2036,9 @@
     "left",
     "right"
   ],
+  "productStrengthConnectors": [
+    "of"
+  ],
   "productSourcePrepositions": [
     "from"
   ],

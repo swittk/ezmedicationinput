@@ -513,10 +513,11 @@ function timeArgumentScheduleEvent(frame: AdviceFrame, arg: AdviceArgument, timi
   const relationMapping = relation
     ? MEAL_TIMING_BY_RELATION.get(relation as "before" | "after" | "with")
     : undefined;
-  // HS already encodes before sleep, so retain that authored qualifier.
+  // HS and WAKE already encode their respective directional event.
   // Declared direct-time heads (IN/ON) preserve the event point. Other
   // unmapped relations, such as UNTIL or AFTER sleep, do not claim it.
-  return relation === "before" && timing === EventTiming["Before Sleep"]
+  return relation === "before" && timing === EventTiming["Before Sleep"] ||
+    relation === "after" && timing === EventTiming.Wake
     ? timing : relationMapping ? relationMapping.get(timing)
     : !relation || relationHasGrammarFeature(relation, "directTimeRealization") ? timing : undefined;
 }

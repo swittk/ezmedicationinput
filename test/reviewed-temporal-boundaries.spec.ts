@@ -1,3 +1,4 @@
+import { timeArgumentCoversSingleScheduledEvent } from "../src/instruction-graph-ownership";
 import { describe, expect, it } from "vitest";
 import { preservesAdviceFrameFacts } from "../src/advice";
 import {
@@ -4594,7 +4595,10 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
       }
     });
 
-  it.each([false, true])("checks a 15-minute lead without constraining the other option (annotation=%s)", annotated => {
+  it.each([
+    { name: "checks a 15-minute lead within one alternative without constraining the other", annotated: false },
+    { name: "keeps a 15-minute lead across an intervening clinic annotation", annotated: true }
+  ])("$name", ({ annotated }) => {
     const source = "Rinse 10 mL for 30 seconds twice daily 15 minutes before 08:00 or after 17:00";
     const lead = "15 minutes before 08:00 or after 17:00";
     const graph: CanonicalInstructionGraph = {
@@ -4952,9 +4956,109 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
     }
   });
 
+  it.each([
+    [1, "tablet", "tab", "500 mg/125 mg"],
+    [1, "tablet", "tab", "500 mg / 125 mg"],
+    [1, "tablet", "tab", "500mg/125mg"],
+    [1, "tablet", "tab", "500 mg"],
+    [2, "capsules", "cap", "250 mg"],
+    [1, "tablet", "tab", "500 mg + 125 mg"],
+    [5, "mL", "mL", "125 mg/5 mL"],
+    [5, "mL", "mL", "125 mg / 5 mL"]
+  ] as const)("keeps %i %s as the dose before a product strength (%s, %s)", (value, noun, unit, strength) => {
+    const source = "Take " + value + " " + noun + " of " + strength + " twice daily";
+    const parsed = parseSig(source);
+    for (const input of views(parsed)) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.map(a => a.quantity)).toMatchObject([{ value, unit }]);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text).toContain(strength);
+      }
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 4 * value, unit });
+    }
+  });
+
+  it.each([
+    ["Take 1 tablet of 500/125 mg twice daily", 1, "500/125 mg"],
+    ["Take 1 tablet (500 mg) twice daily", 1, "500 mg"],
+    ["Take 1 (500 mg) tablet twice daily", 1, "500 mg"],
+    ["Take two 250 mg tablets twice daily", 2, "250 mg"],
+    ["Take 2 500 mg/125 mg tablets twice daily", 2, "500 mg/125 mg"],
+    ["รับประทาน 1 เม็ด (500 มก./125 มก.) วันละ 2 ครั้ง", 1, "500 มก./125 มก."]
+  ] as const)("uses only the counted presentation for supply in %s", (source, value, strength) => {
+    const parsed = parseSig(source);
+    expect(parsed.meta.canonical.clauses[0].rawText).toContain(strength);
+    for (const input of views(parsed)) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts?.map(a => a.quantity)).toMatchObject([{ value, unit: "tab" }]);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      for (const locale of ["en", "th"]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        // Normalization can space a slash after a dotted abbreviation.
+        expect(text.replace(/\s*\/\s*/gu, "/").split(strength)).toHaveLength(2);
+      }
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 4 * value, unit: "tab" });
+    }
+  });
+
+  it("keeps a fractional tablet as the dose without converting a standalone mass", () => {
+    for (const [amount, value, unit] of [["1/2 tablet of 500 mg", 0.5, "tab"], ["500 mg", 500, "mg"]] as const) {
+      for (const input of views(parseSig("Take " + amount + " twice daily"))) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.map(a => a.quantity)).toMatchObject([{ value, unit }]);
+        expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 4 * value, unit });
+      }
+    }
+  });
+
+  it("uses the selected waking event for both the action and the schedule", () => {
+    const parsed = parseSig("Gargle 10 mL for 30 seconds after waking");
+    const clause = parsed.meta.canonical.clauses[0];
+    const frame = clause.instructionGraph!.actions[0];
+    const time = frame.args.find(arg => arg.role === AdviceArgumentRole.Time)!;
+    expect(time).toMatchObject({ normalized: "WAKE", relation: AdviceRelation.After });
+    expect(timeArgumentCoversSingleScheduledEvent(frame, time, clause)).toBe(true);
+    expect(timeArgumentCoversSingleScheduledEvent(frame, { ...time, relation: AdviceRelation.Before }, clause)).toBe(false);
+    for (const input of views(parsed)) {
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text.match(/after waking/giu)).toHaveLength(1);
+    }
+  });
+
+  it.each([
+    ["the 08:00 dose 30 minutes before breakfast", [false, false]],
+    ["the 08:00 dose and hold the dose 30 minutes before breakfast", [true, true]],
+    ["the dose 30 minutes before breakfast", [false, true]]
+  ] as const)("keeps one measured dose nominal distinct from separate hold targets: %s", (target, held) => {
+    const source = "Take 1 tablet at 08:00 and 2 tablets 30 minutes before breakfast. If dizzy, hold " + target + ".";
+    for (const input of views(parseSig(source))) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      expect(members.map(m => !!m.predicate)).toEqual(held);
+      const facts = members.flatMap(m => m.syntax?.instructionGraph?.actions.flatMap(f => f.args) ?? []);
+      expect(facts).toContainEqual(expect.objectContaining({
+        role: AdviceArgumentRole.Time, relation: AdviceRelation.Before,
+        text: "30 minutes before breakfast", quantity: { value: 30, unit: "min" }
+      }));
+      expect(facts.some(a => a.role === AdviceArgumentRole.Duration)).toBe(false);
+      if (!held[0] && !held[1]) {
+        const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(preview).toContain("hold the 08:00 dose 30 minutes before breakfast");
+        expect(preview).not.toContain("before breakfast 30 minutes before breakfast");
+      }
+    }
+  });
+
   it("retains all three Thai clocks with a registered suffix adjacent to a slash", () => {
-    for (const gap of ["", " "]) {
-      const parsed = parseSig("รับประทาน 1 เม็ด เวลา 8 น." + gap + "/20:00/22:00");
+    for (const head of ["8 น.", "8น."]) for (const gap of ["", " "]) {
+      const parsed = parseSig("รับประทาน 1 เม็ด เวลา " + head + gap + "/20:00/22:00");
       expect(parsed.fhir).toHaveLength(1);
       expect(parsed.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(1);
       expect(parsed.fhir[0].timing?.repeat?.timeOfDay).toEqual(["08:00:00", "20:00:00", "22:00:00"]);

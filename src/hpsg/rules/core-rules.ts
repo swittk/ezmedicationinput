@@ -1517,6 +1517,19 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const modifier = context.tokens[start + 1];
       const modifierLower = modifier && !context.state.consumed.has(modifier.index)
         ? normalizeTokenLower(modifier) : undefined;
+      if (modifierLower && modifier?.productStrength === "attributive") {
+        const presentation = unitAfter(context, start + 2);
+        if (presentation) return [lexicalSign({
+          type: "dose-sign", rule: "hpsg.lex.dose.strengthQualifiedForm",
+          tokens: [token, modifier, ...presentation.tokens],
+          synsem: {
+            head: { dose: { value: numerator, unit: presentation.unit } },
+            valence: { patientInstruction: { text: modifier.original } },
+            cont: { clauseKind: "administration" }
+          },
+          score: 10
+        })];
+      }
       const modifiedUnit = modifierLower && (
         DEFAULT_ROUTE_SYNONYMS[modifierLower] || getRouteMeaning(modifier!)
       ) ? unitAfter(context, start + 2) : undefined;

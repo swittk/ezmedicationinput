@@ -6,7 +6,9 @@ import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, IN
   parseClockToken, parseClockAt, attachedNumberUnitAt, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_ADDITIVE_QUANTITY_CONNECTORS, additiveDoseContinuationAt, millionDoseNumberAt,
   INSTRUCTION_NOMINAL_ARTICLES, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS, doseRangeNumberAt } from "../hpsg/lexical-classes";
-import { directDoseUnitAfter, doseNumberValue, medicationAmountAt, normalizeClinicalDoseUnit,
+import { getUnitCategory } from "../utils/units";
+import { getDoseUnitKind } from "../unit-lexicon";
+import { clinicalMassTerm, directDoseUnitAfter, doseNumberValue, medicationAmountAt, normalizeClinicalDoseUnit,
   plainClinicalNumberAt } from "../hpsg/quantity-lexicon";
 import { LexKind, LexToken, SurfaceToken, SurfaceTokenKind } from "./token-types";
 import { classifyLexKind, scanSurfaceTokens } from "./surface";
@@ -650,7 +652,22 @@ function clockEndsAtRegisteredSuffix(
   const pack = getMedicationLexerLocalePack(locale) ?? getMedicationLexerLocalePack("en");
   for (const words of pack?.clockSuffixSequences ?? []) {
     const start = divider - words.length;
-    if (!words.length || start < 1 || !words.every((word, i) => word === surfaces[start + i].lower)) continue;
+    if (!words.length || start < 0 || !words.every((word, i) => !i || word === surfaces[start + i].lower))
+      continue;
+    if (surfaces[start].lower !== words[0]) {
+      // The hour and first suffix word may share a surface. Require the
+      // provider to recognize the entire bounded operand up to the divider.
+      const first = preceding.length - words.length;
+      const joined = preceding[first];
+      if (joined?.kind !== LexKind.Word || joined.sourceStart !== surfaces[start].start ||
+          !joined.lower.endsWith(words[0])) continue;
+      const localized = applyLocaleLexicon(preceding.slice(first), input, locale, true);
+      const clock = parseClockAt(localized, 0);
+      if (clock && clock.tokens.length === localized.length &&
+          clock.tokens[0].sourceStart === joined.sourceStart &&
+          clock.tokens[clock.tokens.length - 1].sourceEnd === tail.sourceEnd) return true;
+      continue;
+    }
     const head = preceding[preceding.length - words.length - 1];
     if (!head || head.surfaceIndices[head.surfaceIndices.length - 1] + 1 !== start ||
         head.kind !== LexKind.Number && head.kind !== LexKind.TimeLike && head.kind !== LexKind.Word) continue;
@@ -1149,6 +1166,59 @@ function tryNumericSlashToken(
   return tokens ? { tokens, nextIndex: fraction.nextIndex } : undefined;
 }
 
+/** A counted presentation or measured volume owns its governed strength
+ * nominal. Keep the registered terms together before a slash can split the
+ * regimen. Preserve the label without inferring a conversion or ingredient. */
+function productStrengthEnd(
+  surfaces: SurfaceToken[], start: number, volume: boolean, options?: ParseOptions
+): number | undefined {
+  // A surface may end inside a slash expression. Only complete surface
+  // boundaries can close this nominal. Preserve the exact original spelling.
+  let value: number | undefined, end: number | undefined, separator = false;
+  let per = false;
+  for (let index = start; index < surfaces.length; index++) {
+    const surface = surfaces[index];
+    if (separator && surface.original === "." && surfaces[index - 1].end === surface.start &&
+        normalizeClinicalDoseUnit(surfaces[index - 1].lower + ".", options)) {
+      if (!volume) end = index + 1;
+      continue;
+    }
+    if (surface.kind !== SurfaceTokenKind.Text && surface.original !== "+") break;
+    for (const part of surface.lower.split(/([/+])/u)) {
+      if (!part) continue;
+      if (separator) {
+        if (part !== "/" && part !== "+") return end;
+        per = part === "/";
+        separator = false;
+        continue;
+      }
+      // A shared trailing unit labels the whole product strength. Keep
+      // both written numbers without performing fractional arithmetic.
+      if (part === "/" && !volume && value !== undefined && value > 0) {
+        value = undefined;
+        continue;
+      }
+      let unit = part;
+      if (value === undefined) {
+        if (isNumericText(part)) { value = Number(part); continue; }
+        const attached = attachedNumberUnitAt(part);
+        if (!attached) return end;
+        value = attached.value;
+        unit = attached.rawUnit;
+      }
+      if (!(value > 0)) return end;
+      const selected = normalizeClinicalDoseUnit(unit, options) ?? unit;
+      if (per && volume && getUnitCategory(selected) === "volume")
+        return surface.lower.endsWith(part) ? index + 1 : undefined;
+      if (!clinicalMassTerm(value, selected)) return end;
+      value = undefined;
+      separator = true;
+    }
+    if (separator && !volume) end = index + 1;
+  }
+  return end;
+}
+
 function tryTimeLikeToken(
   surfaces: SurfaceToken[],
   index: number,
@@ -1411,6 +1481,36 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
 
   while (index < surfaces.length) {
     const current = surfaces[index];
+
+    // The product measure can precede a counted noun or follow the
+    // complete amount as a governed or parenthesized nominal. Neither
+    // construction licenses losing an independent dose across a slash.
+    if (output.length && /^[0-9]/u.test(current.original)) {
+      const previous = output[output.length - 1];
+      const enclosed = surfaces[index - 1]?.original === "(";
+      const connector = lexicalVocabulary.productStrengthConnectors.indexOf(previous.lower) >= 0;
+      const beforeNoun = !connector && doseNumberValue(previous) !== undefined;
+      const countEnd = output.length - (connector ? 1 : 0);
+      const amount = !beforeNoun && (connector || enclosed) && countEnd >= 2
+        ? medicationAmountAt({ tokens: output, options, limit: countEnd }, countEnd - 2) : undefined;
+      const unit = amount && amount.end === countEnd ? amount.unit : undefined;
+      const volume = !!unit && getUnitCategory(unit) === "volume";
+      if (beforeNoun || volume || unit && getDoseUnitKind(unit) === "counted_presentation") {
+        const end = productStrengthEnd(surfaces, index, volume, options);
+        if (end !== undefined && (!enclosed || surfaces[end]?.original === ")")) {
+          const nextIndex = end + (enclosed ? 1 : 0);
+          const noun = surfaces[nextIndex];
+          if (!beforeNoun || noun &&
+              getDoseUnitKind(normalizeClinicalDoseUnit(noun.lower, options)) === "counted_presentation") {
+            const strength = buildToken(input.slice(current.start, surfaces[end - 1].end), surfaces.slice(index, end), input);
+            strength.productStrength = beforeNoun ? "attributive" : "complement";
+            output.push(strength);
+            index = nextIndex;
+            continue;
+          }
+        }
+      }
+    }
 
     const dayRange = tryDayRangeToken(surfaces, index, input);
     if (dayRange) {
