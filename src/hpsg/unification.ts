@@ -2696,15 +2696,15 @@ function scopeSynsem(
       condition.targetEnd <= condition.sourceStart && target.head.dose &&
       unmeasuredRepeat(condition.frames[condition.frames.length - 1]) &&
       !target.valence.instructionCoordinations?.some(edge => !edge.implicit)) return undefined;
+  // A marker beyond a postfix predicate remains available to select
+  // its other operand. It is not part of the guard's nominal domain.
+  const marker = conditionSign.synsem.cont.coordinationMarker;
+  const openAlternative = marker?.coordination === "disjunction" && !marker.implicit && marker.sourceRange &&
+    condition.targetEnd <= condition.sourceStart && condition.sourceEnd <= marker.sourceRange.start;
   if (condition.frames.length === 1 && condition.frames[0].predicate.semanticClass === "repeat") {
     const frame = condition.frames[0], temporal = target.valence.temporal;
-    // A disjunction after a postfix condition is still open.
-    // Close the predicate on the elapsed Repeat before the marker
-    // selects its second action, so both endpoints stay available.
-    const marker = conditionSign.synsem.cont.coordinationMarker;
-    if (marker?.coordination === "disjunction" && !marker.implicit && marker.sourceRange &&
-        condition.targetEnd <= condition.sourceStart && condition.sourceEnd <= marker.sourceRange.start &&
-        frame.polarity !== AdvicePolarity.Negate && frame.args.some(isElapsedRepeatReference)) return undefined;
+    if (openAlternative && frame.polarity !== AdvicePolarity.Negate &&
+        frame.args.some(isElapsedRepeatReference)) return undefined;
     // An Immediate event before a Repeat supplies its antecedent.
     // A postfix condition cannot bind that earlier event, even
     // when there is no overt verb on the original Dose.
@@ -2856,12 +2856,25 @@ function scopeSynsem(
         scopeClosed: true } };
   }
   if (predicateDaughter?.prnReading && !predicateDaughter.clinicalGuard && administrationTarget) {
-    // A postfix indication cannot discharge an overt coordinator
-    // following its target Amount. The connector still needs a right
-    // conjunct, which can itself begin with the conditional predicate.
-    const marker = target.cont.coordinationMarker, amount = target.head.dose?.actionBinding?.argument.span;
-    if (marker?.sourceRange && !marker.implicit && amount && amount.end <= marker.sourceRange.start &&
-        marker.sourceRange.end === condition.targetEnd && condition.targetEnd <= condition.sourceStart) return undefined;
+    // A measured directive followed by a coordinator needs a right
+    // conjunct. Two postfix indications on that same directive can
+    // discharge OR together. A marker after the predicate remains open.
+    const targetMarker = target.cont.coordinationMarker, binding = target.head.dose?.actionBinding;
+    const amount = binding?.argument.span, separator = targetMarker?.sourceRange;
+    const owner = condition.frames.length === 1 ? condition.frames[0] : undefined;
+    if (targetMarker && separator && !targetMarker.implicit && amount && amount.end <= separator.start &&
+        separator.end === condition.targetEnd && condition.targetEnd <= condition.sourceStart) {
+      if (targetMarker.coordination !== "disjunction" || !owner ||
+          !target.valence.instructionConditionAntecedents?.some(prior =>
+            prior.prnReading && !prior.clinicalGuard && prior.targetEnd <= prior.sourceStart &&
+            prior.sourceEnd <= separator.start && prior.frames.length === 1 &&
+            selectedActionOrigin(prior.frames[0]) === selectedActionOrigin(owner)))
+        return undefined;
+    }
+    if (openAlternative && binding && !binding.preparation && amount && amount.end <= condition.targetEnd &&
+        owner && owner.predicate.semanticClass !== "repeat" &&
+        selectedActionOrigin(owner) === selectedActionOrigin(binding.administration ?? binding.frame))
+      return undefined;
     const prn = mergePrn(target.valence.prn, { ...predicateDaughter.prnReading, conditional: undefined });
     if (!prn) return undefined;
     return { ...target, valence: { ...target.valence, prn,

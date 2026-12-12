@@ -1896,14 +1896,20 @@ export function selectedInstructionCondition(
           targetSign.synsem.valence.instructionActions?.some(isDirectElapsedRepeat))))
     return undefined;
   const marker = targetSign.synsem.cont.coordinationMarker;
-  // A postposed PRN can be the second modifier beside an actual selected
-  // schedule. That closes their conjunction; a fronted condition cannot
-  // swallow an open conjunction that still needs its other action daughter.
-  if (marker && !(marker.coordination === "conjunction" && marker.sourceRange &&
-      daughter.prnReading && last.sourceEnd === marker.sourceRange.end &&
-      marker.sourceRange.end <= daughter.sourceStart &&
-      targetSign.synsem.head.schedule?.sourceRanges?.some(range =>
-        first.sourceStart <= range.start && range.end <= marker.sourceRange!.start))) return undefined;
+  // A postposed indication can conjoin with a schedule or alternate
+  // with an earlier indication. The selected scope must still unify
+  // both indications with the same administration.
+  if (marker) {
+    const range = marker.sourceRange;
+    if (!range || !daughter.prnReading || last.sourceEnd !== range.end ||
+        range.end > daughter.sourceStart) return undefined;
+    const partner = marker.coordination === "conjunction"
+      ? targetSign.synsem.head.schedule?.sourceRanges?.some(r =>
+          first.sourceStart <= r.start && r.end <= range.start)
+      : marker.coordination === "disjunction" && !marker.implicit && !daughter.clinicalGuard &&
+        targetSign.synsem.head.dose?.actionBinding && targetSign.synsem.valence.prn?.enabled;
+    if (!partner) return undefined;
+  }
   const conditionBinding = conditionSign.synsem.head.dose?.actionBinding;
   if (daughter.alternative && conditionBinding) {
     const owner = conditionBinding.administration ?? conditionBinding.frame;
