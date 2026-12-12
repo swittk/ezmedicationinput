@@ -1877,10 +1877,11 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
     case "leave-duration": {
       const durationArg = c.frame.args.find((arg) => arg.role === AdviceArgumentRole.Duration);
       const object = c.site || c.container ? siteRelationObject(c) : c.theme;
-      if (object && c.result)
-        return `${c.label} ${object} ${c.result}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}`;
-      if (durationArg?.conceptId === "overnight" && c.duration) return `${c.label} on ${c.duration}`;
-      return `${c.label} on${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}`;
+      const text = object && c.result
+        ? `${c.label} ${object} ${c.result}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}`
+        : durationArg?.conceptId === "overnight" && c.duration ? `${c.label} on ${c.duration}`
+        : `${c.label} on${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}`;
+      return c.time ? joinLocalizedTokens(c.locale, [text, realizeTimeArgument(c)]) : text;
     }
     case "duration": {
       const object = c.theme ?? (suppressSite(c) ? undefined : c.site) ?? durationContainer(c);
@@ -2074,10 +2075,11 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "leave-duration": {
       const durationArg = c.frame.args.find((arg) => arg.role === AdviceArgumentRole.Duration);
       const object = c.site || c.container ? siteRelationObject(c) : c.theme;
-      if (object && c.result)
-        return `${c.label}โดยที่${object}${c.result}อยู่${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
-      if (durationArg?.conceptId === "overnight" && c.duration) return `${c.label}${c.duration}`;
-      return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
+      const text = object && c.result
+        ? `${c.label}โดยที่${object}${c.result}อยู่${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`
+        : durationArg?.conceptId === "overnight" && c.duration ? `${c.label}${c.duration}`
+        : `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
+      return c.time ? joinLocalizedTokens(c.locale, [text, realizeTimeArgument(c)]) : text;
     }
     case "duration": {
       const object = c.theme ?? (suppressSite(c) ? undefined : c.site) ?? durationContainer(c);
