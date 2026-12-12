@@ -104,3 +104,27 @@ it.each([
     }
   }
 });
+
+it.each([
+  { first: "Monday", second: "Tuesday", days: [["mon"], ["tue"]], total: 3 },
+  { first: "Monday and Wednesday", second: "Tuesday and Thursday", days: [["mon", "wed"], ["tue", "thu"]], total: 6 }
+])("retains both governed calendars with a conditional hold after $second", ({ first, second, days, total }) => {
+  const source = "Take 1 capsule on " + first + " and 2 capsules on " + second + ", hold if dizzy.";
+  const p = parseSig(source, { locale: "en" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(row => row.schedule?.recurrence?.dayOfWeek)).toEqual(days);
+    expect(rows.map(row => row.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+    for (const dizzy of [true, false]) {
+      const evaluateCondition: MedicationConditionEvaluator = condition =>
+        evaluateMedicationCondition(condition, { dizzy });
+      const week = { ...query, durationValue: 7, evaluateCondition };
+      expect(calculateTotalUnits({ ...week, dosage }).totalUnits).toBe(dizzy ? 0 : total);
+      const due = nextDueDosesDetailed(dosage, week).filter(d => d.time < "2027-01-11");
+      expect(due).toHaveLength(dizzy ? 0 : days[0].length + days[1].length);
+    }
+  }
+});
