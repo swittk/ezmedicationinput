@@ -5527,7 +5527,10 @@ function realizeInstructionGraphInternal(
                   relation.toActionIndex === ownerIndex) : undefined)
           // A postfix condition ends the preceding action's wording.
           // Its selected target still owns an explicit outgoing Then.
-          : previous.postposedCondition && previous.conditionTargetActionIndex !== undefined && ownerIndex !== undefined
+          // A modal successor opens its own sentence, so a suggestion
+          // cannot read as part of the preceding conditional command.
+          : previous.postposedCondition && previous.conditionTargetActionIndex !== undefined &&
+            ownerIndex !== undefined && !graph.actions[ownerIndex]?.modality
             ? graph.relations?.find(relation => relation.fromActionIndex === previous!.conditionTargetActionIndex &&
                 relation.toActionIndex === ownerIndex && relation.kind === AdviceRelation.Then && !relation.implicit)
             : undefined;
