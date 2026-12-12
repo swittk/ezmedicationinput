@@ -1212,7 +1212,7 @@ function exactTimingEventOccurrences(
   const unresolvedActivity = hasUnlocatedMeasuredActivity(timing.recurrence);
   const unresolvedOffset = !!repeat && whenCodes.some(code => code !== TimingEvent.Immediate) &&
     resolvedEventOffsetMinutes(repeat) === null;
-  const qualified = repeat && singleQualifiedClock(dosage, repeat, capture);
+  const qualified = repeat && singleQualifiedClock(dosage, repeat, capture, config);
   const expanded = qualified ? [qualified] : repeat ? selectDailyMealClockEntries(repeat,
     expandWhenCodes(whenCodes, config, repeat, repeat.clocks?.length ? "named-meals" : true, capture)) : [];
   if (!qualified) for (const clock of repeat?.clocks ?? []) {
@@ -11820,11 +11820,15 @@ function selectDailyMealClockEntries(repeat: CanonicalRecurrence, entries: Expan
  * The coded position can qualify the single daily clock. Display text
  * stays on the instruction and cannot create an extra administration. */
 function singleQualifiedClock(
-  dosage: CanonicalAdministration, repeat: CanonicalRecurrence, capture: boolean
+  dosage: CanonicalAdministration, repeat: CanonicalRecurrence, capture: boolean, config: NextDueDoseConfig
 ): ExpandedTime | undefined {
   if (repeat.clocks?.length !== 1 || repeat.anchors?.length !== 1 ||
       !isUnshiftedSingleDailyPosition(repeat)) return undefined;
   const anchor = repeat.anchors[0], clock = repeat.clocks[0];
+  // An event shifted across midnight belongs to another source day.
+  // A clock on the current day cannot stand in for that occurrence.
+  if (config.mealOffsets && config.eventClock && expandTiming(anchor, config, repeat).some(entry => entry.dayShift !== 0))
+    return undefined;
   if (!isSingleDailyClockAnchor(anchor, clock)) {
     const instructions = dosage.additionalInstructions;
     if (!instructions?.length) return undefined;
@@ -11874,7 +11878,7 @@ function resolveExplicitClockEntries(
 ): ClockEntry[] {
   const when = repeat.anchors ?? [],
     clocks = repeat.clocks ?? [];
-  const qualified = clocks.length && when.length && singleQualifiedClock(dosage, repeat, capture);
+  const qualified = clocks.length && when.length && singleQualifiedClock(dosage, repeat, capture, config);
   if (qualified) return [qualified];
   if (when.some(code => code !== TimingEvent.Immediate) && resolvedEventOffsetMinutes(repeat) === null &&
       (requireComplete || !clocks.length)) unresolvedEventOffset();

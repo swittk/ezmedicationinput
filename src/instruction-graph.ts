@@ -4692,6 +4692,7 @@ function completeDirectGuard(
     graph.sourceText.slice(directNode.start, span.start),
     graph.sourceText.slice(span.end, directNode.end));
   let terminal = span.end === directNode.end && span.start > target.span.start;
+  let guardStop: number | undefined;
   if (terminal && relation.conditionTiming) {
     const separator = localeRealizationProfile(locale).tokenSeparator;
     const retained = relation.text && trimSemanticText(relation.text);
@@ -4708,6 +4709,7 @@ function completeDirectGuard(
       // Measurement comparison consumes the predicate without its If lead.
       body = measured ? conditionRelationBody(guard.text, relation.kind) : guard.text;
       if (guard.coordinated) terminal = false;
+      else guardStop = directNode.text.length - guard.text.length + medicationGuardClauseBoundary(guard.text);
     }
     if (body) {
       const stop = medicationGuardClauseBoundary(body);
@@ -4720,8 +4722,8 @@ function completeDirectGuard(
   const text = coveredConditionSupplement(relation, target, sourceLocale, locale, locale,
     terminal, body, coded ? directNode.text : undefined);
   if (text === null) return false;
-  let stop = directNode.text.length;
-  if (text && relation.conditionTiming && !terminal) {
+  let stop = guardStop ?? directNode.text.length;
+  if (text && guardStop === undefined && relation.conditionTiming && !terminal) {
     // The selected row can contain directions on either side of the action.
     // Only insert inside a sentence if this row uniquely locates its owner.
     const source = trimSemanticText(graph.sourceText.slice(directNode.start, directNode.end));

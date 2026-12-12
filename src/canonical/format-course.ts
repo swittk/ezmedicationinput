@@ -1356,7 +1356,7 @@ function appendSeparateAmounts(
         }
         const custom = formatDose !== native.dose ? formatDose.call(env.localization, dose, style, scope) : undefined;
         ranges.push(amountLabel(amount, "dose", words, env.locale, amount === primaryAmount) +
-          (custom ?? (separate ? text : native.dose(dose, style, scope) ?? text)));
+          (custom ?? native.dose(separate ? text : dose, style, scope) ?? text));
       }
     }
   }
