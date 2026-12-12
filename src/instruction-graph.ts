@@ -4720,11 +4720,18 @@ function completeDirectGuard(
   const text = coveredConditionSupplement(relation, target, sourceLocale, locale, locale,
     terminal, body, coded ? directNode.text : undefined);
   if (text === null) return false;
-  const stop = text && relation.conditionTiming && !terminal
-    ? medicationGuardClauseBoundary(directNode.text) : directNode.text.length;
+  let stop = directNode.text.length;
+  if (text && relation.conditionTiming && !terminal) {
+    // The selected row can contain directions on either side of the action.
+    // Only insert inside a sentence if this row uniquely locates its owner.
+    const source = trimSemanticText(graph.sourceText.slice(directNode.start, directNode.end));
+    const start = source ? directNode.text.indexOf(source) : -1;
+    if (start >= 0 && start === directNode.text.lastIndexOf(source)) {
+      const end = start + source.length;
+      stop = end + medicationGuardClauseBoundary(directNode.text.slice(end));
+    }
+  }
   if (text && stop < directNode.text.length && /[.!?;]/u.test(directNode.text[stop])) {
-    // A supplied translation may introduce a second, independent
-    // direction. Keep the extra guard inside the first action.
     directNode.text = joinLocalizedTokens(locale, [directNode.text.slice(0, stop), text]) +
       directNode.text.slice(stop);
   } else if (text) nodes.push({

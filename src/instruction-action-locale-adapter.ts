@@ -210,7 +210,12 @@ function isGovernedTemporalInstructionText(
   text: string, concept: MedicationInstructionConceptDefinition
 ): boolean {
   const source = text.trim(), boundary = source.search(/\s/u);
-  if (boundary < 0) return false;
+  if (boundary < 0) {
+    // A governed Thai Time may have no word separator. Its complete
+    // instruction wording is not a bare event alias at a phase boundary.
+    const head = concept.i18n?.th;
+    return !!head && source !== head && source === thaiTimeHead(head);
+  }
   const relation = resolveActionRelationSurfaceByGrammarFeature(source.slice(0, boundary), "timeComplement");
   return relation !== undefined && (resolveMedicationInstructionConcept(source) === concept ||
     relationHasGrammarFeature(relation, "directTimeRealization") &&
@@ -790,6 +795,13 @@ function completeAuthoredTime(
       if (duration && duration.end + 1 < source.limit && suppliedTimeDurationMatches(duration, selected.quantity) &&
           selected.relation && resolveActionRelationSurface(normalizeTokenLower(source.tokens[duration.end])) === selected.relation) {
         const label = suppliedTimeContext(requested, inferMedicationLocale(requested) ?? locale);
+        const anchorStart = duration.end + 1;
+        if (label.limit === source.limit - anchorStart) {
+          let index = 0;
+          while (index < label.limit && normalizeTokenLower(label.tokens[index]) ===
+              normalizeTokenLower(source.tokens[anchorStart + index])) index++;
+          if (index === label.limit) return selected.text;
+        }
         // A governed reference can change its determiner without supplying
         // the measured delay. Keep complete labels with a trailing measure.
         if (label.limit > 1 && resolveActionRelationSurface(normalizeTokenLower(label.tokens[0])) === selected.relation) {
@@ -1623,6 +1635,11 @@ function renderThaiRelationDuration(c: InstructionActionRealizationInput): strin
     `${thaiAsciiSeparated(c.manner)}${target ? `${relation ?? ""}${thaiAsciiSeparated(target)}` : ""}${time ?? ""}`;
 }
 
+function thaiTimeHead(time: string): string | undefined {
+  return time === "กลางคืน" ? "ตอนกลางคืน"
+    : time === "นอน" || time === "bedtime" ? "ก่อนนอน" : undefined;
+}
+
 function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {
   if (selected?.quantity && selected.normalized &&
       (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
@@ -1647,9 +1664,8 @@ function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: Advi
     localizeAdviceRelation(AdviceRelation.On, "th", "temporal"), weekday
   ]);
   if (CLOCK_ARGUMENT.test(time)) return ` เวลา ${time}`;
-  return time === "กลางคืน" ? "ตอนกลางคืน"
-    : time === "นอน" || time === "bedtime" ? "ก่อนนอน"
-    : !relation || stockTimeArgumentHasMeaning(time, selected, locale) ? time : undefined;
+  return thaiTimeHead(time) ??
+    (!relation || stockTimeArgumentHasMeaning(time, selected, locale) ? time : undefined);
 }
 
 function renderThai(realizer: MedicationInstructionActionRealizer, c: InstructionActionRealizationInput): string | undefined {

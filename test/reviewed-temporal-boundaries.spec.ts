@@ -3421,6 +3421,16 @@ describe("FULL6282200340 selected clinical wording and eligible phase coverage",
     }
   });
 
+  it("retains the before-sleep relation at a phase boundary", () => {
+    for (const text of ["ก่อนนอน", "bedtime"]) {
+      const wire: Wire = fresh({ step: [{ end: { contextCode: { text } }, component: [tablet()] }] });
+      for (const input of [wire, importCanonicalCourse(wire)]) {
+        expect(formatSig(input, "long", th)).toContain(text === "bedtime" ? "นอน" : text);
+        if (text === "ก่อนนอน") expect(formatSig(input, "long", en)).toContain(text);
+      }
+    }
+  });
+
   it("B04 recognizes the whole registered boundary display without hiding added wording", () => {
     const display = "Onset of menstrual cycle (qualifier value)";
     for (const extra of ["", " after clinic confirmation"]) {

@@ -119,6 +119,45 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
     expect(JSON.stringify(source)).toBe(saved);
   });
 
+  it("keeps an authored measured delay when the selected Time supplies only its anchor", () => {
+    const text = "15 minutes after the first dose";
+    for (const label of ["the first dose", "after the first dose", text]) {
+      const graph: CanonicalInstructionGraph = { sourceLocale: "en", sourceText: "", actions: [{
+        force: AdviceForce.Instruction, predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+        sourceText: "", span: { start: 0, end: 0 }, args: [{ role: AdviceArgumentRole.Time, relation: AdviceRelation.After,
+          text, quantity: { value: 15, unit: "min" }, i18n: { en: label } }]
+      }] };
+      for (const input of views(importCanonicalCourse([{ extension: [buildInstructionGraphExtension(graph)!] }]))) {
+        const rendered = preview(input, "en").toLowerCase();
+        expect(rendered).toContain(text);
+        expect(rendered.match(/15/g)).toHaveLength(1);
+      }
+    }
+  });
+
+  it("keeps a timed guard with the selected clinic call in a longer instruction", () => {
+    const source = "If dizzy, call the clinic", start = source.indexOf("call");
+    const graph: CanonicalInstructionGraph = { sourceText: source, sourceLocale: "en",
+      actions: [{ force: AdviceForce.Instruction, sourceText: source.slice(start), span: { start, end: source.length },
+        predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+        args: [{ role: AdviceArgumentRole.Object, text: "the clinic" }] }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "If dizzy", span: { start: 0, end: 8 },
+        condition: { role: AdviceArgumentRole.Condition, text: "dizzy" },
+        conditionTiming: { role: AdviceArgumentRole.Time, text: "breakfast", normalized: "CM",
+          relation: AdviceRelation.Before } }] };
+    for (const selected of ["Sit down. " + source, source + ". Sit down", "Sit down. " + source + ". Rest"]) {
+      const row: FhirDosage = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } },
+        extension: [buildInstructionGraphExtension(graph)!],
+        additionalInstruction: [{ text: source, _text: withPrimitiveTranslation(undefined, "en", selected) }] };
+      for (const input of views(importCanonicalCourse([row]))) {
+        const rendered = preview(input, "en").toLowerCase();
+        expect(rendered).toMatch(/if dizzy, call the clinic\s*\([^)]*before breakfast\)/u);
+        expect(rendered.match(/breakfast/gu)).toHaveLength(1);
+      }
+    }
+  });
+
   it.each([false, true])("audits actual uncoded graph condition wording, translated=%s", translated => {
     const body = "menstrual bleeding is present";
     const source = "If " + body + ", call the clinic.";
