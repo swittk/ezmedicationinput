@@ -5,7 +5,7 @@ import {
   buildInstructionGraphExtension, calculateTotalUnits, evaluateMedicationCondition,
   formatSig, hasUntranslatedText, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed,
   parseSig, projectCanonicalCourse, toFhirR5Dosages, compareDosages, withPrimitiveTranslation,
-  type CanonicalCourse, type CanonicalInstructionGraph, type FhirCoding, type FhirDosage
+  type CanonicalCourse, type CanonicalInstructionGraph, type FhirCoding, type FhirDosage, type ParseOptions
 } from "../src";
 
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -153,6 +153,8 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
       for (const input of views(importCanonicalCourse([row]))) {
         const rendered = preview(input, "en").toLowerCase();
         expect(rendered).toMatch(/if dizzy, call the clinic\s*\([^)]*before breakfast\)/u);
+        expect(rendered.match(/sit down|call the clinic|rest/gu)).toEqual(
+          selected.toLowerCase().match(/sit down|call the clinic|rest/gu));
         expect(rendered.match(/breakfast/gu)).toHaveLength(1);
       }
     }
@@ -721,10 +723,6 @@ describe("FULL622223 normalized shared persistence observation keys", () => {
     expect(parsed).toStrictEqual(original);
   });
 });
-
-
-
-import { compareDosages, type ParseOptions } from "../src";
 
 describe("FULL622901 selected persistence finding identity", () => {
   const sourceCases = [
