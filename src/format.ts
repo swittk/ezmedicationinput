@@ -398,7 +398,10 @@ export function describeAdministrationDuration(
       const unit = quantity.code ?? quantity.unit ?? "";
       const recognizedUnit = short ? undefined : getQuantityDurationUnit(quantity);
       const translated = measureUnitTranslation(quantity, locale);
-      const word = short && translated && translated !== unit && translated !== getQuantityDurationUnit(quantity);
+      // Expanding a compact unit into words requires a separator. Preserve
+      // the existing compact layout of authored full-label ranges in every locale.
+      const word = short && translated && translated !== unit &&
+        (quantity.unit ?? unit) === getQuantityDurationUnit(quantity);
       if (word) expanded = true;
       const label = translated ?? (short ? quantity.unit ?? unit :
         (recognizedUnit && words.timeUnit(recognizedUnit, quantity.value)) || quantity.unit || unit);

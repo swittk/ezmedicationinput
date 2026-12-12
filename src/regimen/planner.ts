@@ -1209,6 +1209,11 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     return Boolean(clinical?.condition && !clinical.conditionTarget &&
       clinical.localRanges?.some(range => full.start + range.end <= comma));
   };
+  const precedingClockStart = (boundary: BoundarySite): number | undefined => {
+    if (clockEnds) for (const [index, end] of clockEnds)
+      if (end === boundary.tokenIndex) return tokens[index].sourceStart;
+    return undefined;
+  };
   // A fronted onset and its selected dose/adjustment are one right daughter.
   // Reuse this bounded chart proof for explicit sequence and punctuation seams.
   const frontedAdministrationEnd = (
@@ -1221,16 +1226,14 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     if (nextBoundary.kind !== 'comma' && !adjustmentBoundary) return end;
     const prefix = evidence.probe(rightStart, end);
     if (prefix.hasHead || prefix.hasDose) {
-      if (clockEnds && nextBoundary.kind === "comma" && (!requireContinuation || allowEventTimingEllipsis)) {
-        for (const clockEnd of clockEnds.values()) if (clockEnd === nextBoundary.tokenIndex) {
-          const administration = evidence.probe(rightStart, probeEnd(nextBoundary.rightIndex));
-          if (administration.complete && administration.hasDose &&
-              administration.clause.instructionGraph?.actions.some(action => action.args.some(arg =>
-                arg.role === AdviceArgumentRole.Time && arg.span && administration.start + arg.span.end === prefix.end &&
-                (arg.clockAlternatives?.length || arg.relation === AdviceRelation.Before ||
-                  arg.relation === AdviceRelation.After)))) return administration.end;
-          break;
-        }
+      if (nextBoundary.kind === 'comma' && (!requireContinuation || allowEventTimingEllipsis) &&
+          precedingClockStart(nextBoundary) !== undefined) {
+        const administration = evidence.probe(rightStart, probeEnd(nextBoundary.rightIndex));
+        if (administration.complete && administration.hasDose &&
+            administration.clause.instructionGraph?.actions.some(action => action.args.some(arg =>
+              arg.role === AdviceArgumentRole.Time && arg.span && administration.start + arg.span.end === prefix.end &&
+              (arg.clockAlternatives?.length || arg.relation === AdviceRelation.Before ||
+                arg.relation === AdviceRelation.After)))) return administration.end;
       }
       return end;
     }
@@ -1529,8 +1532,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           }
         }
         if ((site.kind === 'sequence' || site.kind === 'comma' || site.kind === 'coordination') &&
-            !(site.kind === 'coordination' && nextBoundary?.kind === 'comma' && clockEnds &&
-              Array.from(clockEnds.values()).indexOf(site.tokenIndex) >= 0 && !evidence.probe(start, site.start).method))
+            !(site.kind === 'coordination' && nextBoundary?.kind === 'comma' &&
+              precedingClockStart(site) !== undefined && !evidence.probe(start, site.start).method))
           end = frontedAdministrationEnd(rightStart, end, nextBoundary, site.kind !== 'sequence',
             site.kind === 'coordination' && semanticConnectorKind(site) === 'conjunction');
         // A prepared dose and its following administration form one right
@@ -1788,13 +1791,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       if (site.kind === 'comma' && !procedural) {
         const right = tokens[site.rightIndex];
         const following = tokens[site.rightIndex + 1];
-        let clockStart: number | undefined;
-        if (clockEnds) for (const [index, end] of clockEnds) {
-          if (end === site.tokenIndex) {
-            clockStart = tokens[index].sourceStart;
-            break;
-          }
-        }
+        const clockStart = precedingClockStart(site);
         if (clockEnds?.get(site.rightIndex) !== undefined) {
           proposals.push(keep('structure.clock-continuation', 500, 'right.type', 'clock'));
         } else if (right?.kind === LexKind.Number || right?.kind === LexKind.NumberRange) {
