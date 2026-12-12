@@ -4946,6 +4946,12 @@ function buildActionFrame(
     nextRelationIndex = analysis.nextRelationIndex;
     nextRelation = analysis.nextRelation;
     relationTargetEnd = analysis.relationTargetEnd;
+    // A repeated governor inside the complete selected medium is a
+    // coordinate component, not a second complement of the frame.
+    const nominal = measuredCompanions?.span;
+    if (nominal && relIndex + 1 < semanticEnd &&
+        nominal.start === offset + parts[relIndex + 1].sourceStart &&
+        nominal.end === offset + parts[semanticEnd - 1].sourceEnd) relationTargetEnd = semanticEnd;
     relation = analysis.relation;
     secondaryActivityRelation = analysis.secondaryActivityRelation;
     relationTimes = analysis.relationTimes;
@@ -6614,13 +6620,31 @@ function governedResultOwnsHead(
   return false;
 }
 
+/** Keep the source order of a measured noun. Its quantity can touch
+ * either edge, but cannot straddle the conjunction or a lexical head. */
+function measuredNominalRange(
+  parts: Lexeme[], start: number, end: number, amount: AdviceArgument
+): { start: number; end: number; suffix?: string } | undefined {
+  if (!amount.quantity?.unit || !amount.span) return;
+  if (amount.span.start === parts[start].sourceStart) {
+    const after = partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, 0);
+    if (after === undefined || after >= end) return;
+    const first = instructionQuantityNominalStart(parts, after, end);
+    return first < end ? { start: first, end } : undefined;
+  }
+  if (amount.span.end !== parts[end - 1].sourceEnd) return;
+  const before = partIndexForAbsoluteSourceStart(parts, amount.span.start, 0);
+  return before !== undefined && start < before ? { start, end: before, suffix: amount.text } : undefined;
+}
+
 /** A leading quantity can scope over a choice of material nouns. A
  * separate measured operand keeps its own amount and its own noun.
  * Conjoined nouns retain the location of the first amount without
  * assuming a total or copying it to each conjunct. */
 function measuredMediumChoice(
   parts: Lexeme[], members: readonly { start: number; end: number; connector: string }[],
-  first: AdviceArgument, input: string, options?: ParseOptions, routeEndAt?: RouteEndAt
+  first: AdviceArgument, input: string, governor: AdviceRelation | undefined,
+  hasHead: (start: number, end: number) => boolean, options?: ParseOptions, routeEndAt?: RouteEndAt
 ): true | AdviceArgument | undefined {
   const type = coordinationConnectorKind(members[1].connector);
   if (type !== "disjunction" && type !== "conjunction") return undefined;
@@ -6631,26 +6655,23 @@ function measuredMediumChoice(
     let start = member.start, end = member.end;
     if (i) {
       if (coordinationConnectorKind(member.connector) !== type) return undefined;
-      components.push({ role: "qualifier", text: sourceFor(parts, member.start - 1, member.start, input) });
+      // Repetition of the same governor gives another complement
+      // under that relation. Its place in the coordination is explicit.
+      if (governor && actionArgumentRelation(key(parts[start])) === governor) {
+        if (++start >= end) return;
+        separate = true;
+      }
+      components.push({ role: "qualifier", text: sourceFor(parts, member.start - 1, start, input) });
     }
     const amount = i ? parseQuantityArgument(parts, start, end, input, 0, options) : first;
     let suffix: string | undefined;
     if (amount) {
-      if (!amount.quantity?.unit || !amount.span) return undefined;
-      // A measurement may precede or follow its own noun, never straddle
-      // a lexical head or pass through a coordination boundary.
-      if (amount.span.start === parts[start].sourceStart) {
-        const after = partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, 0);
-        if (after === undefined || after >= end) return undefined;
-        start = instructionQuantityNominalStart(parts, after, end);
-        components.push({ role: "amount", text: amount.text });
-      } else {
-        if (amount.span.end !== parts[end - 1].sourceEnd) return undefined;
-        const before = partIndexForAbsoluteSourceStart(parts, amount.span.start, 0);
-        if (before === undefined || before <= start) return undefined;
-        end = before;
-        suffix = amount.text;
-      }
+      const noun = measuredNominalRange(parts, start, end, amount);
+      if (!noun) return undefined;
+      start = noun.start;
+      end = noun.end;
+      suffix = noun.suffix;
+      if (!suffix) components.push({ role: "amount", text: amount.text });
       if (i || suffix !== undefined) separate = true;
     }
     if (start >= end || hasEventTimingMeaning(parts[start]) || eventTimingExpressionAt(parts, start))
@@ -6659,13 +6680,16 @@ function measuredMediumChoice(
     const role = declaredNominalRole(parts, start, end, input, options, medium);
     if (role === AdviceArgumentRole.Substance || role === AdviceArgumentRole.Material) {
       licensed = true;
+      // Preserve the licensed components of a complete registered noun
+      // even if one of its tokens also has an imperative reading.
+      if (hasHead(start, end)) separate = true;
       components.push(medium);
       if (suffix) components.push({ role: "amount", text: suffix });
       continue;
     }
     // Only a leading measure licenses an unregistered material noun.
     // Keep a separate clinical complement outside that position.
-    if (role !== undefined || suffix) return undefined;
+    if (role !== undefined || suffix || hasHead(start, end)) return undefined;
     for (let p = start; p < end; p++)
       if (parts[p].kind !== LexKind.Word || hasEventTimingMeaning(parts[p]) ||
           hasRouteMeaning(parts[p]) ||
@@ -7514,26 +7538,28 @@ export function instructionActionLexicalCandidates(
           while (stop < end && !elapsedArgumentEndsAt(parts, stop, options) &&
               !((ACTION_COORDINATION_CONNECTORS.has(key(parts[stop])) ||
                  ACTION_DISCOURSE_CONNECTORS.has(key(parts[stop]))) && heads[stop + 1]?.prefix) &&
-              !actionArgumentRelation(key(parts[stop]))) stop++;
+              (!actionArgumentRelation(key(parts[stop])) ||
+               ACTION_COORDINATION_CONNECTORS.has(key(parts[stop - 1])) &&
+               actionArgumentRelation(key(parts[stop])) === relation)) stop++;
           // Establish the nominal daughter before constructing a frame.
           // A calendar or an unlicensed coordination is not a single
           // medium, even when its governor admits a second reading.
           const members = argumentCoordinationMembers(parts, target, stop);
           const measure = parseQuantityArgument(parts, target, members[0]?.end ?? stop, sourceText, 0, options);
-          const coordinated = members.length > 1 && measure?.quantity?.unit && measure.span &&
-            !heads.some(other => other && other.start >= target && other.start < stop);
+          const coordinated = members.length > 1 && measure?.quantity?.unit && measure.span;
+          const hasHead = (start: number, end: number) =>
+            heads.some(other => other && other.start >= start && other.start < end);
           const shared = coordinated &&
-            measuredMediumChoice(parts, members, measure, sourceText, options, routeEndAt);
-          // A conjunction of unlike arguments does not invalidate a
-          // completed first medium. Its own lexical noun must be licensed,
-          // leaving the second constituent and its governor available.
-          if (coordinated && !shared && relationHasSemanticClass(relation, "locative") &&
-              measure.span?.start === parts[target].sourceStart) {
-            const end = partIndexAfterAbsoluteSourceEnd(parts, measure.span.end, 0);
+            measuredMediumChoice(parts, members, measure, sourceText, relation, hasHead, options, routeEndAt);
+          // A head in a later operand cannot reopen the first measured
+          // complement as a Route and a second Dose. Retain the complete
+          // first nominal and the independent head in their own domains.
+          if (coordinated && !shared && relationHasSemanticClass(relation, "locative")) {
             const firstEnd = members[0].end;
-            const noun = end === undefined ? firstEnd : instructionQuantityNominalStart(parts, end, firstEnd);
-            const role = noun < firstEnd ? declaredNominalRole(parts, noun, firstEnd, sourceText, options) : undefined;
-            if (role === AdviceArgumentRole.Material || role === AdviceArgumentRole.Substance)
+            const noun = measuredNominalRange(parts, target, firstEnd, measure);
+            const role = noun && declaredNominalRole(parts, noun.start, noun.end, sourceText, options);
+            if ((role === AdviceArgumentRole.Material || role === AdviceArgumentRole.Substance) &&
+                !hasHead(target, firstEnd))
               stop = firstEnd;
           }
           const simple = members.length === 1 || stop === members[0]?.end;

@@ -37,7 +37,7 @@ import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bind
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
-import { coordinationConnectorKind, clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES } from "./lexical-classes";
+import { coordinationConnectorKind, clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
 // Meaning stays in the typed link. This map retains its actual lexical daughter
@@ -206,7 +206,8 @@ function instructionAlternativeOperand(sign: HpsgSign): boolean {
 function leadingInstructionAlternative(sign: HpsgSign, link: HpsgUtterance["pending"]): boolean {
   if (link?.kind !== "alternative" || link.condition || link.implicit || sign.span.start !== 0) return false;
   return !sign.synsem.head.schedule && prnRepeatOperand(sign, false) ||
-    !!durationProcedure(sign.synsem) && closed(sign);
+    (!!durationProcedure(sign.synsem) || sign.synsem.head.dose?.attachmentClass === "procedure" &&
+      independentlyScheduledPreparation(sign.synsem)) && closed(sign);
 }
 function administration(sign: HpsgSign): boolean {
   if (!administrationDaughter(sign)) return false;
@@ -6665,27 +6666,63 @@ function fuseRepeatedQualifierMembers(
   return result;
 }
 
+/** Local argument evidence is the same whether the preparation
+ * precedes another dose or occupies a separate alternative. */
+function independentlyScheduledPreparation(s: HpsgSynsem): boolean {
+  const dose = s.head.dose, bound = dose?.actionBinding;
+  const span = bound?.argument.span, ranges = s.valence.temporal?.doseRanges;
+  return !!(dose && bound?.preparation && !bound.administration && s.head.schedule &&
+    (dose.attachmentClass === "procedure" || span && ranges?.length === 1 &&
+      ranges[0].start === span.start && ranges[0].end === span.end) &&
+    !s.head.method && !s.cont.condition && !s.cont.guard && !s.valence.prn && !s.cont.clinicalAdjunct &&
+    !bound.frame.polarity && !bound.frame.modality && intrinsicPreparationAmount(dose) &&
+    s.valence.temporal?.recurrenceRanges?.some(range => internalPreparationCadence(bound.frame, range)));
+}
+
+function independentlyScheduledRecipient(s: HpsgSynsem): boolean {
+  const dose = s.head.dose, temporal = s.valence.temporal;
+  return !!(dose && !dose.defaulted && dose.attachmentClass !== "procedure" &&
+    s.head.method?.headClass !== "procedure" && (!dose.actionBinding?.preparation || dose.actionBinding.administration) &&
+    s.head.schedule && temporal?.doseRanges?.length === 1 &&
+    (temporal.recurrenceRanges?.length || temporal.clocks?.length || temporal.eventAnchors?.length));
+}
+
 /** Only an independently timed, authored dose can close the local
  * argument of an earlier non-dose preparation. The same typed evidence
  * bars phase inheritance before those measured daughters compose. */
 function localPreparationBeforeDose(
   original: HpsgSynsem, b: HpsgSynsem, link: HpsgUtteranceLink
 ): boolean {
-  const dose = original.head.dose, bound = dose?.actionBinding;
-  const after = b.valence.temporal, span = bound?.argument.span;
-  if (!dose || !bound?.preparation || bound.administration || !original.head.schedule ||
-      link.kind !== "sequence" || link.implicit || link.condition || !b.head.dose || b.head.dose.defaulted ||
-      original.head.method || original.cont.condition || original.cont.guard || original.valence.prn ||
-      original.cont.clinicalAdjunct || bound.frame.polarity || bound.frame.modality ||
-      b.head.dose.attachmentClass === "procedure" || b.head.method?.headClass === "procedure" ||
-      b.head.dose.actionBinding?.preparation && !b.head.dose.actionBinding.administration ||
-      !b.head.schedule || after?.doseRanges?.length !== 1 ||
-      !(after.recurrenceRanges?.length || after.clocks?.length || after.eventAnchors?.length) ||
-      !intrinsicPreparationAmount(dose)) return false;
-  const prior = original.valence.temporal;
-  return !!span && prior?.doseRanges?.length === 1 && span.start === prior.doseRanges[0].start &&
-    span.end === prior.doseRanges[0].end && !!prior.recurrenceRanges?.some(range =>
-      internalPreparationCadence(bound.frame, range));
+  const span = original.head.dose?.actionBinding?.argument.span;
+  const ranges = original.valence.temporal?.doseRanges;
+  return !!span && link.kind === "sequence" && !link.implicit && !link.condition &&
+    ranges?.length === 1 && span.start === ranges[0].start && span.end === ranges[0].end &&
+    independentlyScheduledPreparation(original) && independentlyScheduledRecipient(b);
+}
+
+/** A lexical preparation and the numeric daughter licensed by
+ * its own argument carry the same intrinsic role. */
+function preparationWithLocalCadence(
+  original: HpsgSynsem, context: HpsgClauseContext
+): HpsgSynsem {
+  const dose = original.head.dose!;
+  return localPreparationSchedule({ ...original,
+    head: { ...original.head, dose: { ...dose, attachmentClass: "procedure" } },
+    valence: { ...original.valence, temporal: { ...original.valence.temporal, doseRanges: undefined } }
+  }, context.deps.sourceText, true);
+}
+
+/** An independently scheduled dose is an alternative to a completed
+ * procedure only when all of its own arguments are accounted for. */
+function measuredAlternative(sign: HpsgSign): boolean {
+  const { head, valence } = sign.synsem;
+  if (!independentlyScheduledRecipient(sign.synsem)) return false;
+  const amount = doseSource(sign);
+  const ranges = [amount, head.method?.sourceRange, head.route?.sourceRange, valence.site?.range,
+    ...(head.route?.sourceRanges ?? []), ...(head.schedule?.sourceRanges ?? [])];
+  return sign.tokens.every((t, i) => ranges.some(r => r && r.start <= t.sourceStart && t.sourceEnd <= r.end) ||
+    i === 0 && sign.construction?.kind === "head-marker" && sign.construction.leftType === "connector-sign" &&
+    amount?.start === sign.tokens[1]?.sourceStart && MEDICATION_OBJECT_FILLERS.has(normalizeTokenLower(t)));
 }
 
 /** The actual reference Time makes its measured action a continuation of the
@@ -6720,10 +6757,7 @@ function fuseReferencedMembers(
   // A separately dose-defining Action keeps its own administration.
   let timed = false;
   if (dose && localPreparationBeforeDose(original, b, link)) {
-    const selected = localPreparationSchedule({ ...original,
-      head: { ...original.head, dose: { ...dose, attachmentClass: "procedure" } },
-      valence: { ...original.valence, temporal: { ...original.valence.temporal, doseRanges: undefined } }
-    }, context.deps.sourceText, true);
+    const selected = preparationWithLocalCadence(original, context);
     if (!selected.head.schedule) {
       left = changedMember(left, selected);
       timed = true;
@@ -9727,7 +9761,17 @@ function join(
   const rightValue = utterance(right);
   let prior = leftValue.members[leftValue.members.length - 1];
   const next = rightValue.members[0];
-  if (connective.kind === "alternative" && durationProcedure(left.synsem)) {
+  const preparationChoice = connective.kind === "alternative" && !connective.implicit && !connective.condition &&
+    independentlyScheduledPreparation(left.synsem) &&
+    (left.synsem.head.dose?.attachmentClass === "procedure" ||
+      next.synsem.head.dose && !next.synsem.head.method?.procedureHead);
+  if (preparationChoice) {
+    if (!measuredAlternative(memberSigns.get(next)!)) return;
+    const selected = preparationWithLocalCadence(left.synsem, context);
+    if (selected.head.schedule) return;
+    prior = changedMember(prior, selected);
+    leftValue = { ...leftValue, members: [prior] };
+  } else if (connective.kind === "alternative" && durationProcedure(left.synsem)) {
     if (!measuredAdministrationOwner(next.synsem)) return undefined;
     const selected = selectedProcedureAlternative(left, right, next.synsem, connective.sourceRange.start, context.deps);
     if (!selected) return undefined;
@@ -10088,7 +10132,7 @@ function join(
     if (!selected) return undefined;
     successor = changedMember(successor, selected);
   }
-  const instructionChoice = repeatChoice || !!procedureChoice;
+  const instructionChoice = repeatChoice || !!procedureChoice || preparationChoice;
   const eventEllipsis = !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
   // An elliptical alternative with its own weekday can reuse the same
   // measured preparation and selected consumer. Keep the alternative
@@ -10244,9 +10288,9 @@ function join(
       if (leftMembers[index].phase !== predecessor.phase) continue;
       if (index === leftMembers.length - 1 && !donorIndex && connective.kind === "coordination" &&
           connective.implicit && donor.synsem.head.schedule && preparationBeforeDose(leftMembers[index], donor)) continue;
-      // A procedure with its own Duration does not share a Dose domain
-      // with the alternative administration. Its Course remains local.
-      if (connective.kind === "alternative" && durationProcedure(leftMembers[index].synsem)) continue;
+      // A local procedure does not share a Dose domain with the
+      // alternative administration. Its Course remains local.
+      if (preparationChoice || connective.kind === "alternative" && durationProcedure(leftMembers[index].synsem)) continue;
       leftMembers[index] = shareSchedule(leftMembers[index], donor, COURSE, context, courseProof);
     }
     // The selected calendar predicate already closes the preceding day domain;
