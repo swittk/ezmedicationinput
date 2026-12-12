@@ -194,9 +194,16 @@ describe("selected rinse dose and temporal daughter ownership", () => {
       expect(en).toContain("30 seconds");
       expect(th).toContain("ก่อน08:00");
       expect(th).toContain("30 วินาที");
-      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
-        "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      // Neither the boundary itself nor the evening round is before 08:00.
+      const review = expect.objectContaining({ code: "timing-required" });
+      expect(() => nextDueDoses(input, query)).toThrowError(review);
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toThrowError(review);
+      const clocks = ["06:00", "07:30"];
+      const early = { ...query, frequencyDefaults: { byCode: { BID: clocks }, byFrequency: { "freq:2/d": clocks } } };
+      expect(nextDueDoses(input, early)).toEqual(["2027-01-01T06:00:00+00:00", "2027-01-01T07:30:00+00:00",
+        "2027-01-02T06:00:00+00:00", "2027-01-02T07:30:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...early, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "scheduled" });
       expect(JSON.stringify(input)).toBe(before);
     }
