@@ -359,3 +359,95 @@ it.each([
       .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
   }
 });
+
+it.each([
+  { source: "1 tablet now, repeat 2 tablets if Koryl every 6 hours", unknown: true },
+  { source: "1 tablet now, repeat 2 tablets if Koryl every 6 hours or call the clinic", unknown: true, call: true },
+  { source: "Take 1 tablet now, repeat 2 tablets if Koryl every 6 hours or wash hands", unknown: true, wash: true },
+  { source: "1 tablet now then repeat 2 tablets if Koryl every 6 hours or wash hands", unknown: true, wash: true },
+  { source: "1 tablet now and repeat 2 tablets if pain persists every 6 hours or wash hands", pain: true, wash: true },
+  { source: "Take 1 tablet now, repeat 2 tablets every 6 hours if needed or wash hands", wash: true },
+  { source: "1 tablet now and repeat 2 tablets as needed every 6 hours or wash hands", manner: true, wash: true },
+  { source: "1 tablet now then repeat 2 tablets every 6 hours PRN or wash hands", manner: true, wash: true },
+  { source: "1 tablet now and retake 2 tablets every 6 hours if needed or wash hands", custom: true, wash: true },
+  { source: "Take 1 tablet now, retake 2 tablets if Koryl every 6 hours or wash hands", unknown: true, custom: true, wash: true },
+  { source: "1 tablet now then retake 2 tablets if Koryl every 6 hours or wash hands", unknown: true, custom: true, procedure: true, wash: true },
+  { source: "1 tablet now, retake 2 tablets every 6 hours if pain persists or wash hands", custom: true, procedure: true, pain: true, wash: true },
+  { source: "1 เม็ดทันที, กินซ้ำ 2 เม็ดทุก 6 ชั่วโมงถ้าจำเป็น หรือล้างมือ", wash: true },
+  { source: "กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ดทุก 6 ชั่วโมงถ้าจำเป็น หรือล้างมือ", wash: true },
+  { source: "1 เม็ดทันที, กินซ้ำทุก 6 ชั่วโมงถ้ายังปวด หรือล้างมือ", bare: true, pain: true, wash: true }
+])("binds the indication and recurrence to the dependent action in $source",
+  ({ source, unknown, pain, manner, custom, procedure, bare, call, wash }) => {
+    const options = custom ? { instructionActionMap: { retake: {
+      ...provider, acceptsAmount: !procedure, definesDose: false
+    } } } : undefined;
+    for (const input of views(source, options)) {
+      const before = JSON.stringify(input), course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const m = course.stages[0].administrations[0], graph = m.syntax?.instructionGraph;
+      expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(m.asNeeded).not.toBe(true);
+      expect(graph?.actions).toHaveLength(wash || call ? 2 : 1);
+      const [repeat, other] = graph!.actions;
+      expect(repeat.predicate.lemma).toBe(custom ? "retry" : "repeat");
+      if (procedure) expect(repeat.args[0]).toMatchObject({ role: "object", text: "2 tablets" });
+      else if (!bare) expect(repeat.args[0]).toMatchObject({ role: "amount", quantity: { value: 2, unit: "tab" } });
+      expect(repeat.args.find(arg => arg.role === "time")).toMatchObject({ coding: { code: "Q6H" } });
+      if (manner) expect(repeat.args.some(arg => arg.role === "manner")).toBe(true);
+      else {
+        const guard = graph?.relations?.find(r => r.kind === "if");
+        expect(guard?.toActionIndex).toBe(0);
+        const condition = guard?.condition;
+        if (!condition || "operator" in condition) throw new Error("Expected the local predicate");
+        if (unknown) {
+          expect(condition.text).toBe("Koryl");
+          expect(condition.coding).toBeUndefined();
+          expect(hasUntranslatedText(input, "th")).toBe(true);
+        } else if (pain) expect(condition.coding?.code).toBe("22253000");
+        else expect(condition.conceptId).toBe("needed");
+      }
+      if (wash || call) {
+        expect(other.predicate.lemma).toBe(wash ? "wash" : "call");
+        expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+          coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+        }));
+      }
+      for (const [locale, time, connector] of [["en", "6 hours", " or "], ["th", "6 ชั่วโมง", " หรือ "]]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.split(time)).toHaveLength(2);
+        if (unknown) expect(text.split("Koryl")).toHaveLength(2);
+        if (wash || call) {
+          expect(text.split(connector)).toHaveLength(2);
+          expect(text.indexOf(time)).toBeLessThan(text.indexOf(connector));
+        }
+      }
+      expect(nextDueDoses(input, query)).toEqual(first);
+      const total = () => calculateTotalUnits({ dosage: input, ...query });
+      if (procedure) {
+        expect(m.unresolvedFollowUpDose).not.toBe(true);
+        expect(total()).toMatchObject({ totalUnits: 1, unit: "tab" });
+      } else {
+        expect(m.unresolvedFollowUpDose).toBe(true);
+        expect(total).toThrowError(expect.objectContaining({ code: "timing-required" }));
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+it.each(["vomiting more than 3 times a day", "Koryl twice daily"])(
+  "keeps the entire observed or registered predicate %s outside the repeat's Time", text => {
+    const registered = text === "Koryl twice daily";
+    const options = registered ? { symptomMap: { [text]: {
+      text, coding: { system: "urn:clinic:condition", code: "whole" }, i18n: { en: text, th: "เงื่อนไขเฉพาะ" }
+    } } } : undefined;
+    for (const input of views("Take 1 tablet now, repeat 2 tablets if " + text, options)) {
+      const m = importCanonicalCourse(input).stages[0].administrations[0];
+      const graph = m.syntax?.instructionGraph;
+      expect(graph?.relations?.find(r => r.kind === "if")).toMatchObject({
+        toActionIndex: 0, condition: { text, ...(registered ? { coding: { code: "whole" } } : {}) }
+      });
+      expect(graph?.actions[0].args.some(a => a.role === "time")).toBe(false);
+      expect(nextDueDoses(input, query)).toEqual(first);
+    }
+  });
