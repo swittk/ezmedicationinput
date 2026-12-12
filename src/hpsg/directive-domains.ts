@@ -1145,6 +1145,17 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
         a.role === AdviceArgumentRole.Manner || a.role === AdviceArgumentRole.Destination) ||
         origin.args.some(a => !a.span || a.role !== AdviceArgumentRole.Manner && a.role !== AdviceArgumentRole.Site &&
           a.role !== AdviceArgumentRole.Destination && a.role !== AdviceArgumentRole.Amount)) continue;
+    // A lexical Site may cover only the inside of the selected
+    // Destination. The complete transfer still owns the rest of that
+    // nominal and must remain available to a following recipient.
+    if (origin.args.some(arg => {
+      if (arg.role !== AdviceArgumentRole.Destination || !arg.span) return false;
+      for (let i = start + 1; i < end; i++) for (const { sign } of starts[i] ?? []) {
+        const range = sign?.synsem.valence.site?.range;
+        if (range && range.end === arg.span.end && range.start >= arg.span.start) return false;
+      }
+      return true;
+    })) continue;
     for (const { sign } of starts[start] ?? []) {
       if (!sign || sign.span.end !== end || sign.type !== "instruction-sign" || sign.warnings?.length ||
           sign.selectedScheduleDaughters?.length || sign.consumedTokenIndices.length !== end - start) continue;

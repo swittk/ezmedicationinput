@@ -1080,8 +1080,12 @@ export function scopeSelectedSite(
     const argument = destination.argument;
     // A complete selected anatomical destination owns its lexical Site even
     // when the nominal's determiner precedes the bare anatomical span.
+    // A delimited argument can contain punctuation outside its selected
+    // Site. Require the complete same nominal, not a contained body part.
     if (destination.owner && argument?.span && argument.span.start <= site.range.start &&
-        site.range.end === argument.span.end) {
+        (site.range.end === argument.span.end || site.range.end < argument.span.end &&
+          argument.span.start < site.range.start && argument.text === site.text &&
+          argument.text.length === site.range.end - site.range.start)) {
       if (site.coding?.code && argument.coding?.code === site.coding.code &&
           argument.coding.system === site.coding.system)
         site = Object.assign({}, site, { actionOwner: destination.owner });

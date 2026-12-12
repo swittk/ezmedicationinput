@@ -4804,6 +4804,26 @@ function appendFrameTemporalTail(
         temporalRelation === AdviceRelation.Until ? AdviceArgumentRole.Result
           : nextTemporal ? AdviceArgumentRole.Activity : undefined, options) : undefined;
   if (nextTimes) {
+    // A selected Time can also bound an unresolved anatomical complement.
+    // Require the same source interval and the actual temporal governor.
+    // Keep whole registered nominals and independently governed Sites.
+    if (temporalIndex >= 0 && temporalIndex + 1 < temporalEnd) {
+      for (let i = 0; i < args.length; i++) {
+        const site = args[i];
+        if (site.role !== AdviceArgumentRole.Site || !site.span ||
+            !relationHasSemanticClass(site.relation, "locative") ||
+            site.span.start >= offset + parts[temporalIndex].sourceStart ||
+            site.span.end !== offset + parts[semanticEnd - 1].sourceEnd ||
+            hasAdviceArgumentFacts({ ...site, relation: undefined }) ||
+            !nextTimes.some(t => t.role === AdviceArgumentRole.Time &&
+              t.span?.start === offset + parts[temporalIndex + 1].sourceStart)) continue;
+        const start = partIndexForAbsoluteSourceStart(parts, site.span.start, offset);
+        if (start === undefined || start >= temporalIndex) continue;
+        const nominal = argumentFromParts(parts, start, temporalIndex, input, AdviceArgumentRole.Site, options);
+        if (nominal?.role === AdviceArgumentRole.Site)
+          args[i] = { ...nominal, relation: site.relation, span: rangeFor(parts, start, temporalIndex, offset) };
+      }
+    }
     if (selectedTemporalAdjunct) pushArgument(args, selectedTemporalAdjunct);
     else {
       const bounds = semanticArgumentBounds(parts, temporalIndex + 1, temporalEnd);
