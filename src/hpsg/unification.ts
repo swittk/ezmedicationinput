@@ -3336,9 +3336,11 @@ function scopeSynsem(
         alternatives.add(selectedActionOrigin(left));
         alternatives.add(selectedActionOrigin(right));
       }
-      if (alternatives) for (let index = 0; index < selected.length; index++) {
+      for (let index = 0; index < selected.length; index++) {
         const member = selected[index];
-        if (!alternatives.has(selectedActionOrigin(member.frame))) continue;
+        // A condition can discharge an unresolved position only when
+        // the warning does not apply. Keep the temporal selector live.
+        if (!member.target.incompleteClockWindow && !alternatives?.has(selectedActionOrigin(member.frame))) continue;
         const unresolved = { ...member.target, allocationUnresolved: true as const };
         if (unresolved.members) unresolved.members = unresolved.members.map(part =>
           ({ ...part, allocationUnresolved: true }));
@@ -5766,6 +5768,20 @@ export function statedWindowClocks(
   });
 }
 
+/** The complete measured negative or hold selects this unresolved Time.
+ * The Amount must be its actual bound argument, not a similar quantity
+ * from another occurrence. */
+function measuredPendingWindow(member: HpsgInstructionWithholdingDaughter): boolean {
+  const { frame, target, clockWindowRange: window } = member;
+  return !!(window && target.hasUnconsumedSource && target.dose && !target.timeOfDay && !target.clockWindow &&
+    !target.members && !target.site && !target.when && !target.clockRanges && !target.quantifier &&
+    !member.requiresNegation && !member.adviceOnly && !member.calendarAdviceOnly && !frame.modality &&
+    (frame.polarity === AdvicePolarity.Negate || frame.predicate.semanticClass === "withhold-administration") &&
+    frame.span.end === window.end && frame.args.length === 2 &&
+    frame.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity === target.dose) &&
+    frame.args.some(a => a.role === AdviceArgumentRole.Time && a.span?.start === window.start && a.span.end === window.end));
+}
+
 function incompleteWithholdingWindow(member: HpsgInstructionWithholdingDaughter): boolean {
   const { frame, target, clockWindowRange: window } = member;
   return !!(window && target.hasUnconsumedSource && !target.clockWindow && !target.timeOfDay &&
@@ -5793,6 +5809,12 @@ function conflictingStandingClock(
     const { frame, target } = daughter;
     // A signed measured interval can conflict with an equal standing
     // Amount even if its cadence has no authored point times.
+    if (measuredPendingWindow(daughter) && target.dose && !target.condition &&
+        !target.excludedDates && !target.excludedWeekdays && !target.durationBounded &&
+        frame.span.start >= administration.span.end && selectWithholdingTarget(daughter, warning.valence.instructionActions) &&
+        sameScalarTargetDose(target.dose, owner.head.dose) === true)
+      return { frame, target: { dose: target.dose, sourceActionRanges: [frame.span],
+        incompleteClockWindow: true, allocationUnresolved: true } };
     if (target.incompleteClockWindow && target.dose &&
         !daughter.adviceOnly && !daughter.calendarAdviceOnly && !target.condition &&
         !target.excludedDates && !target.excludedWeekdays && !target.durationBounded &&
@@ -5951,7 +5973,7 @@ function unifyClinicalAdjunctsAndCoordination(
     clinicalAdjunct = { ...clinicalAdjunct!, conditionTarget: { ...pending, allocationUnresolved: true } };
   let conflictFrame: AdviceFrame | undefined;
   if (dose && (schedule?.timeOfDay?.length ||
-      right.valence.instructionWithholding?.some(w => w.target.incompleteClockWindow)) && !clinicalAdjunct?.conditionTarget &&
+      right.valence.instructionWithholding?.some(w => w.target.incompleteClockWindow || measuredPendingWindow(w))) && !clinicalAdjunct?.conditionTarget &&
       !clinicalAdjunct?.condition && !condition && !prn && !calendarWithholding) {
     const conflict = conflictingStandingClock(left, right);
     if (conflict) {
@@ -5963,7 +5985,9 @@ function unifyClinicalAdjunctsAndCoordination(
       if (owner?.predicate.semanticClass === "retain" &&
           conflict.frame.predicate.semanticClass === "withhold-administration" &&
           owner.args.length === conflict.frame.args.length &&
-          owner.args.every((arg, i) => arg === conflict.frame.args[i] && arg.role === AdviceArgumentRole.Time)) {
+          owner.args.every((arg, i) => arg === conflict.frame.args[i] && (arg.role === AdviceArgumentRole.Time ||
+            conflict.target.incompleteClockWindow && arg.role === AdviceArgumentRole.Amount &&
+            arg.quantity && arg.quantity === conflict.target.dose))) {
         conflictFrame = preserveSelectedActionOrigin(owner, { ...owner, predicate: conflict.frame.predicate });
       }
     }

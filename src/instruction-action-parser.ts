@@ -3784,9 +3784,11 @@ function boundedClockDoseNominal(
   // A complete measured medication nominal may take its own interval.
   // The measurement and bounded Time are distinct immediate complements.
   const measured = medicationAmountAt({ tokens: parts, options, limit }, start);
-  const window = measured?.unit && !measured.range && framedClockRangeAt(parts, measured.end, limit);
-  if (window && measured) {
-    const end = window.end;
+  const window = measured?.unit && !measured.range ? framedClockRangeAt(parts, measured.end, limit) : undefined;
+  const unresolved = !window && measured?.unit && !measured.range
+    ? incompleteClockRangeAt({ tokens: parts, limit, options }, measured.end) : undefined;
+  if (measured && (window || unresolved === limit)) {
+    const end = window?.end ?? limit;
     const amount = parseQuantityArgument(parts, start, measured.end, input, offset, options);
     if (!amount?.quantity?.unit || amount.span?.start !== parts[start].sourceStart + offset ||
         amount.span.end !== parts[measured.end - 1].sourceEnd + offset) return;
@@ -3798,7 +3800,8 @@ function boundedClockDoseNominal(
     const form = resolveMedicationInstructionConcept(parts[measured.end - 1].lower, options);
     const object = form?.role === AdviceArgumentRole.Object && isMedicationDosageFormConcept(form.code)
       ? { ...amount, conceptId: form.code } : amount;
-    return { end, object, time: clockArgument(window, measured.end) };
+    return { end, object, time: window ? clockArgument(window, measured.end)
+      : authoredClockArgument(parts, measured.end, end, input, offset) };
   }
   let position = doseIntervalPositionAt(parts, first, limit);
   let site: AdviceArgument | undefined;
