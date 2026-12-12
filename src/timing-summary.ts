@@ -123,17 +123,22 @@ export function dailyClockCountConflict(
     excessDailyClockPositions(repeat, clocks, events, monthDays);
 }
 
-/** On a newly assembled display clause, a text-only label alongside
- * multiple daily positions remains wording, never evidence of a count.
- * Apply this to the completed schedule, including any event qualifiers. */
+/** A text-only abbreviation is a label, not another assertion of cadence.
+ * Leave explicit clock wording intact. An incompatible abbreviation cannot
+ * displace the repeat or create a code conflict on a display clause. */
 export function preserveUncodedClockLabel(
   schedule: CanonicalScheduleExpr | undefined, label: string | undefined
 ): void {
-  if (label === undefined || schedule?.frequency !== 1 || schedule.calendarEvents?.length ||
-      !excessDailyClockPositions(schedule, schedule.timeOfDay, schedule.when, schedule.dayOfMonth)) return;
-  schedule.timingCode = undefined;
-  schedule.timingText = label;
-  schedule.timingTextIsLiteral = true;
+  if (label === undefined || !schedule) return;
+  if (schedule.frequency === 1 && !schedule.calendarEvents?.length &&
+      excessDailyClockPositions(schedule, schedule.timeOfDay, schedule.when, schedule.dayOfMonth)) {
+    schedule.timingCode = undefined;
+    schedule.timingText = label;
+    schedule.timingTextIsLiteral = true;
+  } else if (schedule.timingCode === label && conflictingDailyCadence(label, schedule) &&
+      !timingPreviewDescriptor(label)?.when?.length) {
+    schedule.timingCode = undefined;
+  }
 }
 
 /** Exact standard elapsed intervals, separate from daily clock codes and
