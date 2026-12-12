@@ -7952,12 +7952,8 @@ export function instructionActionLexicalCandidates(
         if (amount?.unit === primaryAmount.unit && amount.end + 1 < end &&
             last >= primaryAmount.end && last + 1 < index) {
           const left = actionArgumentRelation(key(parts[last])), right = actionArgumentRelation(key(parts[amount.end]));
-          const following = accompanimentRelationStart === undefined && right !== AdviceRelation.With
-            ? relationIndex(parts, amount.end + 1, end, options) : -1;
           if ((left === AdviceRelation.With || relationHasGrammarFeature(left, "timeComplement")) &&
               (right === AdviceRelation.With || relationHasGrammarFeature(right, "timeComplement")) &&
-              (accompanimentRelationStart !== undefined || right === AdviceRelation.With ||
-                following >= 0 && actionArgumentRelation(key(parts[following])) === AdviceRelation.With) &&
               !resolveMedicationInstructionConcept(canonicalTokenRange(parts, last + 1, amount.end), options) &&
               registeredArgumentEnd(parts, last + 1, end, sourceText, options) <= index &&
               registeredArgumentEnd(parts, index + 1, end, sourceText, options) === index + 1) {
