@@ -649,6 +649,7 @@ function utteranceFeature(value: NonNullable<HpsgSynsem["cont"]["utterance"]>): 
       SOURCE_END: featureAtom(link.sourceRange.end, "number"),
       ...("from" in link ? { FROM: featureAtom(link.from, "number"), TO: featureAtom(link.to, "number") } : {}),
       ...("phaseBoundary" in link && link.phaseBoundary ? { PHASE_BOUNDARY: featureAtom(true, "boolean") } : {}),
+      ...("replacedPosition" in link && link.replacedPosition ? { REPLACED_POSITION: featureAtom(true, "boolean") } : {}),
       ...(link.implicit ? { IMPLICIT: featureAtom(true, "boolean") } : {}),
       ...("cadenceDonor" in link && link.cadenceDonor !== undefined
         ? { CADENCE_DONOR: featureAtom(link.cadenceDonor, "number") } : {}),

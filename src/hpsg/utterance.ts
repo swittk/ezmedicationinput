@@ -5291,9 +5291,12 @@ function refineEventCalendarMembers(
       Boolean(adjustment.synsem.head.dose && item.synsem.head.dose &&
         adjustment.synsem.head.dose.unit === item.synsem.head.dose.unit &&
         administrationHeadCompatible(adjustment.synsem, item.synsem) &&
-        adjustmentSchedule?.when?.length === 1 && !adjustmentSchedule.timeOfDay?.length &&
+        (adjustmentSchedule?.timeOfDay?.length === 1 && !adjustmentSchedule.when?.length &&
+          !item.allowance && schedule?.count === undefined && schedule?.countMax === undefined &&
+          schedule?.timeOfDay?.some(value => value === adjustmentSchedule.timeOfDay![0]) ||
+          adjustmentSchedule?.when?.length === 1 && !adjustmentSchedule.timeOfDay?.length &&
         (schedule?.when?.some(value => value === adjustmentSchedule.when![0]) ||
-          schedule?.eventAlternatives?.some(option => option.when?.some(event => event === adjustmentSchedule.when![0]))));
+          schedule?.eventAlternatives?.some(option => option.when?.some(event => event === adjustmentSchedule.when![0])))));
     const event = adjustmentChoice && schedule?.eventAlternatives?.length && !item.choice
       ? item.synsem.cont.eventSelections?.find(selected => selected.representation === "schedule" &&
           selected.timing?.schedule.eventAlternatives === schedule.eventAlternatives) : undefined;
@@ -9146,6 +9149,19 @@ function adjustedEventSchedule(donor: HpsgSynsem, selected: HpsgScheduleFeature)
   return { ...selected, frequency: kept.length, period: 1, periodUnit: FhirPeriodUnit.Day, timingCode: undefined };
 }
 
+/** A replacement selects positions from a single measured daily domain.
+ * A time qualifying a clock does not supply a separate position. */
+function selectedDailyShare(prior: HpsgUtteranceMember, target: HpsgUtteranceMember): number | undefined {
+  const before = prior.synsem.head.schedule, after = target.synsem.head.schedule;
+  if (prior.choice || target.choice || !before?.when?.length || !before.timeOfDay?.length ||
+      !after || !countedDailyPositions(before) || !selectedCoordinatedTimePositions(prior, true)) return;
+  const events = after.when, clocks = after.timeOfDay;
+  if (events?.length && !clocks?.length && events.every((event, i) =>
+      events.indexOf(event) === i && before.when!.indexOf(event) >= 0)) return events.length;
+  if (clocks?.length && !events?.length && clocks.every((time, i) =>
+      clocks.indexOf(time) === i && before.timeOfDay!.indexOf(time) >= 0)) return clocks.length;
+}
+
 /** An explicit adjustment selects its target within the actual preceding phase. */
 function retainedAntecedent(
   prior: HpsgUtteranceMember, adjustment: HpsgUtteranceMember,
@@ -9185,14 +9201,9 @@ function retainedAntecedent(
     delete schedule[field];
     if (after?.[field] !== undefined) (schedule as Record<string, unknown>)[field] = after[field];
   }
-  // A Clock replacement leaves independently coordinated Event positions
-  // in this phase. A daypart qualifying a Clock is not another position.
-  // Divide only the donor's complete daily count on its selected daughters.
-  if (operation === "replace-target" && !prior.choice && !adjustment.choice &&
-      before.when?.length && when?.length === before.when.length && before.timeOfDay && times &&
-      times.length < before.timeOfDay.length && countedDailyPositions(before) &&
-      selectedCoordinatedTimePositions(prior)) {
-    schedule.frequency = times.length + when.length;
+  const replaced = operation === "replace-target" && selectedDailyShare(prior, adjustment);
+  if (replaced) {
+    schedule.frequency = before.frequency! - replaced;
     delete schedule.timingCode;
   }
   const anchors = previous.valence.temporal?.eventAnchors?.filter(anchor => when?.some(selected => selected === anchor.event));
@@ -9504,7 +9515,7 @@ function closeOrderedAdministrationPoints(value: HpsgUtterance, context: HpsgCla
   if (value.pending) return value;
   let members: HpsgUtteranceMember[] | undefined;
   for (const link of value.links) {
-    if (link.kind !== "sequence" || !link.phaseBoundary) continue;
+    if (link.kind !== "sequence" || !link.phaseBoundary || link.replacedPosition) continue;
     const predecessor = (members ?? value.members)[link.from], successor = (members ?? value.members)[link.to];
     if (predecessor.phase === successor.phase || !hasAnchors(successor.synsem.head.schedule)) continue;
     const count = orderedPointCount(predecessor, successor) ??
@@ -10095,7 +10106,9 @@ function applyJoinRegimenAdjustment(
     }
     let selected = item;
     if (operation !== "replace" && !hasScheduleKeys(item.synsem.head.schedule, CADENCE)) {
-      const cadence = adjustedClockCadence(predecessor.synsem, item.synsem);
+      const share = operation === "replace-target" && selectedDailyShare(predecessor, item);
+      const cadence = share ? { frequency: share, period: 1, periodUnit: FhirPeriodUnit.Day, timingCode: undefined }
+        : adjustedClockCadence(predecessor.synsem, item.synsem);
       if (cadence) {
         selected = shareSchedule(item, predecessor, CADENCE, context);
         selected = changedMember(selected, Object.assign({}, selected.synsem, {
@@ -11005,9 +11018,18 @@ function join(
   }
   const leftMembers = a.members.slice();
   leftMembers[leftMembers.length - 1] = predecessor;
+  // The named Clock refers back to a recurring position. Preserve that
+  // dependency when the adjustment operator is discharged, including at
+  // final phase closure. Explicit counts retain their own domain.
+  const replacement = sequential && separate && !additionEllipsis &&
+    successor.synsem.cont.regimenAdjustment === "replace-target" &&
+    successor.synsem.head.schedule?.timeOfDay?.some(clock =>
+      predecessor.synsem.head.schedule?.timeOfDay?.some(value => value === clock) &&
+      predecessor.synsem.valence.temporal?.clocks?.some(daughter =>
+        daughter.selectedScope === "administration" && daughter.values.indexOf(clock) >= 0));
   // Leave a possible ordinary day open until both daughters have all
   // their adjuncts. A late boundary still closes the Clock at utterance end.
-  if (sequential && separate && hasAnchors(successor.synsem.head.schedule) &&
+  if (sequential && separate && !replacement && hasAnchors(successor.synsem.head.schedule) &&
       !orderedClockAndDaypart(predecessor, successor)) {
     const count = orderedPointCount(predecessor, successor);
     if (count !== undefined)
@@ -11088,6 +11110,7 @@ function join(
   if (intervalRepeat) link.kind = "sequence";
   if (condition) link.condition = condition;
   if (separate) link.phaseBoundary = true;
+  if (replacement) link.replacedPosition = true;
   if (prnEllipsis) link.prnAmountEllipsis = true;
   if (cadenceDonor !== undefined) link.cadenceDonor = offset + cadenceDonor;
   if (recipientDomain) link.recipientDomain = recipientDomain;

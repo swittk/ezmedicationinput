@@ -42,6 +42,8 @@ export interface HpsgUtteranceLink {
   sourceRange: TextRange;
   implicit?: true;
   phaseBoundary?: true;
+  /** A restricted dose change selects a recurring predecessor position. */
+  replacedPosition?: true;
   /** Actual right-daughter member whose cadence can close this shared head. */
   cadenceDonor?: number;
   /** This actual Then daughter selects an Amount from its complete predecessor phase. */
@@ -77,7 +79,7 @@ export interface HpsgUtterance {
   links: readonly HpsgUtteranceLink[];
   adjuncts?: readonly HpsgUtteranceAdjunct[];
   /** A marked clause still needs its actual left conjunct. */
-  pending?: Omit<HpsgUtteranceLink, "from" | "to" | "phaseBoundary" | "cadenceDonor" | "recipientDomain" | "prnAmountEllipsis">;
+  pending?: Omit<HpsgUtteranceLink, "from" | "to" | "phaseBoundary" | "replacedPosition" | "cadenceDonor" | "recipientDomain" | "prnAmountEllipsis">;
 }
 
 export const memberSigns = new WeakMap<HpsgUtteranceMember, HpsgSign>();
