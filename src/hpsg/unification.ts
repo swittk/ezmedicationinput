@@ -9036,6 +9036,25 @@ interface PreparedCombineDaughters {
   actionAdjunctTokens: readonly number[] | undefined;
 }
 
+function timedMeasuredArgument(s: HpsgSynsem): boolean {
+  const { method, dose, schedule } = s.head, binding = dose?.actionBinding;
+  return !!(method?.headClass === "administration" && !method.procedureHead && !method.doseReference &&
+    binding && !binding.administration && !binding.preparation && !dose?.defaulted && dose?.attachmentClass !== "procedure" &&
+    !binding.frame.polarity && !binding.frame.modality && selectedActionOwnsMethod(binding.frame, method) &&
+    binding.frame.args.indexOf(binding.argument) >= 0 &&
+    (schedule?.when?.length || schedule?.timeOfDay?.length || schedule?.dayOfWeek?.length) &&
+    s.valence.temporal?.doseRanges?.length === 1);
+}
+
+/** Two overt timed heads have distinct selected Amounts. Their
+ * independent administration positions cannot become one procedure. */
+export function parallelMeasuredMethods(a: HpsgSynsem, b: HpsgSynsem): boolean {
+  return !!a.head.dose?.unit && a.head.dose.unit === b.head.dose?.unit &&
+    a.head.method?.verb === b.head.method?.verb && a.head.route?.code === b.head.route?.code &&
+    !a.valence.site && !b.valence.site && timedMeasuredArgument(a) && timedMeasuredArgument(b) &&
+    a.head.dose.actionBinding!.frame.span.end <= b.head.dose.actionBinding!.frame.span.start;
+}
+
 /** Two schedule operands can be unified directly when none of the
  * preparation constructors has a head to select a daughter. A clock needs
  * an opposing Event to refine. Only a compatible pair can qualify a daypart, and
@@ -10932,6 +10951,9 @@ export function combineSigns(
   const target = leftHeads ? selectedLeftSign : selectedRightSign;
   const nonHead = leftHeads ? selectedRightSign : selectedLeftSign;
   const ls = left.synsem, rs = right.synsem;
+  if (selectedConstruction.construction.kind === "procedure-sequence" &&
+      !ls.cont.instructionRelationMarkers?.length && !rs.cont.instructionRelationMarkers?.length &&
+      parallelMeasuredMethods(ls, rs)) return undefined;
   // An empty marker cannot erase the overt prefix of the very same
   // complete Action. Other readings of either daughter remain available.
   // The left conjunct already carries its coordinator. A following

@@ -29,7 +29,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgDaughterRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { signedEventTime, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
+import { signedEventTime, parallelMeasuredMethods, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { widerResultValence } from "./procedural-context";
 import { coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
@@ -11528,8 +11528,8 @@ function join(
   if (boundary?.implicit && boundary.coordination === "conjunction" && boundary.sourceRange &&
       hasUnresolvedWarningBoundary(prior.synsem, next.synsem, boundary.sourceRange)) return undefined;
   const occurrence = next.synsem.head.dose, administered = prior.synsem.head.dose;
-  if (occurrence && administered && !occurrence.actionBinding && !next.synsem.head.method &&
-      !connective.condition && prior.synsem.cont.eventSelections?.length === 2 &&
+  if (occurrence && administered && !connective.condition && prior.synsem.cont.eventSelections?.length === 2 &&
+      (!occurrence.actionBinding && !next.synsem.head.method || distinctMeasuredAdministrations(prior.synsem, next.synsem)) &&
       sharedDaypartMeal(prior.synsem.cont.eventSelections) && separateMeasuredAmounts(prior, next))
     return undefined;
   // A With selected by the first measured head cannot be fronted
@@ -11547,7 +11547,9 @@ function join(
   // A named position on an open conjunct cannot close unresolved on
   // that conjunct if its other measured operand supplies the position.
   const pendingTarget = next.synsem.cont.clinicalAdjunct?.conditionTarget;
-  if (pendingTarget?.allocationUnresolved && occurrence && administered && connective.kind === "coordination" &&
+  if (pendingTarget?.allocationUnresolved && occurrence && administered &&
+      (connective.kind === "coordination" || connective.kind === "independent" && connective.implicit &&
+        parallelMeasuredMethods(prior.synsem, next.synsem)) &&
       separateMeasuredAmounts(prior, next) &&
       !connective.condition && !prior.choice && !next.choice &&
       simpleNamedPosition(pendingTarget) &&
@@ -13655,17 +13657,19 @@ function extend(
   }
   const position = conditionalTargets?.length === 1 ? conditionalTargets[0] : undefined;
   if (!choice && position && !value.pending && measuredOwner === undefined &&
-      headSide === "left" && distribute && entirePhrase && singleAction &&
+      headSide === "left" && singleAction &&
       simpleNamedPosition(position) && value.members.length > 1 &&
       value.links.every(link => !link.condition && (link.kind === "coordination" ||
         link.kind === "independent" && link.implicit))) {
-    // An omitted Method can carry a new Amount across punctuation.
-    // Only the same authored Method may supply an earlier position.
-    const method = value.members[0].synsem.head.method?.sourceRange;
+    // A new Amount can elide or repeat its Method across punctuation.
+    // A repeated Method must govern its own compatible timed dose.
+    const initial = value.members[0].synsem, method = initial.head.method?.sourceRange;
     let match: number | undefined;
     for (let i = 0; i < value.members.length; i++) {
       const item = value.members[i], head = item.synsem.head;
-      if (!method || head.method?.sourceRange?.start !== method.start || head.method.sourceRange.end !== method.end ||
+      if (!method || !head.method?.sourceRange ||
+          (head.method.sourceRange.start !== method.start || head.method.sourceRange.end !== method.end) &&
+            !parallelMeasuredMethods(initial, item.synsem) ||
           item.choice || item.allowance || !head.dose || head.schedule?.duration ||
           i && !separateMeasuredAmounts(value.members[i - 1], item) ||
           (head.schedule?.when?.length ?? 0) + (head.schedule?.timeOfDay?.length ?? 0) !== 1) { match = undefined; break; }
@@ -13673,7 +13677,10 @@ function extend(
       if (match !== undefined) { match = undefined; break; }
       match = i;
     }
-    if (match !== undefined) measuredOwner = match;
+    if (match !== undefined) {
+      measuredOwner = match;
+      deferredPosition = true;
+    }
   }
   if (measuredOwner !== undefined) domainStart = domainEnd = measuredOwner;
   let targetHasBoth = false;

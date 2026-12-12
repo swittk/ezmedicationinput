@@ -51,36 +51,42 @@ function measuredEntrance(starts: Daughters, members = false) {
  * Keep all competing readings inside a slot and leave coupled tails open. */
 function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, first: HpsgSign, dose: HpsgDoseFeature) {
   const { tokens, limit } = context;
-  let positions: { start: number; source: TextRange; implicit?: boolean; independent: boolean; amount: HpsgSign }[] | undefined;
+  let positions: { start: number; source: TextRange; implicit?: boolean; independent: boolean; method?: HpsgSign; amount: HpsgSign }[] | undefined;
   for (let i = first.span.end; i < limit; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign) continue;
     const marker = sign.synsem.cont.coordinationMarker;
     const boundary = !marker && sign.type === "connector-sign" ? sign.synsem.cont.instructionRelationMarkers?.[0] : undefined;
-    // For unmarked coordination the Amount itself is the entrance.
-    // Require its own Time daughter and keep the gap as source evidence.
-    const bare = sign.type === "dose-sign";
+    // A second measured argument can select its own overt Method.
+    // Unmarked coordination needs its own Time. Keep the gap as evidence.
+    const bare = sign.type === "dose-sign" || sign.type === "method-sign";
     if (bare) {
-      if (i === first.span.end || sign.synsem.head.dose?.unit !== dose.unit ||
-          positions && positions[positions.length - 1].amount.span.start === i ||
-          starts[i - 1]?.some(e => e.sign?.type === "connector-sign") ||
-          !starts[sign.span.end]?.some(e => e.sign?.synsem.cont.eventSelections?.length || e.sign?.synsem.head.schedule ||
-            isCalendarGovernor(e.sign?.synsem.cont.eventSyntax))) continue;
+      if (i === first.span.end || positions && positions[positions.length - 1].amount.span.start >= i ||
+          starts[i - 1]?.some(e => e.sign?.type === "connector-sign")) continue;
     } else if (marker?.coordination !== "conjunction" && !boundary?.implicit) continue;
+    const start = bare ? i : sign.span.end;
+    const method = starts[start]?.find(e => e.sign?.type === "method-sign")?.sign;
+    const action = method?.synsem.valence.instructionActions?.[0];
+    if (method && (!action || method.synsem.valence.instructionActions?.length !== 1 ||
+        method.synsem.head.method?.headClass !== "administration" || method.synsem.head.method.procedureHead ||
+        method.synsem.head.method.doseReference || action.polarity || action.modality || method.warnings?.length)) continue;
     let amount: HpsgSign | undefined;
-    for (const entry of starts[bare ? i : sign.span.end] ?? []) {
+    for (const entry of starts[method?.span.end ?? start] ?? []) {
       const candidate = entry.sign;
       if (candidate?.type !== "dose-sign") continue;
       const other = candidate.synsem.head.dose;
-      if (amount || !other || other.unit !== dose.unit || other.value === undefined || other.actionBinding ||
+      if (amount || !other || other.unit !== dose.unit || other.value === undefined ||
+          (action ? !other.actionBinding || other.actionBinding.preparation ||
+            selectedActionOrigin(other.actionBinding.frame) !== selectedActionOrigin(action) : !!other.actionBinding) ||
           other.defaulted || other.range || other.comparator || other.occurrenceMaximum || other.unresolvedAmount ||
           other.clinicalQuantity || other.allocation || candidate.warnings?.length) return;
       amount = candidate;
     }
-    if (!amount) continue;
+    if (!amount || bare && !starts[amount.span.end]?.some(e => e.sign?.synsem.cont.eventSelections?.length ||
+        e.sign?.synsem.head.schedule || isCalendarGovernor(e.sign?.synsem.cont.eventSyntax))) continue;
     const source = bare ? { start: tokens[i - 1].sourceEnd, end: tokens[i].sourceStart } :
       (boundary ?? marker)?.sourceRange;
     if (!source || sign.warnings?.length || positions && positions[positions.length - 1].amount.span.end > i) return;
-    (positions ??= []).push({ start: i, source, implicit: bare || !!boundary || marker?.implicit, independent: !!boundary, amount });
+    (positions ??= []).push({ start: i, source, implicit: bare || !!boundary || marker?.implicit, independent: !!boundary, method, amount });
   }
   if (!positions || dose.clinicalQuantity || dose.occurrenceMaximum || dose.allocation || dose.unresolvedAmount) return;
   // ends bounds rightward growth. startsAt is its converse. The Method
@@ -168,7 +174,7 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
     const v = sign.synsem.valence;
     // A later Action may supply advice. Keep any earlier Action or
     // one with a competing measured argument in the open chart.
-    if (sign.synsem.head.method || v.instructionActions?.length) {
+    if (sign !== members[position]?.method && (sign.synsem.head.method || v.instructionActions?.length)) {
       if (i < tail || !v.instructionActions?.length || v.instructionAmounts?.length ||
           v.instructionActions.some(a => a.span.start < lastAmountEnd ||
             a.args.some(arg => arg.quantity || arg.span && arg.span.start < lastAmountEnd))) return;
@@ -226,8 +232,8 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
         return true;
       }
       if (right.synsem.cont.utterance?.pending) return true;
-      for (const { start, amount } of members)
-        if (start === split && start < amount.span.start && right.span.end >= amount.span.end) return false;
+      for (const { start, amount, method } of members)
+        if (start === split && start < (method ?? amount).span.start && right.span.end >= amount.span.end) return false;
       return true;
     },
     owns(root: HpsgSign) {
@@ -238,8 +244,7 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
       const rows = fused?.daughters ?? u.members, links = fused?.daughterLinks ?? u.links;
       if (rows.length !== members.length + 1 || links.length !== members.length) return false;
       const binding = rows[0].synsem.head.dose?.actionBinding;
-      if (!binding || binding.argument !== dose.actionBinding!.argument ||
-          selectedActionOrigin(binding.frame) !== selectedActionOrigin(dose.actionBinding!.frame)) return false;
+      if (!binding) return false;
       for (let i = 0; i < rows.length; i++) {
         const member = rows[i], amount = i ? members[i - 1].amount : first;
         const selected = member.synsem.head.dose, ranges = member.synsem.valence.temporal?.doseRanges;
@@ -248,6 +253,9 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
             ranges?.length !== 1 || ranges[0].start !== tokens[amount.span.start].sourceStart ||
             ranges[0].end !== tokens[amount.span.end - 1].sourceEnd || member.sourceRange.start > ranges[0].start ||
             member.sourceRange.end < ranges[0].end) return false;
+        const expected = amount.synsem.head.dose!.actionBinding;
+        if (expected && (selected.actionBinding?.argument !== expected.argument ||
+            selectedActionOrigin(selected.actionBinding.frame) !== selectedActionOrigin(expected.frame))) return false;
         for (const event of member.synsem.cont.eventSelections ?? [])
           if (event.source.start < ranges[0].end || event.source.end > member.sourceRange.end &&
               !(event.representation === "instruction" && event.owner?.force === AdviceForce.Warning &&
@@ -266,8 +274,9 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
           if (prior.sourceRange.end > source.start && !prior.synsem.valence.instructionActions?.some(a =>
               a.force === AdviceForce.Warning && a.span.start >= lastAmountEnd &&
               a.span.end === prior.sourceRange.end && (member.synsem.valence.instructionActions?.indexOf(a) ?? -1) >= 0)) {
+            const owner = prior.synsem.head.dose?.actionBinding ?? binding;
             if (!withholding || !prior.synsem.valence.instructionWithholding?.some(({ frame }) =>
-                selectedActionOrigin(frame) === selectedActionOrigin(binding.frame))) return false;
+                selectedActionOrigin(frame) === selectedActionOrigin(owner.frame))) return false;
             if (!rows.some(r => r.synsem.valence.instructionConditionAntecedents?.some(a =>
                 Math.min(a.sourceStart, a.targetStart) >= lastAmountEnd &&
                 Math.max(a.sourceEnd, a.targetEnd) === prior.sourceRange.end &&
