@@ -161,7 +161,7 @@ function terminalApplication(s: HpsgSynsem, receiver: import("../types").AdviceF
   if (last === receiver) return true;
   const adjunct = s.cont.clinicalAdjunct, scopes = s.cont.scopedAdministrations;
   if (actions[actions.length - 2] !== receiver || last.predicate.semanticClass !== "withhold-administration" ||
-      !s.cont.scopeClosed || scopes?.length !== 1 || !adjunct || adjunct.conditionTarget ||
+      !s.cont.scopeClosed || scopes?.length !== 1 || !adjunct ||
       adjunct.unresolved || last.args.length !== 1) return false;
   const scope = scopes[0].condition, bound = scope.boundWithholdingActions;
   const time = last.args[0], range = time.span;
@@ -169,6 +169,17 @@ function terminalApplication(s: HpsgSynsem, receiver: import("../types").AdviceF
       scope.targetStart !== last.span.start || scope.targetEnd !== last.span.end ||
       time.role !== AdviceArgumentRole.Time || !range || !adjunct.evidence.some(e =>
         e.kind === "calendar-exclusion" && e.ranges.some(r => r.start === range.start && r.end === range.end))) return false;
+  // An unallocated restriction can still have a complete reference to
+  // its own predicate. It cannot take away the preceding recipient's
+  // selected preparation. Its calendar target remains unresolved.
+  const target = adjunct.conditionTarget;
+  if (target) {
+    const source = target.sourceActionRanges;
+    return !!target.allocationUnresolved && !target.hasUnconsumedSource && !!target.condition &&
+      !adjunct.condition && source?.length === 1 && source[0].start === last.span.start &&
+      source[0].end === last.span.end && target.excludedWeekdays?.length === 1 &&
+      bound?.length === 1 && bound[0] === last;
+  }
   if (adjunct.condition) return bound?.length === 1 && bound[0] === last;
   // After distribution the unselected position retains the same frame
   // with an empty binding. Its peer must actually bind that predicate.
@@ -229,12 +240,17 @@ export function ownedClinicalSourceRanges(
         binding.administration && head.method?.applicationVerb &&
         valence.site?.actionOwner === binding.administration && siteRange &&
         selectedActionOwnsMethod(binding.administration, head.method) &&
-        course.members[index].administrationGroup && course.links.some(link => {
-          if (link.from !== index || link.kind !== "coordination" || link.implicit ||
-              link.condition || link.phaseBoundary || link.recipientDomain) return false;
-          const other = course.members[link.to], recipient = other.synsem;
+        course.links.some(link => {
+          if (link.from !== index || link.implicit || link.condition || link.phaseBoundary || link.recipientDomain) return false;
+          const member = course.members[index], other = course.members[link.to], recipient = other.synsem;
+          // Distinct alternatives can select the same preparation. The
+          // choice retains both branches and their own local modifiers.
+          const grouped = link.kind === "coordination" && member.administrationGroup &&
+            other.administrationGroup === member.administrationGroup;
+          const choice = link.kind === "alternative" && member.choice && other.choice &&
+            member.choice.groupId === other.choice.groupId && member.choice.branchId !== other.choice.branchId;
           const amount = recipient.head.dose?.actionBinding, site = recipient.valence.site;
-          return other.administrationGroup === course.members[index].administrationGroup &&
+          return !!(grouped || choice) &&
             amount?.argument === binding.argument && amount.preparation && amount.administration &&
             terminalApplication(synsem, binding.administration!, recipient) &&
             terminalApplication(recipient, amount.administration, synsem) &&
