@@ -117,3 +117,40 @@ it("preserves a separately dosed provider's own bounded indication", () => {
     expect(calculateTotalUnits({ ...query, dosage, durationValue: 4 }).totalUnits).toBe(13);
   }
 });
+
+it.each([
+  ["every morning every week", "01-08", false],
+  ["every morning weekly", "01-08", false],
+  ["every morning every 2 weeks", "01-15", false],
+  ["every morning every month", "02-01", false],
+  ["every morning every week PRN", "01-08", true],
+  ["ทุกเช้า ทุกสัปดาห์", "01-08", false],
+  ["ทุกเช้า ทุก 2 สัปดาห์", "01-15", false],
+  ["ทุกเช้า ทุกสัปดาห์ PRN", "01-08", true]
+] as const)("keeps the measured retake's own position and recurrence in %s", (tail, next, indicated) => {
+  const source = (tail.startsWith("ทุก") ? "กิน 1 เม็ดทันที, retake 2 เม็ด " : "Take 1 tablet now, retake 2 tablets ") + tail;
+  for (const dosage of views(source)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(rows[1].schedule?.recurrence?.anchors).toEqual(["MORN"]);
+    expect(rows[1].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    const due = nextDueDosesDetailed(dosage, { ...query, limit: 3 });
+    expect(due.map(d => d.time.slice(5, 16))).toEqual(["01-01T00:00", "01-01T08:00", next + "T08:00"]);
+    expect(due.map(d => d.asNeeded)).toEqual([false, indicated, indicated]);
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 4 }).totalUnits).toBe(3);
+  }
+});
+
+it.each(["every week for 3 days", "for 3 days every week"])(
+  "applies %s only to the later measured morning administration", tail => {
+    for (const dosage of views("Take 1 tablet now, retake 2 tablets every morning " + tail)) {
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows).toHaveLength(2);
+      expect(rows[0].schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(rows[1].schedule?.recurrence?.courseLength?.value).toBe(3);
+      expect(nextDueDosesDetailed(dosage, query).map(d => d.time.slice(5, 16))).toEqual(["01-01T00:00", "01-01T08:00"]);
+    }
+  }
+);
