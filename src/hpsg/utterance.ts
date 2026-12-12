@@ -33,7 +33,7 @@ import { internalPreparationCadence, selectedCadenceTimeArgument } from "./caden
 import { widerResultValence } from "./procedural-context";
 import { preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { clockPositionChoice, coordinatedClockHead, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { clockPositionChoice, coordinatedClockHead, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -8248,6 +8248,30 @@ function closeProcedureIndication(member: HpsgUtteranceMember, context: HpsgClau
   return result;
 }
 
+/** A separate measured administration cannot collect a local
+ * recurrence and its indication from before its own delimiter.
+ * The Repeat may already own the cadence or still need that daughter. */
+function displacedRepeatIndication(prior: HpsgSynsem, next: HpsgSynsem, context: HpsgClauseContext): boolean {
+  const prn = next.valence.prn, span = prn?.sourceRange, method = next.head.method?.sourceRange;
+  if (!span || !prn.enabled || prn.conditional || !method || span.end >= method.start ||
+      !immediateMeasuredAntecedent(prior) || !measuredAdministrationOwner(next)) return false;
+  const actions = prior.valence.instructionActions, first = next.valence.instructionActions?.[0];
+  // The lexical Repeat may still be the leftmost Action of
+  // the second member, before its measured administration.
+  const repeat = first && first.span.end <= span.start ? first : actions?.[actions.length - 1];
+  if (!repeat || repeat.span.end > span.start || !repeatCadenceNominal(repeat) ||
+      !timedNominalRepeat(repeat) && !next.valence.temporal?.recurrenceRanges?.some(range =>
+        repeat.span.end <= range.start && range.end <= span.start)) return false;
+  for (const token of context.tokens) {
+    if (token.sourceStart >= method.start) break;
+    if (token.kind !== LexKind.Separator || token.sourceStart < repeat.span.end) continue;
+    // A fresh clause can itself open with an indication.
+    if (token.sourceEnd <= span.start) return false;
+    if (token.sourceStart >= span.end && token.sourceEnd <= method.start) return true;
+  }
+  return false;
+}
+
 function composeUtteranceDaughters(
   value: HpsgUtterance, context: HpsgClauseContext, completeSource = false
 ): HpsgUtterance | undefined {
@@ -8277,6 +8301,8 @@ function composeUtteranceDaughters(
       // predecessor and one unqualified interval, even for a stated dose.
       const successor = value.members[link.to], repeat = selectedRepeatPoint(successor);
       const prior = value.members[link.from];
+      if (!link.condition && link.implicit && !successor.choice && !prior.choice &&
+          successor.synsem.valence.prn && displacedRepeatIndication(prior.synsem, successor.synsem, context)) return;
       // An overt Clock that fills a repeated measured head cannot also
       // introduce an elided copy of its preceding dose. A separately
       // anchored second order keeps its own independent reading.
