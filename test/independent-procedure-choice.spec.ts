@@ -101,3 +101,64 @@ it("retains a trailing event and course only on the alternative administration",
     }
   }
 });
+
+it("keeps a trailing timed procedure distinct even when its cadence equals the tablet cadence", () => {
+  for (const [source, daily, lemma, minutes, local] of [
+    ["Take 1 tablet daily or leave on for 5 minutes twice daily", 1, "leave", 5, "BID"],
+    ["Take 1 tablet daily or lie down for 5 minutes twice daily", 1, "lie-down", 5, "BID"],
+    ["Take 1 tablet twice daily or leave on for 5 minutes twice daily", 2, "leave", 5, "BID"],
+    ["Take 1 tablet twice daily or leave on for 10 minutes once daily", 2, "leave", 10, "QD"],
+    ["รับประทาน 1 เม็ดวันละครั้งหรือทิ้งไว้ 5 นาทีวันละสองครั้ง", 1, "leave", 5, "BID"]
+  ] as const) {
+    const parsed = parseSig(source), snapshot = JSON.stringify(parsed);
+    for (const input of views(parsed)) {
+      const original = JSON.stringify(input);
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(2);
+      const [tablet, procedure] = members;
+      expect(tablet.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(tablet.schedule?.recurrence).toMatchObject({ frequency: daily, period: 1, periodUnit: "d" });
+      expect(procedure.schedule).toBeUndefined();
+      expect(procedure.amounts).toBeUndefined();
+      expect(procedure.syntax?.instructionGraph?.actions[0]).toMatchObject({
+        predicate: { lemma },
+        args: [{ role: "duration", quantity: { value: minutes, unit: "min" } }, { role: "time", normalized: local }]
+      });
+      const a = tablet.choice!, b = procedure.choice!;
+      expect(a.groupId).toBe(b.groupId);
+      expect(a.branchId).not.toBe(b.branchId);
+      expect(() => nextDueDoses(input, week)).toThrowError(unresolved);
+      expect(() => calculateTotalUnits({ dosage: input, ...week })).toThrowError(unresolved);
+      const dose = { ...week, frequencyDefaults: clinic, alternativeChoices: { [a.groupId]: a.branchId } };
+      const localOnly = { ...week, alternativeChoices: { [b.groupId]: b.branchId } };
+      expect(nextDueDoses(input, dose)).toEqual(["2027-01-04T08:00:00+00:00",
+        daily === 1 ? "2027-01-05T08:00:00+00:00" : "2027-01-04T20:00:00+00:00"]);
+      expect(calculateTotalUnits({ dosage: input, ...dose })).toMatchObject({
+        totalUnits: 7 * daily, unit: "tab", quantityKind: "scheduled"
+      });
+      expect(nextDueDoses(input, localOnly)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...localOnly })).toThrowError(untimed);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain(lemma === "leave" ? " or Leave on for " : " or Lie down ");
+      expect(th).toContain(lemma === "leave" ? " หรือ ทิ้งไว้ " : " หรือ นอนราบ ");
+      expect(JSON.stringify(input)).toBe(original);
+    }
+    expect(JSON.stringify(parsed)).toBe(snapshot);
+  }
+});
+
+it("does not turn a procedure frequency into a schedule for an untimed tablet", () => {
+  for (const input of views(parseSig("Take 1 tablet or leave on for 5 minutes twice daily"))) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(2);
+    expect(() => nextDueDoses(input, week)).toThrowError(unresolved);
+    for (const member of members) {
+      const choice = member.choice!;
+      const selected = { ...week, alternativeChoices: { [choice.groupId]: choice.branchId } };
+      expect(member.schedule?.recurrence).toBeUndefined();
+      expect(nextDueDoses(input, selected)).toEqual([]);
+      expect(() => calculateTotalUnits({ dosage: input, ...selected })).toThrowError(untimed);
+    }
+  }
+});
