@@ -7223,7 +7223,7 @@ function composeUtteranceDaughters(
             selectedActionOrigin(localDose.frame) === selectedActionOrigin(local.valence.instructionActions[0]))
           return undefined;
         if (!prior.choice && !successor.choice && prior.synsem.head.dose?.unit &&
-            local.valence.instructionActions?.length === 1 && !localDose && (link.implicit || link.kind === "sequence")) {
+            local.valence.instructionActions?.length && !localDose && (link.implicit || link.kind === "sequence")) {
           const first = local.valence.instructionActions[0];
           if (first.predicate.semanticClass === "repeat") {
             // An inherited Method cannot make the direct nominal of a

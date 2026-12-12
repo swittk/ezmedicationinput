@@ -2420,18 +2420,25 @@ function dependentRepeatAmount(
     if (prior && prior.end <= last.span.start &&
         context.sourceText?.(prior.end, last.span.start).trim() === "") return undefined;
   }
-  // The selected earlier administration supplies the dose. A measured
-  // nominal inside Repeat cannot double as its own administration.
-  if (last?.predicate.semanticClass === "repeat" && dose?.unit && !dose.defaulted &&
-      dose.attachmentClass !== "procedure" && (last.args[0]?.role === AdviceArgumentRole.Object ||
-        last.args[0]?.role === AdviceArgumentRole.Amount)) {
+  // The earlier administration supplies the dose. A direct nominal
+  // inside a guarded Repeat cannot supply it again, even if a further
+  // action closes the Repeat before the administration combines.
+  if (last && actions && dose?.unit && !dose.defaulted && dose.attachmentClass !== "procedure" &&
+      (last.predicate.semanticClass === "repeat" || synsem.valence.instructionConditionAntecedents?.length)) {
     const range = primaryBinding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
-    if (range && range.end <= last.span.start && repeatIndicationBeforeCadence(synsem, last)) return undefined;
-    if (range && range.end <= last.span.start && selectedPrnRepeatTime(last)) {
-      const target = last.span.start >= right.tokens[0].sourceStart ? right : left;
-      const selected = selectedRepeatAmount(last, target, context);
-      if (selected) return publishSelectedActionOccurrences(synsem, synsem.head.method,
-        actions!.map(action => action === last ? selected : action));
+    const start = synsem.valence.instructionConditionAntecedents?.length ? 0 : actions.length - 1;
+    if (range) for (let i = start; i < actions.length; i++) {
+      const action = actions[i];
+      if (action.predicate.semanticClass !== "repeat" || range.end > action.span.start ||
+          action.args[0]?.role !== AdviceArgumentRole.Object && action.args[0]?.role !== AdviceArgumentRole.Amount)
+        continue;
+      if (repeatIndicationBeforeCadence(synsem, action)) return undefined;
+      if (action === last && selectedPrnRepeatTime(last)) {
+        const target = last.span.start >= right.tokens[0].sourceStart ? right : left;
+        const selected = selectedRepeatAmount(last, target, context);
+        if (selected) return publishSelectedActionOccurrences(synsem, synsem.head.method,
+          actions.map(value => value === last ? selected : value));
+      }
     }
   }
   // The same value can denote distinct administered amounts.
@@ -8373,14 +8380,18 @@ function finalizeCombinedSynsem(
   // Action first. A preceding prescription keeps its own source ranges.
   if (synsem.head.schedule && retained?.length && !synsem.cont.condition && !synsem.cont.guard) {
     const owner = retained[retained.length - 1], temporal = synsem.valence.temporal;
-    // The selected connector closes a modal Repeat or container preparation.
-    // Its local cadence and duration cannot transfer to another dose.
+    // A connector closes a modal or guarded Repeat or a container
+    // preparation. Its local Time cannot transfer to another dose.
     if (retained.length > 1 && (temporal?.recurrenceRanges?.length || temporal?.durations?.length) &&
         synsem.valence.instructionCoordinations?.length) {
       for (const edge of synsem.valence.instructionCoordinations) {
         if (edge.implicit) continue;
         const preparation = independentPreparation(edge.left, true);
-        if (!preparation && !modalRepeat(edge.left)) continue;
+        if (!preparation && !modalRepeat(edge.left) && !(edge.left.predicate.semanticClass === "repeat" &&
+            synsem.valence.instructionConditionAntecedents?.some(guard => guard.prnReading &&
+              guard.sourceEnd <= edge.sourceRange.start && guard.sourceStart >= edge.left.span.start &&
+              (guard.frames.length === 1 && selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(edge.left) ||
+                !guard.frames.length && edge.left.args[0]?.span?.start === guard.targetStart)))) continue;
         const start = edge.left.span.end, end = edge.sourceRange.start;
         if (temporal.recurrenceRanges?.some(range => start <= range.start && range.end <= end) ||
             (preparation ? edge.left.args.some(isCadenceArgument) : modalRepeatCadence(edge.left)) &&
