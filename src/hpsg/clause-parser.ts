@@ -5785,11 +5785,29 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries) 
   }
   if (!edges) return;
   const required = edges;
+  // A preceding procedure can collect an owner before its Event.
+  // Keep this opening when the next action supplies a shared Amount.
+  // With a separate measured head the two programs remain independent.
+  function sharedAmount() {
+    let selected: AdviceFrame["args"][number] | undefined;
+    for (const row of starts) for (const { sign } of row ?? []) {
+      const dose = sign?.synsem.head.dose;
+      if (!dose || dose.defaulted) continue;
+      const binding = dose.actionBinding;
+      if (binding?.preparation !== "amount" || binding.administration ||
+          selected && selected !== binding.argument) return;
+      selected = binding.argument;
+    }
+    return selected;
+  }
+  const amount = required.some(edge => "event" in edge && edge.head &&
+    edge.next.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity)) ? sharedAmount() : undefined;
   return {
     admits(start: number, stop: number) {
       for (const edge of required) {
         if (start > edge.head && start < edge.end && stop > edge.end) return false;
         if (start < edge.head && stop > edge.head && stop < edge.end &&
+            !(amount && "event" in edge && stop === edge.event.span.start && edge.next.args.indexOf(amount) >= 0) &&
             !starts[start]?.some(({ sign }) => sign?.type === "connector-sign" && sign.span.end === edge.head))
           return false;
       }
