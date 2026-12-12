@@ -7778,8 +7778,14 @@ function requireResolvedOccurrenceCount(dosage: CanonicalAdministration): void {
  * A caller's clock choices do not decide the target. */
 function weekdayPositionRecipient(one: CanonicalAdministration) {
   const target = one.conditionTarget, timing = one.schedule, repeat = timing?.recurrence;
-  if (!target?.condition || !target.excludedWeekdays?.length || target.timeOfDay?.length || target.site ||
-      !repeat?.dayOfWeek?.some(day => target.excludedWeekdays!.indexOf(day) >= 0) ||
+  // A daily regimen with one named position also occurs on the
+  // selected weekday. Leave the actual weekday and predicate checks
+  // to targetAllowsOccurrence. Neither a bare amount nor a pair
+  // licenses a position inferred from an unspecified calendar.
+  if (!target?.condition || !target.excludedWeekdays?.length || target.timeOfDay?.length || target.site || !repeat ||
+      (repeat.dayOfWeek?.length ? !repeat.dayOfWeek.some(day => target.excludedWeekdays!.indexOf(day) >= 0)
+        : !target.when?.length || target.dose || target.quantifier ||
+          repeat.anchors?.length !== 1 || namedDailyEventCount(repeat.anchors) !== 1) ||
       timing?.explicitEvents?.length || repeat.activityTiming?.length ||
       repeat.clockWindow || repeat.eventWindow || repeat.offset !== undefined ||
       repeat.offsetMin !== undefined || repeat.offsetMax !== undefined ||

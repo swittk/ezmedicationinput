@@ -13727,24 +13727,40 @@ function extend(
   // distinct measured positions throughout the same coordination. An
   // open timetable, an unmatched target or two matches retain the
   // ordinary shared warning and its source.
-  if (measuredOwner === undefined && selectedDay && singleAction && !conditionalTargets &&
-      headSide === "left" && distribute && entirePhrase && domainEnd > domainStart &&
+  // A weekday inside a conditional hold restricts its application,
+  // not the days of the administration itself. Resolve the named
+  // position here, leaving its weekday test for the actual occurrence.
+  let branchPositions: number[] | undefined;
+  const measuredGuard = conditionalTargets?.length === 1 && !!choice && !choice.nested &&
+    conditional?.withholding?.frames.length === 1;
+  if (measuredOwner === undefined && selectedDay && (measuredGuard || singleAction && !conditionalTargets) &&
+      headSide === "left" && (distribute || measuredGuard) && entirePhrase && domainEnd > domainStart &&
       selectedDay.excludedWeekdays?.length && selectedDay.when?.length && singleClockTargetDomain(selectedDay) &&
       !selectedDay.dose && !selectedDay.site && !selectedDay.quantifier && !selectedDay.hasUnconsumedSource &&
       !selectedDay.excludedDates?.length && !selectedDay.durationBounded && !value.pending) {
-    let match: number | undefined;
+    // Several mutually exclusive branches may each have their own
+    // morning dose. Check the selected position per branch, without
+    // sharing a target across two administrations taken together.
+    const matches: number[] = [];
     for (let i = domainStart; i <= domainEnd; i++) {
       const item = value.members[i], head = item.synsem.head;
       const time = head.schedule;
       if (item.phase !== phase || item.choice?.groupId !== choice?.groupId || item.choice?.nested ||
           item.allowance || !head.dose || !time || time.dayOfWeek?.length || time.duration ||
           (time.when?.length ?? 0) + (time.timeOfDay?.length ?? 0) !== 1 ||
-          i > domainStart && !separateMeasuredAmounts(value.members[i - 1], item)) { match = undefined; break; }
-      if (!eventCalendarTargetMatches(selectedDay, item, false, adjunct.synsem)) continue;
-      if (match !== undefined) { match = undefined; break; }
-      match = i;
+          i > domainStart && !separateMeasuredAmounts(value.members[i - 1], item)) { matches.length = 0; break; }
+      if (!eventCalendarTargetMatches(selectedDay, item, false, measuredGuard ? undefined : adjunct.synsem)) continue;
+      matches.push(i);
     }
-    if (match !== undefined) measuredOwner = match;
+    if (matches.length === 1) {
+      if (singleAction) measuredOwner = matches[0];
+      else allocationOwner = matches[0];
+      if (measuredGuard) deferredPosition = true;
+    } else if (matches.length > 1 && measuredGuard && singleAction &&
+        new Set(matches.map(i => value.members[i].choice!.branchId)).size === matches.length) {
+      branchPositions = matches;
+      deferredPosition = true;
+    }
   }
   if (earlier !== undefined && measuredOwner === undefined) {
     measuredOwner = earlier;
@@ -13863,6 +13879,7 @@ function extend(
   for (let request = demandEdge ? -1 : 0; request < members.length; request++) {
     const index = request < 0 ? edge : request;
     if (measuredOwner !== undefined && index !== measuredOwner) continue;
+    if (branchPositions && branchPositions.indexOf(index) < 0) continue;
     if (index !== edge && !deferredPosition && (deferredSchedule || !distribute || !entirePhrase && members[index].phase !== phase ||
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
     if (index !== edge && accompanimentAmount && accompanimentAmount.end <= event!.source.start &&
@@ -13914,7 +13931,8 @@ function extend(
     if ((anatomical || targets) && index !== edge && !selectedTargets?.length && !shareManner &&
         !deferredPosition && !(choice && selectedDay && members[index].choice?.groupId === choice.groupId &&
           deferredWeekdayTarget(members[index], selectedDay))) continue;
-    const unresolved = index === (allocationOwner ?? measuredOwner ?? edge) && Boolean(unresolvedTargets?.length);
+    const unresolved = (!!branchPositions || index === (allocationOwner ?? measuredOwner ?? edge)) &&
+      Boolean(unresolvedTargets?.length);
     if (unresolved) {
       const merged = selectedTargets ? selectedTargets.slice() : [];
       for (let u = 0; u < unresolvedTargets!.length; u++) {
