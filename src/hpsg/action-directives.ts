@@ -834,6 +834,12 @@ export function isFollowUpAction(to: AdviceFrame): boolean {
 function hasAnchorBlockedByDirective(
   daughter: HpsgSynsem, edgeEnd: number, headStart: number, to: AdviceFrame
 ): boolean {
+  // A Clock between the marker and the next head is an operand of
+  // that list. Its marker cannot simultaneously carry polarity to a
+  // different directive beyond it.
+  if (daughter.valence.temporal?.clocks?.some(clock =>
+      edgeEnd <= clock.sourceRange.start && clock.sourceRange.end <= headStart &&
+      !clock.arguments?.some(arg => to.args.indexOf(arg) >= 0))) return true;
   const anchors = daughter.valence.temporal?.eventAnchors;
   if (!anchors) return false;
   for (let i = 0; i < anchors.length; i++) {

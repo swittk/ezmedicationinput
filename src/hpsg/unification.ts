@@ -3937,7 +3937,7 @@ function preposedActionPositions(calendar: HpsgSynsem, target: HpsgSynsem) {
 /** A measured negative activity can select its own cadence and
  * subsequent calendar. Once the cadence is bound the Amount remains
  * on that exact Action even though it no longer heads a Dose. */
-function signedActionAmount(
+export function signedActionAmount(
   target: HpsgSynsem, owner: AdviceFrame, head?: HpsgDoseFeature
 ): boolean {
   return !!target.valence.instructionAmounts?.some(({ dose }) => {
@@ -4074,7 +4074,10 @@ function selectedActionCalendarDaughters(
       (weekdays ? daysOnly : Object.keys(schedule).every(key =>
         key === "sourceRanges" || key === "attachmentClass" || key === "timeOfDay"))
       ? weekdays && !temporal?.clocks?.length ? constraints :
-        !constraints?.length && temporal?.clocks?.every(clock => !clock.owner && !clock.relation)
+        !constraints?.length && temporal?.clocks?.every((clock, _index, clocks) =>
+          !clock.owner && clock.relation === clocks[0].relation && (!clock.relation ||
+            edge.polarity === AdvicePolarity.Negate &&
+            (clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After)))
           ? temporal.clocks : undefined
       : undefined;
     const alternatives = link && operands?.length === 2 &&
@@ -4088,7 +4091,8 @@ function selectedActionCalendarDaughters(
       !calendar.cont.eventSelections?.length && !adjunct && !calendar.cont.guard &&
       !calendar.valence.instructionCondition && !calendar.valence.instructionConditionAntecedents?.length &&
       (dated || point || alternatives || !calendar.cont.coordinationMarker && weekdays &&
-        (anchored && constraints!.every(day => day.sourceRange.end <= anchored.sourceRange.start) ||
+        (anchored && constraints!.every(day => day.sourceRange.end <= anchored.sourceRange.start ||
+           anchored.sourceRange.end <= day.sourceRange.start) ||
          temporal?.weeklySelectorFrequency && constraints!.length === 1 && constraints![0].value === schedule ||
          daysOnly))
       ? edge : undefined;
@@ -4411,10 +4415,15 @@ function selectedActionCalendarDaughters(
       target = publishSelectedActionOccurrences(target, target.head.method, actions.map(replace));
     // The recurrence alone cannot select a dose. Once the selected
     // withholding head also owns a weekday, retain its measured selector
-    // for the ordinary calendar recipient agreement.
-    const measured = restricted && weekdays && !alternatives && target.valence.instructionWithholding?.find(value =>
-      selectedActionOrigin(value.frame) === selectedActionOrigin(frame) &&
-      value.target.dose && (!value.requiresNegation || value.targetComplete));
+    // for the ordinary calendar recipient agreement. A further Time
+    // belongs to that same restriction. A weekday cannot discard its
+    // unresolved positions and select the entire day instead.
+    const cadence = restricted && weekdays && !alternatives && action.args.find(isCadenceArgument);
+    const measured = cadence &&
+      !action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg !== cadence) &&
+      target.valence.instructionWithholding?.find(value =>
+        selectedActionOrigin(value.frame) === selectedActionOrigin(frame) &&
+        value.target.dose && (!value.requiresNegation || value.targetComplete));
     const bound = (modal || elapsed && guard) && target.head.dose?.actionBinding;
     // Publish the completed Repeat to its own dose binding. A provider
     // can license an Amount without licensing a second scheduled dose.

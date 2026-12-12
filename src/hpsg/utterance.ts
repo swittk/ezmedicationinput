@@ -19,7 +19,7 @@ import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, modalRepea
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
-import { argumentEventTiming, codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
+import { argumentEventTiming, codingEquivalent, frameActionDefinition, isClockTimeArgument } from "../instruction-graph-ownership";
 import { isSupplementalHydrationInstruction } from "../instruction-graph";
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes, disjointBodySiteSelections, doseUnitUsesTargetScope, lateralBodySiteDefinition, getBodySiteAdministrationTargetCount } from "../body-site-target";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey } from "../maps";
@@ -29,7 +29,7 @@ import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventT
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
 import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgDaughterRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
-import { selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
+import { signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { widerResultValence } from "./procedural-context";
 import { coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
@@ -43,7 +43,7 @@ import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { singleClockTargetDomain, targetSelectsClock } from "../timing-summary";
-import { coordinationConnectorKind, clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, SITE_DISPLAY_FILLERS, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES } from "./lexical-classes";
+import { coordinationConnectorKind, clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, SITE_DISPLAY_FILLERS, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES, clockOperandEndsAt, CLOCK_LEAD_TOKENS } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
 // Meaning stays in the typed link. This map retains its actual lexical daughter
@@ -8793,6 +8793,45 @@ function displacedRepeatIndication(prior: HpsgSynsem, next: HpsgSynsem, context:
   return false;
 }
 
+/** A bare digit plus the actual adjacent unowned meridiem is a Clock
+ * operand of the selected time list, even across association boundaries. */
+function amountIsClockHour(
+  temporal: HpsgSynsem["valence"]["temporal"], tokens: HpsgSign["tokens"]
+): boolean {
+  const amount = temporal?.doseRanges;
+  if (amount?.length !== 1 || !temporal?.eventAnchors?.length) return false;
+  const first = tokens.findIndex(token => token.sourceStart === amount[0].start);
+  if (first < 0) return false;
+  const hour = tokens[first], suffix = tokens[first + 1];
+  return !!suffix && hour.sourceEnd === amount[0].end && temporal.eventAnchors.some(event =>
+    event.bare && !event.owner && suffix.sourceStart === event.sourceRange.start &&
+    suffix.sourceEnd === event.sourceRange.end) && parseClockToken(hour, suffix)?.tokens.length === 2;
+}
+
+/** An independently attached Clock cannot become a positive dose
+ * schedule across the signed head that selects that point. Perform
+ * this proof on the completed member, including a later adjunct. */
+function displacedSignedClock(s: HpsgSynsem, context: HpsgClauseContext): boolean {
+  const t = s.valence.temporal;
+  if (!t?.clocks?.length && !t?.eventAnchors?.length) return false;
+  return !!s.valence.instructionActions?.some(frame => {
+    if (frame.polarity !== AdvicePolarity.Negate || frame.polaritySource !== "shared" ||
+        !frame.args.some(isCadenceArgument) || !signedActionAmount(s, frame)) return false;
+    if (t.clocks?.some(clock => {
+      if (clock.owner || clock.relation || clock.sourceRange.start < frame.span.end) return false;
+      // The Clock may project its actual governor separately.
+      const first = context.tokens.find(token => token.sourceStart >= frame.span.end);
+      return first && (first.sourceStart === clock.sourceRange.start ||
+        CLOCK_LEAD_TOKENS.has(first.canonical ?? first.lower) &&
+        context.tokens[first.index + 1]?.sourceStart === clock.sourceRange.start);
+    })) return true;
+    const amount = t.doseRanges?.[0];
+    return !!amount && amount.start >= frame.span.end && !s.head.dose?.actionBinding &&
+      frame.args.some(arg => arg.span?.end === frame.span.end && isClockTimeArgument(arg)) &&
+      amountIsClockHour(t, context.tokens);
+  });
+}
+
 function composeUtteranceDaughters(
   value: HpsgUtterance, context: HpsgClauseContext, completeSource = false
 ): HpsgUtterance | undefined {
@@ -8815,7 +8854,8 @@ function composeUtteranceDaughters(
       if (scoped) value = { ...value, members: scoped };
     }
     for (const member of value.members)
-      if (!member.choice && !member.allowance && displacedProcedureIndication(member.synsem)) return undefined;
+      if (displacedSignedClock(member.synsem, context) ||
+          !member.choice && !member.allowance && displacedProcedureIndication(member.synsem)) return undefined;
     for (const link of value.links) {
       // A Repeat cannot supply both a dependent instruction and an
       // independent scheduled point. The latter requires a definite
@@ -9257,29 +9297,36 @@ function composeUtteranceDaughters(
       }
     }
     if (completeSource && (link?.kind === "coordination" || link?.kind === "alternative") && members.length) {
-      const a = members[members.length - 1].synsem, b = current.synsem;
+      const previous = members[members.length - 1];
+      const a = previous.synsem, b = current.synsem;
       const left = a.head.dose, right = b.head.dose;
+      // A local prohibition discharges its Clock as a Time argument.
+      // It still heads the list when an earlier prescription carries
+      // the administration schedule on this same utterance member.
+      const signedPoint = !link.implicit && !link.condition && !link.phaseBoundary &&
+        a.valence.instructionWithholding?.some(({ frame }) => frame.polarity === AdvicePolarity.Negate &&
+          frame.span.end === previous.sourceRange.end && frame.span.end <= link.sourceRange.start &&
+          frame.args.some(arg => arg.span?.end === frame.span.end && (isClockTimeArgument(arg) ||
+            arg.role === AdviceArgumentRole.Time && arg.authoredPhrase &&
+            clockOperandEndsAt(context.tokens, memberSigns.get(previous)!.span.end, context.state.consumed))));
+      if (signedPoint && !b.valence.temporal?.doseRanges?.some(range => range.start >= current.sourceRange.start) &&
+          (!b.head.method || a.head.method === b.head.method) &&
+          b.valence.temporal?.clocks?.some(clock => clock.sourceRange.start === current.sourceRange.start))
+        return undefined;
       // A bare hour may join before its meridiem adjoins. Check the
       // completed daughters. A Clock in the same timed list cannot
       // also supply an elliptical Amount, even before the preceding
       // administration lends its Method or unit.
+      const anchors = b.valence.temporal?.eventAnchors;
       if (!link.condition && !link.phaseBoundary && right && !right.actionBinding &&
           (!right.unit || right.unit === left?.unit) && (!b.head.method || a.head.method === b.head.method) &&
-          b.valence.temporal?.eventAnchors?.length === 1) {
-        const amount = b.valence.temporal.doseRanges, event = b.valence.temporal.eventAnchors[0];
-        if (event.bare && !event.owner && amount?.length === 1 && amount[0].start === current.sourceRange.start &&
-            a.valence.temporal?.clocks?.some(clock => clock.sourceRange.end <= link.sourceRange.start &&
+          anchors?.length) {
+        const amount = b.valence.temporal?.doseRanges;
+        if (amount?.length === 1 && amount[0].start === current.sourceRange.start &&
+            (signedPoint || a.valence.temporal?.clocks?.some(clock => clock.sourceRange.end <= link.sourceRange.start &&
               (a.head.schedule?.timeOfDay?.length && !clock.relation && clock.selectedScope === "administration" ||
-               clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After))) {
-          // A shared independent directive can also be present on the
-          // selected sign. The Amount identifies its own first token.
-          const tokens = memberSigns.get(current)!.tokens;
-          const first = tokens.findIndex(token => token.sourceStart === amount[0].start);
-          const hour = tokens[first], suffix = tokens[first + 1];
-          if (hour && suffix && hour.sourceEnd === amount[0].end &&
-              suffix.sourceStart === event.sourceRange.start && suffix.sourceEnd === event.sourceRange.end &&
-              parseClockToken(hour, suffix)?.tokens.length === 2) return undefined;
-        }
+               clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After))) &&
+            amountIsClockHour(b.valence.temporal, context.tokens)) return undefined;
       }
     }
     if (completeSource && link?.kind === "coordination" && members.length) {

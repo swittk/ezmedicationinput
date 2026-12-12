@@ -2748,12 +2748,32 @@ function opaqueDirectiveListTail(
 }
 
 /** A temporal governor inside a signed nominal selects the entire
- * weekday argument, including the author's coordinator. Keeping the
+ * Time argument, including the author's coordinator. Keeping the
  * lexical extent gives opaque advice no independent dosing cadence. */
-function opaqueWeekdayEnd(context: HpsgClauseContext, start: number): number | undefined {
+function opaqueTimeEnd(
+  context: HpsgClauseContext, start: number, disjunct: AdviceFrame | undefined
+): number | undefined {
   const governor = tokensAvailable(context, start, 1)?.[0];
-  if (governor && relationHasGrammarFeature(
-    resolveActionRelationSurface(normalizeTokenLower(governor)), "timeComplement"))
+  if (!governor) return;
+  const head = normalizeTokenLower(governor);
+  if (disjunct && CLOCK_LEAD_TOKENS.has(head)) {
+    let cursor = start, end: number | undefined;
+    while (cursor < context.limit) {
+      const clock = CLOCK_COMPLEMENT_RULE.match(context, cursor).find(sign =>
+        sign.span.start === cursor && sign.synsem.valence.temporal?.clocks?.length);
+      // An open coordinator still needs its actual nominal complement.
+      if (!clock) return;
+      end = clock.span.end;
+      const marker = OPAQUE_COORDINATION_RULE.match(context, end).find(sign => {
+        const link = sign.synsem.cont.coordinationMarker;
+        return link && !link.implicit && link.coordination === "disjunction";
+      });
+      if (!marker) break;
+      cursor = marker.span.end;
+    }
+    if (end) return end;
+  }
+  if (relationHasGrammarFeature(resolveActionRelationSurface(head), "timeComplement"))
     return weekdayNominalAt(context, start + 1)?.end;
 }
 
@@ -2847,7 +2867,7 @@ function opaqueNegativeDirective(
           return instruction(tokens.concat(sign.tokens));
       }
     }
-    const calendarEnd = opaqueWeekdayEnd(context, end);
+    const calendarEnd = opaqueTimeEnd(context, end, disjunct);
     if (calendarEnd) return instruction(tokens.concat(context.tokens.slice(end, calendarEnd)));
     if (activity) {
       const governor = context.tokens[end];
@@ -3197,7 +3217,7 @@ function matchLicensedInstructionBody(
         cursor = opaqueListTail.tokens[opaqueListTail.tokens.length - 1].index;
         continue;
       }
-      const calendarEnd = opaqueNegative && bodyTokens.length > 1 && opaqueWeekdayEnd(context, cursor);
+      const calendarEnd = opaqueNegative && bodyTokens.length > 1 && opaqueTimeEnd(context, cursor, disjunct);
       if (calendarEnd) {
         bodyTokens.push(...context.tokens.slice(cursor, calendarEnd));
         cursor = calendarEnd - 1;
