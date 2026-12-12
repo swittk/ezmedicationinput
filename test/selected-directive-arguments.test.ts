@@ -96,3 +96,30 @@ it("retains the measured morning and evening use before a distinct wound applica
     expect(member.syntax?.instructionGraph?.actions[1].args[0]).toMatchObject({ role: "destination", text: "ฝ่ามือ" });
   }
 });
+
+it.each([
+  ["Use 3 mL morning and evening.", "มือ", 42],
+  ["Use 3 mL morning and evening.", "แผล", 42],
+  ["Apply 1 mL twice daily.", "แผล", 14],
+  ["Apply 1 mL twice daily.", "ผิวหนัง", 14]
+] as const)("keeps before-use on shake and the local Site on wash after %s", (lead, site, totalUnits) => {
+  const source = lead + " เขย่าขวดก่อนใช้ เทลงฝ่ามือ ถูให้เกิดฟอง ล้าง" + site + " แล้วล้างออกด้วยน้ำสะอาด";
+  const from = "2027-01-04T00:00:00Z";
+  for (const view of views(source)) {
+    const input = JSON.parse(JSON.stringify(view));
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    const members = course.stages[0].administrations;
+    expect(members).toHaveLength(1);
+    const graph = members[0].syntax!.instructionGraph!;
+    expect(graph.sourceText).toBe(source);
+    expect(graph.actions.map(a => a.predicate.lemma)).toEqual(["shake", "pour", "rub", "wash", "rinse"]);
+    expect(graph.actions[0].args[1]).toMatchObject({ role: "activity", relation: "before", text: "ใช้" });
+    expect(graph.actions[3].args).toMatchObject([{ role: "site", text: site }]);
+    for (const action of graph.actions) for (const arg of action.args)
+      expect(source.slice(arg.span!.start, arg.span!.end)).toBe(arg.text);
+    expect(calculateTotalUnits({ dosage: input, from, orderedAt: from, timeZone: "UTC",
+      eventClock: { MORN: "08:00", EVE: "18:00" }, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits, unit: "mL", quantityKind: "scheduled" });
+  }
+});
