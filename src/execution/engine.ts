@@ -3632,11 +3632,6 @@ function independentAppointmentOpening(
       !member.asNeeded && !member.predicate && !member.choice && !member.choiceIssue &&
       !repeat.activityTiming?.length &&
       events.some(event => event.length <= 10) && events.some(event => event.length >= 10)) {
-    // A partial date cannot prove a stage opening. At an isolated visit
-    // keep the complete events and let the dated reader test the partial
-    // period against the actual query, including any shift across midnight.
-    if (events.some(event => event.length < 10))
-      return scope === "visit" && visitFloor ? visitFloor : null;
     // Only an isolated uncounted visit can use the admission floor.
     // The event reader keeps exact timestamps and checks the offset
     // range against the supply horizon. No stage starts at that floor.
@@ -3644,9 +3639,14 @@ function independentAppointmentOpening(
       if (scope !== "visit" || !visitFloor) return null;
       return events.some(event => event.length > 10) ? visitFloor : null;
     }
+    // Ask the dated reader whether a partial period can still contribute
+    // after the admission floor. Only a material ambiguity keeps the
+    // dependent stage closed. Earlier expired periods cannot block it.
+    const status = { possible: false, requireClock: true };
     const visit = exactTimingEventOccurrences(member.schedule!, repeat,
       resolveExecutionConfig(options ?? {}, zone), isolated, null, null, zone, 1, 0, false, false,
-      { possible: false, requireClock: true })?.[0];
+      status)?.[0];
+    if (status.possible) return scope === "visit" && visitFloor ? visitFloor : null;
     return visit ? new Date(occurrenceTime(visit)) : null;
   }
   // Negative offsets already shift the opening. Positive delays are
@@ -7401,7 +7401,7 @@ function generateWakingHoursIntervalSeries<T extends Occurrence = string>(
   calendarDays: CalendarDaySelection | undefined,
   calendarOptions?: Pick<PhaseCountOptions, "eligibleFrom" | "clockOrigin" | "calendarEligibility" |
     "deferredCalendarAllowances" | "countedActualTimes">,
-  inferPast = true,
+  asNeeded = false,
   emit?: FrequencyOccurrence<T>
 ): T[] | undefined {
   const window = intervalEventWindow(repeat);
@@ -7485,7 +7485,7 @@ function generateWakingHoursIntervalSeries<T extends Occurrence = string>(
         return results.length >= limit;
       }, calendarOptions?.eligibleFrom, calendarOptions?.clockOrigin,
       at => opensWindow(at) && (!calendarEligibility || calendarEligibility(at)),
-      calendarOptions?.deferredCalendarAllowances, calendarOptions?.countedActualTimes, inferPast);
+      calendarOptions?.deferredCalendarAllowances, calendarOptions?.countedActualTimes, asNeeded);
     return results;
   }
   const elapsedPeriod = calendarCadence ? undefined : elapsedPeriodMilliseconds(repeat);
@@ -8013,7 +8013,7 @@ function nextDueDosesSingle(
     enforceDayFilter,
     calendarDays,
     options as PhaseCountOptions,
-    !dosage.asNeeded,
+    dosage.asNeeded,
     detail && ((iso, entry) => withOccurrenceOrigin(iso, typeof entry === "object" ? entry.origins : undefined))
   );
   if (wakingHours) return wakingHours;
@@ -8088,7 +8088,7 @@ function nextDueDosesSingle(
           collectClockCandidate(zoned, timeZone, seen, results, effectiveLimit, admission, origins),
         structuralOpening, clockOrigin, calendarEligibility,
         (options as PhaseCountOptions).deferredCalendarAllowances,
-        (options as PhaseCountOptions).countedActualTimes, !dosage.asNeeded, undefined, admission, !!detail);
+        (options as PhaseCountOptions).countedActualTimes, dosage.asNeeded, undefined, admission, !!detail);
       return results.slice(0, effectiveLimit);
     }
   }
@@ -8125,7 +8125,7 @@ function nextDueDosesSingle(
       calendarEligibility,
       deferredCalendarAllowances: (options as PhaseCountOptions).deferredCalendarAllowances,
       countedActualTimes: (options as PhaseCountOptions).countedActualTimes,
-      inferPast: !dosage.asNeeded,
+      asNeeded: dosage.asNeeded,
       clockAdmission,
       limit: effectiveLimit,
       defaultClock: inferredLocalClock(baseTime, timeZone),
@@ -8909,7 +8909,7 @@ type DayFilteredPeriodSeriesOptions = {
   calendarEligibility?: (date: Date) => boolean;
   deferredCalendarAllowances?: CalendarFrequencyAllowances;
   countedActualTimes?: ReadonlySet<number>;
-  inferPast?: boolean;
+  asNeeded?: boolean;
   clockAdmission?: GuardedClockAdmission;
   limit: number;
   defaultClock?: string;
@@ -8933,7 +8933,7 @@ type DayFilteredPeriodSeriesOptions = {
 function generateDayFilteredPeriodSeries(options: DayFilteredPeriodSeriesOptions): string[] {
   const { recurrence: repeat, timeZone, dayFilter, anchorDay, from, to,
     orderedAt, eligibleFrom, calendarEligibility, deferredCalendarAllowances, countedActualTimes,
-    inferPast, defaultFrequency, limit, defaultClock, calendarDays, clockAdmission } = options;
+    asNeeded, defaultFrequency, limit, defaultClock, calendarDays, clockAdmission } = options;
   if (limit <= 0) return [];
   const results: string[] = [];
   const seen = new Set<string>();
@@ -8941,7 +8941,7 @@ function generateDayFilteredPeriodSeries(options: DayFilteredPeriodSeriesOptions
     anchorDay, from, orderedAt ?? null, to, timeZone, limit, dayFilter,
     dayFilter.size > 0, calendarDays, at =>
       collectClockCandidate(at, timeZone, seen, results, limit, clockAdmission),
-    eligibleFrom, undefined, calendarEligibility, deferredCalendarAllowances, countedActualTimes, inferPast, defaultFrequency, clockAdmission);
+    eligibleFrom, undefined, calendarEligibility, deferredCalendarAllowances, countedActualTimes, asNeeded, defaultFrequency, clockAdmission);
   return results;
 }
 /** Deduplication precedes raw-candidate accounting and clinical admission.
@@ -9013,7 +9013,7 @@ function visitClockOccurrences(
   calendarDays: CalendarDaySelection | undefined, emit: (at: Date, origins?: DueDoseOrigin[]) => boolean,
   eligibleFrom?: Date, clockOrigin?: Date, calendarEligibility?: (date: Date) => boolean,
   deferredCalendarAllowances?: CalendarFrequencyAllowances,
-  countedActualTimes?: ReadonlySet<number>, inferPast = true,
+  countedActualTimes?: ReadonlySet<number>, asNeeded = false,
   defaultFrequency = repeat.period !== undefined,
   clockAdmission?: GuardedClockAdmission,
   capture = false
@@ -9039,18 +9039,27 @@ function visitClockOccurrences(
   // cannot stand in for their authored fractional period.
   const defaultForPeriod = defaultFrequency &&
     (repeat.periodUnit !== DurationUnit.Week || positiveInteger(repeat.period) !== undefined);
+  // An exact daily PRN frequency limits the admitted doses on a
+  // source day. One anchor can expand to several clinic clocks. Use
+  // the resolved opportunities and history in this same period ledger.
+  const daily = asNeeded && repeat.period === 1 && repeat.periodUnit === DurationUnit.Day &&
+    (repeat.periodMax === undefined || repeat.periodMax === repeat.period) &&
+    (repeat.frequencyMax === undefined || repeat.frequencyMax === repeat.frequency)
+    ? positiveInteger(repeat.frequency) : undefined;
   const frequency = (repeat.periodUnit === DurationUnit.Week || wholeWeeks !== undefined || frequencyPeriodMonths !== undefined) &&
     calendarAllowanceApplies
     ? positiveInteger(repeat.frequency ?? (defaultForPeriod ? 1 : undefined)) : undefined;
-  const frequencyPeriodDays = (wholeWeeks ?? 1) * 7;
+  const frequencyPeriodDays = daily !== undefined ? 1 : (wholeWeeks ?? 1) * 7;
   // Filtered weekly allowances span all selected days in their period.
   // Unfiltered clocks and month/year selectors retain their original date grid.
   const fullPeriodFrequency = frequency !== undefined && enforceDayFilter &&
     wholeWeeks !== undefined;
   const maximumOpportunities = (enforceDayFilter ? dayFilter.size : 7) * expanded.length *
     (frequencyPeriodMonths === undefined ? wholeWeeks ?? 1 : Math.ceil(frequencyPeriodMonths * 31 / 7));
-  const periodFrequency = frequency !== undefined &&
-    (frequency < maximumOpportunities || countedActualTimes?.size) ? frequency : undefined;
+  const allowance = daily ?? frequency;
+  const periodFrequency = allowance !== undefined &&
+    (allowance < (daily !== undefined ? expanded.length : maximumOpportunities) || countedActualTimes?.size)
+    ? allowance : undefined;
   if (clockAdmission && periodFrequency === undefined) {
     clockAdmission.handled = true;
     // The final ordinary guarded batch has this same raw-candidate and scan
@@ -9064,7 +9073,7 @@ function visitClockOccurrences(
   const periodOf = (day: Date, dayNumber?: number) => frequencyPeriodMonths === undefined
     ? Math.floor(((dayNumber ?? getLocalDayNumber(day, timeZone)) - anchorNumber) / frequencyPeriodDays)
     : Math.floor((getLocalMonthIndex(day, timeZone) - anchorMonth) / frequencyPeriodMonths);
-  if (periodFrequency !== undefined) {
+  if (periodFrequency !== undefined && daily === undefined) {
     // Earlier opportunities spend this complete source period's allowance.
     // Month/year periods begin with their source calendar month, even when
     // the order itself starts partway through that month.
@@ -9131,7 +9140,7 @@ function visitClockOccurrences(
     const quota = allowance && periodAllowances?.get(allowance);
     // Applicable actual use replaces inferred past opportunities for this
     // period. Reserving it here does not spend the phase's separate count.
-    if (at < fromTime && (!inferPast || quota?.actualTimes?.size)) return false;
+    if (at < fromTime && (asNeeded || quota?.actualTimes?.size)) return false;
     if (allowance) {
       // Another selector of this already admitted source-period occurrence
       // remains a valid origin without spending a second allowance.
@@ -9392,7 +9401,7 @@ function countScheduleEvents(
         timeZone, hardLimit, dayFilter, enforceDayFilter, calendarDays, at => {
           recordCandidate(at);
           return count >= countLimit;
-        }, eligibleFrom, clockOrigin, undefined, undefined, countedActualTimes, !dosage.asNeeded);
+        }, eligibleFrom, clockOrigin, undefined, undefined, countedActualTimes, dosage.asNeeded);
       return count;
     }
   }
@@ -9437,7 +9446,7 @@ function countScheduleEvents(
       orderedAt,
       eligibleFrom,
       countedActualTimes,
-      inferPast: !dosage.asNeeded,
+      asNeeded: dosage.asNeeded,
       limit: hardLimit,
       defaultClock: inferredLocalClock(baseTime, timeZone),
       calendarDays,
