@@ -1,3 +1,4 @@
+import type { ParseOptions } from "../types";
 import { nativeDatePolicy } from "../date-interpretation";
 import type { HpsgClauseContext } from "./rule-context";
 import { hasRegisteredMedicationLexerCallbacks } from "../lexer/locale";
@@ -35,15 +36,26 @@ export function nativeGrammarCallbacks(): boolean {
     !hasRegisteredMedicationSurfaceCallbacks();
 }
 
+/** Undeclared scalar metadata has no reader in the grammar. A newly
+ * declared ParseOptions key must be classified by the switch below before
+ * TypeScript accepts this call. Never evaluate an extension accessor. */
+function passiveMetadata(options: ParseOptions | undefined, field: never): boolean {
+  const descriptor = options && Object.getOwnPropertyDescriptor(options, field);
+  if (!descriptor || !("value" in descriptor)) return false;
+  const value: unknown = descriptor.value;
+  return value === null || typeof value !== "object" && typeof value !== "function";
+}
+
 /** Vocabulary and medication context supply the actual lexical daughters.
  * Schedule defaults and display preferences do not introduce callbacks.
  * Site and PRN lookups consume projected requests after chart selection.
  * Their original order, including async resolution, belongs to the coding
  * step. Calendar policies must use the original built-in resolvers.
- * Lexical providers and unknown options retain unrestricted evaluation. */
+ * Callable, inherited and structured extensions retain unrestricted evaluation. */
 export function nativeDependencyOptions(context: HpsgClauseContext): boolean {
   let configured = false;
-  for (const key in context.options) {
+  for (const field in context.options) {
+    const key = field as keyof ParseOptions;
     switch (key) {
       case "locale": break;
       case "datePolicy":
@@ -70,7 +82,9 @@ export function nativeDependencyOptions(context: HpsgClauseContext): boolean {
       case "includeTimesPerDaySummary": case "sitePlacement": case "pairedSiteWording":
         configured = true;
         break;
-      default: return false;
+      default:
+        if (!passiveMetadata(context.options, key)) return false;
+        configured = true;
     }
   }
   return !configured || canPlanNativeUnification(context.deps);
