@@ -4475,13 +4475,17 @@ export function coordinatedPreparation(sign: Pick<HpsgSign, "synsem">, choice = 
   if (end < 3) return 0;
   for (let i = 1; i < end; i++) {
     const member = u.members[i], edge = u.links[i - 1];
-    // With a licensed choice the first link still joins preparation
-    // to the recipients. Subsequent alternatives must each open at
-    // their selected Method, never at a shared operation.
+    // A selected conjunction inside one alternative retains every
+    // independently licensed recipient. Only a move to another branch
+    // of that same native choice changes the connective obligation.
+    const prior = i > 1 && choice ? u.members[i - 1].choice : undefined;
+    const current = member.choice;
+    if (prior && (!current || prior.groupId !== current.groupId || prior.nested || current.nested)) return 0;
+    const link = prior && current && prior.branchId !== current.branchId ? "alternative" : "coordination";
     if (!!member.choice !== choice || member.allowance || !selectedRecipient(member.synsem) ||
         member.synsem.valence.site!.actionOwner!.span.start !== member.sourceRange.start ||
         edge.from !== i - 1 || edge.to !== i ||
-        edge.kind !== (choice && i > 1 ? "alternative" : "coordination") ||
+        edge.kind !== link ||
         edge.implicit || edge.condition || edge.phaseBoundary) return 0;
   }
   // A distinct timed support Method remains a single occurrence.
