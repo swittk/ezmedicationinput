@@ -82,3 +82,21 @@ it("keeps no driving under its condition and the duration on a separate bedtime 
       .toEqual(["2027-01-01T22:00:00+00:00", "2027-01-02T22:00:00+00:00"]);
   }
 });
+
+it("keeps an activity description off the medication schedule and preserves a separate warning", () => {
+  const query = { from, orderedAt: from, timeZone: "UTC", eventClock: { HS: "22:00" }, limit: 2 };
+  for (const input of views("Driving every 12 hours.")) {
+    expect(nextDueDoses(input, query)).toEqual([]);
+    expect(formatSig(input, "long", en)).toBe("Driving every 12 hours.");
+  }
+  for (const input of views("Take 1 tablet at bedtime. Driving after use is not recommended.")) {
+    expect(nextDueDoses(input, query)).toEqual(["2027-01-01T22:00:00+00:00", "2027-01-02T22:00:00+00:00"]);
+    expect(formatSig(input, "long", en)).toBe("Take 1 tablet orally at bedtime. Driving after use is not recommended.");
+    expect(formatSig(input, "long", th)).toContain("Driving after use is not recommended.");
+    expect(hasUntranslatedText(input, "th")).toBe(true);
+  }
+  for (const input of views("No driving cars.")) {
+    const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph;
+    expect(graph?.actions).toMatchObject([{ predicate: { lemma: "drive" }, polarity: "negate" }]);
+  }
+});
