@@ -2268,6 +2268,9 @@ describe("FULL6282200340 measured wording and selected clinical arguments", () =
       ["08:00", "08:00 every Monday and Thursday", "15 minutes before 08:00 every Monday and Thursday"],
       ["CM", "breakfast every Monday, Wednesday, and Friday", "15 minutes before breakfast every Monday, Wednesday, and Friday"],
       ["CM", "breakfast every Monday", "15 minutes before breakfast every Monday"],
+      ["08:00", "08:00 twice weekly", "15 minutes before 08:00 twice weekly"],
+      ["08:00", "08:00 three times a week", "15 minutes before 08:00 three times a week"],
+      ["08:00", "15 minutes before 08:00 twice weekly", "15 minutes before 08:00 twice weekly"],
       ["CM", "15 minutes before breakfast every Monday and Thursday", "15 minutes before breakfast every Monday and Thursday"]
     ]) {
       const time = { role: A.Time, text: label, normalized: anchor, relation: R.Before,
@@ -2410,6 +2413,72 @@ describe("FULL6282200340 measured wording and selected clinical arguments", () =
       instructionActionMap: { take: { ...canonical, directiveOnlyAliases: ["take"] }, "กิน": authored }
     })?.definition.code).toBe("local-measure");
     expect(tokens).toStrictEqual(original);
+  });
+
+  it("keeps qualified inline wording with persistence on the selected finding", () => {
+    for (const label of ["dizziness on standing or nausea", "dizziness on standing persists or nausea"]) {
+      checkGraph({ sourceText: "", sourceLocale: "en", actions: [{
+        force: F.Warning, polarity: AdvicePolarity.Negate, predicate: { lemma: "drive", semanticClass: "activity" },
+        sourceText: "", span: { start: 0, end: 0 }, args: [
+          { role: A.Condition, text: label, relation: R.If, i18n: { en: label, th: "เวียนศีรษะเมื่อยืนหรือคลื่นไส้" } }
+        ]
+      }], relations: [{ kind: R.If, toActionIndex: 0, text: "if " + label,
+        condition: { operator: "any", operands: [
+          { role: A.Condition, text: "dizziness", aspect: "persists", i18n: { en: "dizziness", th: "เวียนศีรษะ" } },
+          { role: A.Condition, text: "nausea", i18n: { en: "nausea", th: "คลื่นไส้" } }
+        ] } }] }, (_, render) => {
+        expect(render("en")).toContain("if dizziness on standing persists or nausea");
+        expect(render("th")).toContain("ถ้ายังเวียนศีรษะเมื่อยืนหรือคลื่นไส้");
+      });
+    }
+  });
+
+  it("retains unanimous trigger wording from independent coding systems in either order", () => {
+    const display = "Dizziness on standing";
+    const clinical = { system: "http://snomed.info/sct", code: "404640003", display };
+    const local = { system: "urn:clinic", code: "D1", display };
+    for (const codings of [[clinical, local], [local, clinical]]) {
+      checkGraph({ sourceLocale: "en", sourceText: "", actions: [{
+        force: F.Instruction, predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+        sourceText: "", span: { start: 0, end: 0 }, args: [{ role: A.Object, text: "the clinic" }]
+      }], relations: [{ kind: R.If, toActionIndex: 0, condition: { role: A.Condition, text: "", codings } }] },
+      (graph, render) => {
+        expect(graph.relations?.[0].condition).toMatchObject({ codings });
+        expect(render("en")).toContain("Call the clinic if dizziness on standing");
+        expect(render("th")).toContain(display);
+      });
+    }
+  });
+
+  it("recognizes an equivalent Thai pressure comparison without changing its stored unit", () => {
+    const th = "ความดันตัวบนสูงกว่า 100 มม.ปรอท";
+    for (const unit of ["mmHg", "mm[Hg]"]) {
+      checkGraph({ sourceLocale: "en", sourceText: "", actions: [{
+        force: F.Instruction, predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+        sourceText: "", span: { start: 0, end: 0 }, args: [{ role: A.Object, text: "the clinic" }]
+      }], relations: [{ kind: R.If, toActionIndex: 0, condition: { role: A.Condition, text: "",
+        measurement: { kind: "measurement", name: "sbp", operation: "gt", value: 100, unit }, i18n: { th }
+      } }] }, (graph, render) => {
+        expect(graph.relations?.[0].condition).toMatchObject({ measurement: { unit } });
+        expect(render("th")).toContain(th + ".");
+        expect(render("en")).toContain("SBP > 100 " + unit);
+      });
+    }
+  });
+
+  it("retains the inline trigger when the Thai argument joiner declines", () => {
+    const original = review628220.getAdviceLocaleAdapter("th");
+    try {
+      review628220.registerAdviceLocaleAdapter({ ...original, joinArguments: () => undefined });
+      checkGraph({ sourceText: "", sourceLocale: "en", actions: [{
+        force: F.Warning, polarity: AdvicePolarity.Negate, predicate: { lemma: "drive", semanticClass: "activity" },
+        sourceText: "", span: { start: 0, end: 0 }, args: [
+          { role: A.Condition, text: "dizzy", relation: R.If, i18n: { en: "dizzy", th: "เวียนศีรษะ" } }
+        ]
+      }] }, (_, render) => expect(render("th")).toContain("ห้ามขับรถถ้าเวียนศีรษะ"));
+    } finally {
+      review628220.registerAdviceLocaleAdapter(original);
+    }
   });
 
   it("keeps persistence on dizziness alone in a translated disjunction", () => {

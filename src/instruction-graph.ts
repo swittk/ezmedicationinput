@@ -29,7 +29,7 @@ import { resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
-import { medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity } from "./medication-condition";
+import { conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
   instructionArgumentNeedsAuthoredDirections,
@@ -3204,7 +3204,7 @@ function sameInstructionConditionScope(
     equalStructuredValues(left.conditionTiming, right.conditionTiming));
 }
 
-/** Annotated copies can supply one display while retaining their individual metadata. */
+/** A unanimous label is wording only. It cannot establish a shared code or a translation. */
 export function sharedConditionDisplay(
   condition: Extract<CanonicalInstructionCondition, { text: string }>
 ): string | undefined {
@@ -3213,9 +3213,7 @@ export function sharedConditionDisplay(
   const first = condition.coding ?? entries?.[0], display = first?.display?.trim();
   if (!first || !display || !entries?.length) return display || undefined;
   for (let index = condition.coding ? 0 : 1; index < entries.length; index++) {
-    const other = entries[index];
-    if (!codingEquivalent(first, other) || first.version !== other.version || other.display?.trim() !== display)
-      return undefined;
+    if (entries[index].display?.trim() !== display) return undefined;
   }
   return display;
 }
@@ -3727,10 +3725,12 @@ function inlineInstructionConditions(
     } else {
       const selectedBodies = group.map(arg => localizedValue(arg.i18n, targetLocale));
       if (selectedBodies.every((value): value is string => Boolean(value))) {
-        const selected = getAdviceLocaleAdapter(targetLocale).joinArguments(selectedBodies)!;
-        relation.text = getInstructionActionLocaleAdapter(targetLocale).joinConditionLead(
-          localizeAdviceRelation(kind, targetLocale) ?? kind, selected);
-        wordingLocale = targetLocale;
+        const selected = getAdviceLocaleAdapter(targetLocale).joinArguments(selectedBodies);
+        if (selected?.trim()) {
+          relation.text = getInstructionActionLocaleAdapter(targetLocale).joinConditionLead(
+            localizeAdviceRelation(kind, targetLocale) ?? kind, selected);
+          wordingLocale = targetLocale;
+        }
       }
     }
     const condition = instructionGraphCondition(relation, frame, wordingLocale, targetLocale);
@@ -3860,6 +3860,34 @@ function coveredConditionSupplement(
 
 /** Resolve the same typed external relation for complete graph or scoped
  * instruction realization. Unknown condition wording stays source-preserved. */
+/** Enrich the selected label only when its connective and ordered
+ * constituents locate the affected finding. Preserve intervening wording. */
+function coordinatedAspectWording(
+  condition: Extract<CanonicalInstructionCondition, { operator: string }>, selected: string, locale: string
+): string {
+  const terms = conditionSourceLexemes(selected, 0, selected.length, medicationConditionLexicalFeatures(locale));
+  const retainBoth = () => {
+    const typed = realizeCodedCondition(condition, locale);
+    return typed && typed !== selected ? joinLocalizedTokens(locale, [selected, "(" + typed + ")"]) : selected;
+  };
+  if (terms.length !== condition.operands.length * 2 - 1) return retainBoth();
+  let result = "", end = 0;
+  for (let i = 0; i < condition.operands.length; i++) {
+    const child = condition.operands[i], term = terms[2 * i];
+    if ("operator" in child || term.operator || i && terms[2 * i - 1].operator !== condition.operator)
+      return retainBoth();
+    const body = selected.slice(term.start, term.end);
+    if (!child.aspect || conditionBodyHasAspect(body, child.aspect, locale)) continue;
+    const name = localizedValue(child.i18n, locale) ?? child.text.trim();
+    if (!name || !body.toLowerCase().includes(name.toLowerCase())) return retainBoth();
+    const qualified = realizeCodedCondition({ ...child, i18n: { ...child.i18n, [locale]: body } }, locale);
+    if (!qualified) return retainBoth();
+    result += selected.slice(end, term.start) + qualified;
+    end = term.end;
+  }
+  return result + selected.slice(end);
+}
+
 function instructionGraphCondition(
   relation: CanonicalInstructionRelation, target: AdviceFrame,
   sourceLocale: string, targetLocale: string, sourceReplayed = false, replayedText?: string
@@ -3920,13 +3948,7 @@ function instructionGraphCondition(
           selectedInlineBody = measured && measured !== selected
             ? joinLocalizedTokens(targetLocale, [selected, "(" + measured + ")"]) : selected;
         } else if (condition && "operator" in condition && instructionConditionHasAspect(condition)) {
-          // A coordinated label can translate every finding and still omit
-          // persistence on only one of them. Test the corresponding daughter.
-          const parts = selected.split(medicationConditionLexicalFeatures(targetLocale).connectors);
-          const complete = parts.length === condition.operands.length &&
-            condition.operands.every((child, index) => !("operator" in child) &&
-              (!child.aspect || conditionBodyHasAspect(parts[index].trim(), child.aspect, targetLocale)));
-          selectedInlineBody = complete ? selected : realizeCodedCondition(condition, targetLocale) ?? selected;
+          selectedInlineBody = coordinatedAspectWording(condition, selected, targetLocale);
         } else if (condition && !("operator" in condition) && condition.measurement) {
           if (measurementConditionWordingCovered(condition, targetLocale, selected)) {
             // The complete selected relation already states this live comparison.

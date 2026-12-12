@@ -6,6 +6,7 @@ import { BODY_SITE_ATTRIBUTIVE_MODIFIER_I18N, BODY_SITE_ATTRIBUTIVE_MODIFIERS,
   CLOCK_LEAD_TOKENS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
   mapIntervalUnit, normalizeTokenLower, parseClockAt, eventTimingExpressionAt, eventRelativeTimeAt, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import lexicalClasses from "./hpsg/lexical-classes.json";
+import { countFrequencyNominalAt } from "./hpsg/rules/timing-rules";
 import { applyLocaleLexicon } from "./lexer/locale";
 import { hasDayOfWeekMeaning } from "./lexer/meaning";
 import { pushTextToken } from "./lexer/lex";
@@ -617,7 +618,10 @@ export function instructionDirectivePrefixCoversSource(
 /** The whole remainder must be one recurrence or a distributive weekday list. */
 function suppliedCadenceQualifier(tokens: readonly LexToken[], start: number, limit: number, lead: string): boolean {
   if (start + 1 === limit) return FREQUENCY_ADVERB_UNITS_DATA.has(lead);
-  if (!EVERY_INTERVAL_TOKENS_DATA.has(lead)) return false;
+  if (!EVERY_INTERVAL_TOKENS_DATA.has(lead)) {
+    const counted = countFrequencyNominalAt({ tokens, limit }, start);
+    return counted?.end === limit && !counted.unresolved && counted.schedule.periodUnit !== undefined;
+  }
   // The selected label may qualify the anchor with a registered interval.
   // Consume the entire qualifier so an additional instruction stays intact.
   if (start + 2 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 1]))) return true;
