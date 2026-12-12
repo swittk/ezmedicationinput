@@ -53,3 +53,47 @@ it("keeps a later frequency off the earlier timed amount", () => {
     expect(repeated?.schedule?.recurrence?.anchors).toBeUndefined();
   }
 });
+
+it.each([
+  ["Use 2 mL twice daily. Pour onto the palm, then apply to the wound.", "the palm", "the wound", "20:00"],
+  ["Use 2 mL twice daily. Pour on the wound, then apply to the wound.", "the wound", "the wound", "20:00"],
+  ["ใช้ 2 มล. เช้าเย็น เทลงบนฝ่ามือ แล้วทาที่แผล", "บนฝ่ามือ", "แผล", "18:00"],
+  ["ใช้ครั้งละ 2 มล. เช้าเย็น เขย่าขวดก่อนใช้ เทลงฝ่ามือ แล้วทาที่แผล", "ฝ่ามือ", "แผล", "18:00"]
+])("keeps the timed amount and both local arguments in %s", (source, destination, site, second) => {
+  const parsed = parseSig(source);
+  expect(parsed.warnings).toHaveLength(0);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  const from = "2027-01-04T00:00:00Z";
+  const week = { from, orderedAt: from, timeZone: "UTC", eventClock: { MORN: "08:00", EVE: "18:00" },
+    durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].amounts[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    const actions = members[0].syntax!.instructionGraph!.actions;
+    const transfer = actions[actions.length - 2], application = actions[actions.length - 1];
+    expect(transfer.predicate.lemma).toBe("pour");
+    expect(application.predicate.lemma).toBe("apply");
+    expect(transfer.args[0]).toMatchObject({ role: "destination", text: destination });
+    expect(application.args[0]).toMatchObject({ role: "site", text: site });
+    const first = transfer.args[0].span!, last = application.args[0].span!;
+    expect(first.end).toBeLessThan(last.start);
+    expect(source.slice(first.start, first.end)).toBe(destination);
+    expect(source.slice(last.start, last.end)).toBe(site);
+    expect(nextDueDoses(input, { ...week, limit: 2 })).toEqual([
+      "2027-01-04T08:00:00+00:00", "2027-01-04T" + second + ":00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...week, dosage: input })).toMatchObject({ totalUnits: 28, unit: "mL" });
+  }
+});
+
+it("preserves an application frequency following a transfer", () => {
+  for (const view of views("ใช้ 2 มล. เช้าเย็น เทลงบนฝ่ามือ แล้วทาที่แผลวันละ 3 ครั้ง")) {
+    const members = importCanonicalCourse(view).stages.flatMap(s => s.administrations);
+    expect(members).toHaveLength(2);
+    expect(members[0].schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
+    expect(members[1].schedule?.recurrence?.frequency).toBe(3);
+    expect(members[1].amounts?.[0]?.quantity?.value).not.toBe(2);
+  }
+});

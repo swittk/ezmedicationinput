@@ -123,3 +123,36 @@ it.each([
       .toMatchObject({ totalUnits, unit: "mL", quantityKind: "scheduled" });
   }
 });
+
+it.each([
+  ["in the morning or at bedtime on Tuesdays and Thursdays", ["MORN", "HS"], ["tue", "thu"], 4],
+  ["at bedtime or in the morning on Wednesdays", ["HS", "MORN"], ["wed"], 2]
+] as const)("keeps the prepared amount on each exclusive event in %s", (tail, events, weekdays, totalUnits) => {
+  const source = "Shake well. Pour 2 mL into the palm. Rub hands together, then apply to the wound " + tail + ".";
+  const from = "2027-01-04T00:00:00Z";
+  const week = { from, orderedAt: from, timeZone: "UTC", eventClock: { MORN: "08:00", HS: "22:00" },
+    durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  for (const view of views(source)) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(2);
+    expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+    expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+    expect(() => calculateTotalUnits({ ...week, dosage }))
+      .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    for (const [index, member] of members.entries()) {
+      expect(member.amounts[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+      expect(member.schedule?.recurrence).toMatchObject({ anchors: [events[index]], dayOfWeek: weekdays });
+      const actions = member.syntax!.instructionGraph!.actions;
+      expect(actions.map(a => a.predicate.lemma)).toEqual(["shake", "pour", "rub", "apply"]);
+      expect(actions[1].args.some(a => a.text === "the palm")).toBe(true);
+      expect(actions[3].args.some(a => a.text === "the wound")).toBe(true);
+      const choice = member.choice!;
+      const query = { ...week, alternativeChoices: { [choice.groupId]: choice.branchId } };
+      expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits, unit: "mL" });
+      const day = weekdays[0] === "wed" ? "06" : "05";
+      const time = events[index] === "MORN" ? "08:00" : "22:00";
+      expect(nextDueDoses(dosage, { ...query, limit: 1 })).toEqual([`2027-01-${day}T${time}:00+00:00`]);
+    }
+  }
+});

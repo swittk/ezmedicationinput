@@ -105,3 +105,23 @@ it("retains the later treatment Site when transfer selects a governed anatomical
       expect.objectContaining({ role: "destination", text: "บนฝ่ามือ" }));
   }
 });
+
+it.each([
+  ["บนฝ่ามือ", "palm", "ฝ่ามือ"],
+  ["บนมือซ้าย", "left hand", "มือซ้าย"]
+])("retains the governed nominal %s as a single bilingual Destination", (text, en, th) => {
+  const source = "เท 2 มล. ลง" + text;
+  const result = parseSig(source, { locale: "th" });
+  for (const view of [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhir, result.course)]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const member = importCanonicalCourse(input).stages[0].administrations[0];
+    const destination = member.syntax!.instructionGraph!.actions[0].args.find(a => a.role === AdviceArgumentRole.Destination)!;
+    expect(destination).toMatchObject({ text, normalized: en });
+    expect(destination.coding?.code).toBeTruthy();
+    expect(source.slice(destination.span!.start, destination.span!.end)).toBe(text);
+    const english = formatSig(input, "long", { locale: "en" });
+    expect(english.split(en)).toHaveLength(2);
+    expect(english).not.toContain(th);
+    expect(formatSig(input, "long", { locale: "th" }).split(th)).toHaveLength(2);
+  }
+});
