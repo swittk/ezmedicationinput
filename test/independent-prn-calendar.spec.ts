@@ -260,3 +260,21 @@ it("attaches the procedure once while a middle position has its own weekday hold
     expect(calculateTotalUnits({ ...options, dosage: v })).toMatchObject({ totalUnits: 10, unit: "cap" });
   }
 });
+
+it("partitions a weekday hold only when both its time and its day intersect the regimen", () => {
+  const course = "Wash your hands. Take 2 capsules at noon and at bedtime and in the morning on Tuesdays and Fridays and Thursdays, ";
+  for (const [hold, excluded] of [
+    ["hold the morning dose on Tuesday.", true],
+    ["hold the morning dose on Saturday.", false],
+    ["hold the evening dose on Tuesday.", false]
+  ] as const) {
+    for (const v of views(course + hold)) {
+      const options = { ...query, limit: 20, eventClock: { ...query.eventClock, NOON: "12:00" } };
+      const week = nextDueDosesDetailed(v, options).filter(d => d.time < "2027-01-11");
+      const slots = ["05T08:00", "05T12:00", "05T22:00", "07T08:00", "07T12:00", "07T22:00",
+        "08T08:00", "08T12:00", "08T22:00"];
+      expect(week.map(d => d.time.slice(8, 16))).toEqual(excluded ? slots.slice(1) : slots);
+      expect(calculateTotalUnits({ ...options, dosage: v })).toMatchObject({ totalUnits: excluded ? 16 : 18, unit: "cap" });
+    }
+  }
+});
