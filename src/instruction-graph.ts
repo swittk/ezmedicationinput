@@ -3497,8 +3497,21 @@ function inlineInstructionConditionGroups(
   const inheritedKind = frame.relation;
   let arguments_: AdviceArgument[] | undefined;
   for (const argument of frame.args) {
-    if ((argument.role === AdviceArgumentRole.Free || argument.role === AdviceArgumentRole.Condition) && argument.text.trim())
-      (arguments_ ??= []).push(argument);
+    if (argument.role !== AdviceArgumentRole.Free && argument.role !== AdviceArgumentRole.Condition) continue;
+    if (!argument.text.trim()) {
+      if (argument.role !== AdviceArgumentRole.Condition || argument.normalized?.trim() ||
+          !(argument.coding || argument.codings?.length)) continue;
+      // A single coded finding can supply an entire trigger. With no words
+      // connecting it to another operand, only an explicit edge owns the tree.
+      const kind = argument.relation ?? inheritedKind;
+      if (frame.args.some(other => other !== argument &&
+          (other.role === AdviceArgumentRole.Free || other.role === AdviceArgumentRole.Condition) &&
+          (other.relation ?? inheritedKind) === kind) ||
+          actionIndex !== undefined && relations?.some(relation => relation.fromActionIndex === undefined &&
+            relation.toActionIndex === actionIndex && relation.kind === kind &&
+            (relation.condition || relation.text?.trim()))) continue;
+    }
+    (arguments_ ??= []).push(argument);
   }
   if (!arguments_) return undefined;
   const groups: InlineInstructionConditionGroup[] = [];
@@ -3544,6 +3557,12 @@ function inlineInstructionConditions(
   if (!groups) return undefined;
   const conditions: InstructionGraphPrimaryCondition[] = [];
   for (const { kind, arguments: group, authoredBody } of groups) {
+    if (group.length === 1 && !group[0].text.trim()) {
+      const selected = instructionGraphCondition({ kind, condition: group[0], span: group[0].span },
+        frame, sourceLocale, targetLocale);
+      if (selected) conditions.push(selected);
+      continue;
+    }
     const body = authoredBody ?? getAdviceLocaleAdapter(sourceLocale).joinArguments(group.map(arg => arg.text.trim()));
     if (!body) continue;
     const lead = localizeAdviceRelation(kind, sourceLocale) ?? kind;
