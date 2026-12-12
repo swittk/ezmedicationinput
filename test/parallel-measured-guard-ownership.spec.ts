@@ -79,3 +79,45 @@ it("allows an embedded IF in a measurement name", () => {
       .toMatchObject({ kind: "measurement", name: "serum if level", operation: "gt", value: 5 });
   }
 });
+
+const morning = "If SBP < 90, take 1 tablet every morning for 7 days";
+it.each([
+  ["th", pressure, "หรือกิน 3 เม็ดก่อนนอน", pulse, "HS"],
+  ["th", pressure, "หรือกิน 3 เม็ดวันละครั้ง", pulse, ""],
+  ["th", pressure, "หรือกิน 3 เม็ดทุกเช้า", pulse, "MORN"],
+  ["en", morning, " or take 3 tablets at bedtime", evening, "HS"],
+  ["en", morning, " or take 3 tablets once daily", evening, ""],
+  ["en", morning, " or take 3 tablets every morning", evening, "MORN"]
+])("closes both alternatives before the next fronted measurement (%s, %s%s)", (locale, first, option, second, anchor) => {
+  for (const dosage of views(first + option + " " + second, locale)) {
+    const saved = JSON.stringify(dosage);
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual([1, 3, 2]);
+    expect(rows.map(r => r.predicate)).toMatchObject([
+      { kind: "measurement", name: "sbp", operation: "lt", value: 90 },
+      { kind: "measurement", name: "sbp", operation: "lt", value: 90 },
+      { kind: "measurement", name: locale === "th" ? "ชีพจร" : "pulse", operation: "lt", value: 60 }
+    ]);
+    const times = rows.map(r => r.schedule?.recurrence);
+    expect(times.map(t => t?.courseLength?.value)).toEqual([7, undefined, 3]);
+    expect(times[0]?.anchors).toEqual(["MORN"]);
+    expect(times[2]?.anchors).toEqual(["EVE"]);
+    if (anchor) expect(times[1]?.anchors).toEqual([anchor]);
+    else expect(times[1]).toMatchObject({ frequency: 1, period: 1 });
+    const [a, b, c] = rows.map(r => r.choice);
+    expect(c).toBeUndefined();
+    expect(a!.groupId).toBe(b!.groupId);
+    expect(a!.branchId).not.toBe(b!.branchId);
+    for (const [choice, amount] of [[a!, 1], [b!, 3]] as const) {
+      const selected = { ...query, eventClock: { ...query.eventClock, HS: "22:00" },
+        alternativeChoices: { [choice.groupId]: choice.branchId } };
+      for (const [sbp, rate] of [[89, 59], [89, 60], [90, 59], [90, 60]]) {
+        const evaluateCondition = (p: MedicationCondition) => p.kind === "measurement" &&
+          (p.name === "sbp" ? sbp : rate) < p.value;
+        expect(calculateTotalUnits({ ...selected, evaluateCondition, dosage }).totalUnits)
+          .toEqual((sbp < 90 ? amount : 0) + (rate < 60 ? 2 : 0));
+      }
+    }
+    expect(JSON.stringify(dosage)).toBe(saved);
+  }
+});
