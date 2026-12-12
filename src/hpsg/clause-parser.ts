@@ -2585,6 +2585,42 @@ function coordinatedObjectCoverage(context: HpsgClauseContext, starts: LexicalBo
   }
 }
 
+/** A projected instruction can carry its Action past the Amount
+ * without projecting the selected Dose. Once the very same directive,
+ * Method and Amount have combined, the weaker projection cannot use
+ * the next argument to turn that administration into unmeasured advice. */
+function measuredArgumentSibling(
+  left: HpsgSign, roots: NonNullable<LexicalBoundaries[number]>, first: number
+): boolean {
+  const { head, valence, cont, nonlocal } = left.synsem, owner = valence.instructionActions?.[0];
+  if (!owner || owner.polarity || owner.modality || owner.force !== AdviceForce.Sequence ||
+      valence.instructionActions!.length !== 1 || valence.instructionDirectives?.length !== 1 ||
+      valence.instructions?.length !== 1 || valence.instructions[0].attachment !== "independent" ||
+      valence.instructions[0].frames?.[0] !== owner || valence.site || valence.prn || valence.instructionCondition ||
+      valence.instructionReferences?.length || valence.instructionWithholding?.length ||
+      head.method || head.dose || head.schedule || head.route || cont.condition || cont.guard ||
+      cont.clinicalAdjunct || nonlocal?.scopeRequirements?.length || left.warnings?.length ||
+      left.consumedTokenIndices.length !== left.span.end || owner.span.start !== left.tokens[0].sourceStart) return false;
+  const end = left.tokens[left.tokens.length - 1].sourceEnd;
+  for (let i = first; i < roots.length; i++) {
+    const full = roots[i].sign;
+    if (!full || full.span.end !== left.span.end || full.type !== "head-complement-phrase" || full.warnings?.length ||
+        full.consumedTokenIndices.length !== left.span.end) continue;
+    const { method, dose } = full.synsem.head, binding = dose?.actionBinding;
+    if (method?.headClass !== "administration" || method.doseReference || !dose?.unit || !binding ||
+        binding.frame !== owner || binding.preparation || binding.administration || binding.nominal ||
+        binding.argument.role !== AdviceArgumentRole.Amount || !binding.argument.quantity ||
+        binding.argument.span?.end !== end || dose.defaulted || dose.unresolvedAmount ||
+        full.synsem.valence.instructionActions?.[0] !== owner ||
+        full.synsem.valence.instructionDirectives?.[0] !== valence.instructionDirectives[0] ||
+        !selectedActionOwnsMethod(owner, method) ||
+        selectedDirectiveClosure(full).closed !== selectedDirectiveClosure(left).closed) continue;
+    if (owner.args.indexOf(binding.argument) >= 0 && owner.args.every(arg => arg === binding.argument ||
+        arg.role === AdviceArgumentRole.Time && arg.span && arg.span.start >= end)) return true;
+  }
+  return false;
+}
+
 /** A measured Action may already select the whole following sequence
  * of bare Time arguments. Its Amount and each Time remain available
  * locally. They cannot supply a different recipient in the following
@@ -5890,10 +5926,15 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (native || !hasRegisteredLocaleDetectors() && !hasRegisteredAdviceCallbacks()) {
       const revision = providerRevision;
       const cover = requiredArgumentEnds(starts, context.limit, "first-time");
-      if (cover.separateHeads && cover.ends[context.limit] !== undefined)
+      if (cover.separateHeads && cover.ends[context.limit] !== undefined) {
+        const roots = starts[0]!;
+        const first = roots.length;
         context.clinicalCache.crossesSelectedTime = (left, right) => {
+          if (revision !== providerRevision) return false;
+          if (!left.span.start && left.type === "instruction-sign" && left.span.end === right.span.start &&
+              measuredArgumentSibling(left, roots, first)) return true;
           const end = cover.ends[left.span.start];
-          if (end === undefined || end <= left.tokens[0].sourceStart || revision !== providerRevision) return false;
+          if (end === undefined || end <= left.tokens[0].sourceStart) return false;
           // A grouped schedule may still supply a selected position
           // to a following restriction before taking its own Method.
           const schedule = left.synsem.head.schedule;
@@ -5901,6 +5942,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
               ((schedule?.when?.length ?? 0) > 1 || (schedule?.timeOfDay?.length ?? 0) > 1)) return false;
           return independentTimedHeadBeyond(right, end) || independentTimedHeadBeyond(left, end);
         };
+      }
     }
     let destinations: HpsgClauseContext["clinicalCache"]["preparationDestinations"];
     // A fully selected transfer and its separate daughters share one
