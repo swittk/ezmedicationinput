@@ -36,22 +36,12 @@ export function nativeGrammarCallbacks(): boolean {
     !hasRegisteredMedicationSurfaceCallbacks();
 }
 
-/** Undeclared scalar metadata has no reader in the grammar. A newly
- * declared ParseOptions key must be classified by the switch below before
- * TypeScript accepts this call. Never evaluate an extension accessor. */
-function passiveMetadata(options: ParseOptions | undefined, field: never): boolean {
-  const descriptor = options && Object.getOwnPropertyDescriptor(options, field);
-  if (!descriptor || !("value" in descriptor)) return false;
-  const value: unknown = descriptor.value;
-  return value === null || typeof value !== "object" && typeof value !== "function";
-}
-
 /** Vocabulary and medication context supply the actual lexical daughters.
  * Schedule defaults and display preferences do not introduce callbacks.
  * Site and PRN lookups consume projected requests after chart selection.
  * Their original order, including async resolution, belongs to the coding
  * step. Calendar policies must use the original built-in resolvers.
- * Callable, inherited and structured extensions retain unrestricted evaluation. */
+ * Additional caller metadata has no reader in the grammar. */
 export function nativeDependencyOptions(context: HpsgClauseContext): boolean {
   let configured = false;
   for (const field in context.options) {
@@ -83,8 +73,9 @@ export function nativeDependencyOptions(context: HpsgClauseContext): boolean {
         configured = true;
         break;
       default:
-        if (!passiveMetadata(context.options, key)) return false;
-        configured = true;
+        // Classify every declared ParseOptions key above.
+        key satisfies never;
+        break;
     }
   }
   return !configured || canPlanNativeUnification(context.deps);
