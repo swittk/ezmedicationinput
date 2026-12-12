@@ -19,7 +19,8 @@ function strengthEnd(context: HpsgClauseContext, start: number, volume: boolean,
     // A numeric slash might have an independent fraction reading in the
     // lexicon. A product qualifier preserves those authored components.
     const surface = token.sourceText ?? token.original;
-    for (const part of surface.toLowerCase().split(/([/+])/u)) {
+    for (const component of surface.toLowerCase().split(/([/+])/u)) {
+      const part = component.trim();
       if (!part) continue;
       if (complete) {
         if (denominator || part !== "/" && part !== "+") return end;
@@ -27,9 +28,11 @@ function strengthEnd(context: HpsgClauseContext, start: number, volume: boolean,
         complete = false;
         continue;
       }
-      if (value !== undefined && part === "/" && !volume) {
+      // Two positive ingredient quantities can share the following mass
+      // unit. Only a slash after a complete term licenses a volume divisor.
+      if (value !== undefined && part === "/") {
         value = undefined;
-        separator = part;
+        separator = undefined;
         continue;
       }
       let raw = part;
