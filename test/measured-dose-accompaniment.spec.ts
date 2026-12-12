@@ -62,3 +62,21 @@ it("keeps a single shared dose with a genuine material alternative", () => {
     expect(rows[0].asNeeded).toBe(true);
   }
 });
+
+it.each([
+  { source: "Take 1 tablet before breakfast and 2 tablets before lunch and 1 tablet after dinner for 1 week.",
+    anchors: ["ACM", "ACD", "PCV"] },
+  { source: "Take 1 tablet in the morning, 2 tablets before lunch and 1 tablet at bedtime.",
+    anchors: ["MORN", "ACD", "HS"] },
+  { source: "กิน 1 เม็ดก่อนอาหารเช้า และ 2 เม็ดหลังอาหารเย็น และ 1 เม็ดก่อนนอน",
+    anchors: ["ACM", "PCV", "HS"] }
+])("keeps later times outside the first Action in $source", ({ source, anchors }) => {
+  for (const dosage of views(source)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(row => row.amounts?.[0].quantity?.value)).toEqual([1, 2, 1]);
+    expect(rows.map(row => row.schedule?.recurrence?.anchors)).toEqual(anchors.map(anchor => [anchor]));
+    expect(rows[0].syntax?.instructionGraph?.actions.some(action =>
+      action.args.some(arg => arg.span && arg.span.end > source.indexOf("2 ")))).toBeFalsy();
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(4);
+  }
+});
