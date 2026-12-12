@@ -7558,10 +7558,12 @@ function composeUtteranceDaughters(
         // boundary alone supplies no conjunction between those actions.
         const owner = prior.synsem.head.dose?.actionBinding;
         const governed = last && owner && selectedActionLink(prior.synsem, owner.administration ?? owner.frame, last);
-        const implicit = last && !owner && !prior.synsem.head.method &&
-          prior.synsem.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then &&
-            edge.from.administration && edge.to.action && selectedActionOrigin(edge.to.action) === selectedActionOrigin(last));
-        const guarded = last && (implicit || governed?.coordination === "conjunction") && postposedRepeatGuard(prior.synsem, last);
+        const sequence = last && prior.synsem.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then &&
+          (owner ? !edge.implicit && edge.from.action &&
+            selectedActionOrigin(edge.from.action) === selectedActionOrigin(owner.administration ?? owner.frame)
+            : !prior.synsem.head.method && edge.from.administration) && edge.to.action &&
+          selectedActionOrigin(edge.to.action) === selectedActionOrigin(last));
+        const guarded = last && (sequence || governed?.coordination === "conjunction") && postposedRepeatGuard(prior.synsem, last);
         if (last && steps && prior.synsem.head.dose?.unit &&
             (indicated || recurring || elapsedRepeatHead(last) || guarded && guarded.sourceEnd <= link.sourceRange.start)) {
           const amount = !owner && !prior.synsem.head.method && prior.synsem.valence.temporal?.doseRanges?.[0];
@@ -7607,6 +7609,26 @@ function composeUtteranceDaughters(
         const localDose = local.head.dose?.actionBinding ??
           (scopes?.length === 1 ? scopes[0].head.dose?.actionBinding : undefined);
         const action = local.valence.instructionActions?.[0];
+        // On an explicit Then distinguish an action disjunction (Repeat
+        // or Wash) from two alternative administrations. A separate Time
+        // or course on either side can license an independent phase.
+        // A duration distributed from the right is not evidence
+        // that the first administration had an authored course.
+        const initialCourse = prior.synsem.valence.temporal?.durations?.some(duration =>
+          duration.sourceRange.end <= link.sourceRange.start);
+        const sequenceRepeat = !initialCourse && !local.head.schedule && link.kind === "sequence" &&
+          !link.implicit && !link.condition &&
+          action?.predicate.semanticClass === "repeat" && action.force === AdviceForce.Sequence &&
+          action.polarity !== AdvicePolarity.Negate && !action.modality &&
+          action.span.start === successor.sourceRange.start && immediateMeasuredAntecedent(prior.synsem) &&
+          (!prior.choice && !successor.choice || value.links.some(edge => {
+            if (edge.from !== link.to || edge.kind !== "alternative" || edge.implicit || edge.condition) return false;
+            const branch = value.members[edge.to].synsem;
+            return !branch.head.schedule && directProcedureSite(branch, true);
+          }));
+        if (sequenceRepeat && !localDose && !local.head.dose &&
+            action.args.length === 1 && action.args[0].role === AdviceArgumentRole.Amount &&
+            action.args[0].quantity?.unit && postposedRepeatGuard(local, action)) return undefined;
         const conjoinedImmediate = link.kind === "coordination" && !link.implicit && !link.condition &&
           prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
           action?.predicate.semanticClass === "repeat" && action.polarity !== AdvicePolarity.Negate;
@@ -7669,13 +7691,17 @@ function composeUtteranceDaughters(
         // the immediate dose's Method. Its own verbal reading takes scope.
         if (action?.predicate.semanticClass === "repeat" && !localDose && local.head.dose &&
             action.force === AdviceForce.Sequence && action.polarity !== AdvicePolarity.Negate &&
-            link.kind === "coordination" && !link.condition &&
-            immediateMeasuredAntecedent(prior.synsem) &&
+            (sequenceRepeat || link.kind === "coordination" && !link.condition && !initialCourse &&
+              !local.head.schedule?.when?.length && !local.head.schedule?.timeOfDay?.length &&
+              immediateMeasuredAntecedent(prior.synsem)) &&
             (!local.head.method || local.head.method.procedureHead ||
              local.head.method.sourceRange && local.head.method.sourceRange.end <= action.span.start)) {
           const object = action.args[0]?.span, range = local.valence.temporal?.doseRanges?.[0];
           if (object && range && object.start === range.start && object.end === range.end &&
+              // A clinical predicate can itself select a duration. A
+              // bare PRN has no such complement and leaves a course.
               local.valence.instructionConditionAntecedents?.some(g => g.prnReading && !g.frames.length &&
+                (!local.valence.temporal?.durations?.length || g.prnReading.reasonText) &&
                 g.targetStart === range.start && g.targetEnd === range.end && g.targetEnd <= g.sourceStart &&
                 (g.relation === AdviceRelation.If || g.relation === AdviceRelation.When))) return undefined;
         }
