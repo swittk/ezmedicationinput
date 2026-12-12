@@ -1,0 +1,54 @@
+import { expect, it } from "vitest";
+import {
+  calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDosesDetailed, parseSig, toFhirR5Dosages
+} from "../src";
+
+it("requires a choice between two timed treatment sites sharing a prepared amount", () => {
+  const parsed = parseSig("Pour 3 mL into a cup; apply to the wound at 08:00 on Monday or to the rash at 19:00 on Friday.");
+  const from = "2027-01-04T00:00:00Z";
+  const week = { orderedAt: from, from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  const expected = [
+    ["wound", "2027-01-04T08:00:00+00:00"],
+    ["rash", "2027-01-08T19:00:00+00:00"]
+  ];
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext,
+    toFhirR5Dosages(parsed.fhir), toFhirR5Dosages(parsed.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const { stages } = importCanonicalCourse(dosage);
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].choice?.groupId).toBe(rows[1].choice?.groupId);
+    expect(rows[0].choice?.branchId).not.toBe(rows[1].choice?.branchId);
+    const unresolved = expect.objectContaining({ code: "alternative-choice-required" });
+    expect(() => nextDueDosesDetailed(dosage, { ...week, limit: 1 })).toThrowError(unresolved);
+    expect(() => calculateTotalUnits({ ...week, dosage })).toThrowError(unresolved);
+    for (const [i, row] of rows.entries()) {
+      const graph = row.syntax!.instructionGraph!;
+      expect(graph.primaryOwnership).toMatchObject({ dose: { actionIndex: 0 }, administrationActionIndex: 1 });
+      expect(graph.actions.map(a => a.predicate.lemma)).toEqual(["pour", "apply"]);
+      expect(graph.actions[0].args.find(a => a.role === "destination")?.text).toBe("a cup");
+      expect(graph.actions[1].args.find(a => a.role === "site")?.text).toContain(expected[i][0]);
+      const choice = row.choice!;
+      const options = { ...week, alternativeChoices: { [choice.groupId]: choice.branchId } };
+      const due = nextDueDosesDetailed(dosage, { ...options, limit: 1 });
+      expect(due.map(x => [x.administration.target?.text, x.time])).toEqual([expected[i]]);
+      expect(calculateTotalUnits({ ...options, dosage })).toMatchObject({
+        totalUnits: 3, unit: "mL", quantityKind: "scheduled"
+      });
+    }
+  }
+});
+
+it("keeps a trailing weekday with its own application when it also carries an exclusion", () => {
+  const parsed = parseSig("Pour 2 mL into a cup and apply to the wound at 09:00 on Monday or to the rash at 18:00 on Friday except Sunday.");
+  const dosage = JSON.parse(JSON.stringify(parsed.fhirNext));
+  const rows = importCanonicalCourse(dosage).stages[0].administrations;
+  const from = "2027-01-04T00:00:00Z";
+  const week = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  expect(rows.map(row => {
+    const choice = row.choice!;
+    return calculateTotalUnits({ ...week, dosage,
+      alternativeChoices: { [choice.groupId]: choice.branchId } }).totalUnits;
+  })).toEqual([2, 2]);
+});
