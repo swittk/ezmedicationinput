@@ -5826,7 +5826,11 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
     const frame = independentSuccessor(starts, head, true, true);
     if (!frame || frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence ||
         frame.args.some(a => a.role === AdviceArgumentRole.Time || a.role === AdviceArgumentRole.Duration)) continue;
-    const argument = frame.args.find(a => a.span?.end === frame.span.end && a.role !== AdviceArgumentRole.Amount);
+    // A qualitative Amount modifying a selected Substance is part of
+    // the same nominal. A measured quantity can be transferred instead.
+    const argument = frame.args.find(a => a.span?.end === frame.span.end &&
+      (a.role !== AdviceArgumentRole.Amount || !a.quantity && frame.args.some(other =>
+        other.role === AdviceArgumentRole.Substance && other.span?.end === a.span?.start)));
     if (!argument) continue;
     let end = head + 1;
     while (end < limit && tokens[end].sourceEnd <= frame.span.end) end++;
@@ -5857,8 +5861,63 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
   }
   const amount = required.some(edge => "event" in edge && edge.head &&
     edge.next.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity)) ? sharedAmount() : undefined;
+  // Consecutive procedural Actions share a left projection. A right
+  // suffix beginning at an interior Action only re-associates that
+  // projection. Leave a potential recipient, treatment locus or open
+  // measured transfer to compete in the chart. An initial administration
+  // can also license this projection when it has its own timing.
+  function procedurePrefix() {
+    if (required.length < 2 || !canPlanNativeUnification(context.deps)) return;
+    const positions = new Map<number, Edge>();
+    let first = required[0];
+    for (const edge of required) {
+      if (positions.has(edge.head)) return;
+      positions.set(edge.head, edge);
+      if (edge.head < first.head) first = edge;
+    }
+    if (first.head) {
+      const entry = starts[first.head - 1]?.some(({ sign }) => sign?.type === "connector-sign" &&
+        sign.span.end === first.head && sign.synsem.cont.instructionRelationMarkers?.[0]?.kind === AdviceRelation.Then)
+        ? first.head - 1 : first.head;
+      if (!entry || !starts[0]?.some(({ sign }) => {
+        const action = sign?.synsem.valence.instructionActions?.[0];
+        return sign?.synsem.head.method?.headClass === "administration" &&
+          action?.span.end === tokens[entry - 1].sourceEnd && action.args.some(a => a.role === AdviceArgumentRole.Time);
+      })) return;
+    }
+    const procedural = (edge: Edge) => starts[edge.head]?.every(({ sign }) => {
+      if (!sign || sign.warnings?.length || sign.synsem.head.schedule || sign.synsem.valence.instructionCondition) return false;
+      const method = sign.synsem.head.method, actions = sign.synsem.valence.instructionActions;
+      return (!method || method.procedureHead) && actions?.length === 1 && selectedActionOrigin(actions[0]) === edge.owner;
+    });
+    if (!procedural(first) || !independentSuccessor(starts, first.head, true, true)) return;
+    const ends = new Map<number, number>();
+    const pairs: { left: Edge; right: Edge; link?: HpsgSign }[] = [];
+    let measured = false;
+    for (let left = first;;) {
+      const link = starts[left.end]?.find(({ sign }) => sign?.type === "connector-sign")?.sign;
+      const marker = link?.synsem.cont.instructionRelationMarkers;
+      if (link && (marker?.length !== 1 || marker[0].kind !== AdviceRelation.Then ||
+          link.synsem.cont.coordinationMarker && !link.synsem.cont.coordinationMarker.implicit)) break;
+      const right = positions.get(link?.span.end ?? left.end);
+      if (!right || right.owner !== left.next || !procedural(right) ||
+          right.owner.args.some(a => a.role === AdviceArgumentRole.Site)) break;
+      measured ||= !!starts[left.head]?.some(x => x.sign?.synsem.head.dose) ||
+        !!starts[right.head]?.some(x => x.sign?.synsem.head.dose);
+      if (!link && measured) break;
+      ends.set(right.head, right.end);
+      if (link) ends.set(left.end, right.end);
+      pairs.push({ left, right, link });
+      left = right;
+    }
+    return pairs.length ? { ends, pairs } : undefined;
+  }
+  const prefix = procedurePrefix();
   return {
     admits(start: number, stop: number) {
+      const at = prefix?.ends.get(start);
+      if (at && stop > at && !starts[at]?.some(x => x.sign?.type === "connector-sign" && x.sign.span.end === stop))
+        return false;
       for (const edge of required) {
         if (start > edge.head && start < edge.end && stop > edge.end) return false;
         if (start < edge.head && stop > edge.head && stop < edge.end &&
@@ -5873,6 +5932,17 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
     },
     owns(root: HpsgSign) {
       const members = root.synsem.cont.utterance?.members ?? [root];
+      // Demand the actual signed links within one program, including
+      // their direction, source identity and both selected occurrences.
+      if (prefix && !members.some(({ synsem }) => prefix.pairs.every(({ left, right, link }) => {
+        const marker = link?.synsem.cont.instructionRelationMarkers![0];
+        return synsem.cont.instructionRelations?.some(r =>
+          r.kind === AdviceRelation.Then && r.from.action && r.to.action &&
+          selectedActionOrigin(r.from.action) === left.owner && selectedActionOrigin(r.to.action) === right.owner &&
+          (marker ? r.sourceRange === marker.sourceRange && r.implicit === marker.implicit :
+            r.implicit && r.sourceRange?.start === tokens[left.end - 1].sourceEnd &&
+            r.sourceRange.end === tokens[right.head].sourceStart));
+      }))) return false;
       for (const edge of required) {
         if ("argument" in edge) {
           const arg = edge.argument;
