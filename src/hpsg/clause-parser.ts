@@ -2820,13 +2820,42 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     nominal.span?.start === context.tokens[prior.span.end]?.sourceStart &&
     nominal.span?.end === step.span.end && step.span.end === context.tokens[end - 1].sourceEnd &&
     selectedActionOwnsMethod(step, prior.synsem.head.method) ? selectedActionOrigin(step) : undefined;
-  // The early independent sequence also needs a direct, complete
-  // Site daughter and an unambiguous delimiter. A coordinated link
-  // still admits a shared directive or an independent reading.
-  const complete = bare && prior && calendar?.whole && soleSequenceLink(starts[end]) === link &&
-    starts[prior.span.end]?.some(({ sign }) => sign?.type === "site-sign" && sign.span.end === end);
-  let shared = calendar?.rejoin ? bare : undefined;
+  // An independent application can instead have an overt
+  // locative governor. It closes its own Site before the delimiter,
+  // even without a local dose, frequency or indication.
+  const site = calendar && prior ? starts[prior.span.end]?.find(({ sign }) =>
+    sign?.type === "site-sign" && sign.span.end === end)?.sign?.synsem.valence.site : undefined;
+  const locative = site && !indicated && prior?.synsem.head.method && !prior.synsem.head.method.procedureHead &&
+    step && step.force === AdviceForce.Sequence && !step.polarity && !step.modality && step.args.length === 1 &&
+    nominal?.role === AdviceArgumentRole.Site && nominal.relation && nominal.span?.end === step.span.end &&
+    site.locativeGovernor === nominal.relation && step.span.end === context.tokens[end - 1].sourceEnd &&
+    selectedActionOwnsMethod(step, prior.synsem.head.method) ? selectedActionOrigin(step) : undefined;
+  const complete = (locative || bare && site && calendar?.whole) && soleSequenceLink(starts[end]) === link;
+  const coordinated = bare && calendar && following?.predicate.semanticClass === "withhold-administration" &&
+    link.synsem.cont.coordinationMarker?.coordination === "conjunction";
+  // An adjectival projection can close the Site inside a complete
+  // procedural instruction even without a direct Site sign.
+  const instruction = bare && calendar?.whole && !site && starts[0]?.some(({ sign }) =>
+    sign?.type === "instruction-sign" && sign.span.end === end &&
+    sign.synsem.valence.instructionActions?.[0] === step);
+  let shared = calendar?.rejoin || coordinated || instruction ? bare : undefined;
   const transfer = procedure && indicatedTransfer(context, starts, procedure);
+  // A sequence marker can also express coordination. Do not
+  // distribute a measured hold over an undosed procedure once
+  // its own Site and every medication position are closed.
+  function admitsProcedureJoin(left: HpsgSign, right: HpsgSign): boolean {
+    if (left.span.start || left.span.end !== end || right.span.end !== context.limit) return true;
+    const v = left.synsem.valence, action = v.instructionActions?.[0], group = right.synsem.cont.utterance;
+    if (!action || selectedActionOrigin(action) !== bare || v.site?.actionOwner !== action ||
+        left.synsem.head.dose || left.synsem.head.schedule || !group?.members.length) return true;
+    let held = false;
+    for (const row of group.members) {
+      if (row.choice || row.allowance || row.sourceRange.start !== source ||
+          row.synsem.head.dose?.actionBinding?.argument !== argument || !ownsTimes(row, row.synsem)) return true;
+      if (row.synsem.valence.instructionWithholding?.some(h => selectedActionOrigin(h.frame) === following)) held = true;
+    }
+    return !held;
+  }
   return {
     broaden(rejected: HpsgSign): boolean {
       const group = rejected.synsem.cont.utterance;
@@ -2846,8 +2875,9 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       }
       return false;
     },
-    admitsDaughters: transfer && ((left: HpsgSign, right: HpsgSign) =>
-      left.span.start !== 0 || (left.span.end < end ? transfer.accepts(left, right) : transfer.provides(left))),
+    admitsDaughters: transfer ? (left: HpsgSign, right: HpsgSign) =>
+      left.span.start !== 0 || (left.span.end < end ? transfer.accepts(left, right) : transfer.provides(left)) :
+      coordinated ? admitsProcedureJoin : undefined,
     unrestricted(start: number, stop: number): boolean {
       return stop <= end && (!transfer || transfer.local(start, stop)) || start >= next && local(start, stop);
     },
@@ -2885,6 +2915,8 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
               binding.argument !== argument || b.valence.prn || !b.head.method ||
               !selectedActionOwnsMethod(owner, b.head.method)) return false;
           if (!ownsTimes(row, before.synsem) &&
+              !(locative && before.synsem.valence.site?.actionOwner === actions[0] &&
+                selectedActionOrigin(actions[0]) === locative && ownsTimes(row, row.synsem)) &&
               !(complete && index === join.to && index === u.members.length - 1 && allPositionsHeld(row))) return false;
           if (!following || b.valence.instructionActions?.some(action => selectedActionOrigin(action) === following)) break;
           if (index + 1 >= u.members.length || !u.links.some(link =>
