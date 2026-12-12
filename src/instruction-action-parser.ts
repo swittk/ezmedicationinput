@@ -4067,14 +4067,16 @@ function quantifiedEntityArgument(
 /** A measured nominal owns its quantity; a bare quantity remains the head Amount. */
 function nominalAccompanimentArgument(
   parts: Lexeme[], start: number, end: number, input: string, offset: number,
-  relation: AdviceRelation | undefined, options?: ParseOptions, duration?: AdviceArgument
+  relation: AdviceRelation | undefined, options?: ParseOptions, duration?: AdviceArgument, openNominal = false
 ): AdviceArgument | undefined {
   if (!relationHasSemanticClass(relation, "accompaniment")) return undefined;
   const durationStart = duration?.span
     ? partIndexForAbsoluteSourceStart(parts, duration.span.start, offset) : undefined;
   // The selected duration is a separate daughter, not part of the material nominal.
   if (durationStart !== undefined && start <= durationStart && durationStart < end) end = durationStart;
-  const nominal = argumentFromParts(parts, start, end, input, AdviceArgumentRole.Substance, options);
+  // WITH on a dependent Repeat licenses an open Object as well
+  // as a known medium. The governor alone supplies no type.
+  const nominal = argumentFromParts(parts, start, end, input, openNominal ? undefined : AdviceArgumentRole.Substance, options);
   const companion = quantifiedEntityArgument(parts, start, end, input, offset,
     nominal?.role ?? AdviceArgumentRole.Substance, options, nominal);
   if (!companion || quantityOnlyInstructionArgument(companion)) return undefined;
@@ -5230,8 +5232,9 @@ function analyzeFrameRelations(
         if (!doseDefiningAccompaniment(definition, nominal)) amountEnd = Math.min(amountEnd, index);
         if (nominal) (laterAccompaniments ??= []).push(nominal);
         else if (directObjectValence) {
-          const companion = quantifiedEntityArgument(parts, index + 1,
-            complementEnd, input, offset, AdviceArgumentRole.Substance, options);
+          const companion = current === AdviceRelation.With && definition.semanticClass === "repeat" && !definition.definesDose
+            ? nominalAccompanimentArgument(parts, index + 1, complementEnd, input, offset, current, options, duration, true)
+            : quantifiedEntityArgument(parts, index + 1, complementEnd, input, offset, AdviceArgumentRole.Substance, options);
           if (companion) {
             companion.relation = current;
             (laterAccompaniments ??= []).push(companion);
@@ -5317,7 +5320,7 @@ function appendFrameTemporalTail(
     args.some(arg => isClockTimeArgument(arg) && arg.span?.end === offset + parts[temporalIndex - 1].sourceEnd);
   const courseCompanion = !nextTimes && (definition.semanticClass === "course" || timedMaterial) && temporalIndex >= 0
     ? nominalAccompanimentArgument(parts, temporalIndex + 1, semanticEnd,
-        input, offset, temporalRelation, options, duration) ??
+        input, offset, temporalRelation, options, duration, timedMaterial) ??
       argumentFromParts(parts, temporalIndex + 1, semanticEnd, input,
         temporalRelation === AdviceRelation.Until ? AdviceArgumentRole.Result
           : nextTemporal ? AdviceArgumentRole.Activity : undefined, options) : undefined;
@@ -5351,7 +5354,8 @@ function appendFrameTemporalTail(
       });
     }
   } else if (courseCompanion && (courseCompanion.conceptId ||
-      timedMaterial && courseCompanion.role === AdviceArgumentRole.Substance && courseCompanion.components?.length) &&
+      timedMaterial && (courseCompanion.role === AdviceArgumentRole.Substance && courseCompanion.components?.length ||
+        courseCompanion.role === AdviceArgumentRole.Object && !courseCompanion.quantity)) &&
       (relationHasSemanticClass(temporalRelation, "accompaniment") ||
         courseCompanion.role === AdviceArgumentRole.MealState &&
           (relationHasSemanticClass(temporalRelation, "temporal") || relationHasSemanticClass(temporalRelation, "locative")))) {
@@ -7620,9 +7624,9 @@ export function instructionActionLexicalCandidates(
             end = index;
             break;
           }
-          // A selected clock, Event or WITH Substance can close
-          // the complement before its own indication. A Substance
-          // must accompany a single non-dosing direct nominal.
+          // A selected clock, Event or WITH complement can
+          // close before its own indication. The companion
+          // belongs to the same non-dosing direct nominal.
           if (index > argumentStart && (!definition.definesDose || measured?.unit) &&
               !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
             const complete = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,

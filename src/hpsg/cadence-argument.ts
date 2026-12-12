@@ -131,10 +131,11 @@ export function modalRepeatCadence(frame: AdviceFrame): AdviceArgument | undefin
   return time && isCadenceArgument(time) ? time : undefined;
 }
 
-/** With a cadence, a selected Substance can qualify the same
- * Repeat without being reclassified as a Time. */
+/** A governed companion remains local to Repeat. An open
+ * nominal needs no guessed Substance code or inferred Time. */
 export function repeatAccompaniment(arg: AdviceArgument): boolean {
-  return arg.role === AdviceArgumentRole.Substance && arg.relation === AdviceRelation.With;
+  return arg.relation === AdviceRelation.With && (arg.role === AdviceArgumentRole.Substance ||
+    arg.role === AdviceArgumentRole.Object && !!arg.span && !arg.quantity);
 }
 
 export function repeatCadenceAdjunct(arg: AdviceArgument): boolean {
