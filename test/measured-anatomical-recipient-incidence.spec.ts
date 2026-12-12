@@ -72,4 +72,35 @@ describe("selected anatomical recipient incidence", () => {
     }
   });
 
+  it("retains the nested authored choice when a terminal guard splits each recipient", () => {
+    const source = "Instill 1 drop in both eyes at 06:00 or instill 2 drops in both eyes at 08:00 " +
+      "and instill 3 drops in both eyes at 10:00 or instill 4 drops in both eyes at 12:00; " +
+      "if eye pain, omit the right eye.";
+    const parsed = parseSig(source, { locale: "en" });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const model of [parsed.meta.canonical.course!, importCanonicalCourse(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      importCanonicalCourse(parsed.fhirNext)]) {
+      const rows = model.stages.reduce<typeof model.stages[number]["administrations"]>(
+        (all, stage) => all.concat(stage.administrations), []);
+      expect(rows).toHaveLength(8);
+      const [first, second, third, fourth] = [1, 2, 3, 4].map(amount => {
+        const views = rows.filter(row => row.amounts[0].quantity.value === amount);
+        expect(views).toHaveLength(2);
+        expect(views[0].choice).toEqual(views[1].choice);
+        expect(views.filter(row => !!row.predicate).map(row => row.target?.coding?.[0].code)).toEqual(["1290032005"]);
+        return views[0].choice!;
+      });
+      expect(second.groupId).toBe(first.groupId);
+      expect(third.groupId).toBe(first.groupId);
+      expect(fourth.groupId).toBe(first.groupId);
+      expect(second.branchId).toBe(first.branchId);
+      expect(third.branchId).toBe(first.branchId);
+      expect(fourth.branchId).not.toBe(first.branchId);
+      expect(first.nested?.groupId).toBe(second.nested?.groupId);
+      expect(first.nested?.branchId).not.toBe(second.nested?.branchId);
+      expect(third.nested).toBeUndefined();
+      expect(fourth.nested).toBeUndefined();
+    }
+  });
+
 });
