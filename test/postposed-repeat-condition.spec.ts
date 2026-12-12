@@ -243,3 +243,59 @@ it.each([
     expect(calculateTotalUnits({ dosage: view, ...query })).toMatchObject({ totalUnits: 1, unit: "tab" });
   }
 });
+
+it.each([
+  { source: "1 tablet now or repeat if needed", untimed: true },
+  { source: "1 tablet now or repeat every 6 hours if needed" },
+  { source: "1 tablet now or repeat if needed every 6 hours" },
+  { source: "1 tablet now or repeat every 6 hours if pain persists", pain: true },
+  { source: "Take 1 tablet now or repeat the dose every 6 hours when needed", when: true },
+  { source: "1 tablet now or repeat every 6 hours when needed up to 3 doses", when: true, cap: 3 },
+  { source: "1 tablet now or repeat every 6 hours if Koryl", unknown: true },
+  { source: "1 tablet now or repeat 2 tablets after 6 hours if needed", amount: true, elapsed: true },
+  { source: "Take 1 tablet now or repeat 2 tablets if needed after 6 hours", amount: true, elapsed: true },
+  { source: "1 tablet now or retake 2 tablets every 6 hours when needed", amount: true, when: true, custom: true },
+  { source: "1 เม็ดทันที หรือกินซ้ำ ทุก 6 ชั่วโมงเมื่อจำเป็น", when: true },
+  { source: "1 เม็ดทันที หรือกินซ้ำ เมื่อจำเป็นทุก 6 ชั่วโมง", when: true },
+  { source: "1 เม็ดทันที หรืออาจกินซ้ำ 2 เม็ด ทุก 6 ชั่วโมงถ้าจำเป็น", amount: true, modal: true }
+])("requires a choice before scheduling either operand of $source",
+  ({ source, untimed, when, cap, unknown, pain, amount, elapsed, custom, modal }) => {
+    const options = custom ? { instructionActionMap: { retake: { ...provider, definesDose: false } } } : undefined;
+    for (const view of views(source, options)) {
+      const before = JSON.stringify(view), stages = importCanonicalCourse(view).stages;
+      expect(stages).toHaveLength(1);
+      const members = stages[0].administrations;
+      expect(members).toHaveLength(2);
+      const [initial, branch] = members;
+      expect(initial.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(initial.asNeeded).not.toBe(true);
+      expect(initial.schedule?.recurrence?.countMax).toBeUndefined();
+      expect(initial.schedule?.recurrence?.period).toBeUndefined();
+      expect(initial.delayMinutes).toBeUndefined();
+      expect(branch.amounts ?? []).toEqual([]);
+      expect(branch.schedule?.recurrence?.countMax).toBe(cap);
+      const graph = branch.syntax?.instructionGraph, frame = graph!.actions[0];
+      expect(frame.predicate.semanticClass).toBe("repeat");
+      if (amount) expect(frame.args[0]).toMatchObject({ role: "amount", quantity: { value: 2, unit: "tab" } });
+      if (modal) expect(frame.modality).toBeDefined();
+      if (untimed) expect(frame.args).toEqual([]);
+      else if (elapsed) expect(frame.args[1]).toMatchObject({ role: "duration", relation: "after", quantity: { value: 6, unit: "h" } });
+      else expect(frame.args[frame.args.length - 1]).toMatchObject({ role: "time", coding: { code: "Q6H" } });
+      const guard = graph?.relations?.find(r => r.kind === (when ? "when" : "if"));
+      expect(guard?.toActionIndex).toBe(0);
+      if (pain) expect(guard?.condition).toMatchObject({ coding: { code: "22253000" }, aspect: "persists" });
+      const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("immediately or ");
+      expect(th).toContain("ทันที หรือ ");
+      if (!untimed && !elapsed) expect(th.match(/ทุก 6 ชั่วโมง/gu)).toHaveLength(1);
+      if (unknown) {
+        expect(th).toContain("Koryl");
+        expect(hasUntranslatedText(view, "th")).toBe(true);
+      }
+      const error = expect.objectContaining({ code: "alternative-choice-required" });
+      expect(() => nextDueDoses(view, query)).toThrowError(error);
+      expect(() => calculateTotalUnits({ dosage: view, ...query })).toThrowError(error);
+      expect(JSON.stringify(view)).toBe(before);
+    }
+  });
