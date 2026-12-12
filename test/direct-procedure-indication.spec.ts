@@ -54,3 +54,32 @@ it("retains a separately authored reason on the medication", () => {
   expect(p.fhir).toMatchObject([{ asNeeded: true, asNeededFor: [{ text: "pain" }] }]);
   expect(p.fhir[0].site).toBeUndefined();
 });
+
+it("attaches a direct Site and its indication once before the measured positions", () => {
+  const source = "Wash your hands as needed. Take 2 capsules in the morning and at bedtime on Tuesdays and Thursdays, hold the morning dose on Tuesday.";
+  for (const v of views(source)) {
+    const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    const steps = rows.flatMap(row => row.syntax?.instructionGraph?.actions ?? [])
+      .filter(action => action.predicate.lemma === "wash");
+    expect(steps).toMatchObject([{ sourceText: "Wash your hands as needed", args: [
+      { role: "site", text: "your hands", conceptId: "hands" }, { role: "manner", text: "as needed" }
+    ] }]);
+    expect(rows.every(row => !row.asNeeded && !row.syntax?.site)).toBe(true);
+    expect(calculateTotalUnits({ ...query, dosage: v })).toMatchObject({ totalUnits: 6, unit: "cap" });
+  }
+});
+
+it("keeps a shampoo indication separate from a later measured pain indication", () => {
+  for (const v of views("Shampoo the scalp as needed. Take 2 tablets every 8 hours as needed for pain.")) {
+    const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].syntax?.instructionGraph?.actions).toMatchObject([{ predicate: { lemma: "shampoo" }, args: [
+      { role: "site", text: "the scalp", conceptId: "scalp" }, { role: "manner", text: "as needed" }
+    ] }]);
+    expect(rows[0].syntax?.site).toBeUndefined();
+    expect(rows[0].asNeeded).toBe(true);
+    expect(rows[0].syntax?.prn?.reason?.coding?.code).toBe("22253000");
+    expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+  }
+});
