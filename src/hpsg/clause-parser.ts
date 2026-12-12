@@ -5231,7 +5231,8 @@ function conjunctEvent(s: HpsgSynsem, owner: AdviceFrame, start: number, end: nu
       event.source.start === start && event.source.end === end);
 }
 
-function separateOvertArgumentOwners(context: HpsgClauseContext, starts: LexicalBoundaries, joint = false) {
+function separateOvertArgumentOwners(context: HpsgClauseContext, starts: LexicalBoundaries,
+  joint?: "choice" | "additive") {
   const inventory = prepareInstructionCandidates(context).actions;
   if (inventory.length < 2) return;
   const { tokens, limit } = context;
@@ -5408,7 +5409,10 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         const argument = successor && nominal(successor);
         return argument?.role === first.role && argument.relation === first.relation;
       });
-    const independentEntrance = joint ? alternative && context.clinicalCache.explicitConjunction : outerChoice;
+    // The signed additive preparation also needs the link to the first
+    // Site. A conjunction inside a choice can still belong to that branch.
+    const independentEntrance = joint
+      ? (alternative || joint === "additive") && context.clinicalCache.explicitConjunction : outerChoice;
     let entrance = independentEntrance && !precedingSite && first.role === AdviceArgumentRole.Site &&
       closureStart < left.start ? priorLink : undefined;
     for (let i = 0; entrance && i < entrance.span.start; i++) {
@@ -5476,7 +5480,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         return true;
       },
       owns(root: HpsgSign) {
-        if (entrance && !coordinatedPreparation(root, true)) return false;
+        if (entrance && !coordinatedPreparation(root, alternative)) return false;
         const value = root.synsem.cont.utterance;
         if (!value || value.pending || value.members.some(m => m.allowance || m.choice?.nested ||
           !alternative && m.choice)) return false;
@@ -6394,7 +6398,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (!rank) return;
     const phase = rank.additive ? preparationGoal(context, starts, candidates, rank) : undefined;
     if (rank.additive && !phase) return;
-    const owners = separateOvertArgumentOwners(context, starts, true);
+    const owners = separateOvertArgumentOwners(context, starts, phase ? "additive" : "choice");
     // deferRank orders two native competitions. Here there is no earlier
     // native domain. An incoming sequence can still introduce the whole
     // choice through the signed connector admitted by opensChoice.
