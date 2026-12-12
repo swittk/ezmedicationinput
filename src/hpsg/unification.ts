@@ -4054,9 +4054,19 @@ function selectedActionCalendarDaughters(
     // their actual link and never project it as a pair of scheduled times.
     const join = calendar.cont.coordinationMarker;
     const link = join?.coordination === "disjunction" && !join.implicit && join.sourceRange;
+    // A lexical weekday can supply its own weekly selector. It is
+    // still the same calendar when coordinated with another weekday,
+    // provided no separate cadence has entered the constituent.
+    const selector = weekdays && temporal?.weeklySelectorFrequency && !temporal.independentFrequency &&
+      !temporal.independentCadence && schedule && constraints!.some(day => day.value.frequency !== undefined &&
+        day.value.frequency === schedule.frequency && day.value.period === schedule.period &&
+        day.value.periodUnit === schedule.periodUnit);
+    const daysOnly = weekdays && schedule && Object.keys(schedule).every(key =>
+      key === "sourceRanges" || key === "attachmentClass" || key === "dayOfWeek" ||
+      selector && (key === "frequency" || key === "period" || key === "periodUnit"));
     const operands = edge && link && schedule?.sourceRanges?.length === 2 &&
-      Object.keys(schedule).every(key => key === "sourceRanges" || key === "attachmentClass" ||
-        (weekdays ? key === "dayOfWeek" : key === "timeOfDay"))
+      (weekdays ? daysOnly : Object.keys(schedule).every(key =>
+        key === "sourceRanges" || key === "attachmentClass" || key === "timeOfDay"))
       ? weekdays && !temporal?.clocks?.length ? constraints :
         !constraints?.length && temporal?.clocks?.every(clock => !clock.owner && !clock.relation)
           ? temporal.clocks : undefined
@@ -4074,8 +4084,7 @@ function selectedActionCalendarDaughters(
       (dated || point || alternatives || !calendar.cont.coordinationMarker && weekdays &&
         (anchored && constraints!.every(day => day.sourceRange.end <= anchored.sourceRange.start) ||
          temporal?.weeklySelectorFrequency && constraints!.length === 1 && constraints![0].value === schedule ||
-         Object.keys(schedule).every(key =>
-           key === "sourceRanges" || key === "dayOfWeek" || key === "attachmentClass")))
+         daysOnly))
       ? edge : undefined;
     if (anchored && edge && !selectedPrnRepeatTime(edge) && !weekdays && !calendar.head.method && !calendar.head.dose &&
         !calendar.valence.instructionActions?.length && !adjunct && targetSign.span.end === calendarSign.span.start &&
@@ -10541,7 +10550,10 @@ function finalizeCombinedSynsem(
         const prohibited = frame.polarity === AdvicePolarity.Negate &&
           (frame.args.some(isCadenceArgument) || prior &&
            synsem.valence.instructionDirectives?.some(d =>
-             (d.explicit || synsem.head.dose?.attachmentClass === "procedure" &&
+             // The signed list member retains its own Amount even
+             // when a distinct prescription heads the combined sign.
+             (d.explicit || frame.polaritySource === "shared" && signedActionAmount(synsem, frame) ||
+              synsem.head.dose?.attachmentClass === "procedure" &&
                synsem.head.dose.actionBinding?.frame === frame &&
                frame.args.indexOf(synsem.head.dose.actionBinding.argument) >= 0) && !d.dependent &&
              selectedActionOccurrences(retained).current(d.frame) === frame));

@@ -106,7 +106,7 @@ import {
 } from "../rule-context";
 import { HpsgLexicalRule, type HpsgPhraseRule, type HpsgSign, type HpsgSynsem, type HpsgSelectedScheduleDaughter, lexicalSign } from "../signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature-structure";
-import { coordinatedTimedDuration, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
+import { coordinatedTimedDuration, weekdayNominalAt, timeOfDayRule, independentActivityMaximumAt, cadenceNominalEnd, closedCadenceNominalEnd, durationNominalAt, finiteTreatmentPauseAt, isScheduleLead, eventOffsetQuantityAt, openEndedScheduleRule, countAndDurationRule, eventTimingPhraseRule, timingLexicalRule, cadenceFirstFrequencyRule, countFrequencyRule, separatedIntervalRule, compactIntervalRule } from "./timing-rules";
 import { ACTION_DISCOURSE_CONNECTORS, CLOCK_LEAD_TOKENS } from "../lexical-classes";
 import { connectorLexicalRule, doseLexicalRule, methodLexicalRule, productLexicalRule, routeLexicalRule } from "./core-rules";
 
@@ -2747,6 +2747,16 @@ function opaqueDirectiveListTail(
   }
 }
 
+/** A temporal governor inside a signed nominal selects the entire
+ * weekday argument, including the author's coordinator. Keeping the
+ * lexical extent gives opaque advice no independent dosing cadence. */
+function opaqueWeekdayEnd(context: HpsgClauseContext, start: number): number | undefined {
+  const governor = tokensAvailable(context, start, 1)?.[0];
+  if (governor && relationHasGrammarFeature(
+    resolveActionRelationSurface(normalizeTokenLower(governor)), "timeComplement"))
+    return weekdayNominalAt(context, start + 1)?.end;
+}
+
 /** A negative-only linker is neither an Object of the preceding prohibition
  * nor a license for a positive administration. Preserve both heads as one
  * unresolved span only when its adjacent bare directive is complete. */
@@ -2837,6 +2847,8 @@ function opaqueNegativeDirective(
           return instruction(tokens.concat(sign.tokens));
       }
     }
+    const calendarEnd = opaqueWeekdayEnd(context, end);
+    if (calendarEnd) return instruction(tokens.concat(context.tokens.slice(end, calendarEnd)));
     if (activity) {
       const governor = context.tokens[end];
       if (governor && relationHasSemanticClass(resolveAdviceRelationSurface(normalizeTokenLower(governor)), "temporal"))
@@ -3183,6 +3195,12 @@ function matchLicensedInstructionBody(
         if (opaqueListTail.disjunct) disjunct = opaqueListTail.disjunct;
         bodyTokens.push(...opaqueListTail.tokens);
         cursor = opaqueListTail.tokens[opaqueListTail.tokens.length - 1].index;
+        continue;
+      }
+      const calendarEnd = opaqueNegative && bodyTokens.length > 1 && opaqueWeekdayEnd(context, cursor);
+      if (calendarEnd) {
+        bodyTokens.push(...context.tokens.slice(cursor, calendarEnd));
+        cursor = calendarEnd - 1;
         continue;
       }
       // The selected action already owns a complete argument boundary.

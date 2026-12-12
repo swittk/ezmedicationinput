@@ -5634,12 +5634,20 @@ function unmarkedCalendarAdjunct(sign: HpsgSign): boolean {
   // the sole medication target, not a new administration.
   if (actions.length > 1) {
     const last = actions[actions.length - 1];
-    return targets?.length === 1 && !!targets[0].dose && !!s.head.method &&
-      s.head.method.headClass === "procedure" && selectedActionOwnsMethod(last, s.head.method) &&
-      actions[0].span.start === range.start && last.span.end === range.end &&
+    if (s.head.method?.headClass !== "procedure" || !selectedActionOwnsMethod(last, s.head.method) ||
+        actions[0].span.start !== range.start || last.span.end !== range.end ||
+        !sharedProhibition(sign)) return false;
+    // A complete alternative Time remains advice on the signed list.
+    // Neither weekday can restrict the separate positive prescription.
+    if (!clinical && !targets)
+      return !!s.valence.instructionWithholding?.some(member =>
+        member.frame === last && member.target.dose && member.adviceOnly) &&
+        last.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.authoredPhrase &&
+          arg.span?.end === last.span.end);
+    return targets?.length === 1 && !!targets[0].dose &&
       !!s.valence.instructionWithholding?.some(member =>
         member.frame === last && member.target.dose === targets[0].dose) &&
-      selectedMedicationCalendarTarget(targets[0], s) && sharedProhibition(sign);
+      selectedMedicationCalendarTarget(targets[0], s);
   }
   if (s.head.method) return false;
   const action = actions[0];
