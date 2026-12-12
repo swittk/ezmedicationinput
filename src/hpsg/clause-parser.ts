@@ -5470,6 +5470,24 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       if (second.span.end === link.span.end) return false;
       return carries(first.span.end > link.span.start ? first : second, link);
     }
+    // Two distinct temporal relations select their own Activity
+    // daughters. Keep the pending second branch available for local
+    // extension before multiplying it by the first member's readings.
+    function localActivity(start: number) {
+      const row = starts[start];
+      const head = row?.find(({ sign }) => sign?.type === "event-head-sign")?.sign;
+      const phrase = row?.find(({ sign }) => sign?.type === "event-complement-phrase")?.sign;
+      const value = selectedActivity(head, phrase);
+      if (value?.nominal.temporalActivity && value.event.timing && !value.event.owner) return value;
+    }
+    const firstEvent = joint && alternative && terminals.length ? localActivity(left.end) : undefined;
+    const lastEvent = firstEvent && !linkedOwners.length ? localActivity(right.end) : undefined;
+    // A further qualifier can still extend this Event or observe
+    // another attachment. Retain its full competition.
+    const localEnd = firstEvent && lastEvent && lastEvent.phrase.span.end === limit &&
+      firstEvent.phrase.span.end === cut &&
+      firstEvent.event.daughters[0].relation !== lastEvent.event.daughters[0].relation
+      ? lastEvent.phrase.span.end : undefined;
     const choiceByOrigin = alternative && linkedOwners.length
       ? new Map(linkedOwners.map((branch, index) => [branch.frame, index]))
       : undefined;
@@ -5500,7 +5518,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         return true;
       }
       return {
-        after: right.end,
+        secondStart: right.start, after: right.end,
         admits: (start: number, end: number) => !support?.overlapsUnclosed(start, end),
         admitsMother(type: HpsgSign["type"], start: number, end: number, synsem: HpsgSynsem) {
           if (!support || end !== limit && end !== support.first) return true;
@@ -5528,7 +5546,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       };
     }
     const native = {
-      after: right.end,
+      secondStart: right.start, after: right.end,
       // An independent incoming relation may introduce the choice as a
       // whole only after this narrower domain has released its prefix.
       deferRank: alternative && opening === closureStart && starts[opening - 1]?.some(({ sign }) =>
@@ -5543,6 +5561,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         return !start || start >= opening || end <= body;
       },
       admitsDaughters(left: HpsgSign, right: HpsgSign) {
+        if (localEnd && left.span.start < cut && right.span.end > body && right.span.end < localEnd) return false;
         if (!incident(left, right, marker) || entrance && !incident(left, right, entrance)) return false;
         for (const branch of linkedOwners) if (!incident(left, right, branch.marker)) return false;
         return true;
@@ -5559,6 +5578,10 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
           if (frames?.some(frame => matches(frame, b, second))) bMember = j;
         }
         if (aMember < 0 || bMember <= aMember) return false;
+        if (localEnd && !value.members[bMember].synsem.cont.eventSelections?.some(event =>
+            event.owner && selectedActionOrigin(event.owner) === b &&
+            event.source.start === tokens[right.end].sourceStart &&
+            event.source.end === tokens[localEnd - 1].sourceEnd)) return false;
         if (terminals.length) {
           const selected = value.members[aMember].synsem;
           const sourceStart = tokens[left.end].sourceStart, sourceEnd = tokens[boundary - 1].sourceEnd;
@@ -6462,7 +6485,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     return preparationGoal(context, starts, candidates, goal) ?? (goal.additive ? undefined : goal);
   },
   observedGoal(context, grammar, candidates, starts, ends) {
-    if (grammar.phraseRules !== PHRASE_RULES || !isNativeUnificationContext(context.deps) ||
+    if (!nativeProductions(grammar) || !isNativeUnificationContext(context.deps) ||
         !nativeOutsideAction() || !nativeDependencyOptions(context, "action")) return;
     const rank = recipientScopeGoal(candidates, starts, ends, context.limit, context.clinicalCache.explicitConjunction);
     if (!rank) return;
@@ -6481,10 +6504,21 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const withHeads = new Uint32Array(context.limit + 1);
     for (let at = 0; at < context.limit; at++) {
       withHeads[at + 1] = withHeads[at];
-      if (starts[at]?.some(({ sign }) => {
+      if (!starts[at]?.some(({ sign }) => {
         const syntax = sign?.synsem.cont.eventSyntax;
         return syntax?.kind === "head" && syntax.heads.some(head => head.relation === AdviceRelation.With);
-      })) withHeads[at + 1]++;
+      })) continue;
+      withHeads[at + 1]++;
+      // An accompaniment can observe every preceding utterance, even
+      // inside a longer lexical Action. Only a separately introduced
+      // governor can keep that binding local to the new member.
+      if (at >= owners.secondStart) {
+        const link = ends[at - 1]?.find(({ sign }) => sign?.type === "connector-sign")?.sign;
+        const next = link && independentSuccessor(starts, link, true, true);
+        if (!next || !starts[at - 1]?.some(({ sign }) => sign?.synsem.cont.eventSelections?.some(event =>
+          event.owner && selectedActionOrigin(event.owner) === selectedActionOrigin(next) &&
+          event.source.start === context.tokens[at].sourceStart))) return;
+      }
     }
     // This proof includes every Action and material consumer, regardless
     // of the registered callback. Each completed Action registration advances
