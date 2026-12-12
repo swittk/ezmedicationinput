@@ -1483,10 +1483,18 @@ function parsePrimaryOwnership(extension: FhirExtension): CanonicalInstructionGr
   return ownership;
 }
 
+// Decoding is a pure projection of the immutable extension, shared by
+// both wire versions. Keep language providers, source agreement and timed
+// execution outside this memo. A detached copy gets its own first read.
+// A chart can keep thousands of wire objects alive. Rotate after a small
+// working set so those objects cannot retain a second, chart-sized graph.
+const graphMemoCapacity = 32;
+let decodedGraphs = new WeakMap<FhirExtension, CanonicalInstructionGraph>();
+let decodedGraphCount = 0;
+
 /** One traversal per known graph/action/argument node. Repeated children retain
  * order, first scalar fields retain ownership, and unknown metadata remains
- * outside interpreted clinical meaning. No indexed heap copies or cached
- * input identities are needed to read the same mutable external input again.
+ * outside interpreted clinical meaning.
  * Infer the complete input array so a union of R5/R6 arrays retains its own
  * element types until the existing URL discriminator selects this graph. */
 export function parseInstructionGraphExtension<T extends readonly Pick<FhirExtension,"url">[]>(extensions:T|undefined):CanonicalInstructionGraph|undefined {
@@ -1495,7 +1503,19 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
     const item = extensions[index];
     if (item.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) { graph = item as FhirExtension; break; }
   }
-  return graph ? readInstructionGraph(graph) : undefined;
+  if (!graph) return undefined;
+  const cached = decodedGraphs.get(graph);
+  if (cached) return cached;
+  const decoded = readInstructionGraph(graph);
+  if (decoded) {
+    if (decodedGraphCount === graphMemoCapacity) {
+      decodedGraphs = new WeakMap();
+      decodedGraphCount = 0;
+    }
+    decodedGraphs.set(graph, decoded);
+    decodedGraphCount++;
+  }
+  return decoded;
 }
 
 /** The execution view only uses graphs with a timed primary. Locate its
