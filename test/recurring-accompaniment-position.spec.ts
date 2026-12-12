@@ -78,3 +78,29 @@ it("preserves separate measurements when the second imperative is explicit", () 
     expect(rows.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
   }
 }, 30000);
+
+it.each([
+  { tail: ", if dizzy hold the morning dose.", held: 0 },
+  { tail: "; If SBP < 90, hold the morning dose", held: 0 },
+  { tail: "; If SBP < 90, hold the evening dose", held: 1 }
+])("assigns a named Hold and its effect to the same measured clock in $tail", ({ tail, held }) => {
+  const source = "Take 1 tablet at 08:00 and 2 tablets at 20:00" + tail;
+  const p = parseSig(source, { locale: "en" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(r => r.syntax?.instructionGraph?.actions.some(a => a.predicate.lemma === "hold") ?? false))
+      .toEqual([held === 0, held === 1]);
+    for (const active of [false, true]) {
+      const evaluateCondition: MedicationConditionEvaluator = condition =>
+        evaluateMedicationCondition(condition, { dizzy: active, sbp: active ? 89 : 90 });
+      const week = { ...query, durationValue: 7, evaluateCondition };
+      const due = nextDueDosesDetailed(dosage, week).filter(dose => dose.time < "2027-01-05");
+      const times = ["08:00", "20:00"];
+      expect(due.map(dose => dose.time.slice(11, 16))).toEqual(active ? [times[1 - held]] : times);
+      expect(calculateTotalUnits({ ...week, dosage }).totalUnits).toBe(active ? 7 * (2 - held) : 21);
+    }
+  }
+});
