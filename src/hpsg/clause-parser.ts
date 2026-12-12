@@ -3589,13 +3589,44 @@ function terminalClosedDirectiveDomain(context: HpsgClauseContext, starts: Lexic
   return {
     admits(start: number, end: number): boolean { return !start || start >= cut || end <= body; },
     owns(root: HpsgSign): boolean {
-      const v = root.synsem.valence, actual = v.instructionActions;
-      if (!actual || actual.length < 2 || selectedActionOrigin(actual[actual.length - 1]) !== warning ||
-          actual[actual.length - 1].span.end !== warning.span.end) return false;
-      for (let i = 0; i < actual.length - 1; i++) {
-        if (actual[i].span.end > context.tokens[cut].sourceStart) return false;
+      const cutSource = context.tokens[cut].sourceStart;
+      const actual = root.synsem.valence.instructionActions;
+      const tail = actual?.[actual.length - 1];
+      if (actual && actual.length >= 2 && tail && selectedActionOrigin(tail) === warning &&
+          tail.span.end === warning.span.end) {
+        let before = true;
+        for (let i = 0; i + 1 < actual.length; i++) if (actual[i].span.end > cutSource) { before = false; break; }
+        if (before) return true;
       }
-      return true;
+      let found = false, body = false;
+      function check(s: HpsgSynsem): boolean {
+        const actions = s.valence.instructionActions;
+        for (let i = 0; i < (actions?.length ?? 0); i++) {
+          const action = actions![i];
+          if (selectedActionOrigin(action) === warning) {
+            if (i + 1 !== actions!.length || action.span.end !== warning.span.end ||
+                action.polarity !== warning.polarity || action.modality !== warning.modality ||
+                !equalStructuredValues(action.args, warning.args)) return false;
+            found = true;
+          } else if (action.span.end > cutSource) return false;
+          else body = true;
+        }
+        return true;
+      }
+      // Utterance members project their selected shared adjuncts without
+      // copying the whole Action list to the root. Verify those same
+      // native occurrences, not the storage shape of one derivation.
+      const u = root.synsem.cont.utterance;
+      if (!u || u.pending || !check(root.synsem)) return false;
+      // A warning shared over genuinely coordinated alternatives can
+      // change the ordering of their scope closures. Keep that forest
+      // unrestricted unless the root itself already owns them.
+      for (const link of u.links)
+        if (link.kind === "coordination" || link.kind === "alternative" || link.condition) return false;
+      for (const member of u.members)
+        if (member.choice || member.allowance || !check(member.synsem)) return false;
+      for (const adjunct of u?.adjuncts ?? []) if (!check(adjunct.synsem)) return false;
+      return found && body;
     }
   };
 }
