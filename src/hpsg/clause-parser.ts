@@ -6,7 +6,7 @@ import { guardedDirectiveDomains } from "./guarded-directive-domains";
 import { completeSelectedActivityCover, directiveDomains, selectedDirectiveDomains } from "./directive-domains";
 import { calendarPositionDomains } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
-import type { PrnReasonLookupRequest } from "../types";
+import type { FhirDayOfWeek, PrnReasonLookupRequest } from "../types";
 import { ScheduleConstituents } from "./schedule-constituents";
 import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, hasProcedureSpan, procedureRun, deferProcedurePair, resolveProcedurePairs } from "./procedure-spans";
 import { equalStructuredValues } from "../stable-structure";
@@ -2646,39 +2646,50 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
     next = nominal.end;
   }
   if (next === first) return;
-  return { inside, entrance, end: next, rejoin: !!target && rejoin,
+  // Only a target that separates actual selected Times can change
+  // the recipient domain. All entrances must name this same target.
+  const partial = target && selected && uncovered && marker && held &&
+    !held[0].requiresNegation && !held[0].adviceOnly && !held[0].calendarAdviceOnly &&
+    marker.span.end === conjunctionEnd(starts, boundary) &&
+    starts[marker.span.end]?.every(({ sign }) => {
+      const claims = sign?.synsem.valence.instructionWithholding;
+      return claims?.length === 1 && selectedActionOrigin(claims[0].frame) === following &&
+        equalStructuredValues(claims[0].target, held[0].target);
+    }) ? { target, end: marker.span.end, count: selected } : undefined;
+  return { inside, entrance, end: next, rejoin: !!target && rejoin, partial,
     whole: !!target && selected > 1 && !uncovered };
 }
 
 /** A complete weekday coordination modifies the same measured
  * Action as the ordered Event group. All paths must agree on the
  * boundaries of each overt day, its governor and conjunctions. */
-function measuredWeekdayComplement(starts: LexicalBoundaries, start: number, end: number): boolean {
+function measuredWeekdayComplement(starts: LexicalBoundaries, start: number, end: number): FhirDayOfWeek[] | undefined {
   let first: number | undefined, on = false;
   for (const { sign } of starts[start] ?? []) {
     if (!sign || sign.warnings?.length || sign.span.end >= end ||
-        first !== undefined && first !== sign.span.end) return false;
+        first !== undefined && first !== sign.span.end) return;
     first = sign.span.end;
     const syntax = sign.synsem.cont.eventSyntax;
     if (syntax?.kind === "head" && syntax.heads.length === 1) {
       const relation = syntax.heads[0].argumentRelation;
       if (relation === AdviceRelation.On) on = true;
-      else if (relation) return false;
-    } else if (sign.type !== "connector-sign") return false;
+      else if (relation) return;
+    } else if (sign.type !== "connector-sign") return;
   }
-  if (!first || !on) return false;
+  if (!first || !on) return;
+  const days: FhirDayOfWeek[] = [];
   let position = first;
   while (position < end) {
     const readings = starts[position], day = readings?.length === 1 && readings[0].sign;
-    if (!day || day.type !== "schedule-sign" || day.warnings?.length || day.span.end > end) return false;
+    if (!day || day.type !== "schedule-sign" || day.warnings?.length || day.span.end > end) return;
     const constraints = day.synsem.valence.temporal?.constraints;
-    if (constraints?.length !== 1 || constraints[0].owner || constraints[0].value.dayOfWeek?.length !== 1) return false;
-    if (day.span.end === end) return position > first;
+    if (constraints?.length !== 1 || constraints[0].owner || constraints[0].value.dayOfWeek?.length !== 1) return;
+    days.push(constraints[0].value.dayOfWeek[0]);
+    if (day.span.end === end) return position > first ? days : undefined;
     const next = conjunctionEnd(starts, day.span.end);
-    if (!next) return false;
+    if (!next) return;
     position = next;
   }
-  return false;
 }
 
 /** An independent Method and its own Amount form a source boundary.
@@ -2745,11 +2756,30 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     link.synsem.cont.coordinationMarker?.coordination === "conjunction";
   const times = following && (coordinating || canPlanNativeUnification(context.deps)) &&
     measuredEventComplements(context, starts, owner, first, boundary, following);
-  const calendar = times && times.end < boundary && measuredWeekdayComplement(starts, times.end, boundary) ? times : undefined;
+  const days = times && times.end < boundary ? measuredWeekdayComplement(starts, times.end, boundary) : undefined;
+  const calendar = times && days ? times : undefined;
   const terminal = calendar && soleSequenceLink(starts[context.limit - 1]);
   const final = terminal && terminal.synsem.cont.instructionRelationMarkers?.[0].implicit &&
     following?.span.end === context.tokens[terminal.span.start - 1].sourceEnd;
+  // Withholding a selected part of a coordinated Event needs
+  // its own weekday. A delimiter already attached to the measured
+  // phrase would close it before its Time positions can separate.
+  const partial = calendar?.partial && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)
+    ? calendar.partial : undefined;
+  const ending = final && terminal ? terminal.span.start : context.limit;
+  const last = partial && starts[ending - 1];
+  const day = last?.length === 1 ? last[0].sign : undefined;
+  const held = day?.synsem.head.schedule?.dayOfWeek;
+  const time = following?.args[1];
+  const restriction = partial && days && following && following.args.length === 2 &&
+    following.args[0].role === AdviceArgumentRole.Object && time?.role === AdviceArgumentRole.Time &&
+    time.relation === AdviceRelation.On && day?.type === "schedule-sign" && day.span.end === ending &&
+    !day.warnings?.length && day.tokens.length > 0 &&
+    time.span?.start === day.tokens[0].sourceStart && time.span.end === following.span.end &&
+    time.span.end === day.tokens[day.tokens.length - 1].sourceEnd && held?.length === 1 &&
+    days.indexOf(held[0]) >= 0 ? { day: held[0], days, ...partial } : undefined;
   function local(start: number, stop: number) {
+    if (restriction && start < boundary && stop === restriction.end) return false;
     // The measured head can take the whole ordered Event, including
     // its nominal projection. A partial weekday list cannot feed back
     // into that Event before the last coordinated weekday is present.
@@ -2922,6 +2952,34 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     }
     return !held;
   }
+  // Revalidate the actual weekday and both sides of the partition.
+  // Empty intersections, unresolved targets and separate courses
+  // require the unrestricted bracketings.
+  function assignedHold(rows: readonly HpsgUtteranceMember[]): boolean {
+    if (!restriction) return true;
+    let selected = 0, other = false;
+    for (const row of rows) {
+      const b = row.synsem;
+      if (b.head.dose?.actionBinding?.argument !== argument) continue;
+      const when = b.head.schedule?.when, days = b.head.schedule?.dayOfWeek;
+      if (!when?.length || !days?.length || row.choice || row.allowance) return false;
+      for (const day of restriction.days) if (day !== restriction.day && days.indexOf(day) < 0) return false;
+      for (const day of days) if (restriction.days.indexOf(day) < 0) return false;
+      for (const position of when) {
+        if (restriction.target.indexOf(position) < 0) {
+          if (days.indexOf(restriction.day) < 0) return false;
+          other = true;
+        } else {
+          const excluded = b.cont.clinicalAdjunct?.excludedWeekdays;
+          if (days.indexOf(restriction.day) >= 0 || excluded?.length !== 1 || excluded[0] !== restriction.day ||
+              !b.valence.instructionWithholding?.some(h => selectedActionOrigin(h.frame) === following &&
+                (h.target.when?.indexOf(position) ?? -1) >= 0)) return false;
+          selected++;
+        }
+      }
+    }
+    return other && selected === restriction.count;
+  }
   function localInstruction(sign: HpsgSign): boolean {
     const u = sign.synsem.cont.utterance;
     return !!u && !u.pending && !u.mealPattern && u.members[1]?.sourceRange.start === source &&
@@ -2966,7 +3024,8 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     },
     owns(root: HpsgSign): boolean {
       const u = root.synsem.cont.utterance;
-      if (!u || u.pending || u.mealPattern || transfer && !transfer.provides(root)) return false;
+      if (!u || u.pending || u.mealPattern || transfer && !transfer.provides(root) ||
+          !assignedHold(u.members)) return false;
       for (const join of u.links) {
         if (join.kind !== "independent" || !join.implicit || join.condition ||
             join.sourceRange.start !== edge.start || join.sourceRange.end !== edge.end ||
