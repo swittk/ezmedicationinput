@@ -98,3 +98,28 @@ it("keeps the twice daily frequency on the new amount after a weekday-specific h
     expect(calculateTotalUnits({ ...query, dosage: later }).totalUnits).toBe(28);
   }
 }, 30000);
+
+it.each([8, 12])("keeps the next every %i hours interval out of the held weekday schedule", hours => {
+  const source = "Take 1 tablet every morning on Tuesdays and Thursdays hold the morning dose on Tuesday " +
+    "then take 2 tablets every " + hours + " hours.";
+  const p = parseSig(source, { locale: "en" });
+  const from = "2027-01-04T00:00:00Z";
+  const query = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day,
+    eventClock: { MORN: "07:15" }, limit: 24 };
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages).toHaveLength(2);
+    const due = nextDueDosesDetailed(dosage, query).filter(row => row.time < "2027-01-11");
+    expect(due.map(row => row.time.slice(8, 16))).toEqual(["07T07:15"]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+    expect(stages[1].administrations).toHaveLength(1);
+    const later = stages[1].administrations[0];
+    expect(later.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(later.schedule?.recurrence).toMatchObject({ period: hours, periodUnit: FhirPeriodUnit.Hour });
+    expect(later.excludedWeekdays).toBeUndefined();
+    expect(calculateTotalUnits({ ...query, dosage: later }).totalUnits).toBe(hours === 8 ? 42 : 28);
+  }
+}, 30000);
