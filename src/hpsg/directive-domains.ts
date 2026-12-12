@@ -129,6 +129,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
   let previous = first, through = 0, sourceEnd = 0, activityGovernor = false;
   let localHeads: Map<AdviceFrame, AdviceFrame[]> | undefined, localCount = 0;
   let sharedTime = false;
+  let timeSelectors: Uint8Array | undefined;
   let terminalDelimiter = -1, requiredThrough = 0;
   let localDurations: Map<AdviceFrame, AdviceArgument> | undefined;
   let members: Member[] | undefined, unmarked = false, markedOnly = true, negative = false;
@@ -148,13 +149,22 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
         // the entire interval in one domain with both attachments live.
         // A later independently governed directive can still close it.
         if (!marked) unmarked = true;
-        if (marked || temporalEnd !== i) {
+        if (marked || temporalEnd !== i && !(requireDelimited && sharedTime)) {
           (members ??= [{ start: 0, origin: first }]).push({
             start: i, delimiter: marked ? linkStart : undefined, origin
           });
           previous = origin;
         } else {
-          if (members || requireDelimited) return;
+          if (members) return;
+          // Keep a staged temporal attachment and every undelimited
+          // successor in the same member. Only a later overt boundary
+          // can separate them, after the actual Time source is covered.
+          if (requireDelimited && !sharedTime && !first.args.some(arg =>
+              arg.role === AdviceArgumentRole.Time && arg.span?.end === tokens[i - 1].sourceEnd)) return;
+          // The second head can also project its own complete sequence
+          // before attaching to the first, including either incident link.
+          if (requireDelimited && temporalEnd === i)
+            (timeSelectors ??= new Uint8Array(limit))[i] = 1;
           sharedTime = true;
           frontOpen = false;
           const locals = localHeads?.get(previous);
@@ -269,7 +279,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
   }
   // In the staged forest only independently delimited affirmative clauses
   // have this certificate. Other root-level coordinations remain in the forest.
-  if (requireDelimited && (!members || unmarked || !markedOnly)) return;
+  if (requireDelimited && (!members || (unmarked || !markedOnly) && !sharedTime)) return;
   if (!members || !unmarked && !markedOnly) {
     if (!frontOpen || !front) return;
     const cut = front.start, right = front.marked ? cut - 1 : cut;
@@ -303,7 +313,7 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
       // A shared Time has no unique selector until the actual heads
       // compose. Keep every prefix including later adjuncts, separators
       // and terminal phases. Require both selected heads in owns().
-      if (sharedTime && start === 0) return true;
+      if (sharedTime && (start === 0 || timeSelectors?.[start])) return true;
       // A complete unmarked series projects from its first head. Keep both
       // orders for any member still exposing an incident connective.
       if (boundary[start] && boundary[end] && (start === 0 || domains[start] < 0 || domains[end - 1] < 0)) return true;
@@ -321,6 +331,8 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
         const member = selected[i], next = selected[i + 1], action = actions[cursor++];
         const start = tokens[member.start].sourceStart;
         if (!action || selectedActionOrigin(action) !== member.origin || action.span.start !== start) return false;
+        if (requireDelimited && sharedTime && !i &&
+            !first.args.every(arg => arg.role !== AdviceArgumentRole.Time || action.args.indexOf(arg) >= 0)) return false;
         const end = next ? tokens[next.delimiter ?? next.start].sourceStart : tokens[limit - 1].sourceEnd;
         const locals = localHeads?.get(member.origin);
         const duration = localDurations?.get(member.origin);
