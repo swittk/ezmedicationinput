@@ -7,7 +7,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
-import { CALENDAR_EXCLUSION_TOKENS, CLOCK_LEAD_TOKENS, parseClockAt } from "../lexical-classes";
+import { CALENDAR_EXCLUSION_TOKENS, CLOCK_LEAD_TOKENS, clockRangeAt, parseClockAt } from "../lexical-classes";
 import { registeredActivityDayAt } from "./instruction-rules";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
 import { frameActionDefinition, parseQuantityArgument } from "../../instruction-graph";
@@ -661,7 +661,7 @@ function withholdingDoseTarget(
   const target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]> = {};
   let selectors: typeof target[] = [];
   const nominalSpans: Array<AdviceFrame["span"] & {
-    allowsSite: boolean; selectedNominal: boolean;
+    allowsSite: boolean; selectedNominal: boolean; permitsClockWindow: boolean;
     measuredEvent?: Pick<typeof target, "when" | "offset" | "offsetMin" | "offsetMax">;
   }> = [];
   const siteArguments: AdviceFrame["args"] = [];
@@ -704,6 +704,7 @@ function withholdingDoseTarget(
         }
       }
       nominalSpans.push({ ...span, allowsSite: argument.role !== AdviceArgumentRole.Time,
+        permitsClockWindow: argument.role === AdviceArgumentRole.Time || argument.conceptId === "medication-dose",
         selectedNominal: Boolean(argument.conceptId || argument.coding?.code || argument.i18n), measuredEvent });
     }
   }
@@ -791,6 +792,16 @@ function withholdingDoseTarget(
       // meridiem and registered suffix clocks keep their temporal meaning.
       const clock = parseClockAt(context.tokens, index, end);
       if (clock) {
+        const window = clockRangeAt(context.tokens, index, end, undefined, clock);
+        if (window) {
+          // The selected target contains a continuous time restriction.
+          // Discrete slots cannot represent either bound as a separate dose.
+          if (!span.permitsClockWindow || target.clockWindow || target.timeOfDay || selectors.length)
+            target.hasUnconsumedSource = true;
+          else target.clockWindow = { start: window.left.value, end: window.right.value, endInclusive: true };
+          index = window.end - 1;
+          continue;
+        }
         target.timeOfDay = [...new Set([...(target.timeOfDay ?? []), clock.value])];
         if (!selector) selectors.push(selector = {});
         if (!selector.timeOfDay) selector.timeOfDay = [];

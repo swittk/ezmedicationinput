@@ -1892,6 +1892,7 @@ function preferredRinseRole(relation: AdviceRelation | undefined): AdviceArgumen
 type RouteEndAt = (start: number, compound: boolean) => number | undefined;
 
 interface ActionArgumentParseContext {
+  boundedDose?: ReturnType<typeof boundedClockDoseNominal>;
   routeEndAt?: RouteEndAt;
   definition: ActionDefinition;
   parts: Lexeme[];
@@ -3483,6 +3484,56 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
 };
 /** A Clock can modify either side of a dose head. An overt conjunction
  * introduces a new nominal, whose meal modifier stays local to that head. */
+/** A complete clock interval can restrict an explicit dose noun on
+ * either side. Its internal link does not govern another argument. */
+function boundedClockDoseNominal(
+  parts: Lexeme[], start: number, limit: number, input: string, offset: number, options?: ParseOptions
+): { end: number; object: AdviceArgument } | undefined {
+  if (start >= limit) return;
+  const first = start + (INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[start])) ? 1 : 0);
+  if (first + 3 >= limit) return;
+  const point = parseClockAt(parts, first, limit);
+  const left = point && clockRangeAt(parts, first, limit, undefined, point);
+  // A time after the named dose may be a further boundary of the hold.
+  // It is not safe to treat it as a new amount or as a two-clock list.
+  if (point && !left) {
+    const head = first + point.tokens.length;
+    if (head + 2 >= limit || !RANGE_CONNECTORS.has(key(parts[head + 1])) ||
+        resolveMedicationInstructionConcept(key(parts[head]), options)?.code !== "medication-dose") return;
+    const right = parseClockAt(parts, head + 2, limit);
+    if (!right) return;
+    const end = head + 2 + right.tokens.length;
+    const text = sourceFor(parts, start, end, input);
+    return { end, object: argumentFromParts(parts, start, end, input, AdviceArgumentRole.Object, options) ??
+      { role: AdviceArgumentRole.Object, text } };
+  }
+  const head = left?.end ?? first;
+  if (head >= limit) return;
+  const after = head + 1;
+  const at = after + (after < limit && CLOCK_LEAD_TOKENS.has(key(parts[after])) ? 1 : 0);
+  const interval = left ?? clockRangeAt(parts, at, limit);
+  if (!interval) return;
+  const end = left ? after : interval.end;
+  const text = sourceFor(parts, start, end, input), span = rangeFor(parts, start, end, offset);
+  const supplied = (from: number, to: number) => options?.instructionConceptMap &&
+    (resolveMedicationInstructionConcept(sourceFor(parts, from, to, input), options) ??
+      resolveMedicationInstructionConcept(canonicalTokenRange(parts, from, to), options));
+  const exact = supplied(start, end) ?? (first > start ? supplied(first, end) : undefined);
+  if (exact?.role === AdviceArgumentRole.Object) {
+    return { end, object: { ...argumentFromConceptDefinition(exact, text), span } };
+  }
+  const noun = key(parts[head]), concept = resolveMedicationInstructionConcept(noun, options);
+  if (!DOSE_TARGET_SLOT_HEADS.has(noun) && concept?.code !== "medication-dose" &&
+      resolveMedicationInstructionConcept(noun)?.code !== "medication-dose") return;
+  if (exact || concept && concept.code !== "medication-dose" || supplied(left ? first : at, interval.end)) {
+    return { end, object: { role: AdviceArgumentRole.Object, text, span } };
+  }
+  const label = (clock: typeof interval.left) => clock.secondsSpecified ? clock.value : clock.value.slice(0, 5);
+  const i18n = clockDoseSlotLabels(label(interval.left) + "–" + label(interval.right));
+  return { end, object: { role: AdviceArgumentRole.Object, conceptId: "medication-dose", text,
+    normalized: i18n.en, i18n, span } };
+}
+
 function clockDoseNominal(
   c: ActionArgumentParseContext, end: number, labels: Record<string, string>
 ): AdviceArgument | undefined {
@@ -3564,7 +3615,8 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       const plain = nominalEnd === words.length && slot.timing && !slot.restrictive &&
         slot.relation === c.relation;
       const clocked = !plain && related && event && relIndex + 1 + event.length === segmentEnd &&
-        dose && clockDoseNominal(c, durationIndex, { en: dose.display, ...dose.i18n });
+        dose && (c.boundedDose?.end === durationIndex ? c.boundedDose.object
+          : clockDoseNominal(c, durationIndex, { en: dose.display, ...dose.i18n }));
       if ((plain || clocked) && related && event && dose) {
         const eventEnd = relIndex + 1 + event.length;
         const quantity = measured.bound
@@ -3635,7 +3687,8 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   if (localTime) localTime.relation = c.relation;
   let localTimes: AdviceArgument[] | undefined;
   let selectedDoseSlot: MedicationDoseSlotEventSelection | undefined;
-  if (!localTime && c.definition.argumentParserConfig?.medicationConditionEffect) {
+  const boundedDose = c.boundedDose?.end === objectEnd ? c.boundedDose.object : undefined;
+  if (!boundedDose && !localTime && c.definition.argumentParserConfig?.medicationConditionEffect) {
     selectedDoseSlot = {};
     const words = parts.slice(argumentStart, objectEnd).map(key);
     const nominalEnd = medicationDoseSlotNominalEnd(words, options, false, selectedDoseSlot);
@@ -3692,10 +3745,10 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       (c.relation === AdviceRelation.After || c.relation === AdviceRelation.In))
     duration.relation ??= c.relation;
   if (duration && relationHasGrammarFeature(c.relation, "includeDuration")) duration.relation ??= c.relation;
-  let object = objectEnd > argumentStart
+  let object = boundedDose ?? (objectEnd > argumentStart
     ? argumentFromParts(parts, argumentStart, objectEnd, input,
       c.definition.argumentParser === "bare-duration" ? undefined : AdviceArgumentRole.Object, options)
-    : undefined;
+    : undefined);
   // Once a Time daughter has taken its own span, check just the selected
   // object. The dose slot must cover that whole daughter, including any
   // restrictor. A calendar elsewhere in the action cannot supply its event.
@@ -5331,8 +5384,11 @@ function buildActionFrame(
   const selectedDoseSlot: { time?: DoseSlotTimeCandidate } | undefined =
     isMedicationWithholdingHeadCandidate(definition, polarity === AdvicePolarity.Negate) ||
       definition.semanticClass === "repeat" && polarity !== AdvicePolarity.Negate ? {} : undefined;
+  const boundedDose = definition.argumentParserConfig?.medicationConditionEffect
+    ? boundedClockDoseNominal(parts, argumentStart, argumentLimit, input, offset, options) : undefined;
   const relationStart = definition.semanticClass === "repeat"
-    ? registeredArgumentEnd(parts, argumentStart, argumentLimit, input, options, AdviceArgumentRole.Object) : argumentStart;
+    ? registeredArgumentEnd(parts, argumentStart, argumentLimit, input, options, AdviceArgumentRole.Object)
+    : boundedDose?.end ?? argumentStart;
   const relIndex = relationIndex(parts, relationStart, argumentLimit, options, false,
     definition.argumentParser === "amount-material-destination", selectedDoseSlot);
   const rawRelation = relIndex >= 0
@@ -5416,7 +5472,7 @@ function buildActionFrame(
   const argumentParser = ACTION_ARGUMENT_PARSERS[definition.argumentParser ?? "default"] ??
     DEFAULT_ACTION_ARGUMENT_PARSER;
   const parsed = argumentParser({
-    routeEndAt, definition, parts, actionIndex, argumentStart,
+    routeEndAt, definition, parts, actionIndex, argumentStart, boundedDose,
     segmentEnd: semanticEnd,
     input, offset, options, polarity,
     relation, relIndex, relationTargetEnd, conditionalTail, relationTimes, accompaniment, amount, duration,

@@ -521,7 +521,7 @@ export type HpsgClosedInstructionCondition = HpsgInstructionConditionDaughter &
 /** A complete selected withholding head owns this exact medication-target nominal. */
 export interface HpsgInstructionWithholdingDaughter {
   frame: AdviceFrame;
-  target: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]>;
+  target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>;
   /** A complete directional weekday licenses local calendar advice, not a conditional dose target. */
   calendarAdviceOnly?: true;
   /** Retain the actual medication Action/Time without licensing any executable target. */
@@ -616,7 +616,11 @@ export interface HpsgClinicalAdjunctFeature {
   withholding?: { antecedent: MedicationCondition; frames: readonly AdviceFrame[] };
   /** Day-domain meaning retained separately for typed anaphoric complements. */
   calendarDayCondition?: MedicationCondition;
-  conditionTarget?: CanonicalClinicalAdjuncts["conditionTarget"];
+  conditionTarget?: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]> & {
+    /** An interval restricts already stated recipient clocks. The selected
+     * action retains its complete wording even if no recipient can bind it. */
+    clockWindow?: HpsgScheduleFeature["clockWindow"];
+  };
   excludedDates?: string[];
   excludedWeekdays?: FhirDayOfWeek[];
   /** Actual connector daughter between adjacent authored instruction programs. */

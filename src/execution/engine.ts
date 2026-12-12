@@ -7789,6 +7789,10 @@ function measuredTargetClock(one: CanonicalAdministration, options: NextDueDoseO
  * cannot be assigned by choosing one of the scheduled occurrences. */
 function requiresDueAllocation(one: CanonicalAdministration): boolean {
   const target = one.conditionTarget;
+  // An unresolved prohibition against an explicit standing clock cannot
+  // be treated as an unconditional administration or a permanent skip.
+  if (target?.timeOfDay?.length && !target.condition &&
+      !target.excludedWeekdays?.length && !target.excludedDates?.length) return true;
   return !!(target?.durationBounded || target?.condition && (target.excludedWeekdays?.length ||
     target.timeOfDay?.length && target.when?.length &&
       (target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined)));

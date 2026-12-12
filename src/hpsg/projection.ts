@@ -327,7 +327,10 @@ function applyClinicalAdjunct(
   // The selected constituent already owns these facts and their scope.
   // Projection preserves that decision even when its administration is elliptical.
   if (adjunct.conditionTarget) {
-    clinical.conditionTarget = adjunct.conditionTarget;
+    // An unbound interval remains on its Action. The wire target collection
+    // can express discrete selected positions only.
+    const { clockWindow, ...target } = adjunct.conditionTarget;
+    clinical.conditionTarget = clockWindow ? target : adjunct.conditionTarget;
     // A complete domain can rule out every recipient while retaining the
     // unresolved reference and its condition. That still needs a warning.
     // An active withholding antecedent may instead scope a separate fallback.

@@ -13,7 +13,7 @@ import { prnAt } from "./rules/prn-rules";
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt } from "./constructions";
 import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
-import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
+import { sameScalarTargetDose, statedWindowClocks } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
@@ -5419,16 +5419,40 @@ function anatomicalCalendarTargetMatches(target: SelectedCalendarTarget, recipie
 
 type SelectedCalendarTarget = NonNullable<NonNullable<HpsgSynsem["cont"]["clinicalAdjunct"]>["conditionTarget"]>;
 
+function bindWindowRecipient(value: HpsgUtterance, adjunct: HpsgSign): HpsgSign {
+  const clinical = adjunct.synsem.cont.clinicalAdjunct, pending = clinical?.conditionTarget;
+  if (!pending?.clockWindow || value.members.length !== 1 || value.members[0].choice ||
+      value.members[0].allowance || value.members[0].daughters?.length) return adjunct;
+  const times = statedWindowClocks(pending, value.members[0].synsem);
+  const { clockWindow, ...target } = pending;
+  if (times?.length) target.timeOfDay = times;
+  else target.hasUnconsumedSource = true;
+  // Selecting a scheduled position establishes eligibility. Its point
+  // does not express the whole interval on the authored withholding action.
+  const scopedAdministrations = adjunct.synsem.cont.scopedAdministrations?.map(scope => {
+    const prior = scope.condition.boundWithholdingActions;
+    if (!prior?.length) return scope;
+    const complete = prior.filter(frame => !target.sourceActionRanges?.some(range =>
+      range.start === frame.span.start && range.end === frame.span.end));
+    return complete.length === prior.length ? scope : { ...scope,
+      condition: { ...scope.condition, boundWithholdingActions: complete.length ? complete : undefined } };
+  });
+  const synsem = { ...adjunct.synsem, cont: { ...adjunct.synsem.cont, scopedAdministrations,
+    clinicalAdjunct: { ...clinical!, conditionTarget: target } } };
+  return { ...adjunct, synsem,
+    fs: { ...adjunct.fs, features: { ...adjunct.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+}
+
 /** Complete selected event/quantifier nominals refine calendar members, not source text. */
 function eventCalendarTargets(sign: HpsgSign): readonly SelectedCalendarTarget[] | undefined {
   const target = sign.synsem.cont.clinicalAdjunct?.conditionTarget;
   if (!target) return undefined;
-  const targets = target.members ?? [target];
+  const targets: readonly SelectedCalendarTarget[] = target.members ?? [target];
   return targets.length && targets.every(value => !value.members &&
     !value.hasUnconsumedSource && !value.durationBounded && !value.allocationUnresolved && !value.condition &&
     (value.excludedWeekdays?.length || value.excludedDates?.length) &&
     (value.quantifier === "both" && !value.when?.length && !value.timeOfDay?.length && !value.clockRanges?.length ||
-      !value.quantifier && (value.when?.length || value.timeOfDay?.length || value.clockRanges?.length ||
+      !value.quantifier && (value.clockWindow || value.when?.length || value.timeOfDay?.length || value.clockRanges?.length ||
         selectedMedicationCalendarTarget(value, sign.synsem))))
     ? targets : undefined;
 }
@@ -6176,22 +6200,6 @@ function closeUnresolvedClockTargets(value: HpsgUtterance): HpsgUtterance {
     }
   }
   return members ? { ...value, members } : value;
-}
-
-/** Compare only complete scalar daughters using the declared unit authority.
- * Authored values and units remain on their original Amount/target carriers. */
-function sameScalarTargetDose(
-  target: NonNullable<SelectedCalendarTarget["dose"]>, dose: NonNullable<HpsgSynsem["head"]["dose"]>
-): boolean | undefined {
-  if (target.value === undefined || dose.value === undefined || !target.unit || !dose.unit ||
-      target.range || target.comparator || target.defaulted || dose.range || dose.comparator && dose.comparator !== "~" ||
-      dose.defaulted || dose.clinicalQuantity || dose.divisionCount !== undefined) return undefined;
-  const value = convertQuantityValue(target.value, target, dose);
-  if (value === null) return undefined;
-  // An unqualified nominal can name the stated amount of an approximate
-  // dose across compatible units. It supplies no tolerance for other values.
-  if (sameConvertedQuantityValue(value, dose.value, target, dose)) return true;
-  return dose.comparator ? undefined : false;
 }
 
 /** A withholding nominal names a recipient. The dose may be a lexical
@@ -12729,6 +12737,8 @@ function extend(
     ((adjunct.type === "utterance-adjunct-phrase" || pendingConditionalTarget(adjunct.synsem) || calendarAdjunct) &&
       (administration(phrase) || markedInstructionWarning(adjunct) && independentInstructionBody(phrase)) ? utterance(phrase) : undefined);
   if (!value || adjunct.synsem.cont.utterance || marker(adjunct) || administration(adjunct)) return undefined;
+  if (adjunct.synsem.cont.clinicalAdjunct?.conditionTarget?.clockWindow)
+    adjunct = bindWindowRecipient(value, adjunct);
   const closure = selectedDirectiveClosure(adjunct), method = adjunct.synsem.head.method;
   // A preceding administration head can select the compound as its actual
   // complement. Every completed member must close that head's full authored

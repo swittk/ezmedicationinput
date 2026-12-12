@@ -1,3 +1,4 @@
+import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { parseQuantityArgument } from "../instruction-action-parser";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { canPlanNativeUnification } from "./native-unification-context";
@@ -5533,6 +5534,77 @@ interface UnifiedAdjunctState {
   instructionSupports: HpsgSynsem["valence"]["instructionSupports"];
 }
 
+/** Compare only complete scalar daughters using the declared unit authority.
+ * Authored values and units remain on their original Amount/target carriers. */
+export function sameScalarTargetDose(
+  target: NonNullable<NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>["dose"]>, dose: NonNullable<HpsgSynsem["head"]["dose"]>
+): boolean | undefined {
+  if (target.value === undefined || dose.value === undefined || !target.unit || !dose.unit ||
+      target.range || target.comparator || target.defaulted || dose.range || dose.comparator && dose.comparator !== "~" ||
+      dose.defaulted || dose.clinicalQuantity || dose.divisionCount !== undefined) return undefined;
+  const value = convertQuantityValue(target.value, target, dose);
+  if (value === null) return undefined;
+  // An unqualified nominal can name the stated amount of an approximate
+  // dose across compatible units. It supplies no tolerance for other values.
+  if (sameConvertedQuantityValue(value, dose.value, target, dose)) return true;
+  return dose.comparator ? undefined : false;
+}
+
+/** A window selects existing positions only. Every eligible clock must
+ * be witnessed by the selected administration, including the governor. */
+export function statedWindowClocks(
+  target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>, member: HpsgSynsem
+): string[] | undefined {
+  const window = target.clockWindow, { dose, schedule } = member.head;
+  if (window ? window.start === window.end || !!target.timeOfDay : target.timeOfDay?.length !== 1) return;
+  if (target.members ||
+      target.clockRanges || target.when || target.site || target.quantifier || target.hasUnconsumedSource ||
+      !dose || dose.defaulted || dose.attachmentClass === "procedure" || !schedule?.timeOfDay?.length ||
+      schedule.when?.length || schedule.activityTiming?.length || schedule.clockWindow ||
+      schedule.eventWindow || schedule.eventAlternatives?.length ||
+      target.dose && sameScalarTargetDose(target.dose, dose) !== true) return;
+  const binding = dose.actionBinding, owner = binding && selectedActionOrigin(binding.administration ?? binding.frame);
+  if (!owner || !schedule.timeOfDay.every(time => member.valence.temporal?.clocks?.some(clock =>
+      clock.selectedScope === "administration" && clock.owner && selectedActionOrigin(clock.owner) === owner &&
+      clock.values.indexOf(time) >= 0 && clock.arguments?.some(argument =>
+        argument.role === AdviceArgumentRole.Time && argument.normalized === time)))) return;
+  return schedule.timeOfDay.filter(time => {
+    if (!window) return target.timeOfDay![0] === time;
+    const after = time >= window.start, before = time < window.end || window.endInclusive && time === window.end;
+    return window.start < window.end ? after && before : after || before;
+  });
+}
+
+/** Two selected Actions disagree on an explicitly scheduled position.
+ * The imperative has no date or guard to resolve the exception. Keep its
+ * target for review without creating a recurrent or permanent omission. */
+function conflictingStandingClock(
+  owner: HpsgSynsem, warning: HpsgSynsem
+): HpsgClinicalAdjunctFeature["conditionTarget"] {
+  const selected = warning.valence.instructionWithholding;
+  const clinical = warning.cont.clinicalAdjunct;
+  if (!selected || warning.head.dose || warning.valence.instructionCondition ||
+      warning.cont.guard || warning.cont.condition || clinical && (!clinical.programBoundary?.implicit ||
+        clinical.conditionTarget || clinical.condition || clinical.localRanges.length || clinical.evidence.length) ||
+      warning.cont.scopedAdministrations?.length || owner.valence.prn || owner.cont.guard ||
+      !owner.head.schedule?.timeOfDay?.length || !owner.head.dose?.actionBinding) return;
+  const binding = owner.head.dose.actionBinding;
+  const administration = binding.administration ?? binding.frame;
+  for (const daughter of selected) {
+    const { frame, target } = daughter;
+    if (daughter.requiresNegation || daughter.adviceOnly || daughter.calendarAdviceOnly ||
+        target.excludedDates || target.excludedWeekdays || target.durationBounded ||
+        target.condition || frame.modality || frame.span.start < administration.span.end ||
+        frame.args.some(argument => argument.role === AdviceArgumentRole.Duration) ||
+        !warning.valence.instructionActions?.some(action =>
+          selectedActionOrigin(action) === selectedActionOrigin(frame))) continue;
+    const times = statedWindowClocks(target, owner);
+    if (!times?.length) continue;
+    const { clockWindow, ...facts } = target;
+    return { ...facts, timeOfDay: times, sourceActionRanges: [frame.span], allocationUnresolved: true };
+  }
+}
+
 /** A complete unresolved Time can remain medication-withholding advice.
  * The actual preceding measured Dose licenses the omitted medication target;
  * the unresolved qualifier contributes no executable condition or calendar. */
@@ -5649,6 +5721,11 @@ function unifyClinicalAdjunctsAndCoordination(
   if (calendarWithholding?.adjunct) {
     clinicalAdjunct = mergeClinicalAdjunct(clinicalAdjunct, calendarWithholding.adjunct);
     if (!clinicalAdjunct) return undefined;
+  }
+  if (dose && schedule?.timeOfDay?.length && !clinicalAdjunct?.conditionTarget &&
+      !clinicalAdjunct?.condition && !condition && !prn && !calendarWithholding) {
+    const conflict = conflictingStandingClock(left, right);
+    if (conflict) clinicalAdjunct = { localRanges: [], evidence: [], ...clinicalAdjunct, conditionTarget: conflict };
   }
   schedule = selectCalendarRestriction(schedule, clinicalAdjunct, constraints);
   const scopedWithholding = calendarWithholding?.frames ?? clinicalAdjunct?.withholding?.frames;
