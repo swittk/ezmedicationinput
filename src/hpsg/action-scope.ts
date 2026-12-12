@@ -1670,18 +1670,20 @@ export function boundProcedureLink(
 ): TextRange | undefined {
   if (frames.length !== 2 || target.valence.instructionActions?.length !== 2 ||
       target.cont.scopedAdministrations?.length) return;
-  const [preparation, administration] = frames;
+  const [left, right] = frames;
   const links = target.valence.instructionCoordinations, relations = target.cont.instructionRelations;
   const binding = target.head.dose?.actionBinding;
+  const trailing = alternative && binding && (binding.administration ?? binding.frame) === left;
+  const preparation = trailing ? right : left, administration = trailing ? left : right;
   const sequence = !links?.length && (view?.relationSlots ?? relations?.length) === 1
     ? view ? view.relationAtSlot(0) : relations![0] : undefined;
   const edge = links?.length === 1 && links[0].coordination === (alternative ? "disjunction" : "conjunction") &&
-      (preposed || !links[0].implicit) && links[0].left === preparation && links[0].right === administration
+      (preposed || !links[0].implicit) && links[0].left === left && links[0].right === right
     ? links[0] : sequence?.kind === AdviceRelation.Then && !sequence.implicit &&
-      sequence.from.action === preparation && sequence.to.action === administration
+      !alternative && sequence.from.action === left && sequence.to.action === right
     ? sequence : undefined;
   return edge && binding && !binding.preparation &&
-    preparation.span.end <= edge.sourceRange.start && edge.sourceRange.end <= administration.span.start &&
+    left.span.end <= edge.sourceRange.start && edge.sourceRange.end <= right.span.start &&
     preparation.force === AdviceForce.Sequence && !preparation.polarity && !preparation.modality &&
     administration === (binding.administration ?? binding.frame) && !administration.polarity && !administration.modality &&
     administration.args.indexOf(binding.argument) >= 0 &&

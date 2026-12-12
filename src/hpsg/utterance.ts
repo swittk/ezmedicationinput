@@ -182,6 +182,9 @@ function prnRepeatOperand(sign: HpsgSign, allowGuard = true): boolean {
     !hasScheduleKeys(head.schedule, CADENCE) && closed(sign);
 }
 
+function instructionAlternativeOperand(sign: HpsgSign): boolean {
+  return prnRepeatOperand(sign) || !!durationProcedure(sign.synsem) && closed(sign);
+}
 function leadingInstructionAlternative(sign: HpsgSign, link: HpsgUtterance["pending"]): boolean {
   if (link?.kind !== "alternative" || link.condition || link.implicit || sign.span.start !== 0) return false;
   return !sign.synsem.head.schedule && prnRepeatOperand(sign, false) ||
@@ -9410,7 +9413,7 @@ function join(
   const next = rightValue.members[0];
   if (connective.kind === "alternative" && durationProcedure(left.synsem)) {
     if (!measuredAdministrationOwner(next.synsem)) return undefined;
-    const selected = selectedProcedureAlternative(left, right, next.synsem, connective.sourceRange, context.deps);
+    const selected = selectedProcedureAlternative(left, right, next.synsem, connective.sourceRange.start, context.deps);
     if (!selected) return undefined;
     prior = changedMember(prior, selected);
     leftValue = { ...leftValue, members: [prior] };
@@ -9750,7 +9753,19 @@ function join(
     if (measured) successor = changedMember(successor, publishSelectedActionOccurrences(
       successor.synsem, successor.synsem.head.method, [measured]));
   }
-  const eventEllipsis = !repeatChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
+  // A complete procedure is an independent instruction in either
+  // position. Only an elliptical Event can obtain its head from its peer.
+  const procedureChoice = connective.kind === "alternative" && !connective.implicit && !condition &&
+    durationProcedure(successor.synsem);
+  if (procedureChoice) {
+    if (!measuredAdministrationOwner(predecessor.synsem)) return undefined;
+    const selected = selectedProcedureAlternative(memberSigns.get(successor)!, memberSigns.get(predecessor)!,
+      predecessor.synsem, successor.sourceRange.end, context.deps);
+    if (!selected) return undefined;
+    successor = changedMember(successor, selected);
+  }
+  const instructionChoice = repeatChoice || !!procedureChoice;
+  const eventEllipsis = !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
   const weekdayPair = eventEllipsis && (connective.kind === "coordination" ||
     timeAlternative && predecessor.synsem.cont.clinicalAdjunct?.excludedWeekdays?.length) &&
     pairedWeekdayPositions(predecessor.synsem, successor.synsem);
@@ -9826,7 +9841,7 @@ function join(
   // Amount and Time remain the right daughter's values.
   for (let index = 0; index < rightMembers.length; index++) {
     const antecedent = index ? rightMembers[index - 1] : predecessor;
-    if (repeatChoice && index === 0) continue;
+    if (instructionChoice && index === 0) continue;
     rightMembers[index] = (additionEllipsis || rateCadence) && index === 0
       ? selectSequenceAmount(rightMembers[index], [], predecessor)
       : alternativeSlot && index === 0 && rightMembers[index].synsem.valence.instructionCondition
@@ -9905,7 +9920,7 @@ function join(
     // this newly bound Amount and its own Clock keep a later cadence local.
     // A Repeat alternative can select a following cadence for its
     // own predicate, even when both branches omit their Method.
-    if (!condition && !alternativeSlot && !calendarAmountEllipsis && !repeatChoice && sharedCadenceHead(predecessor, donor) &&
+    if (!condition && !alternativeSlot && !calendarAmountEllipsis && !instructionChoice && sharedCadenceHead(predecessor, donor) &&
         !(connective.kind === "alternative" && indicationBetweenAmounts(predecessor, rightMembers[0])))
       cadenceDonor = donorIndex;
     // Only the actual cadence daughter licenses this fronted shared scope.
@@ -10973,6 +10988,10 @@ function extend(
   // An explicit repeat selects its own following measured Event before
   // distribution. The standing cadence is not another target for that Event.
   const adjacent = value.members[edge].synsem;
+  // An undosed alternative has its own local Time slot. The
+  // procedure must select its cadence before the choice closes.
+  if (headSide === "left" && value.members[edge].choice && durationProcedure(adjacent) &&
+      scheduleAdjunct(adjunct)) return undefined;
   // A predicate must select its Repeat before an omitted Amount can
   // be supplied. A lexical guard cannot reopen an ordered point.
   if (headSide === "left" && (adjunct.synsem.valence.instructionCondition || adjunct.synsem.valence.prn ||
@@ -12613,7 +12632,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       acceptsMarker: (isAdministration || eventFragment(sign) || timedRecipientFragment(sign) ? 8 : 0) |
         (indexedAddition(sign) ? 16 : 0) | (nextDayFragment(sign) ? 5 : 0) |
         (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || measuredActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
-        (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || prnRepeatOperand(sign) || alternativeTiming(sign) ? 2 : 0) |
+        (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ? 2 : 0) |
         (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) ? 4 : 0),
       adjunct: !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
         (sign.type === "utterance-adjunct-phrase" || Boolean(pendingConditionalTarget(sign.synsem)) || generalEventOperandClosed(sign)),
@@ -12816,7 +12835,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
         (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) || measuredActivityTime(right) || independentClockTime(right)) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right) || bareEventFragment(right) ||
-          alternativeTiming(right) || !connective.implicit && !connective.condition && prnRepeatOperand(right)) ||
+          alternativeTiming(right) || !connective.implicit && !connective.condition && instructionAlternativeOperand(right)) ||
         connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right) || elapsedRepeatPoint(right) || additionSequenceFragment(right)) ||
         right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {
       const body = utterance(right);
