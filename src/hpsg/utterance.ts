@@ -450,26 +450,34 @@ function elapsedRepeatPoint(sign: HpsgSign): AdviceFrame | undefined {
   return selectsElapsedAmount(sign, action) ? action : undefined;
 }
 
-/** A measured Repeat with an independent schedule can realize one
- * administration. Its entire nominal must be the selected Dose and
- * a following Time must be local to this daughter. An argument such
- * as a product, site or unbound Time still needs a separate action. */
-function scheduledRepeatHead(sign: HpsgSign, context: HpsgClauseContext): AdviceFrame | undefined {
+/** The entire direct nominal must be a selected Dose and its
+ * recurrence must follow that nominal inside the same daughter.
+ * Ordering two administrations preserves any provider-owned action. */
+function scheduledRepeatHead(sign: HpsgSign): AdviceFrame | undefined {
   const { head, valence, cont } = sign.synsem, schedule = head.schedule;
   if (!schedule?.sourceRanges?.length || schedule.attachmentClass === "procedure" ||
-      !head.dose || head.dose.actionBinding || head.method || valence.relativeInterval || valence.site ||
+      !head.dose || head.method || valence.relativeInterval || valence.site ||
       valence.instructionActions?.length !== 1 || cont.scopedAdministrations?.length) return;
   const action = valence.instructionActions[0];
-  if (action.force !== AdviceForce.Sequence || action.modality ||
+  if (action.predicate.semanticClass !== "repeat" || action.force !== AdviceForce.Sequence || action.modality ||
       action.polarity === AdvicePolarity.Negate || action.args.length !== 1 ||
       action.span.start !== sign.tokens[0].sourceStart || action.args[0].span?.end !== action.span.end ||
-      !matchesRepeatNominal(sign.synsem, action.args[0], sign) ||
+      head.dose.actionBinding && measuredRepeatBinding(sign.synsem)?.frame !== action ||
+      !matchesRepeatNominal(sign.synsem, action.args[0], sign, true) ||
       !schedule.sourceRanges.some(range => action.span.end <= range.start &&
         range.end <= sign.tokens[sign.tokens.length - 1].sourceEnd)) return;
+  return soleRepeatDirective(sign, action);
+}
+
+/** Only an otherwise unresolved direct nominal can be realized
+ * entirely by the administration. Keep coded Objects and bound
+ * provider Amounts on their own instruction graph. */
+function realizedRepeat(sign: HpsgSign, action: AdviceFrame, context: HpsgClauseContext): AdviceFrame | undefined {
+  if (sign.synsem.head.dose?.actionBinding || hasAdviceArgumentFacts(action.args[0])) return;
   const definition = context.options?.instructionActionMap && frameActionDefinition(action, context.options);
   if (definition && (definition.acceptsAmount === false || definition.definesDose ||
       definition.argumentParserConfig?.directObjectRole || definition.argumentParserConfig?.directObjectCategory)) return;
-  return soleRepeatDirective(sign, action);
+  return action;
 }
 
 function selectsElapsedAmount(sign: HpsgSign, action: AdviceFrame): boolean {
@@ -483,7 +491,7 @@ function matchesElapsedNominal(s: HpsgSynsem, action: AdviceFrame, sign: HpsgSig
 }
 
 function matchesRepeatNominal(
-  { head, valence }: HpsgSynsem, object: AdviceArgument, sign: HpsgSign
+  { head, valence }: HpsgSynsem, object: AdviceArgument, sign: HpsgSign, orderingOnly = false
 ): boolean {
   // The separate Amount daughter must match the whole direct nominal.
   // A registered Object retains independent meaning.
@@ -492,7 +500,7 @@ function matchesRepeatNominal(
       head.dose.value === undefined && !head.dose.range) return false;
   if (object.role === AdviceArgumentRole.Amount)
     return head.dose.attachmentClass !== "procedure" && head.dose.actionBinding?.argument === object;
-  return range?.length === 1 && object.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(object) &&
+  return range?.length === 1 && object.role === AdviceArgumentRole.Object && (orderingOnly || !hasAdviceArgumentFacts(object)) &&
     object.span.start === range[0].start && (object.span.end === range[0].end ||
       selectedUnitPeriod(sign, head.dose.unit, object.span.end, range[0].end));
 }
@@ -10312,6 +10320,8 @@ function join(
   // A complete measured Repeat selects the preceding Immediate as
   // its first point. Its own fixed interval orders the administrations
   // even when the connective alone leaves their order unspecified.
+  // An independent provider PRN has a guard on the action itself.
+  // It does not select the preceding point as its interval origin.
   const intervalRepeat = nextSchedule?.period && priorSchedule?.when?.[0] === EventTiming.Immediate &&
     (connective.kind === "coordination" || connective.kind === "independent") && !connective.condition &&
     next.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "repeat" &&
@@ -10330,12 +10340,14 @@ function join(
     // An adjacent open condition must select its own target before
     // a provisional measured reading can supply a sequence boundary.
     !intrinsicConditionMarkerAt(context, memberSigns.get(next)!.span.end) &&
-    scheduledRepeatHead(memberSigns.get(next)!, context);
-  const realized = intervalRepeat || !condition && (point ? unboundedPoint(successor) && point :
+    scheduledRepeatHead(memberSigns.get(next)!);
+  const scheduled = intervalRepeat || !condition && !point &&
     successor.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "repeat" &&
     !predecessor.choice && !successor.choice && predecessor.synsem.head.dose?.unit &&
     (connective.kind === "sequence" || connective.kind === "coordination" && connective.implicit) &&
-    scheduledRepeatHead(memberSigns.get(successor)!, context));
+    scheduledRepeatHead(memberSigns.get(successor)!);
+  const realized = scheduled ? realizedRepeat(memberSigns.get(successor)!, scheduled, context)
+    : !condition && point && unboundedPoint(successor) && point;
   if (realized) {
     // The repeated administration realizes the complete selected head,
     // whether timed by its elapsed delay or by its own schedule.
