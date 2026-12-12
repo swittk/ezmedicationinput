@@ -482,12 +482,21 @@ function elapsedRepeatPoint(sign: HpsgSign): AdviceFrame | undefined {
 function scheduledRepeatHead(sign: HpsgSign): AdviceFrame | undefined {
   const { head, valence, cont } = sign.synsem, schedule = head.schedule;
   if (!schedule?.sourceRanges?.length || schedule.attachmentClass === "procedure" ||
-      !head.dose || head.method || valence.relativeInterval || valence.site ||
+      !head.dose || head.method || valence.relativeInterval ||
       valence.instructionActions?.length !== 1 || cont.scopedAdministrations?.length) return;
-  const action = valence.instructionActions[0];
+  const action = valence.instructionActions[0], site = valence.site;
+  // An overt Site can close the same measured head. Both the direct
+  // nominal and the actual anatomical daughter must be accounted for.
+  const ownSite = site?.actionOwner === action;
+  if (site && !ownSite && (site.actionOwner || site.attachmentClass === "procedure" ||
+      !site.range || site.range.start < action.span.end)) return;
+  if (ownSite && (!site.range || !site.coding?.code ||
+      action.args[1]?.role !== AdviceArgumentRole.Site || !action.args[1].span ||
+      action.args[1].span.start > site.range.start || site.range.end !== action.span.end ||
+      !codingEquivalent(site.coding, action.args[1].coding))) return;
   if (action.predicate.semanticClass !== "repeat" || action.force !== AdviceForce.Sequence || action.modality ||
-      action.polarity === AdvicePolarity.Negate || action.args.length !== 1 ||
-      action.span.start !== sign.tokens[0].sourceStart || action.args[0].span?.end !== action.span.end ||
+      action.polarity === AdvicePolarity.Negate || action.args.length !== (ownSite ? 2 : 1) ||
+      action.span.start !== sign.tokens[0].sourceStart || action.args[action.args.length - 1].span?.end !== action.span.end ||
       head.dose.actionBinding && measuredRepeatBinding(sign.synsem)?.frame !== action ||
       !matchesRepeatNominal(sign.synsem, action.args[0], sign, true) ||
       !schedule.sourceRanges.some(range => action.span.end <= range.start &&
@@ -661,7 +670,30 @@ function closeSequenceAmounts(value: HpsgUtterance): HpsgUtterance | undefined {
   if (value.pending) return value;
   let members = value.members;
   for (const link of value.links) {
-    const predecessor = members[link.from], target = members[link.to];
+    const predecessor = members[link.from];
+    let target = members[link.to];
+    // Head ellipsis can compose before all the preceding conjuncts
+    // have joined. An omitted Site needs agreement across the entire
+    // selected predecessor phase. An overt Site is a distinct daughter.
+    const site = target.synsem.valence.site;
+    const priorSite = predecessor.synsem.valence.site;
+    if (link.kind === "sequence" && link.phaseBoundary && site && priorSite &&
+        (site === priorSite || site.range && site.range === priorSite.range) &&
+        target.synsem.head.dose && (target.synsem.valence.prn ||
+          target.synsem.valence.instructionActions?.some(action => action.predicate.semanticClass === "repeat"))) {
+      for (let index = link.from - 1; index >= 0 && members[index].phase === predecessor.phase; index--) {
+        const prior = members[index];
+        if (!compatibleSequenceBranch(target, prior)) continue;
+        const other = prior.synsem.valence.site;
+        if (site === other || site.coding?.code && codingEquivalent(site.coding, other?.coding) &&
+            other && other.administrationTargetCount === site.administrationTargetCount) continue;
+        const changed = members.slice();
+        target = changedMember(target, { ...target.synsem, valence: { ...target.synsem.valence, site: undefined } });
+        changed[link.to] = target;
+        members = changed;
+        break;
+      }
+    }
     if (!link.prnAmountEllipsis && (link.kind !== "sequence" || !link.phaseBoundary ||
         predecessor.choice || target.choice || !repeatsAdministration(predecessor.synsem, target.synsem))) continue;
     // A lexical IF with its own overt measured consequent cannot also
@@ -10872,7 +10904,10 @@ function join(
     // The repeated administration realizes the complete selected head,
     // whether timed by its elapsed delay or by its own schedule.
     const target = successor.synsem, schedule = target.head.schedule!;
-    successor = changedMember(successor, { ...target, head: { ...target.head,
+    const site = target.valence.site;
+    const valence = site && site.actionOwner === realized
+      ? { ...target.valence, site: { ...site, attachmentClass: "administration" as const } } : target.valence;
+    successor = changedMember(successor, { ...target, valence, head: { ...target.head,
       schedule: { ...schedule, sourceRanges: [...(schedule.sourceRanges ?? []), realized.span] } } });
   }
   const prnEllipsis = connective.kind === "sequence" && prnSequenceFragment(memberSigns.get(successor)!);
