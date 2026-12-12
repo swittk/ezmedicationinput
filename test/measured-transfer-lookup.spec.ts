@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, importCanonicalCourse, parseSig, parseSigAsync, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, parseSig, parseSigAsync, toFhirR5Dosages } from "../src";
 
 const source = "Pour 3 mL into a cup; apply to the wound twice daily";
 const order = [["cup", 17, 20], ["wound", 35, 40]];
@@ -23,7 +23,7 @@ it.each(["sync", "async"])("resolves the vessel before the target on one measure
     expect(rows[0].target?.coding?.[0]).toMatchObject({ code: "wound", system: "urn:clinic" });
     expect(rows[0].amounts?.[0].quantity).toMatchObject({ value: 3, unit: "mL" });
     expect(calculateTotalUnits({ dosage, from, orderedAt: from, timeZone: "UTC",
-      durationValue: 7, durationUnit: "d" })).toMatchObject({ totalUnits: 42, unit: "mL" });
+      durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 42, unit: "mL" });
     expect(JSON.stringify(dosage)).toBe(before);
   }
 });

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  AdvicePolarity, calculateTotalUnits, getInstructionActionLocaleAdapter, importCanonicalCourse,
+  AdvicePolarity, calculateTotalUnits, FhirPeriodUnit, getInstructionActionLocaleAdapter, importCanonicalCourse,
   nextDueDosesDetailed, parseSig, projectCanonicalCourse, registerInstructionActionLocaleAdapter,
   toFhirR5Dosages
 } from "../src/index";
@@ -38,7 +38,7 @@ it.each([
         timeZone: "UTC", limit: when.length, eventClock: { MORN: "08:00", EVE: "19:00", HS: "22:00" } };
       const times = nextDueDosesDetailed(input, query).map(d => new Date(d.time).toISOString().slice(11, 16));
       expect(times).toEqual(when.map(w => query.eventClock[w as keyof typeof query.eventClock]));
-      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: "d" }))
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 4 * when.length, unit: "mL" });
       expect(input).toStrictEqual(before);
     }
