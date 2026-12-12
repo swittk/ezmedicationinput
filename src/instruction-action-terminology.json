@@ -24,6 +24,7 @@
         "driving",
         "ขับรถ"
       ],
+      "activityAliases": ["driving"],
       "adviceClauseHead": true,
       "argumentParser": "default",
       "realizer": "default"
