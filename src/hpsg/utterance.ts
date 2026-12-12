@@ -4377,6 +4377,24 @@ function independentlyTimedRecipient(sign: HpsgSign): boolean {
   if (independentlyTimed(sign) &&
       frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span && arg.span.start >= verb.end))
     return true;
+  // A bound Activity can time an administration without a recurrence
+  // or an additional Time argument. Keep its Site and Event on that head.
+  if (site?.range && schedule.activityTiming?.length && cont.eventSelections?.length === 1) {
+    const event = cont.eventSelections[0], target = site.range;
+    const amount = binding?.argument.span;
+    const measured = amount && !binding.preparation && !binding.administration && !binding.nominal &&
+      binding.argument.quantity && binding.argument.role === AdviceArgumentRole.Amount &&
+      selectedActionOrigin(binding.frame) === selectedActionOrigin(frame) && frame.args.indexOf(binding.argument) >= 0 &&
+      target.end <= amount.start && amount.end <= event.source.start;
+    if (event.representation === "schedule" && event.owner && event.timing?.schedule.activityTiming?.length &&
+        selectedActionOrigin(event.owner) === selectedActionOrigin(frame) &&
+        target.end <= event.source.start && event.source.end === end &&
+        schedule.sourceRanges.every(range => range.start >= target.end) &&
+        frame.args.some(arg => arg.span && (arg.role === AdviceArgumentRole.Site &&
+          arg.span.start <= target.start && arg.span.end === target.end ||
+          arg.role === AdviceArgumentRole.Object && measured && arg.span.start === target.start &&
+          arg.span.end === amount.end))) return true;
+  }
   // An independently selected recurrence can be a complete adjunct
   // outside the action frame. Require the frame's actual Site argument
   // and its following recurrence on this same administration.
