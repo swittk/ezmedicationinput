@@ -1337,6 +1337,7 @@ function combineEventLeftWithClinicalRight(
   left: HpsgSign,
   right: HpsgSign,
   l: HpsgEventSyntax,
+  supply: number,
   acceptMother?: HpsgMotherAcceptance
 ): HpsgSign | undefined {
     // An overt final coordinator closes an adjacent list of actual bare
@@ -1507,15 +1508,10 @@ function combineEventLeftWithClinicalRight(
     // BEFORE/AFTER can select an already completed action constituent. Its
     // method, Amount, Site and Time remain inside that actual event daughter;
     // only the governing event phrase participates in the outer administration.
-    if ((l.kind === "head" && l.heads.length === 1 &&
-        (l.heads[0].relation === "before" || l.heads[0].relation === "after" || l.heads[0].relation === "without") ||
-        l.kind === "connector") &&
-        right.synsem.valence.instructionActions?.length === 1 &&
-        !right.synsem.cont.utterance?.pending &&
-        !right.synsem.valence.instructionCondition && !right.synsem.valence.opaqueInstruction &&
-        !right.synsem.cont.condition && !right.synsem.cont.scopedAdministrations?.length &&
+    if ((l.kind === "head" || l.kind === "connector") &&
+        (clinicalEventSlots(l) & supply & (EventSlot.Action | EventSlot.Activity | EventSlot.Conjunct)) &&
         new Set(right.consumedTokenIndices).size === right.span.end - right.span.start) {
-      const action = right.synsem.valence.instructionActions[0];
+      const action = right.synsem.valence.instructionActions![0];
       const range = sourceRange(context, right.span.start, right.span.end);
       const temporal = right.synsem.valence.temporal;
       const recurrences = temporal?.recurrenceRanges, clocks = temporal?.clocks;
@@ -1620,23 +1616,7 @@ function combineEventLeftWithClinicalRight(
         action.args.some(argument => argument.span?.start === right.tokens[index + 1]?.sourceStart &&
           Boolean(argument.relation ?? action.relation) &&
           (argument.relation ?? action.relation) === resolveActionRelationSurface(normalizeTokenLower(token))));
-      const ownsAuthoredSite = !action.args.some(argument => argument.role === AdviceArgumentRole.Site) &&
-        !(selectedSite?.coding || selectedSite?.spatialRelation?.targetCoding ||
-          selectedSite?.coordination || selectedSite?.routeHint ||
-          selectedSite?.range && right.synsem.head.route?.sourceRange &&
-            right.synsem.head.route.sourceRange.start <= selectedSite.range.start &&
-            selectedSite.range.end <= right.synsem.head.route.sourceRange.end) ||
-        selectedSite?.actionOwner && selectedActionOrigin(selectedSite.actionOwner) === selectedActionOrigin(action);
-      const directive = right.synsem.valence.instructionDirectives?.find(value =>
-        selectedActionOrigin(value.frame) === selectedActionOrigin(action));
-      const independent = l.kind === "connector" && l.coordination === "conjunction" &&
-        (directive?.implicitComplement || action.args.some(argument =>
-          [AdviceArgumentRole.Object, AdviceArgumentRole.Theme, AdviceArgumentRole.Substance,
-            AdviceArgumentRole.Site, AdviceArgumentRole.Container].indexOf(argument.role) >= 0 &&
-          argument.conceptId !== "product" && argument.conceptId !== "medication-dose" &&
-          argument.conceptId !== "medication-administration"));
-      const activity = directive?.activityForm === "nonfinite" ||
-        directive?.activityForm === "dual-use" && !independent;
+      const activity = !!(supply & EventSlot.Activity);
       const without = l.kind === "head" && l.heads[0].relation === "without";
       // A bare Activity's selected external Event cannot prove that this
       // nominal already owns the following regimen tail. Its lexical head
@@ -1647,8 +1627,7 @@ function combineEventLeftWithClinicalRight(
           event.owner === action && origin.span.end <= event.source.start && event.source.end === range.end &&
           event.arguments?.length && event.arguments.every(argument => action.args.indexOf(argument) >= 0));
       if (l.kind === "head" && !without && measured && activity && binding?.frame === action &&
-          action.polarity !== AdvicePolarity.Negate && action.span.start === range.start &&
-          action.span.end > range.end && completeSource && ownsAuthoredSite && clocks?.length &&
+          action.span.end > range.end && completeSource && clocks?.length &&
           clocks[clocks.length - 1].sourceRange.end === range.end &&
           (!coordination && clocks.length === 1 || alternativeTime)) {
         const clock = clocks[0], first = clock.arguments?.[0]?.span;
@@ -1668,9 +1647,8 @@ function combineEventLeftWithClinicalRight(
           });
       }
       if (alternativeTime && alternativeTime.argument.span!.end > range.end) return undefined;
-      if ((without || l.kind === "connector" ? activity : action.polarity !== AdvicePolarity.Negate) &&
-          (!coordination || clockCoordination) && !(externalActivityEvent && (without || l.kind === "connector")) &&
-          action.span.start === range.start && completeEnd && completeSource && ownsAuthoredSite) {
+      if ((!coordination || clockCoordination) && !(externalActivityEvent && (without || l.kind === "connector")) &&
+          completeEnd && completeSource) {
         const text = source(context, right.span.start, right.span.end);
         let args = action.args;
         const retainTime = (selected: AdviceArgument): void => {
@@ -1864,9 +1842,9 @@ function combineEventNonHeadNominal(
     // A selected activity keeps its own material complement. The temporal
     // governor selects this complete daughter, so its internal WITH cannot
     // become a medication accompaniment or preserve a shorter event schedule.
-    if (l.kind === "nominal" && (l.nominal.kind === "activity" ||
+    if (l.kind === "nominal" && r.kind === "phrase" && (l.nominal.kind === "activity" ||
         l.nominal.kind === "opaque" && !l.nominal.argument &&
-          !nominalArgument(context, l.nominal.start, l.nominal.end)) && r.kind === "phrase" &&
+          !nominalArgument(context, l.nominal.start, l.nominal.end)) &&
         r.selection.daughters.every(daughter => daughter.relation === "with" && !daughter.quantity &&
           (daughter.nominal.argument?.role === AdviceArgumentRole.Substance ||
             daughter.nominal.argument?.role === AdviceArgumentRole.Material || daughter.nominal.kind === "opaque"))) {
@@ -1886,9 +1864,7 @@ function combineEventNonHeadNominal(
         selection: selection(context, left.span.start, right.span.end,
           [...l.selection.daughters, ...r.selection.daughters], "coordination", "conjunction") });
     }
-    if (l.kind === "modifier" && r.kind === "nominal" &&
-        (r.nominal.kind === "qualified-meal" || r.nominal.kind === "substance" || r.nominal.kind === "material" ||
-          r.nominal.event && MEAL_TIMING_BY_RELATION.get("with")?.has(r.nominal.event.timing))) {
+    if (l.kind === "modifier" && r.kind === "nominal" && modifiableNominal(r.nominal)) {
       // A complete registered nominal owns its modifiers and locale labels.
       // Articles retain the selected noun's event; unknown qualifiers stay opaque.
       const complete = l.article ? undefined : nominalArgument(context, left.span.start, right.span.end);
@@ -2008,9 +1984,7 @@ function combineEventNonHeadNominal(
         { kind: "phrase", selection: selected }, "right");
     }
     if (l.kind === "phrase" && r.kind === "measure" &&
-        !l.selection.daughters.some(daughter => daughter.quantity) &&
-        l.selection.daughters.every(daughter => daughter.relation === "before" || daughter.relation === "after") &&
-        licensesTrailingEventOffset(r.quantity)) {
+        openEventDisplacement(l.selection) && licensesTrailingEventOffset(r.quantity)) {
       const daughters = l.selection.daughters.map((daughter, index) => ({ ...daughter,
         ...(index === l.selection.daughters.length - 1 ? { end: right.span.end } : {}), quantity: r.quantity }));
       return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
@@ -2022,9 +1996,7 @@ function combineEventNonHeadNominal(
     const immediate = r.kind === "nominal" && r.nominal.event?.timing === EventTiming.Immediate ? r
       : l.kind === "nominal" && l.nominal.event?.timing === EventTiming.Immediate ? l : undefined;
     const immediatePhrase = l.kind === "phrase" ? l : r.kind === "phrase" ? r : undefined;
-    if (immediate && immediatePhrase &&
-        immediatePhrase.selection.daughters.every(daughter => !daughter.quantity &&
-          (daughter.relation === "before" || daughter.relation === "after"))) {
+    if (immediate && immediatePhrase && openEventDisplacement(immediatePhrase.selection)) {
       const quantity: EventOffsetQuantity = { value: 0, unit: FhirPeriodUnit.Minute,
         bound: undefined, minutes: 0, next: right.span.end };
       const qualified = selection(context, left.span.start, right.span.end,
@@ -2275,7 +2247,9 @@ function ordinaryEventDaughter(sign: HpsgSign): boolean {
 const enum EventSlot {
   Head = 1, Nominal = 2, Phrase = 4, Connector = 8, HeadList = 16,
   ComplementList = 32, Displacement = 64, Clock = 128,
-  Site = 256, Amount = 512, Constraint = 1024, Action = 2048, Actions = 4096
+  Site = 256, Amount = 512, Constraint = 1024, Action = 2048, Actions = 4096,
+  Activity = 8192, Conjunct = 16384, Product = 32768, Daypart = 65536,
+  Modifiable = 131072, Time = 262144, Bounded = 524288
 }
 
 /** These are the same clinical obligations for an indexed and a
@@ -2287,17 +2261,52 @@ function clinicalEventSlots(value: HpsgEventSyntax): number {
     const directed = h.relation === "before" || h.relation === "after";
     if (directed && !h.quantity && !h.recurring && !h.cadence) slots |= EventSlot.Amount;
     if (h.argumentRelation === AdviceRelation.On && !h.relation) slots |= EventSlot.Constraint;
-    if (directed || h.relation === "without") slots |= EventSlot.Action;
-  } else if (value.kind === "connector") slots |= EventSlot.Action;
+    if (directed) slots |= EventSlot.Action;
+    if (h.relation === "without") slots |= EventSlot.Activity;
+  } else if (value.kind === "connector")
+    slots |= value.coordination === "conjunction" ? EventSlot.Conjunct : EventSlot.Activity;
   else if (value.kind === "phrase" && value.selection.daughters.every(d => d.relation === "without"))
     slots |= EventSlot.Actions;
   return slots;
 }
 
+/** A single constituent can fill more than one governor. BEFORE and
+ * AFTER select affirmative heads. WITHOUT and lists require an Activity
+ * reading of that same Action origin, with the overt arguments intact. */
+function eventActionSlots(sign: HpsgSign, action: AdviceFrame, start: number): number {
+  const { head, valence, cont } = sign.synsem;
+  if (action.span.start !== start || cont.utterance?.pending || valence.instructionCondition ||
+      valence.opaqueInstruction || cont.condition || cont.scopedAdministrations?.length) return 0;
+  const origin = selectedActionOrigin(action), site = valence.site;
+  const ownsSite = !action.args.some(arg => arg.role === AdviceArgumentRole.Site) &&
+    !(site?.coding || site?.spatialRelation?.targetCoding || site?.coordination || site?.routeHint ||
+      site?.range && head.route?.sourceRange && head.route.sourceRange.start <= site.range.start &&
+      site.range.end <= head.route.sourceRange.end) ||
+    site?.actionOwner && selectedActionOrigin(site.actionOwner) === origin;
+  if (!ownsSite) return 0;
+  let roles = action.polarity === AdvicePolarity.Negate ? 0 : EventSlot.Action;
+  const directive = valence.instructionDirectives?.find(value => selectedActionOrigin(value.frame) === origin);
+  if (directive?.activityForm === "nonfinite") return roles | EventSlot.Activity | EventSlot.Conjunct;
+  if (directive?.activityForm !== "dual-use") return roles;
+  roles |= EventSlot.Activity;
+  // A dual-use head with its own independent complement cannot be
+  // absorbed as a bare conjunct of the preceding Activity.
+  if (directive.implicitComplement) return roles;
+  for (const arg of action.args) {
+    if ((arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Theme ||
+        arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Site ||
+        arg.role === AdviceArgumentRole.Container) && arg.conceptId !== "product" &&
+        arg.conceptId !== "medication-dose" && arg.conceptId !== "medication-administration") return roles;
+  }
+  return roles | EventSlot.Conjunct;
+}
+
 function clinicalEventSupply(sign: HpsgSign, context?: HpsgClauseContext): number {
   const { head, valence } = sign.synsem;
   const count = valence.instructionActions?.length;
-  let slots = !count ? 0 : count === 1 ? EventSlot.Action : EventSlot.Actions;
+  let slots = !count ? 0 : count > 1 ? EventSlot.Actions :
+    context ? eventActionSlots(sign, valence.instructionActions![0], context.tokens[sign.span.start].sourceStart)
+      : EventSlot.Action;
   if (valence.site?.range && !head.method && !head.dose && !head.schedule) slots |= EventSlot.Site;
   if (valence.temporal?.constraints?.length) slots |= EventSlot.Constraint;
   const ranges = valence.temporal?.doseRanges;
@@ -2310,22 +2319,62 @@ function implicitEventDaughter(sign: HpsgSign): boolean {
   return !sign.synsem.cont.eventSyntax && !!clinicalEventSupply(sign);
 }
 
+/** The nominal head determines which continuations remain open.
+ * A daypart can join another daypart. An Activity takes an internal
+ * product or material. A bare unknown is never an independent product
+ * head. A coordinated tail retains its own selection equations. */
+function nominalContinuation(nominal: HpsgEventNominal): number {
+  let roles = EventSlot.ComplementList;
+  if (nominal.kind === "activity") {
+    if (nominal.argument?.role === AdviceArgumentRole.Activity) roles |= EventSlot.Product;
+    roles |= EventSlot.Phrase;
+  } else if (nominal.kind === "opaque" && !nominal.argument) roles |= EventSlot.Phrase;
+  if (nominal.event) {
+    if (nominal.event.timing === EventTiming.Immediate) roles |= EventSlot.Phrase;
+    if (mealAnchorForDaypart(nominal.event.timing)) roles |= EventSlot.Daypart | EventSlot.Phrase;
+  }
+  return roles;
+}
+
+function modifiableNominal(nominal: HpsgEventNominal): boolean {
+  return nominal.kind === "qualified-meal" || nominal.kind === "substance" || nominal.kind === "material" ||
+    !!nominal.event && !!MEAL_TIMING_BY_RELATION.get("with")?.has(nominal.event.timing);
+}
+
+function openEventDisplacement(selection: HpsgEventSelection): boolean {
+  for (const daughter of selection.daughters) {
+    if (daughter.quantity || daughter.relation !== "before" && daughter.relation !== "after") return false;
+  }
+  return true;
+}
+
+function nominalSupply(nominal: HpsgEventNominal): number {
+  let slots = EventSlot.Nominal;
+  if (nominal.argument?.role === AdviceArgumentRole.Object || nominal.argument?.role === AdviceArgumentRole.Theme)
+    slots |= EventSlot.Product;
+  if (modifiableNominal(nominal)) slots |= EventSlot.Modifiable;
+  if (nominal.event && mealAnchorForDaypart(nominal.event.timing)) slots |= EventSlot.Daypart;
+  if (nominal.event || nominal.modifiedMealState) slots |= EventSlot.Time;
+  if (nominal.event || nominal.kind === "qualified-meal") slots |= EventSlot.Bounded;
+  return slots;
+}
+
 function eventDemand(sign: HpsgSign): number {
   const value = sign.synsem.cont.eventSyntax;
   if (!value) return 0;
   if (value.kind === "clock-reference") return value.link ? EventSlot.Clock : EventSlot.Connector;
   const clinical = clinicalEventSlots(value);
   switch (value.kind) {
-    case "modifier": return clinical | EventSlot.Nominal;
+    case "modifier": return clinical | EventSlot.Modifiable;
     case "head": return clinical | EventSlot.Head | EventSlot.Nominal | EventSlot.Phrase | EventSlot.HeadList;
     case "measure": return clinical | EventSlot.Head | EventSlot.HeadList | EventSlot.Phrase |
-      (value.quantity.bound ? EventSlot.Nominal : 0) |
+      (value.quantity.bound ? EventSlot.Bounded : 0) |
       (!value.quantity.ranged && licensesTrailingEventOffset(value.quantity) ? EventSlot.Clock : 0);
     case "connector": return clinical | EventSlot.Nominal | EventSlot.Phrase | EventSlot.Head |
       (LIST_SEPARATORS.has(value.connector) ? EventSlot.Connector : 0);
-    case "phrase": return clinical | EventSlot.Nominal | EventSlot.Phrase |
-      EventSlot.ComplementList | EventSlot.Displacement;
-    case "nominal": return clinical | EventSlot.Nominal | EventSlot.Phrase | EventSlot.ComplementList;
+    case "phrase": return clinical | EventSlot.Time | EventSlot.Phrase | EventSlot.ComplementList |
+      (openEventDisplacement(value.selection) ? EventSlot.Displacement : 0);
+    case "nominal": return clinical | nominalContinuation(value.nominal);
     case "tail": return clinical;
   }
 }
@@ -2344,7 +2393,7 @@ function eventSupply(context: HpsgClauseContext, sign: HpsgSign): number {
 function syntacticEventSupply(value: HpsgEventSyntax): number {
   switch (value.kind) {
     case "head": return EventSlot.Head;
-    case "nominal": return EventSlot.Nominal;
+    case "nominal": return nominalSupply(value.nominal);
     case "phrase": return EventSlot.Phrase;
     case "connector": return EventSlot.Connector;
     case "tail": return value.daughter.kind === "head" ? EventSlot.HeadList : EventSlot.ComplementList;
@@ -2419,8 +2468,9 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
         return eventMother(context, acceptMother, left, right, "event-complement-phrase",
           { kind: "measured-clock", clock: { ...clock, sourceRange: span, arguments: [argument] } }, "right");
       }
-      if (!(clinicalEventSlots(l) & clinicalEventSupply(right, context))) return undefined;
-      return combineEventLeftWithClinicalRight(context, left, right, l, acceptMother);
+      const supply = clinicalEventSupply(right, context);
+      if (!(clinicalEventSlots(l) & supply)) return undefined;
+      return combineEventLeftWithClinicalRight(context, left, right, l, supply, acceptMother);
     }
     if (l.kind === "head" && r.kind === "nominal") {
       const head = l.heads[0];
