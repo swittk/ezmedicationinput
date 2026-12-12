@@ -891,8 +891,8 @@ function directivePositions(context: HpsgClauseContext, starts: Daughters,
     if (temporal?.constraints?.[0]?.value.dayOfWeek?.length) days++;
   }
   if (first === undefined || days < 2) return;
-  const positions = calendarPositions(context, starts, first, true, false);
-  if (positions && positions.members[positions.members.length - 1].end === end) return positions;
+  const positions = calendarPositions(context, starts, first, true, true);
+  if (positions && (positions.indication?.span.end ?? positions.members[positions.members.length - 1].end) === end) return positions;
 }
 
 /** A final independent recurrence is a daughter of the complete
@@ -1022,8 +1022,12 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
   const prepared = calendar && selected.slice(0, -1).some(m =>
     m.origin.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity));
   if (calendar) for (let i = 1; i < calendar.members.length; i++) {
-    const from = calendar.members[i - 1].end, to = calendar.members[i].end;
-    lo.fill(from, from + 1, to);
+    const from = calendar.members[i - 1].end;
+    const to = i === calendar.members.length - 1 && calendar.indication
+      ? calendar.indication.span.end : calendar.members[i].end;
+    // Keep a complete coordination available before the indication.
+    // Its final member can also take the indication locally.
+    lo.fill(from, from + 1, calendar.members[i].end);
     hi.fill(to, from, to);
   }
   // Defer unprojected occurrences only at the exterior boundary. Their

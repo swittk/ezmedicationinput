@@ -1055,7 +1055,7 @@ function separateInstructionWarning(sign: HpsgSign): boolean {
 }
 
 /** Only the full selected indication can take its own delimiter. */
-function completeIndication(right: HpsgSign): boolean {
+export function completeIndication(right: HpsgSign): boolean {
   const prn = right.synsem.valence.prn;
   return Boolean(prn?.enabled && prn.sourceRange && !right.synsem.cont.utterance &&
     !right.synsem.head.method && !right.synsem.head.dose && !right.synsem.head.schedule &&

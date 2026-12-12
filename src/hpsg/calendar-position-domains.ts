@@ -1,6 +1,6 @@
 import type { EventTiming, TextRange } from "../types";
 import { selectedActionOrigin } from "./action-binding";
-import { positionAgreement } from "./utterance";
+import { completeIndication, positionAgreement } from "./utterance";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgDoseFeature, HpsgPhraseRule, HpsgSign } from "./signature";
 
@@ -130,6 +130,7 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
   const members: { end: number; day: string; when?: EventTiming; clock?: string; timeRange: TextRange; dayRange: TextRange; link?: HpsgSign }[] = [];
   const daysSeen = new Set<string>();
   let low = start, final = 0, extension = 0;
+  let indication: HpsgSign | undefined;
   let connective: "conjunction" | "disjunction" | undefined;
   // A measured position has both a governed Day argument and a local
   // Time. Bind the same two source ranges in either constituent order.
@@ -165,15 +166,21 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
     if (!daySign) return;
     const day = daySign.synsem.head.schedule!.dayOfWeek![0], end = preceding ? time.span.end : daySign.span.end;
     let link: HpsgSign | undefined;
-    // An optional duration can attach inside the last member or
-    // outside the whole coordination. Leave both scopes and all
-    // lexical alternatives inside its span to the staged grammar.
-    if (allowExtension && members.length && starts[end]?.some(({ sign }) =>
-        sign?.type === "schedule-sign" && sign.synsem.valence.temporal?.durations?.length === 1 &&
-        (sign.span.end === limit || starts[sign.span.end]?.some(({ sign: marker }) =>
+    // Preserve both the local and the shared attachment of a terminal
+    // modifier. The utterance rules decide its actual scope. An indication
+    // must retain its own selected lexical source on the resulting head.
+    if (allowExtension && members.length) for (const { sign } of starts[end] ?? []) {
+      if (!sign || sign.span.end !== limit && !starts[sign.span.end]?.some(({ sign: marker }) =>
           marker?.span.end === limit && marker.synsem.cont.instructionRelationMarkers?.length === 1 &&
           marker.synsem.cont.instructionRelationMarkers[0].kind === "then" &&
-          marker.synsem.cont.instructionRelationMarkers[0].implicit)))) extension = end;
+          marker.synsem.cont.instructionRelationMarkers[0].implicit)) continue;
+      if (sign.type === "schedule-sign" && sign.synsem.valence.temporal?.durations?.length === 1) extension = end;
+      if (sign.type === "prn-sign" && !sign.synsem.valence.prn?.conditional && completeIndication(sign)) {
+        if (starts[end]?.length !== 1) return;
+        extension = end;
+        indication = sign;
+      }
+    }
     if (!extension) for (const { sign } of starts[end] ?? []) {
       if (!sign) continue;
       const c = sign.synsem.cont, marker = c.coordinationMarker;
@@ -220,12 +227,12 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
     const { head: h, valence: v, cont: c, nonlocal } = sign.synsem;
     const internal = extension && extension < i && h.dose && !h.dose.actionBinding;
     if (h.dose && !internal || h.method || h.route || v.site || v.instructionActions?.length || v.instructionReferences?.length ||
-        v.instructionCondition || v.prn || v.instructionWithholding?.length || c.guard || c.utterance ||
+        v.instructionCondition || v.prn && sign !== indication || v.instructionWithholding?.length || c.guard || c.utterance ||
         nonlocal?.scopeRequirements?.length || sign.selectedScheduleDaughters?.length) return;
   }
   const kind = connective === "disjunction" ? "alternative" : "coordination";
   return {
-    members, final, extension,
+    members, final, extension, indication,
     owns(root: HpsgSign, dose: HpsgDoseFeature, requireArgument: boolean): boolean {
       const u = root.synsem.cont.utterance;
       if (u?.kind !== kind || u.pending || u.members.length !== members.length || u.links.length !== members.length - 1)
@@ -241,7 +248,9 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
           branches.add(choice.branchId);
         } else if (choice) return false;
         const link = i && u.links[i - 1], anchor = i && members[i - 1].link?.synsem.cont.coordinationMarker?.sourceRange;
-        if (member.allowance || valence.prn || schedule?.dayOfWeek?.length !== 1 ||
+        if (valence.prn ? valence.prn !== indication?.synsem.valence.prn :
+            indication && i === members.length - 1) return false;
+        if (member.allowance || schedule?.dayOfWeek?.length !== 1 ||
             schedule.dayOfWeek[0] !== m.day || !head.dose || head.dose.value !== dose.value || head.dose.unit !== dose.unit ||
             (m.when ? schedule.when?.length !== 1 || schedule.when[0] !== m.when || schedule.timeOfDay?.length
               : schedule.timeOfDay?.length !== 1 || schedule.timeOfDay[0] !== m.clock || schedule.when?.length) ||
