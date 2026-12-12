@@ -103,14 +103,18 @@ describe("direct anatomical actions under a prohibition", () => {
     }
   });
 
-  it("retains the unresolved coordinated Result text without extending the evening course", () => {
+  it("keeps both prohibitions and their authored targets without extending the evening course", () => {
     for (const { graph, wire, en, th } of views("กิน 1 เม็ดตอนเย็น 3 วัน ห้ามขยี้ตาหรือจับปลายหลอด")) {
-      expect(graph.actions.map(a => [a.predicate.lemma, a.polarity])).toEqual([["rub", "negate"]]);
-      expect(graph.actions[0].args[0]).toMatchObject({ role: "result", text: "ตาหรือจับปลายหลอด" });
-      expect(graph.actions[0].args[0].relation).toBeUndefined();
-      expect(graph.actions[0].args[0].coding).toBeUndefined();
-      expect(en).toContain("Do not rub ตาหรือจับปลายหลอด.");
-      expect(th).toContain("ห้ามขยี้ตาหรือจับปลายหลอด.");
+      expect(graph.actions.map(a => [a.predicate.lemma, a.polarity])).toEqual([
+        ["rub", "negate"], ["touch", "negate"]
+      ]);
+      const [rub, touch] = graph.actions;
+      expect([rub.sourceText, touch.sourceText]).toEqual(["ห้ามขยี้ตา", "จับปลายหลอด"]);
+      expect(rub.args).toMatchObject([{ role: "site", text: "ตา", conceptId: "eye",
+        coding: { system: "http://snomed.info/sct", code: "81745001" } }]);
+      expect(touch.args).toMatchObject([{ role: "object", text: "ปลายหลอด", conceptId: "tube-tip" }]);
+      expect(en).toContain("Do not rub the eye; do not touch tube tip.");
+      expect(th).toContain("ห้ามถูตา; ห้ามสัมผัสปลายหลอด.");
       expect(nextDueDoses(wire, query)).toEqual([
         "2026-01-02T19:00:00+00:00", "2026-01-03T19:00:00+00:00", "2026-01-04T19:00:00+00:00"
       ]);
