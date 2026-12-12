@@ -43,6 +43,40 @@ it.each([
   }
 }, 30000);
 
+it.each(["; ", ". ", " "])("keeps the earlier held position across three commands joined with %j", link => {
+  const source = ["Take 1 tablet at 08:00", "take 2 tablets at 14:00", "take 3 tablets at 20:00"].join(link) +
+    ", hold the morning dose if dizzy.";
+  const p = parseSig(source, { locale: "en" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    for (const active of [true, false]) {
+      const evaluateCondition: MedicationConditionEvaluator = condition => evaluateMedicationCondition(condition, { dizzy: active });
+      const options = { ...query, evaluateCondition };
+      const due = nextDueDosesDetailed(dosage, options).filter(d => d.time < "2027-01-05");
+      expect(due.map(d => d.time.slice(11, 16))).toEqual(active ? ["14:00", "20:00"] : ["08:00", "14:00", "20:00"]);
+      expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(active ? 5 : 6);
+    }
+  }
+});
+
+it.each(["; ", " "])("preserves each imperative even when a bounded hold remains unresolved across %j", link => {
+  const p = parseSig(first + link + "take " + second + ". Hold the morning dose for 2 days if dizzy.", { locale: "en" });
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    expect(importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations)
+      .map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+    const week = { ...query, dosage, durationValue: 7 };
+    expect(() => calculateTotalUnits({ ...week,
+      evaluateCondition: condition => evaluateMedicationCondition(condition, { dizzy: true }) }))
+      .toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+    expect(calculateTotalUnits({ ...week,
+      evaluateCondition: condition => evaluateMedicationCondition(condition, { dizzy: false }) }).totalUnits).toBe(21);
+  }
+});
+
 it("preserves a bounded hold when the duration cannot be allocated", () => {
   const p = parseSig(first + " and " + second + "; If SBP < 90, hold the morning dose for 2 days", { locale: "en" });
   const evaluateCondition: MedicationConditionEvaluator = condition => evaluateMedicationCondition(condition, { sbp: 89 });
