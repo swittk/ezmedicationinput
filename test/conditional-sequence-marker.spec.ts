@@ -140,3 +140,27 @@ it("keeps the cadence on a prohibited activity beside a different prescribed dos
     }
   }
 });
+
+it("keeps the measured alternative and its timing inside an unresolved prohibition", () => {
+  const query = { from, orderedAt: from, timeZone: "UTC", eventClock: { HS: "22:00" }, limit: 2 };
+  const warning = "Do not smoke or take 1 tablet daily.";
+  for (const source of [warning, "Do not smoke or take 1 tablet at bedtime."]) {
+    for (const input of views(source)) {
+      expect(formatSig(input, "long", en)).toBe(source);
+      expect(nextDueDoses(input, query)).toEqual([]);
+    }
+  }
+  for (const input of views(warning + " Take 2 capsules at bedtime.")) {
+    expect(formatSig(input, "short", en)).toBe("2 cap PO HS");
+    expect(nextDueDoses(input, query)).toEqual(["2027-01-01T22:00:00+00:00", "2027-01-02T22:00:00+00:00"]);
+  }
+});
+
+it("keeps a separate clinic call without prescribing a disjoined prohibited tablet", () => {
+  for (const input of views("Do not smoke or take 1 tablet daily and call the clinic.")) {
+    expect(formatSig(input, "long", en)).toBe("Do not smoke or take 1 tablet daily; call the clinic.");
+    expect(formatSig(input, "long", th)).toBe("Do not smoke or take 1 tablet daily; โทรติดต่อคลินิก.");
+    expect(hasUntranslatedText(input, "th")).toBe(true);
+    expect(nextDueDoses(input, { from, orderedAt: from, timeZone: "UTC", limit: 2 })).toEqual([]);
+  }
+});
