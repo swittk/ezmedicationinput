@@ -15,7 +15,7 @@ import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
-import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
+import { guardedFollowUp, guardedPrnConjunct, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { bareEventTime, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
@@ -6781,6 +6781,9 @@ function sharedDirectiveConditionSynsem(
     const first = directives.get(from), second = directives.get(to);
     if (!first || !second || second.explicit || first.dependent || second.dependent ||
         first.complementRelation === AdviceRelation.Without || second.complementRelation === AdviceRelation.Without) continue;
+    // A shared prohibition may license both warnings without making
+    // the later predicate govern a separately guarded earlier action.
+    if (!edge.implicit && hasPostfixGuard(combined, first, edge.sourceRange.start)) continue;
     const values = predecessors.get(to);
     if (values) { if (values.indexOf(from) < 0) values.push(from); }
     else predecessors.set(to, [from]);

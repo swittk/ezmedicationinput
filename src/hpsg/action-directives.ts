@@ -1157,18 +1157,28 @@ export function guardedPrnConjunct(right: HpsgSynsem, marker: TextRange, target:
     independentlyGuarded(right, marker, target, prn.sourceRange);
 }
 
+/** A predicate selected on this exact head closed before the next overt marker. */
+export function hasPostfixGuard(synsem: HpsgSynsem, before: HpsgInstructionDirective, end: number): boolean {
+  const origin = selectedActionOrigin(before.frame);
+  return !!synsem.valence.instructionConditionAntecedents?.some(guard =>
+    before.head.end <= guard.sourceStart && guard.sourceEnd <= end &&
+    guard.frames.some(frame => selectedActionOrigin(frame) === origin));
+}
+
 /** A separately selected comma and conjunction can link a new command
  * after an opaque warning list or an already guarded Action. The same
  * boundary limits inherited polarity and a later postfix condition. */
 export function closesDirectiveScope(
   edge: HpsgInstructionCoordination, before: HpsgInstructionDirective | undefined,
-  after: HpsgInstructionDirective, left: HpsgSynsem, right: HpsgSynsem, tokens: HpsgSign["tokens"]
+  after: HpsgInstructionDirective, left: HpsgSynsem, right: HpsgSynsem, tokens: HpsgSign["tokens"],
+  postfix?: HpsgSynsem["valence"]["instructionCondition"]
 ): boolean {
   if (edge.implicit || !before || edge.sourceRange.end > after.head.start) return false;
   // A new predicate on the next action closes a previous directive
   // for either conjunction or disjunction. Mere adjacency cannot do so.
   if (independentlyGuarded(right, edge.sourceRange, after.frame)) return true;
-  if (edge.coordination !== "conjunction") return false;
+  const separate = postfix?.predicate && !postfix.alternative && after.head.end <= postfix.sourceStart;
+  if (!separate && edge.coordination !== "conjunction") return false;
   const tail = before.unresolvedCoordinationTail, instruction = tail?.instruction;
   const opaque = tail?.closed && instruction && !instruction.frames?.length &&
     tail.sourceRange.end <= edge.sourceRange.start &&
@@ -1177,13 +1187,20 @@ export function closesDirectiveScope(
   if (!opaque) {
     if (!left.valence.instructionConditionAntecedents?.length &&
         !right.valence.instructionConditionAntecedents?.length) return false;
-    const origin = selectedActionOrigin(before.frame);
-    const guarded = (synsem: HpsgSynsem) =>
-      synsem.valence.instructionConditionAntecedents?.some(guard =>
-        before.head.end <= guard.sourceStart && guard.sourceEnd <= edge.sourceRange.start &&
-        guard.frames.some(frame => selectedActionOrigin(frame) === origin));
-    if (!guarded(left) && (left === right || !guarded(right))) return false;
+    if (!hasPostfixGuard(left, before, edge.sourceRange.start) &&
+        (left === right || !hasPostfixGuard(right, before, edge.sourceRange.start))) return false;
+    // A second postposed predicate belongs to the following conjunct.
+    // The earlier head has already closed its own predicate before the edge.
+    if (separate) return true;
+    // An independently guarded follow-up can close a prohibition.
+    // Separate predicates on two ordinary warnings do not lift negation.
+    if (left !== right && isFollowUpAction(after.frame) &&
+        right.valence.instructionConditionAntecedents?.some(guard =>
+          guard.predicate && !guard.alternative && after.head.end <= guard.targetEnd &&
+          guard.targetEnd <= guard.sourceStart && edge.sourceRange.end <= guard.targetStart &&
+          guard.frames.some(frame => selectedActionOrigin(frame) === selectedActionOrigin(after.frame)))) return true;
   }
+  if (edge.coordination !== "conjunction") return false;
   let comma = false, conjunction = false;
   for (const token of tokens) {
     if (token.sourceStart < edge.sourceRange.start || token.sourceEnd > edge.sourceRange.end) continue;

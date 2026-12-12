@@ -2164,7 +2164,7 @@ export function selectedInstructionCondition(
       if (!from || !to) continue;
       const after = currentDirectives.get(to);
       if (after && closesDirectiveScope(edge, currentDirectives.get(from), after,
-          targetSign.synsem, targetSign.synsem, targetSign.tokens)) return undefined;
+          targetSign.synsem, targetSign.synsem, targetSign.tokens, daughter)) return undefined;
     }
   }
   const opaqueTarget = sourceText && selectedOpaqueConditionTarget(targetSign);
