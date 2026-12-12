@@ -29,7 +29,7 @@ import { resolveActionRelationSurface, resolveAdviceRelationSurface, getAdviceRe
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens, localeRealizationProfile } from "../locale-realization";
 import { activityEventNominalAt, clinicalDurationAt, type HpsgClauseContext, type PendingActivity } from "./rule-context";
-import { doseNumberValue, hasPrecedingMedicationAmount, quantityTokenAvailable } from "./quantity-lexicon";
+import { doseNumberValue, hasPrecedingMedicationAmount, medicationAmountAt, quantityTokenAvailable } from "./quantity-lexicon";
 import { actionArgumentSpan, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
 import {
   RELATIONAL_MEAL_HEADS, CALENDAR_EVENT_DETERMINERS, EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
@@ -720,6 +720,22 @@ function selectedEventArguments(context: HpsgClauseContext, selection: HpsgEvent
     return daughters.map(daughter => ({ ...daughter.nominal.argument!,
       relation: daughter.relation as AdviceRelation,
       span: sourceRange(context, daughter.nominal.start, daughter.nominal.end) }));
+  }
+  // A registered material can include a connective in its own name.
+  // Its quantity is already present on the selected first nominal. The
+  // lexical measurement identifies the start of the complete noun only.
+  const measured = first.nominal.argument?.quantity;
+  if (measured?.unit && first.relation === "with" &&
+      daughters.every((d, i) => (d.nominal.kind === "material" || d.nominal.kind === "substance") &&
+        (!i || d.bare && !d.nominal.argument?.quantity))) {
+    const prefix = medicationAmountAt(context, first.nominal.start);
+    if (prefix?.unit === measured.unit && prefix.end < first.nominal.end &&
+        callerSelectedNominal(context, prefix.end, selection.end)) {
+      const noun = nominalArgument(context, prefix.end, selection.end);
+      if (noun?.role === AdviceArgumentRole.Material || noun?.role === AdviceArgumentRole.Substance)
+        return [{ ...noun, text: source(context, first.nominal.start, selection.end),
+          quantity: measured, relation: AdviceRelation.With, span: sourceRange(context, first.nominal.start, selection.end) }];
+    }
   }
   const selected: SelectedInstructionNominal[] = daughters.map(daughter => ({
     argument: daughter.nominal.argument!, connector: daughter.connector

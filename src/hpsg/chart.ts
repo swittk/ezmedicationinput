@@ -568,8 +568,8 @@ export function completesProceduralIndication(candidate: HpsgSign, incumbent: Hp
 function receivesCompetingNominal(direct: HpsgSign, other: HpsgSign): boolean {
   const actual = direct.synsem, nominal = other.synsem;
   const given = actual.head.dose?.actionBinding, prep = nominal.head.dose?.actionBinding;
-  if (!given?.preparation || !given.administration || !prep || prep.administration ||
-      given.frame !== prep.frame || given.argument !== prep.argument || nominal.head.method ||
+  if (!given?.preparation || !given.administration || !prep?.preparation || prep.administration ||
+      nominal.head.method ||
       actual.head.schedule !== nominal.head.schedule || actual.valence.site !== nominal.valence.site ||
       actual.valence.prn !== nominal.valence.prn || actual.valence.relativeInterval !== nominal.valence.relativeInterval ||
       actual.cont.guard !== nominal.cont.guard || actual.cont.condition !== nominal.cont.condition ||
@@ -577,14 +577,36 @@ function receivesCompetingNominal(direct: HpsgSign, other: HpsgSign): boolean {
   const method = actual.head.method, source = method?.sourceRange;
   const links = actual.valence.instructionCoordinations, selected = actual.cont.eventSelections;
   if (!method || !source || !selected || !links || !selectedActionOwnsMethod(given.administration, method)) return false;
+  // Refining the medium can replace the frame without changing its
+  // lexical governor or measured argument.
+  const sameBinding = selectedActionOrigin(given.frame) === selectedActionOrigin(prep.frame) &&
+    given.argument === prep.argument;
+  if (!sameBinding) {
+    // actionDoseValence also licenses a quantified Theme as the prepared
+    // Amount. Compare these two valences only when the same head selects
+    // the very same medium and retains every other argument by identity.
+    const left = given.frame, right = prep.frame;
+    const head = intrinsicActionDirective(left)?.head;
+    if (given.preparation === prep.preparation || !head ||
+        !equalStructuredValues(head, intrinsicActionDirective(right)?.head) ||
+        !equalStructuredValues(left.predicate, right.predicate) || left.force !== right.force ||
+        left.polarity !== right.polarity || left.modality !== right.modality ||
+        !given.argument.span || !given.argument.quantity ||
+        !equalStructuredValues({ ...given.argument, role: prep.argument.role }, prep.argument) ||
+        !right.args.some(arg => arg !== prep.argument && arg.relation && arg.quantity) ||
+        !right.args.every(arg => arg === prep.argument || left.args.indexOf(arg) >= 0)) return false;
+  }
   for (const event of nominal.cont.eventSelections ?? []) {
     if (event.kind !== "coordination" || event.coordination !== "conjunction" ||
         event.daughters.length !== 2 || !event.owner) continue;
     const [first, last] = event.daughters;
-    if (!last.bare || direct.tokens[last.nominal.start - direct.span.start]?.sourceStart !== source.start ||
+    // A caller-selected product is independently licensed as a nominal.
+    if (!last.bare || last.nominal.specificity === 4 || event.arguments?.some(arg => arg.conceptId) ||
+        direct.tokens[last.nominal.start - direct.span.start]?.sourceStart !== source.start ||
         direct.tokens[last.nominal.end - 1 - direct.span.start]?.sourceEnd !== source.end) continue;
     const owner = selectedActionOrigin(event.owner);
-    const retained = selected.find(e => e.owner && selectedActionOrigin(e.owner) === owner &&
+    const retained = selected.find(e => e.owner &&
+      (sameBinding ? selectedActionOrigin(e.owner) === owner : e.owner === given.frame && event.owner === prep.frame) &&
       e.daughters.length === 1 && equalEventComplement(e.daughters[0], first));
     if (retained && links.some(link => !link.implicit && link.coordination === "conjunction" &&
         link.left === retained.owner && link.right === given.administration)) return true;
