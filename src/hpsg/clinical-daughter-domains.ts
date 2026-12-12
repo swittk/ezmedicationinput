@@ -204,14 +204,35 @@ type Boundary = "coordination" | "alternative" | "independent" | "sequence" | "a
  * Implicit links are determined by the actual juxtaposition production. */
 export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: Daughters) {
   const { limit, tokens } = context;
-  if (!starts[0]?.some(({ sign }) => sign?.synsem.head.method || sign?.synsem.head.dose)) return;
+  // The first independently measured Action need not start the clause.
+  // Locate the Method by its Amount's actual frame. No prefix reading
+  // is chosen here, including the preceding connector and its governor.
+  let begin = 0, method = 0;
+  let governor: AdviceFrame | undefined;
+  search: for (let i = 0; i < limit; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign) continue;
+    const { head, valence } = sign.synsem;
+    if (head.method && valence.instructionActions?.length === 1) {
+      governor = selectedActionOrigin(valence.instructionActions[0]);
+      method = i;
+    }
+    if (head.dose?.unit) {
+      if (head.dose.actionBinding && selectedActionOrigin(head.dose.actionBinding.frame) === governor) begin = method;
+      else if (!governor) begin = i;
+      break search;
+    }
+  }
+  if (begin) for (let i = 0; i < begin; i++) {
+    if (starts[i]?.some(({ sign }) => sign && sign.span.end > begin)) return;
+  }
+  if (!starts[begin]?.some(({ sign }) => sign?.synsem.head.method || sign?.synsem.head.dose)) return;
   const members: Administration[] = [], cells: (Administration | undefined)[] = [], tails: (Administration | undefined)[] = [];
   let independentCadence = false, bounded: boolean | undefined, calendar: boolean | undefined;
-  let at = 0, marker: HpsgSign | undefined, relation: Boundary | undefined;
+  let at = begin, marker: HpsgSign | undefined, relation: Boundary | undefined;
   function opensMember(start: number): boolean {
     return !!starts[start]?.some(d => d.sign?.synsem.head.method || d.sign?.synsem.head.dose?.unit);
   }
-  for (;;) {
+  outer: for (;;) {
     const member: Administration = { start: at, end: at, marker, daughters: [] };
     let dose: HpsgSign | undefined, time: HpsgSign | undefined, homograph: HpsgSign | undefined;
     let duration = false, days = false, site = false, route = false;
@@ -244,6 +265,16 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         actual = sign;
       }
       if (time && dose && (actual?.synsem.head.method || actual?.synsem.head.dose?.unit)) break;
+      // Once an independent Measure and Time are present a new temporal
+      // dimension may scope over the entire coordination. Keep its own
+      // lexical and phrasal readings on the agenda. A repeated local
+      // bound (or weekday) belongs to the same slot as its predecessors.
+      if (time && marker) {
+        const schedule = actual?.synsem.head.schedule;
+        if (schedule && !(calendar && schedule.dayOfWeek || bounded && schedule.duration) ||
+            !calendar && !actual && starts[at + 1]?.some(d => d.sign?.synsem.head.schedule?.dayOfWeek) ||
+            actual?.synsem.valence.prn && !member.owner && !independentCadence) break;
+      }
       // A separate weekday introducer is consumed by the same native
       // adjacency production. It cannot stand for a competing link.
       if (!actual && starts[at + 1]?.some(d => d.sign?.synsem.head.schedule?.dayOfWeek))
@@ -338,6 +369,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       else if (step && opensMember(sign.span.end))
         kind = !step.implicit ? "sequence" : link?.implicit ? "adjacent" : "independent";
       else continue;
+      if (relation && kind !== relation && step && !link) break outer;
       if (marker || relation && kind !== relation) return;
       marker = sign;
       relation = kind;
@@ -355,26 +387,18 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   if (!relation) return;
   const phases = relation === "independent" || relation === "sequence";
   if ((phases || relation === "adjacent") && at < limit) return;
-  let targeted = false;
   const end = at;
-  // Open times, shared indications and further coordinators need their
-  // ordinary competition. An independent instruction can carry a guard.
-  if (end < limit) {
-    const from = starts[end]?.find(({ sign }) => sign?.type === "connector-sign")?.sign?.span.end ?? end;
-    if (!starts[from]?.some(({ sign }) => sign?.synsem.valence.instructionActions?.length)) return;
-    // A withholding Action selects a position of the coordination.
-    // All candidate recipients must be present when it selects its
-    // target. Untargeted advice retains both attachment orders.
-    targeted = !!starts[from]?.some(({ sign }) => sign?.synsem.valence.instructionWithholding?.some(
-      h => h.target.when?.length && !h.requiresNegation && !h.adviceOnly));
-    for (let i = from; i < limit; i++) for (const { sign } of starts[i] ?? []) {
-      if (sign && (sign.synsem.head.dose || sign.synsem.head.method || sign.synsem.valence.prn ||
-          sign.synsem.cont.coordinationMarker)) return;
-    }
+  let targeted = false;
+  // A position-selecting Action can follow a guard or a shared course
+  // bound. It needs all recipients in the domain, even when the adjacent
+  // member alone can syntactically take the warning.
+  for (let i = end; i < limit; i++) for (const { sign } of starts[i] ?? []) {
+    if (sign?.synsem.valence.instructionWithholding?.some(
+        h => h.target.when?.length && !h.requiresNegation && !h.adviceOnly)) targeted = true;
   }
-  return {
+  const domain = {
+    provisional: undefined as { signs: HpsgSign[]; discard(): void } | undefined,
     complete(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
-      if (end !== limit) return;
       let root: HpsgSign | undefined;
       for (const member of members) {
         let local: HpsgSign | undefined;
@@ -383,6 +407,14 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           if (!local) return;
         }
         if (!local) return;
+        // Retain both attachment orders. The last local member may
+        // select the continuation, or the complete prefix may do so.
+        // Neither attachment is made here. Failure of the full source
+        // proof releases both operands through ordinary chart rewind.
+        if (root && member.end === end && end < limit) {
+          domain.provisional = { signs: [root, local], discard() { domain.provisional = undefined; } };
+          return;
+        }
         if (!root) root = local;
         else {
           const pending = member.marker ? utterance.combine(context, member.marker, local) : local;
@@ -390,37 +422,60 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           if (!root) return;
         }
       }
+      // An initial modifier selects the whole coordination. Its actual
+      // scope and any surrounding instruction remain ordinary deductions.
+      if (begin && root) {
+        domain.provisional = { signs: [root], discard() { domain.provisional = undefined; } };
+        return;
+      }
       return root && this.owns(root) ? root : undefined;
     },
     adjacent: relation === "adjacent",
     admits(start: number, stop: number): boolean {
-      if (start >= end || !start && (stop >= end || tails[stop])) return true;
+      if (stop <= begin || start >= end) return true;
+      if (start < begin) return stop >= end;
+      if (domain.provisional) {
+        const last = members[members.length - 1];
+        if (end === limit) return false;
+        return stop >= end && (start === begin || start === last.marker!.span.start || !targeted && start === last.start);
+      }
+      if (start === begin && (stop >= end || tails[stop])) return true;
       const member = cells[start] ?? tails[start];
       return !!member && (stop === member.end || stop < member.end && cells[stop] === member ||
         !targeted && member.end === end && stop > end);
     },
     admitsDaughters(left: HpsgSign, right: HpsgSign): boolean {
       const start = left.span.start, split = left.span.end;
-      if (start >= end || split >= end) return true;
+      if (start < begin) return split <= begin || split >= end;
+      if (start >= end) return true;
+      if (split >= end) return !targeted || start === begin;
       if (targeted && right.span.end > end) return false;
       const tail = tails[start];
       if (tail) return left === tail.marker && right.span.end >= tail.end;
       const next = tails[split];
-      if (next) return right.type === "utterance-coordination-tail" && right.span.end >= next.end;
+      if (next) return right.type === "utterance-coordination-tail" && right.span.end >= next.end &&
+        (!domain.provisional || left === domain.provisional.signs[0]);
+      if (domain.provisional) return false;
       return right.span.end <= (cells[start]?.end ?? -1);
     },
     owns(root: HpsgSign): boolean {
       const course = root.synsem.cont.utterance;
-      if (!course || course.members.length !== members.length || course.links.length !== members.length - 1) return false;
+      if (!course || course.members.length < members.length || course.links.length < members.length - 1 ||
+          !begin && end === limit &&
+            (course.members.length !== members.length || course.links.length !== members.length - 1)) return false;
+      const offset = begin ? course.members.findIndex(m => m.sourceRange.end >= tokens[begin].sourceEnd) : 0;
+      if (offset < 0 || offset + members.length > course.members.length) return false;
       return members.every((member, index) => {
-        const selected = course.members[index];
-        if (selected.sourceRange.start !== tokens[member.start].sourceStart ||
+        const position = index + offset;
+        const selected = course.members[position];
+        const first = tokens[member.start].sourceStart;
+        if (selected.sourceRange.start > first || index > 0 && selected.sourceRange.start !== first ||
             selected.sourceRange.end < tokens[member.end - 1].sourceEnd ||
-            relation !== "adjacent" && !phases && selected.phase !== course.members[0].phase) return false;
+            relation !== "adjacent" && !phases && selected.phase !== course.members[offset].phase) return false;
         if (index) {
-          const link = course.links[index - 1], cont = member.marker?.synsem.cont;
+          const link = course.links[position - 1], cont = member.marker?.synsem.cont;
           const range = cont?.coordinationMarker?.sourceRange ?? cont?.instructionRelationMarkers?.[0].sourceRange;
-          if (link.from !== index - 1 || link.to !== index || relation !== "adjacent" && link.kind !== relation ||
+          if (!link || link.from !== position - 1 || link.to !== position || relation !== "adjacent" && link.kind !== relation ||
               !!link.implicit !== (relation === "independent" || relation === "adjacent") ||
               link.sourceRange.start !== (range?.start ?? tokens[member.start - 1].sourceEnd) ||
               link.sourceRange.end !== (range?.end ?? tokens[member.start].sourceStart)) return false;
@@ -432,4 +487,5 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       });
     }
   };
+  return domain;
 }

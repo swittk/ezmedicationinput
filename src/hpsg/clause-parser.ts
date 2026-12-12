@@ -1967,8 +1967,10 @@ function observedTemporalArguments(domain: {
 /** A Calendar has no material or verbal Event governor. Keep every
  * Event construction live for its lexical and registered nominal
  * readings. An Action or measured Activity capable of requesting new
- * wording during binding still needs unrestricted daughter incidence. */
-function temporalActionDependencies(starts: LexicalBoundaries): boolean {
+ * wording during binding still needs unrestricted daughter incidence.
+ * In a measured coordination the selected duration is a temporal
+ * argument. A guard and its Action remain live in the open suffix. */
+function temporalActionDependencies(starts: LexicalBoundaries, measured = false): boolean {
   for (const entries of starts) for (const { sign } of entries ?? []) {
     if (!sign) return false;
     const { cont, valence } = sign.synsem;
@@ -1978,13 +1980,14 @@ function temporalActionDependencies(starts: LexicalBoundaries): boolean {
         head.argumentRelation && head.argumentRelation !== AdviceRelation.In && head.argumentRelation !== AdviceRelation.On) ||
         syntax?.kind === "nominal" && (syntax.nominal.kind === "material" || syntax.nominal.kind === "substance") ||
         cont.eventSelections?.some(event => event.representation !== "schedule") ||
-        valence.temporal?.durations?.length || valence.instructionCondition || valence.instructionReferences ||
+        !measured && (valence.temporal?.durations?.length || valence.instructionCondition) ||
+        valence.instructionReferences ||
         valence.instructionDirectives?.some(d => d.activityForm)) return false;
     for (const action of valence.instructionActions ?? []) {
       if (action.force !== AdviceForce.Sequence || action.polarity || action.modality ||
           action.args.some(arg => arg.role !== AdviceArgumentRole.Amount && arg.role !== AdviceArgumentRole.Site &&
             arg.role !== AdviceArgumentRole.Destination && arg.role !== AdviceArgumentRole.Time &&
-            arg.role !== AdviceArgumentRole.Object)) return false;
+            arg.role !== AdviceArgumentRole.Object && !(measured && arg.role === AdviceArgumentRole.Duration))) return false;
     }
   }
   return true;
@@ -5929,12 +5932,14 @@ function selectedTerminalQualifiers(context: HpsgClauseContext, starts: LexicalB
 }
 
 const terminalQualifierRanks = new WeakMap<HpsgClauseContext, (left: HpsgSign, right: HpsgSign) => number>();
+function nativeProductions(grammar: HpsgGrammar<HpsgClauseContext>): boolean {
+  return grammar.phraseRules === PHRASE_RULES || grammar.phraseRules === ELAPSED_GRAMMAR.phraseRules ||
+    grammar.phraseRules === DURATION_GRAMMAR.phraseRules;
+}
 function nativePhraseGrammar(context: HpsgClauseContext, grammar: HpsgGrammar<HpsgClauseContext>): boolean {
   // Only these native productions concatenate adjacent spans and opt
   // into retention after their own agenda-dependent checks.
-  return (grammar.phraseRules === PHRASE_RULES || grammar.phraseRules === ELAPSED_GRAMMAR.phraseRules ||
-    grammar.phraseRules === DURATION_GRAMMAR.phraseRules) &&
-    canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
+  return nativeProductions(grammar) && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
 }
 
 /** A measured preparation and its successive nominal operations share
@@ -6531,15 +6536,15 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   independentMembers(context, starts, grammar) {
     const native = nativePhraseGrammar(context, grammar);
-    if (native || grammar.phraseRules === PHRASE_RULES && isNativeUnificationContext(context.deps) &&
+    if (native || nativeProductions(grammar) && isNativeUnificationContext(context.deps) &&
         nativeOutsideAction() && nativeDependencyOptions(context, "action")) {
       const coordinated = coordinatedDaughterDomains(context, starts);
       if (coordinated) {
         if (native) {
           const proof = coordinated.complete(UNIFY_ADJACENT, UTTERANCE_RULE);
           if (proof) return proof;
-          if (!coordinated.adjacent) return coordinated;
-        } else if (!coordinated.adjacent && temporalActionDependencies(starts)) {
+          if (coordinated.provisional || !coordinated.adjacent) return coordinated;
+        } else if (!coordinated.adjacent && temporalActionDependencies(starts, true)) {
           return { observed: observedTemporalArguments(coordinated) };
         }
       }
