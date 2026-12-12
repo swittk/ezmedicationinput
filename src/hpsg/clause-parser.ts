@@ -5273,6 +5273,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     const cut = marker.span.start, body = marker.span.end;
     const alternative = marker.synsem.cont.coordinationMarker?.coordination === "disjunction";
     let closureStart = left.start;
+    let precedingSite = false;
     // An earlier explicit conjunction may be a real observer of the
     // later conjunction or disjunction. Track its actual contributing
     // head across selected local arguments in either case.
@@ -5292,7 +5293,10 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
               sign.span.end <= priorLink.span.start && sign.span.end > reach) reach = sign.span.end;
         }
       }
-      if (reach === priorLink.span.start) closureStart = actual.start;
+      if (reach === priorLink.span.start) {
+        closureStart = actual.start;
+        precedingSite = owner.args.some(arg => arg.role === AdviceArgumentRole.Site);
+      }
       break;
     }
     const matches = (live: AdviceFrame | undefined, original: AdviceFrame, argument: AdviceFrame["args"][number]) =>
@@ -5343,6 +5347,16 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       sign?.type === "connector-sign" && sign.span.end === closureStart &&
       sign.synsem.cont.coordinationMarker?.implicit) ? closureStart - 1 : closureStart;
     const kind = alternative ? "alternative" : "coordination";
+    // At the highest parallel choice rank the first selected Site
+    // starts its own member. Its incoming overt conjunction must
+    // survive independently of the link between the two alternatives.
+    // An earlier coordination can itself open a member in the group.
+    let entrance = joint && alternative && !precedingSite && context.clinicalCache.explicitConjunction &&
+      first.role === AdviceArgumentRole.Site && closureStart < left.start ? priorLink : undefined;
+    for (let i = 0; entrance && i < entrance.span.start; i++) {
+      if (starts[i]?.some(({ sign }) => sign?.synsem.cont.coordinationMarker &&
+          !sign.synsem.cont.coordinationMarker.implicit)) entrance = undefined;
+    }
     // A required overt link first introduces a pending right member.
     // Once both sides have combined, the very same source must remain
     // as an explicit link. Later adjuncts can distribute over its members,
@@ -5351,12 +5365,13 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       const { start, end } = sign.span;
       if (start > link.span.start || end <= link.span.start) return true;
       if (end === link.span.end) return start === link.span.start;
+      const expected = link === entrance ? "coordination" : kind;
       const phrase = sign.synsem.cont.utterance;
       if (!phrase) return false;
       const from = tokens[link.span.start].sourceStart, to = tokens[link.span.end - 1].sourceEnd;
-      if (start === link.span.start) return phrase.pending?.kind === kind &&
+      if (start === link.span.start) return phrase.pending?.kind === expected &&
         phrase.pending.sourceRange.start === from && phrase.pending.sourceRange.end === to;
-      return phrase.links.some(edge => edge.kind === kind && !edge.implicit && !edge.condition &&
+      return phrase.links.some(edge => edge.kind === expected && !edge.implicit && !edge.condition &&
         edge.sourceRange.start === from && edge.sourceRange.end === to);
     }
     function incident(first: HpsgSign, second: HpsgSign, link: HpsgSign) {
@@ -5383,11 +5398,12 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         return !start || start >= opening || end <= body;
       },
       admitsDaughters(left: HpsgSign, right: HpsgSign) {
-        if (!incident(left, right, marker)) return false;
+        if (!incident(left, right, marker) || entrance && !incident(left, right, entrance)) return false;
         for (const branch of linkedOwners) if (!incident(left, right, branch.marker)) return false;
         return true;
       },
       owns(root: HpsgSign) {
+        if (entrance && !coordinatedPreparation(root, true)) return false;
         const value = root.synsem.cont.utterance;
         if (!value || value.pending || value.members.some(m => m.allowance || m.choice?.nested ||
           !alternative && m.choice)) return false;
