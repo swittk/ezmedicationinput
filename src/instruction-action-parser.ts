@@ -1127,6 +1127,23 @@ function timeArgumentsFromParts(
     }
   }
   const members = argumentCoordinationMembers(parts, start, endExclusive);
+  // A calendar can qualify one complete Event. Its internal
+  // conjunction then connects weekdays.
+  // Keep the whole authored nominal on the lexical Time.
+  function calendarTime(from: number, end: number, shared: boolean): AdviceArgument | undefined {
+    const days = weekdayNominalAt({ tokens: parts, options, limit: end }, from);
+    if (!days || days.alternative || days.end >= end || shared && days.dayOfWeek.length < 2) return;
+    const event = eventTimingExpressionAt(parts, days.end);
+    if (!event || days.end + event.length !== end || options?.instructionConceptMap &&
+        resolveMedicationInstructionConcept(canonicalTokenRange(parts, from, end), options)) return;
+    const time = timeArgumentFromParts(parts, from, end, input, false, options, nominalComplement, AdviceRelation.On);
+    if (time?.normalized === event.timing)
+      return { ...time, relation: AdviceRelation.On, span: rangeFor(parts, from, end, offset) };
+  }
+  if (members.length > 1 && relation === AdviceRelation.On && singleEnd === endExclusive) {
+    const time = calendarTime(start, endExclusive, true);
+    if (time) return [time];
+  }
   // Adjacent Thai event nominals share the same selected schedule list.
   // Require complete registered daughters and contiguous source characters;
   // an unknown tail or a complete configured nominal keeps its own meaning.
@@ -1181,6 +1198,10 @@ function timeArgumentsFromParts(
       ? resolveActionRelationSurfaceByGrammarFeature(key(parts[begin]), "timeComplement") : undefined;
     if (overt) { inheritedRelation = overt; begin++; }
     const bounds = semanticArgumentBounds(parts, begin, multiple ? member.end : Math.min(member.end, singleEnd));
+    if (multiple && !alternative && inheritedRelation === AdviceRelation.On && bounds.start + 1 < bounds.endExclusive) {
+      const position = calendarTime(bounds.start, bounds.endExclusive, false);
+      if (position) { times.push(position); continue; }
+    }
     // A complete local MealState can follow a complete event and its selected
     // postfix offset. Neither constituent donates its source to the other.
     // Exact whole caller nominals still precede this constituent composition.

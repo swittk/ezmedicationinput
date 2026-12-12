@@ -3394,6 +3394,12 @@ function completeWeekdayPositions(
   const coversTime = (value: HpsgSynsem, span: TextRange): boolean => {
     const temporal = value.valence.temporal;
     for (const anchor of temporal?.eventAnchors ?? []) {
+      // A preposed Day and its Event can form a single Time nominal.
+      // Credit only the receiver with both selected ends of this source.
+      if (anchor.selectedScope !== "procedure" && anchor.sourceRange.end === span.end &&
+          temporal?.constraints?.some(day => day.selectedScope !== "procedure" && day.value.dayOfWeek?.length &&
+            day.sourceRange.start <= span.start && span.start < day.sourceRange.end &&
+            day.sourceRange.end <= anchor.sourceRange.start)) return true;
       if (anchor.selectedScope !== "procedure" && anchor.sourceRange.start <= span.start &&
           span.end <= anchor.sourceRange.end) return true;
     }

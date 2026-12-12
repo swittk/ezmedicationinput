@@ -129,7 +129,7 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
  * head supplying their Amount. A shared directive still needs the same
  * calendar agreement and connective proof as a bare measured Method. */
 export function calendarPositions(context: HpsgClauseContext, starts: Daughters, start: number,
-  requireDisjoint: boolean, allowExtension: boolean, measured?: HpsgDoseFeature) {
+  requireDisjoint: boolean, allowExtension: boolean, measured?: HpsgDoseFeature, sharedGovernor = false) {
   const { tokens, limit } = context;
   const members: { end: number; day: string; when?: EventTiming; clock?: string; timeRange: TextRange; dayRange: TextRange; link?: HpsgSign }[] = [];
   const daysSeen = new Set<string>();
@@ -154,7 +154,11 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
   }
   while (low < limit) {
     let time: HpsgSign | undefined, when: EventTiming | undefined, clock: string | undefined;
-    const preceding = governedDay(low);
+    // An overt calendar governor can be shared by the coordinated
+    // positions. A following bare Day must be a complete, unique nominal.
+    const bare = sharedGovernor && members.length && starts[low]?.length === 1 ? starts[low]![0].sign : undefined;
+    const preceding = bare?.type === "schedule-sign" && bare.synsem.head.schedule?.dayOfWeek?.length === 1 &&
+      bare.synsem.valence.temporal?.constraints?.length === 1 ? bare : governedDay(low);
     for (const { sign } of starts[preceding?.span.end ?? low] ?? []) {
       if (!sign) continue;
       const t = sign.synsem.head.schedule, v = sign.synsem.valence.temporal;

@@ -894,15 +894,19 @@ function selectedEventCoordination(context: HpsgClauseContext, starts: Daughters
 function directivePositions(context: HpsgClauseContext, starts: Daughters,
   start: number, end: number, origin: AdviceFrame) {
   if (end < context.limit - 1 || !origin.args.some(a => a.role === AdviceArgumentRole.Time)) return;
-  let first: number | undefined, days = 0;
+  let first: number | undefined, calendar: number | undefined, days = 0;
   for (let i = start + 1; i < end; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign?.synsem.head.schedule) continue;
     const temporal = sign.synsem.valence.temporal;
     if (first === undefined && (temporal?.eventAnchors?.length || temporal?.clocks?.length)) first = i;
-    if (temporal?.constraints?.[0]?.value.dayOfWeek?.length) days++;
+    if (temporal?.constraints?.[0]?.value.dayOfWeek?.length) {
+      if (days === 0 && first === undefined && i > start + 1 && starts[i - 1]?.some(({ sign }) =>
+          sign?.span.end === i && isCalendarGovernor(sign.synsem.cont.eventSyntax))) calendar = i - 1;
+      days++;
+    }
   }
   if (first === undefined || days < 2) return;
-  const positions = calendarPositions(context, starts, first, true, true);
+  const positions = calendarPositions(context, starts, calendar ?? first, true, true, undefined, calendar !== undefined);
   if (positions && (positions.indication?.span.end ?? positions.members[positions.members.length - 1].end) === end) return positions;
 }
 
@@ -1076,10 +1080,9 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       // enough. Require the selected Amount and both Action endpoints.
       if (!links?.length && sign.type === "connector-sign" && marker?.coordination === "conjunction" &&
           !marker.implicit && marker.sourceRange && sign.span.end < limit && !next &&
-          origin.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity) &&
           starts[start]?.some(({ sign }) => {
             const binding = sign?.synsem.head.dose?.actionBinding;
-            return binding?.preparation && selectedActionOrigin(binding.frame) === origin;
+            return binding?.preparation && binding.argument.quantity && selectedActionOrigin(binding.frame) === origin;
           })) {
         conjunction = sign;
         next = sign.span.end;
@@ -1208,7 +1211,8 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
             // realizes a Time selected by its own calendar position.
             if (local && arg.role === AdviceArgumentRole.Time && calendar?.members.some(m =>
                 span.start >= m.timeRange.start && span.end <= m.timeRange.end ||
-                span.start >= m.dayRange.start && span.end <= m.dayRange.end)) continue;
+                span.start >= m.dayRange.start && span.end <= m.dayRange.end ||
+                span.start === m.dayRange.start && span.end === m.timeRange.end)) continue;
             if (!action.args.some(a => a === arg ||
                 a.role === arg.role && a.span?.start === span.start && a.span.end === span.end)) return false;
           }

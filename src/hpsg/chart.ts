@@ -815,6 +815,25 @@ function closesObjectAndCadence(
   return false;
 }
 
+/** The same selected weekday warning can survive either as a local
+ * instruction or as an exclusion of the actual recipient. Prefer the
+ * completed dependency only for the same selected target, dose and times. */
+function closesCalendarTarget(s: HpsgSynsem, other: HpsgSynsem): boolean {
+  const resolved = s.cont.clinicalAdjunct, pending = other.cont.clinicalAdjunct;
+  if (!resolved?.excludedWeekdays?.length || pending?.excludedWeekdays?.length ||
+      !pending?.conditionTarget?.excludedWeekdays?.length) return false;
+  const target = resolved.conditionTarget;
+  const dose = s.head.dose?.actionBinding, prior = other.head.dose?.actionBinding;
+  if (!target?.sourceActionRanges?.length || target.allocationUnresolved || target.hasUnconsumedSource ||
+      target.condition || target.durationBounded || resolved.unresolved || pending.unresolved ||
+      !dose || !prior || dose.argument !== prior.argument || !s.head.schedule || !other.head.schedule ||
+      selectedActionOrigin(dose.administration ?? dose.frame) !== selectedActionOrigin(prior.administration ?? prior.frame) ||
+      !equalStructuredValues(target, pending.conditionTarget) ||
+      !equalStructuredValues(resolved.excludedWeekdays, target.excludedWeekdays)) return false;
+  const { dayOfWeek, ...rest } = s.head.schedule, { dayOfWeek: original, ...before } = other.head.schedule;
+  return equalStructuredValues(rest, before);
+}
+
 function isBetterSign(
   candidate: HpsgSign, best: HpsgSign | undefined, ownedSource: (sign: HpsgSign) => number,
   preferWholeActionProgram = false
@@ -888,6 +907,8 @@ function isBetterSign(
     return candidateHeadLength > bestHeadLength;
   if (retainsMeasuredTime(candidate.synsem, best.synsem)) return true;
   if (retainsMeasuredTime(best.synsem, candidate.synsem)) return false;
+  if (closesCalendarTarget(candidate.synsem, best.synsem)) return true;
+  if (closesCalendarTarget(best.synsem, candidate.synsem)) return false;
   const candidateFeatures = countSynsemFeatures(candidate);
   const bestFeatures = countSynsemFeatures(best);
   if (candidateFeatures !== bestFeatures) {
