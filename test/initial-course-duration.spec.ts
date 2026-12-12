@@ -105,3 +105,55 @@ it.each(["the first week of each month", "first day after surgery", "the first d
   "keeps the qualified period open in %s", phrase => {
     expect(followingCourseDurationHeaderAt(lexInput("for " + phrase), 0)).toBeUndefined();
   });
+
+it.each([" now, ", " now then ", " now; ", " now or "])(
+  "keeps a bounded initial period on the indicated repeat after %s", link => {
+    const source = "Take 1 tablet" + link + "repeat twice daily for the first week PRN";
+    for (const dosage of views(source)) {
+      const members = importCanonicalCourse(dosage).stages[0].administrations;
+      const choice = link.includes("or");
+      expect(members).toHaveLength(choice ? 2 : 1);
+      expect(members[0].schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect(members[0].schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(members[0].asNeeded).toBeFalsy();
+      expect(members[choice ? 1 : 0].syntax!.instructionGraph!.actions[0].args).toMatchObject([
+        { role: "time", coding: { code: "BID" } },
+        { role: "duration", text: "for the first week", quantity: { value: 1, unit: "wk" } },
+        { role: "manner", text: "PRN" }
+      ]);
+      const code = choice ? "alternative-choice-required" : "timing-required";
+      if (choice) expect(() => nextDueDosesDetailed(dosage, query)).toThrowError(expect.objectContaining({ code }));
+      else expect(nextDueDosesDetailed(dosage, query).map(d => d.asNeeded)).toEqual([false]);
+      expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code }));
+    }
+  }
+);
+
+it.each(["repeat", "repeat 2 tablets", "repeat the dose", "repeat 2 blood tests"])(
+  "preserves initial and maximum duration qualifications on %s", head => {
+    for (const bound of ["for first day", "for up to 3 days", "for at most 3 days"]) {
+      const upper = bound !== "for first day";
+      const source = "Take 1 tablet now, " + head + " twice daily " + bound + " PRN";
+      for (const dosage of views(source)) {
+        const stages = importCanonicalCourse(dosage).stages;
+        expect(stages.map(s => s.administrations.length), source).toEqual([1]);
+        const row = stages[0].administrations[0];
+        expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+        expect(row.asNeeded).toBeFalsy();
+        const args = row.syntax!.instructionGraph!.actions[0].args;
+        const duration = args.find(a => a.role === "duration");
+        expect(duration).toMatchObject({ text: bound, quantity: { value: upper ? 3 : 1, unit: "d" } });
+        expect(duration?.quantity?.comparator).toBe(upper ? "<=" : undefined);
+        expect(args[args.length - 1]).toMatchObject({ role: "manner", text: "PRN" });
+        expect(nextDueDosesDetailed(dosage, query).map(d => d.asNeeded)).toEqual([false]);
+        if (head.includes("blood")) expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+        else expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+        if (upper) {
+          expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain("at most 3 days");
+          if (!head.includes("blood"))
+            expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" })).toContain("ไม่เกิน 3 วัน");
+        }
+      }
+    }
+  }
+);
