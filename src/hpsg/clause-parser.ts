@@ -6320,6 +6320,26 @@ function preparationPhase(context: HpsgClauseContext, starts: LexicalBoundaries,
   }
 }
 
+/** The Event selects a lexical head. An explicit directive can project
+ * that same head with its own force. Require the signed occurrence and
+ * every original argument on both readings. Keep the selected directive
+ * and its scope intact on the actual member. */
+function selectsActivityOwner(s: HpsgSynsem, owner: AdviceFrame, selected: AdviceFrame): boolean {
+  const origin = selectedActionOrigin(selected);
+  if (origin === owner) return true;
+  // A shared polarity can change the force of the next Action as
+  // well. Its coordination must retain the full scope competition.
+  if (origin.span.end !== owner.span.end || origin.span.start >= owner.span.start ||
+      s.valence.instructionActions?.some(action => action.polaritySource === "shared")) return false;
+  const plain = intrinsicActionDirective(owner), marked = intrinsicActionDirective(origin);
+  return !!plain && !plain.explicit && !!marked?.explicit && !marked.dependent &&
+    marked.head.start === plain.head.start && marked.head.end === plain.head.end &&
+    (s.valence.instructionActions?.indexOf(selected) ?? -1) >= 0 &&
+    !!s.valence.instructionDirectives?.some(d => d.frame === selected && d.explicit &&
+      d.head.start === marked.head.start && d.head.end === marked.head.end) &&
+    equalStructuredValues(origin.predicate, owner.predicate) && equalStructuredValues(origin.args, owner.args);
+}
+
 /** Project the incident Action required by an Activity or nominal.
  * The complete Event and its selected owner remain distinct daughters.
  * A connector can mark that owner before its arguments have closed.
@@ -6672,7 +6692,7 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
         const source = edge.event.synsem.cont.eventSelections![0].source;
         if (!members.some(({ synsem }) => synsem.cont.eventSelections?.some(event =>
             event.source.start === source.start && event.source.end === source.end &&
-            event.owner && selectedActionOrigin(event.owner) === edge.owner) ||
+            event.owner && selectsActivityOwner(synsem, edge.owner, event.owner)) ||
             joint && conjunctEvent(synsem, edge.owner, source.start, source.end)) ||
             !members.some(({ synsem }) => synsem.valence.instructionActions?.some(action =>
               selectedActionOrigin(action) === edge.next))) return false;
