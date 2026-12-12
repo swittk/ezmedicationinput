@@ -1,0 +1,46 @@
+import { expect, it } from "vitest";
+import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+
+const query = {
+  from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC",
+  frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] } }
+};
+
+function views(result: ReturnType<typeof parseSig>) {
+  return [result.meta.canonical.course!, result.fhir, result.fhirNext, toFhirR5Dosages(result.fhir, result.course)];
+}
+
+function dailyDose(source: string, time: string, totalUnits: number, unit: string) {
+  for (const input of views(parseSig(source))) {
+    const member = importCanonicalCourse(input).stages[0].administrations[0];
+    const mix = member.syntax!.instructionGraph!.actions[0];
+    expect(mix.predicate.lemma).toBe("mix");
+    expect(mix.args.find(a => a.role === "time")?.text).toBe(time);
+    expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+      "2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
+      .toMatchObject({ totalUnits, unit });
+  }
+}
+
+it("keeps either placement of the mixing cadence distinct from the following oral dose", () => {
+  dailyDose("Mix 1 sachet twice daily in 30 mL water then 5 mL by mouth daily", "twice daily", 35, "mL");
+  dailyDose("Mix 1 sachet in 30 mL water twice daily then 5 mL by mouth daily", "twice daily", 35, "mL");
+});
+
+it("keeps the explicit intranasal route and its daily puff count after a twice-daily preparation", () => {
+  dailyDose("Mix 1 sachet twice daily in 30 mL water then 2 puffs IN daily", "twice daily", 14, "puff");
+});
+
+it("keeps the Thai preparation time on the Mix instruction and the later time on the dose", () => {
+  dailyDose("ผสมยา 1 ซอง วันละ 2 ครั้ง ในน้ำ 30 มิลลิลิตร แล้ว 5 มิลลิลิตร วันละครั้ง", "วันละ 2 ครั้ง", 35, "mL");
+});
+
+it("does not turn an explicit Repeat into a new bare daily administration", () => {
+  const source = "Mix 1 sachet twice daily in 30 mL water then repeat 5 mL daily";
+  for (const input of views(parseSig(source))) {
+    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
+      .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+  }
+});
