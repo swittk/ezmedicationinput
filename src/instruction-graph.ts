@@ -28,7 +28,7 @@ import { PRODUCT_FORM_HINTS } from "./maps";
 import { resolveSymptomDefinition } from "./symptom-terminology";
 import { resolveWholePrnSymptom, resolveMedicationConditionFinding } from "./prn";
 import { baseLanguageTag, localeKeys, localizedConfig, localizedValue, quantityComparatorText, type CourseLanguage } from "./localization";
-import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
+import { hasCustomLocaleDetector, inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import { conditionSourceLexemes, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardClauseBoundary, measurementUnitIdentity, isMeasurementName, medicationConditionStateWordingCovered } from "./medication-condition";
 import {
   getInstructionActionLocaleAdapter,
@@ -39,7 +39,7 @@ import {
   instructionDirectivePrefixCoversSource,
   hasRelativeActivityRealization,
   realizeTimeArgument,
-  stockProhibitionWording,
+  stockConditionalActionWording, stockProhibitionWording,
   conditionWordingCoversTime, extendsInstructionWording,
   selectedConditionTimeWording,
   realizeDurationArgument,
@@ -4952,15 +4952,22 @@ function realizeInstructionGraphInternal(
           withholdingRanges = [sourceFrame.span];
           for (const relation of withholding) if (relation.span) withholdingRanges.push(relation.span);
         }
-        const wording = localizedValue(binding.instruction.i18n, locale) ?? binding.instruction.text;
-        // Complete action evidence does not prove that the row contains only
-        // this guard. Omit its wording only when that exact source occurrence
-        // is covered by the selected withholding action and its conditions.
-        const covered = binding.range && wording &&
-          normalizedInstructionSurface(wording) === normalizedInstructionSurface(
-            graph.sourceText.slice(binding.range.start, binding.range.end)) &&
-          uncoveredSourceRanges(binding.range, withholdingRanges)
-            .every(part => !trimOpaqueSpan(graph.sourceText, part.start, part.end));
+        const { instruction, range } = binding;
+        const translated = localizedValue(instruction.i18n, locale);
+        const wording = translated ?? instruction.text;
+        const source = range && normalizedInstructionSurface(graph.sourceText.slice(range.start, range.end));
+        // Preserve an independently authored label. Beyond exact source wording,
+        // only the stock translation of this one selected action and its owned
+        // conditions can be discharged by the same guard.
+        const covered = range && wording &&
+          uncoveredSourceRanges(range, withholdingRanges)
+            .every(part => !trimOpaqueSpan(graph.sourceText, part.start, part.end)) &&
+          (normalizedInstructionSurface(wording) === source ||
+            translated && instruction.text && normalizedInstructionSurface(instruction.text) === source &&
+            binding.completeRow && binding.actionIndices.length === 1 && !instruction.coding?.code &&
+            instruction.frames?.length === 1 && !hasCustomLocaleDetector &&
+            stockConditionalActionWording(locale) && stockConditionalActionWording(graph.sourceLocale ?? "en") &&
+            translated === realizeInstructionAction(sourceFrame, locale, graph, false));
         if (!covered) (independentWithholdingRows ??= new Set()).add(binding.rowIndex);
       }
       coveredRanges?.push(sourceFrame.span);

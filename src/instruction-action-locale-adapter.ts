@@ -1158,6 +1158,20 @@ export function completeTimeArgumentWordingCovered(
   return selectedTimeAnchorEnd(context, selected.text, start, selected, locale, false) === context.limit;
 }
 
+/** A complete conditional action can also use relation, condition and
+ * joining hooks. Never call a live replacement to compare stored wording. */
+export function stockConditionalActionWording(locale: string): boolean {
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  const stock = adapter.locale === "th" ? TH_ADAPTER : adapter.locale === "en" ? EN_ADAPTER : undefined;
+  if (!stock) return false;
+  for (const key of Object.keys(adapter) as (keyof InstructionActionLocaleAdapter)[]) {
+    // Site translation is installed separately by the localization module.
+    // These selected withholding frames have no site argument.
+    if (key !== "bodySiteTranslation" && adapter[key] !== stock[key]) return false;
+  }
+  return true;
+}
+
 /** Do not call a provider to decide whether a stock translation is possible. */
 export function stockProhibitionWording(locale: string): boolean {
   const adapter = getInstructionActionLocaleAdapter(locale);
