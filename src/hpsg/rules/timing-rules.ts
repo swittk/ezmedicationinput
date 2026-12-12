@@ -2539,7 +2539,7 @@ export function semanticActivityWindowAt(
   const tokens = tokensAvailable(context, start, nominal.end - start);
   return tokens ? { definition: undefined, tokens, relation,
     activity: nominal.hasEventPhase ? undefined : nominal.activity,
-    phaseStart: nominal.hasEventPhase ? nominal.start : undefined } : undefined;
+    phaseStart: nominal.phaseNominal ? nominal.start : undefined } : undefined;
 }
 
 /** The selected action program already retains an unknown governed complement.

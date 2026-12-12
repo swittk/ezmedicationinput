@@ -406,7 +406,9 @@ export function activityEventNominalAt(context: QuantityLexicalContext, start: n
     hasEventPhase = true;
     end++;
   }
-  return { start, activity, hasEventPhase, end };
+  // A prefixed phase names a timing anchor. A following verb instead
+  // closes a clause whose complete wording belongs to the instruction.
+  return { start, activity, hasEventPhase, phaseNominal: nounStart > start && end === nounStart + (activity?.length ?? 0), end };
 }
 
 

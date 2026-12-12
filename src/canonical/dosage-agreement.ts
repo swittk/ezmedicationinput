@@ -653,9 +653,17 @@ function sameClockAlternatives(
   left: AdviceArgument["clockAlternatives"], right: AdviceArgument["clockAlternatives"], state?: ComparisonState
 ): boolean {
   if (left === right) return true;
+  // Compare typed bounds before applying the requested order policy to
+  // each window. A measured lead belongs only to its own clock option.
+  const limits: NonNullable<typeof left>[number][] = [];
   const key = (limit: NonNullable<typeof left>[number]) => {
-    const q = limit.quantity;
-    return limit.relation + limit.time + (q ? JSON.stringify([q.comparator, q.value, q.range?.low, q.range?.high, q.unit]) : "");
+    for (let i = 0; i < limits.length; i++) {
+      const item = limits[i];
+      if (item.relation === limit.relation && item.time === limit.time &&
+          item.quantity?.comparator === limit.quantity?.comparator &&
+          sameArgumentQuantity(item.quantity, limit.quantity)) return i;
+    }
+    return limits.push(limit) - 1;
   };
   const window = (option: NonNullable<typeof left>[number]) => {
     if (!option.and?.length) return key(option);

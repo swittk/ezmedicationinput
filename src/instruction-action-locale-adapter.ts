@@ -212,8 +212,14 @@ function isGovernedTemporalInstructionText(
   text: string, concept: MedicationInstructionConceptDefinition, locale: string
 ): boolean {
   const source = text.trim(), boundary = source.search(/\s/u);
-  if (boundary < 0)
-    return getInstructionActionLocaleAdapter(locale).governedTimeLabel?.(source, concept) ?? false;
+  if (boundary < 0) {
+    const selected = getInstructionActionLocaleAdapter(locale);
+    if (selected.governedTimeLabel?.(source, concept)) return true;
+    const language = inferMedicationLocale(source);
+    if (!language) return false;
+    const original = getInstructionActionLocaleAdapter(language);
+    return original !== selected && !!original.governedTimeLabel?.(source, concept);
+  }
   const relation = resolveActionRelationSurfaceByGrammarFeature(source.slice(0, boundary), "timeComplement");
   return relation !== undefined && (resolveMedicationInstructionConcept(source) === concept ||
     relationHasGrammarFeature(relation, "directTimeRealization") &&
