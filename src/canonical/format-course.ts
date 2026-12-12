@@ -1108,13 +1108,19 @@ export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?
   const whole = localizedValue(authored.i18n, locale) ?? getPrimitiveTranslation(authored._text, locale);
   if (whole !== undefined) return whole;
   const text = role.text?.trim();
+  const standard = role.coding?.find(standardAmountRoleCode);
+  let stock: string | undefined;
   for (const item of role.coding ?? []) {
     const coding = item as FhirCoding;
     if (!amountRoleCodingApplies(text, coding)) continue;
     const selected = localizedValue(coding.i18n, locale) ?? getPrimitiveTranslation(coding._display, locale);
-    if (selected !== undefined) return selected;
+    if (selected === undefined) continue;
+    // Equivalent Codings may be ordered either way. A translated stock
+    // label cannot hide an independent qualification on a later Coding.
+    if (!standard || independentAmountRoleText(role, standard, selected)) return selected;
+    stock ??= selected;
   }
-  return undefined;
+  return stock;
 }
 
 /** Independent role wording qualifies the selected coded amount itself. */
