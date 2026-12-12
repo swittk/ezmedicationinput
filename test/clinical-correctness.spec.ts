@@ -2131,6 +2131,66 @@ describe("ordinary clinical vocabulary uses the same typed constructions", () =>
     expect(parsed.longText).not.toContain("with with");
   });
 
+  it.each([
+    ["en", "Shake bottle before use, measure 10 mL with an oral syringe, take 5 mL twice daily"],
+    ["en", "Measure 10 mL using an oral syringe, take 5 mL twice daily"],
+    ["en", "Measure 10 mL with an oral syringe and take 5 mL twice daily"],
+    ["en", "Measure 10 mL with an oral syringe, then take 5 mL twice daily"],
+    ["th", "เขย่าขวดก่อนใช้ ตวงยา 10 มล. ด้วยไซริงค์ แล้วรับประทานครั้งละ 5 มล. วันละ 2 ครั้ง"],
+    ["th", "เขย่าขวดก่อนใช้ ตวงยา 10 มล. ด้วยกระบอกฉีดยา รับประทานครั้งละ 5 มล. วันละ 2 ครั้ง"],
+    ["th", "เขย่าขวดก่อนใช้, ตวงยา 10 มล. ด้วยไซริงค์, รับประทานครั้งละ 5 มล. วันละ 2 ครั้ง"]
+  ])("keeps the preparation amount and instrument apart from the administered dose in %s — %s", (locale, input) => {
+    const batch = parseBatch(input, { locale });
+    expect(batch.fhir).toHaveLength(1);
+    expect(batch.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(5);
+    expect(batch.fhirNext.step?.[0].component).toHaveLength(1);
+    const preparation = batch.meta.canonical.clauses[0].instructionGraph?.actions.find(
+      action => action.predicate.lemma === "measure");
+    expect(preparation?.args.some(arg => arg.quantity?.value === 10)).toBe(true);
+    expect(preparation?.args.some(arg => /oral syringe|กระบอกฉีดยา|ไซริงค์/.test(arg.text ?? ""))).toBe(true);
+    const options = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC" };
+    for (const dosage of [batch.meta.canonical.course!, structuredClone(batch.fhir), structuredClone(batch.fhirNext)]) {
+      const text = formatSig(dosage, "long", { locale });
+      expect(text).toMatch(/oral syringe|กระบอกฉีดยา|ไซริงค์/);
+      expect(text).toMatch(/10 (mL|มิลลิลิตร).*5 (mL|มิลลิลิตร)/);
+      expect(nextDueDoses(dosage, { ...options, limit: 2 }).map(t => t.slice(11, 16))).toEqual(["08:00", "20:00"]);
+      expect(calculateTotalUnits({ ...options, dosage, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(10);
+    }
+  });
+
+  it("keeps measured water separate from the tablet that follows", () => {
+    const batch = parseBatch("Measure 100 mL of water then swallow 1 tablet");
+    expect(batch.fhir).toHaveLength(1);
+    expect(batch.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+    for (const dosage of [batch.meta.canonical.course!, structuredClone(batch.fhir), structuredClone(batch.fhirNext)]) {
+      const en = formatSig(dosage, "long", { locale: "en" });
+      const th = formatSig(dosage, "long", { locale: "th" });
+      expect(en.match(/water/giu)).toHaveLength(1);
+      expect(en.match(/100 mL/gu)).toHaveLength(1);
+      expect(en).toMatch(/measure.*swallow 1 tablet/iu);
+      expect(th).toMatch(/ตวงน้ำ 100 มิลลิลิตร.*กลืน.*1 เม็ด/u);
+    }
+  });
+
+  it("uses the measured amount for an undosed instruction and keeps two explicit administrations separate", () => {
+    const options = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z",
+      durationValue: 1, durationUnit: "d" as const, timeZone: "UTC" };
+    const measured = parseBatch("Measure 5 mL with an oral syringe, take by mouth twice daily");
+    const thai = parseBatch("เขย่าขวดก่อนใช้ ตวงยา 5 มล. ด้วยไซริงค์ รับประทานวันละ 3 ครั้ง หลังอาหาร", { locale: "th" });
+    const separate = parseBatch("Take 10 mL now, then 5 mL twice daily");
+    expect(measured.fhir).toHaveLength(1);
+    expect(measured.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(5);
+    expect(separate.fhir.map(row => row.doseAndRate?.[0].doseQuantity?.value)).toEqual([10, 5]);
+    for (const dosage of [measured.meta.canonical.course!, structuredClone(measured.fhir), structuredClone(measured.fhirNext)])
+      expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(10);
+    for (const dosage of [thai.meta.canonical.course!, structuredClone(thai.fhir), structuredClone(thai.fhirNext)]) {
+      expect(formatSig(dosage, "long", { locale: "th" })).toContain("ไซริงค์");
+      expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(15);
+    }
+    for (const dosage of [separate.meta.canonical.course!, structuredClone(separate.fhir), structuredClone(separate.fhirNext)])
+      expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(20);
+  });
+
   it("does not absorb a following procedure into the anatomical site", () => {
     const parsed = parseSig("Place 1 tab under tongue and let dissolve, do not swallow");
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "tab" });

@@ -862,7 +862,13 @@ export function inferPrimaryOwnership(
     if (overlaps && overlap === undefined) { overlap = index; overlapArgument = amountIndex; }
     if (primary && action.span.end > primary.start) continue;
     const amount = action.args[amountIndex];
-    const ownsAmount = !theme ? !primary || quantityCoveredByDose(amount, clause.dose) : (theme.span && amount.span
+    // A material following the head Amount has its own, disjoint span.
+    // A matching standalone measurement or the measured medication itself
+    // can still own that amount. A later explicit administration wins.
+    const measuredHead = action.predicate.semanticClass === "measure" && theme && !theme.relation &&
+      !theme.quantity && theme.span && amount.span && theme.span.start >= amount.span.end &&
+      (!primary && !clause.method || theme.conceptId === "product") && quantityCoveredByDose(amount, clause.dose);
+    const ownsAmount = !theme ? !primary || quantityCoveredByDose(amount, clause.dose) : measuredHead || (theme.span && amount.span
       ? theme.span.start <= amount.span.start && amount.span.end <= theme.span.end
       : quantityCoveredByDose(theme, amount.quantity) || !theme.relation &&
         sourceAmountLabelOffset(theme.text ?? "", amount.text ?? "") >= 0);

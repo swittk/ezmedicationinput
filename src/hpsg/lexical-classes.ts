@@ -518,6 +518,7 @@ export const TIMING_ANAPHORA_PHRASES =
 export const CLOCK_LEAD_TOKENS = setOf(source.clockLeadTokens);
 export const EVENT_PREPOSITIONS = setOf(source.eventPrepositions);
 export const EVENT_ARTICLE_TOKENS = setOf(source.eventArticleTokens);
+export const MEASUREMENT_INSTRUMENT_LEADS = setOf(source.measurementInstrumentLeads);
 export const INSTRUCTION_NOMINAL_ARTICLES = setOf(source.instructionNominalArticles);
 export const FIXED_EVENT_PHRASES = eventTimingMap(source.fixedEventPhrases);
 

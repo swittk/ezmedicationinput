@@ -85,6 +85,7 @@ import {
   INSTRUCTION_DURATION_APPROXIMATION_LEADS,
   INSTRUCTION_START_WORDS,
   INSTRUCTION_NOMINAL_ARTICLES,
+  MEASUREMENT_INSTRUMENT_LEADS,
   MEDICATION_OBJECT_FILLERS,
   MEDICATION_OBJECT_MODIFIERS,
   INSTRUCTION_DURATION_UNITS,
@@ -1224,10 +1225,23 @@ function actionArgumentRelation(
   return relationHasSemanticClass(advice, "accompaniment") ? advice : undefined;
 }
 
+/** A participle introducing a tool immediately after a measured amount
+ * fills the same material slot as With. Other uses stay activities. */
+function measuredInstrumentAt(
+  parts: Lexeme[], index: number, definition: ActionDefinition | undefined, options?: ParseOptions
+): AdviceRelation | undefined {
+  if (definition?.argumentParser !== "object-amount-material" ||
+      !MEASUREMENT_INSTRUMENT_LEADS.has(key(parts[index]))) return undefined;
+  const unit = dottedDoseUnitAt(parts, index - 2) ? index - 2 : index - 1;
+  if (unit < 1 || index + 1 >= parts.length) return undefined;
+  const amount = medicationAmountAt({ tokens: parts, options, limit: index }, unit - 1);
+  return amount?.unit && (amount.end === unit + 1 || amount.end === index) ? AdviceRelation.With : undefined;
+}
+
 interface DoseSlotTimeCandidate { governorIndex: number; end: number; relation: AdviceRelation }
 
 function relationIndex(parts: Lexeme[], start: number, endExclusive: number, options?: ParseOptions,
-  anatomicalAnchors = false, quantityDestinations = false, selectedDoseSlot?: { time?: DoseSlotTimeCandidate }): number {
+  anatomicalAnchors = false, definition?: ActionDefinition, selectedDoseSlot?: { time?: DoseSlotTimeCandidate }): number {
   const quantityContext = { tokens: parts, options, limit: endExclusive };
   let doseSlotEnd: number | undefined;
   for (let index = start; index < endExclusive; index += 1) {
@@ -1236,7 +1250,7 @@ function relationIndex(parts: Lexeme[], start: number, endExclusive: number, opt
       // A selected destination valence owns a relation between two complete
       // amounts. A relation inside one number/unit daughter remains a range.
       const boundary = amount.rangeConnectorIndex;
-      if (quantityDestinations && boundary !== undefined &&
+      if (definition?.argumentParser === "amount-material-destination" && boundary !== undefined &&
           relationHasSemanticClass(actionArgumentRelation(key(parts[boundary])), "locative")) return boundary;
       index = amount.end - 1;
       continue;
@@ -1249,7 +1263,8 @@ function relationIndex(parts: Lexeme[], start: number, endExclusive: number, opt
     const quantity = DOSE_COMPARATOR_PREFIXES.has(lower)
       ? doseComparatorNumberAt(parts, index, endExclusive, lower) : undefined;
     if (quantity) { index = quantity.numericIndex; continue; }
-    const relation = actionArgumentRelation(lower);
+    const relation = actionArgumentRelation(lower) ?? (definition && index + 1 < endExclusive
+      ? measuredInstrumentAt(parts, index, definition, options) : undefined);
     // A bounded temporal relation requires its selected duration. Its
     // unquantified spatial homograph remains with the anatomical nominal.
     if (relationHasGrammarFeature(relation, "includeDuration") &&
@@ -2384,6 +2399,20 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const amountEnd = amount?.span
     ? partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, offset)
     : undefined;
+  // A partitive belongs to the measured object. Keep the amount as the
+  // dose candidate and stop its object at the next independent governor.
+  const nominalEnd = amountEnd !== undefined && relIndex >= amountEnd ? relIndex : segmentEnd;
+  const nominalStart = amountEnd !== undefined && c.definition.semanticClass === "measure"
+    ? instructionQuantityNominalStart(parts, amountEnd, nominalEnd) : undefined;
+  if (amountEnd !== undefined && nominalStart !== undefined && nominalStart > amountEnd && nominalStart < nominalEnd) {
+    const measured = argumentFromParts(parts, nominalStart, nominalEnd, input, AdviceArgumentRole.Theme, options);
+    if (measured) {
+      measured.role = AdviceArgumentRole.Theme;
+      measured.span = rangeFor(parts, nominalStart, nominalEnd, offset);
+      pushArgument(args, measured);
+      if (nominalEnd === segmentEnd) return { args };
+    }
+  }
   const tailStart = amountEnd !== undefined
     ? Math.min(segmentEnd, relIndex >= amountEnd ? relIndex + 1 : amountEnd)
     : relIndex >= 0 ? relIndex + 1 : segmentEnd;
@@ -2406,7 +2435,8 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       let materialIndex = times
         ? relationAfterSelectedTime(parts, times, targetEnd, segmentEnd, offset, options) : relIndex;
       while (materialIndex < segmentEnd) {
-        const materialRelation = actionArgumentRelation(key(parts[materialIndex]));
+        const materialRelation = actionArgumentRelation(key(parts[materialIndex])) ??
+          (materialIndex === relIndex ? relation : undefined);
         const nominal = relationHasSemanticClass(materialRelation, "locative") ||
           relationHasSemanticClass(materialRelation, "accompaniment");
         const temporal = relationHasGrammarFeature(materialRelation, "timeComplement");
@@ -3679,12 +3709,10 @@ function buildActionFrame(
   const selectedDoseSlot: { time?: DoseSlotTimeCandidate } | undefined =
     isMedicationWithholdingHeadCandidate(definition, polarity === AdvicePolarity.Negate) ? {} : undefined;
   const relIndex = relationIndex(parts, argumentStart, argumentLimit, options, false,
-    definition.argumentParser === "amount-material-destination", selectedDoseSlot);
+    definition, selectedDoseSlot);
   const rawRelation = relIndex >= 0
-    ? actionArgumentRelation(
-        key(parts.slice(relIndex, relIndex + 1)[0]),
-        definition.preferredRelationSemanticClasses
-      )
+    ? actionArgumentRelation(key(parts[relIndex]), definition.preferredRelationSemanticClasses) ??
+      measuredInstrumentAt(parts, relIndex, definition, options)
     : undefined;
   const conditionalTail = relationHasGrammarFeature(rawRelation, "conditionalTail");
   // A conditional daughter starts a different constituent. Its later
@@ -4826,7 +4854,12 @@ function actionTailIsRegimenModifier(
   // A counted presentation keeps its unit even when that word also names a route.
   if (!negatedAction && !localAmountUnit && !actionArgumentRelation(token) &&
       (options?.routeMap?.[token] || hasRouteMeaning({ lower: token }))) {
-    const previousRelation = actionArgumentRelation(key(parts[index - 1]));
+    // The determiner starts the same governed nominal. Its first modifier
+    // can also be a route (e.g. "with an oral syringe").
+    const governor = index > argumentStart + 1 && next && INSTRUCTION_NOMINAL_ARTICLES.has(key(previous))
+      ? index - 2 : index - 1;
+    const previousRelation = actionArgumentRelation(key(parts[governor])) ??
+      measuredInstrumentAt(parts, governor, definition, options);
     const nominal = resolveMedicationInstructionConcept(token, options) ?? (next
       ? resolveMedicationInstructionConcept(token + " " + key(next), options) : undefined) ??
       (definition?.argumentParser === "site" ? codingFromSite(parts[index].original, options) : undefined);
@@ -5526,6 +5559,12 @@ export function parseInstructionActionProgram(
         // punctuation. A new imperative has no such quantity connector.
         if (startingMatch?.definition.acceptsAmount && dottedDoseUnitAt(parts, index - 1)) {
           if (instructionQuantityNominalStart(parts, index, parts.length) > index + 1) continue;
+          // The unit period is internal to a measured preparation with its
+          // own instrumental complement. A following directive stays separate.
+          if (startingMatch.definition.argumentParser === "object-amount-material" && index + 2 < end &&
+              relationHasGrammarFeature(actionArgumentRelation(key(parts[index + 1])) ??
+                measuredInstrumentAt(parts, index + 1, startingMatch.definition, options), "accompanimentComplement") &&
+              !actionMatchAt(parts, index + 2, options)) continue;
           if (!negative && startingMatch.definition.semanticClass === "repeat" &&
               hasRepeatDelay(parts, index + 1, options)) continue;
           // The measured abbreviation also precedes an independent cadence

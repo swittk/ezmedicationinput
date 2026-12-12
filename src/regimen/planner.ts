@@ -1553,7 +1553,13 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           const graph = left.clause.instructionGraph;
           const owner = graph && canReceivePostposedOnset(left)
             ? primaryDoseAmountOwner(graph, left.clause, options) : undefined;
-          if (owner && amountSharesMeasuredAccompaniment(owner.action, owner.argument) &&
+          // A measured amount may be a standalone dose until an explicit
+          // administration supplies its own amount. Let the whole sign
+          // decide only for an untimed measurement with no independent use.
+          const unscheduledPreparation = owner && !left.method && !left.hasSchedule && !left.prn &&
+            owner.action.predicate.semanticClass === "measure" &&
+            !owner.action.args.some(argument => argument.role === AdviceArgumentRole.Time);
+          if (owner && (unscheduledPreparation || amountSharesMeasuredAccompaniment(owner.action, owner.argument)) &&
               evidence.proceduralBridge(site)) {
             const right = rightValue ?? (rightValue = evidence.probe(rightStart, end));
             if (right.hasDose) {
