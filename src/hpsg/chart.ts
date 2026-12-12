@@ -9,7 +9,7 @@ import { hasOpenInstructionDirective } from "./action-directives";
 import { hasOpenActionDose, provisionalAmountObject } from "./action-binding";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import { equalStructuredValues } from "../stable-structure";
-import { equalNativeRelationMeaning, equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
+import { equalEventComplement, equalNativeRelationMeaning, equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import { Token } from "../parser-state";
 import {
@@ -555,13 +555,45 @@ export function completesProceduralIndication(candidate: HpsgSign, incumbent: Hp
   return false;
 }
 
+/** A bare nominal and an overt coordinated administration can cover the
+ * same words. Only the latter receives the prepared Amount. Keep that
+ * reading when the other operand and its governing Action also survive. */
+function receivesCompetingNominal(direct: HpsgSign, other: HpsgSign): boolean {
+  const actual = direct.synsem, nominal = other.synsem;
+  const given = actual.head.dose?.actionBinding, prep = nominal.head.dose?.actionBinding;
+  if (!given?.preparation || !given.administration || !prep || prep.administration ||
+      given.frame !== prep.frame || given.argument !== prep.argument || nominal.head.method ||
+      actual.head.schedule !== nominal.head.schedule || actual.valence.site !== nominal.valence.site ||
+      actual.valence.prn !== nominal.valence.prn || actual.valence.relativeInterval !== nominal.valence.relativeInterval ||
+      actual.cont.guard !== nominal.cont.guard || actual.cont.condition !== nominal.cont.condition ||
+      actual.cont.clinicalAdjunct !== nominal.cont.clinicalAdjunct) return false;
+  const method = actual.head.method, source = method?.sourceRange;
+  const links = actual.valence.instructionCoordinations, selected = actual.cont.eventSelections;
+  if (!method || !source || !selected || !links || !selectedActionOwnsMethod(given.administration, method)) return false;
+  for (const event of nominal.cont.eventSelections ?? []) {
+    if (event.kind !== "coordination" || event.coordination !== "conjunction" ||
+        event.daughters.length !== 2 || !event.owner) continue;
+    const [first, last] = event.daughters;
+    if (!last.bare || direct.tokens[last.nominal.start - direct.span.start]?.sourceStart !== source.start ||
+        direct.tokens[last.nominal.end - 1 - direct.span.start]?.sourceEnd !== source.end) continue;
+    const owner = selectedActionOrigin(event.owner);
+    const retained = selected.find(e => e.owner && selectedActionOrigin(e.owner) === owner &&
+      e.daughters.length === 1 && equalEventComplement(e.daughters[0], first));
+    if (retained && links.some(link => !link.implicit && link.coordination === "conjunction" &&
+        link.left === retained.owner && link.right === given.administration)) return true;
+  }
+  return false;
+}
+
 /** An Amount on a preparation can survive in its own medication row even
  * when the same complete actions and a separate prescribed Amount are
  * available together. Prefer the latter only for the same receiving Method,
  * its unchanged schedule and the complete ordered procedural arguments. */
 function retainsMeasuredPreparation(direct: HpsgSign, fragmented: HpsgSign): boolean {
   const course = fragmented.synsem.cont.utterance;
-  if (course?.members.length !== 2 || course.links.length !== 1 || course.pending ||
+  if (!course) return !!fragmented.synsem.head.dose?.actionBinding?.preparation &&
+    !fragmented.synsem.head.dose.actionBinding.administration && receivesCompetingNominal(direct, fragmented);
+  if (course.members.length !== 2 || course.links.length !== 1 || course.pending ||
       course.mealPattern || course.adjuncts?.length) return false;
   const [first, second] = course.members, link = course.links[0];
   const prep = first.synsem, administration = second.synsem, complete = direct.synsem;

@@ -834,7 +834,7 @@ function equalEventNominal(a: HpsgEventNominal, b: HpsgEventNominal): boolean {
   return a.event === b.event || equalStructuredValues(a.event, b.event);
 }
 
-function equalEventComplement(a: HpsgEventComplement, b: HpsgEventComplement): boolean {
+export function equalEventComplement(a: HpsgEventComplement, b: HpsgEventComplement): boolean {
   if (a === b) return true;
   if (a.start !== b.start || a.end !== b.end || a.relation !== b.relation ||
       a.recurring !== b.recurring || a.unresolved !== b.unresolved ||
