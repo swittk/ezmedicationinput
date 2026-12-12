@@ -1754,7 +1754,26 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       domains = undefined;
       paths = undefined;
       outside = undefined;
-      if (staged && (!sections || recordingOrder) && !requestedDaughters.size) {
+      // A selected rule can bridge a lexical gap. If both daughters
+      // already lie on complete paths, the ordinary exterior-span test
+      // retains every way to construct either one, including its inside.
+      // Starting from a full root, adjacency propagates the exterior
+      // endpoints and these four tests re-establish them at each gap.
+      let requestsConnected = !requestedDaughters.size;
+      if (!requestsConnected && staged && !sections) {
+        requestsConnected = true;
+        requests: for (const [start, entries] of requestedDaughters) {
+          for (const entry of entries) {
+            const head = entry.owner.sign;
+            if (!head || !staged.prefix[head.span.start] || !staged.suffix[head.span.end] ||
+                !staged.prefix[start] || !staged.suffix[entry.end]) {
+              requestsConnected = false;
+              break requests;
+            }
+          }
+        }
+      }
+      if (staged && (!sections || recordingOrder) && requestsConnected) {
         // A full closed root outranks every disconnected partial before
         // pair-dependent rank comparisons. It may require staged joins.
         const result = selectBest(sections?.admitsStaged ? sections : undefined);
