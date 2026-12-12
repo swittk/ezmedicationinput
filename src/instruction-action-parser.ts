@@ -2234,6 +2234,7 @@ function recurringEventAt(
   if (options?.instructionConceptMap) {
     const head = canonicalTokenRange(parts, start + 1, start + 1 + event.length);
     if (resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, extent), options) ||
+        repeat && resolveMedicationInstructionConcept(sourceFor(parts, start, boundary, input), options) ||
         (clocks || components) && (resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, boundary), options) ||
           resolveMedicationInstructionConcept(canonicalTokenRange(parts, start + 1, extent), options) ||
           resolveMedicationInstructionConcept(sourceFor(parts, start + 1, extent, input), options)) ||
@@ -2667,6 +2668,12 @@ function resolveDefaultDirectObjectTimeOrSlot(
   const quantifier = repeat && weeklyWeekdayFromSurface(key(parts[index])) ? index : index - 1;
   if ((!referenceTime || quantifier === index) && quantifier > argumentStart &&
       (quantifier === index || EVERY_INTERVAL_TOKENS.has(key(parts[quantifier])))) {
+    // A configured Object can itself begin with the quantifier.
+    // Its last word cannot independently fill a weekday Time slot.
+    if (repeat && options?.instructionConceptMap && timeEnd === c.segmentEnd &&
+        isExplicitPrnClauseLead(parts, timeEnd) &&
+        registeredArgumentEnd(parts, quantifier, timeEnd, input, options, AdviceArgumentRole.Object) === timeEnd)
+      return { matched: true, objectEnd, selectedMeasuredDoseSlot: false };
     // A clock governor can terminate the direct object search.
     // Its entire selected clock still qualifies the preceding Event.
     const clocks = repeat && timeEnd === c.relIndex && CLOCK_LEAD_TOKENS.has(key(parts[timeEnd]))
