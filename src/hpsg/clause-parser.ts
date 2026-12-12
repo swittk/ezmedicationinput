@@ -1,3 +1,4 @@
+import { clinicalDaughterDomains } from "./clinical-daughter-domains";
 import { procedureSequenceDomains } from "./procedure-sequence-domains";
 import { guardedDirectiveDomains } from "./guarded-directive-domains";
 import { directiveDomains, selectedDirectiveDomains } from "./directive-domains";
@@ -3423,6 +3424,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   lexicalRoot(context, starts) {
     if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
     return scalarCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ??
+      clinicalDaughterDomains(context, starts)?.complete(UNIFY_ADJACENT) ??
       guardedCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE);
   },
   independentMembers(context, starts) {
@@ -3445,7 +3447,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         !nativeDependencyOptions(context)) return;
     return directiveDomains(context, starts) ?? guardedDirectiveDomains(context, starts) ??
       (experimentalCoordinationCuts.get(context)?.membership.scope ? lexicalClosure.stagedDirectiveDomains?.(context, starts) : undefined) ??
-      terminalClosedDirectiveDomain(context, starts);
+      terminalClosedDirectiveDomain(context, starts) ?? clinicalDaughterDomains(context, starts);
   },
   stagedDirectiveDomains(context, starts) {
     // closedCoverage already proved the selected native source membership.
@@ -3454,7 +3456,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (!membership) {
       if (!context.clinicalCache.closedProcedureCover && canPlanNativeUnification(context.deps) &&
           nativeDependencyOptions(context)) return directiveDomains(context, starts, true) ?? calendarPositionDomains(context, starts) ??
-            selectedDirectiveDomains(context, starts);
+            selectedDirectiveDomains(context, starts) ?? clinicalDaughterDomains(context, starts);
       return;
     }
     const body = new Int32Array(context.limit);
