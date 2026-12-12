@@ -5296,7 +5296,7 @@ function conjunctEvent(s: HpsgSynsem, owner: AdviceFrame, start: number, end: nu
 }
 
 function separateOvertArgumentOwners(context: HpsgClauseContext, starts: LexicalBoundaries,
-  joint?: "choice" | "additive") {
+  joint?: "choice" | "additive", nativeScopeConsumption = false) {
   const inventory = prepareInstructionCandidates(context).actions;
   if (inventory.length < 2) return;
   const { tokens, limit } = context;
@@ -5660,7 +5660,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       // the comparison. Only buried histories of this ranked projection
       // are equivalent for the next bare connective transfer.
       function closedAliasFrontier(): boolean {
-        if (!direct || !incidence || !nativePortSpan || !extents.length || extents[0].start) return false;
+        if (!nativeScopeConsumption || !direct || !incidence || !nativePortSpan || !extents.length || extents[0].start) return false;
         for (let i = 1; i < extents.length; i++) {
           const prior = extents[i - 1], next = extents[i];
           let marker: HpsgSign | undefined;
@@ -5686,6 +5686,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         }
         return false;
       }
+      const choicePresence = { groupId: "", branchId: "" };
       const seenPrefix = closedAliasFrontier() ? rankedInterfaceWitnesses("utterance-phrase", prefixProjection) : undefined;
       function prefixProjection(source: HpsgSynsem) {
         const value = source.cont.utterance;
@@ -5699,9 +5700,15 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
               member.synsem.valence.instructionCondition || member.synsem.valence.prn ||
               member.synsem.valence.instructionWithholding?.some(w => !w.requiresNegation || !!w.frame.polarity) ||
               member.synsem.valence.instructionReferences?.length ||
-              member.synsem.cont.scopedAdministrations?.length || member.synsem.nonlocal?.scopeRequirements?.length) return undefined;
+              member.synsem.cont.scopedAdministrations?.length || member.synsem.nonlocal?.scopeRequirements?.length ||
+              member.synsem.head.dose || member.synsem.head.schedule ||
+              member.synsem.cont.eventSelections?.length) return undefined;
           const choice = member.choice;
-          members.push(choice?.nested ? { ...member, choice: { groupId: choice.groupId, branchId: choice.branchId } } : member);
+          // Under the actual closed bare-connector frontier neither
+          // operand can select an earlier branch by name. Preserve
+          // branch presence; the real original choice stays on the
+          // materialized representative for its native output.
+          members.push(choice ? { ...member, choice: choicePresence } : member);
         }
         return { ...source, cont: { ...source.cont, utterance: { ...value, members } } };
       }
@@ -6935,7 +6942,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       // native local source domain.
       const bound = nativeLocalProcedureIndicationDomain(context, starts);
       if (bound) return bound;
-      const owners = separateOvertArgumentOwners(context, starts);
+      const owners = separateOvertArgumentOwners(context, starts, undefined, native && !grammar.observedFeatureStructure);
       if (owners) return owners;
       const terminal = terminalProcedureAfterDose(context, starts);
       if (terminal) return terminal;

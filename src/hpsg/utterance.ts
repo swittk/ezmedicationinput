@@ -1670,14 +1670,20 @@ function choiceInGroup(choice: HpsgUtteranceMember["choice"], group: string) {
   while (choice && choice.groupId !== group) choice = choice.nested;
   return choice;
 }
+/** Necessary local input for the typed temporal-alternative operation.
+ * This test observes no scope aliases and does not resolve any provider. */
+function temporalChoiceOwner(item: HpsgUtteranceMember): boolean {
+  const s = item.synsem, binding = s.head.dose?.actionBinding;
+  return item.authored !== false && !!binding && !binding.preparation && !!s.head.method &&
+    s.valence.instructionActions?.length === 1 && !s.valence.instructionCondition && !s.cont.condition &&
+    !s.cont.scopedAdministrations?.length && !s.nonlocal?.scopeRequirements?.length;
+}
 function temporalChoiceBranch(item: HpsgUtteranceMember): SelectedTemporalChoiceBranch | undefined {
-  const s = item.synsem, binding = s.head.dose?.actionBinding, frames = s.valence.instructionActions;
-  if (item.authored === false || !binding || binding.preparation || !s.head.method || frames?.length !== 1 ||
-      s.valence.instructionCondition || s.cont.condition || s.cont.scopedAdministrations?.length ||
-      s.nonlocal?.scopeRequirements?.length) return undefined;
+  if (!temporalChoiceOwner(item)) return undefined;
+  const s = item.synsem, binding = s.head.dose!.actionBinding!, frames = s.valence.instructionActions!;
   const frame = frames[0], origin = selectedActionOrigin(frame);
   if (selectedActionOrigin(binding.administration ?? binding.frame) !== origin ||
-      !selectedActionOwnsMethod(frame, s.head.method)) return undefined;
+      !selectedActionOwnsMethod(frame, s.head.method!)) return undefined;
   const arguments_: AdviceArgument[] = [], ranges: TextRange[] = [];
   for (const clock of s.valence.temporal?.clocks ?? []) {
     if (!clock.owner || selectedActionOrigin(clock.owner) !== origin ||
@@ -1712,33 +1718,55 @@ function temporalChoiceBranch(item: HpsgUtteranceMember): SelectedTemporalChoice
 function temporalChoiceSynsem(
   value: HpsgUtterance, left: HpsgSign, right: HpsgSign, context: HpsgClauseContext
 ): HpsgSynsem | undefined {
-  if (value.pending || !value.links.some(link => link.kind === "alternative" && !link.condition)) return undefined;
-  const groups = new Map<string, HpsgUtteranceLink[]>();
+  if (value.pending) return undefined;
+  type Group = { links: HpsgUtteranceLink[]; start: number; end: number; count: number; valid: boolean };
+  let groups: Map<string, Group> | undefined;
   for (const link of value.links) {
     if (link.kind !== "alternative" || link.condition) continue;
+    const first = value.members[link.from], second = value.members[link.to];
+    // Every retained group member must select a real measured Action.
+    // Reject that dependency before traversing its alternative histories.
+    if (!temporalChoiceOwner(first) || !temporalChoiceOwner(second)) continue;
     const connector = connectiveSigns.get(link);
     if (connector?.synsem.cont.coordinationMarker?.coordination !== "disjunction") continue;
-    for (let choice = value.members[link.from].choice; choice; choice = choice.nested) {
-      const other = choiceInGroup(value.members[link.to].choice, choice.groupId);
+    for (let choice = first.choice; choice; choice = choice.nested) {
+      const other = choiceInGroup(second.choice, choice.groupId);
       if (!other || other.branchId === choice.branchId) continue;
-      const links = groups.get(choice.groupId);
-      if (links) links.push(link);
-      else groups.set(choice.groupId, [link]);
+      groups ??= new Map();
+      const group = groups.get(choice.groupId);
+      if (group) group.links.push(link);
+      else groups.set(choice.groupId, { links: [link], start: -1, end: -1, count: 0, valid: true });
       break;
     }
   }
-  if (!groups.size) return undefined;
+  if (!groups?.size) return undefined;
+  // Collect each admitted group's extent from actual nested incidence
+  // in one pass. A member is counted once regardless of alias depth.
+  for (let index = 0; index < value.members.length; index++) {
+    const member = value.members[index], applies = temporalChoiceOwner(member);
+    for (let scope = member.choice; scope; scope = scope.nested) {
+      const group = groups.get(scope.groupId);
+      if (!group || !group.valid || group.end === index) continue;
+      if (!applies || group.count && group.end + 1 !== index) { group.valid = false; continue; }
+      if (!group.count) group.start = index;
+      group.end = index;
+      group.count++;
+    }
+  }
   const actions: AdviceFrame[] = [];
   let completeHead: HpsgSynsem | undefined;
-  for (const [group, links] of groups) {
-    const members = value.members.filter(item => choiceInGroup(item.choice, group));
-    const firstIndex = value.members.indexOf(members[0]), lastIndex = value.members.indexOf(members[members.length - 1]);
-    if (members.length < 2 || lastIndex - firstIndex + 1 !== members.length ||
-        value.links.some(link => firstIndex <= link.from && link.to <= lastIndex &&
+  const branches: (SelectedTemporalChoiceBranch | false | undefined)[] = [];
+  for (const { links, start: firstIndex, end: lastIndex, count, valid } of groups.values()) {
+    if (!valid || count < 2 || value.links.some(link => firstIndex <= link.from && link.to <= lastIndex &&
           (link.kind === "sequence" || link.kind === "independent" || link.condition))) continue;
-    const branches = members.map(temporalChoiceBranch);
-    if (branches.some(branch => !branch)) continue;
-    const selected = branches as SelectedTemporalChoiceBranch[], first = selected[0];
+    const selected: SelectedTemporalChoiceBranch[] = [];
+    for (let i = firstIndex; i <= lastIndex; i++) {
+      const branch = branches[i] ?? (branches[i] = temporalChoiceBranch(value.members[i]) ?? false);
+      if (!branch) break;
+      selected.push(branch);
+    }
+    if (selected.length !== count) continue;
+    const first = selected[0];
     const origin = selectedActionOrigin(first.frame), firstSynsem = first.member.synsem;
     if (selected.some(branch => branch.member.phase !== first.member.phase ||
         selectedActionOrigin(branch.frame) !== origin ||
@@ -1783,7 +1811,7 @@ function temporalChoiceSynsem(
       span: parentSpan, sourceText: context.deps.sourceText?.(parentSpan.start, parentSpan.end) ??
         context.state.input.slice(parentSpan.start, parentSpan.end) });
     actions.push(parent);
-    if (members.length === value.members.length) completeHead = firstSynsem;
+    if (count === value.members.length) completeHead = firstSynsem;
   }
   if (!actions.length) return undefined;
   const result: HpsgSynsem = { head: completeHead ? {
