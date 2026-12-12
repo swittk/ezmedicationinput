@@ -14754,7 +14754,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   while (start < limit) {
     const guards: HpsgSign[] = [];
     let body = -1;
-    if (starts[start]?.[0].sign?.synsem.valence.instructionCondition?.clinicalGuard) {
+    if (starts[start]?.[0]?.sign?.synsem.valence.instructionCondition?.clinicalGuard) {
       for (const { sign } of starts[start] ?? []) {
         const condition = sign?.synsem.valence.instructionCondition;
         if (!sign || sign.type !== "medication-guard-phrase" || !condition?.clinicalGuard || !condition.predicate ||
@@ -14860,12 +14860,12 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       // still requires the ordinary utterance rule to license the join.
       if (!choice && end > amount.span.end) {
         const row = starts[end];
-        if (row?.[0].sign?.type === "medication-guard-phrase") {
+        if (row?.[0]?.sign?.type === "medication-guard-phrase") {
           next = end;
           implicit = true;
           break;
         }
-        if (starts[end + 1]?.[0].sign?.type === "medication-guard-phrase" &&
+        if (starts[end + 1]?.[0]?.sign?.type === "medication-guard-phrase" &&
             row?.some(entry => implicitCoordinationDelimiter(entry.sign)) &&
             row.every(({ sign }) => sign && sign.span.end === end + 1 &&
               (sign.type === "event-coordinator-sign" || sign.type === "connector-sign" &&
