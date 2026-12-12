@@ -2208,11 +2208,46 @@ function activityOwnsOpaqueNominal(context: HpsgClauseContext, head: HpsgSign,
     event.arguments[0] === action.args[0] && equalStructuredValues(event.daughters, nominal.adjuncts);
 }
 
+function ordinaryEventDaughter(sign: HpsgSign): boolean {
+  const event = sign.synsem.cont.eventSyntax;
+  return !!event && event.kind !== "clock-reference" &&
+    !(event.kind === "phrase" && event.selection.representation === "condition");
+}
+
+/** The only untyped right inputs the Event grammar can select. Reuse
+ * these necessary capabilities in the chart's daughter postings. */
+function implicitEventDaughter(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  return !cont.eventSyntax && Boolean(
+    valence.site?.range && !head.method && !head.dose && !head.schedule ||
+    head.dose && !head.method && valence.temporal?.doseRanges?.length === 1 ||
+    valence.temporal?.constraints?.length ||
+    valence.instructionActions?.length
+  );
+}
+
 /** All alternatives live in the main chart. Head/complement, coordinator/tail,
  * and shared-relation constructions produce actual typed daughter graphs. */
 export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = {
   id: "hpsg.cx.event.constituents",
-  daughterKeys: [{ left: sign => Boolean(sign.synsem.cont.eventSyntax) }],
+  daughterKeys: [
+    { left: ordinaryEventDaughter, right: ordinaryEventDaughter },
+    { left: ordinaryEventDaughter, right: implicitEventDaughter },
+    { left: sign => {
+        const value = sign.synsem.cont.eventSyntax;
+        return value?.kind === "clock-reference" && !value.link;
+      },
+      right: sign => {
+        const value = sign.synsem.cont.eventSyntax;
+        return value?.kind === "connector" && value.coordination === "disjunction";
+      } },
+    { left: sign => {
+        const value = sign.synsem.cont.eventSyntax;
+        return value?.kind === "clock-reference" && !!value.link;
+      },
+      right: sign => sign.type === "schedule-sign" && !sign.construction &&
+        sign.synsem.valence.temporal?.clocks?.length === 1 }
+  ],
   combine(context, left, right, acceptMother) {
     const l = left.synsem.cont.eventSyntax;
     if (!l) return undefined;
@@ -2223,6 +2258,7 @@ export const EVENT_CONSTITUENT_PHRASE_RULE: HpsgPhraseRule<HpsgClauseContext> = 
     if (l.kind === "phrase" && l.selection.representation === "condition" ||
         r?.kind === "phrase" && r.selection.representation === "condition") return undefined;
     if (!r) {
+      if (!implicitEventDaughter(right)) return undefined;
       const rs = right.synsem;
       if (rs.valence.site?.range && !rs.head.method && !rs.head.dose && !rs.head.schedule) {
         return combineEventLeftWithClinicalRight(context, left, right, l, acceptMother);

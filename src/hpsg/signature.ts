@@ -1024,6 +1024,12 @@ export interface HpsgPhraseRule<TContext> {
   restricted?: HpsgRestrictedProduction<TContext>;
   /** Local necessary keys; undeclared rules retain unrestricted retrieval. */
   daughterKeys?: readonly HpsgPhraseDaughterKeys[];
+  /** A rectangle of positively incompatible daughter classes. Both
+   * predicates are pure, and polarity is fixed for every native join. */
+  readonly excludesPair?: {
+    left: (sign: HpsgSign) => boolean;
+    right: (sign: HpsgSign) => boolean;
+  };
   /** Necessary outside constraints on this rule for a closed root.
    * Partial parses still see the complete set of actual operands. */
   outside?(context: TContext, byStart: readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[]):

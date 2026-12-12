@@ -1022,6 +1022,11 @@ function complementaryPosting(
 }
 
 interface DaughterRetrieval<TContext> {
+  excluded?: {
+    byStart: (CompatibleDaughters | undefined)[];
+    byEnd: (CompatibleDaughters | undefined)[];
+  };
+
   exclusive?: {
     agreement?: DaughterAgreement;
     carries: (sign: HpsgSign) => boolean;
@@ -1159,6 +1164,7 @@ function rewindAgenda<TContext>(
   truncatePostings(ends, undo.length);
   for (const view of retrievals) {
     view.exclusive = undefined;
+    view.excluded = undefined;
     truncatePostings(view.byStart, undo.length);
     truncatePostings(view.byEnd, undo.length);
   }
@@ -1818,6 +1824,14 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       if (entries?.length && exclusive && exclusive.carries(currentSign))
         entries = complementaryPosting(neighborsOnLeft ? exclusive.byEnd : exclusive.byStart,
           boundary, entries, exclusive.carries);
+      else if (entries?.length && projectRootRanks) {
+        const excluded = retrieval.rule.excludesPair;
+        if (excluded && (neighborsOnLeft ? excluded.right : excluded.left)(currentSign)) {
+          const index = retrieval.excluded ??= { byStart: [], byEnd: [] };
+          entries = complementaryPosting(neighborsOnLeft ? index.byEnd : index.byStart, boundary,
+            entries, neighborsOnLeft ? excluded.left : excluded.right);
+        }
+      }
       if (entries?.length) cursors.push({ retrieval, entries, index: 0, limit: entries.length });
     }
     if (!cursors.length) return;

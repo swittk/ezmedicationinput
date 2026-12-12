@@ -13427,6 +13427,24 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       Boolean(pendingConditionalTarget(sign.synsem)) || unmarkedCalendarAdjunct(sign) }
   ],
   restricted: restrictedUtteranceProduction,
+  excludesPair: {
+    left(sign) {
+      // A signed marker may punctuate the open clause. A complete
+      // administration may fill its open recipient. A preposed adjunct
+      // otherwise needs one of the native selectors in applyExtendPendingRight.
+      if (sign.type === "connector-sign" || administration(sign)) return false;
+      if (sign.synsem.cont.utterance) return true;
+      return !(initialCadence(sign) || cycleDefinition(sign) && scheduleAdjunct(sign) ||
+        frontedPendingCalendar(sign) || terminalInstruction(sign) || frontedWithholdingDirective(sign) ||
+        localWithholdingDirective(sign, true) ||
+        completeAffirmedPreparation(sign) || frontedInstructionHead(sign));
+    },
+    right(sign) {
+      // Alternatives and explicit coordination have other selecting
+      // routes (including guard scope) and are deliberately not covered.
+      return sign.type !== "connector-sign" && sign.synsem.cont.utterance?.pending?.kind === "independent";
+    }
+  },
   combine(context, left, right, acceptMother) {
     // A selected lexical Manner carries its Action without the actual
     // head. It remains an argument of the leftward directive.
