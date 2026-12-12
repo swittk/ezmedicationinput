@@ -69,7 +69,7 @@ function strengthDescription(context: HpsgClauseContext, first: number, end: num
   const rule = "hpsg.lex.dose.productStrength";
   return {
     attachment: "administration",
-    coding: { ...productStrength.coding },
+    coding: productStrength.coding,
     text: productStrength.labels.en + " " + text,
     i18n: { en: productStrength.labels.en + " " + text, th: productStrength.labels.th + " " + text },
     evidence: [{ rule, lexicalCategory: "instruction", spans: [{ start: origin, end: finish, text }] }]
