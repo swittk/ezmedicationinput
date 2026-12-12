@@ -162,7 +162,7 @@ function collectPredicateRanges(
 /** A separately scoped withholding predicate restricts its own
  * position without taking the prepared Amount from the application.
  * Only a closed selector with an actual calendar argument can do so. */
-function terminalApplication(s: HpsgSynsem, receiver: import("../types").AdviceFrame, peer: HpsgSynsem): boolean {
+function terminalApplication(s: HpsgSynsem, receiver: import("../types").AdviceFrame, peer?: HpsgSynsem): boolean {
   const actions = s.valence.instructionActions;
   if (!actions?.length) return false;
   const last = actions[actions.length - 1];
@@ -191,6 +191,7 @@ function terminalApplication(s: HpsgSynsem, receiver: import("../types").AdviceF
   if (adjunct.condition) return bound?.length === 1 && bound[0] === last;
   // After distribution the unselected position retains the same frame
   // with an empty binding. Its peer must actually bind that predicate.
+  if (!peer) return false;
   const selected = peer.cont.scopedAdministrations?.[0]?.condition.boundWithholdingActions;
   return bound?.length === 0 && !!peer.cont.clinicalAdjunct?.condition &&
     selected?.length === 1 && selectedActionOrigin(selected[0]) === selectedActionOrigin(last);
@@ -307,7 +308,9 @@ export function ownedClinicalSourceRanges(
           // successor to confirm that same patient Site.
           binding.administration === valence.site.actionOwner && head.method?.applicationVerb &&
           selectedActionOwnsMethod(binding.administration, head.method) && (
-            (after || valence.instructionActions?.[valence.instructionActions.length - 1] === binding.administration) &&
+            // An independently scoped Hold does not consume the prepared
+            // material. Its binding must be complete here without a peer.
+            (after || terminalApplication(synsem, binding.administration)) &&
             !course?.links.some(link => {
               if (link.from !== index || link.kind === "independent") return false;
               // The preparation can close before an explicit sequence
