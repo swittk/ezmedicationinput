@@ -1102,6 +1102,48 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
 
 function hasStrongBoundary(text: string): boolean { return /[.!?;]/u.test(text); }
 
+/** A complete selected head may take its own lexical predicate. It
+ * cannot take an opaque extension of that predicate across an adjacent
+ * finite action and its own postfix condition. Consult only the signed
+ * readings already available at this join, without parsing a later guard. */
+export function crossesGuardedAction(
+  context: HpsgClauseContext, owner: HpsgSign, state: HpsgSign
+): boolean {
+  const whole = state.synsem.valence.instructionCondition;
+  const atom = whole?.clinicalCondition;
+  if (!whole?.predicate || whole.alternative || whole.prnReading || whole.predicateTiming ||
+      atom?.kind !== "state" || atom.finding || atom.wording || whole.predicate.span?.end !== whole.sourceEnd)
+    return false;
+  const guards = context.clinicalCache.conditionLookahead;
+  const readings = guards?.get(state.span.start);
+  if (!guards || !readings || readings.length < 2) return false;
+  const last = owner.tokens[owner.tokens.length - 1];
+  if (!last || last.sourceEnd > whole.sourceStart || !owner.synsem.valence.instructionActions?.some(
+    frame => frame.span.end === last.sourceEnd)) return false;
+  for (const reading of readings) {
+    const part = reading.synsem.valence.instructionCondition, first = part?.clinicalCondition;
+    if (!part?.predicate || first?.kind !== "state" || !first.finding ||
+        part.sourceStart !== whole.sourceStart || part.relation !== whole.relation ||
+        part.predicate.span?.end !== part.sourceEnd || reading.span.end >= state.span.end ||
+        context.tokens[reading.span.end - 1]?.sourceEnd !== part.sourceEnd) continue;
+    const next = context.tokens[reading.span.end];
+    for (const { frame } of prepareInstructionCandidates(context).actions) {
+      if (frame.span.start !== next.sourceStart || frame.span.end >= whole.sourceEnd) continue;
+      const directive = intrinsicActionDirective(frame);
+      if (!directive || directive.head.start !== frame.span.start || directive.activityForm === "nonfinite") continue;
+      for (let i = reading.span.end + 1; i < state.span.end; i++) {
+        if (context.tokens[i - 1].sourceEnd !== frame.span.end) continue;
+        for (const candidate of guards.get(i) ?? []) {
+          const trailing = candidate.synsem.valence.instructionCondition;
+          if (trailing?.sourceEnd === whole.sourceEnd && trailing.predicate?.span?.end === whole.sourceEnd &&
+              trailing.clinicalCondition && !trailing.alternative && !trailing.predicateTiming) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 /** A bare unresolved state cannot swallow both an independently licensed
  * predicate and a complete finite administration ending in its own rate.
  * The existing quantity lookahead supplies the very same lexical daughter

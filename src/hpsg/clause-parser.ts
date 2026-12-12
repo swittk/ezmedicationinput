@@ -72,7 +72,7 @@ import {
   calendarExclusionLexicalRule,
   weekdayComplementReferenceLexicalRule,
   containsCalendarExclusionSourceCue,
-  conditionLexicalRule,
+  conditionLexicalRule, crossesGuardedAction,
   selectedWithholdingDaughter, completeWithholdingCalendar
 } from "./rules/condition-rules";
 import { prepareInstructionCandidates } from "./procedural-context";
@@ -8811,6 +8811,8 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
   },
   daughterKeys: [{ left: unifyAdjacentDaughter, right: unifyAdjacentDaughter }],
   combine(context, left, right, acceptMother) {
+    if (right.synsem.valence.instructionCondition && left.synsem.valence.instructionActions?.length &&
+        crossesGuardedAction(context, left, right)) return undefined;
     // A declared compound route owns its complete lexical span in every
     // invocation of this production, including direct constituent joins.
     // Retain independently scoped and genuinely competing readings.

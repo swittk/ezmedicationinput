@@ -2290,6 +2290,25 @@ export function selectedInstructionCondition(
     // constituent. An unattached connective beside it has no head/complement
     // owner and must first compose in the predicate or action grammar.
     const { head, valence, cont } = targetSign.synsem;
+    // A predicate already attached between distinct selected actions
+    // separates their recipients. A second postfix condition cannot
+    // reach back across it. Fronted guards and nested predicates on a
+    // single action still compose normally.
+    if (actions.length > 1 && daughter.predicate && !daughter.alternative &&
+        last.sourceEnd <= daughter.sourceStart) {
+      const occurrences = selectedActionOccurrences(actions);
+      for (const { condition } of nested) {
+        if (!condition.predicate || !condition.frames.length) continue;
+        const before = condition.targetEnd <= condition.sourceStart;
+        const after = condition.sourceEnd <= condition.targetStart;
+        if ((!before && !after) || !condition.frames.some(frame => occurrences.current(frame))) continue;
+        for (const other of actions) {
+          if ((before && condition.sourceEnd <= other.span.start ||
+              after && other.span.end <= condition.sourceStart) &&
+              !condition.frames.some(frame => occurrences.current(frame) === other)) return undefined;
+        }
+      }
+    }
     // A coordinate that starts with its own preposed condition is
     // a sibling, not an additional recipient of this fronted predicate.
     // Consecutive guards of one action still compose as nested scopes.
