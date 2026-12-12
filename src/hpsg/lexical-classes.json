@@ -2097,6 +2097,10 @@
     "wet",
     "moist"
   ],
+  "destinationNounI18n": {
+    "cup": { "th": "ถ้วย" },
+    "ถ้วย": { "en": "a cup", "th": "ถ้วย" }
+  },
   "resultStateI18n": {
     "open": { "en": "open", "th": "เปิด" },
     "dry": { "en": "dry", "th": "แห้ง" },

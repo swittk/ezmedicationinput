@@ -1880,7 +1880,7 @@ function translateSiteThai(
     return site;
   }
   const resolvedPhrase = resolveBodySitePhrase(site, undefined, {
-    allowTerminalModifierInheritance: true
+    allowSiteDeterminer: !!code, allowTerminalModifierInheritance: true
   });
   const qualifier = resolvedPhrase?.features.qualifier;
   const qualified = (value: string): string => appendBodySiteQualifierThai(value, qualifier);

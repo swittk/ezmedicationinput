@@ -113,7 +113,7 @@ import {
   ROUTE_SITE_PREPOSITIONS,
   NON_OCULAR_DOSE_UNITS,
   OCULAR_ROUTE_CODES,
-  SITE_ANCHORS,
+  SITE_ANCHORS, DESTINATION_NOUN_I18N,
   SITE_RELATIVE_MARKERS,
   methodAuxiliaryVerbsForLocale
 } from "./hpsg/lexical-classes";
@@ -570,7 +570,7 @@ export function codingFromSite(text: string, options?: ParseOptions): AdviceArgu
   return argumentFromResolvedSite(resolveInstructionSite(text, options), text);
 }
 
-function resolveInstructionSite(text: string, options?: ParseOptions) {
+function resolveInstructionSite(text: string, options?: ParseOptions, allowSiteDeterminer = false) {
   // A complete registered Site can contain the same word as a locative
   // prefix. Remove the prefix only from a compositional daughter.
   const stripped = stripBodySiteSourceLead(text);
@@ -579,7 +579,7 @@ function resolveInstructionSite(text: string, options?: ParseOptions) {
     DEFAULT_BODY_SITE_SNOMED[key]) ? text : stripped || text;
   return resolveBodySitePhrase(lookupText, options?.siteCodeMap, {
     bodySiteContext: options?.context?.bodySiteContext,
-    allowTerminalModifierInheritance: true
+    allowSiteDeterminer, allowTerminalModifierInheritance: true
   });
 }
 
@@ -1004,7 +1004,8 @@ function argumentFromParts(
   }
   // A declared Object slot keeps an unclassified noun instead of choosing
   // its bare anatomical homonym. Complete concepts and qualified Sites win above.
-  let resolvedSite = declaredRole === AdviceArgumentRole.Object ? undefined : codingFromSite(text, options);
+  let resolvedSite = declaredRole === AdviceArgumentRole.Object ? undefined :
+    argumentFromResolvedSite(resolveInstructionSite(text, options, preferredRole === AdviceArgumentRole.Destination), text);
   // A transfer can select a locative phrase as its Destination. Preserve
   // the complete governed source while resolving its nominal daughter.
   // Complete registered phrases above and interactive lookups take priority.
@@ -1035,6 +1036,17 @@ function argumentFromParts(
   if (preferredRole === AdviceArgumentRole.Result) {
     const result = knownResolutionResult(text, options);
     if (result) return result;
+  }
+  // Wording of an ordinary vessel carries no patient Site or coding.
+  // Keep its authored span and provisional terminology request intact.
+  if (preferredRole === AdviceArgumentRole.Destination) {
+    let head = start;
+    if (head + 1 < endExclusive &&
+        relationHasSemanticClass(resolveActionRelationSurface(key(parts[head])), "locative")) head++;
+    if (head + 1 < endExclusive && INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[head]))) head++;
+    const labels = head + 1 === endExclusive && DESTINATION_NOUN_I18N.get(key(parts[head]));
+    if (labels) return { role: preferredRole, text, normalized: text.toLowerCase(),
+      i18n: withMedicationSourceI18n(text, labels) };
   }
   // A resultative complement of a temporal governor needs a lexical
   // state. Complete registered concepts and sites take priority.

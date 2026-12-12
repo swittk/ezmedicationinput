@@ -128,6 +128,8 @@ export interface ResolvedBodySitePhrase {
 export interface BodySitePhraseContext {
   bodySiteContext?: string;
   allowTerminalModifierInheritance?: boolean;
+  /** A selected anatomical destination or coded label can carry a determiner. */
+  allowSiteDeterminer?: boolean;
   /** Actual bounded nominal tokens; lexical focus meaning does not replace authored anatomy. */
   nominalTokens?: readonly Token[];
 }
@@ -1205,12 +1207,11 @@ export function resolveBodySiteLexeme(
     DEFAULT_BODY_SITE_SNOMED[canonical] ??
     coordinatedLateralityDefinition(lookupCanonical, customSiteMap);
   if (!directDefinition) {
-    // A determiner can introduce an anatomical noun even when the
-    // selected argument is a transfer destination. Exact phrases win
-    // above, and an opaque remainder cannot supply an anatomical code.
-    const nominal = withoutBodySiteNominalArticles(trimmed, SITE_FILLERS);
+    // Only a governed destination or its coded label licenses the wider
+    // determiner class. Avoid rendering speculative opaque complements.
+    const nominal = withoutBodySiteNominalArticles(trimmed, context?.allowSiteDeterminer ? SITE_FILLERS : EVENT_ARTICLE_TOKENS);
     if (nominal !== trimmed) {
-      const resolved = resolveBodySiteLexeme(nominal, customSiteMap, context);
+      const resolved = resolveBodySiteLexeme(nominal, customSiteMap, context, context?.allowSiteDeterminer);
       if (resolved?.coding || resolved?.definition || resolved?.spatialRelation?.targetCoding?.code) return {
         ...resolved, lookupCanonical,
         spatialRelation: resolved.spatialRelation ? { ...resolved.spatialRelation, sourceText: trimmed } : undefined
