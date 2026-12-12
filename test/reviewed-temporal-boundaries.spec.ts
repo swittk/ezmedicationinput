@@ -6747,3 +6747,91 @@ describe("Independent roles and editable instructions", () => {
     expect(suggestions.some(option => option.includes("เมื่อมีอาการปวดแทรก"))).toBe(true);
   });
 });
+
+describe("Clock fields, daily positions and counted dose changes", () => {
+  const day = FhirPeriodUnit.Day;
+  const start = "รับประทาน 1 เม็ด เวลา ";
+  it.each(["๘:๓๐:๑๕.๒๕ นาฬิกา", "๘:30:๑๕.25น.", "8:๓๐:15.๒๕"])(
+    "keeps fractional seconds separate from the tablet quantity in %s", tail => {
+      for (const dosage of views(parseSig(start + tail))) {
+        const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity?.value).toBe(1);
+        expect(member.schedule?.recurrence?.clocks).toEqual(["08:30:15.25"]);
+        expect(nextDueDoses(dosage, { ...query, limit: 2 })).toEqual([
+          "2027-01-01T08:30:15.250+00:00", "2027-01-02T08:30:15.250+00:00"
+        ]);
+        expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: day }).totalUnits).toBe(7);
+      }
+    }
+  );
+
+  it.each(["๘:๓๐:๑ นาฬิกา", "๘:๓๐:๑๒๓ นาฬิกา", "๘:๙๙ นาฬิกา"])(
+    "keeps one tablet and no executable time for %s", tail => {
+      for (const dosage of views(parseSig(start + tail))) {
+        const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity?.value).toBe(1);
+        expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+        expect(nextDueDoses(dosage, query)).toEqual([]);
+        expect(() => calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: day }))
+          .toThrow(expect.objectContaining({ code: "timing-required" }));
+      }
+    }
+  );
+
+  it("distinguishes two daily times from one administration window across an attached Thai connector", () => {
+    for (const tail of ["๘:๓๐ถึง๑๐:๓๐", "๘:๓๐นาฬิกาถึง๑๐:๓๐นาฬิกา"]) {
+      for (const dosage of views(parseSig(start + tail))) {
+        const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+        expect(member.amounts?.[0].quantity?.value).toBe(1);
+        expect(member.schedule?.recurrence?.clockWindow).toMatchObject({
+          start: "08:30:00", end: "10:30:00", endInclusive: true
+        });
+        expect(nextDueDoses(dosage, query)).toEqual([]);
+      }
+    }
+    for (const dosage of views(parseSig(start + "๘:๓๐และ๑๐:๓๐"))) {
+      expect(nextDueDoses(dosage, { ...query, limit: 2 })).toEqual([
+        "2027-01-01T08:30:00+00:00", "2027-01-01T10:30:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 7, durationUnit: day }).totalUnits).toBe(14);
+    }
+  });
+
+  it("counts a separately timed medication action under a daily period but respects an explicit once-only limit", () => {
+    for (const word of ["daily", "once daily"]) {
+      const p = parseSig("Take 1 tablet at 08:00 " + word + "; drink the medicine at bedtime");
+      for (const dosage of views(p)) {
+        const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+        expect(member.schedule?.recurrence?.frequency).toBe(word === "daily" ? 2 : 1);
+        const times = () => nextDueDoses(dosage, { ...query, eventClock: { HS: "22:00" } });
+        if (word === "daily") expect(times()).toEqual([
+          "2027-01-01T08:00:00+00:00", "2027-01-01T22:00:00+00:00",
+          "2027-01-02T08:00:00+00:00", "2027-01-02T22:00:00+00:00"
+        ]);
+        else expect(times).toThrow(/frequency-clock-count-conflict/);
+      }
+    }
+  });
+
+  it("ends the retained choice at the third increased dose and resumes the maintenance clock", () => {
+    const p = parseSig("Take 1 tablet twice daily 30 minutes before or 1 hour after breakfast at 20:00 for 7 days, " +
+      "then increase only the 20:00 dose to 2 tablets for 3 doses, then take 1 tablet daily");
+    for (const dosage of views(p)) for (const [branch, morning] of [["branch-1", "07:30"], ["branch-2", "09:00"]]) {
+      const options = { ...query, limit: 22, eventClock: { CM: "08:00", PCM: "08:00", ACM: "08:00" },
+        alternativeChoices: { "event-choice-1": branch } };
+      const expected = [];
+      for (let date = 1; date <= 12; date++) {
+        const prefix = "2027-01-" + (date < 10 ? "0" : "") + date + "T";
+        if (date <= 10) expected.push([prefix + morning + ":00+00:00", 1]);
+        expected.push([prefix + "20:00:00+00:00", date >= 8 && date <= 10 ? 2 : 1]);
+      }
+      const details = nextDueDosesDetailed(dosage, options);
+      expect(details.map(item => [item.time, item.administration.amounts?.[0].quantity?.value])).toEqual(expected);
+      expect(nextDueDoses(dosage, options)).toEqual(expected.map(item => item[0]));
+      const tail = { ...options, from: "2027-01-11T00:00:00Z", limit: 2 };
+      expect(nextDueDoses(dosage, tail)).toEqual(expected.slice(-2).map(item => item[0]));
+      expect(calculateTotalUnits({ ...options, dosage, durationValue: 12, durationUnit: day }))
+        .toMatchObject({ totalUnits: 25, unit: "tab", quantityKind: "scheduled" });
+    }
+  });
+});

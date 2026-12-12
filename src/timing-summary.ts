@@ -50,7 +50,14 @@ function excessDailyPositions(member: CanonicalAdministration): "clocks" | "even
       if (INFERABLE_DAILY_EVENT_TIMINGS.has(anchor)) events.add(anchor);
       if (events.size > repeat.frequency) return "events";
     }
-    if (positions + events.size > repeat.frequency) return "mixed";
+    if (positions + events.size > repeat.frequency) {
+      // An unresolved event range is not a second exact daily position.
+      // Keep independent clocks queryable until the range is resolved.
+      if (repeat.offsetMin !== repeat.offsetMax) return undefined;
+      if (positions === 1 && events.size === 1 && clocks &&
+          isUnshiftedSingleDailyPosition(repeat) && positionQualifiesClock(anchors[0], clocks[0])) return undefined;
+      return "mixed";
+    }
   }
   return undefined;
 }

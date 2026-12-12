@@ -1558,8 +1558,11 @@ function formatCanonicalBaseNative(
   const roleOnPair = primaryRateLabelled && (primaryAmount?.quantity || primaryAmount?.range);
   const selectedRoleText = primaryRateLabelled && !orderedRole
     ? undefined : suppliedAmountRoleWording(primaryRole, env.locale);
+  // A translation is not an unlabelled scalar. If the selected language
+  // is absent, only the default SIG language can supply the fallback.
   const roleWording = selectedRoleText ?? (!primaryRateLabelled && !primaryRole?.text && primaryRole
-    ? firstTranslationContent((primaryRole as { _text?: FhirR6PrimitiveElement })._text) : undefined);
+    ? getPrimitiveTranslation((primaryRole as { _text?: FhirR6PrimitiveElement })._text, resolveSigWordingLocale())
+    : undefined);
   const primaryRoleText = roleOnPair ? undefined : orderedRole
     ? independentAmountRoleText(primaryRole, orderedRole, roleWording) : roleWording;
   if (primaryRoleText) ranges = [primaryRoleText];

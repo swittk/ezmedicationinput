@@ -3977,6 +3977,20 @@ function treatmentStepWindow(
   }
   let completionPoint: Date | undefined;
   let emptyAtKnownOrigin = false;
+  // Use the counted member's actual completion, including its opening
+  // and accepted opportunities. Copying its count to a different daily
+  // position would close late when the order starts between positions.
+  if (!end && !allFinite && !dependencies?.pending && administrations.some(member =>
+      (member.administration as SelectedAdministration)[retainedChoice]) &&
+      administrations.every(member => member.completionEnd ||
+        (member.administration as SelectedAdministration)[retainedChoice] ||
+        finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined)) {
+    if (completionPending)
+      throw new MedicationQuantityCalculationError("previous-phase-required",
+        "The retained alternative needs a resolved count boundary before this phase can end.");
+    allFinite = administrations.every(member => member.completionEnd ||
+      (member.administration as SelectedAdministration)[retainedChoice]);
+  }
   if (!end && allFinite && latest) {
     // Independently bounded members can already be complete when another
     // track opens this global slice. Their retained origins prove an empty
@@ -6363,6 +6377,11 @@ function selectedAlternativeMembership(
  * @param course Native R6 course whose modifier fields survived R5/R6 lowering.
  * @param options Clinician-selected branch ids.
  */
+// Private execution-only identity. A choice carried into a titration
+// keeps its cadence, while the new count determines the phase boundary.
+const retainedChoice = Symbol("retainedChoice");
+type SelectedAdministration = CanonicalAdministration & { [retainedChoice]?: true };
+
 function selectedAlternativeCourse(
   course: CanonicalCourse, options: NextDueDoseOptions, detail?: DetailedExecution
 ): CanonicalCourse {
@@ -6385,7 +6404,7 @@ function selectedAlternativeCourse(
     ...course,
     instruction: undefined,
     stages: course.stages
-      .map((step) => ({
+      .map((step, index) => ({
         ...step,
         administrations: step.administrations
           .filter(component => selected.has(component))
@@ -6397,11 +6416,19 @@ function selectedAlternativeCourse(
             const resolvedChoice = hasAlternativeChoice(component);
             const changedPredecessors = selectedPredecessors?.length !== predecessors?.length;
             if (!resolvedChoice && !changedPredecessors) return component;
-            const resolved = {
+            const resolved: SelectedAdministration = {
               ...component,
               ...(resolvedChoice ? { choice: undefined, choiceIssue: undefined } : {}),
               ...(changedPredecessors ? { phasePredecessors: selectedPredecessors } : {}),
             };
+            const choice = component.choice;
+            if (choice && index > 0 && !step.end && !hasDeclaredAdministrationCompletion(component) &&
+                !component.phaseStart && !component.phaseOrigin && !component.phasePredecessors?.length &&
+                course.stages[index - 1].administrations.some(previous => selected.has(previous) &&
+                  previous.choice?.groupId === choice.groupId && previous.choice.branchId === choice.branchId) &&
+                step.administrations.some(sibling => selected.has(sibling) &&
+                  finiteCompletionCount(sibling.schedule?.recurrence) !== undefined))
+              resolved[retainedChoice] = true;
             if (detail) detail.owners.set(resolved, dueOwner(detail, component));
             return resolved;
           }),
@@ -7033,15 +7060,22 @@ function prnExecutionInput(
   if (Array.isArray(input)) input = courseFromCanonicalRows(input);
   if (!("stages" in input)) return prnMemberForExecution(input as CanonicalAdministration, Boolean(priorDoseTimes?.length), detail);
   let stages: CanonicalStage[] | undefined;
-  const canRevisitDay = Boolean(priorDoseTimes?.length || input.cycleInterval && input.cycleCount !== 1 ||
-    input.trackCycles?.some(track => track.count !== 1));
+  const canRevisitDay = Boolean(priorDoseTimes?.length || input.trackCycles?.some(track => track.count !== 1));
+  const cycle = input.cycleCount !== 1 ? input.cycleInterval : undefined;
   for (let i = 0; i < input.stages.length; i++) {
     const step = input.stages[i];
     let members: CanonicalAdministration[] | undefined;
     for (let j = 0; j < step.administrations.length; j++) {
       const item = step.administrations[j];
       if (!item.asNeeded) continue;
-      const prepared = prnMemberForExecution(item, canRevisitDay || (step.count ?? 1) > 1, detail);
+      // A prescribed course longer than its cycle explicitly overlaps
+      // independent administrations. Only compare like duration scales.
+      // A civil day vs 24 hours may overlap solely at a clock change.
+      const length = item.schedule?.recurrence?.courseLength;
+      const independent = cycle && length && !length.comparator && !cycle.comparator &&
+        durationFitsEveryCycle(cycle, length) && !durationFitsEveryCycle(length, cycle);
+      const prepared = prnMemberForExecution(item,
+        canRevisitDay || (step.count ?? 1) > 1 || Boolean(cycle && !independent), detail);
       if (prepared !== item) (members ??= step.administrations.slice())[j] = prepared;
     }
     if (members) (stages ??= input.stages.slice())[i] = { ...step, administrations: members };

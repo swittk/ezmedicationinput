@@ -1,3 +1,4 @@
+import { AdviceArgumentRole } from "./types";
 import type { CanonicalAdditionalInstructionExpr, CanonicalEvidence, CanonicalLexicalCategory, CanonicalSourceSpan, CanonicalSiteExpr } from "./types";
 import { parseHpsgClause } from "./hpsg/clause-parser";
 import { getProceduralActionProgram, selectedPreparationAmount } from "./hpsg/procedural-context";
@@ -446,6 +447,15 @@ function finalizeClause(
     proceduralProgram
   );
   const graph = clause.instructionGraph;
+  // A separate medication action can add a timed administration to
+  // the primary daily clock. An explicit coded frequency still binds.
+  const s = clause.schedule;
+  if (graph && s?.frequency === 1 && !s.timingCode && !s.frequencyMax && s.period === 1 && s.periodUnit === "d" &&
+      s.timeOfDay?.length === 1 && s.when?.length === 1 && !clause.prn?.enabled &&
+      graph.actions.some(action =>
+        action.args.some(arg => arg.role === AdviceArgumentRole.Theme) &&
+        action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.normalized === s.when?.[0])))
+    s.frequency = s.timeOfDay.length + s.when.length;
   if (graph && clause.dose && !graph.primaryOwnership?.dose) {
     // Record the measured nominal selected by this native preparation/use construction.
     // Saved graphs retain this existing binding without rediscovering old source.

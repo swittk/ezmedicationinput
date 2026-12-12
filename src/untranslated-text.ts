@@ -14,6 +14,7 @@ import { inheritedFrameTimeRelation, instructionSourceRange, patientInstructionR
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
+import { inferMedicationLocale } from "./locale-detection";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
 import { isEnglishMetricUnitName, DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeCodingForDisplay, retainedRouteQualification, stockRouteLabel, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
@@ -513,9 +514,14 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   const routeLocale = graph && a.route?.text && compatibleLocale(sourceLocale, locale) &&
     (instructionSourceRange(graph, a.route.text) ||
       instructionGraphAdministrationTechnique(syntax)?.route?.text === a.route.text) ? sourceLocale : undefined;
-  const methodLocale = graph && a.method?.text && compatibleLocale(sourceLocale, locale) &&
-    (instructionSourceRange(graph, a.method.text) ||
-      instructionGraphAdministrationTechnique(syntax)?.method?.text === a.method.text) ? sourceLocale : undefined;
+  let methodLocale: string | undefined;
+  if (graph && a.method?.text && compatibleLocale(sourceLocale, locale)) {
+    // A separate method can be authored in a different language from
+    // the directions. Its own language metadata still takes precedence.
+    methodLocale = instructionSourceRange(graph, a.method.text) ||
+      instructionGraphAdministrationTechnique(syntax)?.method?.text === a.method.text
+      ? sourceLocale : inferMedicationLocale(a.method.text);
+  }
   const siteLocale = graph && a.target?.text && compatibleLocale(sourceLocale, locale) &&
     instructionSourceRange(graph, a.target.text) ? sourceLocale : undefined;
   if (untranslatedWording(a.route, locale, "route", undefined, routeLocale) ||
