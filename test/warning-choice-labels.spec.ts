@@ -46,3 +46,22 @@ it("retains the ordinary preview when neither alternative has a separate warning
     "เลือกอย่างใดอย่างหนึ่ง: รับประทานครั้งละ 1 เม็ด วันละครั้ง หรือ รับประทานครั้งละ 2 เม็ด วันละครั้ง."
   ], [[], []]);
 });
+
+it("shows a shared preparation warning once without removing it from the selected administrations", () => {
+  const p = parseSig("Pour 2 mL into the palm, then rinse with water and apply to the wound after use " +
+    "or apply to the scalp before use. Do not douche the vagina.");
+  for (const value of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)]) {
+    const input = structuredClone(value);
+    const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    expect(members.map(row => Boolean(row.choice))).toEqual([false, true, true]);
+    for (const member of members) {
+      const warnings = member.syntax?.instructionGraph?.actions.filter(a => a.polarity === "negate");
+      expect(warnings?.map(a => a.predicate.lemma)).toEqual(["douche"]);
+    }
+    for (const [locale, warning] of [["en", "Do not douche the vagina"], ["th", "ห้ามสวนล้างช่องคลอด"]]) {
+      const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
+      expect(label.split(warning)).toHaveLength(2);
+    }
+    expect(input).toEqual(value);
+  }
+});
