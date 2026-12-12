@@ -3156,13 +3156,15 @@ function matchLicensedInstructionBody(
       selectedActionValenceAt(context, firstBodyToken.sourceStart, firstBodyToken.sourceEnd)?.complements
         .find(complement => complement.span?.start === firstBodyToken.sourceStart &&
           firstBodyToken.sourceEnd <= complement.span.end)?.span?.end;
-    const opaqueNegative = opaqueBody && DIRECTIVES_BY_FIRST.get(firstBodyLower)?.some(prefix => {
-      if (prefix.requiresCoordination || prefix.complement || prefix.polarity !== AdvicePolarity.Negate) return false;
+    const opaqueNegative = opaqueBody && DIRECTIVES_BY_FIRST.get(firstBodyLower)?.find(prefix => {
+      if (prefix.requiresCoordination || prefix.complement && prefix.complement !== "activity" ||
+          prefix.polarity !== AdvicePolarity.Negate) return false;
       const prefixTokens = tokensAvailable(context, bodyStart, prefix.parts.length);
       return Boolean(prefixTokens &&
         prefix.parts.every((part, index) => normalizeTokenLower(prefixTokens[index]) === part));
     });
     const bodyTokens: Token[] = [];
+    let disjunct: AdviceFrame | undefined;
     let unresolvedNumericNominal = false;
     let opaqueDurationEnd = -1;
     let completeInstructions: CanonicalAdditionalInstructionExpr[] | undefined;
@@ -3173,11 +3175,12 @@ function matchLicensedInstructionBody(
           selectedComplementEnd !== undefined && token.sourceEnd > selectedComplementEnd) {
         break;
       }
-      // The unknown negative head owns this actual coordinated bare member.
-      // Filled or explicitly directed Actions keep their separate boundaries.
+      // An opaque nominal can comprise several words. At its actual
+      // coordinator, preserve the same Activity valence as a single noun.
       const opaqueListTail = opaqueNegative && bodyTokens.length
-        ? opaqueDirectiveListTail(context, cursor) : undefined;
+        ? opaqueDirectiveListTail(context, cursor, false, opaqueNegative.complement === "activity") : undefined;
       if (opaqueListTail) {
+        if (opaqueListTail.disjunct) disjunct = opaqueListTail.disjunct;
         bodyTokens.push(...opaqueListTail.tokens);
         cursor = opaqueListTail.tokens[opaqueListTail.tokens.length - 1].index;
         continue;
@@ -3469,6 +3472,7 @@ function matchLicensedInstructionBody(
       },
       score: 8 + instructions.length
     });
+    if (disjunct && !hasStructuredInstruction) head.prohibitedAlternative = disjunct;
     // A separately licensed modal head has the same actual tail valence as
     // the procedural head. Preserve both lexical alternatives and close the
     // opaque daughter through the existing coordinator construction.
