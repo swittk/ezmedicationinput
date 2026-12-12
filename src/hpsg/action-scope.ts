@@ -1,5 +1,5 @@
 import { closedCadenceNominalEnd } from "./rules/timing-rules";
-import { isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
+import { isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
@@ -576,10 +576,11 @@ export function selectedReviewOnlyFollowUp(
         if (measuredRepeatActivity(action, event)) return true;
       }
     }
-    // Selecting a recurrence on the product resolves its Time, but
-    // cannot license the embedded measure for the prior prescription.
+    // A point or cadence on the referenced dose gives the follow-up
+    // its own Time. The prior Amount alone cannot settle its supply.
     if (prior && prior.end <= action.span.start && action.args[0] &&
-        repeatMedicationReference(action.args[0]) && timedNominalRepeat(action)) return true;
+        repeatMedicationReference(action.args[0]) &&
+        (timedNominalRepeat(action) || action.args.some(isIndicatedRepeatEvent))) return true;
     if (embedded && nominalRepeat(action) &&
         (action.args.some(isCadenceArgument) || action.args.some(isLocalRepeatEvent))) return true;
     const possibleAmount = !!embedded && (action.args.length === 1 || !!cadence || !!prnTime ||

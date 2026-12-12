@@ -129,7 +129,7 @@ import {
   medicationInstructionConceptSpanLimit,
   resolveMedicationInstructionConcept,
   modalRepeat, isElapsedRepeatReference,
-  repeatObject, isMedicationDosageFormConcept,
+  repeatObject, repeatMedicationReference, isMedicationDosageFormConcept,
   getMedicationInstructionConcept
 } from "./instruction-concept-terminology";
 import {
@@ -5050,7 +5050,8 @@ function buildActionFrame(
   const definition = actionMatch.definition;
   const argumentLimit = authoredBoundStart ?? segmentEnd;
   const selectedDoseSlot: { time?: DoseSlotTimeCandidate } | undefined =
-    isMedicationWithholdingHeadCandidate(definition, polarity === AdvicePolarity.Negate) ? {} : undefined;
+    isMedicationWithholdingHeadCandidate(definition, polarity === AdvicePolarity.Negate) ||
+      definition.semanticClass === "repeat" && polarity !== AdvicePolarity.Negate ? {} : undefined;
   const relIndex = relationIndex(parts, argumentStart, argumentLimit, options, false,
     definition.argumentParser === "amount-material-destination", selectedDoseSlot);
   const rawRelation = relIndex >= 0
@@ -7142,7 +7143,8 @@ export function instructionActionLexicalCandidates(
             const args = complete?.frame.args;
             if (args && args.length >= 2 && args.some(arg => isIndicatedRepeatEvent(arg) &&
                 arg.span?.end === parts[index - 1].sourceEnd) &&
-                args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Amount)) {
+                args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Amount ||
+                  repeatMedicationReference(arg))) {
               completedValence = complete;
               end = index;
               break;
