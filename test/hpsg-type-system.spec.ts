@@ -1126,9 +1126,10 @@ it("assigns output occurrences without mutating its selected event daughter", ()
   expect(JSON.stringify(state.selectedEventConstituents)).toBe(before);
 });
 
-it("preserves early chart admission with an unused configured route", () => {
-  const source = "Take 1 tablet daily";
-  const expected = parsePublicSig(source);
+it.each([
+  { source: "Take 1 tablet daily", chart: false },
+  { source: "Take 1 tablet in the morning and 2 tablets at bedtime for 7 days", chart: true }
+])("preserves native admission with an unused configured route for $source", ({ source, chart }) => {
   const original = unification.combineSigns;
   const admissions: boolean[] = [];
   const spy = vi.spyOn(unification, "combineSigns").mockImplementation((...args) => {
@@ -1136,11 +1137,16 @@ it("preserves early chart admission with an unused configured route", () => {
     return original(...args);
   });
   try {
+    // A closed lexical proof can compose its sole reading directly.
+    // A competing chart still has to offer each mother before allocation.
+    const expected = parsePublicSig(source);
+    const native = admissions.splice(0);
     const parsed = parsePublicSig(source, { routeMap: { "peripheral line": RouteCode["Intravenous route"] } });
     expect(parsed.fhir).toEqual(expected.fhir);
     expect(parsed.meta.canonical.course).toEqual(expected.meta.canonical.course);
     expect(admissions.length).toBeGreaterThan(0);
-    expect(admissions.every(Boolean)).toBe(true);
+    expect(admissions).toEqual(native);
+    if (chart) expect(admissions.every(Boolean)).toBe(true);
   } finally {
     spy.mockRestore();
   }

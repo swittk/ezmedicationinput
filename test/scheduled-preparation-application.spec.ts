@@ -1,14 +1,17 @@
 import { expect, it } from "vitest";
 import {
-  AdvicePolarity, calculateTotalUnits, formatSig, importCanonicalCourse,
+  AdvicePolarity, RouteCode, calculateTotalUnits, formatSig, importCanonicalCourse,
   nextDueDosesDetailed, parseSig, projectCanonicalCourse, toFhirR5Dosages
 } from "../src/index";
 
-it("keeps the transfer amount and assigns the support schedule to the located application", () => {
+it.each([
+  { vocabulary: "stock", routeMap: undefined },
+  { vocabulary: "additional routes", routeMap: { "peripheral line": RouteCode["Intravenous route"] } }
+])("keeps the transfer amount and assigns the support schedule to the located application with $vocabulary", ({ routeMap }) => {
   const source = "Shake bottle before use; pour product 1-2 mL into the palm; mix with a small amount of water; " +
     "rub to form foam; clean external intimate area; then rinse with clean water after use and " +
     "apply to the wound after use; use in the morning in the evening. Do not douche the vagina";
-  const parsed = parseSig(source, { locale: "en" });
+  const parsed = parseSig(source, routeMap ? { locale: "en", routeMap } : { locale: "en" });
   const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
     timeZone: "UTC", limit: 4, eventClock: { MORN: "08:00", EVE: "19:00" } };
   const range = { low: { value: 1, unit: "mL" }, high: { value: 2, unit: "mL" } };
