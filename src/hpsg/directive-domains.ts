@@ -888,6 +888,15 @@ function selectedEventCoordination(context: HpsgClauseContext, starts: Daughters
   };
 }
 
+/** Use the actual selected preparation, including a quantified Theme.
+ * A separate measured action does not supply the receiving Method. */
+function measuredPreparation(entries: Daughters[number], origin: AdviceFrame): boolean {
+  return !!entries?.some(({ sign }) => {
+    const binding = sign?.synsem.head.dose?.actionBinding;
+    return binding?.preparation && binding.argument.quantity && selectedActionOrigin(binding.frame) === origin;
+  });
+}
+
 /** A selected Time can introduce several incompatible weekday positions.
  * Only the first position belongs inside the projecting directive. The
  * others need that whole head, including its measured preparation. */
@@ -913,7 +922,7 @@ function directivePositions(context: HpsgClauseContext, starts: Daughters,
     requireDisjoint: true, allowExtension: true, administration: true, sharedGovernor: calendar !== undefined
   });
   // Shared conjunctions require the unrestricted directive chart.
-  if (positions && !positions.shared && (positions.indication?.span.end ?? positions.members[positions.members.length - 1].end) === end) return positions;
+  if (positions && !positions.shared && (positions.indication?.span.end ?? positions.duration?.span.end ?? positions.members[positions.members.length - 1].end) === end) return positions;
 }
 
 /** Keep a following clinical modifier outside the recurrence domain.
@@ -1086,10 +1095,7 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       // enough. Require the selected Amount and both Action endpoints.
       if (!links?.length && sign.type === "connector-sign" && marker?.coordination === "conjunction" &&
           !marker.implicit && marker.sourceRange && sign.span.end < limit && !next &&
-          starts[start]?.some(({ sign }) => {
-            const binding = sign?.synsem.head.dose?.actionBinding;
-            return binding?.preparation && binding.argument.quantity && selectedActionOrigin(binding.frame) === origin;
-          })) {
+          measuredPreparation(starts[start], origin)) {
         conjunction = sign;
         next = sign.span.end;
         continue;
@@ -1131,8 +1137,8 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
   // The amount of an earlier preparation can reach a position only
   // through the complete prefix. A measured final directive can instead
   // distribute its own argument before it joins preceding procedures.
-  const prepared = calendar && selected.slice(0, -1).some(m =>
-    m.origin.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity));
+  const prepared = calendar && selected.some((m, i) => i < selected.length - 1 &&
+    measuredPreparation(starts[m.start], m.origin));
   if (calendar) for (let i = 1; i < calendar.members.length; i++) {
     const from = calendar.members[i - 1].end;
     const to = i === calendar.members.length - 1 && calendar.indication
@@ -1204,8 +1210,21 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       let cursor = 0;
       const members = root.synsem.cont.utterance?.members;
       if (calendar) {
-        const dose = members?.[0].synsem.head.dose;
+        if (!members?.length) return false;
+        const dose = members[0].synsem.head.dose;
         if (!dose?.actionBinding || dose.attachmentClass === "procedure" || !calendar.owns(root, dose, true)) return false;
+        // A trailing bound remains open to both local and shared scope.
+        // Require the last position to discharge its actual course source.
+        if (calendar.duration) {
+          const last = members[members.length - 1].synsem;
+          const bound = calendar.duration.synsem.valence.temporal!.durations![0];
+          if (bound.kind !== "duration" || !calendar.duration.synsem.head.schedule?.duration ||
+              last.head.schedule?.duration !== calendar.duration.synsem.head.schedule.duration ||
+              last.head.schedule.durationUnit !== calendar.duration.synsem.head.schedule.durationUnit ||
+              !last.valence.temporal?.durations?.some(d => d.kind === "duration" &&
+                d.sourceRange.start === bound.sourceRange.start && d.sourceRange.end === bound.sourceRange.end))
+            return false;
+        }
       }
       for (let i = 0; i < (members ? members.length : 1); i++) {
         const s = members ? members[i].synsem : root.synsem;

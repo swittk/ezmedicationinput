@@ -1264,6 +1264,24 @@ function timeArgumentsFromParts(
       times.push({ ...local, span: rangeFor(parts, immediateStart, bounds.endExclusive, offset) });
     }
   }
+  // A weekday before an independently governed event ends its own
+  // complement. Do not select half of the neighboring calendar position
+  // as part of an opaque Time when its following Day is still open.
+  if (alternative && coordinatedEnd < endExclusive && relation === AdviceRelation.On &&
+      members.length === 2 && resolveActionRelationSurfaceByGrammarFeature(
+        key(parts[coordinatedEnd]), "timeComplement") === AdviceRelation.On) {
+    const end = members[0].end, second = members[1].start;
+    const governor = resolveActionRelationSurfaceByGrammarFeature(key(parts[second]), "timeComplement");
+    const local = weekdayNominalAt({ tokens: parts, options, limit: end }, start);
+    const next = weekdayNominalAt({ tokens: parts, options, limit: endExclusive }, coordinatedEnd + 1);
+    if (governor && local?.end === end && !local.alternative && next && !next.alternative &&
+        !(options?.instructionConceptMap && resolveMedicationInstructionConcept(
+          canonicalTokenRange(parts, start, coordinatedEnd), options)) &&
+        timeArgumentFromParts(parts, second + 1, coordinatedEnd, input, true, options, false, governor)) {
+      const day = timeArgumentFromParts(parts, start, end, input, true, options, nominalComplement, relation);
+      if (day) return [{ ...day, relation, span: rangeFor(parts, start, end, offset) }];
+    }
+  }
   // A licensed choice remains one complete temporal complement.
   if (alternative) {
     const bounds = semanticArgumentBounds(parts, start, coordinatedEnd);

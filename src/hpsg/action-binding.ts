@@ -1173,6 +1173,22 @@ export function preparationUseDaughters(
     argument.quantity.unit === course.durationUnit && argument.quantity.comparator === course.durationComparator &&
     rightSynsem.valence.temporal?.durations?.some(duration => duration.kind === "duration" && !duration.selectedScope &&
       duration.sourceRange.start === argument.span!.start && duration.sourceRange.end === argument.span!.end);
+  // A selected bound can follow the first complete weekday position.
+  // Its source belongs to a later daughter; keep the argument on the
+  // consuming Action until the temporal coordination selects the bound.
+  const pendingCourse = (argument: AdviceArgument): boolean => {
+    if (argument.role !== AdviceArgumentRole.Duration || !argument.quantity || argument.relation !== AdviceRelation.For ||
+        !argument.span || !use || argument.span.end !== use.span.end ||
+        argument.span.start <= right.tokens[right.tokens.length - 1].sourceEnd ||
+        !course?.dayOfWeek?.length || course.duration !== undefined || course.attachmentClass === "procedure") return false;
+    const temporal = rightSynsem.valence.temporal;
+    const day = temporal?.constraints?.find(c => c.value.dayOfWeek?.length && c.selectedScope !== "procedure");
+    if (!day || !temporal) return false;
+    const local = (t: { selectedScope?: string; sourceRange: TextRange }) => t.selectedScope !== "procedure" &&
+      use.args.some(a => a.role === AdviceArgumentRole.Time && a.span &&
+        a.span.start >= t.sourceRange.start && a.span.end <= t.sourceRange.end);
+    return !!temporal.eventAnchors?.some(local) || !!temporal.clocks?.some(local);
+  };
   // The same selected measured Activity can close a provisional Duration
   // before preparation binding selects its instruction representation.
   const activityDuration = (argument: AdviceArgument): boolean => {
@@ -1199,7 +1215,7 @@ export function preparationUseDaughters(
           origin.span.end <= use.span.start && !continuesPreparation(action);
       }) || use.args.some(argument => argument !== reference && argument.role !== "time" && argument.role !== "meal_state" &&
         argument.role !== "manner" && argument.role !== "site" && argument.role !== "activity" &&
-        !courseDuration(argument) && !activityDuration(argument) &&
+        !courseDuration(argument) && !activityDuration(argument) && !pendingCourse(argument) &&
         !(reference && argument.role === AdviceArgumentRole.Duration && argument.span &&
           argument.span.start >= right.tokens[right.tokens.length - 1].sourceEnd) &&
         !(argument.role === "duration" && use.args.some(activity => activity.role === "activity" &&

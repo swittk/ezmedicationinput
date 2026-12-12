@@ -147,7 +147,7 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
   const daysSeen = new Set<string>();
   let shared = false;
   let low = start, final = 0, extension = 0;
-  let indication: HpsgSign | undefined;
+  let indication: HpsgSign | undefined, duration: HpsgSign | undefined;
   let connective: "conjunction" | "disjunction" | undefined;
   // A measured position has both a governed Day argument and a local
   // Time. Bind the same two source ranges in either constituent order.
@@ -195,7 +195,10 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
           marker?.span.end === limit && marker.synsem.cont.instructionRelationMarkers?.length === 1 &&
           marker.synsem.cont.instructionRelationMarkers[0].kind === "then" &&
           marker.synsem.cont.instructionRelationMarkers[0].implicit)) continue;
-      if (sign.type === "schedule-sign" && sign.synsem.valence.temporal?.durations?.length === 1) extension = end;
+      if (sign.type === "schedule-sign" && sign.synsem.valence.temporal?.durations?.length === 1) {
+        extension = end;
+        duration = sign;
+      }
       if (sign.type === "prn-sign" && !sign.synsem.valence.prn?.conditional && completeIndication(sign)) {
         if (starts[end]?.length !== 1) return;
         extension = end;
@@ -277,7 +280,7 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
   }
   const kind = connective === "disjunction" ? "alternative" : "coordination";
   return {
-    members, final, extension, indication, alternative, shared,
+    members, final, extension, indication, duration, alternative, shared,
     owns(root: HpsgSign, dose: HpsgDoseFeature, requireArgument: boolean): boolean {
       const u = root.synsem.cont.utterance;
       if (u?.kind !== kind || u.pending || u.members.length !== members.length || u.links.length !== members.length - 1)
