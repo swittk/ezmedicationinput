@@ -2286,9 +2286,17 @@ function terminalMannerArgument(
   return undefined;
 }
 
+function terminalDurationStart(
+  duration: AdviceArgument | undefined, parts: Lexeme[], endExclusive: number, offset: number
+): number | undefined {
+  return duration?.span && !duration.relation && parts[endExclusive - 1]?.sourceEnd === duration.span.end - offset
+    ? partIndexForAbsoluteSourceStart(parts, duration.span.start, offset) : undefined;
+}
+
 function siteWithTerminalAdjuncts(
   parts: Lexeme[], start: number, endExclusive: number, input: string,
-  offset: number, options?: ParseOptions, locativeRole?: AdviceArgumentRole.Site
+  offset: number, options?: ParseOptions, locativeRole?: AdviceArgumentRole.Site,
+  duration?: AdviceArgument
 ): AdviceArgument[] | undefined {
   ({ start, endExclusive } = semanticArgumentBounds(parts, start, endExclusive));
   const siteEndingAt = (end: number, role?: AdviceArgumentRole.Site): AdviceArgument | undefined => {
@@ -2303,6 +2311,13 @@ function siteWithTerminalAdjuncts(
     return site?.role === AdviceArgumentRole.Site
       ? { ...site, span: rangeFor(parts, start, end, offset) } : undefined;
   };
+  // A licensed Duration can follow the complete Site as well as the
+  // direct Object. Only the Site receives the locative governor.
+  const durationStart = terminalDurationStart(duration, parts, endExclusive, offset);
+  if (duration?.quantity && durationStart !== undefined && durationStart > start) {
+    const site = siteEndingAt(durationStart);
+    if (site) return [site, duration];
+  }
   const manner = terminalMannerArgument(parts, start, endExclusive, input, offset, options);
   if (manner && manner.start > start) {
     const site = siteEndingAt(manner.start, locativeRole);
@@ -2620,7 +2635,9 @@ function appendDefaultRelationArguments(
       (unresolvedObjectArgument(complement) || fallbackRole === AdviceArgumentRole.Site &&
         complement.role === AdviceArgumentRole.Site && !hasAdviceArgumentFacts(complement))) {
     const selected = siteWithTerminalAdjuncts(parts, relIndex + 1, relationTargetEnd, input, offset, options,
-      fallbackRole === AdviceArgumentRole.Site ? fallbackRole : undefined);
+      fallbackRole === AdviceArgumentRole.Site ? fallbackRole : undefined,
+      c.definition.argumentParserConfig?.directObjectDuration && !c.amount && relationTargetEnd === segmentEnd
+        ? duration : undefined);
     if (selected) {
       // The locative selected the Site daughter; its trailing Time/Manner
       // daughters cannot take ownership of that same governor.
@@ -2730,9 +2747,7 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let typedLocalTimes: AdviceArgument[] | undefined;
   // An adjacent selected Duration closes its own nominal. Its quantity cannot
   // turn the preceding complete Time into part of an opaque direct Object.
-  const localDurationStart = duration?.span && !duration.relation &&
-    parts[objectEnd - 1]?.sourceEnd === duration.span.end - offset
-      ? partIndexForAbsoluteSourceStart(parts, duration.span.start, offset) : undefined;
+  const localDurationStart = terminalDurationStart(duration, parts, objectEnd, offset);
   let selectedDoseSlot: MedicationDoseSlotEventSelection | undefined;
   let selectedMeasuredDoseSlot = false;
   for (let index = argumentStart; index < objectEnd; index += 1) {
