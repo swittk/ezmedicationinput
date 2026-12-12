@@ -612,7 +612,7 @@ describe("declared bilateral anatomy survives compatible authored wording", () =
     for (const dosage of [native, projected.fhir, projected.fhirNext]) {
       const snapshot = JSON.stringify(dosage);
       expect(bodySitePublic.calculateTotalUnits({ dosage, orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
-        timeZone: "UTC", durationValue: 1, durationUnit: "d" }).totalUnits).toBe(1);
+        timeZone: "UTC", durationValue: 1, durationUnit: bodySitePublic.FhirPeriodUnit.Day }).totalUnits).toBe(1);
       const recovered = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(dosage)).fhir[0].site;
       expect(bodySitePublic.getBodySiteAdministrationTargetCount(recovered)).toBe(config.count > 1 ? config.count : undefined);
       expect(recovered?.text).toBe(config.text);
@@ -647,7 +647,7 @@ describe("declared bilateral anatomy survives compatible authored wording", () =
     for (const dosage of [row, course, r6]) {
       const before = JSON.stringify(dosage);
       expect(bodySitePublic.calculateTotalUnits({ dosage, orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
-        timeZone: "UTC", durationValue: 1, durationUnit: "d", context: { dosageForm: config.ear ? "ear drops, solution" : "eye drops, solution" } }).totalUnits).toBe(1);
+        timeZone: "UTC", durationValue: 1, durationUnit: bodySitePublic.FhirPeriodUnit.Day, context: { dosageForm: config.ear ? "ear drops, solution" : "eye drops, solution" } }).totalUnits).toBe(1);
       const projected = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(dosage)).fhir[0];
       expect(bodySitePublic.getBodySiteAdministrationTargetCount(projected.site)).toBe(config.count > 1 ? config.count : undefined);
       if (config.text) expect(projected.site?.text).toBe(config.text);
@@ -814,7 +814,7 @@ describe("reviewd548 precise site identity and modifiers", () => {
       if (kind === "unknown") expect(text).not.toContain("both eyes");
       else expect(text).toContain("both eyes");
       expect(bodySitePublic.calculateTotalUnits({ dosage: input, from: "2026-12-01T00:00:00Z",
-        orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", durationValue: 1, durationUnit: "d",
+        orderedAt: "2026-12-01T00:00:00Z", timeZone: "UTC", durationValue: 1, durationUnit: bodySitePublic.FhirPeriodUnit.Day,
         context: { dosageForm: "eye drops, solution" } }).totalUnits).toBe(1);
       expect(JSON.stringify(input)).toBe(before);
     }
@@ -831,7 +831,7 @@ describe("reviewd548 precise site identity and modifiers", () => {
     for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
       const site = bodySitePublic.importCanonicalCourse(input).stages[0].administrations[0];
       expect(site.siteSpatialRelation?.targetCoding?.code).toBe("80243003");
-      expect(site.site?.coding?.length ?? 0).toBe(0);
+      expect(site.target?.coding?.length ?? 0).toBe(0);
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("only");
     }
   });
@@ -1143,7 +1143,7 @@ describe("shared-head complementary anatomical sites", () => {
     const resolved = resolveBodySitePhrase(text);
     expect(resolved?.coding?.code).toBe(code);
     expect(bodySitePublic.getBodySiteAdministrationTargetCount({
-      text: resolved?.displayText, coding: resolved?.coding
+      text: resolved?.displayText, coding: { ...resolved!.coding, code: resolved!.coding!.code! }
     })).toBe(2);
     expect(resolved?.lookupCanonical).toBe(text);
   });
@@ -1187,7 +1187,7 @@ describe("shared-head complementary anatomical sites", () => {
       expect(bodySitePublic.getBodySiteAdministrationTargetCount(row.site)).toBe(2);
       expect(bodySitePublic.calculateTotalUnits({
         dosage, orderedAt: "2026-12-01T00:00:00Z", from: "2026-12-01T00:00:00Z",
-        timeZone: "UTC", durationValue: 2, durationUnit: "d", context: { dosageForm }
+        timeZone: "UTC", durationValue: 2, durationUnit: bodySitePublic.FhirPeriodUnit.Day, context: { dosageForm }
       }).totalUnits).toBe(4);
     }
     expect(parsed.input).toBe(source);
@@ -1206,24 +1206,24 @@ describe("registered bilateral identity before provider realization", () => {
     const original = getInstructionActionLocaleAdapter("en");
     registerInstructionActionLocaleAdapter({ ...original,
       bodySiteLaterality: (head, side) => side === "both"
-        ? "right and left " + head : original.bodySiteLaterality?.(head, side)
+        ? "right and left " + head : original.bodySiteLaterality!(head, side)
     });
     try {
       const resolved = resolveBodySitePhrase(text)!;
       expect(resolved.coding?.code).toBe(code);
       expect(resolved.lookupCanonical).toBe(text);
       expect(bodySitePublic.getBodySiteAdministrationTargetCount({
-        text: resolved.displayText, coding: resolved.coding
+        text: resolved.displayText, coding: { ...resolved!.coding, code: resolved!.coding!.code! }
       })).toBe(2);
       const source = { site: { text }, doseAndRate: [{ doseQuantity: { value: 1, unit: "pump" } }],
-        timing: { repeat: { frequency: 1, period: 1, periodUnit: "d" as const } } };
+        timing: { repeat: { frequency: 1, period: 1, periodUnit: bodySitePublic.FhirPeriodUnit.Day } } };
       const before = JSON.stringify(source);
       const native = bodySitePublic.importCanonicalCourse(source);
       const projected = bodySitePublic.projectCanonicalCourse(native);
       for (const input of [native, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
         const recovered = bodySitePublic.projectCanonicalCourse(bodySitePublic.importCanonicalCourse(input)).fhir[0].site;
         expect(bodySitePublic.getBodySiteAdministrationTargetCount(recovered)).toBe(2);
-        expect(bodySitePublic.calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+        expect(bodySitePublic.calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: bodySitePublic.FhirPeriodUnit.Day,
           from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(2);
       }
       expect(JSON.stringify(source)).toBe(before);
@@ -1258,7 +1258,7 @@ describe("paired anatomy retains focused heads and registration changes", () => 
       expect(row.site?.coding?.[0].code).toBe(code);
       expect(bodySitePublic.getBodySiteAdministrationTargetCount(row.site)).toBe(2);
       expect(row.doseAndRate?.[0].doseQuantity).toEqual({ value: 1, unit: "drop" });
-      expect(bodySitePublic.calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: "d",
+      expect(bodySitePublic.calculateTotalUnits({ dosage: input, durationValue: 2, durationUnit: bodySitePublic.FhirPeriodUnit.Day,
         from: "2026-01-05T00:00:00Z", orderedAt: "2026-01-05T00:00:00Z", timeZone: "UTC" }).totalUnits).toBe(2);
     }
     expect(JSON.stringify(source)).toBe(saved);
@@ -1452,7 +1452,7 @@ it.each([false, true])("retains a complete known symptom as a governed Site with
 
 
 describe("Thai selected anatomical head keeps its modifiers", () => {
-  const r5: bodySitePublic.FhirDosage[] = [{"id":"clinical-row","timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"g"}}],"route":{"coding":[{"system":"http://snomed.info/sct","code":"6064005"}]},"site":{"text":"hand only","coding":[{"system":"http://snomed.info/sct","code":"85562004","display":"Hand structure","version":"clinic-2026"}],"_text":{"id":"clinic-translation","extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th"},{"url":"content","valueString":"hand"}]}]}}}];
+  const r5: bodySitePublic.FhirDosage[] = [{"id":"clinical-row","timing":{"repeat":{"frequency":1,"period":1,"periodUnit":bodySitePublic.FhirPeriodUnit.Day}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"g"}}],"route":{"coding":[{"system":"http://snomed.info/sct","code":"6064005"}]},"site":{"text":"hand only","coding":[{"system":"http://snomed.info/sct","code":"85562004","display":"Hand structure","version":"clinic-2026"}],"_text":{"id":"clinic-translation","extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th"},{"url":"content","valueString":"hand"}]}]}}}];
   const r6: bodySitePublic.FhirR6DosageInstruction = {"step":[{"component":[{"id":"clinical-row","timing":{"repeat":{"frequency":1,"period":1,"periodUnit":"d"}},"doseAndRate":[{"doseQuantity":{"value":1,"unit":"g"}}],"route":{"coding":[{"system":"http://snomed.info/sct","code":"6064005"}]},"site":{"concept":{"text":"hand only","coding":[{"system":"http://snomed.info/sct","code":"85562004","display":"Hand structure","version":"clinic-2026"}],"_text":{"id":"clinic-translation","extension":[{"url":"http://hl7.org/fhir/StructureDefinition/translation","extension":[{"url":"lang","valueCode":"th"},{"url":"content","valueString":"hand"}]}]}}}}]}]};
   for (const label of ["hand", "Hand"]) for (const available of [true, false]) {
     it(`retains focus with supplied head ${label} and modifier capability=${available}`, () => {
@@ -1491,4 +1491,32 @@ describe("Thai selected anatomical head keeps its modifiers", () => {
     }
     expect(input).toStrictEqual(before);
   });
+});
+
+it("keeps anatomical placement with a bare coded target across dosage projections", () => {
+  for (const text of [undefined, "left ear canal"]) for (const display of ["opening of the left ear canal", "left ear canal opening", "opening of the left external auditory canal"]) {
+    const source = { site: { text, coding: [{ system: "http://snomed.info/sct", code: "368588007", display,
+      _display: bodySitePublic.withPrimitiveTranslation(undefined, "th", "ปากช่องหูซ้าย") }] },
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "drop" } }] };
+    const projected = projectCanonicalCourse(importCanonicalCourse(source));
+    for (const input of [source, JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))]) {
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(display);
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ปากช่องหูซ้าย");
+    }
+  }
+});
+
+it("uses the active laterality provider for a bilateral nominal with a registered plural", async () => {
+  const original = getInstructionActionLocaleAdapter("en");
+  const coding = { system: "http://snomed.info/sct", code: "731075006:272741003=51440002" };
+  expect(getBodySiteText(coding)).toBe("both soles");
+  try {
+    registerInstructionActionLocaleAdapter({ ...original,
+      bodySiteLaterality: (text, side) => side === "both" ? "each " + text : text });
+    expect(getBodySiteText(coding)).toBe("each sole of foot");
+    expect(await bodySitePublic.getBodySiteTextAsync(coding)).toBe("each sole of foot");
+  } finally {
+    registerInstructionActionLocaleAdapter(original);
+  }
+  expect(getBodySiteText(coding)).toBe("both soles");
 });
