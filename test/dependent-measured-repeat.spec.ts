@@ -499,3 +499,57 @@ it.each(["5 mL", "Take 5 mL", "If pain take 5 mL"])(
     }
   }
 );
+
+it.each([
+  { tail: "retake 2 tablets after 6 hours if needed" },
+  { tail: "retake 2 tablets after 6 hours if needed up to 3 doses", cap: 3 },
+  { tail: "retake 2 tablets after 6 hours if needed or repeat in 4 hours", choice: true },
+  { tail: "retake 2 tablets after 6 hours if needed or call the clinic", choice: true, anonymous: true },
+  { tail: "retake 2 tablets after 6 hours if needed and call the clinic", both: true },
+  { tail: "retake 1 tablet in 30 minutes if pain persists or call the clinic", pain: true, choice: true },
+  { tail: "retake 1 tablet in 30 minutes if pain persists or repeat in 4 hours", then: true, pain: true, choice: true }
+])("keeps the registered repeat's own predicate in $tail", ({ tail, cap, choice, both, anonymous, pain, then }) => {
+  const source = (anonymous ? "" : "Take ") + "1 tablet now" + (then ? " then " : ", ") + tail;
+  for (const input of views(source, registered)) {
+    const before = JSON.stringify(input), course = importCanonicalCourse(input);
+    expect(course.stages.map(s => s.administrations.length)).toEqual([1]);
+    const m = course.stages[0].administrations[0], graph = m.syntax?.instructionGraph;
+    expect(m.asNeeded).not.toBe(true);
+    expect(m.unresolvedFollowUpDose).toBe(true);
+    expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(m.schedule?.recurrence?.countMax).toBe(cap);
+    expect(graph?.actions[0]).toMatchObject({ predicate: { lemma: "retry" }, args: [
+      { role: "amount", quantity: { value: pain ? 1 : 2, unit: "tab" } },
+      { role: "duration", relation: pain ? "in" : "after",
+        quantity: pain ? { value: 30, unit: "min" } : { value: 6, unit: "h" } }
+    ] });
+    expect(graph?.relations?.find(r => r.kind === "if")).toMatchObject({
+      toActionIndex: 0, condition: pain ? { coding: { code: "22253000" } } : { conceptId: "needed" }
+    });
+    if (choice || both) expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: choice ? "disjunction" : "conjunction",
+      actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    }));
+    const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en).toContain((pain ? "if pain persists" : "if needed") + (choice ? " or " : ""));
+    expect(th).toContain((pain ? "ถ้ายังปวด" : "ถ้าจำเป็น") + (choice ? " หรือ " : ""));
+    expect(nextDueDoses(input, query)).toEqual(immediate);
+    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    expect(JSON.stringify(input)).toBe(before);
+  }
+});
+
+it("keeps a separately qualified PRN dose outside the registered repeat choice", () => {
+  const source = "Take 1 tablet as needed for pain now, retake 2 tablets after 6 hours if needed or call the clinic";
+  for (const input of views(source, registered)) {
+    const [initial, other] = importCanonicalCourse(input).stages[0].administrations;
+    expect(initial.syntax?.prn?.reason?.text).toBe("pain");
+    expect(other.asNeeded).toBe(true);
+    expect(other.syntax?.instructionGraph?.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    }));
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(" or call");
+  }
+});
