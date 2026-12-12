@@ -99,6 +99,9 @@ export function clinicalDaughterDomains(context: HpsgClauseContext, starts: Daug
       for (const { sign } of starts[i] ?? []) {
         if (!sign) continue;
         const { head, valence, cont, nonlocal } = sign.synsem;
+        // A lexical cover can span both operands. Its single reading cannot
+        // certify the phrasal alternatives licensed by an overt coordinator.
+        if (cont.eventSyntax?.kind === "connector" || cont.coordinationMarker && !cont.coordinationMarker.implicit) return;
         if (sign.span.end > end || cont.guard || cont.condition || valence.prn || valence.instructionCondition ||
             valence.instructionSiteEllipsis || nonlocal?.scopeRequirements?.length ||
             valence.instructionActions?.some(frame => selectedActionOrigin(frame) !== owner) ||
