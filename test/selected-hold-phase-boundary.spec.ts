@@ -42,3 +42,33 @@ it("closes the selected weekday hold before a separately measured daily phase", 
     }
   }
 }, 30000);
+
+it.each(["", ","])("keeps the final weekday of the first phase with its own dose before '%s then'", marker => {
+  const source = "Take 1 tablet in the morning and at bedtime on Sundays and Thursdays " +
+    "hold the morning dose on Sunday" + marker + " then take 2 tablets daily.";
+  const p = parseSig(source, { locale: "en" });
+  const from = "2027-01-04T00:00:00Z";
+  const query = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day,
+    eventClock: { MORN: "08:00", HS: "22:00" }, limit: 12 };
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages).toHaveLength(2);
+    const first = stages[0].administrations;
+    expect(first.map(row => row.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["HS"]]);
+    expect(first.map(row => row.excludedWeekdays)).toEqual([["sun"], undefined]);
+    expect(first[0].syntax?.instructionGraph?.actions.find(a => a.predicate.lemma === "hold")?.args)
+      .toMatchObject([{ role: "object", text: "the morning dose" }, { role: "time", text: "Sunday" }]);
+    const due = nextDueDosesDetailed(dosage, query).filter(row => row.time < "2027-01-11");
+    expect(due.map(row => row.time.slice(8, 16))).toEqual(["07T08:00", "07T22:00", "10T22:00"]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(3);
+    expect(stages[1].administrations).toHaveLength(1);
+    const daily = stages[1].administrations[0];
+    expect(daily.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(daily.excludedWeekdays).toBeUndefined();
+    expect(daily.syntax?.instructionGraph?.actions?.length ?? 0).toBe(0);
+    expect(calculateTotalUnits({ ...query, dosage: daily }).totalUnits).toBe(14);
+  }
+}, 30000);
