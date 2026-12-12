@@ -7037,8 +7037,9 @@ function pendingPreparationSchedule(sign: HpsgSign, directive: SelectedDirective
 }
 
 /** Actual head membership and authored complement closure are intrinsic to an immutable daughter. */
-export function selectedDirectiveClosure(sign: HpsgSign): SelectedDirectiveClosure {
-  const directives = sign.synsem.valence.instructionDirectives;
+export function selectedDirectiveClosure(
+  sign: HpsgSign, directives = sign.synsem.valence.instructionDirectives
+): SelectedDirectiveClosure {
   if (!directives?.length) return NO_SELECTED_DIRECTIVE_HEADS;
   const first = sign.tokens[0]?.sourceStart, last = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
   let selected: SelectedDirectiveHead[] | undefined;

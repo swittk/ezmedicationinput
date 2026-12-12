@@ -71,10 +71,11 @@ function closedWithholding(sign: HpsgSign): boolean {
   const directives = s.valence.instructionDirectives;
   if (directives) for (const directive of directives) {
     if (directive.frame.predicate.semanticClass !== "withhold-administration") continue;
-    const closure = selectedDirectiveClosure(sign);
-    if (!closure.closed) for (const head of closure.heads)
-      if (head.frame.predicate.semanticClass === "withhold-administration") return false;
-    break;
+    // A sibling's Time may still be part of a coordinated Take. Its
+    // open slot says nothing about the selected Hold's own complements.
+    const holds = directives.length === 1 ? directives :
+      directives.filter(item => item.frame.predicate.semanticClass === "withhold-administration");
+    return selectedDirectiveClosure(sign, holds).closed;
   }
   return true;
 }
