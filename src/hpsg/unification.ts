@@ -16,7 +16,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
+import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -2366,13 +2366,22 @@ export function selectedRepeatAmount(
   frame: AdviceFrame, target: HpsgSign, context: HpsgUnificationContext,
   localTime = selectedPrnRepeatTime(frame)
 ): AdviceFrame | undefined {
-  if (frame.predicate.semanticClass !== "repeat" ||
-      (frame.args.length !== 2 && !modalRepeatCadence(frame) && !localTime) ||
-      frame.polarity === AdvicePolarity.Negate ||
+  const time = localTime ?? frame.args[1];
+  if (!time || frame.predicate.semanticClass !== "repeat" ||
+      frame.args.length !== 2 && !localTime && !modalRepeatCadence(frame) ||
+      !(isElapsedRepeatReference(time) || isRepeatTime(time))) return;
+  return directRepeatAmount(frame, target, context);
+}
+
+/** A selected Time or a complete local predicate licenses the same
+ * nominal slot. Only the whole, otherwise unresolved Object can fill it. */
+function directRepeatAmount(
+  frame: AdviceFrame, target: HpsgSign, context: HpsgUnificationContext
+): AdviceFrame | undefined {
+  if (frame.polarity === AdvicePolarity.Negate ||
       (frame.modality || frame.force !== AdviceForce.Sequence) && !modalRepeat(frame)) return;
-  const nominal = frame.args[0], span = nominal.span, time = localTime ?? frame.args[1];
+  const nominal = frame.args[0], span = nominal?.span;
   if (!span || nominal.role !== AdviceArgumentRole.Object || hasAdviceArgumentFacts(nominal) ||
-      !(isElapsedRepeatReference(time) || isRepeatTime(time)) ||
       frameActionDefinition(frame, context.options)?.acceptsAmount === false || !context.sourceText) return;
   const tokens = target.tokens;
   const start = tokens.findIndex(t => t.sourceStart === span.start);
@@ -2715,13 +2724,24 @@ function scopeSynsem(
         condition.targetStart < frame.span.start && temporal?.eventAnchors?.some(anchor =>
           anchor.event === EventTiming.Immediate && anchor.sourceRange.end <= frame.span.start)) return undefined;
   }
-  let timed = localRepeatTime(target, condition);
-  if (condition.frames.length === 1 && (condition.sourceEnd <= condition.targetStart ||
-      timed || modalRepeat(condition.frames[0]) && target.valence.instructionActions?.length === 1))
-    timed = selectedRepeatAmount(timed ?? condition.frames[0], targetSign, context) ?? timed;
-  if (timed) {
-    target = publishSelectedActionOccurrences(target, target.head.method, [timed]);
-    condition = { ...condition, frames: [timed] };
+  let selectedRepeat = localRepeatTime(target, condition);
+  if (condition.frames.length === 1) {
+    const frame = condition.frames[0];
+    if (condition.sourceEnd <= condition.targetStart || selectedRepeat ||
+        modalRepeat(frame) && target.valence.instructionActions?.length === 1)
+      selectedRepeat = selectedRepeatAmount(selectedRepeat ?? frame, targetSign, context) ?? selectedRepeat;
+    else if (frame.args.length === 1 && frame.force === AdviceForce.Sequence &&
+        condition.targetEnd <= condition.sourceStart && predicateSelectsRepeat(frame, condition) &&
+        target.valence.instructionActions?.length === 1 &&
+        selectedActionOrigin(target.valence.instructionActions[0]) === selectedActionOrigin(frame)) {
+      const directive = intrinsicActionDirective(frame);
+      if (!directive?.directObjectRole && !directive?.directObjectCategory)
+        selectedRepeat = directRepeatAmount(frame, targetSign, context);
+    }
+  }
+  if (selectedRepeat) {
+    target = publishSelectedActionOccurrences(target, target.head.method, [selectedRepeat]);
+    condition = { ...condition, frames: [selectedRepeat] };
   }
   // Close a guarded Repeat before the independent medication ceiling.
   // The limit is a selected occurrence bound or a provisional Amount.

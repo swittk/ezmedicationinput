@@ -100,6 +100,17 @@ export function measuredPrnRepeatCadence(s: HpsgSynsem, first: AdviceFrame, end:
       arg.span?.start === indication.start && arg.span.end === indication.end);
 }
 
+/** A suffix predicate must select the actual Repeat occurrence.
+ * A guard on the nominal alone cannot license another Dose. A later
+ * Time complement may extend the target beyond the predicate. */
+export function predicateSelectsRepeat(frame: AdviceFrame, condition: HpsgConditionFeature): boolean {
+  return frame.predicate.semanticClass === "repeat" && frame.polarity !== AdvicePolarity.Negate &&
+    condition.frames.length === 1 && condition.targetStart === frame.span.start &&
+    condition.targetEnd === frame.span.end && condition.targetStart < condition.sourceStart &&
+    (condition.relation === AdviceRelation.If || condition.relation === AdviceRelation.When) &&
+    selectedActionOrigin(condition.frames[0]) === selectedActionOrigin(frame);
+}
+
 /** A postposed indication belongs to the measured Repeat selected by
  * its own predicate. A different PRN on the preceding dose stays separate. */
 export function postposedRepeatIndication(
@@ -536,6 +547,18 @@ export function selectedReviewOnlyFollowUp(
     }
     const scope = synsem.cont.scopedAdministrations?.find(scope => scope.condition.frames.length === 1 &&
       occurrences.current(scope.condition.frames[0]) === action);
+    // A complete local predicate can guard an explicit Amount or a
+    // reference to the earlier dose. Neither provides an execution time.
+    if (scope && action.force === AdviceForce.Sequence && scope.condition.targetEnd <= scope.condition.sourceStart &&
+        predicateSelectsRepeat(action, scope.condition) &&
+        (!action.args.length || action.args.length === 1 &&
+          (action.args[0].role === AdviceArgumentRole.Amount && action.args[0].quantity?.unit ||
+           repeatMedicationReference(action.args[0])))) {
+      const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
+      if (prior && prior.end <= action.span.start && (primary
+          ? selectedActionLink(synsem, primary, action)?.coordination === "conjunction"
+          : synsem.head.schedule?.when?.[0] === EventTiming.Immediate && actions[0] === action)) return true;
+    }
     const argument = cadence || scope && action.args.find(isCadenceArgument) || action.args[action.args.length - 1];
     // A course before a cadence closes the same direct nominal. It
     // cannot itself establish a second scheduled administration.

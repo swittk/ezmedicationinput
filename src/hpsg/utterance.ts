@@ -29,7 +29,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem, localPreparationSchedule, internalPreparationCadence } from "./unification";
 import { intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -148,17 +148,11 @@ function directProcedureSite(synsem: HpsgSynsem, paired: boolean): boolean {
   return directSite;
 }
 
-/** A suffix predicate must select the actual Repeat occurrence.
- * An unframed predicate on its nominal cannot license a separate Dose. */
 function postposedRepeatGuard(s: HpsgSynsem, frame: AdviceFrame) {
   const scopes = s.cont.scopedAdministrations;
-  if (scopes?.length !== 1 || frame.predicate.semanticClass !== "repeat" ||
-      frame.polarity === AdvicePolarity.Negate) return;
+  if (scopes?.length !== 1) return;
   const guard = scopes[0].condition;
-  if (guard.frames.length === 1 && guard.targetStart === frame.span.start && guard.targetStart < guard.sourceStart &&
-      (guard.relation === AdviceRelation.If || guard.relation === AdviceRelation.When) &&
-      guard.predicate && guard.targetEnd === frame.span.end &&
-      selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(frame)) return guard;
+  if (guard.predicate && predicateSelectsRepeat(frame, guard)) return guard;
 }
 
 /** The local indication may already be on Repeat or still modify
