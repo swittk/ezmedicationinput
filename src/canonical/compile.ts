@@ -25,7 +25,7 @@ import {
 } from "../maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM } from "../snomed";
 import { selectPreferredSiteCoding } from "../body-site-spatial";
-import { preserveUncodedClockLabel, canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
+import { preserveClockLabel, canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, timingCodeMeaning, codeLessTimingDisplay } from "../timing-summary";
 import type { FhirR6Coding, FhirR6CodeableConcept, RouteCode } from "../types";
 import { getMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { getQuantityDurationUnit } from "../unit-lexicon";
@@ -784,7 +784,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
       ? a.schedule.code?.text ?? (literalTimingText ? coding.display ?? coding.code : undefined)
       : displayOnly;
     schedule.timingTextIsLiteral = literalTimingText ? true : undefined;
-    if (!coding) preserveUncodedClockLabel(schedule, a.schedule.code?.text);
+    preserveClockLabel(schedule, coding, coding ? undefined : a.schedule.code?.text);
     result.schedule=schedule;
   } else {
     // Cycle eligibility is a modifier in its own right, even without a Timing.

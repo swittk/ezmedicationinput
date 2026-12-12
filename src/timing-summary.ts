@@ -123,14 +123,17 @@ export function dailyClockCountConflict(
     excessDailyClockPositions(repeat, clocks, events, monthDays);
 }
 
-/** A text-only abbreviation is a label, not another assertion of cadence.
- * Leave explicit clock wording intact. An incompatible abbreviation cannot
- * displace the repeat or create a code conflict on a display clause. */
-export function preserveUncodedClockLabel(
-  schedule: CanonicalScheduleExpr | undefined, label: string | undefined
+/** A text-only abbreviation or a local default-clock key cannot assert
+ * a second frequency. Preserve the explicit repeat and independent wording
+ * on this display clause, leaving the supplied Timing intact. */
+export function preserveClockLabel(
+  schedule: CanonicalScheduleExpr | undefined, coding: TimingCodingIdentity | undefined,
+  text: string | undefined
 ): void {
+  if (coding && coding.system !== SIG_TIMING_SHORTHAND_SYSTEM) return;
+  const label = coding ? coding.code : text;
   if (label === undefined || !schedule) return;
-  if (schedule.frequency === 1 && !schedule.calendarEvents?.length &&
+  if (!coding && schedule.frequency === 1 && !schedule.calendarEvents?.length &&
       excessDailyClockPositions(schedule, schedule.timeOfDay, schedule.when, schedule.dayOfMonth)) {
     schedule.timingCode = undefined;
     schedule.timingText = label;
@@ -138,6 +141,7 @@ export function preserveUncodedClockLabel(
   } else if (schedule.timingCode === label && conflictingDailyCadence(label, schedule) &&
       !timingPreviewDescriptor(label)?.when?.length) {
     schedule.timingCode = undefined;
+    if (schedule.timingText === label) schedule.timingText = undefined;
   }
 }
 
