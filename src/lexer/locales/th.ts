@@ -518,7 +518,9 @@ function thaiDigitClockAt(
   const first = tokens[start];
   if (!/^[0-9๐-๙]/u.test(first.original) || first.canonical || first.invalidFraction) return;
   const at = first.sourceStart;
-  const matched = /^[0-9๐-๙]{1,2}(?::[0-9๐-๙]{1,2}|\.[0-9๐-๙]{2})(?::[0-9๐-๙]{1,2}(?:\.[0-9๐-๙]+)?)?(?![0-9๐-๙:]|\.[0-9๐-๙])/u.exec(input.slice(at));
+  // Keep all colon-delimited fields in one token, including excess
+  // digits or fields. Only the clock reader licenses a time value.
+  const matched = /^[0-9๐-๙]{1,2}(?::[0-9๐-๙]+|\.[0-9๐-๙]{2})(?::[0-9๐-๙]+)*(?:\.[0-9๐-๙]+)?(?![0-9๐-๙:]|\.[0-9๐-๙])/u.exec(input.slice(at));
   if (!matched) return;
   if (!/[๐-๙]/u.test(matched[0])) {
     // Only join ASCII digits if splitting a Thai connector has just
