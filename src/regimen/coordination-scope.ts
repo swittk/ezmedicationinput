@@ -1895,7 +1895,7 @@ function partitionConditionTargetStates(
           daughter.primaryClause.sourceProjectionVerified = false;
           daughter.eventAlternativeProjection = {
             source: sourceAlternative, alternativeIndex: projection.alternativeIndex,
-            alternativeCount: originalSchedule!.eventAlternatives!.length
+            alternativeCount: originalSchedule!.eventAlternatives!.length, sourceDays: originalSchedule!.dayOfWeek
           };
           partitioned?.add(daughter);
           if (index === donorIndex) {

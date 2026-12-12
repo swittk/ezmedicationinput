@@ -900,7 +900,8 @@ function inheritSequentialPhases(
       frequency: shared?.frequency, frequencyMax: shared?.frequencyMax,
       ...(shared?.frequencyWithinDay ? { frequencyWithinDay: true as const } : undefined),
       period: shared?.period, periodMax: shared?.periodMax, periodUnit: shared?.periodUnit,
-      timingCode: shared?.timingCode, dayOfWeek: shared?.dayOfWeek,
+      timingCode: shared?.timingCode,
+      dayOfWeek: completeProjectedChoice ? projectedSource!.sourceDays : shared?.dayOfWeek,
       dayOfMonth: shared?.dayOfMonth, weekdayOrdinal: shared?.weekdayOrdinal
     };
     // A selective hold can split only one alternative. Each resulting
@@ -922,8 +923,13 @@ function inheritSequentialPhases(
         cadence.frequency = alternativeAnchorCount + independentCount;
     }
     const cadenceKeys = Object.keys(cadence) as (keyof typeof cadence)[];
-    const sharedCadence = schedules.every(schedule => cadenceKeys.every(key =>
+    // A branch-local hold can subtract weekdays from the projected schedule.
+    // The original cadence owns the new phase, while its chosen anchors keep
+    // their current offsets. Independently authored schedules must still agree.
+    const sharedCadence = schedules.every((schedule, position) => cadenceKeys.every(key =>
       key === "frequency" && projectedDaily ? true :
+      key === "dayOfWeek" && completeProjectedChoice
+        ? sameSet(states[prior[position]].eventAlternativeProjection!.sourceDays, cadence.dayOfWeek) :
       key === "dayOfWeek" && schedule?.dayOfWeek !== undefined && cadence.dayOfWeek !== undefined
         ? sameSet(schedule.dayOfWeek, cadence.dayOfWeek)
         : equalStructuredValues(schedule?.[key], cadence[key])));

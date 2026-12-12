@@ -80,8 +80,6 @@ export interface HpsgEvidence {
   lexicalCategory?: CanonicalLexicalCategory;
   /** Selected connective retained for canonical graph projection. */
   coordination?: HpsgCoordinationMarkerFeature["coordination"];
-  /** A comma can separate constituents without asserting another time. */
-  implicitCoordination?: true;
   tokenIndices: number[];
   /** Route lexical evidence identifies a registered constituent at a chart split. */
   routeLexeme?: RouteCode;
@@ -516,7 +514,6 @@ export function lexicalSign(args: {
   warnings?: string[];
   score?: number;
   scheduleDefault?: HpsgEvidence["scheduleDefault"];
-  implicitCoordination?: true;
   scheduleFields?: CanonicalScheduleSemanticField[];
 }): HpsgSign {
   const tokenIndices: number[] = [];
@@ -544,7 +541,6 @@ export function lexicalSign(args: {
     case "prn-sign": evidence.lexicalCategory = "prn"; break;
     case "connector-sign":
       evidence.lexicalCategory = "connector";
-      if (args.implicitCoordination) evidence.implicitCoordination = true;
       if (args.synsem.cont.coordinationMarker)
         evidence.coordination = args.synsem.cont.coordinationMarker.coordination;
       break;

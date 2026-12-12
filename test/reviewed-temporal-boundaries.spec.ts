@@ -4188,6 +4188,53 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
       expect(compareDosages(input, forms(changed)[index]).status).toBe("different");
   });
 
+  it("counts coordinated offsets and mixed clock lists only under a bare daily interval", () => {
+    for (const [tail, times] of [
+      ["30 minutes before breakfast and dinner", ["07:30", "18:00"]],
+      ["at 8 am, noon and 8 pm", ["08:00", "12:00", "20:00"]],
+      ["at 08:00 12:00 20:00", ["08:00", "12:00", "20:00"]],
+      ["at 8 am and noon and 8 pm", ["08:00", "12:00", "20:00"]],
+      ["at noon, 8 am and 8 pm", ["08:00", "12:00", "20:00"]]
+    ] as const) {
+      const options = { ...query, eventClock: { CM: "08:00", CV: "18:30" }, limit: times.length };
+      for (const input of views(parseSig("Take 1 tablet daily " + tail))) {
+        const recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+        expect(recurrence?.frequency).toBe(times.length);
+        expect(nextDueDoses(input, options).map(time => time.slice(11, 16))).toEqual(times);
+        expect(calculateTotalUnits({ ...options, dosage: input, durationUnit: day, durationValue: 1 }).totalUnits).toBe(times.length);
+      }
+      for (const input of views(parseSig("Take 1 tablet once daily " + tail)))
+        expect(() => nextDueDoses(input, options)).toThrowError(expect.objectContaining({ code: "frequency-clock-count-conflict" }));
+    }
+  });
+
+  it("inherits both breakfast times without transferring the selected first-phase weekday hold", () => {
+    for (const side of ["before", "after"]) {
+      const parsed = parseSig("Take 1 tablet 30 minutes before or 1 hour after breakfast for 7 days; skip the " +
+        side + "-breakfast dose on Mondays; then take 2 tablets at the same times for 7 days.");
+      for (const input of views(parsed)) {
+        const saved = structuredClone(input), stages = importCanonicalCourse(input).stages;
+        const [first, next] = stages.map(stage => stage.administrations);
+        expect(next.map(m => m.choice)).toEqual(first.map(m => m.choice));
+        expect(next.map(m => m.schedule?.recurrence?.anchors)).toEqual([["ACM"], ["PCM"]]);
+        expect(next.map(m => m.schedule?.recurrence?.offset)).toEqual([30, 60]);
+        const start = "2027-01-04T00:00:00Z";
+        for (const [index, member] of first.entries()) {
+          const selected = member.choice!, held = side === (index === 0 ? "before" : "after");
+          const options = { ...query, orderedAt: start, from: start, eventClock: { CM: "08:00" }, limit: 14,
+            alternativeChoices: { [selected.groupId]: selected.branchId } };
+          const times = nextDueDosesDetailed(input, options);
+          expect(times[0].time.slice(8, 10)).toBe(held ? "05" : "04");
+          expect(times[held ? 6 : 7].time).toBe("2027-01-11T" + (index ? "09:00" : "07:30") + ":00+00:00");
+          expect(times.slice(held ? 6 : 7).map(dose => dose.administration.amounts[0].quantity?.value)).toEqual(Array(7).fill(2));
+          expect(calculateTotalUnits({ ...options, dosage: input, durationUnit: day, durationValue: 14 }).totalUnits)
+            .toBe(held ? 20 : 21);
+        }
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  });
+
   it("counts coordinated clock and meal positions under the interval that governs them", () => {
     for (const [tail, count] of [["daily at 08:00, at 12:00, and at 20:00", 3],
       ["every 1 day before breakfast and dinner", 2]] as const) {

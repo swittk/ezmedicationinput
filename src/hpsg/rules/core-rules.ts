@@ -1767,7 +1767,6 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       lexicalSign({
         type: "connector-sign",
         rule: "hpsg.lex.connector",
-        implicitCoordination: token.original === "," && followingCoordination === "unknown" ? true : undefined,
         tokens,
         synsem: coordination === "unknown"
           ? emptySynsem()

@@ -63,6 +63,8 @@ export class ParserState {
     alternativeIndex?: number;
     /** Complete authored option count; cloned daughters keep this cardinality. */
     alternativeCount: number;
+    /** Recurrence before a targeted weekday hold partitions its options. */
+    sourceDays?: CanonicalScheduleExpr["dayOfWeek"];
   };
   clauses: CanonicalSigClause[];
   private clause: CanonicalSigClause;

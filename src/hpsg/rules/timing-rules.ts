@@ -2791,7 +2791,7 @@ function measuredEventOffsetSign(
   if (!schedule || sharedQuantity) return authoredEventOffset(context, tokens,
     quantity.ranged || sharedQuantity?.ranged ? undefined : "hpsg.lex.instruction.eventOffset.comparison");
 
-  return lexicalSign({
+  const sign = lexicalSign({
     type: "schedule-sign",
     rule: "hpsg.lex.schedule.eventOffset.quantityFirst",
     tokens,
@@ -2804,6 +2804,8 @@ function measuredEventOffsetSign(
     // compatible bare-duration plus relation-list analysis.
     score: 52 + tokens.length
   });
+  if (events.conjunctive) sign.evidence[0].conjunctivePositionCount = timings.length;
+  return sign;
 }
 
 export function quantityFirstEventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
