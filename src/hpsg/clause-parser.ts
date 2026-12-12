@@ -6636,6 +6636,13 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           return { observed: observedTemporalArguments(coordinated) };
         }
       }
+      if (!native) {
+        // The measured rows retain the original Action and each full
+        // Amount. Keep Event construction live for registered wording
+        // and require the same selected arguments on the observed root.
+        const measured = calendarPositionDomains(context, starts, UTTERANCE_RULE, "measured");
+        if (measured) return { observed: observedTemporalArguments(measured) };
+      }
     }
     const indicated = context.clinicalCache.indicationSuccessor;
     if (indicated?.procedure || context.clinicalCache.measuredEntrance && canPlanNativeUnification(context.deps)) {

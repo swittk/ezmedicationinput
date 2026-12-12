@@ -237,7 +237,9 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
 /** A single measured head and disjoint local calendar positions joined by
  * registered markers. Let the original productions finish each Day+Time
  * argument. An incomplete time from a different position cannot change it. */
-export function calendarPositionDomains(context: HpsgClauseContext, starts: Daughters, utterance?: HpsgPhraseRule<HpsgClauseContext>) {
+export function calendarPositionDomains(
+  context: HpsgClauseContext, starts: Daughters, utterance?: HpsgPhraseRule<HpsgClauseContext>, scope?: "measured"
+) {
   const { tokens, limit } = context;
   const measured = measuredEntrance(starts, true);
   if (!measured) return;
@@ -272,7 +274,7 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
   }
   for (let i = 1; i < limit; i++) if (tokens[i - 1].sourceEnd > tokens[i].sourceStart) return;
   const intervals = measuredPositionDomains(context, starts, amount, dose);
-  if (intervals || measured.extended) return intervals;
+  if (intervals || measured.extended || scope === "measured") return intervals;
   const positions = calendarPositions(context, starts, amount.span.end, {
     requireDisjoint: entrance.length > 1, allowExtension: !utterance, directAmount: dose,
     administration: !utterance && dose.actionBinding!.frame.predicate.semanticClass === "administration"
