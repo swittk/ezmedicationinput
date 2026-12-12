@@ -45,9 +45,11 @@ function checkCapsules(source: string, prepared: boolean, rinseOnly = false) {
     expect(required.slice(0, 3).map(point => point.administration.amounts?.[0]?.quantity?.value)).toEqual([2, 2, 2]);
     if (rinseOnly) {
       // The time on the subsequent rinse cannot create an extra 2 mL treatment.
-      expect(graph.actions[3].args).toContainEqual(expect.objectContaining({
-        role: "time", text: "once daily as needed"
-      }));
+      const [site, time, need] = graph.actions[3].args;
+      expect(site).toMatchObject({ role: "site", text: "the scalp" });
+      expect(time).toMatchObject({ role: "time", text: "once daily", coding: { code: "QD" } });
+      expect(need).toMatchObject({ role: "manner", text: "as needed", asNeeded: true });
+      expect(source.slice(time.span!.start, need.span!.end)).toBe("once daily as needed");
       expect(graph.actions[2].args.some(a => a.role === "time")).toBe(false);
       expect(points).toHaveLength(10);
       expect(points.every(point => !point.asNeeded &&

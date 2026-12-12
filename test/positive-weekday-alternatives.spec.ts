@@ -75,7 +75,11 @@ it("retains the preceding rinse instruction separately from the selected capsule
     expect(prefix).toHaveLength(1);
     const actions = prefix[0].syntax!.instructionGraph!.actions;
     expect(actions.map(a => a.predicate.lemma)).toEqual(["shake", "pour", "rub", "rinse"]);
-    expect(actions[3].args).toContainEqual(expect.objectContaining({ role: "time", text: "once daily as needed" }));
+    const [site, time, need] = actions[3].args;
+    expect(site).toMatchObject({ role: "site", text: "the scalp" });
+    expect(time).toMatchObject({ role: "time", text: "once daily", coding: { code: "QD" } });
+    expect(need).toMatchObject({ role: "manner", text: "as needed", asNeeded: true });
+    expect(source.slice(time.span!.start, need.span!.end)).toBe("once daily as needed");
     expect(due).toEqual([["05T22:00"], ["07T08:00", "07T22:00"]]);
     for (const q of selected) expect(() => calculateTotalUnits({ dosage, ...q }))
       .toThrowError(expect.objectContaining({ code: "timing-required" }));
