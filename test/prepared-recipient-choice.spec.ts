@@ -52,3 +52,23 @@ it("keeps a trailing weekday with its own application when it also carries an ex
       alternativeChoices: { [choice.groupId]: choice.branchId } }).totalUnits;
   })).toEqual([2, 2]);
 });
+
+it("binds the two treatment sites when a provisional site also spans the second application", () => {
+  const parsed = parseSig("Pour 2 mL into your palm and rub onto your scalp in the morning or onto the rash in the evening.");
+  const dosage = JSON.parse(JSON.stringify(parsed.fhirNext));
+  const rows = importCanonicalCourse(dosage).stages[0].administrations;
+  expect(rows.map(row => {
+    const [pour, rub] = row.syntax!.instructionGraph!.actions;
+    return [pour.args.find(a => a.role === "destination")?.text, rub.args.find(a => a.role === "site")?.text];
+  })).toEqual([["your palm", "your scalp"], ["your palm", "the rash"]]);
+  const from = "2027-01-04T00:00:00Z";
+  expect(rows.map(row => {
+    const choice = row.choice!;
+    const options = {
+      from, orderedAt: from, timeZone: "UTC", limit: 1, eventClock: { MORN: "07:15", EVE: "18:20" },
+      alternativeChoices: { [choice.groupId]: choice.branchId }
+    };
+    const [due] = nextDueDosesDetailed(dosage, options);
+    return [due.administration.target?.text, due.time];
+  })).toEqual([["scalp", "2027-01-04T07:15:00+00:00"], ["rash", "2027-01-04T18:20:00+00:00"]]);
+});
