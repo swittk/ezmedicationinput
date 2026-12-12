@@ -1,5 +1,5 @@
 import { closedCadenceNominalEnd } from "./rules/timing-rules";
-import { isCadenceArgument, modalRepeatCadence, isRepeatTime } from "./cadence-argument";
+import { isCadenceArgument, isLocalRepeatEvent, modalRepeatCadence, isRepeatTime } from "./cadence-argument";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
@@ -472,12 +472,17 @@ export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem, nat
 
 /** An affirmative Repeat selecting its own procedural nominal. A
  * medication reference can instead depend on a prior administration. */
+export function directRepeatNominal(action: AdviceFrame): AdviceArgument | undefined {
+  if (action.predicate.semanticClass !== "repeat" || action.force !== AdviceForce.Sequence ||
+      action.polarity === AdvicePolarity.Negate || action.modality) return;
+  // A lexical Event can precede the Amount in the argument list.
+  const object = action.args[0]?.role === AdviceArgumentRole.Object ? action.args[0] : selectedProcedureAmount(action);
+  if (object?.span && !object.relation &&
+      (object.role === AdviceArgumentRole.Amount || !repeatMedicationReference(object))) return object;
+}
+
 export function nominalRepeat(action: AdviceFrame): boolean {
-  const object = action.args[0];
-  return action.predicate.semanticClass === "repeat" && action.force === AdviceForce.Sequence &&
-    action.polarity !== AdvicePolarity.Negate && !action.modality &&
-    !!object?.span && !object.relation && (selectedProcedureAmount(action) ||
-      object.role === AdviceArgumentRole.Object && !repeatMedicationReference(object));
+  return !!directRepeatNominal(action);
 }
 
 export function timedNominalRepeat(action: AdviceFrame): boolean {
@@ -560,7 +565,8 @@ export function selectedReviewOnlyFollowUp(
       (selectedProcedureAmount(action) || selectedRepeatObjectMeasure(action));
     // Selecting a recurrence on the product resolves its Time, but
     // cannot license the embedded measure for the prior prescription.
-    if (embedded && timedNominalRepeat(action)) return true;
+    if (embedded && nominalRepeat(action) &&
+        (action.args.some(isCadenceArgument) || action.args.some(isLocalRepeatEvent))) return true;
     const possibleAmount = !!embedded && (action.args.length === 1 || !!cadence || !!prnTime ||
       action.args.length === 2 && (isElapsedRepeatReference(action.args[1]) || guarded && isRepeatTime(action.args[1])));
     if (possibleAmount && (prnTime || modal && action.args.length === 1 ||
@@ -813,6 +819,17 @@ export function scopeScheduleConstraints(
     selected[key as keyof HpsgScheduleFeature] !== undefined) ? selected : undefined;
 }
 
+/** A selected lexical anchor can supply its own Time nominal. */
+export function bareEventTime(
+  anchor: EventAnchor | undefined, sourceText: (start: number, end: number) => string
+): AdviceArgument | undefined {
+  if (!anchor?.bare || anchor.nominalEvent !== anchor.event) return;
+  const span = anchor.sourceRange;
+  return anchor.lexicalArgument ?? {
+    role: AdviceArgumentRole.Time, text: sourceText(span.start, span.end), normalized: anchor.event, span
+  };
+}
+
 /** A terminal Until governs a point, not another occurrence of the
  * independently scheduled dose. Discharge the actual marker and retain
  * the lexical Clock or bare Event on the same selected Action. */
@@ -841,10 +858,7 @@ export function selectTerminalTimeArgument(
       tokens[right.span.start - 1].sourceEnd !== marker.sourceRange.end ||
       range.start !== tokens[right.span.start].sourceStart || range.end !== tokens[end].sourceEnd ||
       !right.synsem.head.schedule?.sourceRanges?.every(value => sameRange(value, range))) return synsem;
-  const nominal = clock?.arguments?.length === 1 ? clock.arguments[0] :
-    anchor?.bare && anchor.nominalEvent === anchor.event ? anchor.lexicalArgument ?? {
-      role: AdviceArgumentRole.Time, text: sourceText(range.start, range.end), normalized: anchor.event, span: range
-    } : undefined;
+  const nominal = clock?.arguments?.length === 1 ? clock.arguments[0] : bareEventTime(anchor, sourceText);
   if (nominal?.role !== AdviceArgumentRole.Time || nominal.relation || !nominal.span ||
       !sameRange(nominal.span, range)) return synsem;
   const argument = { ...nominal, relation: marker.kind };
@@ -2388,7 +2402,7 @@ export function selectedProcedurePrnDaughtersCompatible(
     if (prn && antecedent.prnReading?.observedFrequency && !antecedent.frames.length &&
         antecedent.targetEnd <= antecedent.sourceStart && indication?.end === antecedent.sourceEnd) {
       for (const action of mother.valence.instructionActions ?? []) {
-        if (nominalRepeat(action) && action.args[0].span!.start === antecedent.targetStart &&
+        if (directRepeatNominal(action)?.span?.start === antecedent.targetStart &&
             action.span.end <= antecedent.targetEnd) return false;
       }
     }

@@ -87,6 +87,11 @@ export function isCadenceArgument(argument: AdviceArgument): boolean {
       argument.normalized?.startsWith("frequency/")));
 }
 
+/** The point or event restricts a recurrence without itself expressing it. */
+export function isLocalRepeatEvent(arg: AdviceArgument): boolean {
+  return arg.role === AdviceArgumentRole.Time && !!arg.relation && !isCadenceArgument(arg);
+}
+
 /** The dependent action has selected an actual event or cadence. */
 export function isRepeatTime(argument: AdviceArgument): boolean {
   return isCadenceArgument(argument) ||

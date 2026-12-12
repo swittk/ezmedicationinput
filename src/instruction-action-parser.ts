@@ -26,7 +26,7 @@ import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { cadenceTimeArgument } from "./hpsg/cadence-argument";
+import { cadenceTimeArgument, isLocalRepeatEvent } from "./hpsg/cadence-argument";
 import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
@@ -1879,7 +1879,7 @@ function possibleMeasuredRepeatObject(
   // A single Object can later receive a predicate or a modal time
   // daughter. Preserve its own measure before that scope is decided.
   if (frame.polarity === AdvicePolarity.Negate ||
-      !(frame.args.length === 2 && isElapsedRepeatReference(frame.args[1]) ||
+      !(frame.args.length === 2 && (isElapsedRepeatReference(frame.args[1]) || isLocalRepeatEvent(frame.args[1])) ||
         frame.args.length === 1)) return;
   return embeddedRepeatMeasure(frame.args[0], parts, start, input, options)?.amount;
 }

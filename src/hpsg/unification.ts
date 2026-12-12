@@ -4,7 +4,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "../advice";
-import { internalPreparationCadence, modalRepeatCadence, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
+import { isLocalRepeatEvent, internalPreparationCadence, modalRepeatCadence, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
 import { relationHasGrammarFeature } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument, ParseOptions } from "../types";
@@ -16,7 +16,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, nominalRepeat, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
+import { bareEventTime, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -3432,7 +3432,8 @@ function nominalRepeatTarget(value: HpsgSynsem): AdviceFrame | undefined {
 }
 
 function openObjectCadence(frame: AdviceFrame): boolean {
-  return nominalRepeat(frame) && (frame.args.length === 1 || elapsedRepeatHead(frame));
+  return nominalRepeat(frame) && (frame.args.length === 1 || elapsedRepeatHead(frame) ||
+    frame.args.length === 2 && frame.args.some(isLocalRepeatEvent));
 }
 
 /** A larger Object must close with its own Time before it can
@@ -3441,12 +3442,13 @@ function ownsObjectCadence(
   frame: AdviceFrame, left: HpsgSign, right: HpsgSign, context: HpsgUnificationContext
 ): boolean {
   if (!openObjectCadence(frame)) return false;
-  const span = frame.args[0].span!;
+  const span = directRepeatNominal(frame)!.span!;
   return localRepeatNominal(frame, span.start >= right.tokens[0]?.sourceStart ? right : left, context);
 }
 
 function localRepeatNominal(frame: AdviceFrame, sign: HpsgSign, context: HpsgUnificationContext): boolean {
-  return frame.args[0].role === AdviceArgumentRole.Amount || !completeRepeatMeasure(frame.args[0].span!, sign, context);
+  const direct = directRepeatNominal(frame)!;
+  return direct.role === AdviceArgumentRole.Amount || !completeRepeatMeasure(direct.span!, sign, context);
 }
 
 function selectsActionCadence(value: HpsgSynsem, options?: ParseOptions): boolean {
@@ -3609,13 +3611,20 @@ function selectedActionCalendarDaughters(
     // own calendar restriction. The complete adjacent calendar must
     // be independent of any other dose, event, guard or procedure.
     const last = targetSign.tokens[targetSign.tokens.length - 1];
+    const anchor = temporal?.eventAnchors?.length === 1 ? temporal.eventAnchors[0] : undefined;
+    const eventPoint = anchor?.bare && !anchor.owner && !anchor.relation && !anchor.onset &&
+      schedule?.when?.length === 1 && schedule.when[0] === anchor.event && schedule.sourceRanges?.length === 1 &&
+      schedule.sourceRanges[0].start === anchor.sourceRange.start && schedule.sourceRanges[0].end === anchor.sourceRange.end &&
+      Object.keys(schedule).every(key => key === "when" || key === "sourceRanges" || key === "attachmentClass") &&
+      context.sourceText ? bareEventTime(anchor, context.sourceText) : undefined;
     const edge = schedule && Boolean(weekdays || schedule.boundsStart || schedule.boundsEnd ||
-      schedule.calendarEvents?.length || temporal?.clocks?.length) ? target.valence.instructionActions?.find(frame =>
-      frame.polarity === AdvicePolarity.Negate &&
-      (frame.span.end === last.sourceEnd || weekdays && last.eventAdjunctParticle &&
-        frame.span.end === targetSign.tokens[targetSign.tokens.length - 2]?.sourceEnd) &&
-      frame.args.some(isCadenceArgument) && target.valence.instructionDirectives?.some(d =>
-        d.frame === frame && !d.dependent && d.activityForm !== "nonfinite")) : undefined;
+      schedule.calendarEvents?.length || temporal?.clocks?.length || eventPoint) ? target.valence.instructionActions?.find(frame =>
+      frame.polarity === AdvicePolarity.Negate
+        ? (frame.span.end === last.sourceEnd || weekdays && last.eventAdjunctParticle &&
+          frame.span.end === targetSign.tokens[targetSign.tokens.length - 2]?.sourceEnd) &&
+          frame.args.some(isCadenceArgument) && target.valence.instructionDirectives?.some(d =>
+            d.frame === frame && !d.dependent && d.activityForm !== "nonfinite")
+        : (temporal?.clocks?.length || eventPoint) && frame.span.end === last.sourceEnd && timedNominalRepeat(frame)) : undefined;
     // A calendar and its own exact clock restrict the same occurrences.
     // Their calendar must close before either is made a dose selector.
     const clock = edge && temporal?.clocks?.length === 1 ? temporal.clocks[0] : undefined;
@@ -3631,9 +3640,10 @@ function selectedActionCalendarDaughters(
       ? clock : undefined;
     const dated = edge && schedule && !constraints?.length
       ? selectedProcedureDate(calendar, schedule, duration, anchored?.sourceRange) : undefined;
-    const point = anchored && !calendar.cont.coordinationMarker && !constraints?.length &&
+    const point = edge && !calendar.cont.coordinationMarker && !constraints?.length &&
       !schedule?.calendarEvents?.length && !schedule?.boundsStart && !schedule?.boundsEnd &&
-      schedule?.sourceRanges?.length === 1 ? anchored.sourceRange : undefined;
+      schedule?.sourceRanges?.length === 1 ? anchored?.sourceRange ??
+        (edge.polarity !== AdvicePolarity.Negate ? eventPoint?.span : undefined) : undefined;
     // Two selected alternatives name a single Time complement. Keep
     // their actual link and never project it as a pair of scheduled times.
     const join = calendar.cont.coordinationMarker;
@@ -3651,7 +3661,7 @@ function selectedActionCalendarDaughters(
         const nominal = schedule!.sourceRanges![i];
         return part.sourceRange.start <= nominal.start && part.sourceRange.end === nominal.end;
       }) ? { start: operands[0].sourceRange.start, end: operands[1].sourceRange.end } : undefined;
-    const restricted = edge && targetSign.span.end === calendarSign.span.start && schedule &&
+    const restricted = edge && (edge.polarity === AdvicePolarity.Negate || point) && targetSign.span.end === calendarSign.span.start && schedule &&
       !calendar.cont.eventSelections?.length && !adjunct && !calendar.cont.guard &&
       !calendar.valence.instructionCondition && !calendar.valence.instructionConditionAntecedents?.length &&
       !calendar.cont.instructionRelationMarkers?.length &&
@@ -3686,7 +3696,7 @@ function selectedActionCalendarDaughters(
     const occurrences = selectedActionOccurrences(actions);
     let action: AdviceFrame | undefined;
     const nominal = recurrence && !member && nominalRepeatTarget(target);
-    const localObject = elapsed && timedObject ||
+    const localObject = elapsed && timedObject || point && restricted && timedNominalRepeat(restricted) && restricted ||
       nominal && localRepeatNominal(nominal, targetSign, context) && nominal;
     const independent = timeRange && !member && (localObject || independentNominalDirective(target, context.options));
     const guard = timeRange ? postposedActionCondition(target, !!elapsed) : undefined;
@@ -3842,7 +3852,8 @@ function selectedActionCalendarDaughters(
     if (existing.some(argument => argument.span!.start < span.start || span.end < argument.span!.end)) return undefined;
     // A registered day constituent owns its whole governor; preserve that
     // complete Time phrase rather than add another point-time preposition.
-    let argument = point ? anchored!.arguments![0] : existing[0];
+    let argument = point ? anchored ? anchored.arguments![0] :
+      { ...eventPoint!, relation: AdviceRelation.On } : existing[0];
     if (elapsed && measure) {
       const nominal = { start: calendarSign.tokens[1].sourceStart, end: span.end };
       argument = { role: AdviceArgumentRole.Duration, span: nominal, relation: elapsed.relation,
@@ -3879,6 +3890,10 @@ function selectedActionCalendarDaughters(
     }
     let args = choice ? action.args.map(value => value === choice!.previous ? choice!.argument : value)
       : existing.length ? action.args : [...action.args, argument];
+    // The point restricts the cadence in either surface order. Keep
+    // its governor on the Event alone, so it cannot govern both Times.
+    const event = recurrence && localObject && action.args.length === 2 && action.args.find(isLocalRepeatEvent);
+    if (event) args = [directRepeatNominal(action)!, argument, event];
     if (internal && !existing.length) {
       args = action.args.slice();
       args.splice(args.findIndex(arg => arg.span && span.end <= arg.span.start), 0, argument);
@@ -3894,8 +3909,9 @@ function selectedActionCalendarDaughters(
       args = [...args, procedureDuration(schedule, duration, text, temporal?.durations?.[0].relation)];
     }
     let frame = preserveSelectedActionOrigin(action, { ...action, predicate: member?.frame.predicate ?? action.predicate,
-      ...(elapsed ? { relation: elapsed.relation } : {}), args, span: source,
-      sourceText: selectedSourceText });
+      ...(elapsed ? { relation: elapsed.relation } :
+        event && event.relation === action.relation ? { relation: undefined } : {}),
+      args, span: source, sourceText: selectedSourceText });
     const modal = timeRange && modalRepeat(frame);
     if ((modal || guard || indicated) && action.args.length)
       frame = selectedRepeatAmount(frame, targetSign, context, argument) ?? frame;
@@ -8229,11 +8245,13 @@ function independentScheduleDaughters(left: HpsgSynsem, right: HpsgSynsem): bool
   return true;
 }
 
-function signedCalendarOperands(left: HpsgSynsem, right: HpsgSynsem): boolean {
+function procedureCalendarOperands(left: HpsgSynsem, right: HpsgSynsem): boolean {
   const schedule = right.head.schedule;
-  return Boolean((schedule?.boundsStart || schedule?.boundsEnd || schedule?.calendarEvents?.length ||
-      right.valence.temporal?.clocks?.length) &&
-    left.valence.instructionActions?.some(frame => frame.polarity === AdvicePolarity.Negate));
+  const clock = right.valence.temporal?.clocks?.length;
+  const restriction = clock || schedule?.boundsStart || schedule?.boundsEnd || schedule?.calendarEvents?.length;
+  const point = clock || right.valence.temporal?.eventAnchors?.[0]?.bare;
+  return Boolean((restriction || point) && left.valence.instructionActions?.some(frame =>
+    restriction && frame.polarity === AdvicePolarity.Negate || point && timedNominalRepeat(frame)));
 }
 
 /** Required typed operand classes of the existing schedule refinement constructors. */
@@ -8577,7 +8595,7 @@ function prepareComplexCombineDaughters(
       (wcRight.valence.relativeInterval && (postposedActionCondition(wcLeft, true) || indicatedRepeatHead(wcLeft.valence.instructionActions?.[0]) ||
         wcLeft.valence.instructionActions?.some(timedNominalRepeat)) ||
        wcRight.valence.temporal?.independentCadence && selectsActionCadence(wcLeft, context.options) ||
-       signedCalendarOperands(wcLeft, wcRight) ||
+       procedureCalendarOperands(wcLeft, wcRight) ||
        wcLeft.valence.temporal?.constraints?.length || wcRight.valence.temporal?.constraints?.length ||
        wcLeft.cont.clinicalAdjunct?.calendarDayCondition || wcRight.cont.clinicalAdjunct?.calendarDayCondition)
     ? selectedActionCalendarDaughters(left, right, wcLeft, wcRight, context)
@@ -8629,7 +8647,7 @@ function prepareCombineDaughters(
   const operation = selectedConstruction.construction.operation;
   if (requiresPreparationUse || operation !== "unify" ||
       ls.valence.opaqueInstruction || rs.valence.opaqueInstruction ||
-      hasScheduleRefinementOperands(ls, rs) || signedCalendarOperands(ls, rs) ||
+      hasScheduleRefinementOperands(ls, rs) || procedureCalendarOperands(ls, rs) ||
       ls.valence.site?.treatmentLocus || ls.head.dose?.actionBinding?.preparation ||
       ls.valence.instructionCoordinations?.length || rs.valence.instructionCoordinations?.length ||
       ls.valence.instructionActions?.length && rs.valence.instructionActions?.length ||
@@ -9373,8 +9391,8 @@ function finalizeCombinedSynsem(
   if (retained?.length && synsem.head.dose && !synsem.head.dose.actionBinding) {
     const range = synsem.valence.temporal?.doseRanges?.[0];
     if (range) for (const frame of retained) {
-      if (!nominalRepeat(frame)) continue;
-      const object = frame.args[0].span!;
+      const object = directRepeatNominal(frame)?.span;
+      if (!object) continue;
       if (object.start <= range.start && range.end <= object.end &&
           (frame.args.some(isCadenceArgument) ||
            !synsem.head.dose.unit && (range.start !== object.start || range.end !== object.end))) return undefined;
@@ -9540,6 +9558,15 @@ function finalizeCombinedSynsem(
     const guardedCadence = guardedRepeat && owner.args.some(isCadenceArgument);
     const nominalCadence = timedNominalRepeat(owner);
     const nominalTime = nominalCadence || temporal?.recurrenceRanges?.length && ownsObjectCadence(owner, left, right, context);
+    // An Event following the direct nominal cannot pass the recurrence
+    // between them to another administration.
+    if (nominalTime && temporal?.recurrenceRanges?.length &&
+        temporal.recurrenceRanges.some(range => directRepeatNominal(owner)!.span!.end <= range.start &&
+          range.end <= owner.span.end && !owner.args.some(arg => arg.span &&
+            arg.span.start <= range.start && range.end <= arg.span.end))) return undefined;
+    if (nominalCadence && temporal?.clocks?.some(clock => !clock.owner && !clock.relation &&
+        owner.span.end <= clock.sourceRange.start && context.sourceText?.(owner.span.end, clock.sourceRange.start).trim() === ""))
+      return undefined;
     const dependentRepeat = nominalTime || indicatedTime || guardedCadence || owner.predicate.semanticClass === "repeat" &&
       (!owner.args.length || owner.args.length === 1 && isCadenceArgument(owner.args[0]) ||
         repeatObject(owner.args[0]) || owner.args[0].role === AdviceArgumentRole.Amount) &&

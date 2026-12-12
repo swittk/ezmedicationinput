@@ -13,7 +13,7 @@ import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceAr
   isStockAdditionalInstructionWording, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
-import { ACTION_DIRECTIVE_PREFIXES, CONNECTORS, normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, normalizeTokenLower, isInstructionQuantityNominalConnector } from "./lexical-classes";
 import { hasRecurringSchedule } from "./schedule-recurrence";
 import { argumentEventTiming, isClockTimeArgument, sameArgumentQuantity } from "../instruction-graph-ownership";
 import { registeredMethodFeature } from "./method-lexicon";
@@ -116,11 +116,11 @@ export function registerActionLexicalValence(
 
 /** A procedure may select an Amount without introducing a Dose. Only
  * the very argument licensed by this head carries that distinction. */
-export function selectedProcedureAmount(frame: AdviceFrame): boolean {
-  const amount = frame.args[0];
-  if (amount?.role !== AdviceArgumentRole.Amount || !amount.quantity?.unit) return false;
+export function selectedProcedureAmount(frame: AdviceFrame): AdviceArgument | undefined {
+  const amount = frame.args[0]?.role === AdviceArgumentRole.Time ? frame.args[1] : frame.args[0];
+  if (amount?.role !== AdviceArgumentRole.Amount || !amount.quantity?.unit) return;
   const origin = selectedActionOrigin(frame), license = actionLexicalValences.get(origin);
-  return !!license && !license.dose && origin.args[0] === amount;
+  return license && !license.dose && origin.args.indexOf(amount) >= 0 ? amount : undefined;
 }
 
 export function selectedActionOrigin(frame: AdviceFrame): AdviceFrame {
@@ -3953,6 +3953,16 @@ export function selectedActionEventsCompatible(
   }
   let first = 0;
   for (const event of events) {
+    // An explicit interval determiner selects its own measure. That
+    // measure cannot displace the Event's independent point in time.
+    if (event.daughters.length === 1 && event.daughters[0].quantity && event.start > 0 && sourceTokens) {
+      const lead = sourceTokens[event.start - 1];
+      if (lead && EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(lead)) &&
+          actions.some(action => action.predicate.semanticClass === "repeat" &&
+            (event.owner ? selectedActionOrigin(action) === selectedActionOrigin(event.owner) :
+              action === actions[actions.length - 1] && sourceTokens[event.start - 2]?.sourceEnd === action.span.end)))
+        return false;
+    }
     // A fronted Activity cannot acquire a head from the previous sentence.
     if (event.owner && selectedActionOrigin(event.owner).span.end <= event.source.start &&
         (event.initialActivity || locallyGovernedActivity(event, actions, sourceTokens, method))) return false;
