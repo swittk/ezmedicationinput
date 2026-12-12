@@ -377,6 +377,20 @@ function cadenceFragment(sign: HpsgSign): boolean {
       !hasScheduleKeys(s.head.schedule, CADENCE) || !closed(sign)) return false;
   return !procedureHeadsRecurrence(s);
 }
+/** A bounded administration can leave just the next phase's Event as its
+ * head complement. The signed position must account for the entire fragment. */
+function boundedEventSuccessor(donor: HpsgUtteranceMember, sign: HpsgSign): boolean {
+  const prior = donor.synsem, schedule = prior.head.schedule;
+  if (!schedule?.duration || !prior.head.dose?.unit || prior.head.dose.actionBinding?.preparation ||
+      prior.head.method?.headClass === "procedure" || donor.choice || prior.valence.prn ||
+      !timeAlternativeAntecedent(donor) || !eventFragment(sign)) return false;
+  const selections = sign.synsem.cont.eventSelections;
+  if (selections?.length !== 1 || sign.synsem.valence.instructionActions?.length) return false;
+  const event = selections[0], range = sourceRange(sign);
+  return event.representation === "schedule" && event.source.start === range.start && event.source.end === range.end &&
+    !!event.timing?.schedule.when?.length && event.timing.schedule.when.indexOf(EventTiming.Immediate) < 0 &&
+    event.daughters.every(d => d.nominal.kind === "event");
+}
 /** A procedure heading the recurrence is already a complete successor,
  * with or without a PRN. A later instruction can still follow a genuinely
  * headless cadence. */
@@ -2317,7 +2331,11 @@ function closeSequenceCadence(value: HpsgUtterance, context: HpsgClauseContext):
       // When this phase already retains the donor administration, that
       // donor's cadence stays there. The added dose owns its selected Event.
       const retained = link.to > link.from + 1 ? members[link.to - 1] : undefined;
-      const localEvent = retained?.authored === false && retained.phase === phase &&
+      const eventOnly = link.phaseBoundary && !link.implicit && !link.condition && prior?.duration &&
+        target.synsem.head.dose && target.synsem.head.dose === donor.synsem.head.dose &&
+        target.synsem.cont.eventSelections?.some(event => event.representation === "schedule" && event.timing &&
+          event.source.start === target.sourceRange.start && event.source.end === target.sourceRange.end);
+      const localEvent = eventOnly || retained?.authored === false && retained.phase === phase &&
         retained.sourceRange === donor.sourceRange && target.synsem.cont.eventSelections?.some(event =>
           event.representation === "schedule" && event.timing?.anchors?.some(anchor =>
             schedule?.when && schedule.when.indexOf(anchor.event) >= 0 && anchor.sourceRange.start >= target.sourceRange.start &&
@@ -2735,6 +2753,22 @@ function selectContinuationUnit(target: HpsgUtteranceMember, source: HpsgSynsem)
   }, method, frame, actions));
 }
 
+/** An elliptical change of Amount and Course leaves the preceding administration's
+ * Time in force. Both local daughters must account for the whole successor. */
+function changesOnlyMeasuredCourse(donor: HpsgUtteranceMember, target: HpsgUtteranceMember): boolean {
+  const previous = donor.synsem, next = target.synsem, time = next.valence.temporal;
+  const dose = next.head.dose, prior = previous.head.schedule, schedule = next.head.schedule;
+  if (!prior?.duration || !schedule?.duration || !dose?.unit || dose.unit !== previous.head.dose?.unit ||
+      !time?.doseRanges?.length || !time.durations?.length || previous.valence.prn || next.valence.prn ||
+      previous.head.dose?.actionBinding?.preparation || previous.head.method !== next.head.method ||
+      previous.valence.site !== next.valence.site || prior.dayOfWeek || prior.dayOfMonth || prior.calendarEvents ||
+      prior.count || prior.repeatCycle || prior.cycleDayConstraint || previous.cont.guard || next.cont.guard ||
+      !time.durations.every(d => d.kind === "duration")) return false;
+  const tokens = memberSigns.get(target)!.tokens;
+  return tokens.every(token => time.doseRanges!.some(r => r.start <= token.sourceStart && token.sourceEnd <= r.end) ||
+    time.durations!.some(d => d.sourceRange.start <= token.sourceStart && token.sourceEnd <= d.sourceRange.end));
+}
+
 /** Complete successor daughters select their local Time first. An explicit
  * PreviousTime or compatible omitted-Time cadence can then select the preceding
  * phase's actual Event/Clock domain. Course/allowance remains recipient-local. */
@@ -2791,7 +2825,9 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
           source.weekdayOrdinal !== undefined && source.dayOfWeek?.length &&
           source.dayOfWeek === schedule?.dayOfWeek && source.weekdayOrdinal === schedule.weekdayOrdinal);
       const weekly = weeklyPositionTime(donor.synsem, target.synsem, reference);
-      if (target.choice || !reference && !temporal?.independentPhaseOrigin && !temporal?.independentFrequency ||
+      if (target.choice || !reference && !temporal?.independentPhaseOrigin && !temporal?.independentFrequency &&
+          (link.implicit || link.condition || recipients.length !== 1 || phases.get(donor.phase)!.length !== 1 ||
+            !changesOnlyMeasuredCourse(donor, target)) ||
           singleOccurrence && !reference && !recurringAfterDay ||
           hasScheduleKeys(schedule, CONTINUATION_TIME) || hasAnchors(schedule) && !monthly && !weekly) continue;
       if (temporal?.independentFrequency && !weekly) {
@@ -9979,7 +10015,10 @@ function join(
   // Unmeasured procedures have their own argument and scope requirements.
   const alternativeBinding = predecessor.synsem.head.dose?.actionBinding;
   const alternativeSlot = timeAlternative && !!alternativeBinding && !alternativeBinding.preparation && alternativeTiming(latestSuccessorSign);
-  const cadenceEllipsis = (sequential && cadenceFragment(latestSuccessorSign) || alternativeSlot) &&
+  const positionEllipsis = eventEllipsis && sequential && !condition && connector && !connective.implicit &&
+    boundedEventSuccessor(predecessor, latestSuccessorSign) &&
+    !a.members.some(other => other !== predecessor && other.phase === predecessor.phase);
+  const cadenceEllipsis = (sequential && cadenceFragment(latestSuccessorSign) || positionEllipsis || alternativeSlot) &&
     Boolean(predecessor.synsem.head.dose || administration(memberSigns.get(predecessor)!));
   let alternativeEvent = false;
   if (connective.kind === "alternative" && eventFragment(latestSuccessorSign)) {
