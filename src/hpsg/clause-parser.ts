@@ -4049,6 +4049,87 @@ function joinsPreparatoryConjunction(direct: HpsgSign, fragmented: HpsgSign): bo
       s.head.schedule?.sourceRanges?.some(q => q.start === r.start && q.end === r.end));
 }
 
+function selectedTerminalQualifiers(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { tokens, limit } = context;
+  const closing = soleSequenceLink(starts[limit - 1]);
+  const end = closing?.span.end === limit && closing.synsem.cont.instructionRelationMarkers?.[0]?.implicit ? closing.span.start : limit;
+  let terminal: AdviceFrame | undefined, transition: HpsgSign | undefined;
+  for (let i = 1; i < end; i++) for (const { sign } of starts[i] ?? []) {
+    const marker = sign?.synsem.cont.instructionRelationMarkers?.[0];
+    if (!sign || marker?.kind !== AdviceRelation.Then || marker.implicit) continue;
+    const action = independentSuccessor(starts, sign);
+    if (action && !action.modality && !action.polarity && action.force === AdviceForce.Sequence) {
+      if (terminal && terminal !== action) return;
+      terminal = action;
+      transition = sign;
+    }
+  }
+  if (!transition || !terminal) return;
+  const owner = terminal, transfer = indicatedTransfer(context, starts, owner);
+  if (!transfer) return;
+  let timeStart = transition.span.end;
+  while (timeStart < end && tokens[timeStart].sourceStart < owner.span.end) timeStart++;
+  const rhythm = starts[timeStart]?.length === 1 ? starts[timeStart]![0].sign : undefined;
+  const schedule = rhythm?.synsem.head.schedule, time = schedule?.sourceRanges?.[0];
+  const needStart = rhythm?.span.end ?? end;
+  const need = starts[needStart]?.length === 1 ? starts[needStart]![0].sign : undefined;
+  const frequency = schedule?.frequency, prn = need?.synsem.valence.prn, indication = prn?.sourceRange;
+  if (!rhythm || !schedule || !time || schedule.sourceRanges?.length !== 1 || !frequency ||
+      schedule.activityTiming?.length || schedule.timeOfDay?.length ||
+      !need || need.span.end !== end || !prn?.enabled || prn.conditional || prn.reasonText ||
+      prn.reasons?.length || !indication || time.end > indication.start) return;
+  for (let i = timeStart + 1; i < end; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign || sign === need || sign.span.end <= needStart && sign.synsem.head.schedule && !sign.synsem.valence.prn) continue;
+    return;
+  }
+  function matched(sign: HpsgSign) {
+    const u = sign.synsem.cont.utterance;
+    if (u && (u.pending || u.members.length !== 1 || u.adjuncts?.length || u.links.length)) return;
+    const synsem = u?.members[0].synsem ?? sign.synsem;
+    const actions = synsem.valence.instructionActions;
+    const action = actions?.[actions.length - 1];
+    if (!action || selectedActionOrigin(action) !== owner || action.modality || action.polarity ||
+        synsem.valence.instructionCondition || synsem.nonlocal?.scopeRequirements?.length) return;
+    const lexicalNeed = prn!.instructionArguments?.length === 1 ? prn!.instructionArguments[0] : undefined;
+    const exactNeed = lexicalNeed && action.args.some(arg => arg.role === AdviceArgumentRole.Manner &&
+      arg.span?.start === indication!.start && arg.span.end === indication!.end &&
+      equalStructuredValues({ ...arg, i18n: undefined, authoredPhrase: undefined },
+        { ...lexicalNeed, i18n: undefined, authoredPhrase: undefined }));
+    const exactTime = synsem.valence.temporal?.constraints?.some(value =>
+      value.owner === action && value.selectedScope === "procedure" &&
+      value.sourceRange.start === time!.start && value.sourceRange.end === time!.end &&
+      value.value.frequency === schedule!.frequency && value.value.frequencyMax === schedule!.frequencyMax &&
+      value.value.period === schedule!.period && value.value.periodMax === schedule!.periodMax &&
+      value.value.periodUnit === schedule!.periodUnit && value.argument?.role === AdviceArgumentRole.Time &&
+      action.args.indexOf(value.argument) >= 0);
+    if (!synsem.head.schedule && !synsem.valence.prn && exactNeed && exactTime) return { synsem, local: true };
+    const amountPrn = synsem.valence.prn;
+    if (!exactNeed && !exactTime && amountPrn?.sourceRange?.start === indication!.start &&
+        amountPrn.sourceRange.end === indication!.end && !amountPrn.conditional && !amountPrn.reasons?.length &&
+        equalStructuredValues(synsem.head.schedule, schedule)) return { synsem, local: false };
+  }
+  return {
+    admits(start: number, stop: number): boolean {
+      return transfer.admits(start, stop) &&
+        (start <= transition!.span.end || start >= timeStart || stop <= needStart);
+    },
+    admitsDaughters: transfer.accepts,
+    owns(root: HpsgSign): boolean { return transfer.provides(root) && matched(root)?.local === true; },
+    compareRoots(a: HpsgSign, b: HpsgSign): number {
+      const x = matched(a), y = matched(b);
+      if (!x || !y || x.local === y.local || !transfer.provides(a) || !transfer.provides(b)) return 0;
+      const xa = x.synsem.valence.instructionActions ?? [], ya = y.synsem.valence.instructionActions ?? [];
+      if (xa.length !== ya.length || !equalStructuredValues(x.synsem.head.dose, y.synsem.head.dose) ||
+          !equalStructuredValues(x.synsem.valence.instructionWithholding, y.synsem.valence.instructionWithholding) ||
+          !equalStructuredValues(x.synsem.valence.site, y.synsem.valence.site)) return 0;
+      for (let i = 0; i < xa.length; i++) if (selectedActionOrigin(xa[i]) !== selectedActionOrigin(ya[i]) ||
+          i < xa.length - 1 && !equalStructuredValues(xa[i], ya[i])) return 0;
+      return x.local ? 1 : -1;
+    }
+  };
+}
+
+const terminalQualifierRanks = new WeakMap<HpsgClauseContext, (left: HpsgSign, right: HpsgSign) => number>();
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   fragmentDomain(context, starts) {
     const limit = measuredConsequentBoundary(context, starts);
@@ -4067,6 +4148,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (joinsPreparatoryConjunction(a, b)) return 1;
       if (joinsPreparatoryConjunction(b, a)) return -1;
     }
+    const selected = terminalQualifierRanks.get(context)?.(a, b);
+    if (selected) return selected;
     return context.clinicalCache.procedureIndication
       ? Number(completesProceduralIndication(a, b)) - Number(completesProceduralIndication(b, a)) : 0;
   },
@@ -4107,6 +4190,11 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (selectedActivities) return selectedActivities;
       const terminal = terminalProcedureAfterDose(context, starts);
       if (terminal) return terminal;
+      const terminalQualifier = selectedTerminalQualifiers(context, starts);
+      if (terminalQualifier) {
+        terminalQualifierRanks.set(context, terminalQualifier.compareRoots);
+        return terminalQualifier;
+      }
       const preface = procedureBeforeAdministration(context, starts);
       if (preface) return preface;
     }

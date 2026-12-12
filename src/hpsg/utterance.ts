@@ -9943,7 +9943,32 @@ function join(
             selectedActionOwnsMethod(action, recurring))) return undefined;
     }
     const combinedActs = pActs && nActs ? pActs.concat(nActs) : (pActs ?? nActs ?? []);
-    if (selectedMethodScopePair(nextMethod, prior.synsem.head.dose, undefined, combinedActs)?.headClass === "procedure") return undefined;
+    if (selectedMethodScopePair(nextMethod, prior.synsem.head.dose, undefined, combinedActs)?.headClass === "procedure") {
+      // The procedure test sees the left Amount before it acquires a
+      // receiving Method. The right daughter can already have selected
+      // both its application and a later procedure's local Time.
+      const binding = administered?.actionBinding, selectedTarget = site?.actionOwner;
+      const terminal = nActs?.[nActs.length - 1], marker = connectiveSigns.get(connective);
+      const local = terminal && next.synsem.valence.temporal?.constraints?.find(value =>
+        value.owner === terminal && value.selectedScope === "procedure" && value.argument &&
+        terminal.args.indexOf(value.argument) >= 0);
+      if (!marker || leftValue.members.length !== 1 || leftValue.links.length || leftValue.adjuncts?.length ||
+          rightValue.links.length || rightValue.adjuncts?.length || !connective.implicit || connective.condition ||
+          !binding?.preparation || binding.administration || !nextMethod.applicationVerb ||
+          !selectedTarget || terminal === selectedTarget || !local || !selectedActionOwnsMethod(selectedTarget, nextMethod))
+        return undefined;
+      const transfer: HpsgUtteranceLink = { ...connective, from: 0, to: 1 };
+      connectiveSigns.set(transfer, marker);
+      const fused = fuseReferencedMembers(prior, next, transfer, context);
+      const fusedActions = fused?.synsem.valence.instructionActions;
+      const fusedTerminal = fusedActions?.[fusedActions.length - 1];
+      if (!fused || !terminal || !fusedTerminal || selectedActionOrigin(terminal) !== selectedActionOrigin(fusedTerminal) ||
+          terminal.args.some(argument => fusedTerminal.args.indexOf(argument) < 0) ||
+          !fused.synsem.valence.temporal?.constraints?.some(value => value.owner === fusedTerminal &&
+            value.argument === local.argument && value.selectedScope === "procedure") ||
+          fused.synsem.head.schedule || fused.synsem.valence.prn) return undefined;
+      return { members: [fused], links: [] };
+    }
   }
   const civilPhase = frontedCivilPhaseInterval(prior, next, connective);
   const pause = selectedTreatmentPause(prior), amount = doseSource(memberSigns.get(next)!);
