@@ -3952,6 +3952,32 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
 
 const CLOCK_WINDOW_HEADS = new Set(lexicalClasses.clockWindowFrames.map(frame => frame[0]));
 
+function clockWindowSign(
+  context: HpsgClauseContext, start: number, clockStart: number,
+  left: NonNullable<ReturnType<typeof parseClockAt>>, expectedConnector?: string
+): HpsgSign | undefined {
+  const seam = clockStart + left.tokens.length;
+  const connector = context.tokens[seam];
+  if (!connector || seam + 1 >= context.limit || context.state.consumed.has(connector.index)) return;
+  const join = normalizeTokenLower(connector);
+  if (expectedConnector ? join !== expectedConnector : !RANGE_CONNECTORS.has(join)) return;
+  for (const index of [clockStart, seam + 1]) {
+    const token = context.tokens[index];
+    if (context.clinicalCache.quantityTokenIndices?.has(token.index) ||
+        context.clinicalCache.unlicensedRateTokenIndices?.has(token.index)) return;
+  }
+  const right = parseClockAt(context.tokens, seam + 1, context.limit, context.state.consumed);
+  if (!right || seam + 1 + right.tokens.length > context.limit) return;
+  return lexicalSign({
+    type: "schedule-sign", rule: "hpsg.lex.schedule.clockWindow",
+    tokens: context.tokens.slice(start, seam + 1 + right.tokens.length),
+    synsem: {
+      head: { schedule: { clockWindow: { start: left.value, end: right.value, endInclusive: true } } },
+      valence: {}, cont: { clauseKind: "administration" }
+    }, score: 26 + left.tokens.length + right.tokens.length
+  });
+}
+
 export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.timeOfDay", (context, start) => {
     const windowHead = context.tokens[start];
@@ -3963,18 +3989,8 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       const clockStart = start + 1 + (clockLead && CLOCK_LEAD_TOKENS.has(normalizeTokenLower(clockLead)) ? 1 : 0);
       const left = parseClockAt(context.tokens, clockStart, context.limit, context.state.consumed);
       if (!left) continue;
-      const seam = clockStart + left.tokens.length;
-      if (!context.tokens[seam] || normalizeTokenLower(context.tokens[seam]) !== join) continue;
-      const right = parseClockAt(context.tokens, seam + 1, context.limit, context.state.consumed);
-      if (!right || seam + 1 + right.tokens.length > context.limit) continue;
-      return [lexicalSign({
-        type: "schedule-sign", rule: "hpsg.lex.schedule.clockWindow",
-        tokens: context.tokens.slice(start, seam + 1 + right.tokens.length),
-        synsem: {
-          head: { schedule: { clockWindow: { start: left.value, end: right.value, endInclusive: true } } },
-          valence: {}, cont: { clauseKind: "administration" }
-        }, score: 26 + left.tokens.length + right.tokens.length
-      })];
+      const window = clockWindowSign(context, start, clockStart, left, join);
+      if (window) return [window];
     }
     let cursor = start;
     const consumed: Token[] = [];
@@ -4033,6 +4049,12 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
           },
           score: 11
         })];
+      }
+      // Two complete clocks linked by a range connector define one
+      // window. The same clocks linked by a list separator remain additive.
+      if (timeOfDay.length === 0) {
+        const window = clockWindowSign(context, start, cursor, parsed);
+        if (window) return [window];
       }
       // A separator belongs to the list only with its next complete clock.
       // Keep an Oxford comma before AND outside the preceding clock daughter.

@@ -3,7 +3,7 @@ import { DAY_OF_WEEK_TOKENS } from "../maps";
 import lexicalVocabulary from "../hpsg/lexical-classes.json";
 import { compactFrequencyParts, doseComparatorNumberAt, DURATION_LEAD_TOKENS, INSTRUCTION_DURATION_UNITS,
   RELATIVE_INTERVAL_TRAILING_RELATIONS, MEAL_RELATION_BY_TOKEN, CLOCK_LEAD_TOKENS, isClockListSeparator,
-  parseClockToken, parseClockAt, attachedNumberUnitAt, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
+  MERIDIEM_TOKENS, parseClockToken, parseClockAt, attachedNumberUnitAt, DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS,
   DOSE_FRACTION_DENOMINATOR_WORDS, DOSE_ADDITIVE_QUANTITY_CONNECTORS, additiveDoseContinuationAt, millionDoseNumberAt,
   INSTRUCTION_NOMINAL_ARTICLES, RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS, doseRangeNumberAt } from "../hpsg/lexical-classes";
 import { getUnitCategory } from "../utils/units";
@@ -419,6 +419,13 @@ function hasClockListContext(
   return withMeridiem?.tokens.length === 2;
 }
 
+function completeClockOperand(token: LexToken, input: string, locale: string): boolean {
+  if (parseClockToken(token)) return true;
+  const parts = boundedLocaleTokens(token, input, locale);
+  const clock = parseClockAt(parts, 0);
+  return !!clock && clock.tokens.length === parts.length;
+}
+
 function tryNumericRangeToken(
   surfaces: SurfaceToken[],
   index: number,
@@ -432,6 +439,26 @@ function tryNumericRangeToken(
   const end = surfaces[index + 2];
 
   if (isSurfaceText(start)) {
+    // A single surface can contain either both clocks or just the
+    // meridiem of the first and the hour of the second (8 pm-10 pm).
+    // Require two licensed clocks before separating the range connector.
+    const seam = start.original.length >= 4 ? start.original.search(/[-–—]/u) : -1;
+    if (seam > 0 && /\p{Nd}/u.test(start.original[seam + 1] ?? "")) {
+      const prefix = start.lower.slice(0, seam);
+      const meridiem = MERIDIEM_TOKENS.has(prefix);
+      if (meridiem || /^\p{Nd}/u.test(prefix) && !/^[\p{Nd}.]+$/u.test(prefix)) {
+        const position = start.start + seam;
+        const left = buildToken(start.original.slice(0, seam), [start], input, start.start, position, true);
+        const right = buildToken(start.original.slice(seam + 1), [start], input, position + 1, start.end, true);
+        const from = meridiem ? parseClockToken(preceding[preceding.length - 1], left)
+          : completeClockOperand(left, input, locale);
+        if (from && (completeClockOperand(right, input, locale) ||
+            clockWithFollowingSuffix(right, 0, surfaces, index + 1, input, locale))) {
+          const divider = buildToken(start.original[seam], [start], input, position, position + 1, true);
+          return { tokens: [left, divider, right], nextIndex: index + 1 };
+        }
+      }
+    }
     const compact = COMPACT_NUMERIC_RANGE.exec(start.original);
     if (compact) {
       const [, left, dash, upper] = compact;
