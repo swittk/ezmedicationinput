@@ -138,7 +138,11 @@ export function selectedProcedureAmount(frame: AdviceFrame): AdviceArgument | un
       isIndicatedRepeatEvent(frame.args[index]) ||
       frame.predicate.semanticClass === "repeat" && repeatAccompaniment(frame.args[index]))) index++;
   // The point can already have closed with a local course.
-  if (index && frame.predicate.semanticClass === "repeat" && eventCourseAt(frame, index)) index++;
+  if (index && frame.predicate.semanticClass === "repeat" && eventCourseAt(frame, index)) {
+    index++;
+    // A meal or other companion can follow the course as well.
+    while (index < frame.args.length && repeatCadenceAdjunct(frame.args[index])) index++;
+  }
   const amount = frame.args[index];
   if (amount?.role !== AdviceArgumentRole.Amount || !amount.quantity?.unit) return;
   const origin = selectedActionOrigin(frame), license = actionLexicalValences.get(origin);

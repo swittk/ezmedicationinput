@@ -26,7 +26,7 @@ import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
-import { cadenceTimeArgument, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment } from "./hpsg/cadence-argument";
+import { cadenceTimeArgument, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
 import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
@@ -1944,6 +1944,8 @@ interface ParsedActionArguments {
   args: AdviceArgument[];
   semanticEnd?: number;
   tailRelationIndex?: number;
+  /** A course after the second governed complement closes the whole Event. */
+  trailingCourse?: AdviceArgument;
   ownsFrameRelation?: true;
   ownsAmount?: true;
 }
@@ -2782,7 +2784,8 @@ function resolveDefaultDirectObjectTimeOrSlot(
         repeat && end <= c.segmentEnd &&
           (isExplicitPrnClauseLead(parts, end) || indicatedRepeatTimeEnd(parts, end) ||
             timeEnd === c.relIndex && end < c.segmentEnd &&
-              (isExplicitPrnClauseLead(parts, c.segmentEnd) || repeatPurposeAt(parts, c.segmentEnd)) ||
+              (isExplicitPrnClauseLead(parts, c.segmentEnd) || repeatPurposeAt(parts, c.segmentEnd) ||
+                c.relationTimes?.length || c.relation === AdviceRelation.With && c.relationTargetEnd > c.relIndex + 1) ||
             end === c.segmentEnd && PRN_STANDALONE_REASON_LEADS.has(key(parts[end])) && !durationNominalAt(parts, end))) {
       const recurring = recurringEventTime(parts, quantifier, end, input, offset, options, repeat);
       if (recurring) return { matched: true, objectEnd: boundary, measuredManner: manner?.argument,
@@ -3255,6 +3258,25 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const args = parsedArgs(amountOnly ? undefined : object, finalManner, directSite);
   for (const time of typedLocalTimes ?? []) pushArgument(args, time);
   const durationSpan = duration?.span;
+  // The quantified Event and its governed companion can precede
+  // a separate course. Select the companion before closing on the
+  // duration so neither the governor nor its target is lost.
+  if (typedLocalTimes && durationSpan && relIndex > 0 && !conditionalTail &&
+      relationTargetEnd < segmentEnd && c.definition.semanticClass === "repeat" &&
+      typedLocalTimes.some(time => time.authoredPhrase && isLocalRepeatEvent(time))) {
+    const boundary = offset + parts[relationTargetEnd].sourceStart;
+    if (durationSpan.start === boundary && relationTargetEnd > relIndex + 1 &&
+        (relationTimes?.length || relation === AdviceRelation.With) &&
+        typedLocalTimes.every(time => time.span && time.span.end <= offset + parts[relIndex].sourceStart)) {
+      appendDefaultRelationArguments(c, args, relationTimes, measuredEventOffset, semanticEnd);
+      pushArgument(args, duration);
+      return { args, semanticEnd };
+    }
+    if (duration && durationSpan.start > boundary && repeatCourse(duration) &&
+        typedLocalTimes.some(time => isClockTimeArgument(time) &&
+          time.span?.end === offset + parts[relationTargetEnd - 1].sourceEnd))
+      return { args, semanticEnd, trailingCourse: duration };
+  }
   if ((typedLocalTimes || directDuration) && duration && !measuredEventOffset &&
       !(durationSpan && c.relationTimes?.some(time => time.role === AdviceArgumentRole.Time && time.span &&
         time.span.start <= durationSpan.start && durationSpan.end <= time.span.end))) pushArgument(args, duration);
@@ -5486,7 +5508,8 @@ function appendFrameTemporalTail(
   relationTimes: AdviceArgument[] | undefined,
   selectedTemporalAdjunct: AdviceArgument | undefined,
   secondaryActivityRelation: AdviceRelation | undefined,
-  duration: AdviceArgument | undefined
+  duration: AdviceArgument | undefined,
+  trailingCourse?: AdviceArgument
 ): {
   semanticEnd: number;
   temporalIndex: number;
@@ -5495,7 +5518,7 @@ function appendFrameTemporalTail(
   courseCompanion: AdviceArgument | undefined;
 } {
   const durationSpan = temporalIndex >= 0
-    ? args.find(arg => arg.role === AdviceArgumentRole.Duration)?.span : undefined;
+    ? (trailingCourse ?? args.find(arg => arg.role === AdviceArgumentRole.Duration))?.span : undefined;
   const durationStart = durationSpan
     ? partIndexForAbsoluteSourceStart(parts, durationSpan.start, offset) : undefined;
   const durationEnd = durationSpan
@@ -5535,10 +5558,11 @@ function appendFrameTemporalTail(
   const timedMaterial = !nextTimes && temporalRelation === AdviceRelation.With && temporalIndex > 0 &&
     definition.semanticClass === "repeat" && !definition.definesDose &&
     args.some(arg => isClockTimeArgument(arg) && arg.span?.end === offset + parts[temporalIndex - 1].sourceEnd);
+  const companionEnd = timedMaterial ? temporalEnd : semanticEnd;
   const courseCompanion = !nextTimes && (definition.semanticClass === "course" || timedMaterial) && temporalIndex >= 0
-    ? nominalAccompanimentArgument(parts, temporalIndex + 1, semanticEnd,
+    ? nominalAccompanimentArgument(parts, temporalIndex + 1, companionEnd,
         input, offset, temporalRelation, options, duration, timedMaterial) ??
-      argumentFromParts(parts, temporalIndex + 1, semanticEnd, input,
+      argumentFromParts(parts, temporalIndex + 1, companionEnd, input,
         temporalRelation === AdviceRelation.Until ? AdviceArgumentRole.Result
           : nextTemporal ? AdviceArgumentRole.Activity : undefined, options) : undefined;
   if (nextTimes) {
@@ -5577,7 +5601,7 @@ function appendFrameTemporalTail(
         courseCompanion.role === AdviceArgumentRole.MealState &&
           (relationHasSemanticClass(temporalRelation, "temporal") || relationHasSemanticClass(temporalRelation, "locative")))) {
     pushArgument(args, { ...courseCompanion, relation: temporalRelation,
-      span: rangeFor(parts, temporalIndex + 1, semanticEnd, offset) });
+      span: rangeFor(parts, temporalIndex + 1, companionEnd, offset) });
   } else if (temporalIndex >= 0 && temporalRelation === AdviceRelation.Until) {
     const result = courseCompanion ?? argumentFromParts(parts, temporalIndex + 1, semanticEnd, input, AdviceArgumentRole.Result, options);
     if (result) {
@@ -5880,7 +5904,7 @@ function buildActionFrame(
     const tail = appendFrameTemporalTail(
       parts, argumentLimit, semanticEnd, input, offset, options, definition, args,
       temporalIndex, nextRelationIndex, nextRelation, relationTimes, selectedTemporalAdjunct,
-      secondaryActivityRelation, duration
+      secondaryActivityRelation, duration, parsed.trailingCourse
     );
     semanticEnd = tail.semanticEnd;
     temporalIndex = tail.temporalIndex;
@@ -5888,6 +5912,7 @@ function buildActionFrame(
     nextTimes = tail.nextTimes;
     courseCompanion = tail.courseCompanion;
   }
+  if (parsed.trailingCourse) pushArgument(args, parsed.trailingCourse);
   const coordinatedActivities = relationTimes && relationTimes.length > 1 &&
     relationTimes.every(arg => arg.role === AdviceArgumentRole.Activity && arg.relation) &&
     relationTimes.some(arg => arg.relation !== relationTimes[0].relation);
@@ -7868,7 +7893,9 @@ export function instructionActionLexicalCandidates(
               options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
             const args = complete?.frame.args;
             if (args && args.length >= 2 && args.some(arg => arg.span?.end === parts[index - 1].sourceEnd &&
-                (isIndicatedRepeatEvent(arg) || dependentRepeat && repeatAccompaniment(arg) &&
+                (isIndicatedRepeatEvent(arg) || dependentRepeat && repeatCourse(arg) &&
+                  args.some(time => time.authoredPhrase && isLocalRepeatEvent(time)) ||
+                 dependentRepeat && repeatAccompaniment(arg) &&
                   (args.length === 2 || args.some(time => isClockTimeArgument(time) ||
                     time.authoredPhrase && isLocalRepeatEvent(time))))) &&
                 args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Amount ||
