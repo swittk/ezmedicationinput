@@ -3074,10 +3074,11 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   const restriction = exclusion && days && selection
     ? { ...exclusion, days, covered: days.some(day => exclusion.held.indexOf(day) >= 0), ...selection } : undefined;
   const partition = restriction && restriction.count && restriction.uncovered;
-  // A competing Route still needs at least one actual Time
-  // selected by the Hold. A wholly unmatched target keeps its
-  // independent form and route alternatives.
-  if (route && !restriction?.count && !choice) return;
+  // A disjoint target can leave a coordinated prefix intact.
+  // Its rejoined positions must prove the shared measured Route
+  // independently of a match with the withholding predicate.
+  const disjointRoute = route && !choice && !restriction?.count;
+  if (disjointRoute && (!planned || !restriction || !calendar?.rejoin || indicated)) return;
   if (phase && (!partition || !restriction.covered)) return;
   // Both a form's route and an authored Route can accompany every
   // member of the selected partition. An explicit Route must also
@@ -3275,6 +3276,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // them can rejoin. The preceding Site is still a single procedure.
   const joinedSite = complete && restriction && calendar?.whole ? bare : undefined;
   let shared = calendar?.rejoin || coordinated || instruction || localSite ? bare : undefined;
+  if (disjointRoute && (!bare || !sharedOn || !heldOn)) return;
   const transfer = procedure && indicatedTransfer(context, starts, procedure);
   // An independent left member may itself contain selected directives.
   // Reuse their argument boundaries and verify them up to the actual join.
@@ -3311,7 +3313,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // transports of the Hold delimiter are still admitted.
   function assignedHold(rows: readonly HpsgUtteranceMember[]): boolean {
     if (!restriction) return true;
-    let selected = 0, other = false, bound = false;
+    let selected = 0, other = false, bound = false, joined = false;
     for (const row of rows) {
       const b = row.synsem;
       if (b.head.dose?.actionBinding?.argument !== argument) continue;
@@ -3321,6 +3323,8 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       if (!ownsRoute(b)) return false;
       const when = b.head.schedule?.when, days = b.head.schedule?.dayOfWeek;
       if (!when?.length || !days?.length || row.choice || row.allowance) return false;
+      if (disjointRoute && when.length > 1 && row.daughters?.length === when.length &&
+          ownsTimes(row, b)) joined = true;
       for (const day of restriction.days) if (restriction.held.indexOf(day) < 0 && days.indexOf(day) < 0) return false;
       for (const day of days) if (restriction.days.indexOf(day) < 0) return false;
       let requested = 0;
@@ -3350,7 +3354,8 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     }
     // A disjoint target is still an authored local Time. Do not
     // remove any of the administration's own positions or weekdays.
-    return other === restriction.uncovered && selected === restriction.count && (!heldOn || bound);
+    return (!disjointRoute || joined) && other === restriction.uncovered &&
+      selected === restriction.count && (!heldOn || bound);
   }
   // The independently selected Amount must reach every Event in
   // every weekday branch. A hold may split a branch into several
