@@ -10952,7 +10952,8 @@ export function combineSigns(
   const nonHead = leftHeads ? selectedRightSign : selectedLeftSign;
   const ls = left.synsem, rs = right.synsem;
   if (selectedConstruction.construction.kind === "procedure-sequence" &&
-      !ls.cont.instructionRelationMarkers?.length && !rs.cont.instructionRelationMarkers?.length &&
+      !ls.cont.instructionRelationMarkers?.some(link => !link.implicit) &&
+      !rs.cont.instructionRelationMarkers?.some(link => !link.implicit) &&
       parallelMeasuredMethods(ls, rs)) return undefined;
   // An empty marker cannot erase the overt prefix of the very same
   // complete Action. Other readings of either daughter remain available.

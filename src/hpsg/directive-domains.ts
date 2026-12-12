@@ -12,6 +12,14 @@ import type { HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
+/** A measured procedure can select a following administration
+ * with its own Amount. Keep that rightward composition available. */
+export function measuredProcedurePair(prior: AdviceFrame, next: AdviceFrame): boolean {
+  return prior.predicate.semanticClass !== "administration" && prior.span.end <= next.span.start &&
+    prior.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity) &&
+    next.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity);
+}
+
 /** Every reading at this position projects the same overt, affirmative
  * directive. Keep different objects, amounts and other local attachments. */
 function directiveOrigin(entries: Daughters[number], start: number, ungovernedActivity: boolean,
@@ -643,7 +651,9 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
   boundary[limit] = 1;
   for (let n = 0; n < members.length; n++) {
     const member = members[n];
-    boundary[member.start] = 1;
+    // A measured procedure can project rightward to its consumer.
+    boundary[member.start] = n > 0 && n + 1 < members.length &&
+      measuredProcedurePair(member.origin, members[n + 1].origin) ? 2 : 1;
     domains.fill(n, member.start, members[n + 1]?.start ?? limit);
     if (member.delimiter !== undefined) {
       boundary[member.delimiter] = 1;
@@ -672,7 +682,8 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
       if (sharedTime && !measured && (start === 0 || timeSelectors?.[start])) return true;
       // A complete unmarked series projects from its first head. Keep both
       // orders for any member still exposing an incident connective.
-      if (boundary[start] && boundary[end] && (start === 0 || domains[start] < 0 || domains[end - 1] < 0)) return true;
+      if (boundary[start] && boundary[end] &&
+          (start === 0 || boundary[start] === 2 || domains[start] < 0 || domains[end - 1] < 0)) return true;
       const first = domains[start] < 0 ? start + 1 : start;
       const last = domains[end - 1] < 0 ? end - 2 : end - 1;
       return first > last || domains[first] === domains[last];

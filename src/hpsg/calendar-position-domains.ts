@@ -1,4 +1,4 @@
-import { AdviceForce, type EventTiming, type TextRange } from "../types";
+import { AdviceArgumentRole, AdviceForce, type EventTiming, type TextRange } from "../types";
 import { selectedActionOrigin } from "./action-binding";
 import { isCalendarGovernor, sharedDaypartMeal } from "./event-constituents";
 import { completeIndication, positionAgreement, scalarEventAt } from "./utterance";
@@ -60,7 +60,8 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
     // Unmarked coordination needs its own Time. Keep the gap as evidence.
     const bare = sign.type === "dose-sign" || sign.type === "method-sign";
     if (bare) {
-      if (i === first.span.end || positions && positions[positions.length - 1].amount.span.start >= i ||
+      if (i === first.span.end || sign.type === "dose-sign" && sign.synsem.head.dose?.unit !== dose.unit ||
+          positions && positions[positions.length - 1].amount.span.start >= i ||
           starts[i - 1]?.some(e => e.sign?.type === "connector-sign")) continue;
     } else if (marker?.coordination !== "conjunction" && !boundary?.implicit) continue;
     const start = bare ? i : sign.span.end;
@@ -177,7 +178,10 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
     if (sign !== members[position]?.method && (sign.synsem.head.method || v.instructionActions?.length)) {
       if (i < tail || !v.instructionActions?.length || v.instructionAmounts?.length ||
           v.instructionActions.some(a => a.span.start < lastAmountEnd ||
-            a.args.some(arg => arg.quantity || arg.span && arg.span.start < lastAmountEnd))) return;
+            a.args.some(arg => arg.span && arg.span.start < lastAmountEnd ||
+              arg.quantity && !(arg.role === AdviceArgumentRole.Duration && arg.span &&
+                arg.span.start >= a.span.start && arg.span.end <= a.span.end &&
+                a.predicate.semanticClass === "withhold-administration")))) return;
     }
     const holds = v.instructionWithholding?.some(w => !w.requiresNegation && !w.adviceOnly);
     if (i >= tail && (v.instructionCondition || holds)) {

@@ -7,7 +7,7 @@ import { measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalDaughterDomains, coordinatedDaughterDomains } from "./clinical-daughter-domains";
 import { procedureSequenceDomains, scheduledProcedureRoot } from "./procedure-sequence-domains";
 import { guardedDirectiveDomains, postposedConditionDomains } from "./guarded-directive-domains";
-import { completeSelectedActivityCover, directiveDomains, selectedDirectiveDomains } from "./directive-domains";
+import { completeSelectedActivityCover, directiveDomains, measuredProcedurePair, selectedDirectiveDomains } from "./directive-domains";
 import { calendarPositionAt, calendarPositionDomains, calendarPositionRoot } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
 import type { FhirDayOfWeek, PrnReasonLookupRequest } from "../types";
@@ -6269,7 +6269,7 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
           right.owner.args.some(a => a.role === AdviceArgumentRole.Site)) break;
       measured ||= !!starts[left.head]?.some(x => x.sign?.synsem.head.dose) ||
         !!starts[right.head]?.some(x => x.sign?.synsem.head.dose);
-      if (!link && measured) break;
+      if (!link && measured || measuredProcedurePair(right.owner, right.next)) break;
       ends.set(right.head, right.end);
       if (link) ends.set(left.end, right.end);
       pairs.push({ left, right, link });

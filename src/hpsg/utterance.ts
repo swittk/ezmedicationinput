@@ -6737,6 +6737,30 @@ function separateMeasuredAmounts(left: HpsgUtteranceMember, right: HpsgUtterance
   return !!first && !!second && first.end <= second.start;
 }
 
+/** The same pending warning may be realized on the last member
+ * of a multi-member right daughter. Find a unique earlier position
+ * before the warning can distribute to the other administrations. */
+function earlierNamedPosition(left: HpsgUtterance, right: HpsgUtterance, target: SelectedCalendarTarget): boolean {
+  let found = false;
+  const last = right.members[right.members.length - 1];
+  for (const phrase of [left, right]) {
+    for (const link of phrase.links) if (link.condition ||
+        link.kind !== "coordination" && !(link.kind === "independent" && link.implicit)) return false;
+    for (const member of phrase.members) {
+      const time = member.synsem.head.schedule;
+      if (member.choice || member.allowance || !member.synsem.head.dose || !time ||
+          (time.when?.length ?? 0) + (time.timeOfDay?.length ?? 0) !== 1) return false;
+      if (time.when?.length ? target.when!.indexOf(time.when[0]) < 0 :
+          !targetSelectsClock(target, time.timeOfDay![0])) continue;
+      if (found || phrase === right ||
+          (left.members.length > 1 || right.members.length > 1) &&
+            !parallelMeasuredMethods(member.synsem, last.synsem)) return false;
+      found = true;
+    }
+  }
+  return found;
+}
+
 function simpleNamedPosition(target: SelectedCalendarTarget): boolean {
   return !!target.when?.length && singleClockTargetDomain(target) &&
     !target.dose && !target.site && !target.members && !target.quantifier && !target.hasUnconsumedSource &&
@@ -11528,14 +11552,21 @@ function join(
   if (boundary?.implicit && boundary.coordination === "conjunction" && boundary.sourceRange &&
       hasUnresolvedWarningBoundary(prior.synsem, next.synsem, boundary.sourceRange)) return undefined;
   const occurrence = next.synsem.head.dose, administered = prior.synsem.head.dose;
+  // An Activity of the preparation is not an independent medication
+  // schedule. Let the measured preparation compose with its consumer.
+  if (connective.implicit && !connective.condition && administered?.actionBinding?.preparation === "amount" &&
+      prior.synsem.head.schedule?.attachmentClass === "procedure" && prior.synsem.head.schedule.activityTiming?.length &&
+      preparationSource(prior.synsem) && !independentlyScheduledPreparation(prior.synsem) &&
+      measuredAdministrationOwner(next.synsem) && independentlyScheduledRecipient(next.synsem)) return undefined;
   if (occurrence && administered && !connective.condition && prior.synsem.cont.eventSelections?.length === 2 &&
       (!occurrence.actionBinding && !next.synsem.head.method || distinctMeasuredAdministrations(prior.synsem, next.synsem)) &&
       sharedDaypartMeal(prior.synsem.cont.eventSelections) && separateMeasuredAmounts(prior, next))
     return undefined;
   // A With selected by the first measured head cannot be fronted
-  // on a following bare Amount across the same implicit boundary.
+  // on the next measured administration across the same implicit boundary.
   if (occurrence && administered?.actionBinding && connective.implicit && !connective.condition &&
-      !occurrence.actionBinding && !next.synsem.head.method && prior.synsem.cont.eventSelections?.length) {
+      (!occurrence.actionBinding && !next.synsem.head.method || parallelMeasuredMethods(prior.synsem, next.synsem)) &&
+      prior.synsem.cont.eventSelections?.length) {
     const before = next.synsem.cont.eventSelections?.[0], binding = administered.actionBinding;
     if (before && !before.owner && before.daughters.length === 1 && before.daughters[0].relation === "with" &&
         binding.frame.args.indexOf(binding.argument) >= 0) {
@@ -11544,21 +11575,12 @@ function join(
           arg.relation === AdviceRelation.With && eventNominalArgument(arg, before, context))) return undefined;
     }
   }
-  // A named position on an open conjunct cannot close unresolved on
-  // that conjunct if its other measured operand supplies the position.
-  const pendingTarget = next.synsem.cont.clinicalAdjunct?.conditionTarget;
-  if (pendingTarget?.allocationUnresolved && occurrence && administered &&
+  const pendingTarget = rightValue.members[rightValue.members.length - 1].synsem.cont.clinicalAdjunct?.conditionTarget;
+  if (pendingTarget?.allocationUnresolved && occurrence && administered && !connective.condition &&
       (connective.kind === "coordination" || connective.kind === "independent" && connective.implicit &&
         parallelMeasuredMethods(prior.synsem, next.synsem)) &&
-      separateMeasuredAmounts(prior, next) &&
-      !connective.condition && !prior.choice && !next.choice &&
-      simpleNamedPosition(pendingTarget) &&
-      (prior.synsem.head.schedule?.when?.length === 1 && next.synsem.head.schedule?.when?.length === 1 &&
-       pendingTarget.when!.indexOf(prior.synsem.head.schedule.when[0]) >= 0 &&
-       pendingTarget.when!.indexOf(next.synsem.head.schedule.when[0]) < 0 ||
-       prior.synsem.head.schedule?.timeOfDay?.length === 1 && next.synsem.head.schedule?.timeOfDay?.length === 1 &&
-       targetSelectsClock(pendingTarget, prior.synsem.head.schedule.timeOfDay[0]) &&
-       !targetSelectsClock(pendingTarget, next.synsem.head.schedule.timeOfDay[0]))) return undefined;
+      separateMeasuredAmounts(prior, next) && simpleNamedPosition(pendingTarget) &&
+      earlierNamedPosition(leftValue, rightValue, pendingTarget)) return undefined;
   // Two implicit delimiters can separate measured administrations. A
   // prohibition can select an Amount without publishing a positive Dose.
   // A preparatory action alone has no such independent medication head.

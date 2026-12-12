@@ -491,7 +491,7 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
   const members: Administration[] = [];
   let method: HpsgSign | undefined, marker: HpsgSign | undefined;
   let relation: Boundary | undefined, mixed = false;
-  for (let i = begin; i < context.limit; i++) for (const { sign } of starts[i] ?? []) {
+  argumentsLoop: for (let i = begin; i < context.limit; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign) continue;
     const { head, cont } = sign.synsem;
     if (head.method) {
@@ -501,6 +501,10 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
     if (sign.type === "connector-sign" && (cont.coordinationMarker || cont.instructionRelationMarkers))
       marker = sign;
     const previous = members[members.length - 1], dose = head.dose;
+    // A predicate after a completed Time may introduce the next
+    // command. Its delimiter cannot be presumed to join two Amounts.
+    if (previous?.time && i >= previous.end && !method && sign.synsem.valence.instructionCondition?.clinicalGuard)
+      break argumentsLoop;
     if (dose?.unit) {
       const amount = previous?.daughters[0];
       if (amount && i > amount.span.start && amount.span.end === sign.span.end &&
