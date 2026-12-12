@@ -9969,6 +9969,35 @@ describe("owned standalone relative administration points", () => {
     }
   });
   it.each([
+    "Apply patch to painful area; remove after 12 hours.",
+    "แปะแผ่นแปะบริเวณที่ปวด แล้วเอาออกหลัง 12 ชั่วโมง"
+  ])("keeps elapsed removal on the second action without an explicit numeric dose: %s", source => {
+    const parsed = parsePublicSig(source);
+    expect(parsed.meta.canonical.clauses[0].schedule?.administrationOffsetMinutes).toBeUndefined();
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const saved = fresh(dosage);
+      const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(row.syntax?.instructionGraph?.actions).toContainEqual(expect.objectContaining({
+        predicate: expect.objectContaining({ lemma: "remove" }),
+        args: expect.arrayContaining([expect.objectContaining({ role: "duration", relation: "after",
+          quantity: expect.objectContaining({ value: 12, unit: "h" }) })])
+      }));
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+      expect(dosage).toEqual(saved);
+    }
+  });
+
+  it("keeps a morning application at its authored time before a delayed removal", () => {
+    const parsed = parsePublicSig("Apply patch every morning. Remove after 12 hours.");
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const saved = fresh(dosage);
+      expect(nextDueDoses(dosage, { ...query, limit: 2, eventClock: { MORN: "08:00" } }))
+        .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"]);
+      expect(dosage).toEqual(saved);
+    }
+  });
+
+  it.each([
     "Use 1 spray in nose and blow nose gently after 5 minutes",
     "Remove patch after 12 hours and replace with new patch"
   ])("keeps another procedure's interval from manufacturing an administration: %s", source => {
