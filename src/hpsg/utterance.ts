@@ -365,6 +365,32 @@ function eligibleRepeatRecipient(action: AdviceFrame, context: HpsgClauseContext
     !definition?.argumentParserConfig?.directObjectRole && !definition?.argumentParserConfig?.directObjectCategory;
 }
 
+/** The count or duration of a bare Repeat restricts its own recurrence.
+ * Its open administration position still needs the preceding single dose. */
+function boundedRepeatFragment(sign: HpsgSign): AdviceFrame | undefined {
+  const { head, valence, cont } = sign.synsem, time = head.schedule, temporal = valence.temporal;
+  if (head.dose || head.method || !time?.period || !temporal?.independentCadence ||
+      time.occurrenceCap ||
+      temporal.recurrenceRanges?.length !== 1 || valence.prn || valence.site ||
+      valence.relativeInterval || cont.utterance || cont.guard || cont.condition ||
+      cont.scopedAdministrations?.length || valence.instructionActions?.length !== 1) return;
+  const frame = valence.instructionActions[0];
+  if (frame.predicate.semanticClass !== "repeat" || frame.polarity === AdvicePolarity.Negate ||
+      frame.force !== AdviceForce.Sequence || frame.modality || frame.args.length > 1 ||
+      frame.span.start !== sign.tokens[0].sourceStart || !closed(sign)) return;
+  const cadence = temporal.recurrenceRanges[0];
+  const count = temporal.constraints?.length === 1 ? temporal.constraints[0] : undefined;
+  const bound = time.duration ? temporal.durations?.[0]?.sourceRange : count?.sourceRange;
+  if (!bound || !time.duration && !count?.value.count && !count?.value.countMax) return;
+  if (frame.args.length && (!count?.owner || selectedActionOrigin(frame) !== selectedActionOrigin(count.owner) ||
+      frame.args[0].role !== AdviceArgumentRole.Time || frame.args[0].span?.start !== bound.start ||
+      frame.args[0].span.end !== bound.end || frame.span.end !== bound.end)) return;
+  if (frame.span.end > cadence.start || !frame.args.length && frame.span.end > bound.start ||
+      Math.max(bound.end, cadence.end) !== sourceRange(sign).end ||
+      cadence.end > bound.start && bound.end > cadence.start) return;
+  return soleRepeatDirective(sign, frame);
+}
+
 /** A coordinated recipient can select an independent recurrence while
  * leaving its Method and Amount open. The actual donor is checked at join. */
 function timedRecipientFragment(sign: HpsgSign): boolean {
@@ -11223,7 +11249,20 @@ function join(
     predecessor.synsem.valence.site.routeHint === successor.synsem.valence.site?.routeHint &&
     administrationHeadCompatible(successor.synsem, predecessor.synsem) &&
     eligibleRepeatRecipient(recipientRepeat, context) ? recipientRepeat : undefined;
-  const intervalRepeat = siteRepeat || nextSchedule?.period && priorSchedule?.when?.[0] === EventTiming.Immediate &&
+  const bounded = !condition && !successor.choice && !successor.allowance &&
+    connective.kind !== "alternative" && boundedRepeatFragment(memberSigns.get(successor)!);
+  const boundRepeat = bounded && immediateRepeatSource(predecessor, a.members) &&
+    eligibleRepeatRecipient(bounded, context) && (successorSign.span.end >= context.limit ||
+      !prnAt(context, successorSign.span.end).length && !intrinsicConditionMarkerAt(context, successorSign.span.end)) ? bounded : undefined;
+  if (boundRepeat?.args.length) {
+    const s = successor.synsem, time = s.head.schedule!, temporal = s.valence.temporal!;
+    const count = temporal.constraints![0];
+    successor = changedMember(successor, { ...s, head: { ...s.head, schedule: { ...time,
+      count: count.value.count, countMax: count.value.countMax } },
+      valence: { ...s.valence, temporal: { ...temporal,
+        constraints: [{ ...count, selectedScope: "administration" }] } } });
+  }
+  const intervalRepeat = boundRepeat || siteRepeat || nextSchedule?.period && priorSchedule?.when?.[0] === EventTiming.Immediate &&
     (connective.kind === "coordination" || connective.kind === "independent") && !connective.condition &&
     next.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "repeat" &&
     (!next.choice || connective.kind === "independent" && rightValue.members.every(m => m.synsem.head.dose?.unit)) &&
@@ -11259,9 +11298,9 @@ function join(
     scheduledRepeatHead(memberSigns.get(successor)!);
   // A provider can require an explicit instruction graph for the
   // Repeat. Its selected Site still belongs to this administration.
-  const realized = daily ? daily.valence.instructionActions![0] : siteRepeat ? !frameActionDefinition(siteRepeat, context.options)?.definesDose && siteRepeat
+  const realized = boundRepeat || (daily ? daily.valence.instructionActions![0] : siteRepeat ? !frameActionDefinition(siteRepeat, context.options)?.definesDose && siteRepeat
     : scheduled ? realizedRepeat(memberSigns.get(successor)!, scheduled, context)
-    : !condition && point && unboundedPoint(successor) && point;
+    : !condition && point && unboundedPoint(successor) && point);
   if (realized || siteRepeat) {
     const target = successor.synsem, schedule = target.head.schedule!;
     const site = target.valence.site;
@@ -11354,7 +11393,7 @@ function join(
       (!nextSite.routeHint || nextSite.routeHint === (recipientSource.head.route?.code ?? previousSite.routeHint ?? recipientSource.head.method.defaultRoute)) ||
       sequential && recipientFragment(latestSuccessorSign) && disjointBodySiteSelections(previousSite, nextSite, "ellipsis") &&
       Boolean(selectedRecipientDelay(predecessor, connective, context)));
-  if (eventEllipsis && !weekdayPair && !weekdayChoice && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
+  if (eventEllipsis && !boundRepeat && !weekdayPair && !weekdayChoice && !elapsedEllipsis && !prnEllipsis && !additionEllipsis && !cadenceEllipsis && !alternativeEvent && !recipientEllipsis && !separateEventOffsets(predecessor, successor) &&
       !(connective.kind === "alternative" && clockFragment(latestSuccessorSign))) return undefined;
   const separate = !!intervalRepeat || pauseBoundary || sequential && !clockSequenceWithinPhase(predecessor, successor) ||
     connective.kind === "independent";
@@ -11522,7 +11561,7 @@ function join(
     }
   }
   const predecessorIndex = leftMembers.length - 1;
-  if (eventEllipsis && connective.kind === "coordination") {
+  if (eventEllipsis && !boundRepeat && connective.kind === "coordination") {
     const doseRange = doseSource(memberSigns.get(predecessor)!) ?? predecessor.sourceRange;
     const group = predecessor.administrationGroup ?? `administration-${doseRange.start}-${doseRange.end}`;
     leftMembers[predecessorIndex] = withGroup(leftMembers[predecessorIndex], group);
@@ -13404,7 +13443,7 @@ function markerDomain(connective: NonNullable<HpsgUtterance["pending"]>): number
     connective.kind === "sequence" ? 4 : connective.implicit ? 16 : 0);
 }
 function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean): number {
-  return (isAdministration || eventFragment(sign) || timedRecipientFragment(sign) || recipientRepeatFragment(sign) ? 8 : 0) |
+  return (isAdministration || eventFragment(sign) || timedRecipientFragment(sign) || recipientRepeatFragment(sign) || boundedRepeatFragment(sign) ? 8 : 0) |
     (indexedAddition(sign) ? 16 : 0) | (nextDayFragment(sign) ? 5 : 0) |
     (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || measuredActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
     (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ? 2 : 0) |
@@ -15119,7 +15158,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       connectiveSigns.set(marked, selected);
       return makeMother(left, right, { ...body, pending: marked }, context, this.id, acceptMother);
     }
-    if (connective && (administration(right) || eventFragment(right) || timedRecipientFragment(right) || recipientRepeatFragment(right) ||
+    if (connective && (administration(right) || eventFragment(right) || timedRecipientFragment(right) || recipientRepeatFragment(right) || boundedRepeatFragment(right) ||
         (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) || measuredActivityTime(right) || independentClockTime(right)) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right) || bareEventFragment(right) ||

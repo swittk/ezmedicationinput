@@ -2516,6 +2516,32 @@ export function durationNominalAt(
   return make(end, value, unit, rule, score, range?.high);
 }
 
+/** The number in an additional occurrence nominal belongs to its
+ * count, not the inherited Amount. Require a complete adjacent cadence
+ * and the same Repeat governor in either order. */
+function additionalRepeatCountAt(
+  context: QuantityLexicalContext, start: number
+): { end: number; headed: boolean; value: number } | undefined {
+  const tokens = context.tokens;
+  if (!quantityTokenAvailable(context, start + 2) || !quantityTokenAvailable(context, start + 1) ||
+      !OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(tokens[start + 1])) ||
+      !OCCURRENCE_COUNT_WORDS.has(normalizeTokenLower(tokens[start + 2]))) return;
+  const value = exactCountCardinalValue(tokens[start]);
+  if (value === undefined) return;
+  const end = start + 3;
+  for (let i = start - 1; i >= 0; i--) {
+    const token = tokens[i];
+    const governor = resolveMedicationInstructionAction(normalizeTokenLower(token), context.options);
+    if (!governor) continue;
+    if (governor.semanticClass !== "repeat") return;
+    if (i + 1 === start
+      ? closedCadenceNominalEnd(context, end) === undefined
+      : closedCadenceNominalEnd({ ...context, limit: start }, i + 1) !== start) return;
+    return { end, headed: true, value };
+  }
+  return;
+}
+
 /** The marked occurrence quantity is shared by its sign and lexical valence.
  * A range remains unresolved; the caller that selects it owns consumption. */
 export function markedCountNominalAt(context: QuantityLexicalContext, start: number): {
@@ -2527,7 +2553,7 @@ export function markedCountNominalAt(context: QuantityLexicalContext, start: num
   // A total that requires an occurrence noun cannot govern a bare
   // numeral, a medication amount or a recurring frequency.
   const total = lexicalClasses.occurrenceTotalHeads.indexOf(lower) >= 0;
-  if (!headed && !total && !COUNT_MARKER_TOKENS.has(lower)) return undefined;
+  if (!headed && !total && !COUNT_MARKER_TOKENS.has(lower)) return additionalRepeatCountAt(context, start);
   const article = headed && context.tokens[start + 1] &&
     EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[start + 1]));
   const valueIndex = start + (article ? 2 : 1);

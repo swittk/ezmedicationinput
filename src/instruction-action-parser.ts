@@ -27,7 +27,7 @@ import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import { cadenceTimeArgument, isIndicatedRepeatEvent, isLocalRepeatEvent } from "./hpsg/cadence-argument";
-import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
@@ -7350,6 +7350,24 @@ export function instructionActionLexicalCandidates(
       // nominal retains lexical priority over an internal lead.
       if (definition.semanticClass === "repeat") {
         const lower = key(parts[index]);
+        // A bare Repeat can select a recurrence with its own limit. Close
+        // before both daughters only when the complete cadence follows.
+        if (index === argumentStart && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+          const context = { tokens: parts, options, limit: end };
+          const count = markedCountNominalAt(context, index);
+          const course = !count && DURATION_LEAD_TOKENS.has(lower)
+            ? durationNominalAt(parts, index, end) : undefined;
+          const cap = !course && !count && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(lower)
+            ? maximumConstituentAt(context, index) : undefined;
+          const after = count?.value ? count.end : course ? index + course.tokens.length
+            : cap?.kind === "occurrence" && !cap.period ? index + cap.tokens.length : undefined;
+          const boundary = after !== undefined && after < end ? closedCadenceNominalEnd(context, after) : undefined;
+          // Retain any local condition or remaining adjunct on Repeat.
+          if (boundary !== undefined && (boundary === parts.length || sequenceConnectorEnd(parts, boundary) !== undefined)) {
+            end = index;
+            break;
+          }
+        }
         if (!PRN_STANDALONE_REASON_LEADS.has(lower) && isExplicitPrnClauseLead(parts, index)) {
           // A dose-licensing Repeat may already have completed its
           // measured nominal. PRN cannot extend that same Amount.
