@@ -5379,7 +5379,8 @@ export function unifySynsem(
       !selectedMannerActionsCompatible(right.valence.instructionManners, instructionActions)) return undefined;
   const referenced = referencedAdministrationDaughter(left, right, instructionAmounts, instructionActions);
   const leftMethod = selectedMethodScopePair(left.head.method, left.head.dose, right.head.dose, instructionActions);
-  const rightMethod = selectedMethodScopePair(right.head.method, left.head.dose, right.head.dose, instructionActions);
+  const rightMethod = selectedMethodScopePair(right.head.method, left.head.dose, right.head.dose,
+    instructionActions, left.head.method, context.sourceTokens);
   const method = referenced?.method ? { ...referenced.method, headClass: "administration" as const }
     : mergeMethod(leftMethod, rightMethod);
   if (method === undefined && left.head.method && right.head.method) return undefined;

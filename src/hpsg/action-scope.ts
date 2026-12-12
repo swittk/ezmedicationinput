@@ -3,7 +3,8 @@ import { isCadenceArgument, modalRepeatCadence, isRepeatTime } from "./cadence-a
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
-import { clinicalDurationAt, normalizeTokenLower, guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
+import { hasTokenWordClass, TokenWordClass } from "../lexer/meaning";
+import { clinicalDurationAt, normalizeTokenLower, sequenceConnectorEnd, guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
 import { closesDirectiveScope } from "./action-directives";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import type { HpsgEventSelection } from "./event-constituents";
@@ -160,13 +161,33 @@ export function recurringProcedureDaughters(
     : { left: selectedLeft, right: selectedRight };
 }
 
+/** A located action remains open to its own cadence or condition.
+ * Only a complete source edge or a sequence into a further verbal
+ * instruction closes that possibility. */
+function closedApplication(action: AdviceFrame, tokens: HpsgSign["tokens"] | undefined): boolean {
+  if (!tokens?.length) return false;
+  const end = action.span.end;
+  if (tokens[tokens.length - 1].sourceEnd === end) return true;
+  let lo = 0, hi = tokens.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (tokens[mid].sourceEnd < end) lo = mid + 1;
+    else hi = mid;
+  }
+  if (tokens[lo]?.sourceEnd !== end || lo + 1 >= tokens.length) return false;
+  const next = sequenceConnectorEnd(tokens, lo + 1);
+  return next !== undefined && hasTokenWordClass(tokens[next], TokenWordClass.WorkflowInstruction) &&
+    hasTokenWordClass(tokens[next], TokenWordClass.AdministrationVerb);
+}
+
 /** An unmeasured selected head cannot acquire another head's measured daughter.
  * An explicit preparation/reference construction names the consuming head. */
 export function selectedMethodScopePair(
   method: HpsgMethodFeature | undefined,
   leftDose: HpsgDoseFeature | undefined,
   rightDose: HpsgDoseFeature | undefined,
-  actions: readonly AdviceFrame[] | undefined
+  actions: readonly AdviceFrame[] | undefined,
+  otherMethod?: HpsgMethodFeature, sourceTokens?: HpsgSign["tokens"]
 ): HpsgMethodFeature | undefined {
   if (!method?.sourceRange || !actions?.length) return method;
   const origins = orderedActionOrigins(actions);
@@ -301,6 +322,23 @@ export function selectedMethodScopePair(
   if ((b0 && selectedActionOwnsMethod(b0.administration ?? b0.frame, method)) ||
       (b1 && selectedActionOwnsMethod(b1.administration ?? b1.frame, method)))
     return method.headClass === "administration" ? method : { ...method, headClass: "administration" };
+  // A generic Method with its own measured Amount and selected Time
+  // is already an administration. A later, independently located
+  // application can fill its own Site without replacing that Method.
+  if (method.applicationVerb && !method.doseReference && otherMethod?.supportVerb &&
+      otherMethod.headClass === "administration" && position > 0 && b0 && !rightDose &&
+      !b0.preparation && !b0.administration && !leftDose?.defaulted && leftDose?.attachmentClass !== "procedure" &&
+      action.force === AdviceForce.Sequence && !action.modality && action.args.length === 1 &&
+      action.args[0].role === AdviceArgumentRole.Site && action.args[0].span) {
+    const owner = b0.frame;
+    if (owner.predicate.semanticClass === "administration" && owner.force === AdviceForce.Sequence &&
+        !owner.polarity && !owner.modality && owner.span.end <= action.span.start && actions.indexOf(owner) >= 0 &&
+        selectedActionOwnsMethod(owner, otherMethod) && b0.argument.role === AdviceArgumentRole.Amount &&
+        b0.argument.quantity && owner.args.indexOf(b0.argument) >= 0 &&
+        owner.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span && arg.span.end <= owner.span.end) &&
+        closedApplication(action, sourceTokens))
+      return method.headClass === "procedure" ? method : { ...method, headClass: "procedure" };
+  }
   // An actual affirmative administration keeps its method even when a
   // different selected procedure owns the only measured Amount.
   if (method.headClass === "administration" && action.predicate.semanticClass === "administration") return method;
