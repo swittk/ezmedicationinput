@@ -205,3 +205,39 @@ it("applies the same weekday exclusion to both selected morning positions", () =
     expect(oral.map(d => d.administration.amounts?.[0].quantity?.value)).toEqual([2, 2]);
   }
 });
+
+it("keeps a comma-linked handwash off the dosing schedule and the medication site", () => {
+  const source = "Wash hands, take 2 capsules at bedtime and at noon and in the morning on Tuesdays and Thursdays, hold the morning dose on Tuesday.";
+  for (const v of views(source)) {
+    const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "cap" });
+      expect(row.syntax?.site).toBeUndefined();
+      expect(row.syntax?.instructionGraph?.actions.find(action => action.predicate.lemma === "wash")?.args)
+        .toMatchObject([{ role: "site", text: "hands" }]);
+    }
+    const options = { ...query, limit: 30, eventClock: { ...query.eventClock, NOON: "12:00" } };
+    const week = nextDueDosesDetailed(v, options).filter(d => d.time < "2027-01-11");
+    expect(week.map(d => d.time)).toEqual([
+      "2027-01-05T12:00:00+00:00", "2027-01-05T22:00:00+00:00",
+      "2027-01-07T08:00:00+00:00", "2027-01-07T12:00:00+00:00", "2027-01-07T22:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...options, dosage: v })).toMatchObject({ totalUnits: 10, unit: "cap" });
+  }
+});
+
+it("retains the independent topical application before an oral weekday calendar", () => {
+  const source = "Apply to the skin. Take 2 capsules at bedtime and at noon and in the morning on Tuesdays and Thursdays, hold the morning dose on Tuesday.";
+  for (const v of views(source)) {
+    const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(3);
+    expect(rows[0].syntax?.site?.text).toBe("skin");
+    expect(rows[0].amounts?.length ?? 0).toBe(0);
+    for (const row of rows.slice(1)) {
+      expect(row.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "cap" });
+      expect(row.syntax?.site).toBeUndefined();
+    }
+    expect(rows.map(row => row.excludedWeekdays)).toEqual([undefined, undefined, ["tue"]]);
+  }
+});
