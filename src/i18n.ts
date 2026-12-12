@@ -2565,7 +2565,10 @@ function formatLongThai(
   };
 
   const segments: string[] = [];
-  const routePrefersEarlySite = Boolean(
+  // An instillation may carry a complete per-target dose without a
+  // separate route. Keep its distributive phrase adjacent to that dose.
+  const earlyInstillation = baseVerb === "หยอด" && distributedPerTarget && explicitDosePart && !routePart;
+  const earlySite = Boolean(earlyInstillation ||
     clause.route?.code && THAI_EARLY_SITE_ROUTES.has(clause.route.code) &&
     (
       baseVerb === "หยอด" ||
@@ -2573,13 +2576,13 @@ function formatLongThai(
     )
   );
   const siteFirst = Boolean(sitePart) && options?.sitePlacement !== "trailing" && (
-    routePrefersEarlySite || (
+    earlySite || (
       THAI_SITE_FIRST_VERBS.has(baseVerb) &&
       (explicitDosePart === undefined || distributedPerTarget) &&
       routePart === undefined
     )
   );
-  const placedSitePart = siteFirst && routePrefersEarlySite
+  const placedSitePart = siteFirst && earlySite
     ? sitePart?.replace(/^ที่/u, "")
     : sitePart;
   // Keep the registered each-site phrase immediately before its quantity.
