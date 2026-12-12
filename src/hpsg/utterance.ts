@@ -14049,9 +14049,32 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     localEnd.fill(arm.end, arm.start, arm.end);
     completeEnds[arm.end] = 1;
     if (arm.start) localEnd[arm.start - 1] = -arm.end;
-    // With competing heads the complete local chart must decide
-    // whether the delimiter or its directive owns the measured object.
-    if (choices || overlapping) continue;
+    if (choices) continue;
+    if (overlapping) {
+      // Both heads select this Amount and the same complete Time.
+      // Bind the Amount at either head before attaching the Event.
+      // The delimiter must still compete on both sides of the guard.
+      const action = arm.head.synsem.valence.instructionActions![0];
+      const at = arm.amount.span.end, end = arm.elapsed?.span.start ?? arm.end;
+      const binding = arm.amount.synsem.head.dose?.actionBinding;
+      if (at < end && binding?.frame === action && !binding.administration &&
+          binding.argument.span?.start === tokens[arm.amount.span.start].sourceStart &&
+          binding.argument.span.end === tokens[at - 1].sourceEnd &&
+          action.args.length === (arm.elapsed ? 3 : 2) && action.args.indexOf(binding.argument) >= 0 &&
+          action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span?.start === tokens[at].sourceStart &&
+            arg.span.end === tokens[end - 1].sourceEnd) &&
+          starts[at]?.some(row => {
+            const phrase = row.sign, event = phrase?.synsem.cont.eventSelections?.[0];
+            return phrase?.type === "event-complement-phrase" && phrase.span.end === end &&
+              !phrase.warnings?.length && event?.kind === "complement" && !event.owner &&
+              !event.condition && !event.alternativeDaughters && event.daughters.length === 1 &&
+              event.daughters[0].nominal.kind === "event" && event.daughters[0].recurring;
+          })) {
+        guardedBody[arm.start] = arm.head.span.start;
+        selectedOperand[arm.amount.span.start] = at;
+      }
+      continue;
+    }
     const route = soleGuardLeaf(starts, arm.amount.span.end);
     const hasRoute = route && scalarFields(route) === ScalarField.Route && !route.synsem.head.route?.attachmentClass;
     const eventStart = hasRoute ? route.span.end : arm.amount.span.end;
@@ -14064,7 +14087,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       selectedOperand[arm.guards[0].span.end] = arm.head.span.start;
     if (hasRoute) selectedOperand[route.span.start] = route.span.end;
   }
-  let grounded = members.every(arm => guardedBody[arm.start] !== 0 &&
+  let grounded = !overlapping && members.every(arm => guardedBody[arm.start] !== 0 &&
     (!arm.start || tokens[arm.start - 2].sourceEnd <= tokens[arm.start - 1].sourceStart &&
       tokens[arm.start - 1].sourceEnd <= tokens[arm.start].sourceStart));
   if (!choices && indications && !grounded) return;
