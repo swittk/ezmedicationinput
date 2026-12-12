@@ -52,6 +52,10 @@ describe("one authored trailing event choice across eye doses", () => {
     ] as const) {
       const options = label.match(/\([^()]+\)/g)!;
       expect(options).toHaveLength(2);
+      const before = label === en ? /30 minutes before breakfast/g : /ก่อนอาหารเช้า\s*30 นาที/g;
+      const after = label === en ? /(?:1 hour|60 minutes) after breakfast/g : /หลังอาหารเช้า\s*(?:1 ชั่วโมง|60 นาที)/g;
+      expect(options[0].match(before)).toHaveLength(2);
+      expect(options[1].match(after)).toHaveLength(2);
       for (const option of options) {
         expect(option.match(left)).toHaveLength(1);
         expect(option.match(right)).toHaveLength(1);

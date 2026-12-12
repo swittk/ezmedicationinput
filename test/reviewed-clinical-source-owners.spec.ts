@@ -236,6 +236,15 @@ describe("complete clinical owners after measured and selected nominals", () => 
           : /(?:ห้าม|ไม่(?:ต้อง|ควร)?|อย่า|งด)\s*รับประทาน/u);
         const admissions = text.split(locale === "en" ? /(?=\bTake\b)/iu : /(?=รับประทาน)/u)
           .filter(part => (locale === "en" ? /^Take\b/iu : /^รับประทาน/u).test(part));
+        const dizzy = locale === "en" ? /\bdizz(?:y|iness)\b/iu : /เวียนศีรษะ/u;
+        const early = locale === "en" ? /30 minutes before breakfast/iu : /ก่อนอาหารเช้า\s*30\s*นาที/u;
+        const restricted = admissions.filter(part => dizzy.test(part));
+        expect(restricted).toHaveLength(1);
+        expect(restricted[0]).toMatch(early);
+        expect(restricted[0]).toMatch(locale === "en"
+          ? /\bnot\s*\(\s*dizziness\s*\)|\bunless\s+dizzy\b/iu : /ไม่\s*\(\s*เวียนศีรษะ\s*\)|เว้นแต่\s*เวียนศีรษะ/u);
+        expect(restricted[0]).not.toMatch(locale === "en"
+          ? /1 hour|60 minutes|bedtime/iu : /1\s*ชั่วโมง|60\s*นาที|ก่อนนอน/u);
         expect(affirmativeShared || admissions.length === 3 && admissions.every(admission =>
           positiveNauseaException.test(admission) || nauseaAbsentAdmission.test(admission))).toBe(true);
       }
