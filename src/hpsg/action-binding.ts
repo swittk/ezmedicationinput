@@ -3050,13 +3050,16 @@ export function opaqueInstructionDaughters(
   let sourceOwned: true | undefined;
   // An actual closed Event may qualify the preceding selected unresolved
   // directive. A trailing marker retains that same completed Event daughter.
-  if (!opaque && left.span.end === right.span.start) {
+  if (left.span.end === right.span.start) {
     const events = right.synsem.cont.eventSelections;
     if (!event && events?.length === 1 && !events[0].owner) event = events[0];
     const last = left.tokens[left.tokens.length - 1];
     const row = sourceFinalOpaqueInstruction(left.synsem, last?.sourceEnd);
     const range = row?.evidence?.[0].spans[0];
-    if (row && range && event && !event.owner) {
+    // A nominal head awaiting its actual Event records the prefix span.
+    // Only that very same row can extend its range to the selected qualifier.
+    if (row && range && event && !event.owner && (!opaque || opaque.instruction === row &&
+        opaque.sourceRange.start === range.start && opaque.sourceRange.end === range.end)) {
       opaque = { instruction: row, sourceRange: { start: range.start, end: event.source.end } };
       sourceOwned = true;
     }

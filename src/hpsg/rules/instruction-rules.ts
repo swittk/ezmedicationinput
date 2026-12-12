@@ -1100,12 +1100,39 @@ function matchProceduralActionAt(
       const frame = selectedFrames[frameIndex];
       const head = actionMatchAt(context.tokens, frameStart, context.options);
       const definition = frameActionDefinition(frame, context.options);
-      if (unresolvedMaterialQualifier(frame, definition)) {
+      // A nonfinite advice nominal has no imperative of its own. An overt
+      // directive or a coordinating marker licenses the governed reading.
+      const directive = definition?.adviceClauseHead ? intrinsicActionDirective(frame) : undefined;
+      const preceding = context.tokens[frameStart - 1];
+      const nominal = directive?.activityForm === "nonfinite" && !directive.explicit &&
+        !directive.dependent && !directive.complementRelation && !frame.polarity && !frame.modality &&
+        (!preceding || coordinationConnectorKind(normalizeTokenLower(preceding)) === "unknown" &&
+          !relationHasSemanticClass(resolveAdviceRelationSurface(normalizeTokenLower(preceding)), "temporal"));
+      if (nominal || unresolvedMaterialQualifier(frame, definition)) {
         const members = frameTokens(context, frame);
-        if (members.length && members[0].sourceStart === frame.span.start &&
-            members[members.length - 1].sourceEnd === frame.span.end &&
-            !members.some(token => context.state.consumed.has(token.index)))
-          signs.push(opaqueSourceInstruction(context, members, context.tokens.slice(start, frameStart)));
+        if (!members.length || members[0].sourceStart !== frame.span.start ||
+            members[members.length - 1].sourceEnd !== frame.span.end ||
+            members.some(token => context.state.consumed.has(token.index))) continue;
+        const separators = context.tokens.slice(start, frameStart);
+        if (nominal) {
+          // The nominal's own closed recurrence is never a medication
+          // schedule. A prepositional adjunct needs its actual Event daughter.
+          const edge = members[members.length - 1].index + 1;
+          const end = closedCadenceNominalEnd(context, edge);
+          if (end) members.push(...context.tokens.slice(edge, end));
+          else {
+            const governor = context.tokens[edge];
+            if (governor && relationHasSemanticClass(resolveAdviceRelationSurface(normalizeTokenLower(governor)), "temporal")) {
+              signs.push(opaqueSourceInstruction(context, members, separators, true));
+              continue;
+            }
+            // A bare nominal already governed by an Action is its argument,
+            // not an additional row. Keep independently delimited wording.
+            if (!frame.args.length && (preceding && !isPunctuation(normalizeTokenLower(preceding)) ||
+                governor && !isPunctuation(normalizeTokenLower(governor)))) continue;
+          }
+        }
+        signs.push(opaqueSourceInstruction(context, members, separators));
         continue;
       }
       // The actual procedural head can compose its selected Amount, Duration
@@ -2690,13 +2717,17 @@ function negativeCoordinateTail(context: HpsgClauseContext, first: AdviceFrame,
   return tail;
 }
 
-function opaqueSourceInstruction(context: HpsgClauseContext, tokens: Token[], separators: Token[]): HpsgSign {
+function opaqueSourceInstruction(
+  context: HpsgClauseContext, tokens: Token[], separators: Token[], pendingEvent = false
+): HpsgSign {
   const range = rangeFromTokens(tokens)!;
   const text = context.state.input.slice(range.start, range.end);
   const instruction: CanonicalAdditionalInstructionExpr = { text, frames: [], attachment: "administration",
-    evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction", spans: [{ ...range, text }] }] };
+    evidence: [{ rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
+      ...(pendingEvent ? { clinicalKind: "unresolved" as const } : {}), spans: [{ ...range, text }] }] };
   return lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.instruction", lexicalCategory: "instruction",
-    tokens: separators.concat(tokens), synsem: { head: {}, valence: { instructions: [instruction] },
+    tokens: separators.concat(tokens), synsem: { head: {}, valence: { instructions: [instruction],
+      ...(pendingEvent ? { opaqueInstruction: { instruction, sourceRange: range } } : {}) },
       cont: { clauseKind: "administration" } }, score: 9 });
 }
 
