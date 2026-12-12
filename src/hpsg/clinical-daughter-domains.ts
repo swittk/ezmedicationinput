@@ -210,6 +210,8 @@ interface Administration {
   programEnd?: number;
   antecedent?: Administration;
   openSite?: boolean;
+  groupBound?: HpsgSign;
+  sharedBound?: HpsgSign;
   prn?: HpsgSign;
 }
 
@@ -240,12 +242,12 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   const { limit } = context;
   const members: Administration[] = [];
   let independentCadence = false, bounded: boolean | undefined, calendar: boolean | undefined;
-  let mixed = false, groupedCalendar = false;
+  let mixed = false, groupedCalendar = false, partition = false;
   let at = begin, marker: HpsgSign | undefined, relation: Boundary | undefined;
   function opensMember(start: number): boolean {
     return !!starts[start]?.some(d => d.sign?.synsem.head.method || d.sign?.synsem.head.dose?.unit);
   }
-  outer: for (;;) {
+  for (;;) {
     const member: Administration = { start: at, end: at, marker, link: relation, daughters: [] };
     let dose: HpsgSign | undefined, time: HpsgSign | undefined, homograph: HpsgSign | undefined;
     let duration = false, days = false, site = false, route = false;
@@ -285,9 +287,15 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       // dimension may scope over the entire coordination. Keep its own
       // lexical and phrasal readings on the agenda. A repeated local
       // bound (or weekday) belongs to the same slot as its predecessors.
-      if (time && marker) {
+      if (time && marker && relation !== "sequence" && relation !== "independent") {
         const schedule = actual?.synsem.head.schedule;
-        if (schedule && !(calendar && schedule.dayOfWeek || bounded && schedule.duration) ||
+        // A right-edge Course can close a complete coordination at
+        // a phase boundary. It is not a daughter of the last dose.
+        if (actual && schedule?.duration && !bounded && !duration && relation !== "adjacent" &&
+            (partition || starts[actual.span.end]?.some(({ sign }) =>
+              sign?.synsem.cont.instructionRelationMarkers?.[0].kind === AdviceRelation.Then &&
+              opensMember(sign.span.end)))) member.groupBound = actual;
+        else if (schedule && !(calendar && schedule.dayOfWeek || bounded && schedule.duration) ||
             !calendar && !actual && starts[at + 1]?.some(d => d.sign?.synsem.head.schedule?.dayOfWeek) ||
             actual?.synsem.valence.prn && !member.owner && !independentCadence) break;
       }
@@ -319,7 +327,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         const sched = head.schedule;
         if (sched.duration !== undefined) {
           if (duration) return;
-          duration = true;
+          duration = !member.groupBound;
         } else if (sched.dayOfWeek) {
           if (days) return;
           days = true;
@@ -396,6 +404,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
               s.head.route && !valence.site && !head.dose)) return;
       }
       at = end;
+      if (member.groupBound) break;
       // Close a governed list inside the argument with its real
       // coordinator. An alternative is still a separate choice.
       if (unify && head.schedule?.dayOfWeek) {
@@ -457,11 +466,18 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       else if (step && opensMember(sign.span.end))
         kind = !step.implicit ? "sequence" : link?.implicit ? "adjacent" : "independent";
       else continue;
-      if (relation && kind !== relation && step && !link) break outer;
+      if (kind === "sequence" || kind === "independent") {
+        // Each independent operand establishes its own parallel slots.
+        bounded = calendar = undefined;
+        independentCadence = false;
+      } else if (member.groupBound) return;
       if (marker) return;
       if (relation && kind !== relation) {
         if (kind !== "coordination" && kind !== "alternative" ||
-            relation !== "coordination" && relation !== "alternative") return;
+            relation !== "coordination" && relation !== "alternative") {
+          if (kind === "adjacent" || relation === "adjacent") return;
+          partition = true;
+        }
         mixed = true;
       }
       marker = sign;
@@ -508,8 +524,12 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     }
   }
   const phases = relation === "independent" || relation === "sequence";
-  if ((phases || relation === "adjacent") && at < limit) return;
-  return { members, relation, mixed, end: at };
+  if (!partition && ((phases || relation === "adjacent") && at < limit || members[members.length - 1].groupBound)) return;
+  // Keep every bracketing when links vary inside one coordination.
+  if (partition && members.some((m, i) => m.antecedent || m.openSite ||
+      m.link === "alternative" && members[i + 1]?.link === "coordination" ||
+      m.link === "coordination" && members[i + 1]?.link === "alternative")) return;
+  return { members, relation, mixed, partition, end: at };
 }
 
 /** A signed Site argument identifies its own application even when
@@ -689,15 +709,31 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   const projection = closed ?? measured;
   if (!projection) return;
   const { members, relation, mixed } = projection;
-  const phases = relation === "independent" || relation === "sequence";
+  const partition = lexical?.partition;
+  const phases = partition || relation === "independent" || relation === "sequence";
   let end = projection.end;
   // Each marker takes a complete right operand. A repeated sequence
   // of positions can make that operand a whole additive program.
   // Without alignment, preserve every bracketing of the mixed links.
-  const width = closed && mixed && parallelPositions(members.length,
+  const width = closed && mixed && !partition && parallelPositions(members.length,
     i => members[i].link === "alternative", i => members[i].time!.synsem.head.schedule);
   if (width) for (let i = 0; i < members.length; i++) {
     members[i].programEnd = members[i - i % width + width - 1].end;
+  }
+  if (partition) {
+    // Even on the fully observed agenda a step requires its whole
+    // right operand. Require the exact Course on all its members.
+    let stop = end, bound: HpsgSign | undefined;
+    for (let i = members.length - 1; i >= 0; i--) {
+      const m = members[i];
+      if (m.groupBound) bound = m.groupBound;
+      m.sharedBound = bound;
+      if (m.link === "sequence" || m.link === "independent") {
+        m.programEnd = stop;
+        stop = m.marker!.span.start;
+        bound = undefined;
+      }
+    }
   }
   let targeted = false, localEnd = end;
   // A position-selecting Action needs the complete list of recipients,
@@ -717,6 +753,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   }
   for (const member of members) {
     if (member.marker) tails[member.marker.span.start] = member;
+    if (member.groupBound) cells[member.groupBound.span.start] = member;
     if (member.openSite) {
       for (let i = member.start; i < member.end; i++) cells[i] = member;
     } else if (closed) for (const d of member.daughters) cells[d.span.start] = member;
@@ -793,6 +830,18 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           if (!local) return;
         }
         if (operands) {
+          // Reduce each homogeneous coordination before the next
+          // independent or sequential marker selects its operand.
+          // Only the outer relations remain on the agenda.
+          if (partition && (member.link === "alternative" || member.link === "coordination")) {
+            const pending = utterance.combine(context, member.marker!, local);
+            local = pending && utterance.combine(context, operands.pop()!, pending);
+            if (!local) return;
+            if (member.groupBound) {
+              local = utterance.combine(context, local, member.groupBound);
+              if (!local) return;
+            }
+          }
           operands.push(local);
           continue;
         }
@@ -883,10 +932,12 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       const tail = tails[start];
       if (domain.provisional && mixed && (tail?.antecedent || cells[start]?.antecedent)) return false;
       if (tail) {
+        if (partition && tail.programEnd && right.span.end < tail.programEnd) return false;
         if (!closed && split > tail.start) return right.span.end <= tail.end;
         return left === tail.marker && right.span.end >= (closed ? tail.end : tail.time!.span.end);
       }
       const next = tails[split];
+      if (partition && next?.programEnd && right.span.end < next.programEnd) return false;
       if (next) return right.type === "utterance-coordination-tail" && right.span.end >= next.end &&
         (!domain.provisional || mixed || competing || left === domain.provisional.signs[0]);
       if (domain.provisional && !cells[start]?.openSite) return false;
@@ -916,6 +967,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
               link.sourceRange.end !== (range?.end ?? tokens[member.start].sourceStart)) return false;
         }
         if (!closed) return fills(member, selected.synsem);
+        if (member.sharedBound && !realizes(member.sharedBound.synsem, selected.synsem, member.owner, true, true)) return false;
         const prior = member.antecedent;
         if (prior) {
           const previous = course.members[position - 1];
