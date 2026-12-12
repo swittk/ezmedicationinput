@@ -50,6 +50,8 @@ import { intrinsicActionDirective, preserveSelectedActionOrigin, publishSelected
 
 export type EventRelation = "before" | "after" | "with" | "without";
 export interface HpsgEventNominal {
+  /** The noun is a MealState, but the complete modified phrase has no registered meaning. */
+  modifiedMealState?: true;
   start: number;
   end: number;
   kind: "qualified-meal" | "event" | "substance" | "material" | "activity" | "opaque";
@@ -963,7 +965,8 @@ function selectionSynsem(context: HpsgClauseContext, selection: HpsgEventSelecti
 
 function eventMother(context: HpsgClauseContext, acceptMother: HpsgMotherAcceptance | undefined,
   left: HpsgSign, right: HpsgSign,
-  type: HpsgType, syntax: HpsgEventSyntax, headSide: "left" | "right" = "left"): HpsgSign | undefined {
+  type: HpsgType, syntax: HpsgEventSyntax | { kind: "meal-qualifier"; nominal: HpsgEventNominal },
+  headSide: "left" | "right" = "left"): HpsgSign | undefined {
   // A material accompaniment has no temporal offset slot. Its nominal
   // may still own a quantity, and a separate Duration can govern the course.
   if (syntax.kind === "phrase") for (const daughter of syntax.selection.daughters) {
@@ -997,7 +1000,11 @@ function eventMother(context: HpsgClauseContext, acceptMother: HpsgMotherAccepta
         daughters.some(daughter => daughter.quantity?.minutes !== first?.minutes ||
           daughter.quantity?.bound !== first?.bound)) return undefined;
   }
-  const synsem: HpsgSynsem = syntax.kind === "phrase" ? selectionSynsem(context, syntax.selection)
+  const synsem: HpsgSynsem = syntax.kind === "meal-qualifier" ? {
+    head: left.synsem.head, cont: { ...left.synsem.cont, eventSyntax: undefined },
+    valence: { ...left.synsem.valence, instructions: [{ attachment: "administration",
+      text: source(context, syntax.nominal.start, syntax.nominal.end) }] }
+  } : syntax.kind === "phrase" ? selectionSynsem(context, syntax.selection)
     : { head: {}, valence: {}, cont: { eventSyntax: syntax } };
   const requirements = [...(left.synsem.nonlocal?.scopeRequirements ?? []),
     ...(right.synsem.nonlocal?.scopeRequirements ?? [])];
@@ -1009,7 +1016,8 @@ function eventMother(context: HpsgClauseContext, acceptMother: HpsgMotherAccepta
   if (!fs) return undefined;
   const tokens = left.tokens.concat(right.tokens), consumedTokenIndices = tokens.map(token => token.index);
   return { type, synsem, fs, tokens, span: { start: left.span.start, end: right.span.end },
-    construction: { kind: type === "event-coordination-phrase" ? "coordination" : "head-complement",
+    construction: { kind: syntax.kind === "meal-qualifier" ? "head-adjunct"
+        : type === "event-coordination-phrase" ? "coordination" : "head-complement",
       operation: "unify", headSide, leftType: left.type, rightType: right.type },
     consumedTokenIndices, evidence: [...left.evidence, ...right.evidence, {
       rule: "hpsg.cx.event." + syntax.kind, tokenIndices: consumedTokenIndices,
@@ -1836,7 +1844,9 @@ function combineEventNonHeadNominal(
           ...(r.nominal.event ? { event: { ...r.nominal.event, length: right.span.end - left.span.start } } : {}) }
         : { start: left.span.start, end: right.span.end, lead: normalizeTokenLower(left.tokens[0]),
           kind: r.nominal.kind === "substance" || r.nominal.kind === "material"
-            ? r.nominal.kind : "qualified-meal", specificity: 2 };
+            ? r.nominal.kind : "qualified-meal", specificity: 2,
+          ...(r.nominal.modifiedMealState || r.nominal.argument?.role === AdviceArgumentRole.MealState
+            ? { modifiedMealState: true as const } : {}) };
       return eventMother(context, acceptMother, left, right, "event-nominal-phrase", { kind: "nominal", nominal }, "right");
     }
     if (l.kind === "connector" && (r.kind === "nominal" || r.kind === "phrase" || r.kind === "head"))
@@ -1966,6 +1976,18 @@ function combineEventNonHeadNominal(
       qualified.immediateBase = immediatePhrase.selection;
       return eventMother(context, acceptMother, left, right, "event-complement-phrase", {
         kind: "phrase", selection: qualified });
+    }
+    // A modified meal nominal without a complete lexical reading is
+    // opaque. The preceding meal still supplies its own timing, while
+    // the whole nominal remains uncoded on this administration.
+    if (l.kind === "phrase" && l.selection.kind === "complement" &&
+        l.selection.representation === "schedule" && r.kind === "nominal" && r.nominal.modifiedMealState) {
+      const d = l.selection.daughters[0];
+      if (d.nominal.event && (d.relation === "before" || d.relation === "after") &&
+          MEAL_TIMING_BY_RELATION.get("with")?.has(d.nominal.event.timing)) {
+        return eventMother(context, acceptMother, left, right, "clause-sign",
+          { kind: "meal-qualifier", nominal: r.nominal });
+      }
     }
     // Clinical meal shorthand coordinates adjacent nominal daughters under
     // one overt relation: PC breakfast lunch dinner. A non-meal event closes
