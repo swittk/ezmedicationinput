@@ -4,8 +4,11 @@ import { calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, getIn
   toFhirR5Dosages } from "../src";
 import type { MedicationConditionEvaluator } from "../src/types";
 
-it("keeps the administration weekdays separate from a later guarded Time with a registered provider", () => {
-  const source = "Take 1 tablet by mouth at bedtime and in the morning on Tuesdays and Thursdays, " +
+it.each([
+  ["keeps the administration weekdays separate from a later guarded Time with a registered provider", ","],
+  ["keeps the administration weekdays separate from an unmarked guarded Time with a registered provider", ""]
+])("%s", (_title, marker) => {
+  const source = "Take 1 tablet by mouth at bedtime and in the morning on Tuesdays and Thursdays" + marker + " " +
     "hold the morning dose on Tuesday if dizzy.";
   const from = "2027-01-04T00:00:00Z";
   const query = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day,
