@@ -13768,7 +13768,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   const { tokens, limit } = context;
   const members: { start: number; end: number; head: HpsgSign; amount: HpsgSign; guards: HpsgSign[];
     choice?: HpsgSign; elapsed?: HpsgSign }[] = [];
-  let choices = 0, overlapping = false;
+  let choices = 0, overlapping = false, measuredDirectives = 0;
   let start = 0;
   while (start < limit) {
     const guards: HpsgSign[] = [];
@@ -13849,6 +13849,16 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       }
       end++;
     }
+    // The directive and its enclosed Method must select the same
+    // Time. A following cadence outside the Action is no such witness.
+    if (other && !choice && guards.every(g => g.synsem.valence.instructionCondition?.clinicalGuard) &&
+        other.predicate.lemma === action.predicate.lemma && action.span.start === tokens[body].sourceStart &&
+        other.span.start === tokens[body - 1].sourceStart && end > amount.span.end &&
+        action.span.end > tokens[end - 1].sourceStart && action.args.some(time =>
+          time.role === AdviceArgumentRole.Time && time.span && time.span.start >= tokens[amount.span.end].sourceStart &&
+          other.args.some(arg => arg.role === time.role && arg.span?.start === time.span!.start &&
+            arg.span.end === time.span!.end && arg.relation === time.relation && arg.normalized === time.normalized)))
+      measuredDirectives++;
     // Keep all competing readings inside the local chart. A complete
     // headless Time must be available up to this independent boundary.
     if (choice && !starts[choice.span.end]?.some(row =>
@@ -13891,6 +13901,21 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
           if (sign.span.end === end) elapsed = sign;
           continue;
         }
+        // Keep a bare numeric Amount in local competition with the
+        // terminal Duration only when both heads own that entire nominal.
+        if (!choice && other && index >= amount.span.end && sign.type === "dose-sign" &&
+            h.dose?.value !== undefined && !h.dose.unit && !h.dose.actionBinding &&
+            !h.dose.range && !h.dose.comparator && sign.span.end < end &&
+            starts[index]?.some(row => {
+              const nominal = row.sign, duration = nominal?.synsem.valence.nominalArgument;
+              return nominal?.type === "procedure-duration-sign" && nominal.span.end === end &&
+                duration?.role === AdviceArgumentRole.Duration && duration.quantity?.value === h.dose!.value &&
+                duration.span?.start === tokens[index].sourceStart && duration.span.end === tokens[end - 1].sourceEnd &&
+                action.args.indexOf(duration) >= 0 && other.args.some(arg =>
+                  arg.role === duration.role && arg.span?.start === tokens[index].sourceStart &&
+                  arg.span.end === tokens[end - 1].sourceEnd && arg.quantity?.value === h.dose!.value &&
+                  arg.quantity?.unit === duration.quantity?.unit);
+            })) continue;
         if (index >= amount.span.end && (!onlyDefinedFields(h, ["route", "schedule"]) ||
             !onlyDefinedFields(cont, ["clauseKind", "eventSyntax", "eventSelections"]) ||
             !onlyDefinedFields(valence, ["site", "temporal", "instructions"]) ||
@@ -13915,7 +13940,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     start = soleGuardLeaf(starts, end)!.span.end;
     if (start === limit) return;
   }
-  if (members.length < 2 || overlapping && !choices) return;
+  if (members.length < 2 || overlapping && !choices && measuredDirectives !== members.length) return;
   const indications = !members[0].guards[0].synsem.valence.instructionCondition!.clinicalGuard;
   if (!choices && members.some(arm => !arm.guards[0].synsem.valence.instructionCondition!.clinicalGuard !== indications)) return;
   const localEnd = new Int32Array(limit), completeEnds = new Uint8Array(limit + 1);
@@ -13924,7 +13949,9 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     localEnd.fill(arm.end, arm.start, arm.end);
     completeEnds[arm.end] = 1;
     if (arm.start) localEnd[arm.start - 1] = -arm.end;
-    if (choices) continue;
+    // With competing heads the complete local chart must decide
+    // whether the delimiter or its directive owns the measured object.
+    if (choices || overlapping) continue;
     const route = soleGuardLeaf(starts, arm.amount.span.end);
     const hasRoute = route && scalarFields(route) === ScalarField.Route && !route.synsem.head.route?.attachmentClass;
     const eventStart = hasRoute ? route.span.end : arm.amount.span.end;
@@ -13945,7 +13972,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   // A local maximum is sufficient only after every complete alternative
   // proves the same closed Action, Event and bound. Otherwise the chart
   // resumes the unrestricted joins with all competing readings intact.
-  const bounded = !grounded && !choices && !indications && members.every(arm => {
+  const bounded = !grounded && !choices && !overlapping && !indications && members.every(arm => {
     const nominal = arm.elapsed, duration = nominal?.synsem.valence.nominalArgument;
     if (!nominal || !duration?.quantity?.unit || duration.quantity.value === undefined ||
         duration.quantity.range || duration.quantity.comparator || nominal.span.start <= arm.amount.span.end ||
@@ -14123,7 +14150,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
               item.sourceRange.start !== (branch ? tokens[choice!.span.end].sourceStart : start) ||
               item.sourceRange.end !== tokens[(!branch && choice ? choice.span.start : arm.end) - 1].sourceEnd ||
               guard.targetEnd > item.sourceRange.end) return false;
-          if (choices && (binding.preparation || guard.sourceStart !== start ||
+          if ((choices || overlapping) && (binding.preparation || guard.sourceStart !== start ||
               guard.targetStart !== origin.span.start || guard.targetEnd !== item.sourceRange.end)) return false;
           // An overt PRN has its own source range. Require the same
           // predicate and its actual selected Action, not a second
