@@ -108,6 +108,7 @@ const DEFAULT_ACTIONS = (source.actions as ActionSource[]).map(normalizeDefiniti
 const DEFAULT_BY_CODE = new Map<string, MedicationInstructionActionDefinition>();
 const DEFAULT_BY_ALIAS = new Map<string, MedicationInstructionActionDefinition>();
 const DEFAULT_SEPARABLE_BY_LEAD = new Map<string, Map<string, MedicationInstructionActionDefinition>>();
+const DEFAULT_SEQUENCE_BY_ALIAS = new Map<string, MedicationInstructionActionDefinition>();
 const DEFAULT_SPAN_BY_LEAD = new Map<string, number>();
 const DEFAULT_BY_METHOD = new Map<string, Map<string, MedicationInstructionActionDefinition>>();
 
@@ -156,7 +157,20 @@ function indexMethodCoding(coding: FhirCoding | undefined, definition: Medicatio
 
 let defaultActionSurfaceLength = 0;
 
+// Phrase candidates have canonical, spaced source and contiguous source
+// spellings. Index the first word of the two spaced forms at declaration
+// time. A sequence alias contributes reach but never a bare imperative.
+function indexActionWords(term: string): void {
+  const words = term.split(" ");
+  if ((DEFAULT_SPAN_BY_LEAD.get(words[0]) ?? 0) < words.length) DEFAULT_SPAN_BY_LEAD.set(words[0], words.length);
+}
+
 for (const definition of DEFAULT_ACTIONS) {
+  for (const alias of definition.sequenceAliases ?? []) {
+    const term = normalizeActionSurface(alias);
+    if (!DEFAULT_SEQUENCE_BY_ALIAS.has(term)) DEFAULT_SEQUENCE_BY_ALIAS.set(term, definition);
+    indexActionWords(term);
+  }
   DEFAULT_BY_CODE.set(definition.code, definition);
   for (const alias of definition.separableAliases ?? []) {
     const lead = normalizeActionSurface(alias.lead);
@@ -179,13 +193,7 @@ for (const definition of DEFAULT_ACTIONS) {
     defaultActionSurfaceLength = Math.max(defaultActionSurfaceLength, normalized.length);
     if (normalized && !DEFAULT_BY_ALIAS.has(normalized)) {
       DEFAULT_BY_ALIAS.set(normalized, definition);
-      const words = normalized.split(" ");
-      // The lookup already supplies four for an absent stock lead.
-      if (words.length > 4) {
-        DEFAULT_SPAN_BY_LEAD.set(words[0], Math.max(
-          DEFAULT_SPAN_BY_LEAD.get(words[0]) ?? 4, words.length
-        ));
-      }
+      indexActionWords(normalized);
     }
   }
 }
@@ -260,7 +268,7 @@ function actionPostings(map: CustomActionMap) {
 export function medicationInstructionActionSpanLimit(
   lead: string, options?: ParseOptions, tokens?: readonly LexToken[], start = 0
 ): number {
-  let limit = DEFAULT_SPAN_BY_LEAD.get(lead) ?? 4;
+  let limit = Math.max(4, DEFAULT_SPAN_BY_LEAD.get(lead) ?? 0);
   const map = options?.instructionActionMap;
   if (!map) return limit;
   const { ordinary, compact } = actionPostings(map);
@@ -274,6 +282,38 @@ export function medicationInstructionActionSpanLimit(
     if (cursor?.terminal && i + 1 - start > limit) limit = i + 1 - start;
   }
   return limit;
+}
+
+/** Intersect the declared search span with what the actual lexer tokens
+ * can spell. The authored compact spelling ends at the first source gap.
+ * A canonical or spaced candidate needs a declared first word and consumes
+ * at least one word per token. Keep the full range for a collapsed word. */
+export function actionPhraseSpan(
+  lead: string, options: ParseOptions | undefined, tokens: readonly LexToken[], start: number, end: number
+): number {
+  const limit = Math.min(medicationInstructionActionSpanLimit(lead, options, tokens, start), Math.min(end, tokens.length) - start);
+  if (limit < 1 || !tokens[start]) return 0;
+  const source = tokens[start].original;
+  if (!lead || !source || /[{}\s]/.test(lead) || /[{}\s]/.test(source)) return limit;
+  const first = lead.toLowerCase(), authored = source === lead ? first : source.toLowerCase();
+  let words = DEFAULT_SPAN_BY_LEAD.get(first) ?? 0;
+  if (authored !== first) words = Math.max(words, DEFAULT_SPAN_BY_LEAD.get(authored) ?? 0);
+  if (options?.instructionActionMap) {
+    const custom = actionPostings(options.instructionActionMap).ordinary.maxLead;
+    words = Math.max(words, custom.get(first) ?? 0, custom.get(authored) ?? 0);
+  }
+  if (words >= limit) return limit;
+  let contiguous = 1;
+  while (contiguous < limit && tokens[start + contiguous - 1].sourceEnd === tokens[start + contiguous].sourceStart)
+    contiguous++;
+  if (!words) return contiguous > 1 ? contiguous : 0;
+  // A longer spelling would need all of the first words + 1 tokens.
+  // Braces, spaces and stripped stops can leave a token with no word.
+  for (let i = 1; i <= words; i++) {
+    const token = tokens[start + i];
+    if (/^[{}\s]*$/.test(token.original) || /^[.{}\s]*$/.test(token.canonical ?? token.lower)) return limit;
+  }
+  return Math.max(words, contiguous);
 }
 
 export function normalizeActionSurface(value: string): string {
@@ -617,12 +657,7 @@ export function resolveMedicationInstructionSequenceAction(
   const map = options?.instructionActionMap;
   const row = map && actionPostings(map).sequence.get(target);
   if (row) return normalizeCustomDefinition(row.surface, row.input);
-  for (const definition of DEFAULT_ACTIONS) {
-    if ((definition.sequenceAliases ?? []).some((alias) => normalizeActionSurface(alias) === target)) {
-      return definition;
-    }
-  }
-  return undefined;
+  return DEFAULT_SEQUENCE_BY_ALIAS.get(target);
 }
 
 type CustomSeparableActionIndex = Map<string, Map<string, {

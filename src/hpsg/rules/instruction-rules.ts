@@ -52,6 +52,7 @@ import {
 import { mapIntervalUnit } from "../timing-lexicon";
 import {
   ACTION_COORDINATED_DIRECTIVE_PREFIXES,
+  DIRECTIVES_BY_FIRST,
   NEGATIVE_COORDINATION_MARKERS,
   ACTION_DIRECTIVE_SUBJECTS,
   coordinationConnectorKind,
@@ -2667,7 +2668,10 @@ function opaqueSourceInstruction(context: HpsgClauseContext, tokens: Token[], se
 function opaqueNegativeDirective(
   context: HpsgClauseContext, start: number, separators: Token[]
 ): HpsgSign | undefined {
-  for (const prefix of ACTION_COORDINATED_DIRECTIVE_PREFIXES) {
+  const first = context.tokens[start];
+  const prefixes = first && DIRECTIVES_BY_FIRST.get(normalizeTokenLower(first));
+  if (!prefixes) return;
+  for (const prefix of prefixes) {
     if (prefix.requiresCoordination || prefix.complement || prefix.polarity !== AdvicePolarity.Negate) continue;
     const head = tokensAvailable(context, start, prefix.parts.length + 1);
     if (!head || !prefix.parts.every((part, index) => normalizeTokenLower(head[index]) === part)) continue;
@@ -3000,7 +3004,7 @@ function matchLicensedInstructionBody(
       selectedActionValenceAt(context, firstBodyToken.sourceStart, firstBodyToken.sourceEnd)?.complements
         .find(complement => complement.span?.start === firstBodyToken.sourceStart &&
           firstBodyToken.sourceEnd <= complement.span.end)?.span?.end;
-    const opaqueNegative = opaqueBody && ACTION_COORDINATED_DIRECTIVE_PREFIXES.some(prefix => {
+    const opaqueNegative = opaqueBody && DIRECTIVES_BY_FIRST.get(firstBodyLower)?.some(prefix => {
       if (prefix.requiresCoordination || prefix.complement || prefix.polarity !== AdvicePolarity.Negate) return false;
       const prefixTokens = tokensAvailable(context, bodyStart, prefix.parts.length);
       return Boolean(prefixTokens &&

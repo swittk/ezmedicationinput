@@ -53,7 +53,7 @@ import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAda
 import { joinLocalizedTokens, medicationDoseSlotNominalLabels, recurringEventLabels } from "./locale-realization";
 import {
   BODY_SITE_LOCATIVE_RELATION_ALIASES,
-  BODY_SITE_LOCATIVE_RELATION_PHRASES,
+  BODY_SITE_LOCATIVE_RELATION_TOKEN_PARTS,
   relationHasGrammarFeature,
   getAdviceRelationCanonicalSetByGrammarFeature,
   relationHasSemanticClass,
@@ -71,6 +71,7 @@ import {
   DURATION_LEAD_TOKENS,
   ACTION_DIRECTIVE_PREFIXES,
   ACTION_COORDINATED_DIRECTIVE_PREFIXES,
+  DIRECTIVES_BY_FIRST,
   ACTION_DIRECTIVE_SUBJECTS,
   NEGATIVE_ACTION_DIRECTIVE_LEADS,
   ACTION_SEQUENCE_MARKERS, guardConsequentPrefixAt,
@@ -148,7 +149,7 @@ import {
   resolveMedicationInstructionSequenceAction,
   resolveMedicationInstructionSeparableAction,
   hasMedicationInstructionSeparableActionLead,
-  medicationInstructionActionSpanLimit
+  actionPhraseSpan
 } from "./instruction-action-terminology";
 import {
   AdviceArgument,
@@ -281,7 +282,7 @@ function actionCandidateIsAnchoredSiteModifier(
 function actionCandidateIsPerPeriodGrammar(parts: Lexeme[], index: number): boolean {
   const current = parts[index];
   const next = parts[index + 1];
-  const previous = parts.slice(index - 1, index)[0];
+  const previous = parts[index - 1];
   return Boolean(
     current && next && previous &&
     key(current) === "attach" && key(next) === "day" && key(previous) === "times"
@@ -357,7 +358,7 @@ export function actionMatchAt(
   // A matched prefix already owns its final token, including relation-shaped words.
   const governingRelation = previous && index !== directivePrefixEnd
     ? resolveActionRelationSurface(key(previous)) : undefined;
-  const maxSpan = Math.min(medicationInstructionActionSpanLimit(key(current), options, parts, index), endExclusive - index);
+  const maxSpan = actionPhraseSpan(key(current), options, parts, index, endExclusive);
   const afterSequence = Boolean(previous && ACTION_SEQUENCE_MARKERS.has(key(previous)));
   for (let length = maxSpan; length >= 1; length -= 1) {
     const candidates = actionPhraseCandidates(parts, index, length);
@@ -1326,25 +1327,20 @@ function pushArgument(args: AdviceArgument[], argument: AdviceArgument | undefin
   )) args.push(argument);
 }
 
-const BODY_SITE_LOCATIVE_RELATION_TOKEN_PARTS = Array.from(
-  BODY_SITE_LOCATIVE_RELATION_PHRASES.keys(),
-  (phrase) => phrase.split(/\s+/u).filter(Boolean)
-);
-
 function tokenBelongsToBodySiteRelationPhrase(
   parts: Lexeme[],
   index: number,
   start: number,
   endExclusive: number
 ): boolean {
-  const tokenKey = key(parts.slice(index, index + 1)[0]);
+  const tokenKey = key(parts[index]);
   for (const phraseParts of BODY_SITE_LOCATIVE_RELATION_TOKEN_PARTS) {
     for (let position = 0; position < phraseParts.length; position += 1) {
       if (phraseParts[position] !== tokenKey) continue;
       const phraseStart = index - position;
       if (phraseStart < start || phraseStart + phraseParts.length > endExclusive) continue;
       if (phraseParts.every((part, offset) =>
-        key(parts.slice(phraseStart + offset, phraseStart + offset + 1)[0]) === part
+        key(parts[phraseStart + offset]) === part
       )) return true;
     }
   }
@@ -5234,7 +5230,7 @@ function directivePrefixMatches(parts: Lexeme[], index: number, prefix: (typeof 
 /** Omitted affirmative heads can only be shared across a licensed
  * negative prefix followed by a locative, never an explicit second verb. */
 export function negativeLocativeAt(parts: Lexeme[], start: number) {
-  for (const prefix of ACTION_COORDINATED_DIRECTIVE_PREFIXES) {
+  for (const prefix of DIRECTIVES_BY_FIRST.get(key(parts[start])) ?? []) {
     if (!prefix.requiresCoordination || prefix.polarity !== AdvicePolarity.Negate ||
         !directivePrefixMatches(parts, start, prefix)) continue;
     const relationStart = start + prefix.parts.length;
@@ -5341,10 +5337,10 @@ function prefixedActionAt(
   const productSubject = ACTION_MODAL_DIRECTIVE_LEADS.has(key(parts[index + 1])) &&
     resolveMedicationInstructionConcept(key(parts[index]), options)?.code === "product";
   const prefixStart = productSubject || ACTION_DIRECTIVE_SUBJECTS.has(key(parts[index])) ? index + 1 : index;
-  const prefixes = coordinated || ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1])) ||
-      LIST_SEPARATORS.has(key(parts[index - 1]))
-    ? ACTION_COORDINATED_DIRECTIVE_PREFIXES : ACTION_DIRECTIVE_PREFIXES;
-  for (const prefix of prefixes) {
+  const prefixes = DIRECTIVES_BY_FIRST.get(key(parts[prefixStart]));
+  if (prefixes) for (const prefix of prefixes) {
+    if (prefix.requiresCoordination && !coordinated && !ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1])) &&
+        !LIST_SEPARATORS.has(key(parts[index - 1]))) continue;
     if (!directivePrefixMatches(parts, prefixStart, prefix)) continue;
     const complementStart = prefixStart + prefix.parts.length;
     let actionIndex = prefix.complement === "contact-clause"

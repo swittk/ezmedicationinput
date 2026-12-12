@@ -361,25 +361,22 @@ export const DOSE_DIVISION_MODIFIERS = setOf(source.doseDivisionModifiers);
 export const DOSE_DIVISION_PARTICIPLES = setOf(source.doseDivisionParticiples);
 export const DOSE_DIVISION_NOUNS = setOf(source.doseDivisionNouns);
 export const DOSE_ADDITIVE_QUANTITY_CONNECTORS = setOf(source.doseAdditiveQuantityConnectors);
-export const DOSE_TOTAL_NOMINAL_PREFIXES: ReadonlyMap<string, readonly (readonly string[])[]> = (() => {
-  const byFirst = new Map<string, string[][]>();
-  for (const prefix of fixedLexicalDoseTotalNominalPrefixes) {
-    const candidates = byFirst.get(prefix[0]);
-    if (candidates) candidates.push(prefix);
-    else byFirst.set(prefix[0], [prefix]);
+/** Ordered alternatives for a lexical lead. The consuming rule retains
+ * the full declaration and decides its grammar and boundary licenses. */
+function byFirstToken<T>(values: readonly T[], first: (value: T) => string): ReadonlyMap<string, readonly T[]> {
+  const result = new Map<string, T[]>();
+  for (const value of values) {
+    const token = first(value);
+    const group = result.get(token);
+    if (group) group.push(value);
+    else result.set(token, [value]);
   }
-  return byFirst;
-})();
+  return result;
+}
+
+export const DOSE_TOTAL_NOMINAL_PREFIXES = byFirstToken(fixedLexicalDoseTotalNominalPrefixes, parts => parts[0]);
 export const PAIRED_DOSE_SCOPE_MARKERS = source.pairedDoseScopeMarkers;
-export const DOSE_PER_TARGET_NOMINAL_PREFIXES: ReadonlyMap<string, readonly (readonly string[])[]> = (() => {
-  const byFirst = new Map<string, string[][]>();
-  for (const prefix of fixedLexicalDosePerTargetNominalPrefixes) {
-    const candidates = byFirst.get(prefix[0]);
-    if (candidates) candidates.push(prefix);
-    else byFirst.set(prefix[0], [prefix]);
-  }
-  return byFirst;
-})();
+export const DOSE_PER_TARGET_NOMINAL_PREFIXES = byFirstToken(fixedLexicalDosePerTargetNominalPrefixes, parts => parts[0]);
 export const DOSE_FRACTION_ARTICLES = setOf(source.doseFractionArticles);
 export const DOSE_NUMBER_WORDS = new Map<string, number>(
   numberEntries(source.doseNumberWords as Record<string, number>)
@@ -751,6 +748,7 @@ const actionDirectivePrefixes = source.actionDirectivePrefixes.map((prefix) => (
   requiresCoordination: prefix.requiresCoordination === true,
   complement: prefix.complement as "activity" | "contact-clause" | undefined
 }));
+export const DIRECTIVES_BY_FIRST = byFirstToken(actionDirectivePrefixes, prefix => prefix.parts[0]);
 export const ACTION_DIRECTIVE_PREFIXES = actionDirectivePrefixes.filter(prefix => !prefix.requiresCoordination);
 /** The same registered directive subject/prefix owns the consequent boundary
  * for intrinsic condition daughters and the compatibility guard reader. */
