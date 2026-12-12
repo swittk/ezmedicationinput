@@ -931,7 +931,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         // select the continuation, or the complete prefix may do so.
         // Neither attachment is made here. Failure of the full source
         // proof releases both operands through ordinary chart rewind.
-        if (root && members[i].end === end && end < limit && relation !== "adjacent") {
+        if (root && members[i].end === end && end < limit) {
           domain.provisional = { signs: [root, local], supplies, discard() { domain.provisional = undefined; } };
           return;
         }
@@ -1030,6 +1030,10 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (next) return right.type === "utterance-coordination-tail" &&
         (right.span.end >= next.end || next === final && precedesTime(right.span.end)) &&
         (!domain.provisional || mixed || competing || left === domain.provisional.signs[0]);
+      // An unmarked last dose can take a following qualifier before
+      // meeting the prefix, just as an explicit tail can.
+      if (domain.provisional && relation === "adjacent" && split === final.start &&
+          left === domain.provisional.signs[0]) return right.span.end >= end;
       if (domain.provisional && !cells[start]?.openSite) return false;
       return right.span.end <= (cells[start]?.end ?? -1);
     },
