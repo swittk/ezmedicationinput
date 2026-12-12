@@ -944,6 +944,40 @@ function scopedSafetyInstruction(sign: HpsgSign): boolean {
   return actions.every(frame => scopes.some(scope => scope.condition.frames.indexOf(frame) >= 0)) &&
     selectedDirectiveClosure(sign).closed;
 }
+/** An Action that inherits negation must share the recipients of the
+ * predicate that supplied it. Count each selected origin at most once per
+ * recipient, even when a lexical occurrence appears in several relations. */
+function sharedProhibitionsAgree(members: readonly HpsgUtteranceMember[]): boolean {
+  if (!members.some(m => m.synsem.valence.instructionCoordinations?.length &&
+      m.synsem.valence.instructionActions?.some(a => a.polaritySource === "shared"))) return true;
+  const counts = new Map<AdviceFrame, { last: number; count: number }>();
+  const pairs = new Map<AdviceFrame, { left: AdviceFrame; last: number; count: number }>();
+  for (let i = 0; i < members.length; i++) {
+    const { instructionActions: actions, instructionCoordinations: edges } = members[i].synsem.valence;
+    if (!actions) continue;
+    for (const action of actions) {
+      if (action.force !== AdviceForce.Warning || action.polarity !== AdvicePolarity.Negate) continue;
+      const origin = selectedActionOrigin(action), prior = counts.get(origin);
+      if (!prior) counts.set(origin, { last: i, count: 1 });
+      else if (prior.last !== i) { prior.last = i; prior.count++; }
+    }
+    if (!edges) continue;
+    const selected = selectedActionOccurrences(actions);
+    for (const edge of edges) {
+      const right = selected.current(edge.right);
+      if (right?.polaritySource !== "shared") continue;
+      const left = selected.current(edge.left);
+      if (left?.force !== AdviceForce.Warning || left.polarity !== AdvicePolarity.Negate) continue;
+      const head = selectedActionOrigin(left), tail = selectedActionOrigin(right), prior = pairs.get(tail);
+      if (!prior) pairs.set(tail, { left: head, last: i, count: 1 });
+      else if (prior.left !== head) return false;
+      else if (prior.last !== i) { prior.last = i; prior.count++; }
+    }
+  }
+  for (const [right, pair] of pairs)
+    if (counts.get(pair.left)?.count !== pair.count || counts.get(right)?.count !== pair.count) return false;
+  return true;
+}
 function sharedProhibition(sign: HpsgSign): boolean {
   const { valence, head, cont } = sign.synsem;
   const actions = valence.instructionActions, edges = valence.instructionCoordinations;
@@ -6706,7 +6740,13 @@ function fuseTimedMembers(
   const sharedAmount = from && to && from.start === to.start && from.end === to.end;
   // Two saturated governors do not share one Amount just because their
   // quantities agree. Keep each selected Action with its own Time.
-  if (!sharedAmount && distinctMeasuredAdministrations(a, b)) return undefined;
+  // Once a warning has selected separate Dose occurrences, collapsing
+  // their Times would also collapse the recipients of that very warning.
+  if (!sharedAmount && (distinctMeasuredAdministrations(a, b) ||
+      from && to && a.valence.instructionActions?.some(action =>
+        action.force === AdviceForce.Warning && action.polarity === AdvicePolarity.Negate &&
+        b.valence.instructionActions?.some(other => selectedActionOrigin(other) === selectedActionOrigin(action)))))
+    return undefined;
   if ((left.choice || right.choice) && !sharedAmount ||
       !sameFields(a.head.dose, b.head.dose, AMOUNT_SOURCE) ||
       !compatibleMethod ||
@@ -7270,6 +7310,7 @@ function composeUtteranceDaughters(
   value: HpsgUtterance, context: HpsgClauseContext, completeSource = false
 ): HpsgUtterance | undefined {
   if (completeSource) {
+    if (value.members.length > 1 && value.adjuncts && !sharedProhibitionsAgree(value.members)) return undefined;
     value = closeAdditionSequenceAmounts(value, context);
     const amounts = closeSequenceAmounts(value);
     if (!amounts) return;
@@ -8754,9 +8795,9 @@ function closeRelativeDayTransitions(value: HpsgUtterance, context: HpsgClauseCo
   }
   return changed ? Object.assign({}, value, { members }) : value;
 }
-/** A conditional constituent selects its actual authored clause daughters.
+/** A scoped constituent selects its actual authored clause daughters.
  * Ordinary timing coordination can remain a single administration elsewhere. */
-function conditionalDaughters(value: HpsgUtterance): HpsgUtterance {
+function scopedDoseDaughters(value: HpsgUtterance): HpsgUtterance {
   const members: HpsgUtteranceMember[] = [], links: HpsgUtteranceLink[] = [];
   const starts: number[] = [], ends: number[] = [];
   let changed = false;
@@ -9565,7 +9606,7 @@ function join(
   if (connective.kind === "sequence" && next.synsem.cont.regimenAdjustment === "replace-target" &&
       next.synsem.head.dose && !next.choice)
     leftValue = refineEventCalendarMembers(leftValue, context, undefined, next);
-  const a = connective.condition ? conditionalDaughters(leftValue) : leftValue;
+  const a = connective.condition ? scopedDoseDaughters(leftValue) : leftValue;
   let continued = false;
   if ((connective.kind === "coordination" || connective.kind === "alternative") && a.adjuncts) {
     const lastIdx = a.members.length - 1;
@@ -9574,7 +9615,7 @@ function join(
       if (scope.alternativeGroup && scope.to === lastIdx) { continued = true; break; }
     }
   }
-  const b = connective.condition || continued ? conditionalDaughters(rightValue) : rightValue;
+  const b = connective.condition || continued ? scopedDoseDaughters(rightValue) : rightValue;
   if (a.pending || connective.kind === "alternative" && !connective.condition && a.kind === "independent") return undefined;
   let candidates: NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number][] | undefined;
   if (connective.condition) {
@@ -10812,8 +10853,11 @@ function extend(
   // selects them before its recipient scope closes, just as a conditional
   // branch does; equal Dose values are not one authored occurrence.
   const guard = adjunct.synsem.valence.instructionCondition;
-  if (guard?.predicate && guard.clinicalGuard && guard.clinicalCondition)
-    value = conditionalDaughters(value);
+  // A separate warning scopes over the coordinated administrations.
+  // Preserve each explicitly authored Dose as its own recipient. One
+  // Amount governing several Times remains one recipient.
+  if (guard?.predicate && guard.clinicalGuard && guard.clinicalCondition || markedInstructionWarning(adjunct))
+    value = scopedDoseDaughters(value);
   const anatomical = anatomicalCalendarTargets(adjunct), eventTargets = eventCalendarTargets(adjunct);
   const conditional = pendingConditionalTarget(adjunct.synsem), target = conditional?.conditionTarget;
   const conditionalTargets = target && selectedClockTargetDomains(value, target);
