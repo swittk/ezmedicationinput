@@ -4436,12 +4436,21 @@ export function selectedActionEventsCompatible(
                 isClockTimeArgument(clock) && clock.span && clock.span.end <= event.source.start) return false;
           }
         }
-        if (lead.recurring && last.relation && !last.quantity && !actionLexicalValences.get(origin)?.dose) {
+        if (last.relation && !last.quantity && !actionLexicalValences.get(origin)?.dose) {
           for (let i = 1; i < origin.args.length; i++) {
             const first = origin.args[i - 1], second = origin.args[i];
-            if (!first.authoredPhrase || first.span?.start !== event.source.start || !isLocalRepeatEvent(first) ||
-                second.role !== AdviceArgumentRole.Time || second.relation !== last.relation ||
-                second.span?.end !== event.source.end || first.span.end > second.span.start) continue;
+            // The quantifier can be a separate daughter. A reading
+            // beginning inside the first Time still cannot move the
+            // second Time's governor onto that same nominal.
+            if (!first.authoredPhrase || !first.span || first.span.start > event.source.start ||
+                event.source.start >= first.span.end || !isLocalRepeatEvent(first) ||
+                second.relation !== last.relation || second.span?.end !== event.source.end ||
+                first.span.end > second.span.start) continue;
+            // A coordinated companion also owns its governor and
+            // connective. They cannot coordinate the daypart itself.
+            if (repeatAccompaniment(second) && second.components?.length && event.kind === "coordination" &&
+                lead.relation === second.relation && first.normalized === lead.nominal.event?.timing) return false;
+            if (second.role !== AdviceArgumentRole.Time) continue;
             if (event.daughters.length === 1 && first.normalized === lead.nominal.event?.timing) return false;
             // Attaching the meal governor to the final daypart or
             // distributing it over the list loses its own nominal.
