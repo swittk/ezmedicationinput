@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
 
 it.each([
   ["Wash hands; instill 1 drop into the right eye each morning for 7 days", "right eye", "hands", 7, 1],
@@ -12,7 +12,9 @@ it.each([
   const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC" };
   for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
     JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-    const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+    const stages = importCanonicalCourse(input).stages;
+    const members = stages[0].administrations.slice();
+    for (let i = 1; i < stages.length; i++) members.push(...stages[i].administrations);
     expect(members).toHaveLength(1);
     const member = members[0];
     expect(member.method?.text).toBe("Instill");
@@ -30,6 +32,23 @@ it.each([
     });
     if (count === 10) expect(member.schedule?.recurrence?.courseLength?.value).toBe(5);
     expect(nextDueDoses(input, { ...query, limit: 2 })).toHaveLength(2);
-    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }).totalUnits).toBe(count);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(count);
+  }
+});
+
+it.each([
+  ["Wash the arm and dry the skin, apply to the wound at bedtime.", undefined],
+  ["Wash the arm in the morning and dry the skin, apply to the wound at bedtime.", ["MORN"]]
+] as const)("keeps the application time on its own recipient in %s", (source, earlier) => {
+  const parsed = parseSig(source);
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+    const steps = importCanonicalCourse(input).stages;
+    expect(steps).toHaveLength(1);
+    const members = steps[0].administrations;
+    expect(members).toHaveLength(2);
+    expect(members.map(m => [m.method?.text, m.target?.text, m.schedule?.recurrence?.anchors]))
+      .toEqual([["Wash", "arm", earlier], ["Apply", "wound", ["HS"]]]);
+    expect(members[0].syntax?.instructionGraph?.actions.map(a => a.predicate.lemma)).toEqual(["wash", "dry"]);
   }
 });
