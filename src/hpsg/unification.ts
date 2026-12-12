@@ -2349,23 +2349,59 @@ function localRepeatTime(target: HpsgSynsem, condition: HpsgConditionFeature): A
       target.head.method || target.valence.site || target.valence.prn) return undefined;
   const frame = condition.frames[0], schedule = target.head.schedule;
   if (frame.predicate.semanticClass !== "repeat" || frame.force !== AdviceForce.Sequence ||
-      frame.polarity === AdvicePolarity.Negate || frame.args.length > 1 ||
+      frame.polarity === AdvicePolarity.Negate || frame.args.length > 2 ||
       frame.args.length && frame.args[0].role !== AdviceArgumentRole.Object &&
-        frame.args[0].role !== AdviceArgumentRole.Amount || !schedule?.period || !schedule.periodUnit || schedule.sourceRanges?.length !== 1 ||
+        frame.args[0].role !== AdviceArgumentRole.Amount || !schedule?.period || !schedule.periodUnit || !schedule.sourceRanges?.length ||
       target.valence.instructionActions?.length !== 1 || target.valence.instructionActions[0] !== frame ||
       condition.targetStart !== frame.span.start) return undefined;
   // The selected administration already owns this recurrence.
   // Only a procedural action needs the calendar as its own Time.
   if (conditionTargetIsAdministration(target, condition.frames, condition.sourceEnd <= condition.targetStart))
     return undefined;
-  const span = schedule.sourceRanges[0];
-  if (frame.span.end > span.start || span.end !== condition.targetEnd) return undefined;
+  const temporal = target.valence.temporal;
+  const span = schedule.sourceRanges[0], nominal = frame.args[0], point = frame.args[1];
+  const clock = temporal?.clocks?.length === 1 ? temporal.clocks[0] : undefined;
+  const course = temporal?.durations?.length === 1 ? temporal.durations[0] : undefined;
   const start = Math.min(condition.sourceStart, condition.targetStart);
-  const sourceText = condition.fullText.slice(condition.targetStart - start, span.end - start);
-  const time = selectedCadenceTimeArgument(target, span, frame.args, sourceText.slice(span.start - condition.targetStart));
+  const source = (range: TextRange) => condition.fullText.slice(range.start - start, range.end - start);
+  const sourceText = source({ start: condition.targetStart, end: condition.targetEnd });
+  const time = selectedCadenceTimeArgument(target, span, frame.args, source(span));
   if (!time.quantity && !time.coding) return undefined;
-  return preserveSelectedActionOrigin(frame, { ...frame, args: [...frame.args, time], sourceText,
-    span: { start: frame.span.start, end: span.end } });
+
+  // A point can already be a selected argument, or a clock can
+  // arrive with the cadence. Only that very occurrence can take
+  // both Times. Keep the point's governor off the recurrence.
+  let args: AdviceArgument[];
+  if (point || clock) {
+    if (!nominal?.span || nominal.span.end > span.start) return;
+    const event = point && (isLocalRepeatEvent(point) ||
+      point.role === AdviceArgumentRole.Activity && isRepeatTime(point)) &&
+      target.cont.eventSelections?.find(value => value.owner === frame &&
+        value.arguments?.length === 1 && value.arguments[0] === point);
+    const bound = point && clock?.owner === frame && clock.arguments?.length === 1 &&
+      clock.arguments[0].span?.start === point.span?.start && clock.arguments[0].span?.end === point.span?.end;
+    const open = !point && clock && !clock.owner && !clock.relation && clock.arguments?.length === 1 &&
+      schedule.timeOfDay?.length === 1 && clock.arguments[0];
+    const restriction = event ? event.source : bound || open ? clock?.sourceRange : undefined;
+    const argument = point ?? open;
+    if (!argument || !restriction || restriction.start < nominal.span.end ||
+        span.start < restriction.end && restriction.start < span.end) return;
+    const duration = course?.kind === "duration" && !course.selectedScope && !course.followsCourse &&
+      !course.treatmentOrigin && !course.phaseOrigin && course.relation === AdviceRelation.For &&
+      schedule.duration && schedule.durationUnit ? course.sourceRange : undefined;
+    const tail = duration ?? (open ? restriction : undefined);
+    if (tail ? schedule.sourceRanges.length !== 2 || tail.start !== schedule.sourceRanges[1].start ||
+        tail.end !== schedule.sourceRanges[1].end : schedule.sourceRanges.length !== 1) return;
+    if (Math.max(span.end, restriction.end, duration?.end ?? 0) !== condition.targetEnd) return;
+    args = [nominal, time, argument];
+    if (duration) args.push(procedureDuration(schedule, duration, source(duration), course!.relation));
+  } else {
+    if (schedule.sourceRanges.length !== 1 || frame.span.end > span.start || span.end !== condition.targetEnd) return;
+    args = [...frame.args, time];
+  }
+  return preserveSelectedActionOrigin(frame, { ...frame, args, sourceText,
+    ...(point && frame.relation === point.relation ? { relation: undefined } : {}),
+    span: { start: frame.span.start, end: condition.targetEnd } });
 }
 
 /** A guard or a dependent follow-up licenses a measured Repeat with its own nominal.
@@ -2748,7 +2784,8 @@ function scopeSynsem(
     const frame = condition.frames[0];
     if (condition.sourceEnd <= condition.targetStart || selectedRepeat ||
         modalRepeat(frame) && target.valence.instructionActions?.length === 1)
-      selectedRepeat = selectedRepeatAmount(selectedRepeat ?? frame, targetSign, context) ?? selectedRepeat;
+      selectedRepeat = selectedRepeatAmount(selectedRepeat ?? frame, targetSign, context,
+        selectedRepeat?.args.find(isCadenceArgument)) ?? selectedRepeat;
     else if (frame.args.length === 1 && frame.force === AdviceForce.Sequence &&
         condition.targetEnd <= condition.sourceStart && predicateSelectsRepeat(frame, condition) &&
         target.valence.instructionActions?.length === 1 &&
@@ -2799,6 +2836,16 @@ function scopeSynsem(
   };
   const administrationTarget = conditionTargetIsAdministration(
     target, condition.frames, condition.sourceEnd <= condition.targetStart);
+  // A trailing predicate cannot guard only the nominal while its
+  // own recurrence and Event become a separate administration.
+  if (!administrationTarget && condition.frames.length === 1 && condition.targetEnd <= condition.sourceStart) {
+    const repeat = condition.frames[0], end = condition.targetEnd;
+    if (repeat.predicate.semanticClass === "repeat" && repeat.force === AdviceForce.Sequence &&
+        repeat.polarity !== AdvicePolarity.Negate && condition.targetStart === repeat.span.start &&
+        repeat.span.end < condition.targetEnd && target.valence.temporal?.independentCadence &&
+        target.cont.eventSelections?.some(event => !event.owner && event.representation === "schedule" &&
+          repeat.span.end <= event.source.start && event.source.end <= end)) return undefined;
+  }
   // A registered imperative prefix can also be an administration
   // verb. A fronted condition selecting a procedure cannot consume
   // the prefix as an independent Method without its own recipient.
