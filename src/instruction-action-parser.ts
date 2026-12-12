@@ -6755,7 +6755,7 @@ function measuredMediumBeforeCalendar(
 ): number | undefined {
   for (let at = start; at < firstEnd; at++) {
     const days = weekdayNominalPrefixAt({ tokens: parts, options, limit: end }, at);
-    if (!days || days.alternative || days.end < firstEnd) continue;
+    if (!days || days.end < firstEnd) continue;
     if (declaredNominalRole(parts, start, firstEnd, input, options) !== undefined ||
         days.end !== firstEnd && declaredNominalRole(parts, start, days.end, input, options) !== undefined) return;
     if (at === start) return start;
@@ -6914,7 +6914,7 @@ export function instructionActionLexicalCandidates(
         if ((definition.argumentParser === "mix-substance" || definition.argumentParser === "amount-material-destination") &&
             !heads[end + 1]) {
           const days = weekdayNominalPrefixAt({ tokens: parts, options }, end + 1);
-          if (days && !days.alternative) { end++; continue; }
+          if (days) { end++; continue; }
         }
         if (connector && definition.argumentParser === "mix-substance" &&
             isInstructionQuantityNominalConnector(connector)) { end++; continue; }
@@ -7698,13 +7698,20 @@ export function instructionActionLexicalCandidates(
             heads.some(other => other && other.start >= start && other.start < end);
           const shared = coordinated &&
             measuredMediumChoice(parts, members, measure, sourceText, relation, hasHead, options, routeEndAt);
-          const after = !shared && measure?.quantity?.unit && measure.span?.start === parts[target].sourceStart
+          const after = !shared && measure?.quantity?.unit && measure.span
             ? partIndexAfterAbsoluteSourceEnd(parts, measure.span.end, 0) : undefined;
-          const calendar = after !== undefined
+          let calendar = after !== undefined
             ? measuredMediumBeforeCalendar(parts,
                 after < stop && dottedDoseUnitAt(parts, after - 1) === measure?.quantity?.unit ? after + 1 : after,
                 members[0]?.end ?? stop, stop, sourceText, options)
             : undefined;
+          if (calendar !== undefined && measure?.span && measure.span.start !== parts[target].sourceStart) {
+            const before = partIndexForAbsoluteSourceStart(parts, measure.span.start, 0);
+            const nounRole = before === undefined || before <= target ? undefined :
+              declaredNominalRole(parts, target, before, sourceText, options);
+            if (nounRole !== AdviceArgumentRole.Material && nounRole !== AdviceArgumentRole.Substance)
+              calendar = undefined;
+          }
           if (calendar !== undefined) stop = calendar;
           else if (coordinated && !shared && relationHasSemanticClass(relation, "locative")) {
             // A later head cannot reopen the first measured complement
@@ -7750,7 +7757,7 @@ export function instructionActionLexicalCandidates(
               preparedMedium = complete.frame.args.find(argument =>
                 (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance) &&
                 argument.relation === relation && argument.quantity?.unit &&
-                argument.span?.start === measure.span!.start);
+                argument.span?.start === parts[target].sourceStart);
           }
         }
       }

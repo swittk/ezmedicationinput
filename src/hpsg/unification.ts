@@ -19,7 +19,7 @@ import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, complet
 import { bareEventTime, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { preparationDayChoice, clockAlternativeOwner, ownsClockAlternative, detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, selectedPrnRepeatTime, intrinsicActionDirective, intrinsicPreparationAmount, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -7502,9 +7502,24 @@ export function localPreparationSchedule(
       owner.args.indexOf(binding.argument) < 0) return value;
   const duration = bounds?.length === 1 && bounds[0].kind === "duration" && !bounds[0].selectedScope &&
     schedule.duration && schedule.durationUnit && !independent ? bounds[0] : undefined;
-  const recurrence = procedureRecurrence(value, duration?.sourceRange);
+  // A frequency on an unconsumed preparation remains local even when
+  // restricted to a choice of days. Only the two selected operands and
+  // their own link can contribute this second Time complement.
+  const choice = preparationDayChoice(value);
+  let cadence = value;
+  if (choice) {
+    const ranges = schedule.sourceRanges;
+    if (duration || ranges?.length !== choice.days.length + 1 ||
+        !choice.days.every(day => ranges.some(range =>
+          day.sourceRange.start <= range.start && day.sourceRange.end === range.end))) return value;
+    const cadenceRanges = ranges.filter(range => range.end <= owner.span.end);
+    cadence = { ...value, head: { ...value.head, schedule: { ...schedule, attachmentClass: undefined,
+      dayOfWeek: undefined, sourceRanges: cadenceRanges } },
+      valence: { ...value.valence, temporal: { ...value.valence.temporal, constraints: undefined } } };
+  }
+  const recurrence = procedureRecurrence(cadence, duration?.sourceRange);
   if (!recurrence || !internalPreparationCadence(owner, recurrence)) return value;
-  const time = selectedCadenceTimeArgument(value, recurrence, owner.args, sourceText(recurrence.start, recurrence.end));
+  const time = selectedCadenceTimeArgument(cadence, recurrence, owner.args, sourceText(recurrence.start, recurrence.end));
   const args = owner.args.slice();
   args.splice(args.findIndex(arg => arg.span && recurrence.end <= arg.span.start), 0, time);
   let frame = owner;
@@ -7514,6 +7529,16 @@ export function localPreparationSchedule(
     args.push(procedureDuration(schedule, range, sourceText(range.start, range.end), duration.relation));
     const span = { start: owner.span.start, end: range.end };
     frame = { ...owner, span, sourceText: sourceText(span.start, span.end) };
+  }
+  if (choice) {
+    const span = { start: choice.days[0].sourceRange.start,
+      end: choice.days[choice.days.length - 1].sourceRange.end };
+    const day: AdviceArgument = { role: AdviceArgumentRole.Time, span,
+      text: sourceText(span.start, span.end), authoredPhrase: true };
+    const source = { start: owner.span.start, end: span.end };
+    args.push(day);
+    frame = { ...owner, span: source, sourceText: sourceText(source.start, source.end) };
+    value = dischargeCoordinationMarker(value);
   }
   const selected = selectActionArgument(preserveSelectedActionOrigin(owner, { ...frame, args }), time);
   return publishSelectedActionOccurrences({ ...value,
@@ -8561,6 +8586,7 @@ function prepareComplexCombineDaughters(
   const preparation = requiresPreparationUse || prepLeft.head.dose?.actionBinding?.preparation
     ? preparationUseDaughters(left, right, prepLeft, prepRight) : undefined;
   if (requiresPreparationUse && !preparation) return undefined;
+  if (preparation && preparationDayChoice(prepLeft)) return undefined;
   // An open consumer may extend with its adjuncts. A second Method or
   // Amount cannot replace it or discharge its material complement.
   if (prepRight.head.method?.requiresPreparation && (prepLeft.head.dose || prepLeft.head.method) &&

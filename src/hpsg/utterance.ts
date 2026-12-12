@@ -29,7 +29,7 @@ import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAd
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
-import { ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
+import { preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
@@ -217,8 +217,11 @@ function repeatChoiceOperand(sign: HpsgSign, allowGuard = true): boolean {
 function instructionAlternativeOperand(sign: HpsgSign): boolean {
   return repeatChoiceOperand(sign) || !!durationProcedure(sign.synsem) && closed(sign);
 }
-function leadingInstructionAlternative(sign: HpsgSign, link: HpsgUtterance["pending"]): boolean {
-  if (link?.kind !== "alternative" || link.condition || link.implicit || sign.span.start !== 0) return false;
+function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"]): boolean {
+  if (!link || link.condition || sign.span.start !== 0) return false;
+  if (link.kind !== "alternative") return !!preparationDayChoice(sign.synsem) &&
+    independentlyScheduledPreparation(sign.synsem);
+  if (link.implicit) return false;
   return !sign.synsem.head.schedule && repeatChoiceOperand(sign, false) ||
     (!!durationProcedure(sign.synsem) || sign.synsem.head.dose?.attachmentClass === "procedure" &&
       independentlyScheduledPreparation(sign.synsem, true)) && closed(sign);
@@ -6893,8 +6896,11 @@ function localPreparationBeforeDose(
 ): boolean {
   const span = original.head.dose?.actionBinding?.argument.span;
   const ranges = original.valence.temporal?.doseRanges;
-  return !!span && link.kind === "sequence" && !link.implicit && !link.condition &&
-    ranges?.length === 1 && span.start === ranges[0].start && span.end === ranges[0].end &&
+  if (!span || link.condition || link.kind === "alternative") return false;
+  const local = preparationDayChoice(original);
+  return (local ? local.days[local.days.length - 1].sourceRange.end <= link.sourceRange.start :
+    link.kind === "sequence" && !link.implicit && ranges?.length === 1 &&
+    span.start === ranges[0].start && span.end === ranges[0].end) &&
     independentlyScheduledPreparation(original) && independentlyScheduledRecipient(b);
 }
 
@@ -10044,6 +10050,7 @@ function join(
   const rightValue = utterance(right);
   let prior = leftValue.members[leftValue.members.length - 1];
   const next = rightValue.members[0];
+  if (preparationDayChoice(prior.synsem) && !independentlyScheduledRecipient(next.synsem)) return;
   const preparationChoice = connective.kind === "alternative" && !connective.implicit && !connective.condition &&
     independentlyScheduledPreparation(left.synsem, true) &&
     (left.synsem.head.dose?.attachmentClass === "procedure" ||
@@ -12430,7 +12437,8 @@ const enum UtteranceRole {
   Warning = 2048,
   BeforePhrase = 4096,
   BeforePending = 8192,
-  AfterPhrase = 16384
+  AfterPhrase = 16384,
+  PreparationUse = 32768
 }
 function markerDomain(connective: NonNullable<HpsgUtterance["pending"]>): number {
   return 8 | (connective.kind === "coordination" ? 1 : connective.kind === "alternative" ? 2 :
@@ -12449,6 +12457,8 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
   }
   let left = n.connective ? markerDomain(n.connective) | UtteranceRole.Link : 0;
   let right = n.acceptsMarker;
+  if (preparationDayChoice(a.synsem)) left |= UtteranceRole.PreparationUse;
+  if (markedConsumer(a)) right |= UtteranceRole.PreparationUse;
   if (n.terminalBody) left |= UtteranceRole.Terminal;
   if (n.terminal) right |= UtteranceRole.Terminal;
   if (n.administration) {
@@ -13753,6 +13763,8 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       return active;
     };
     if (a && b && exclusivelyAdjunct(a, b)) return undefined;
+    if (a && b && preparationDayChoice(a.synsem) && markedConsumer(b))
+      return make(undefined, undefined, 2, undefined);
     if (bc?.terminal && end === context.limit && (!a || ac?.terminalBody))
       return make(left.pending, left.pendingIdentity, left.members, left.rankMode, undefined,
         left.literalDoseRun, Boolean(left.hasLiteralClock), left.position);
@@ -13767,7 +13779,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         b && connective.kind === "coordination" ? right.position : undefined);
     const leftAdministration = ac ? ac.administration : !left.pending;
     const rightAdministration = bc ? bc.administration : !right.pending;
-    if (!b && right.pending && (leftAdministration || a && leadingInstructionAlternative(a, right.pending))) {
+    if (!b && right.pending && (leftAdministration || a && leadingProcedureOperand(a, right.pending))) {
       // The headless coordination must satisfy pairedWeekdayPositions.
       // There are no exclusions, offsets, Sites or other ellipsis licenses
       // in this family. A missing local Day or Time cannot be inherited.
@@ -13832,6 +13844,49 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
   }
 };
 
+function markedConsumer(sign: HpsgSign): boolean {
+  const { head, cont } = sign.synsem;
+  return Boolean(head.method && !head.dose && !cont.utterance &&
+    (cont.coordinationMarker?.coordination === "conjunction" && !cont.coordinationMarker.implicit ||
+      cont.instructionRelationMarkers?.some(link => link.kind === "then" && !link.implicit)));
+}
+
+/** Lift the selected calendar choice over a single preparation/use
+ * dependency. The independent outer connector still binds the actual
+ * consumption Action, with the lexical Amount and medium intact. */
+function preparedDayAlternatives(
+  left: HpsgSign, right: HpsgSign, context: HpsgClauseContext
+): HpsgUtterance | undefined {
+  if (!markedConsumer(right) || left.synsem.cont.utterance) return;
+  const choice = preparationDayChoice(left.synsem);
+  if (!choice) return;
+  const { link, days, split } = choice;
+  const scoped = { ...left.synsem, cont: { ...left.synsem.cont, coordinationMarker: undefined } };
+  const first = { ...left, synsem: scoped, fs: { ...left.fs, features: { ...left.fs.features,
+    SYNSEM: synsemFeatureStructure(scoped) } } };
+  const selected = combineSigns(first, right, context.deps, "hpsg.cx.utterance.prepared-day-choice");
+  const binding = selected?.synsem.head.dose?.actionBinding;
+  if (!selected || !binding?.preparation || !binding.administration || !closed(selected)) return;
+  const primary = member(selected), s = primary.synsem, schedule = s.head.schedule;
+  if (!schedule?.dayOfWeek || !equalStructuredValues(schedule.dayOfWeek, scoped.head.schedule?.dayOfWeek) ||
+      !equalStructuredValues(s.valence.temporal?.constraints, days)) return;
+  const groupId = "choice-" + link.start;
+  const operands = [days.slice(0, split), days.slice(split)];
+  const members = operands.map((constraints, index) => {
+    const other = operands[1 - index];
+    const sourceRanges = schedule.sourceRanges?.filter(range => !other.some(day =>
+      day.sourceRange.start <= range.start && day.sourceRange.end === range.end));
+    const dayOfWeek = schedule.dayOfWeek!.filter(value =>
+      constraints.some(day => day.value.dayOfWeek!.indexOf(value) >= 0));
+    const synsem = { ...s, head: { ...s.head, schedule: { ...schedule, sourceRanges, dayOfWeek } },
+      valence: { ...s.valence, temporal: { ...s.valence.temporal, constraints } } };
+    return changedMember(primary, synsem, undefined, primary.phase,
+      { groupId, branchId: "branch-" + constraints[0].sourceRange.start });
+  });
+  return { kind: "alternative", members, links: [{ kind: "alternative", from: 0, to: 1,
+    sourceRange: link }] };
+}
+
 /** Binary clause coordination and its adjuncts run inside the one main chart. */
 export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { return {
   id: "hpsg.phrase.utterance",
@@ -13842,6 +13897,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     { left: sign => Boolean(sign.synsem.cont.utterance) },
     { right: sign => Boolean(sign.synsem.cont.utterance) },
     { left: administrationDaughter, right: administrationDaughter },
+    { left: sign => Boolean(preparationDayChoice(sign.synsem)), right: markedConsumer },
     { left: administrationDaughter, right: sign => sign.type === "connector-sign" },
     { left: closedTerminalInstruction, right: sign => sign.type === "connector-sign" },
     { left: independentInstructionBody, right: markedInstructionWarning },
@@ -13879,6 +13935,8 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     if (indication && crossesProcedureIndication(left, right, indication)) return undefined;
     if (right.synsem.valence.site?.treatmentLocus && detachedVerbalTreatmentSite(left, right)) return undefined;
     if (exclusivelyAdjunct(left, right)) return undefined;
+    const alternatives = preparedDayAlternatives(left, right, context);
+    if (alternatives) return makeMother(left, right, alternatives, context, this.id, acceptMother);
     if ((left.synsem.cont.utterance || administration(left) || closedTerminalInstruction(left)) &&
         right.type === "connector-sign" && right.span.end === context.limit &&
         (right.synsem.cont.coordinationMarker?.implicit ||
@@ -13926,7 +13984,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       return makeMother(left, right, Object.assign({}, body, { pending: connective }), context, this.id, acceptMother);
     }
     const pending = right.synsem.cont.utterance?.pending;
-    if (pending && (administration(left) || leadingInstructionAlternative(left, pending))) {
+    if (pending && (administration(left) || leadingProcedureOperand(left, pending))) {
       const grounded = groundedGuardJoin(left, right, context);
       if (grounded) return makeMother(left, right, grounded, context, this.id, acceptMother, true);
       if (pending.implicit && pending.kind === "independent" && !pending.condition &&
@@ -13937,6 +13995,10 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
           admittedRecipient(context, left, right, acceptMother, value)) return undefined;
       const selected = value && composeUtteranceDaughters(value, context,
         left.span.start === 0 && right.span.end === context.limit);
+      // An open local calendar must have closed on that same procedure
+      // before the outer connective can license its own medication.
+      if (selected && preparationDayChoice(left.synsem) &&
+          selected.members.some(item => preparationDayChoice(item.synsem))) return;
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
     if (juxtaposed(left, right)) {

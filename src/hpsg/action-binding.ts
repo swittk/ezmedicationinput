@@ -1094,6 +1094,30 @@ export function boundApplicationSupport(a: HpsgSynsem, b: HpsgSynsem): boolean {
   return true;
 }
 
+/** A disjunction internal to the actual day operands cannot also
+ * coordinate their governor with the following consumption head. */
+export function preparationDayChoice(s: HpsgSynsem) {
+  const marker = s.cont.coordinationMarker;
+  if (marker?.coordination !== "disjunction" || marker.implicit || !marker.sourceRange) return;
+  const binding = s.head.dose?.actionBinding, days = s.valence.temporal?.constraints;
+  const week = s.head.schedule?.dayOfWeek, link = marker.sourceRange;
+  if (!binding?.preparation || binding.administration || binding.frame.polarity ||
+      binding.frame.modality || !days?.length || !week?.length) return;
+  // A single OR joins two calendar constituents. Each operand can
+  // contribute several days, including a range or a conjunction.
+  let split = 0, end = binding.frame.span.end;
+  for (const day of days) {
+    if (day.owner || day.selectedScope || !day.value.dayOfWeek?.length ||
+        day.sourceRange.start < end || !day.value.dayOfWeek.every(value => week.indexOf(value) >= 0)) return;
+    end = day.sourceRange.end;
+    if (end <= link.start) split++;
+    else if (day.sourceRange.start < link.end) return;
+  }
+  if (!split || split === days.length ||
+      !week.every(value => days.some(day => day.value.dayOfWeek!.indexOf(value) >= 0))) return;
+  return { link, days, split };
+}
+
 /** The preparation/use mother selects its actual consumable nominal and
  * adjacent consuming head. Unknown gaps and another measured administration
  * cannot supply this complement. */
