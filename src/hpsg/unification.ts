@@ -4,7 +4,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "../advice";
-import { isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
+import { repeatCadenceAdjunct, repeatAccompaniment, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
 import { relationHasGrammarFeature } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument, ParseOptions } from "../types";
@@ -2540,6 +2540,15 @@ function directRepeatAmount(
   if (!amount) return;
   const args = frame.args.slice();
   args[0] = amount;
+  // As in localRepeatTime, an Event restricts the cadence and the
+  // Duration bounds both. Keep that valence order even when the course
+  // arrived first. Each argument retains its own source span.
+  if (args.length >= 4 && isCadenceArgument(args[1]) && repeatCourse(args[2]) &&
+      isIndicatedRepeatEvent(args[3])) {
+    const course = args[2];
+    args[2] = args[3];
+    args[3] = course;
+  }
   return preserveSelectedActionOrigin(frame, { ...frame, args });
 }
 
@@ -2618,6 +2627,15 @@ function dependentRepeatAmount(
       if (indication && postposedRepeatIndication(synsem, action, indication)) return undefined;
       if (repeatIndicationWithCadence(synsem, action)) return undefined;
       let time = selectedPrnRepeatTime(action);
+      // The actual antecedent supplies the Dose. A local point,
+      // a qualified cadence or a coordinated procedure licenses
+      // the follow-up's Amount without licensing a second schedule.
+      if (!time) {
+        const event = action.args.find(isLocalRepeatEvent);
+        if (event || action.args.some(repeatAccompaniment) ||
+            actions[i + 1] && selectedActionLink(synsem, action, actions[i + 1]))
+          time = action.args.find(isCadenceArgument) ?? event;
+      }
       // A measured Activity closes on the same Repeat as the nominal.
       // A PRN beside it cannot become a condition on the prior Dose.
       if (synsem.cont.eventSelections) for (const event of synsem.cont.eventSelections) {
@@ -2914,10 +2932,15 @@ function scopeSynsem(
   }
   if (condition.frames.length === 1) {
     const frame = condition.frames[0];
-    if (condition.sourceEnd <= condition.targetStart || selectedRepeat ||
+    // A local cadence can already have closed as an argument before
+    // the predicate arrives. It licenses the same measured nominal as
+    // the schedule daughter closed above.
+    const timed = target.valence.instructionActions?.length === 1 && timedNominalRepeat(frame) &&
+      predicateSelectsRepeat(frame, condition);
+    if (condition.sourceEnd <= condition.targetStart || selectedRepeat || timed ||
         modalRepeat(frame) && target.valence.instructionActions?.length === 1)
       selectedRepeat = selectedRepeatAmount(selectedRepeat ?? frame, targetSign, context,
-        selectedRepeat?.args.find(isCadenceArgument)) ?? selectedRepeat;
+        selectedRepeat || timed ? (selectedRepeat ?? frame).args.find(isCadenceArgument) : undefined) ?? selectedRepeat;
     else if ((frame.args.length === 1 || frame.args.length === 2 && isLocalRepeatEvent(frame.args[1])) &&
         frame.force === AdviceForce.Sequence && condition.targetEnd <= condition.sourceStart &&
         predicateSelectsRepeat(frame, condition) &&
@@ -3637,7 +3660,7 @@ function nominalRepeatTarget(value: HpsgSynsem): AdviceFrame | undefined {
 // measures that relation, leaving the recurrence slot available.
 function openObjectCadence(frame: AdviceFrame, target: HpsgSynsem): boolean {
   return frame.args.length === 1 || elapsedRepeatHead(frame) ||
-    frame.args.length === 2 && frame.args.some(isIndicatedRepeatEvent) ||
+    frame.args.length === 2 && frame.args.some(repeatCadenceAdjunct) ||
     frame.args.length === 3 && (frame.args.some(isIndicatedRepeatEvent) && frame.args.some(repeatCourse) ||
       target.cont.eventSelections?.some(event =>
         event.owner === frame && measuredRepeatActivity(frame, event)) === true);
@@ -3656,7 +3679,14 @@ function ownsObjectCadence(
 
 function localRepeatNominal(frame: AdviceFrame, sign: HpsgSign, context: HpsgUnificationContext): boolean {
   const direct = repeatCadenceNominal(frame)!;
-  return direct.role === AdviceArgumentRole.Amount || !completeRepeatMeasure(direct.span!, sign, context);
+  // A procedural reading without an independent Dose can take a
+  // cadence before its other complements. Keep a registered Object
+  // or provider-restricted head distinct from a measured nominal.
+  if (direct.role === AdviceArgumentRole.Amount) return true;
+  if (!sign.synsem.head.dose && !hasAdviceArgumentFacts(direct) &&
+      (!context.options?.instructionActionMap || frameActionDefinition(frame, context.options)?.acceptsAmount !== false))
+    return true;
+  return !completeRepeatMeasure(direct.span!, sign, context);
 }
 
 function selectsActionCadence(value: HpsgSynsem, options?: ParseOptions): boolean {
@@ -4138,7 +4168,7 @@ function selectedActionCalendarDaughters(
       : existing.length ? action.args : [...action.args, argument];
     // The Event restricts the cadence in either surface order. Keep
     // its governor and any selected offset together on the Event.
-    const event = recurrence && (localObject ? action.args.find(isIndicatedRepeatEvent) :
+    const event = recurrence && (localObject ? action.args.find(repeatCadenceAdjunct) :
       independent && action.predicate.semanticClass === "observe" && action.args.find(isLocalRepeatEvent));
     if (event && localObject) {
       const nominal = repeatCadenceNominal(action)!;
@@ -10082,7 +10112,7 @@ function finalizeCombinedSynsem(
         context.sourceText?.(owner.span.end, event.source.start).trim() === "")) return undefined;
     const adjacentPrn = synsem.valence.prn;
     if (nominalCadence && adjacentPrn?.instructionArguments?.length && adjacentPrn.sourceRange &&
-        owner.args.some(isIndicatedRepeatEvent) && owner.span.end <= adjacentPrn.sourceRange.start &&
+        owner.args.some(repeatCadenceAdjunct) && owner.span.end <= adjacentPrn.sourceRange.start &&
         context.sourceText?.(owner.span.end, adjacentPrn.sourceRange.start).trim() === "") return undefined;
     const dependentRepeat = nominalTime || indicatedTime || guardedCadence || owner.predicate.semanticClass === "repeat" &&
       (!owner.args.length || owner.args.length === 1 && isCadenceArgument(owner.args[0]) ||

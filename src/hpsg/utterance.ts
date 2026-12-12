@@ -14,7 +14,7 @@ import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMar
 import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
-import { cadenceTimeArgument, isCadenceArgument, modalRepeatCadence } from "./cadence-argument";
+import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { buildTranslationPrimitiveElement } from "../fhir-translations";
@@ -228,6 +228,26 @@ function leadingProcedureOperand(sign: HpsgSign, link: HpsgUtterance["pending"])
     (!!durationProcedure(sign.synsem) || sign.synsem.head.dose?.attachmentClass === "procedure" &&
       independentlyScheduledPreparation(sign.synsem, true)) && closed(sign);
 }
+/** One nominal cannot both head a new administration and supply
+ * a separate timed Repeat. A subdaily interval and a daily Event
+ * also cannot discharge each other. Check both initial composition
+ * and extension of an existing member by a later time daughter. */
+function splitRepeatTime(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  const { head, valence } = sign.synsem, schedule = head.schedule;
+  if (!head.dose || head.dose.actionBinding || !valence.instructionActions) return false;
+  for (const action of valence.instructionActions) {
+    if (action.predicate.semanticClass !== "repeat" || !action.args[0] ||
+        !matchesRepeatNominal(sign.synsem, action.args[0], sign) || !realizedRepeat(sign, action, context)) continue;
+    if (action.args.some(arg => arg.role === AdviceArgumentRole.Time ||
+        schedule?.period && repeatAccompaniment(arg))) return true;
+    if (schedule?.when?.length && schedule.period && schedule.periodUnit) {
+      const days = elapsedDurationInUnit(schedule.period, schedule.periodUnit, FhirPeriodUnit.Day);
+      if (days !== undefined && days < 1) return true;
+    }
+  }
+  return false;
+}
+
 function administration(sign: HpsgSign): boolean {
   if (!administrationDaughter(sign)) return false;
   if (sign.synsem.cont.utterance) return !sign.synsem.cont.utterance.pending;
@@ -10893,6 +10913,7 @@ function join(
     (!next.synsem.head.dose?.actionBinding || memberSigns.get(next)!.span.end >= context.limit ||
       !prnAt(context, memberSigns.get(next)!.span.end).length) &&
     scheduledRepeatHead(memberSigns.get(next)!);
+  if (splitRepeatTime(memberSigns.get(successor)!, context)) return undefined;
   const scheduled = intervalRepeat || !condition && !point &&
     successor.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "repeat" &&
     !predecessor.choice && !successor.choice && predecessor.synsem.head.dose?.unit &&
@@ -12640,6 +12661,7 @@ function extend(
       : scope(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
           !!continuation, index !== warningOwner, requiredHead);
     if (!selected || !closed(selected) || patternHead && !selectedDirectiveClosure(selected).closed) return undefined;
+    if (splitRepeatTime(selected, context)) return undefined;
     if (index === edge && edge > 0 && distribute && !entirePhrase &&
         members[edge - 1] !== value.members[edge - 1] && adjunct.synsem.valence.temporal?.clocks?.length === 1 &&
         value.links.some(link => link.from === edge - 1 && link.to === edge && link.kind === "coordination") &&

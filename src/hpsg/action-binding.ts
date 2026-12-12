@@ -1,7 +1,7 @@
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { localAsNeededLabels } from "../locale-realization";
 import { defaultSymptomTextTranslations } from "../symptom-terminology";
-import { isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, selectedCadenceTimeArgument } from "./cadence-argument";
+import { repeatCadenceAdjunct, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, selectedCadenceTimeArgument } from "./cadence-argument";
 import { equalStructuredValues } from "../stable-structure";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
@@ -435,7 +435,7 @@ export function selectedPrnRepeatTime(action: AdviceFrame): AdviceArgument | und
   // A course bounds the preceding Time without displacing it as
   // the argument selected by a trailing local indication.
   const end = index > 0 && repeatCourse(action.args[index - 1]) ? index - 1 : index;
-  if (end >= 2 && isIndicatedRepeatEvent(action.args[end - 1]) && isCadenceArgument(action.args[end - 2]))
+  if (end >= 2 && repeatCadenceAdjunct(action.args[end - 1]) && isCadenceArgument(action.args[end - 2]))
     return action.args[end - 2];
   if (end === 1 || end === 2) {
     const prior = action.args[end - 1];
@@ -4551,7 +4551,7 @@ export function bindSelectedActionEvents(
     // on the action and cannot also instruct the administration.
     const localTime = bound.predicate.semanticClass === "repeat" && event.instruction?.attachment === "administration" &&
       !event.instruction.coding && !event.instruction.i18n &&
-      (boundReading.arguments?.length === 1 && isIndicatedRepeatEvent(boundReading.arguments[0]) &&
+      (boundReading.arguments?.length === 1 && repeatCadenceAdjunct(boundReading.arguments[0]) &&
         bound.args.indexOf(boundReading.arguments[0]) >= 0 || measuredRepeatActivity(bound, boundReading)) &&
       selectedPrnRepeatTime(bound);
     if (localTime || boundMaterialComplement(bound, reading)) {

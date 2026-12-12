@@ -476,6 +476,13 @@ export function repeatCadenceNominal(action: AdviceFrame): AdviceArgument | unde
       (first.role === AdviceArgumentRole.Object || repeatMedicationReference(first))) return first;
   const amount = selectedProcedureAmount(action);
   if (amount?.span && !amount.relation) return amount;
+  // Filling the whole direct Object from its own measure preserves
+  // the Repeat's nominal valence. A separate Dose binding does not.
+  if (first?.role === AdviceArgumentRole.Amount && first.quantity?.unit && first.span && !first.relation) {
+    const direct = selectedActionOrigin(action).args[0];
+    if (direct?.role === AdviceArgumentRole.Object && direct.span?.start === first.span.start &&
+        direct.span.end === first.span.end) return first;
+  }
 }
 
 export function directRepeatNominal(action: AdviceFrame): AdviceArgument | undefined {
@@ -581,7 +588,8 @@ export function selectedReviewOnlyFollowUp(
     if (prior && prior.end <= action.span.start && action.args[0] &&
         repeatMedicationReference(action.args[0]) &&
         (timedNominalRepeat(action) || action.args.some(isIndicatedRepeatEvent))) return true;
-    if (embedded && nominalRepeat(action) &&
+    const nominal = prior && prior.end <= action.span.start && directRepeatNominal(action);
+    if (nominal && (embedded || nominal.role === AdviceArgumentRole.Amount) &&
         (action.args.some(isCadenceArgument) || action.args.some(isLocalRepeatEvent) ||
           action.args.length === 2 && ownsProcedureIndication(action, action.args[1]))) return true;
     const possibleAmount = !!embedded && (action.args.length === 1 || !!cadence || !!prnTime ||

@@ -120,3 +120,13 @@ export function modalRepeatCadence(frame: AdviceFrame): AdviceArgument | undefin
   const time = first && (first.role === AdviceArgumentRole.Amount || repeatObject(first)) ? frame.args[1] : first;
   return time && isCadenceArgument(time) ? time : undefined;
 }
+
+/** With a cadence, a selected Substance can qualify the same
+ * Repeat without being reclassified as a Time. */
+export function repeatAccompaniment(arg: AdviceArgument): boolean {
+  return arg.role === AdviceArgumentRole.Substance && arg.relation === AdviceRelation.With;
+}
+
+export function repeatCadenceAdjunct(arg: AdviceArgument): boolean {
+  return isIndicatedRepeatEvent(arg) || repeatAccompaniment(arg);
+}
