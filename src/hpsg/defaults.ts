@@ -385,11 +385,11 @@ function selectScheduleDefaults(
 ): HpsgScheduleFeature | undefined {
   if (!schedule || schedule.attachmentClass === "procedure" ||
       !schedule.dayOfMonth?.length && !schedule.dayOfWeek?.length &&
-      !schedule.when?.length && !options?.smartMealExpansion) return schedule;
-  // A calendar interval can select one coordinated Event phrase.
+      !schedule.when?.length && (schedule.timeOfDay?.length ?? 0) < 2 && !options?.smartMealExpansion) return schedule;
+  // A calendar interval can select one coordinated list of positions.
   // Resolve its positions only after every count daughter has attached.
   if (schedule.frequency === undefined && temporal?.independentCadence && !temporal.independentFrequency &&
-      !schedule.timeOfDay?.length && !schedule.dayOfMonth?.length && (schedule.dayOfWeek?.length ?? 0) <= 1 &&
+      !schedule.dayOfMonth?.length && (schedule.dayOfWeek?.length ?? 0) <= 1 &&
       schedule.period && Number.isInteger(schedule.period) && (schedule.periodUnit === FhirPeriodUnit.Week ||
       schedule.periodUnit === FhirPeriodUnit.Month || schedule.periodUnit === FhirPeriodUnit.Year))
     schedule = selectedPositionCadence(schedule, temporal, selections);

@@ -152,7 +152,7 @@ import {
   splitByLexicalSeparators,
   tokensAvailable
 } from "../rule-context";
-import { HpsgLexicalRule, HpsgScheduleFeature, HpsgSign, type HpsgEvidence, lexicalSign } from "../signature";
+import { HpsgLexicalRule, HpsgScheduleFeature, HpsgSign, lexicalSign } from "../signature";
 import { listMedicationInstructionActions, resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { combineSignFeatureStructures } from "../feature-structure";
 import { medicationInstructionConceptCodings, medicationInstructionConceptSpanLimit, resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
@@ -3004,9 +3004,11 @@ export function unresolvedTimedMeasureEnd(context: HpsgClauseContext, index: num
   return index + 2;
 }
 
+type ClockConnector = { token: Token; coordination: "conjunction" | "disjunction" };
+
 function clockListSign(
   consumed: Token[], timeOfDay: string[], clockArguments: AdviceArgument[] | undefined,
-  clockConnectors?: HpsgEvidence[]
+  clockConnectors?: ClockConnector[]
 ): HpsgSign {
   const sign = lexicalSign({
     type: "schedule-sign",
@@ -3014,13 +3016,18 @@ function clockListSign(
     tokens: consumed,
     synsem: {
       head: { schedule: { timeOfDay } },
-      valence: { temporal: { clocks: [{ values: timeOfDay, arguments: clockArguments,
-        sourceRange: { start: consumed[0].sourceStart, end: consumed[consumed.length - 1].sourceEnd } }] } },
+      valence: { temporal: {
+        ...(clockConnectors ? { coordinationRanges: clockConnectors.map(({ token, coordination }) =>
+          ({ start: token.sourceStart, end: token.sourceEnd, coordination })) } : {}),
+        clocks: [{ values: timeOfDay, arguments: clockArguments,
+          sourceRange: { start: consumed[0].sourceStart, end: consumed[consumed.length - 1].sourceEnd } }] } },
       cont: { clauseKind: "administration" }
     },
     score: 10 + timeOfDay.length
   });
-  if (clockConnectors?.length) sign.evidence.push(...clockConnectors);
+  if (clockConnectors) for (const { token, coordination } of clockConnectors)
+    sign.evidence.push({ rule: "hpsg.lex.connector", lexicalCategory: "connector", coordination,
+      tokenIndices: [token.index] });
   return sign;
 }
 
@@ -3157,7 +3164,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
 
     const timeOfDay: string[] = [];
     let clockArguments: AdviceArgument[] | undefined;
-    let clockConnectors: HpsgEvidence[] | undefined;
+    let clockConnectors: ClockConnector[] | undefined;
     const clockRelation = CLOCK_LEAD_TOKENS.has(leadLower)
       ? resolveActionRelationSurface(leadLower) : undefined;
     let pendingSeparator: Token | undefined;
@@ -3228,10 +3235,7 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (pendingSeparator) {
         consumed.push(pendingSeparator);
         const coordination = coordinationConnectorKind(normalizeTokenLower(pendingSeparator));
-        if (coordination !== "unknown") (clockConnectors ??= []).push({
-          rule: "hpsg.lex.connector", lexicalCategory: "connector", coordination,
-          tokenIndices: [pendingSeparator.index]
-        });
+        if (coordination !== "unknown") (clockConnectors ??= []).push({ token: pendingSeparator, coordination });
       }
       consumed.push(...parsed.tokens);
       timeOfDay.push(parsed.value);

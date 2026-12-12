@@ -6380,6 +6380,13 @@ export function selectedPositionCadence(
     if (clocks.length < 2 || clocks.length === schedule.frequency ||
         !temporal.clocks?.length || temporal.clocks.some(clock =>
           clock.relation || clock.selectedScope === "procedure")) return schedule;
+    // A calendar count comes from the actual list conjunction.
+    // Unconnected opportunities do not prescribe additional doses.
+    if (schedule.periodUnit !== FhirPeriodUnit.Day) {
+      const first = temporal.clocks[0], last = temporal.clocks[temporal.clocks.length - 1];
+      if (!temporal.coordinationRanges?.some(link => !link.implicit && link.coordination === "conjunction" &&
+          first.sourceRange.start < link.start && link.end < last.sourceRange.end)) return schedule;
+    }
     return dividedFrequency(schedule, clocks.length);
   }
   const count = events.length + clocks.length;
