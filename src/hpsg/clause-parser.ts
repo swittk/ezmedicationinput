@@ -6260,8 +6260,12 @@ function preparationPhase(context: HpsgClauseContext, starts: LexicalBoundaries,
     const next = independentSuccessor(starts, edge, true, true);
     if (!next || next.modality || next.polarity || next.force !== AdviceForce.Sequence ||
         !frameActionDefinition(next, context.options)?.procedural) return;
+    // A direct anatomical object can start an independent operation.
+    // The completed mother must still prove its Event and coordination.
+    const direct = steps.length === 1 && next.args.length === 1 &&
+      next.args[0].role === AdviceArgumentRole.Site && !next.args[0].relation;
     if (link && !link.synsem.cont.instructionRelationMarkers![0].implicit) {
-      if (steps.length === 1 || alignedSequenceLink(starts, end) !== link) return;
+      if (!direct && steps.length === 1 || alignedSequenceLink(starts, end) !== link) return;
       return { start: sign.span.start, end, following: link.span.end, steps, next: selectedActionOrigin(next) };
     }
     const marker = link?.synsem.cont.coordinationMarker;
@@ -6271,6 +6275,7 @@ function preparationPhase(context: HpsgClauseContext, starts: LexicalBoundaries,
         !next.args.length ||
         next.args.some(arg => !arg.span || arg.role === AdviceArgumentRole.Time ||
           arg.role === AdviceArgumentRole.Duration || arg.role === AdviceArgumentRole.Manner)) return;
+    if (direct) return { start: sign.span.start, end, following: edge.span.end, steps, next: selectedActionOrigin(next) };
     const start: number = edge.span.end;
     end = start;
     while (end < context.limit && context.tokens[end].sourceEnd <= next.span.end) end++;
@@ -6653,8 +6658,9 @@ function preparationGoal(context: HpsgClauseContext, starts: LexicalBoundaries,
         // the same transition that delimited the measured preparation.
         const edge = u.links[0], owner = u.members[1]?.synsem.valence.site?.actionOwner;
         return !!(index === steps.length && owner && selectedActionOrigin(owner) === next &&
-          edge?.kind === "sequence" && edge.sourceRange.start === context.tokens[end].sourceStart &&
-          edge.sourceRange.end === context.tokens[following - 1].sourceEnd);
+          (edge?.kind === "sequence" || edge?.implicit) &&
+          edge.sourceRange.start === (following === end ? context.tokens[end - 1].sourceEnd : context.tokens[end].sourceStart) &&
+          edge.sourceRange.end === (following === end ? context.tokens[end].sourceStart : context.tokens[following - 1].sourceEnd));
       }
     };
   }

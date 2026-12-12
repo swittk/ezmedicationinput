@@ -4605,16 +4605,16 @@ function preparationRecipients(u: HpsgUtterance | undefined, choice: boolean): n
     const current = member.choice;
     if (prior && (!current || prior.groupId !== current.groupId || prior.nested || current.nested)) return 0;
     const link = prior && current && prior.branchId !== current.branchId ? "alternative" : "coordination";
-    // An explicitly sequenced procedure can precede the whole choice.
-    // Neither branch owns its Site or its local Activity.
-    const step = i === 1 && !current && edge.kind === "sequence" &&
-      (!choice || localProcedureEvent(member));
+    // An unmarked procedure before the applications needs a
+    // selected Event on its own direct Site, outside any choice.
+    const step = i === 1 && !current && (edge.implicit ?
+      (edge.kind === "coordination" || edge.kind === "independent") && localProcedureEvent(member) :
+      edge.kind === "sequence" && (!choice || localProcedureEvent(member)));
     if (!step && !!current !== choice || member.allowance || !selectedRecipient(member.synsem) ||
         member.synsem.valence.site!.actionOwner!.span.start !== member.sourceRange.start &&
           !(edge.kind === "coordination" && sharedRecipientPosition(u.members[i - 1], member)) ||
         edge.from !== i - 1 || edge.to !== i ||
-        edge.implicit || edge.condition ||
-        !(step || edge.kind === link && !edge.phaseBoundary)) return 0;
+        edge.condition || !(step || !edge.implicit && edge.kind === link && !edge.phaseBoundary)) return 0;
   }
   // A postposed Activity between two separately timed recipients is
   // local to the first. An unowned copy on the earlier preparation
@@ -4808,7 +4808,12 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
       // An additive prefix can still take another coordinated Site
       // or a separate support Method without opening a choice.
       if (!additive && !left.span.start && u && !u.pending && u.members.length > 1 && !u.members.some(m => m.choice) &&
-          !u.adjuncts?.some(a => a.alternativeGroup) && !u.links.some(l => l.condition)) return false;
+          !u.adjuncts?.some(a => a.alternativeGroup) && !u.links.some(l => l.condition)) {
+        // A local procedure on the prefix is outside the choice.
+        // The following conjunct may itself be the entire alternative.
+        if (u.members.length !== 2 || !localProcedureEvent(u.members[1]) ||
+            link?.kind !== "coordination" || link.implicit || !value?.members[0].choice) return false;
+      }
     }
     return members(left) && members(right);
   }
@@ -4821,7 +4826,8 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
 function juxtapositionOperand(sign: HpsgSign): boolean {
   return independentlyTimedAmount(sign) || independentlyTargetedCadence(sign) ||
     preparationSource(sign.synsem) || timedSupport(sign.synsem) ||
-    qualifiedMeasuredDirective(sign) || !!sign.synsem.valence.site && independentlyTimedRecipient(sign) ||
+    qualifiedMeasuredDirective(sign) || !!sign.synsem.valence.site &&
+      (independentlyTimedRecipient(sign) || proceduralOperand(sign)) ||
     !!sign.synsem.cont.utterance &&
       (frontedMeasuredChoice(sign.synsem.cont.utterance) || coordinatedPreparation(sign) === 1);
 }
@@ -4862,8 +4868,27 @@ function independentlyScheduledActions(left: HpsgSynsem, right: HpsgSynsem, boun
     independentlyScheduledRecipient(right) && measuredAdministrationOwner(right));
 }
 
-function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
-  if (!administration(left) || !administration(right)) return false;
+function proceduralOperand(sign: HpsgSign): boolean {
+  const s = sign.synsem;
+  if (s.cont.utterance || s.head.method?.headClass !== "procedure" ||
+      !s.cont.eventSelections?.length || !s.valence.site) return false;
+  const item = member(sign), last = item.sourceRange.end;
+  // A dangling marker cannot terminate this operand. Its Site and
+  // Activity can be followed only by a genuinely owned local adjunct.
+  return localProcedureEvent(item) && (s.cont.eventSelections[0].source.end === last ||
+    !!s.head.schedule?.sourceRanges?.some(r => r.end === last));
+}
+
+function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext): boolean {
+  if (!administration(left)) return false;
+  if (!administration(right)) {
+    // A measured preparation can precede a direct procedure even
+    // without a separator. The procedure must own its Activity.
+    // Composition still requires the following undosed recipient.
+    return !!context.clinicalCache.explicitConjunction && preparationSource(left.synsem) &&
+      !left.synsem.valence.site && left.synsem.head.dose!.actionBinding!.frame.span.end === sourceRange(left).end &&
+      proceduralOperand(right);
+  }
   const initial = right.synsem.cont.utterance?.members[0];
   if (initial && left.synsem.valence.temporal?.independentCadence &&
       independentlyScheduledActions(left.synsem, initial.synsem,
@@ -9522,13 +9547,17 @@ function composeUtteranceDaughters(
     // a recipient. Only a distinct undosed application leaves the Amount
     // on the preparation. Otherwise the procedure can take it as usual.
     let pendingApplication = false;
-    if (link?.kind === "sequence" && !link.implicit && !link.condition && members.length &&
+    if (link && (link.kind === "sequence" || link.implicit) && !link.condition && members.length &&
         context.clinicalCache.explicitConjunction && preparationSource(members[members.length - 1].synsem) &&
         localProcedureEvent(current)) {
       const next = sourceMembers[index + 1], edge = adjacent[index + 1];
       pendingApplication = !next ? !completeSource :
         edge?.kind === "coordination" && !edge.implicit && !edge.condition &&
         !!next.synsem.head.method?.applicationVerb && selectedRecipient(next.synsem);
+      // A juxtaposed or independently delimited step still needs
+      // the application. A measured sibling cannot discharge it.
+      if (!pendingApplication && link.implicit && (link.kind === "independent" ||
+          !connectiveSigns.has(link)) && current.synsem.head.method?.headClass === "procedure") return;
     }
     const fused = members.length && link
       ? composeProcedureMembers(members[members.length - 1], current, link, context, procedureIndexes, completeSource,
@@ -10429,8 +10458,9 @@ function localProcedureDelay(member: HpsgUtteranceMember): boolean {
 
 function preparationStep(value: HpsgUtterance): boolean {
   const link = value.links[0];
-  if (link?.kind !== "sequence" || !link.phaseBoundary || value.members[0].synsem.head.schedule ||
-      value.members[1].choice || !localProcedureEvent(value.members[1]) && !localProcedureDelay(value.members[1])) return false;
+  if (!link || !(link.implicit || link.kind === "sequence" && link.phaseBoundary) ||
+      value.members[0].synsem.head.schedule || value.members[1].choice ||
+      !localProcedureEvent(value.members[1]) && !localProcedureDelay(value.members[1])) return false;
   return !!preparationRecipients(value, recipientChoice(value));
 }
 
@@ -10497,7 +10527,7 @@ function closeRoutineEventTransitions(
   const phases = new Map(value.members.map(item => [item.phase, item.phase]));
   let changed = false;
   for (const link of value.links) {
-    if (link.kind !== "sequence" || !link.phaseBoundary) continue;
+    if (!link.phaseBoundary || link.kind !== "sequence" && !(step && link === value.links[0])) continue;
     const from = phases.get(value.members[link.from].phase)!, to = phases.get(value.members[link.to].phase)!;
     if (from === to) continue;
     const mixed = orderedClockAndDaypart(value.members[link.from], value.members[link.to]);
@@ -10507,7 +10537,7 @@ function closeRoutineEventTransitions(
     for (const [phase, selected] of phases) if (selected === to) phases.set(phase, from);
     changed = true;
   }
-  if (!changed) return value;
+  if (!changed && !step) return value;
   const order = [...new Set(phases.values())].sort((a, b) => a - b);
   const members = value.members.map((item, index) => {
     const phase = order.indexOf(phases.get(item.phase)!);
@@ -11736,7 +11766,9 @@ function join(
   const nextMethod = next.synsem.head.method;
   if (nextMethod?.procedureHead && rightValue.members.length === 1 &&
       !next.choice && !next.allowance &&
-      (connective.kind === "independent" && connective.implicit ||
+      (connective.kind === "independent" && connective.implicit &&
+        !(context.clinicalCache.explicitConjunction && preparationSource(prior.synsem) &&
+          !prior.synsem.valence.site && localProcedureEvent(next)) ||
         !connective.condition && (connective.kind === "sequence" || connective.kind === "coordination") &&
         administered?.actionBinding && closedDirectProcedure(next.synsem, true)) &&
       !next.synsem.head.dose && (!next.synsem.head.schedule ||
@@ -12318,7 +12350,8 @@ function join(
     for (let index = 0; index < leftMembers.length; index++) {
       if (leftMembers[index].phase !== predecessor.phase) continue;
       if (index === leftMembers.length - 1 && !donorIndex && connective.kind === "coordination" &&
-          connective.implicit && donor.synsem.head.schedule && preparationBeforeAdministration(leftMembers[index], donor)) continue;
+          connective.implicit && donor.synsem.head.schedule && (preparationBeforeAdministration(leftMembers[index], donor) ||
+            preparationSource(leftMembers[index].synsem) && localProcedureEvent(donor))) continue;
       // A local procedure does not share a Dose domain with the
       // alternative administration. Its Course remains local.
       if (preparationChoice || connective.kind === "alternative" &&
@@ -13410,6 +13443,12 @@ function extend(
   if (adjunct.synsem.cont.clinicalAdjunct?.conditionTarget?.clockWindow)
     adjunct = bindWindowRecipient(value, adjunct);
   const closure = selectedDirectiveClosure(adjunct), method = adjunct.synsem.head.method;
+  // A separately measured predicate belongs to a new member.
+  // A Course immediately after the procedure qualifies that operation.
+  const localStep = headSide === "left" && value.members.length === 2 && value.links[0]?.implicit &&
+    (!!adjunct.synsem.head.dose || adjunct.synsem.head.schedule?.duration !== undefined) &&
+    preparationSource(value.members[0].synsem) && localProcedureEvent(value.members[1]);
+  if (localStep && method && adjunct.synsem.head.dose) return;
   // A preceding administration head can select the compound as its actual
   // complement. Every completed member must close that head's full authored
   // valence below; an unrelated open directive remains an inadmissible adjunct.
@@ -13622,8 +13661,10 @@ function extend(
   const earlier = headSide === "left" && !continuation && conditionalTargets?.length === 1 &&
     eventTargets?.length === 1 && conditionalTargets[0] === eventTargets[0] && conditionalTargets[0].excludedWeekdays?.length
     ? sharedWeekdayPosition(value, edge, conditionalTargets[0], adjunct.synsem) : undefined;
-  const distribute = earlier !== undefined || preparation || !!continuation || patternHead || patternRoute || Boolean(mealRelation) || course ||
-    !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase);
+  const localCourse = localStep && adjunct.synsem.head.schedule?.duration !== undefined &&
+    !!adjunct.synsem.valence.temporal?.durations?.some(t => t.kind === "duration" && !t.selectedScope);
+  const distribute = earlier !== undefined || preparation || !!continuation || patternHead || patternRoute || Boolean(mealRelation) ||
+    !localCourse && (course || !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase));
   // The pending conjunct retains its actual Clock while the shared head and
   // any later cadence are still outside this daughter.
   const deferredSchedule = headSide === "left" && distribute && scheduleAdjunct(adjunct) &&
@@ -14482,6 +14523,7 @@ function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterRela
       const delimiter = sign.span.end === context.limit && terminalDelimiter(sign) ? UtteranceRole.Terminal : 0;
       if (administration(sign)) return 8 | UtteranceRole.Juxtaposition | UtteranceRole.Warning | clock | delimiter;
       let roles = acceptedUtteranceLinks(sign, false) | clock | delimiter;
+      if (context.clinicalCache.explicitConjunction && proceduralOperand(sign)) roles |= UtteranceRole.Juxtaposition;
       // A selected connector cannot also extend the preceding scope.
       if (utteranceLink(sign) || native && !scopeOperand(sign)) return roles;
       if (!selectedDirectiveClosure(sign).closed) return roles;
@@ -14526,6 +14568,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
   } else if (!a.span.start && a.synsem.valence.instructionActions?.length === 1) {
     left |= UtteranceRole.Pending;
   }
+  if (!n.administration && n.juxtaposition && proceduralOperand(a)) right |= UtteranceRole.Juxtaposition;
   if (n.administration || weekdayProcedure(a) || independentInstructionBody(a)) left |= UtteranceRole.Following;
   if (n.adjunct) {
     left |= UtteranceRole.BeforePhrase;
@@ -15835,10 +15878,11 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         undefined, right.pending.kind === "coordination" ? joinedLiteralDoseRun(left, right) : undefined,
         Boolean(left.hasLiteralClock || right.hasLiteralClock), right.position);
     }
-    if (leftAdministration && rightAdministration &&
+    if (leftAdministration && (rightAdministration || b && bc?.juxtaposition && context.clinicalCache.explicitConjunction &&
+        proceduralOperand(b)) &&
         ((!ac || ac.juxtaposition) && (!bc || bc.juxtaposition) ||
           a && b && frontedTreatmentIndex(b)) &&
-        (a && b ? juxtaposed(a, b) : true))
+        (a && b ? juxtaposed(a, b, context) : true))
       // Native juxtaposition is implicit coordination. The literal fragment
       // excludes pause, sequence and phase-origin producers, so two known
       // same-phase Dose runs remain in one phase after this join.
@@ -16126,7 +16170,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
           selected.members.some(item => preparationDayChoice(item.synsem))) return;
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
-    if (juxtaposed(left, right)) {
+    if (juxtaposed(left, right, context)) {
       const value = join(left, right, { kind: "coordination", implicit: true,
         sourceRange: { start: sourceRange(left).end, end: sourceRange(right).start } }, context);
       const selected = value && composeUtteranceDaughters(value, context,
