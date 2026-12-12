@@ -29,7 +29,7 @@ import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { selectedInlineConditionTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
+import { instructionGraphAdministrationTechnique, selectedInlineConditionTranslation, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, sharedConditionDisplay, conditionDisplayTranslation, measurementConditionWordingCovered, translatedMeasurementCoversComparison, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition
@@ -507,7 +507,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   const syntax = a.syntax, graph = syntax?.instructionGraph;
   const sourceLocale = graph?.sourceLocale;
   const routeLocale = graph && a.route?.text && compatibleLocale(sourceLocale, locale) &&
-    instructionSourceRange(graph, a.route.text) ? sourceLocale : undefined;
+    (instructionSourceRange(graph, a.route.text) ||
+      instructionGraphAdministrationTechnique(syntax)?.route?.text === a.route.text) ? sourceLocale : undefined;
   if (untranslatedWording(a.route, locale, "route", undefined, routeLocale) ||
       untranslatedWording(a.method, locale, "method", undefined, sourceLocale) ||
       untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, sourceLocale) ||

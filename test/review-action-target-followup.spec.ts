@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, FhirPeriodUnit,
-  calculateTotalUnits, evaluateMedicationCondition, formatSig, importCanonicalCourse,
+  calculateTotalUnits, evaluateMedicationCondition, formatSig, hasUntranslatedText, importCanonicalCourse,
   nextDueDoses, nextDueDosesDetailed, parseInstructionActions, parseSig, realizeInstructionGraph, toFhirR5Dosages, toDosageDetails,
   getAdviceLocaleAdapter, registerAdviceLocaleAdapter,
   type AdviceFrame, type FhirDosage, type ParseOptions
@@ -1197,6 +1197,7 @@ describe("FULL625273 measured reference cadence punctuation", () => {
       expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
       expect(member.schedule?.recurrence?.clocks).toBeUndefined();
       expect(graph.actions.map(action => action.predicate.lemma)).toStrictEqual(["swish", "take", "spit"]);
+      expect(hasUntranslatedText(input, "en")).toBe(false);
       expect(graph.actions[0].args).toContainEqual(expect.objectContaining({
         role: AdviceArgumentRole.Duration, quantity: expect.objectContaining({ value: 30, unit: "s" })
       }));
