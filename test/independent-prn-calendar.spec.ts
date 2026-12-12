@@ -162,3 +162,22 @@ it("keeps a shared handwashing instruction with the measured calendar after two 
     expect(calculateTotalUnits({ ...options, dosage: v })).toMatchObject({ totalUnits: 10, unit: "cap" });
   }
 });
+
+it("keeps the daily application separate from the whole weekday list and its held position", () => {
+  const source = "Apply 2 g to the knee every day. Take 2 capsules at bedtime and at noon and in the morning on Tuesdays and Thursdays, hold the morning dose on Tuesday.";
+  for (const v of views(source)) {
+    const [application, later, morning] = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
+    expect(application.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "g" });
+    expect(application.excludedWeekdays).toBeUndefined();
+    expect(later.excludedWeekdays).toBeUndefined();
+    expect(morning.excludedWeekdays).toEqual(["tue"]);
+    const week = nextDueDosesDetailed(v, { ...query, limit: 28, eventClock: { ...query.eventClock, NOON: "12:00" } })
+      .filter(d => d.time < "2027-01-11");
+    expect(week.filter(d => d.administration.amounts?.[0].quantity?.unit === "g")).toHaveLength(7);
+    const oral = week.filter(d => d.administration.amounts?.[0].quantity?.unit === "cap");
+    expect(oral.map(d => d.time)).toEqual([
+      "2027-01-05T12:00:00+00:00", "2027-01-05T22:00:00+00:00",
+      "2027-01-07T08:00:00+00:00", "2027-01-07T12:00:00+00:00", "2027-01-07T22:00:00+00:00"
+    ]);
+  }
+});
