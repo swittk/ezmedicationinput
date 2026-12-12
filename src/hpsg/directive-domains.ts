@@ -3,7 +3,7 @@ import { completeClosedNativeProduct } from "./closed-native-product";
 import { equalStructuredValues } from "../stable-structure";
 import { relationHasGrammarFeature } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
-import { selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { completeIndication, dailyEventDomain } from "./utterance";
 import { calendarPositions } from "./calendar-position-domains";
 import { isCalendarGovernor } from "./event-constituents";
@@ -15,7 +15,7 @@ type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 /** Every reading at this position projects the same overt, affirmative
  * directive. Keep different objects, amounts and other local attachments. */
 function directiveOrigin(entries: Daughters[number], start: number, ungovernedActivity: boolean,
-  enclosingFallback?: HpsgSign, afterSequence = false): AdviceFrame | undefined {
+  enclosingFallback?: HpsgSign, afterSequence = false, allowTerminalManner = false): AdviceFrame | undefined {
   let origin: AdviceFrame | undefined;
   for (const { sign } of entries ?? []) {
     if (!sign) continue;
@@ -46,7 +46,16 @@ function directiveOrigin(entries: Daughters[number], start: number, ungovernedAc
         head.dependent || head.complementRelation || head.unresolvedCoordinationTail ||
         sign.synsem.head.method?.doseReference || action.modality || action.polarity) return;
     const current = selectedActionOrigin(action);
-    if (origin && origin !== current) return;
+    if (origin && origin !== current) {
+      // The same head can be exposed before and after discharging
+      // its declared Manner. Only that identical daughter can license
+      // the longer owner, which must survive at the selected root.
+      if (!allowTerminalManner) return;
+      const manner = intrinsicActionDirective(origin)?.terminalMethodManner;
+      if (!manner || manner !== intrinsicActionDirective(current)?.terminalMethodManner) return;
+      if (origin.args.indexOf(manner) >= 0) continue;
+      if (current.args.indexOf(manner) < 0) return;
+    }
     origin = current;
   }
   return origin;
@@ -1056,7 +1065,7 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
   let terminal = false, explicit = false;
   let calendar: ReturnType<typeof directivePositions>;
   for (let start = 0; start < limit;) {
-    const origin = directiveOrigin(starts[start], tokens[start].sourceStart, true, undefined, explicit);
+    const origin = directiveOrigin(starts[start], tokens[start].sourceStart, true, undefined, explicit, localProcedure);
     if (!origin) return;
     let end = start + 1;
     while (end < limit && tokens[end - 1].sourceEnd < origin.span.end) end++;
@@ -1066,8 +1075,20 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     for (let i = start; i < end; i++) for (const { sign } of starts[i] ?? []) {
       if (!sign) continue;
       const { cont, valence, nonlocal } = sign.synsem;
-      if (sign.span.end > end || cont.guard || valence.instructionCondition || valence.instructionReferences?.length ||
+      if (cont.guard || valence.instructionCondition || valence.instructionReferences?.length ||
           nonlocal?.scopeRequirements?.length) return;
+      // A generic preposed modifier cannot reuse the preceding
+      // head's terminal argument. Preserve a second actual license.
+      if (localProcedure && sign.type === "instruction-sign" && !sign.warnings?.length &&
+          valence.instructionActions?.length === 1) {
+        const current = selectedActionOrigin(valence.instructionActions[0]), d = intrinsicActionDirective(current);
+        const manner = intrinsicActionDirective(origin)?.terminalMethodManner;
+        if (manner?.span && origin.args.indexOf(manner) >= 0 && current !== origin &&
+            (d?.terminalMethodManner === manner || current.span.start === manner.span.start &&
+              d && !d.explicit && !d.dependent && !d.prefixMethodManner && d.head.start === tokens[end]?.sourceStart &&
+              current.args.some(a => equalStructuredValues(a, manner)))) continue;
+      }
+      if (sign.span.end > end) return;
       const marker = cont.coordinationMarker;
       if (marker && !calendar?.members.some(m => m.link === sign)) {
         const event = selectedEventCoordination(context, starts, origin, start, sign, end);
@@ -1094,6 +1115,13 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       origin, choice, conjunction, cadence, indication });
     conjunction = undefined;
     if (end === limit) break;
+    // Adjacent overt heads need no punctuation. The normal chart
+    // still has to discharge their Amount and Site dependencies.
+    if (localProcedure && directiveOrigin(starts[end], tokens[end].sourceStart, false)) {
+      start = end;
+      explicit = false;
+      continue;
+    }
     let next = 0;
     explicit = true;
     for (const { sign } of starts[end] ?? []) {

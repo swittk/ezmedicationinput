@@ -7397,9 +7397,16 @@ export function instructionActionLexicalCandidates(
         const modifier = nextHead.prefix?.preposedModifier;
         if (!governedNominal && !separated && modifier?.index === index &&
             nextHead.actionStart === index + 1 && modifier.argument.role === AdviceArgumentRole.Manner &&
-            modifier.argument.conceptId && (definition.methodBoundMannerConcepts?.indexOf(modifier.argument.conceptId) ?? -1) >= 0) {
+            modifier.argument.conceptId && (definition.argumentParser === "container-activity" ||
+              (definition.methodBoundMannerConcepts?.indexOf(modifier.argument.conceptId) ?? -1) >= 0)) {
           const complete = buildActionFrame(parts, start, index + 1, argumentStart, sourceText, 0, 0,
             options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+          // A single container modifier carries a typed Manner even
+          // when its nominal parser has no other argument to align.
+          const direct = complete?.frame.args[0];
+          if (modifier.index === argumentStart && direct?.role === AdviceArgumentRole.Manner &&
+              !direct.span && direct.conceptId === modifier.argument.conceptId && !direct.relation)
+            direct.span = rangeFor(parts, index, index + 1, 0);
           const manner = complete?.frame.args.find(argument => argument.role === AdviceArgumentRole.Manner &&
             argument.conceptId === modifier.argument.conceptId && !argument.relation &&
             argument.span?.start === parts[index].sourceStart && argument.span.end === parts[index].sourceEnd);

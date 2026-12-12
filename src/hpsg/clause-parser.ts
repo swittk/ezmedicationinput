@@ -2802,18 +2802,24 @@ function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundar
   let end = limit;
   const terminal = soleSequenceLink(starts[limit - 1]);
   if (terminal?.synsem.cont.instructionRelationMarkers?.[0].implicit) end--;
-  // Work from the selected outer delimiter. Interior readings of a
-  // weekday or predicate remain available to their own head.
-  let boundary: HpsgSign | undefined;
+  // The actual withholding head supplies the right boundary. An
+  // incident connector can also project a coordinator at the same
+  // edge. Keep both readings until the recipient proves its scope.
+  let after = end;
   for (let i = end - 1; i > 0; i--) {
-    const join = soleSequenceLink(starts[i]);
-    if (join && join.synsem.cont.instructionRelationMarkers?.[0].implicit) {
-      boundary = join;
+    if (starts[i]?.[0]?.sign?.synsem.valence.instructionWithholding?.length) {
+      after = i;
       break;
     }
   }
-  if (!boundary) return;
-  const cut = boundary.span.start, after = boundary.span.end;
+  if (after === end) return;
+  const boundary = starts[after - 1]?.find(({ sign }) => sign?.type === "connector-sign" &&
+    sign.span.end === after && sign.synsem.cont.instructionRelationMarkers?.[0]?.implicit)?.sign;
+  if (boundary) for (const { sign } of starts[boundary.span.start] ?? []) {
+    if (!sign || sign.span.end !== after || sign.warnings?.length ||
+        sign !== boundary && sign.type !== "event-coordinator-sign") return;
+  }
+  const cut = boundary?.span.start ?? after;
   const hold = starts[after]?.[0]?.sign?.synsem.valence.instructionWithholding?.[0]?.frame;
   if (!hold || hold.polarity || hold.modality || hold.span.start !== tokens[after].sourceStart) return;
   const origin = selectedActionOrigin(hold);
@@ -2854,7 +2860,7 @@ function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundar
   const seam = starts[prior.end]?.find(d => d.sign?.span.end === final.start &&
     d.sign.synsem.cont.instructionRelationMarkers?.some(l => !l.implicit && l.kind === AdviceRelation.Then))?.sign;
   if (!seam || !final.cadence || !starts[final.start]?.some(d => d.sign?.synsem.head.method?.procedureHead)) return;
-  const edge = boundary.synsem.cont.instructionRelationMarkers![0].sourceRange;
+  const edge = boundary?.synsem.cont.instructionRelationMarkers![0].sourceRange;
   const day = weekdays?.[0];
   const owns = (root: HpsgSign): boolean => {
     const u = root.synsem.cont.utterance, link = u?.links[0];
@@ -2878,10 +2884,11 @@ function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundar
     const clinical = b.cont.clinicalAdjunct, signed = clinical?.conditionTarget;
     if (signed?.sourceActionRanges?.length !== 1 || signed.sourceActionRanges[0].start !== origin.span.start ||
         signed.sourceActionRanges[0].end !== origin.span.end || a.cont.clinicalAdjunct?.conditionTarget) return false;
-    const marked = u.adjuncts?.find(scope => scope.from === 1 && scope.sourceRange.start === edge.start &&
+    const marked = u.adjuncts?.find(scope => scope.from === 1 &&
+      scope.sourceRange.start === (edge?.start ?? origin.span.start) &&
       ownsProcedureWeekdays(b, scope));
     if (day && (signed.excludedWeekdays?.length !== 1 || signed.excludedWeekdays[0] !== day ||
-        !b.cont.instructionRelations?.some(r => r.kind === AdviceRelation.Then && r.implicit &&
+        edge && !b.cont.instructionRelations?.some(r => r.kind === AdviceRelation.Then && r.implicit &&
           r.from.action === local[0] && r.to.action === local[1] &&
           r.sourceRange.start === edge.start && r.sourceRange.end === edge.end))) return false;
     if (guard) {
@@ -2916,7 +2923,7 @@ function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundar
         if (stop > final.start && start < final.start) return false;
         if (start > 0 && start < prior.start && stop > (prefix.before ?? prior.start)) return false;
         if (start > 0 && start < prior.end && stop > prior.end) return false;
-        if (!prior.conjunction && !start && stop > prior.start) return false;
+        if (!prior.conjunction && prefix.before !== prior.start && !start && stop > prior.start) return false;
         return prefix.admits(start, stop);
       }
       if (stop < cut) return false;

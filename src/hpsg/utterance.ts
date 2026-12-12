@@ -4599,11 +4599,15 @@ export function ownsProcedureWeekdays(s: HpsgSynsem, scope?: HpsgUtteranceAdjunc
   if (s.valence.site?.actionOwner !== action || !selectedActionOwnsMethod(action, s.head.method) ||
       hold.predicate.semanticClass !== "withhold-administration" || hold.span.start !== range.start ||
       hold.span.end !== range.end) return false;
-  if (!scope) return !!s.cont.instructionRelations?.some(r => r.kind === AdviceRelation.Then &&
+  // With no delimiter the selected withholding daughter itself
+  // witnesses the dependency. Never synthesize a punctuation link.
+  if (!scope) return s.cont.clinicalAdjunct?.withholding?.frames[0] === hold ||
+    !!s.valence.instructionWithholding?.some(h => h.frame === hold) ||
+    !!s.cont.instructionRelations?.some(r => r.kind === AdviceRelation.Then &&
     r.implicit && r.from.action === action && r.to.action === hold);
   const v = scope.synsem.valence;
   if (scope.from !== scope.to || scope.alternativeGroup || scope.boundaryPending ||
-      action.span.end > scope.sourceRange.start || scope.sourceRange.start >= range.start ||
+      action.span.end > scope.sourceRange.start || scope.sourceRange.start > range.start ||
       range.end > scope.sourceRange.end || v.instructionActions?.length !== 1 || v.instructionActions[0] !== hold)
     return false;
   const w = scope.synsem.cont.clinicalAdjunct?.withholding;

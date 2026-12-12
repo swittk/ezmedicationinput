@@ -95,7 +95,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, HpsgInstructionConditionDaughter, lexicalSign } from "../signature";
-import { cadenceNominalEnd, durationNominalAt, isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule } from "./timing-rules";
+import { weekdayNominalAt, cadenceNominalEnd, durationNominalAt, isScheduleLead, followingCourseDurationHeaderAt, eventTimingPhraseRule } from "./timing-rules";
 import { productRouteHint } from "./product-route";
 import { explicitDoseLexicalEnd, routeLexicalRule } from "./core-rules";
 
@@ -972,13 +972,29 @@ function needConsequentAt(context: HpsgClauseContext, next: number): boolean {
   const match = actionMatchAt(context.tokens, next, context.options);
   if (!match?.definition.procedural || isKnownPrnReasonText(context, head.original)) return false;
   const repeat = match.definition.semanticClass === "repeat";
-  if (!repeat && match.definition.argumentParserConfig?.directObjectCategory !== "recipient") return false;
+  const restriction = match.definition.argumentParserConfig?.medicationConditionEffect === "withhold";
+  if (!repeat && !restriction && match.definition.argumentParserConfig?.directObjectCategory !== "recipient") return false;
   if (selectedPrnReasonEnd(context, [], next, true) !== undefined) return false;
   for (const action of prepareInstructionCandidates(context).actions) {
     const frame = action.frame;
     if (frame.span.start !== head.sourceStart || frame.predicate.lemma !== match.definition.code ||
         frame.polarity === AdvicePolarity.Negate || frame.modality) continue;
     const time = frame.args[frame.args.length - 1];
+    if (restriction) {
+      // Allow a subsequent withholding head only with a selected
+      // temporal argument or an actual predicate daughter. A bare
+      // ambiguous noun and configured reasons remain available.
+      if (time?.role === AdviceArgumentRole.Time && time.relation === AdviceRelation.On &&
+          time.span?.end === frame.span.end && frame.args.length === 1) {
+        const tokens = context.tokens.filter(t => time.span!.start <= t.sourceStart && t.sourceEnd <= time.span!.end);
+        const days = weekdayNominalAt({ tokens, options: context.options }, 0);
+        if (days && !days.alternative && days.end === tokens.length) return true;
+      }
+      const after = next + match.length;
+      if (!frame.args.length && after < context.limit && intrinsicConditionCandidatesAt(context, after).some(sign =>
+          sign.synsem.valence.instructionCondition?.predicate && sign.span.end > after)) return true;
+      continue;
+    }
     if (!repeat) {
       if (!hasNeedRecipient(frame)) continue;
     } else if (!time || !isElapsedRepeatReference(time) && !isRepeatTime(time)) {
@@ -991,7 +1007,7 @@ function needConsequentAt(context: HpsgClauseContext, next: number): boolean {
   return false;
 }
 
-/** A complete PRN can govern a timed Repeat or a recipient directive.
+/** A complete PRN can precede a timed Repeat, a recipient directive or a restriction.
  * Its selected complement licenses the boundary. Registered indications
  * and ordinary reason nouns retain their own text. */
 function preposedNeedCondition(
