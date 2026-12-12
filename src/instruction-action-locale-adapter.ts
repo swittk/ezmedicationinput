@@ -1688,6 +1688,25 @@ function durationActivityTargetRelation(c: InstructionActionRealizationInput): A
   return selected?.relation ?? c.frame.relation;
 }
 
+// A measured activity keeps its elapsed argument and any separately
+// selected recurrence. A relative activity or governed Time still has
+// its own complete realization.
+function renderDurationActivity(c: InstructionActionRealizationInput): string | undefined {
+  if (hasRelativeActivityRealization("duration-activity", c)) return undefined;
+  const target = c.activity ?? c.substance ?? c.result ?? c.theme;
+  if (!target && c.time && c.timeRelation) return undefined;
+  let text = c.label + (c.duration ? " " + realizeDurationArgument(c, "") : "");
+  if (target) {
+    const relation = durationActivityTargetRelation(c);
+    if (relation) {
+      const phrase = joinLocalizedTokens(c.locale, [localizeAdviceRelation(relation, c.locale) ?? relation, target]);
+      text = relationHasSemanticClass(relation, "interval")
+        ? text + " " + phrase : joinLocalizedTokens(c.locale, [text, phrase]);
+    } else text += " " + target;
+  }
+  return c.time && !c.timeRelation ? joinLocalizedTokens(c.locale, [text, realizeTimeArgument(c)]) : text;
+}
+
 /** Keep a selected cadence before its own following duration. Other
  * elapsed-action and point-time readings keep their local word order. */
 function cadenceBeforeDuration(input: InstructionActionRealizationInput & SelectedTimeInput): boolean {
@@ -1787,7 +1806,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
         const relation = localizeAdviceRelation(arg.relation!, c.locale) ?? arg.relation;
         if (amount || text) companionsText += ` ${relation} ${amount ?? ""}${amount && text ? " " : ""}${text ?? ""}`;
       }
-      return `${c.label}${themeText}${substance || substanceAmount ? ` ${materialRelation} ${amountText}${substance ?? ""}` : ""}${companionsText}${time ? ` ${time}` : ""}`;
+      return `${c.label}${themeText}${c.manner ? " " + c.manner : ""}${substance || substanceAmount ? ` ${materialRelation} ${amountText}${substance ?? ""}` : ""}${companionsText}${time ? ` ${time}` : ""}`;
     }
     case "site-relation": {
       const object = siteRelationObject(c);
@@ -1865,18 +1884,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       const time = realizeTimeArgument(c);
       return `${c.label}${object ? ` ${object}` : ""}${c.manner ? ` ${c.manner}` : ""}${c.duration ? ` ${realizeDurationArgument(c, "for ")}` : ""}${time ? ` ${time}` : ""}`;
     }
-    case "duration-activity": {
-      if (hasRelativeActivityRealization(realizer, c)) return undefined;
-      const target = c.activity ?? c.substance ?? c.result ?? c.theme;
-      if (!target && c.time && c.timeRelation) return undefined;
-      if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
-      const targetRelation = durationActivityTargetRelation(c);
-      if (targetRelation) {
-        const relation = localizeAdviceRelation(targetRelation, c.locale) ?? targetRelation;
-        return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${relation} ${target}`;
-      }
-      return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${target}`;
-    }
+    case "duration-activity": return renderDurationActivity(c);
     case "activity": {
       if (hasRelativeActivityRealization(realizer, c) || !c.activity && c.time && c.timeRelation) return undefined;
       const base = `${c.label}${c.activity ? ` ${c.activity}` : ""}`;
@@ -1987,7 +1995,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
         if (amount || text) companionsText += `${relation}${text ?? ""}${text && amount ? " " : ""}${amount ?? ""}`;
       }
       const direct = primaryAmount && !theme && !substanceText ? thaiAsciiSeparated(themeText) : themeText;
-      return `${c.label}${direct}${substanceText}${companionsText}${time ?? ""}`;
+      return `${c.label}${direct}${thaiAsciiSeparated(c.manner)}${substanceText}${companionsText}${time ?? ""}`;
     }
     case "site-relation": {
       const object = siteRelationObject(c);
@@ -2077,20 +2085,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const time = realizeTimeArgument(c);
       return `${c.label}${qualifier ? ` (${object})` : thaiAsciiSeparated(object)}${thaiAsciiSeparated(c.manner)}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${time ?? ""}`;
     }
-    case "duration-activity": {
-      if (hasRelativeActivityRealization(realizer, c)) return undefined;
-      const target = c.activity ?? c.substance ?? c.result ?? c.theme;
-      if (!target && c.time && c.timeRelation) return undefined;
-      if (!target) return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}`;
-      const targetRelation = durationActivityTargetRelation(c);
-      if (targetRelation) {
-        const relation = localizeAdviceRelation(targetRelation, c.locale) ?? targetRelation;
-        return relationHasSemanticClass(targetRelation, "interval")
-          ? `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${relation}${target}`
-          : `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""}${relation}${target}`;
-      }
-      return `${c.label}${c.duration ? ` ${realizeDurationArgument(c, "")}` : ""} ${target}`;
-    }
+    case "duration-activity": return renderDurationActivity(c);
     case "activity": {
       if (hasRelativeActivityRealization(realizer, c) || !c.activity && c.time && c.timeRelation) return undefined;
       const base = suppressActivity(c) || !c.activity ? c.label : `${c.label}${c.activity}`;
