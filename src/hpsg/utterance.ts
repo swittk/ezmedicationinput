@@ -3981,12 +3981,45 @@ export function parallelGuardOwnership(local: HpsgSign, other: HpsgSign): boolea
   return displaced;
 }
 
+/** Each administration may supply its own Method, Site and Time
+ * without specifying a numeric Amount. A shared Method, a nominal
+ * Site or a Time borrowed from an adjacent command is insufficient. */
+function independentlyTimedSite(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem;
+  const { method, schedule } = head, site = valence.site;
+  if (!site?.coding?.code || !site.range || site.coordination || site.lateralComplement ||
+      site.locationOnly || site.attachmentClass === "procedure" || method?.headClass !== "administration" ||
+      !schedule?.sourceRanges?.length || !independentlyTimed(sign) || valence.instructionCondition ||
+      cont.guard || cont.condition || cont.clinicalAdjunct || sign.tokens[0].parenthesis) return false;
+  const selected = selectedDirectiveClosure(sign);
+  if (!selected.closed || selected.heads.length !== 1) return false;
+  const { head: verb, frame } = selected.heads[0];
+  const end = sign.tokens[sign.tokens.length - 1].sourceEnd;
+  if (frame.polarity || frame.modality || !selectedActionOwnsMethod(frame, method) ||
+      site.range.start < verb.end || site.range.end > end) return false;
+  for (const range of schedule.sourceRanges)
+    if (range.start < verb.end || range.end > end) return false;
+  return frame.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span && arg.span.start >= verb.end);
+}
+
+/** The same lexical licenses admit a possible juxtaposition in
+ * the ranked forest and in the ordinary binary production. */
+function juxtapositionOperand(sign: HpsgSign): boolean {
+  return independentlyTimedAmount(sign) || independentlyTargetedCadence(sign) ||
+    qualifiedMeasuredDirective(sign) || independentlyTimedSite(sign);
+}
+
 function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   if (!administration(left) || !administration(right)) return false;
   const a = left.synsem.cont.utterance?.members[left.synsem.cont.utterance.members.length - 1], b = right.synsem.cont.utterance?.members[0];
   const first = a ? memberSigns.get(a)! : left, second = b ? memberSigns.get(b)! : right;
   const from = doseSource(first), to = doseSource(second);
-  if (!from || !to || from.end > to.start) return false;
+  if (!from || !to) {
+    if (!independentlyTimedSite(first) || !independentlyTimedSite(second)) return false;
+    const leftSite = first.synsem.valence.site!.coding!, rightSite = second.synsem.valence.site!.coding!;
+    return leftSite.system !== rightSite.system || leftSite.code !== rightSite.code;
+  }
+  if (from.end > to.start) return false;
   const followUp = immediateMeasuredAntecedent(first.synsem) && qualifiedMeasuredDirective(second);
   // Parallel conditionals introduce distinct administration slots even
   // without a comma. Neither predicate is an alternative for the other dose.
@@ -12641,7 +12674,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
   if (n.administration) {
     left |= UtteranceRole.Pending | UtteranceRole.TreatmentIndex;
     right |= UtteranceRole.Warning;
-    if (n.independentlyTimedAmount) {
+    if (n.juxtaposition) {
       left |= UtteranceRole.Juxtaposition;
       right |= UtteranceRole.Juxtaposition;
     }
@@ -12660,7 +12693,7 @@ function utteranceRoles(input: HpsgActiveConstraint): { left: number; right: num
 }
 
 interface NativeUtteranceConstraints {
-  administration: boolean; independentlyTimedAmount: boolean;
+  administration: boolean; juxtaposition: boolean;
   connective?: HpsgUtterance["pending"]; acceptsMarker: number;
   adjunct: boolean; terminal: boolean; terminalBody: boolean;
   frontedPendingRight: boolean;
@@ -13850,7 +13883,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     // Without an open link only juxtaposition remains. Both licenses read
     // the first actual member, not an aggregate or inherited phrase head.
     const first = memberSigns.get(value.members[0])!;
-    return !independentlyTimedAmount(first) && !independentlyTargetedCadence(first) && !qualifiedMeasuredDirective(first);
+    return !juxtapositionOperand(first);
   },
   prepareContinuation: prepareClockContinuations,
   ranking: { memberFeatures: utteranceMemberRankBound,
@@ -13875,7 +13908,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     );
     const nativeConstraints: NativeUtteranceConstraints = {
       administration: isAdministration,
-      independentlyTimedAmount: independentlyTimedAmount(sign) || independentlyTargetedCadence(sign) || qualifiedMeasuredDirective(sign), connective,
+      juxtaposition: juxtapositionOperand(sign), connective,
       terminalBody: isAdministration || closedTerminalInstruction(sign),
       acceptsMarker: (isAdministration || eventFragment(sign) || timedRecipientFragment(sign) ? 8 : 0) |
         (indexedAddition(sign) ? 16 : 0) | (nextDayFragment(sign) ? 5 : 0) |
@@ -13968,7 +14001,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
         Boolean(left.hasLiteralClock || right.hasLiteralClock), right.position);
     }
     if (leftAdministration && rightAdministration &&
-        ((!ac || ac.independentlyTimedAmount) && (!bc || bc.independentlyTimedAmount) ||
+        ((!ac || ac.juxtaposition) && (!bc || bc.juxtaposition) ||
           a && b && frontedTreatmentIndex(b)) &&
         (a && b ? juxtaposed(a, b) : true))
       // Native juxtaposition is implicit coordination. The literal fragment
