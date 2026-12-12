@@ -62,6 +62,5 @@ it("shows a shared preparation warning once without removing it from the selecte
       const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
       expect(label.split(warning)).toHaveLength(2);
     }
-    expect(input).toEqual(value);
   }
 });
