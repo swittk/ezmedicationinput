@@ -19,7 +19,12 @@ import { normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { explicitDoseLexicalEnd, hasGovernedRouteAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
-import { additionalOccurrenceAt, cadenceNominalEnd, courseStartNominalAt, courseEndNominalAt, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, eventOffsetMinutes, maximumOccurrenceAt, weekdayNominalAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import {
+  additionalOccurrenceAt, markedOccurrenceAt, cadenceNominalEnd, courseStartNominalAt,
+  courseEndNominalAt, countFrequencyNominalAt, timingAbbreviationAt, durationNominalAt,
+  eventOffsetQuantityAt, eventOffsetMinutes, maximumOccurrenceAt, weekdayNominalAt,
+  relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt
+} from "./hpsg/rules/timing-rules";
 import { EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
@@ -5565,6 +5570,8 @@ function observationEnd(parts: Lexeme[], index: number, options?: ParseOptions):
   while (OBSERVATION_MODIFIERS.has(key(parts[noun])) &&
       (OBSERVATION_MODIFIERS.has(key(parts[noun + 1])) || OBSERVATION_HEADS.has(key(parts[noun + 1])))) noun++;
   if (!OBSERVATION_HEADS.has(key(parts[noun]))) return;
+  const before = DURATION_LEAD_TOKENS.has(key(parts[noun + 1])) ? durationNominalAt(parts, noun + 1) : undefined;
+  if (before) return cadenceNominalEnd({ tokens: parts, options }, noun + 1 + before.tokens.length);
   const stop = cadenceNominalEnd({ tokens: parts, options }, noun + 1);
   if (stop === undefined) return;
   const duration = DURATION_LEAD_TOKENS.has(key(parts[stop])) ? durationNominalAt(parts, stop) : undefined;
@@ -5630,13 +5637,23 @@ function actionActivityForm(
   return form;
 }
 
+function hasPositiveAmount(frame: AdviceFrame): boolean {
+  return frame.polarity !== AdvicePolarity.Negate &&
+    frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
+}
+
 /** A separate observation or repeat object owns its cadence. Bare repeat,
  * a medication amount and a recipient change retain the administration reading. */
 function attachProcedureCadence(
   frame: AdviceFrame, parts: Lexeme[], argumentStart: number, end: number,
   sourceText: string, baseOffset: number, options?: ParseOptions
 ): number {
-  const stop = cadenceNominalEnd({ tokens: parts, options }, end);
+  const before = DURATION_LEAD_TOKENS.has(key(parts[end]))
+    ? durationArgumentAt(parts, end, parts.length, sourceText, baseOffset) : undefined;
+  const cadenceStart = before?.span
+    ? partIndexAfterAbsoluteSourceEnd(parts, before.span.end, baseOffset, end) : end;
+  if (cadenceStart === undefined) return end;
+  const stop = cadenceNominalEnd({ tokens: parts, options }, cadenceStart);
   if (stop === undefined) return end;
   if (frame.polarity !== AdvicePolarity.Negate) {
     const object = frame.args[0];
@@ -5652,7 +5669,8 @@ function attachProcedureCadence(
       }
     }
   }
-  const span = rangeFor(parts, end, stop, baseOffset);
+  if (before) pushArgument(frame.args, { ...before, relation: AdviceRelation.For });
+  const span = rangeFor(parts, cadenceStart, stop, baseOffset);
   pushArgument(frame.args, { role: AdviceArgumentRole.Time, span,
     text: sourceText.slice(span.start - baseOffset, span.end - baseOffset) });
   end = stop;
@@ -5858,10 +5876,28 @@ export function parseInstructionActionProgram(
     let followingActionStart: number | undefined;
     let followingAmountStart: number | undefined;
     for (let index = argumentStart; index < end; index += 1) {
+      // A leading course bound can precede its recurrence. Require both
+      // complete constituents so a FOR object, a procedural duration, or
+      // a prohibition cannot donate a medication schedule.
       if (index === argumentStart && startingMatch?.definition.semanticClass === "repeat" &&
-          !negative && additionalOccurrenceAt({ tokens: parts, options }, index) !== undefined) {
-        end = index;
-        break;
+          !negative && !scopedWithout && !activeWithout) {
+        const context = { tokens: parts, options };
+        const lower = key(parts[index]);
+        const marked = markedOccurrenceAt(context, index, lower);
+        const duration = !marked && DURATION_LEAD_TOKENS.has(lower)
+          ? durationNominalAt(parts, index) : undefined;
+        const maximumStart = DURATION_LEAD_TOKENS.has(lower) ? index + 1 : index;
+        const maximum = !duration && !marked && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(key(parts[maximumStart]))
+          ? maximumOccurrenceAt(context, maximumStart) : undefined;
+        const boundEnd = marked?.count !== undefined ? index + marked.tokens.length
+          : duration ? index + duration.tokens.length
+          : maximum?.headStart === maximumStart && !maximum.period ? maximumStart + maximum.tokens.length
+          : undefined;
+        if (additionalOccurrenceAt(context, index) !== undefined ||
+            boundEnd !== undefined && cadenceNominalEnd(context, boundEnd) !== undefined) {
+          end = index;
+          break;
+        }
       }
       // Let the ordinary scalar sign keep a supplemental modifier even
       // without a written unit. Only the prior dose can supply that unit.
@@ -6058,6 +6094,20 @@ export function parseInstructionActionProgram(
               break;
             }
           }
+        }
+      }
+      // A procedure with its own object keeps a bounded recurrence
+      // in either order. Leave both timing daughters for the attachment
+      // step, which checks the selected object's medication ownership.
+      if (index > argumentStart && !scopedWithout && !activeWithout &&
+          (startingMatch?.definition.semanticClass === "repeat" ||
+           startingMatch?.definition.semanticClass === "measure" ||
+           startingMatch?.definition.semanticClass === "observe") &&
+          DURATION_LEAD_TOKENS.has(key(parts[index])) && (!negative || frames.some(hasPositiveAmount))) {
+        const duration = durationNominalAt(parts, index);
+        if (duration && cadenceNominalEnd({ tokens: parts, options }, index + duration.tokens.length) !== undefined) {
+          end = index;
+          break;
         }
       }
       // The object of observation introduced by FOR is not an elapsed
@@ -6365,8 +6415,7 @@ export function parseInstructionActionProgram(
       // Bind an explicit negative cadence here only when a preceding
       // affirmative amount could otherwise inherit it.
       if (end < parts.length && (frame.polarity === AdvicePolarity.Negate
-          ? frames.some(prior => prior.polarity !== AdvicePolarity.Negate &&
-              prior.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity))
+          ? frames.some(hasPositiveAmount)
           : frame.args.length === 1 && (frame.predicate.semanticClass === "repeat" ||
             frame.predicate.semanticClass === "measure" || frame.predicate.semanticClass === "observe"))) {
         end = attachProcedureCadence(frame, parts, argumentStart, end, sourceText, baseOffset, options);

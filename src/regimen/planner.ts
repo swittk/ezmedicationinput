@@ -678,6 +678,37 @@ class EvidenceContext {
 }
 
 
+/** A repeated administration after a single immediate dose can inherit
+ * that dose across a connective or a sentence break. Both boundaries
+ * require the same selected action and a complete recurring complement. */
+function recurringRepeat(
+  evidence: EvidenceContext, left: ProbeSummary, right: ProbeSummary,
+  head: Token, recipient: Token, end: number, repeat: boolean
+): Proposal | undefined {
+  const action = right.clause.instructionGraph?.actions[0];
+  const amount = action?.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
+  const validHead = repeat
+    ? action?.predicate.semanticClass === "repeat" && action.polarity !== AdvicePolarity.Negate &&
+      action.args.every(arg => arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Site ||
+        arg.role === AdviceArgumentRole.Theme && arg.conceptId === "product" && !arg.quantity && !arg.relation ||
+        amount && (arg.role === AdviceArgumentRole.Substance && arg.relation === AdviceRelation.With ||
+          (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Activity) &&
+            arg.relation && !arg.quantity))
+    : left.methodVerb && left.methodVerb === right.methodVerb;
+  if (validHead && left.complete && left.hasDose && !left.prn && !left.hasRecurringCadence &&
+      left.clause.schedule?.when?.length === 1 && left.clause.schedule.when[0] === EventTiming.Immediate &&
+      right.hasRecurringCadence) {
+    const continuation = evidence.probe(recipient.sourceStart, end);
+    if (continuation.complete && continuation.hasRecurringCadence &&
+        (continuation.hasDose || repeat && !amount) &&
+        (continuation.clause.site || !action?.args.some(arg => arg.role === AdviceArgumentRole.Site))) {
+      return { action: "split", rule: "regimen.recurring-repeat", priority: 910, repeatHeadEnd: head.sourceEnd,
+        relation: "sequence", semanticLicense: "dose-continuation",
+        evidence: [{ feature: "right.repeat-cadence", value: true, range: { start: head.sourceStart, end: head.sourceEnd } }] };
+    }
+  }
+}
+
 const contexts = new WeakMap<BoundaryPlan, EvidenceContext>();
 
 /** Reuse an exact completed HPSG probe or its already selected lexical evidence.
@@ -1394,6 +1425,16 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         const rightIndex = conditionalHeadEnd ?? followingCourse?.tokenEnd ?? site.rightIndex;
         const nextBoundary = probeBoundary(rightIndex);
         const rightEnd = frontedAdministrationEnd(rightStart, nextBoundary?.start ?? input.length, nextBoundary, true);
+        const head = tokens[site.rightIndex];
+        const recipient = tokens[site.rightIndex + 1];
+        if (recipient && recipient.sourceStart < rightEnd &&
+            resolveMedicationInstructionAction(lexeme(head), options)?.semanticClass === "repeat") {
+          const left = evidence.probe(start, site.start,
+            selectedActivityContext && selectedActivityContext.end <= site.start ? true : undefined);
+          const right = evidence.probe(rightStart, rightEnd);
+          const proposal = recurringRepeat(evidence, left, right, head, recipient, rightEnd, true);
+          if (proposal) proposals.push(proposal);
+        }
         // An explicit administration with its own measured dose can also
         // stand alone without a schedule. A procedure mentioning a quantity
         // (e.g. re-priming with two sprays) does not establish that head.
@@ -1591,27 +1632,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           if ((repeat || repeatedHead) && recipient && recipient.sourceStart < end) {
             const left = leftValue ??= evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite);
             const right = rightValue ??= evidence.probe(rightStart, end);
-            const action = right.clause.instructionGraph?.actions[0];
-            const amount = action?.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
-            const validHead = repeat
-              ? action?.predicate.semanticClass === "repeat" && action.polarity !== AdvicePolarity.Negate &&
-                action.args.every(arg => arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Site ||
-                  amount && (arg.role === AdviceArgumentRole.Substance && arg.relation === AdviceRelation.With ||
-                    (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Activity) &&
-                      arg.relation && !arg.quantity))
-              : left.methodVerb && left.methodVerb === right.methodVerb;
-            if (validHead && left.complete && left.hasDose && !left.prn && !left.hasRecurringCadence &&
-                left.clause.schedule?.when?.length === 1 && left.clause.schedule.when[0] === EventTiming.Immediate &&
-                right.hasRecurringCadence) {
-              const continuation = evidence.probe(recipient.sourceStart, end);
-              if (continuation.complete && continuation.hasRecurringCadence &&
-                  (continuation.hasDose || repeat && !amount) &&
-                  (continuation.clause.site || !action?.args.some(arg => arg.role === AdviceArgumentRole.Site))) {
-                proposals.push({ action: "split", rule: "regimen.recurring-repeat", priority: 910, repeatHeadEnd: head.sourceEnd,
-                  relation: "sequence", semanticLicense: "dose-continuation",
-                  evidence: [{ feature: "right.repeat-cadence", value: true, range: { start: rightStart, end: head.sourceEnd } }] });
-              }
-            }
+            const proposal = recurringRepeat(evidence, left, right, head, recipient, end, repeat);
+            if (proposal) proposals.push(proposal);
           }
         }
         const sourceOnset = site.kind === 'sequence' && !site.surface &&

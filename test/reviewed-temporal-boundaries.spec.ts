@@ -6090,3 +6090,122 @@ describe("Counted continuations and qualified conditions", () => {
     }
   });
 });
+
+describe("Repeat bound and recurrence ownership", () => {
+  it.each([
+    "now, then repeat for 2 doses every 6 hours",
+    "now. Repeat for two doses q6h",
+    "now, repeat for 2 more doses every 6 hours",
+    "now; repeat every 6 hours for 2 doses",
+    "now; repeat q6h 2 more times",
+    "now and repeat every 6 hours 2 more doses"
+  ])("keeps one dose now and two later in %s", tail => {
+    for (const input of views(parseSig("Take 1 tablet " + tail))) {
+      const stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(2);
+      expect(stages[0].administrations[0].schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      const second = stages[1].administrations[0];
+      expect(second.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(second.schedule?.recurrence).toMatchObject({ count: 2, period: 6, periodUnit: "h" });
+      expect(second.schedule?.recurrence?.countMax).toBeUndefined();
+      expect(nextDueDoses(input, query)).toEqual([
+        "2027-01-01T00:00:00+00:00", "2027-01-01T06:00:00+00:00", "2027-01-01T12:00:00+00:00"
+      ]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }).totalUnits).toBe(3);
+      expect(formatSig(input, "long", { locale: "en" })).toContain("every 6 hours for 2 doses");
+      expect(formatSig(input, "long", { locale: "th" })).toContain("ทุก 6 ชั่วโมง จำนวน 2 ครั้ง");
+    }
+  });
+
+  it("distinguishes an occurrence ceiling from an exact count for the same eye", () => {
+    for (const input of views(parseSig("Instill 1 drop in the right eye now. Repeat up to 2 times every 6 hours"))) {
+      const stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(2);
+      const second = stages[1].administrations[0];
+      expect(second.schedule?.recurrence).toMatchObject({ countMax: 2, period: 6, periodUnit: "h" });
+      expect(second.schedule?.recurrence?.count).toBeUndefined();
+      expect(second.amounts).toMatchObject([{ quantity: { value: 1, unit: "drop" } }]);
+      const text = formatSig(input, "long", { locale: "en" });
+      expect(text.match(/right eye/gi)).toHaveLength(2);
+      expect(text).toContain("up to 2 doses");
+      expect(formatSig(input, "long", { locale: "th" })).toContain("ไม่เกิน 2 ครั้ง");
+    }
+  });
+
+  it("distinguishes a course length from an occurrence count", () => {
+    for (const [index, input] of views(parseSig("Take 1 tablet now, then repeat for 2 days every 6 hours")).entries()) {
+      const second = importCanonicalCourse(input).stages[1].administrations[0];
+      expect(second.schedule?.recurrence).toMatchObject({
+        period: 6, periodUnit: "h", courseLength: index === 0 ? { value: 2, unit: "d" }
+          : { value: 2, unit: "days", system: "http://unitsofmeasure.org", code: "d" }
+      });
+      expect(second.schedule?.recurrence?.count).toBeUndefined();
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }).totalUnits).toBe(9);
+    }
+  });
+
+  it("retains the new amount after the sentence break", () => {
+    for (const input of views(parseSig("Take 1 tablet now. Repeat 2 more tablets every 6 hours"))) {
+      expect(importCanonicalCourse(input).stages[1].administrations[0].amounts)
+        .toMatchObject([{ quantity: { value: 2, unit: "tab" } }]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }).totalUnits).toBe(31);
+    }
+  });
+
+  it.each(["do not repeat for 2 doses every 6 hours", "repeat 2 blood tests every 6 hours"])(
+    "keeps a separate instruction out of supply after a semicolon in %s", instruction => {
+      for (const input of views(parseSig("Take 1 tablet now; " + instruction))) {
+        expect(nextDueDoses(input, query)).toEqual(["2027-01-01T00:00:00+00:00"]);
+        expect(formatSig(input, "long", { locale: "en" }).toLowerCase()).toContain(instruction);
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }).totalUnits).toBe(1);
+      }
+    }
+  );
+});
+
+describe("Course bounds beside independent procedures", () => {
+  it.each([
+    "check blood pressure for 2 days every 6 hours",
+    "measure blood pressure for 2 days every 6 hours",
+    "measure blood pressure every 6 hours for 2 days",
+    "monitor blood pressure for 2 days every 6 hours",
+    "have 2 blood tests for 2 days every 6 hours",
+    "repeat 2 blood tests for 2 days every 6 hours"
+  ])("preserves both bounds without increasing medication supply for %s", procedure => {
+    for (const input of views(parseSig("Take 1 tablet now, then " + procedure))) {
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }).totalUnits).toBe(1);
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T00:00:00+00:00"]);
+      const en = formatSig(input, "long", { locale: "en" });
+      expect(en).toContain(procedure.includes("pressure") ? "blood pressure" : "2 blood tests");
+      expect(en.match(/for 2 days/g)).toHaveLength(1);
+      expect(en.match(/every 6 hours/g)).toHaveLength(1);
+      const th = formatSig(input, "long", { locale: "th" });
+      expect(th).toMatch(/2 days|2 วัน/);
+      expect(th).toMatch(/6 hours|6 ชั่วโมง/);
+    }
+  });
+
+  it.each([
+    ["the medication", 1, 9],
+    ["2 more tablets", 2, 17]
+  ] as const)("keeps a bounded repeat of %s attached to the intended dose", (object, amount, total) => {
+    for (const input of views(parseSig("Take 1 tablet now, then repeat " + object + " for 2 days every 6 hours"))) {
+      const stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(2);
+      expect(stages[1].administrations[0].amounts).toMatchObject([{ quantity: { value: amount, unit: "tab" } }]);
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }).totalUnits).toBe(total);
+    }
+  });
+
+  it("keeps a negated amount and both bounds under the prohibition", () => {
+    for (const input of views(parseSig("Take 1 tablet now, do not repeat 2 tablets for 2 days every 6 hours"))) {
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }).totalUnits).toBe(1);
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T00:00:00+00:00"]);
+      expect(formatSig(input, "long", { locale: "en" })).toMatch(/do not repeat 2 tablets for 2 days every 6 hours/i);
+      const th = formatSig(input, "long", { locale: "th" });
+      expect(th).toContain("ห้าม");
+      expect(th).toContain("2 วัน");
+      expect(th).toMatch(/6 hours|6 ชั่วโมง/);
+    }
+  });
+});

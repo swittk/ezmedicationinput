@@ -1603,7 +1603,8 @@ function renderEnglish(
     case "object-amount-material": {
       const object = siteRelationObject(c);
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}${renderEnglishAccompaniment(c, true)}${time ? ` ${time}` : ""}`;
+      const duration = c.duration ? ` ${realizeDurationArgument(c, "for ")}` : "";
+      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}${renderEnglishAccompaniment(c, true)}${duration}${time ? ` ${time}` : ""}`;
     }
     case "prime": {
       const object = c.theme ?? c.container;
@@ -1798,7 +1799,8 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
     case "object-amount-material": {
       const object = siteRelationObject(c);
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${renderThaiAccompaniment(c, true)}${time ?? ""}`;
+      const duration = c.duration ? ` ${realizeDurationArgument(c, "")}` : "";
+      return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${renderThaiAccompaniment(c, true)}${duration}${time ?? ""}`;
     }
     case "prime": {
       const object = c.theme ?? c.container;

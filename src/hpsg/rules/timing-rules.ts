@@ -683,22 +683,52 @@ function exactCountCardinalValue(token: Token | undefined): number | undefined {
     : undefined;
 }
 
-/** A marked number of further occurrences bounds the following cadence.
- * The nominal has to be complete, with the same occurrence vocabulary
- * used by FOR. A dosage form or an observation is a different object. */
+/** The same marked occurrence constituent licenses a schedule sign and
+ * closes a repeat head before an independent recurrence. A range reserves
+ * its source but cannot license an exact number of repeats. */
+export function markedOccurrenceAt(
+  context: QuantityLexicalContext, start: number, lower: string
+): { tokens: Token[]; headed: boolean; count?: number } | undefined {
+  if (!COUNT_MARKER_TOKENS.has(lower) && !DURATION_LEAD_TOKENS.has(lower)) return;
+  const headed = DURATION_LEAD_TOKENS.has(lower);
+  const article = headed && context.tokens[start + 1] &&
+    EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[start + 1]));
+  const valueIndex = start + (article ? 2 : 1);
+  const valueToken = context.tokens[valueIndex];
+  const value = frequencyCardinalValue(valueToken);
+  const range = doseRangeNumberAt(context.tokens, valueIndex, context.limit ?? context.tokens.length, false);
+  const numericEnd = range?.numericIndex ?? valueIndex;
+  const possibleModifier = context.tokens[numericEnd + 1];
+  const hasModifier = headed && possibleModifier &&
+    OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(possibleModifier));
+  const noun = context.tokens[numericEnd + (hasModifier ? 2 : 1)];
+  if (noun && mapIntervalUnit(normalizeTokenLower(noun))) return;
+  const occurrence = noun && !context.state?.consumed.has(noun.index) &&
+    (OCCURRENCE_COUNT_WORDS.has(normalizeTokenLower(noun)) ||
+     (noun.annotations?.wordClasses?.indexOf(TokenWordClass.CountKeyword) ?? -1) >= 0);
+  if ((range || headed) && !occurrence) return;
+  if (!range && (value === undefined || value <= 0 || !Number.isInteger(value))) return;
+  const end = numericEnd + (occurrence ? hasModifier ? 3 : 2 : 1);
+  const tokens = tokensAvailable(context, start, end - start);
+  return tokens && { tokens, headed, count: range ? undefined : value };
+}
+
+/** An exact number of further occurrences can bound either side of
+ * a recurrence. Require one complete cadence under the same optional
+ * Repeat head. Never reach back across an earlier dose or an object. */
 export function additionalOccurrenceAt(context: QuantityLexicalContext, start: number): number | undefined {
   const tokens = context.tokens;
-  // A fronted count can introduce the continuation or be governed
-  // directly by its Repeat head. Never reach back across an earlier dose.
-  if (start !== 0 && start !== 1 || !tokens[start + 1] || !tokens[start + 2] ||
+  if (!tokens[start + 1] || !tokens[start + 2] ||
       !OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(tokens[start + 1])) ||
       !OCCURRENCE_COUNT_WORDS.has(normalizeTokenLower(tokens[start + 2])) ||
       !quantityTokenAvailable(context, start + 2) || !quantityTokenAvailable(context, start + 1) ||
       !quantityTokenAvailable(context, start)) return;
-  if (start && resolveMedicationInstructionAction(normalizeTokenLower(tokens[0]), context.options)?.semanticClass !== "repeat") return;
   const count = exactCountCardinalValue(tokens[start]);
-  if (count === undefined || cadenceNominalEnd(context, start + 3) === undefined) return;
-  return count;
+  if (count === undefined) return;
+  const first = start && resolveMedicationInstructionAction(normalizeTokenLower(tokens[0]), context.options)?.semanticClass === "repeat"
+    ? 1 : 0;
+  if (start === first) return cadenceNominalEnd(context, start + 3) !== undefined ? count : undefined;
+  return cadenceNominalEnd({ ...context, limit: start }, first) === start ? count : undefined;
 }
 
 /** One complete occurrence maximum is shared by the schedule chart and guard scope. */
@@ -3933,49 +3963,23 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: occurrence ? 7 : 6
       })];
     }
-    if (COUNT_MARKER_TOKENS.has(lower) || DURATION_LEAD_TOKENS.has(lower)) {
-      const headed = DURATION_LEAD_TOKENS.has(lower);
-      const article = headed && context.tokens[start + 1] &&
-        EVENT_ARTICLE_TOKENS.has(normalizeTokenLower(context.tokens[start + 1]));
-      const valueIndex = start + (article ? 2 : 1);
-      const valueToken = context.tokens[valueIndex];
-      const value = frequencyCardinalValue(valueToken);
-      const range = doseRangeNumberAt(context.tokens, valueIndex, context.limit, false);
-      const numericEnd = range?.numericIndex ?? valueIndex;
-      const possibleModifier = context.tokens[numericEnd + 1];
-      const hasModifier = headed && possibleModifier &&
-        OCCURRENCE_COUNT_MODIFIERS.has(normalizeTokenLower(possibleModifier));
-      const noun = context.tokens[numericEnd + (hasModifier ? 2 : 1)];
-      if (noun && mapIntervalUnit(normalizeTokenLower(noun))) return signs;
-      const occurrence = noun && !context.state.consumed.has(noun.index) &&
-        (OCCURRENCE_COUNT_WORDS.has(normalizeTokenLower(noun)) ||
-         (noun.annotations?.wordClasses?.indexOf(TokenWordClass.CountKeyword) ?? -1) >= 0);
-      if (range) {
-        // This head licenses an occurrence quantity, not a medication amount.
-        // Ranged counts remain unresolved source; reserve the whole daughter
-        // so neither its range nor a separated high endpoint becomes a dose.
-        const matched = occurrence && tokensAvailable(context, start,
-          numericEnd + (hasModifier ? 3 : 2) - start);
-        if (matched) {
-          const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
-          for (const member of matched) owned.add(member.index);
-        }
+    const marked = markedOccurrenceAt(context, start, lower);
+    if (marked) {
+      const matched = marked.tokens;
+      if (marked.count === undefined) {
+        // Neither endpoint of a ranged count can be used as a dose.
+        const owned = context.clinicalCache.quantityTokenIndices ??= new Set<number>();
+        for (const member of matched) owned.add(member.index);
         return signs;
       }
-      if (valueToken && !context.state.consumed.has(valueToken.index) &&
-          value !== undefined && value > 0 && Number.isInteger(value) &&
-          (!headed || occurrence)) {
-        const end = occurrence ? valueIndex + (hasModifier ? 3 : 2) : valueIndex + 1;
-        const matched = tokensAvailable(context, start, end - start);
-        if (matched) signs.push(lexicalSign({
-          type: "schedule-sign",
-          rule: headed ? "hpsg.lex.schedule.count.for" : "hpsg.lex.schedule.count.marked",
-          tokens: matched,
-          synsem: { head: { schedule: { count: value } }, valence: {},
-            cont: { clauseKind: "administration" } },
-          score: headed ? 22 : 8
-        }));
-      }
+      signs.push(lexicalSign({
+        type: "schedule-sign",
+        rule: marked.headed ? "hpsg.lex.schedule.count.for" : "hpsg.lex.schedule.count.marked",
+        tokens: matched,
+        synsem: { head: { schedule: { count: marked.count } }, valence: {},
+          cont: { clauseKind: "administration" } },
+        score: marked.headed ? 22 : 8
+      }));
     }
     return signs;
   });
