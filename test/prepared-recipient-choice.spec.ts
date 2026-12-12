@@ -72,3 +72,27 @@ it("binds the two treatment sites when a provisional site also spans the second 
     return [due.administration.target?.text, due.time];
   })).toEqual([["scalp", "2027-01-04T07:15:00+00:00"], ["rash", "2027-01-04T18:20:00+00:00"]]);
 });
+
+it.each([
+  ["in the morning or in the evening", "the morning", "the evening", "07:15", "18:20"],
+  ["at 09:00 or at 18:00", "09:00", "18:00", "09:00", "18:00"]
+])("keeps a measured application on each alternative time at one site, %s", (when, first, second, am, pm) => {
+  const parsed = parseSig(`Pour 2 mL into your palm and rub onto your scalp ${when}.`);
+  const dosage = JSON.parse(JSON.stringify(parsed.fhirNext));
+  const rows = importCanonicalCourse(dosage).stages[0].administrations;
+  expect(rows).toHaveLength(2);
+  const from = "2027-01-04T00:00:00Z";
+  const week = { orderedAt: from, from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day,
+    eventClock: { MORN: "07:15", EVE: "18:20" } };
+  expect(() => calculateTotalUnits({ ...week, dosage })).toThrowError(
+    expect.objectContaining({ code: "alternative-choice-required" }));
+  expect(rows.map(row => {
+    const { groupId, branchId } = row.choice!;
+    const selected = { ...week, alternativeChoices: { [groupId]: branchId } };
+    const [due] = nextDueDosesDetailed(dosage, { ...selected, limit: 1 });
+    const time = row.syntax!.instructionGraph!.actions[1].args.find(arg => arg.role === "time");
+    const total = calculateTotalUnits({ ...selected, dosage });
+    return [time?.text, due.administration.target?.text, due.time, total.totalUnits, total.unit];
+  })).toEqual([[first, "scalp", `2027-01-04T${am}:00+00:00`, 14, "mL"],
+    [second, "scalp", `2027-01-04T${pm}:00+00:00`, 14, "mL"]]);
+});
