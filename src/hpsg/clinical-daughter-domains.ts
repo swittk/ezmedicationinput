@@ -1,3 +1,4 @@
+import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
 import { selectedActionOrigin } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
@@ -64,6 +65,7 @@ function realizes(reading: HpsgSynsem, actual: HpsgSynsem, owner: AdviceFrame,
 export function clinicalDaughterDomains(context: HpsgClauseContext, starts: Daughters) {
   const { limit } = context;
   let owner: AdviceFrame | undefined, amount: HpsgSign | undefined;
+  let introducedAt: number | undefined;
   const slots: Slot[] = [], interior: (Slot | undefined)[] = [], entry: (Slot | undefined)[] = [];
   if (!starts[0]?.some(({ sign }) => sign?.synsem.head.method?.sourceRange)) return;
   for (let start = 0; start < limit;) {
@@ -90,6 +92,18 @@ export function clinicalDaughterDomains(context: HpsgClauseContext, starts: Daug
       if (sign.warnings?.length || sign.consumedTokenIndices.length !== end - start) return;
       readings.push(sign);
     }
+    // A neutral introducer is a real daughter. It can join only the same
+    // governor's immediately following measured Amount, never a free noun.
+    if (!readings.length && owner && !amount && introducedAt === undefined &&
+        end === start + 1 && isPerDoseMarker(normalizeTokenLower(context.tokens[start]))) {
+      for (const { sign } of row) {
+        if (!sign || sign.synsem.cont.eventSyntax?.kind === "modifier") continue;
+        if (sign.type !== "connector-sign" || sign.warnings?.length ||
+            sign.consumedTokenIndices.length !== 1 || sign.synsem.cont.instructionRelationMarkers?.length) return;
+        readings.push(sign);
+      }
+      introducedAt = end;
+    }
     if (!readings.length) return;
     const slot = { start, end, readings };
     entry[start] = slot;
@@ -111,6 +125,12 @@ export function clinicalDaughterDomains(context: HpsgClauseContext, starts: Daug
     start = end;
   }
   if (!owner || !amount || slots.length < 2) return;
+  if (introducedAt !== undefined) {
+    const binding = amount.synsem.head.dose?.actionBinding;
+    if (amount.span.start !== introducedAt || !binding || selectedActionOrigin(binding.frame) !== owner ||
+        binding.argument?.span?.start !== amount.tokens[0].sourceStart ||
+        binding.argument.span.end !== amount.tokens[amount.tokens.length - 1].sourceEnd) return;
+  }
   const governor = owner;
   function owns(root: HpsgSign, requireTypedNominal: boolean): boolean {
     const course = root.synsem.cont.utterance;
