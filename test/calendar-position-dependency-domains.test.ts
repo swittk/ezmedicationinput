@@ -35,3 +35,13 @@ describe("Independent scheduled positions keep their exact day/time agreement", 
     expect(result.meta.canonical!.course!.stages[0].administrations.every(m => !m.choice)).toBe(true);
   });
 });
+
+it("closes the terminal boundary after authored mixed day and clock positions", () => {
+  for (const ending of [",", ";", ".", ""]) {
+    const result = parseSig("Take 2 capsules on Tuesday at 07:00 and at bedtime on Friday" + ending);
+    expect(result.fhir.map(row => [row.timing?.repeat?.dayOfWeek, row.timing?.repeat?.timeOfDay,
+      row.timing?.repeat?.when, row.doseAndRate?.[0].doseQuantity?.value])).toEqual([
+      [["tue"], ["07:00:00"], undefined, 2], [["fri"], undefined, ["HS"], 2]
+    ]);
+  }
+});
