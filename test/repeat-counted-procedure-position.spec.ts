@@ -114,3 +114,56 @@ it("keeps a registered dose-defining head eligible for its own amount and clock"
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(9);
   }
 });
+
+const dosing = { instructionActionMap: { retake: { ...retake, definesDose: true } } };
+
+it.each([
+  [lead, "2 blood tests", clock + course, "every morning", "PRN"],
+  [lead, "two blood tests", clock + course, "every morning", "PRN"],
+  [lead, "2 blood tests", "every morning for pain", "every morning", "for pain"],
+  [lead, "2 blood tests", "every night PRN", "every night", "PRN"],
+  [lead, "2 blood tests", "every morning and evening with food PRN", "every morning and evening", "PRN"],
+  ["กิน 1 เม็ดทันที, ", "2 รายการ", "ทุกเช้า เวลา 08:00 เป็นเวลา 3 วัน PRN", "ทุกเช้า", "PRN"],
+  ["กิน 1 เม็ดทันที, ", "2 รายการ", "ทุกเช้า เป็นเวลา 3 วัน PRN", "ทุกเช้า", "PRN"]
+])("keeps a provider's counted procedure local in %sretake %s %s", (start, object, tail, time, reason) => {
+  for (const dosage of views(start + "retake " + object + " " + tail, dosing)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const first = stages[0].administrations[0];
+    expect(first.asNeeded).toBeFalsy();
+    expect(first.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(first.schedule?.recurrence?.courseLength).toBeUndefined();
+    const args = first.syntax!.instructionGraph!.actions[0].args;
+    expect(args[0]).toMatchObject({ role: "object", text: object });
+    expect(args[1]).toMatchObject({ role: "time", text: time });
+    expect(args.some(a => a.role === "amount")).toBe(false);
+    if (tail.includes("08:00")) expect(args[2]).toMatchObject({ role: "time", text: "08:00" });
+    if (tail.includes("3")) expect(args[args.length - 2]).toMatchObject({ role: "duration", quantity: { value: 3 } });
+    expect(args[args.length - 1]).toMatchObject({ role: "manner", text: reason });
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+  }
+});
+
+it("does not extract a clock from a registered nominal following a procedure count", () => {
+  const object = "2 blood tests " + clock + course;
+  for (const dosage of views(lead + "retake " + object, { ...mapped(clock), ...dosing })) {
+    const first = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(first.asNeeded).toBeFalsy();
+    expect(first.syntax?.instructionGraph?.actions[0].args).toMatchObject([{ role: "object", text: object }]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+  }
+});
+
+it("uses the caller's unit vocabulary to distinguish a count from a dose", () => {
+  const source = lead + "retake 2 zunit " + clock + course;
+  for (const dosage of views(source, dosing)) expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+  for (const dosage of views(source, { ...dosing, unitMap: { zunit: "tab" } })) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].asNeeded).toBeFalsy();
+    expect(rows[1].asNeeded).toBe(true);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(9);
+  }
+});
