@@ -6691,7 +6691,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const native = nativePhraseGrammar(context, grammar);
     if (native || nativeProductions(grammar) && isNativeUnificationContext(context.deps) &&
         nativeOutsideAction() && nativeDependencyOptions(context, "action")) {
-      const coordinated = coordinatedDaughterDomains(context, starts);
+      const coordinated = coordinatedDaughterDomains(context, starts, native ? UNIFY_ADJACENT : undefined);
       if (coordinated) {
         if (native) {
           if (partial) return coordinated.adjacent ? undefined : coordinated;

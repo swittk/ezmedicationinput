@@ -1,4 +1,4 @@
-import { sharedDaypartMeal } from "./event-constituents";
+import { EVENT_CONSTITUENT_PHRASE_RULE, sharedDaypartMeal } from "./event-constituents";
 import { completeIndication, parallelPositions, parallelMeasuredChoice } from "./utterance";
 import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
 import { selectedActionOrigin } from "./action-binding";
@@ -19,8 +19,14 @@ interface Slot {
 function realizes(reading: HpsgSynsem, actual: HpsgSynsem, owner: AdviceFrame | undefined,
   local: boolean, requireTypedNominal: boolean): boolean {
   const event = reading.cont.eventSelections?.[0];
+  // On selection by an administration head the very same Activity
+  // becomes a schedule. Require the owner, complement and offset.
+  const activity = local && owner && event?.representation === "instruction" &&
+    reading.head.schedule?.activityTiming?.length === 1 && actual.head.schedule?.attachmentClass === "administration";
   if (event && !actual.cont.eventSelections?.some(selected => {
-    if (selected.start !== event.start || selected.end !== event.end || selected.representation !== event.representation ||
+    if (selected.start !== event.start || selected.end !== event.end ||
+        (activity ? selected.representation !== "schedule" || !selected.owner || selectedActionOrigin(selected.owner) !== owner :
+          selected.representation !== event.representation) ||
         selected.daughters.length !== 1 || !local && (!selected.owner || selectedActionOrigin(selected.owner) !== owner))
       return false;
     const daughter = event.daughters[0], found = selected.daughters[0];
@@ -55,7 +61,8 @@ function realizes(reading: HpsgSynsem, actual: HpsgSynsem, owner: AdviceFrame | 
       !equalStructuredValues(site.spatialRelation, actual.valence.site?.spatialRelation))) return false;
   const selected = actual.head.schedule;
   return !schedule || !!selected && Object.keys(schedule).every(key =>
-    schedule[key as keyof typeof schedule] === undefined || (key === "sourceRanges" ? schedule.sourceRanges!.every(r =>
+    activity && key === "attachmentClass" || schedule[key as keyof typeof schedule] === undefined ||
+    (key === "sourceRanges" ? schedule.sourceRanges!.every(r =>
       selected.sourceRanges?.some(source => r.start === source.start && r.end === source.end)) :
       equalStructuredValues(selected[key as keyof typeof schedule], schedule[key as keyof typeof schedule])));
 }
@@ -201,7 +208,28 @@ interface Administration {
 
 type Boundary = "coordination" | "alternative" | "independent" | "sequence" | "adjacent";
 
-function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: number) {
+/** A bare numeral can also be part of a measured Event. Ask the
+ * ordinary Event construction to discharge that argument. Competing
+ * head or nominal selections stay on the agenda. */
+function measuredActivity(context: HpsgClauseContext, starts: Daughters, measure: HpsgSign) {
+  const rule = EVENT_CONSTITUENT_PHRASE_RULE;
+  let result: HpsgSign | undefined;
+  for (const { sign } of starts[measure.span.end] ?? []) {
+    if (!sign || sign.type !== "event-head-sign") continue;
+    const head = rule.combine(context, measure, sign);
+    if (!head) continue;
+    for (const { sign: noun } of starts[head.span.end] ?? []) {
+      if (!noun || noun.synsem.cont.eventSyntax?.kind !== "nominal") continue;
+      const phrase = rule.combine(context, head, noun);
+      if (!phrase) continue;
+      if (result || !phrase.synsem.head.schedule?.activityTiming) return;
+      result = phrase;
+    }
+  }
+  return result;
+}
+
+function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: number, unify?: HpsgPhraseRule<HpsgClauseContext>) {
   const { limit } = context;
   const members: Administration[] = [];
   let independentCadence = false, bounded: boolean | undefined, calendar: boolean | undefined;
@@ -242,6 +270,9 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         if (actual) return;
         actual = sign;
       }
+      const offset = unify && dose && !time && actual?.synsem.head.dose && !actual.synsem.head.dose.unit &&
+        row.find(d => d.sign?.type === "event-measure-sign")?.sign;
+      if (offset) actual = measuredActivity(context, starts, offset) ?? actual;
       if (time && dose && (actual?.synsem.head.method || actual?.synsem.head.dose?.unit)) break;
       // Once an independent Measure and Time are present a new temporal
       // dimension may scope over the entire coordination. Keep its own
@@ -260,6 +291,10 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
           !d.sign.synsem.cont.coordinationMarker && !d.sign.synsem.cont.instructionRelationMarkers)?.sign;
       if (!actual) break;
       const { head, valence, cont } = actual.synsem;
+      const event = cont.eventSelections?.[0];
+      const activity = unify && member.owner && event?.representation === "instruction" && event.daughters.length === 1 &&
+        event.daughters[0].nominal.kind === "activity" && event.daughters[0].nominal.temporalActivity &&
+        head.schedule?.activityTiming?.length === 1 && event.daughters[0].nominal;
       if (head.method) {
         const action = valence.instructionActions?.[0];
         if (member.owner || !action || valence.instructionActions!.length !== 1 ||
@@ -271,10 +306,9 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
             !valence.temporal?.doseRanges?.length) return;
         dose = actual;
       } else if (head.schedule) {
-        const event = cont.eventSelections?.[0];
         if (!head.schedule.sourceRanges?.length ||
             event && (cont.eventSelections!.length !== 1 || event.kind !== "complement" ||
-              event.daughters.length !== 1 || event.representation !== "schedule" || event.owner)) return;
+              event.daughters.length !== 1 || !activity && event.representation !== "schedule" || event.owner)) return;
         const sched = head.schedule;
         if (sched.duration !== undefined) {
           if (duration) return;
@@ -282,7 +316,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         } else if (sched.dayOfWeek) {
           if (days) return;
           days = true;
-        } else if (!time && (sched.when || sched.timeOfDay || sched.period || sched.frequency)) time = actual;
+        } else if (!time && (activity || sched.when || sched.timeOfDay || sched.period || sched.frequency)) time = actual;
         else return;
       } else if (valence.prn) {
         // A final indication can modify the entire coordination of
@@ -303,6 +337,24 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       for (let i = at; i < end; i++) for (const { sign } of starts[i] ?? []) {
         if (!sign) continue;
         const s = sign.synsem;
+        // An inner verb can spell the coded nominal itself. The bare
+        // patient text through a following coordinator cannot realize
+        // its signed right operand. Preserve all other readings.
+        if (activity && !sign.warnings?.length && !sign.selectedScheduleDaughters?.length &&
+            !s.nonlocal?.scopeRequirements?.length) {
+          if (offset && i === at && s.head.dose && !s.head.dose.unit && !s.head.dose.actionBinding &&
+              sign.span.end <= offset.span.end) continue;
+          if (i === activity.start && sign.span.end === activity.end && s.head.method &&
+              s.valence.instructionActions?.length === 1) {
+            const method = s.valence.instructionActions[0];
+            if (!method.args.length && !method.modality && !method.polarity &&
+                activity.argument?.codings?.some(c => c.code &&
+                  method.predicate.codings?.some(m => c.system === m.system && c.code === m.code))) continue;
+          }
+          if (sign.type === "instruction-sign" && s.valence.patientInstruction &&
+              starts[end]?.some(d => d.sign?.synsem.cont.coordinationMarker &&
+                d.sign.span.end === sign.span.end) && Object.keys(s.valence).length === 1) continue;
+        }
         // Duration numerals and the unit constituent of a fractional
         // Amount are not further independently measured administrations.
         if (sign !== actual && s.head.dose && !(head.schedule?.duration && !s.head.dose.unit ||
@@ -315,8 +367,28 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
               s.valence.site && !valence.site || s.head.schedule && !head.schedule && sign !== homograph ||
               s.head.route && !valence.site && !head.dose)) return;
       }
-      member.daughters.push(actual);
       at = end;
+      // Close a governed list inside the argument with its real
+      // coordinator. An alternative is still a separate choice.
+      if (unify && head.schedule?.dayOfWeek) {
+        for (;;) {
+          const marker = starts[at]?.find(d => d.sign?.type === "connector-sign" &&
+            d.sign.synsem.cont.coordinationMarker?.coordination === "conjunction")?.sign;
+          if (!marker || marker.warnings?.length || starts[at]?.some(({ sign }) => sign && sign !== marker &&
+              (sign.type !== "event-coordinator-sign" || sign.span.end !== marker.span.end))) break;
+          const row = starts[marker.span.end], next = row?.length === 1 && row[0].sign;
+          if (!next || next.type !== "schedule-sign" || next.warnings?.length ||
+              !next.synsem.head.schedule?.dayOfWeek?.length || next.span.end !== marker.span.end + 1) break;
+          if (marker.synsem.cont.instructionRelationMarkers?.length || next.selectedScheduleDaughters?.length ||
+              next.synsem.nonlocal?.scopeRequirements?.length || next.synsem.valence.temporal?.constraints?.some(c => c.owner)) break;
+          const pending = unify.combine(context, actual, marker);
+          const grouped = pending && unify.combine(context, pending, next);
+          if (!grouped || !grouped.synsem.head.schedule?.dayOfWeek || grouped.synsem.cont.coordinationMarker) return;
+          actual = grouped;
+          at = grouped.span.end;
+        }
+      }
+      member.daughters.push(actual);
     }
     if (!dose && !(site && member.owner) || !time) return;
     if (homograph) {
@@ -357,6 +429,8 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       relation = kind;
     }
     if (!marker) {
+      if (time.synsem.head.schedule?.activityTiming && starts[at]?.some(d =>
+          d.sign?.synsem.valence.instructionActions?.length)) return;
       if (at === limit || !opensMember(at)) break;
       if (relation && relation !== "adjacent") return;
       relation = "adjacent";
@@ -448,7 +522,7 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
  * needs publishing. Otherwise the same boundaries admit competing local
  * derivations and the selected utterance must still own every argument.
  * Implicit links are determined by the actual juxtaposition production. */
-export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: Daughters) {
+export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: Daughters, unify?: HpsgPhraseRule<HpsgClauseContext>) {
   const { limit, tokens } = context;
   // The first independently measured Action need not start the clause.
   // Locate the Method by its Amount's actual frame. No prefix reading
@@ -472,7 +546,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     if (starts[i]?.some(({ sign }) => sign && sign.span.end > begin)) return;
   }
   if (!starts[begin]?.some(({ sign }) => sign?.synsem.head.method || sign?.synsem.head.dose)) return;
-  const closed = lexicalArguments(context, starts, begin);
+  const closed = lexicalArguments(context, starts, begin, unify);
   const projection = closed ?? measuredArguments(context, starts, begin);
   if (!projection) return;
   const { members, relation, mixed } = projection;
