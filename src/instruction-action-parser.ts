@@ -642,6 +642,16 @@ function internalArgument(
   return definition && argumentFromConceptDefinition(definition, sourceText);
 }
 
+/** A complete Time after a list separator is a separate candidate.
+ * This also applies when a head inside an Object is provisionally
+ * completed as a Result instead of as an independent command. */
+function detachedTimeAt(
+  parts: Lexeme[], index: number, end: number, sourceText: string, options?: ParseOptions
+): AdviceArgument | undefined {
+  return relationHasGrammarFeature(actionArgumentRelation(key(parts[index])), "timeComplement")
+    ? timeArgumentFromParts(parts, index + 1, end, sourceText, true, options) : undefined;
+}
+
 function semanticArgumentBounds(
   parts: Lexeme[],
   start: number,
@@ -922,7 +932,7 @@ function argumentFromParts(
   input: string,
   preferredRole: AdviceArgumentRole | undefined,
   options?: ParseOptions,
-  declaredRole?: AdviceArgumentRole.Object
+  declaredRole?: AdviceArgumentRole.Object | AdviceArgumentRole.Result
 ): AdviceArgument | undefined {
   if (endExclusive <= start) return undefined;
   const bounds = semanticArgumentBounds(parts, start, endExclusive);
@@ -953,7 +963,7 @@ function argumentFromParts(
   }
   // A declared Object slot keeps an unclassified noun instead of choosing
   // its bare anatomical homonym. Complete concepts and qualified Sites win above.
-  let resolvedSite = declaredRole ? undefined : codingFromSite(text, options);
+  let resolvedSite = declaredRole === AdviceArgumentRole.Object ? undefined : codingFromSite(text, options);
   // A transfer can select a locative phrase as its Destination. Preserve
   // the complete governed source while resolving its nominal daughter.
   // Complete registered phrases above and interactive lookups take priority.
@@ -984,6 +994,10 @@ function argumentFromParts(
   if (preferredRole === AdviceArgumentRole.Result) {
     const result = knownResolutionResult(text, options);
     if (result) return result;
+  }
+  // A resultative complement of a temporal governor needs a lexical
+  // state. Complete registered concepts and sites take priority.
+  if (preferredRole === AdviceArgumentRole.Result || declaredRole === AdviceArgumentRole.Result) {
     const normalized = text.toLowerCase();
     const labels = RESULT_STATE_I18N.get(normalized);
     if (labels) return { role: AdviceArgumentRole.Result, text, normalized, i18n: labels };
@@ -3304,12 +3318,15 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       args: parsedArgs({ ...argumentFromConceptDefinition(complete, text),
         span: rangeFor(parts, argumentStart, targetEnd, offset) }, duration) };
   }
+  const permitsCriterion = c.definition.semanticClass === "avoidance" &&
+    relIndex > argumentStart && c.relation === AdviceRelation.Until;
   let localTime = relIndex >= argumentStart && relIndex + 1 < segmentEnd &&
     (!duration || durationIndex !== undefined && durationIndex >= targetEnd) && !c.conditionalTail
       ? relationHasGrammarFeature(c.relation, "timeComplement")
         ? timeArgumentFromParts(parts, relIndex + 1, targetEnd, input, true, options, true) ??
           argumentFromParts(parts, relIndex + 1, targetEnd, input,
-            location ? AdviceArgumentRole.Site : AdviceArgumentRole.Time, options)
+            location ? AdviceArgumentRole.Site : AdviceArgumentRole.Time, options,
+            permitsCriterion ? AdviceArgumentRole.Result : undefined)
         // A temporal event nominal remains an Activity; it never becomes an
         // executable clock or steals its governor's preceding object.
         : relationHasSemanticClass(c.relation, "temporal") &&
@@ -3317,6 +3334,10 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           ? knownTemporalActivity(parts, relIndex + 1, c.relationTargetEnd, input, options)
           : undefined
       : undefined;
+  if (permitsCriterion && localTime?.role === AdviceArgumentRole.Result && !localTime.span) {
+    const bounds = semanticArgumentBounds(parts, relIndex + 1, targetEnd);
+    localTime = { ...localTime, span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) };
+  }
   if (localTime?.role === AdviceArgumentRole.Time &&
       weekdayNominalAt({ tokens: parts, options, limit: targetEnd }, relIndex + 1)?.end === targetEnd) {
     localTime.span = rangeFor(parts, relIndex + 1, targetEnd, offset);
@@ -7179,8 +7200,7 @@ export function instructionActionLexicalCandidates(
         end = index - 1;
         break;
       }
-      const detachedTime = separated && relationHasGrammarFeature(actionArgumentRelation(key(parts[index])), "timeComplement")
-        ? timeArgumentFromParts(parts, index + 1, end, sourceText, true, options) : undefined;
+      const detachedTime = separated && detachedTimeAt(parts, index, end, sourceText, options);
       // A direct onset and a measured offset are also complete Times.
       // Keep both the WITHOUT object and that Time outside a provisional
       // Action span when the Amount immediately precedes the modifier.
@@ -7343,12 +7363,40 @@ export function instructionActionLexicalCandidates(
                 definition.argumentParser === "amount-duration") ||
              activityRelationStart !== undefined &&
                actionArgumentRelation(key(parts[activityRelationStart])) === AdviceRelation.Until)) {
-          const complete = buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
+          // A selected state can end at a coordinator introducing an
+          // independent command. Require the complete local argument and
+          // keep a registered longer complement intact.
+          let boundary = end;
+          if (definition.semanticClass === "avoidance" && !nextHead.prefix &&
+              activityRelationStart !== undefined && activityRelationStart + 1 === index &&
+              nextHead.argumentStart + 1 < end &&
+              (heads[nextHead.argumentStart + 1] &&
+                 coordinationConnectorKind(key(parts[nextHead.argumentStart])) !== "unknown" ||
+               prefix?.polarity !== AdvicePolarity.Negate && isPunctuation(key(parts[nextHead.argumentStart])) &&
+                 LIST_SEPARATORS.has(key(parts[nextHead.argumentStart])) &&
+                 detachedTimeAt(parts, nextHead.argumentStart + 1, end, sourceText, options)) &&
+              !resolveMedicationInstructionConcept(canonicalTokenRange(parts, index, end), options) &&
+              !resolveMedicationInstructionConcept(sourceFor(parts, index, end, sourceText), options)) {
+            boundary = nextHead.argumentStart;
+          }
+          const complete = buildActionFrame(parts, start, boundary, argumentStart, sourceText, 0, 0,
             options, prefix, undefined, undefined, elapsed, match);
           let ownsHeads = Boolean(complete);
           if (complete) for (const other of heads) {
-            if (!other || other.actionStart <= actionStart || other.start >= end) continue;
-            const owned = governedResultOwnsHead(complete.frame, parts, argumentStart,
+            if (!other || other.actionStart <= actionStart || other.start >= boundary) continue;
+            // A nominal head already selected inside the direct Object
+            // cannot split that Object off from its own Result criterion.
+            const object = complete.frame.args[0];
+            const criterion = complete.frame.args[1];
+            const ownsObjectHead = definition.semanticClass === "avoidance" && !other.prefix &&
+              other.argumentStart === activityRelationStart &&
+              object?.role === AdviceArgumentRole.Object && object.span &&
+              criterion?.role === AdviceArgumentRole.Result && criterion.relation === AdviceRelation.Until &&
+              object.span.start <= parts[other.start].sourceStart &&
+              object.span.end === parts[other.argumentStart - 1].sourceEnd &&
+              actionCandidateIsNominalComplement(parts, other.start, definition, options, argumentStart, sourceText, end);
+            const owned = ownsObjectHead ||
+              governedResultOwnsHead(complete.frame, parts, argumentStart,
                 other.start, other.argumentStart, other.prefix, sourceText, options, definition.argumentParserConfig?.objectResult) ||
               (definition.argumentParser === "mix-substance" || accompanimentRelationStart !== undefined) &&
                 governedNominalOwnsHead(complete.frame, definition, parts,
@@ -7362,6 +7410,7 @@ export function instructionActionLexicalCandidates(
               // that valence instead of truncating it at an internal head.
               // Every independent head is still enumerated by the outer loop.
               completedValence = complete;
+              end = boundary;
               break;
             }
           }
