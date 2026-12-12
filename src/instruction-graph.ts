@@ -42,7 +42,7 @@ import {
   hasRegisteredInstructionActionCallbacks,
   hasRegisteredInstructionActionWording,
   hasSelectedActionWording,
-  elapsedRepeatObject,
+  timedRepeatObject,
   hasRegisteredConditionWording,
   articleSelectsInstructionObject,
   selectedConditionalContinuation,
@@ -1931,7 +1931,7 @@ function realizeAction(
     locale = inferMedicationLocale(frame.args[0].text);
   let adjunctLocale = locale;
   const retainedObject = frame.predicate.semanticClass === "repeat" && !hasRegisteredAdviceWording(locale)
-    ? elapsedRepeatObject(frame, locale) : undefined;
+    ? timedRepeatObject(frame, locale) : undefined;
   if (usesAuthoredActionSource(frame, locale, clause?.method) &&
       !(retainedObject && localizedValue(frame.predicate.i18n, locale))) {
     if (sourceTextCoversFrameMeaning(frame)) return trimSemanticText(frame.sourceText);

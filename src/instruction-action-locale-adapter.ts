@@ -377,19 +377,20 @@ export function hasRegisteredInstructionActionWording(locale: string, negated: b
     (negated ? actual.renderNegated !== stock.renderNegated : actual.applyPositiveModality !== stock.applyPositiveModality);
 }
 
-/** The selected elapsed complement remains translatable when its only
+/** The selected Time or elapsed complement remains translatable when its only
  * sibling is an untranslated noun. Retain the complete Object spelling.
  * A provider that owns the source decision or renderer keeps that decision. */
-export function elapsedRepeatObject(frame: AdviceFrame, locale: string): AdviceArgument | undefined {
+export function timedRepeatObject(frame: AdviceFrame, locale: string): AdviceArgument | undefined {
   if (frame.predicate.realizer !== "relation-duration" || frame.args.length !== 2 ||
       !frame.authoredOccurrenceId || frame.modality || frame.polarity === AdvicePolarity.Negate ||
       frame.polaritySource === "shared") return undefined;
   const object = frame.args.find(arg => arg.role === AdviceArgumentRole.Object);
-  const delay = frame.args.find(isElapsedRepeatReference);
+  const time = frame.args[0] === object ? frame.args[1] : frame.args[0];
+  const recurrence = time.role === AdviceArgumentRole.Time && translatedCadenceTime(time, locale, time.relation ?? frame.relation);
   if (!object?.text || object.quantity || object.relation || object.conceptId || object.coding || object.codings?.length ||
       localizedValue(object.i18n, locale) || object.normalized && object.normalized !== object.text.toLowerCase() ||
-      !delay?.quantity || !getQuantityDurationUnit(delay.quantity) ||
-      delay.quantity.value === undefined && !delay.quantity.range) return undefined;
+      !recurrence && (!isElapsedRepeatReference(time) || !time.quantity || !getQuantityDurationUnit(time.quantity) ||
+        time.quantity.value === undefined && !time.quantity.range)) return undefined;
   const adapter = getInstructionActionLocaleAdapter(locale);
   if (adapter.prefersAuthoredAction !== NATIVE_ADAPTERS.get(adapter.locale)?.prefersAuthoredAction ||
       hasRegisteredInstructionActionWording(locale, false)) return undefined;
@@ -1954,11 +1955,11 @@ function thaiAsciiSeparated(value: string | undefined): string {
 
 function renderThaiRelationDuration(c: InstructionActionRealizationInput): string {
   const { object, target, relation, objectRelation, time } = relationDurationContent(c);
-  const gap = object && relation && c.duration && c.frame.args.length === 2 &&
+  const gap = object && (relation && c.duration || time) && c.frame.args.length === 2 &&
     c.frame.predicate.semanticClass === "repeat" && c.selectedObject?.text === object &&
     /[A-Za-z0-9]$/u.test(object) ? " " : "";
   return `${c.label}${objectRelation ?? ""}${thaiAsciiSeparated(object)}${renderThaiAccompaniment(c)}` +
-    `${thaiAsciiSeparated(c.manner)}${target ? `${gap}${relation ?? ""}${thaiAsciiSeparated(target)}` : ""}${time ?? ""}`;
+    `${thaiAsciiSeparated(c.manner)}${target ? `${gap}${relation ?? ""}${thaiAsciiSeparated(target)}` : ""}${time ? gap + time : ""}`;
 }
 
 function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {

@@ -33,19 +33,36 @@ export function elapsedRepeatHead(first: AdviceFrame): boolean {
     isElapsedRepeatReference(args[args.length - 1]);
 }
 
-/** The elapsed complement belongs to the first operand. A procedure
- * on the other side of the connector cannot supply a new dose point. */
-export function elapsedRepeatWithProcedure(
+/** An affirmative Repeat can select a following recurrence before the
+ * alternative marker. A separate indication has its own construction. */
+export function pendingRepeatCadence(s: HpsgSynsem, first: AdviceFrame, end: number): boolean {
+  const nominal = first.args[0];
+  return first.predicate.semanticClass === "repeat" && first.force === AdviceForce.Sequence &&
+    first.polarity !== AdvicePolarity.Negate && !s.valence.prn && !s.cont.scopedAdministrations?.length &&
+    (!nominal || first.args.length === 1 && (nominal.role === AdviceArgumentRole.Amount || repeatObject(nominal))) &&
+    !!s.valence.temporal?.recurrenceRanges?.some(range => first.span.end <= range.start && range.end <= end);
+}
+
+/** A procedure on the other side of the connector cannot supply a new
+ * dose point. The first operand may still have its local Time to fill. */
+export function timedRepeatWithProcedure(
   synsem: HpsgSynsem, allowConjunction = false, coordinationOwner: HpsgSynsem = synsem
 ): AdviceFrame | undefined {
   const actions = synsem.valence.instructionActions;
   if (actions?.length !== 2) return;
-  const first = actions[0], other = actions[1];
-  if (!elapsedRepeatHead(first)) return;
+  const [first, other] = actions;
+  const elapsed = elapsedRepeatHead(first);
+  if (!elapsed && !(first.predicate.semanticClass === "repeat" &&
+      first.polarity !== AdvicePolarity.Negate && first.force === AdviceForce.Sequence &&
+      first.args.some(isCadenceArgument))) return;
   const link = selectedActionLink(coordinationOwner, first, other);
-  if (link && (link.coordination === "disjunction" || allowConjunction && !link.implicit && link.coordination === "conjunction") &&
-      (synsem.head.method?.procedureHead || selectedActionAttachment(other, synsem.head.dose, synsem.head.method) === "procedure") &&
-      !other.args.some(arg => arg.role === AdviceArgumentRole.Amount)) return first;
+  if (link && (link.coordination === "disjunction" || elapsed && allowConjunction && !link.implicit && link.coordination === "conjunction") &&
+      procedureOperand(synsem, other)) return first;
+}
+
+export function procedureOperand(s: HpsgSynsem, other: AdviceFrame): boolean {
+  return !!(s.head.method?.procedureHead || selectedActionAttachment(other, s.head.dose, s.head.method) === "procedure") &&
+    !other.args.some(arg => arg.role === AdviceArgumentRole.Amount);
 }
 
 /** A lexical Repeat may bind its own Amount without a separate
@@ -425,7 +442,10 @@ export function selectedReviewOnlyFollowUp(
     // or turn one Immediate opportunity into repeated administrations.
     if (synsem.valence.prn?.enabled && synsem.head.schedule?.countMax !== undefined &&
         synsem.head.schedule.when?.[0] !== EventTiming.Immediate) continue;
-    const cadence = modal && modalRepeatCadence(action);
+    const choice = !modal && action.args.some(isCadenceArgument) &&
+      synsem.valence.instructionCoordinations?.some(edge => edge.coordination === "disjunction" &&
+        occurrences.current(edge.left) === action);
+    const cadence = modal ? modalRepeatCadence(action) : choice && action.args.find(isCadenceArgument);
     if (modal && action.args.length === 1 && (measuredModalRepeat(action) || repeatMedicationReference(action.args[0]))) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
       if (prior && prior.end <= action.span.start) return true;
@@ -453,12 +473,12 @@ export function selectedReviewOnlyFollowUp(
       occurrences.current(scope.condition.frames[0]) === action);
     const argument = cadence || scope && action.args.find(isCadenceArgument) || action.args[action.args.length - 1];
     if (!argument || !selectsRepeatDose(action, possibleAmount || !!scope?.head.dose, argument) ||
-        !(isElapsedRepeatReference(argument) || (modal || scope) && isRepeatTime(argument))) continue;
+        !(isElapsedRepeatReference(argument) || (modal || choice || scope) && isRepeatTime(argument))) continue;
     // The Immediate Amount is an actual antecedent even when its verb
     // is omitted. An elapsed Repeat can select it without a THEN edge.
     // A modal or an alternative follow-up keeps that amount independent.
     if (synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
-        (modal || !binding && elapsedRepeatHead(action)) &&
+        (modal || choice || !binding && elapsedRepeatHead(action)) &&
         (!primary || actions[0] === primary) && actions[primary ? 1 : 0] === action &&
         !synsem.valence.instructionCoordinations?.some(edge => edge.coordination === "disjunction" &&
           occurrences.current(edge.right) === action)) {
