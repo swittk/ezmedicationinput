@@ -544,10 +544,11 @@ export function formatCourseChoices<T>(
   sharedCountOf?: (member: T) => CanonicalScheduleExpr["sharedCount"],
   memberFormatOverride = false,
   localization?: SigLocalization,
-  preserveMemberPunctuation?: (member: T, text: string) => boolean
+  preserveMemberPunctuation?: (member: T, text: string) => boolean,
+  compoundMember?: (member: T) => boolean
 ): string {
   return renderCourseChoices(members, render, choiceOf, words, separator, courseLabels, sharedCountOf,
-    memberFormatOverride, localization, preserveMemberPunctuation).text;
+    memberFormatOverride, localization, preserveMemberPunctuation, compoundMember).text;
 }
 
 type RenderedCourseText = { text: string; preservePunctuation?: boolean };
@@ -561,7 +562,8 @@ function renderCourseChoices<T>(
   sharedCountOf?: (member: T) => CanonicalScheduleExpr["sharedCount"],
   memberFormatOverride = false,
   localization?: SigLocalization,
-  preserveMemberPunctuation?: (member: T, text: string) => boolean
+  preserveMemberPunctuation?: (member: T, text: string) => boolean,
+  compoundMember?: (member: T) => boolean
 ): RenderedCourseText {
   // Whole-clause overrides and an actually supplied terminal sentence own
   // their punctuation. Other generated members retain the normal join.
@@ -582,7 +584,7 @@ function renderCourseChoices<T>(
     const text = memberText(render(members[0]));
     return { text, preservePunctuation: preserveMemberPunctuation?.(members[0], text) };
   }
-  type RenderedMember = RenderedText & { sharedGroup?: string; choice?: CanonicalAdministration["choice"] };
+  type RenderedMember = RenderedText & { sharedGroup?: string; choice?: CanonicalAdministration["choice"]; compound?: boolean };
   let sharedCounts: Map<string, NonNullable<CanonicalScheduleExpr["sharedCount"]>> | undefined;
   const groupMembers = (items: readonly RenderedMember[], suppressedGroups?: ReadonlySet<string>): RenderedText[] => {
     const slots: Array<RenderedMember | { group: string }> = [];
@@ -644,7 +646,7 @@ function renderCourseChoices<T>(
     const preservePunctuation = preserveMemberPunctuation?.(member, text);
     if (branch) {
       if (text) branch.push({ text: memberFormatOverride || preservePunctuation ? text : text.replace(/[.!?]+$/u, ""),
-        preservePunctuation, sharedGroup, choice: choice?.nested });
+        preservePunctuation, sharedGroup, choice: choice?.nested, compound: compoundMember?.(member) });
     } else if (text) {
       slots.push({ text, preservePunctuation, sharedGroup });
       if (sharedGroup !== undefined) (displayedSharedGroups ??= new Set()).add(sharedGroup);
@@ -679,13 +681,15 @@ function renderCourseChoices<T>(
         ? renderCourseChoices(branch, item => item.text, item => item.choice, words, separator,
             courseLabels, item => item.sharedGroup !== undefined &&
               !unconditionalSharedGroups?.has(item.sharedGroup) ? sharedCounts?.get(item.sharedGroup) : undefined,
-            memberFormatOverride, localization, item => Boolean(item.preservePunctuation))
+            memberFormatOverride, localization, item => Boolean(item.preservePunctuation), item => item.compound === true)
         : joinMembers(hasSharedGroups ? groupMembers(branch, outerGroup === undefined ? undefined : unconditionalSharedGroups)
             : branch);
       const text = rendered.text;
       if (!text) continue;
       if (body) body += labels ? separator : words.anySeparator;
-      const grouped = branch.length > 1 ? "(" + text + ")" : text;
+      // A primary and a separate warning can share one component. Keep
+      // the choice separator outside that arm, as for distinct components.
+      const grouped = branch.length > 1 || !branch[0]?.choice && branch[0]?.compound ? "(" + text + ")" : text;
       body += labels ? "(" + labels.get(branchId) + ") " + grouped : grouped;
       preservePunctuation = branch.length === 1 && rendered.preservePunctuation;
     }
@@ -2191,6 +2195,11 @@ export function formatCanonicalCourse(
         const patient = getPrimitiveTranslation(member.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined,
           environment.locale) ?? member.patientInstruction;
         return Boolean(patient?.trim() && text.endsWith(patient.trim()));
+      } : undefined,
+      deferAdvice ? member => {
+        const graph = member.syntax?.instructionGraph;
+        return Boolean(graph?.primaryAdministrationSpan && graph.actions.some((action, i) =>
+          i !== graph.primaryOwnership?.administrationActionIndex && authoredWarningOccurrence(action) !== undefined));
       } : undefined
     );
     if (!cycleInstructions && postInstructions?.length) rendered = [rendered, ...postInstructions].filter(Boolean).join(" ");
