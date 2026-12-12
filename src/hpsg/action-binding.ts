@@ -2393,9 +2393,27 @@ export function unannotatedCoordinatedArgument(argument: AdviceArgument): boolea
 }
 
 
-/** A shared head can still carry the lexical Duration and open Activity
- * for one measured Event. Both argument identities must be shared, and the
- * selected Event, connector and next Event must exhaust the nominal tail. */
+/** An exact measured Event owns its own lexical quantity, before the
+ * governor or following the nominal. A provisional Duration can have
+ * inherited the governor of a different conjunct on the shared Action. */
+function selectedOffsetArgument(
+  argument: AdviceArgument, part: HpsgEventSelection["daughters"][number], tokens: HpsgSign["tokens"]
+): boolean {
+  const amount = part.quantity, span = argument.span, quantity = argument.quantity;
+  if (argument.role !== AdviceArgumentRole.Duration || !span || !quantity ||
+      argument.relation !== AdviceRelation.Before && argument.relation !== AdviceRelation.After ||
+      !part.nominal.event || part.unresolved || !amount || amount.bound || amount.comparator || amount.ranged ||
+      quantity.value !== amount.value || quantity.unit !== amount.unit || quantity.comparator ||
+      quantity.comparatorElement || quantity.comparatorExtensions?.length || quantity.fieldMetadata ||
+      quantity.range || !unannotatedCoordinatedArgument(argument)) return false;
+  const start = amount.next > part.nominal.end ? part.nominal.end : part.start;
+  return tokens.find(token => token.index === start)?.sourceStart === span.start &&
+    tokens.find(token => token.index === amount.next - 1)?.sourceEnd === span.end;
+}
+
+// A coordinated schedule may distribute identical lexical arguments over
+// multiple members. Require the same Amount and actual argument objects.
+// A provisional Activity also needs complete coverage of its nominal tail.
 export function sharedEventArguments(
   left: HpsgSign, right: HpsgSign, connector: HpsgSign
 ): readonly AdviceArgument[] | undefined {
@@ -2413,28 +2431,27 @@ export function sharedEventArguments(
       a.daughters[0].unresolved || b.daughters[0].unresolved ||
       !a.timing.arguments.some(arg => binding.frame.args.indexOf(arg) >= 0) ||
       !b.timing.arguments.some(arg => other.frame.args.indexOf(arg) >= 0)) return undefined;
-  const head = a.daughters[0], amount = head.quantity;
-  if (!amount || amount.bound || amount.comparator || amount.ranged || !head.relation) return undefined;
+  const head = a.daughters[0], next = b.daughters[0];
   const args = binding.frame.args;
+  const duration = args.find(arg => arg.role === AdviceArgumentRole.Duration &&
+    other.frame.args.indexOf(arg) >= 0 && (selectedOffsetArgument(arg, head, left.tokens) ||
+      selectedOffsetArgument(arg, next, right.tokens)));
+  if (!head.quantity || head.quantity.bound || head.quantity.comparator || head.quantity.ranged ||
+      !head.relation) return duration && [duration];
   const activity = args.find(arg => arg.role === AdviceArgumentRole.Activity &&
     arg.relation === head.relation && candidateCoordinatedArgument(arg, false, link, false));
   if (!activity?.span || other.frame.args.indexOf(activity) < 0 ||
-      left.tokens.find(token => token.index === head.nominal.start)?.sourceStart !== activity.span.start) return undefined;
-  const end = left.tokens.find(token => token.index === amount.next - 1)?.sourceEnd;
-  const duration = args.find(arg => arg.role === AdviceArgumentRole.Duration && arg.relation === head.relation &&
-    arg.span?.start === a.source.start && arg.span.end === end && unannotatedCoordinatedArgument(arg) &&
-    arg.quantity?.value === amount.value && arg.quantity.unit === amount.unit && !arg.quantity.comparator &&
-    !arg.quantity.comparatorElement && !arg.quantity.comparatorExtensions?.length &&
-    !arg.quantity.fieldMetadata && !arg.quantity.range);
-  if (!duration || other.frame.args.indexOf(duration) < 0) return undefined;
+      left.tokens.find(token => token.index === head.nominal.start)?.sourceStart !== activity.span.start)
+    return duration && [duration];
   const ranges = [a.source, link, b.source];
   if (activity.span.end !== b.source.end) {
     const course = selectedEventCourseRange(second, b);
-    if (course?.end !== activity.span.end) return undefined;
+    if (course?.end !== activity.span.end) return duration && [duration];
     ranges.push(course);
   }
-  return coordinatedTokensCovered(left.tokens, connector.tokens, right.tokens, activity.span, ranges)
-    ? [duration, activity] : undefined;
+  if (!coordinatedTokensCovered(left.tokens, connector.tokens, right.tokens, activity.span, ranges))
+    return duration && [duration];
+  return duration ? [duration, activity] : [activity];
 }
 
 /** A selected relation-choice head owns this provisional, untyped Time.
@@ -3867,8 +3884,23 @@ function bindEvent(
           t.relation === frame.relation && t.span && t.span.start >= first.span!.end))
       dischargedRelation = true;
   }
+  // Equal offsets can form one coordinated Schedule without an
+  // utterance link. The same argument identities discharge here.
+  const measuredList = event.kind === "coordination" && event.representation === "schedule" &&
+    event.coordination === "conjunction" && event.daughters.length > 1 &&
+    event.daughters.every(part => part.nominal.event && !part.unresolved && part.quantity) && context?.sourceTokens;
   const args: AdviceArgument[] = [];
   for (const argument of frame.args) {
+    if (measuredList && argument.span &&
+        (argument.role === AdviceArgumentRole.Duration &&
+          event.daughters.some(part => selectedOffsetArgument(argument, part, measuredList)) ||
+         argument.role === AdviceArgumentRole.Activity && !argument.quantity &&
+          unannotatedCoordinatedArgument(argument) && argument.span.end === event.source.end &&
+          event.daughters.some(part => part.relation === argument.relation &&
+            measuredList[part.nominal.start]?.sourceStart === argument.span!.start))) {
+      dischargedRelation ||= !!frame.relation && frame.relation === argument.relation;
+      continue;
+    }
     // A provisional Activity can extend beyond the actual meal or lie
     // entirely within its coordinated calendar phrase. The selected
     // temporal daughter owns that relation in both cases.
