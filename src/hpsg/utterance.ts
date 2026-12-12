@@ -7463,6 +7463,14 @@ function composeUtteranceDaughters(
         if (prior.choice || successor.choice || !actions?.length) continue;
         const first = actions[0], bound = target.head.dose?.actionBinding;
         if (first.predicate.semanticClass !== "repeat") continue;
+        // A ceiling restricts the medication. It cannot supply the
+        // missing timing for a second point once the elapsed Duration
+        // has been discharged inside the Repeat.
+        if (link.kind === "sequence" && target.head.dose === prior.synsem.head.dose &&
+            actions.length === 1 && first.args.length === 1 && elapsedRepeatHead(first) &&
+            target.valence.temporal?.constraints?.some(limit => !limit.owner &&
+              limit.occurrenceScope === "medication" && first.span.end <= limit.sourceRange.start &&
+              (limit.value.countMax !== undefined || limit.value.occurrenceCap))) return undefined;
         // An indication governing a dependent Repeat and its own
         // Time closes a reference to the Immediate dose. A
         // measured object inside that guard cannot open a new phase.
@@ -7496,8 +7504,8 @@ function composeUtteranceDaughters(
               target.valence.temporal?.durations?.some(duration => duration.kind === "relative-interval" &&
                 duration.sourceRange.end === time.span?.end && duration.relation === time.relation)) return undefined;
         }
-        if ((link.kind === "sequence" || link.implicit) && !hasScheduleKeys(target.head.schedule, COURSE) &&
-            !hasScheduleKeys(target.head.schedule, CADENCE)) {
+        if ((link.kind === "sequence" || link.implicit || conjoinedImmediate) &&
+            !hasScheduleKeys(target.head.schedule, COURSE) && !hasScheduleKeys(target.head.schedule, CADENCE)) {
           // A following procedure can coordinate with a dependent
           // Repeat. A definite sequence can license a separate point
           // for an additive action but not for one arm of a choice.
@@ -9503,6 +9511,14 @@ function join(
       (administered.value !== undefined || administered.range) &&
       !next.synsem.head.method && !next.synsem.valence.site) {
     const actions = next.synsem.valence.instructionActions;
+    // A comparative limit after a postposed predicate can carry a
+    // provisional Dose. That nominal cannot itself be the consequent
+    // of the guard on the preceding elapsed procedure.
+    if (actions?.length === 1 && elapsedRepeatHead(actions[0]) &&
+        immediateMeasuredAntecedent(prior.synsem) && next.synsem.valence.instructionConditionAntecedents?.some(guard =>
+          guard.prnReading && !guard.frames.length && actions[0].span.end <= guard.sourceStart &&
+          guard.sourceEnd <= guard.targetStart && next.synsem.valence.temporal?.doseRanges?.some(range =>
+            range.start === guard.targetStart && range.end === guard.targetEnd))) return undefined;
     if (actions?.length === 1 && (connective.implicit && unmeasuredRepeat(actions[0]) ||
         selectedPrnRepeatTime(actions[0]) || connective.kind === "alternative" && !connective.implicit &&
         !connective.condition && immediateMeasuredAntecedent(prior.synsem) &&

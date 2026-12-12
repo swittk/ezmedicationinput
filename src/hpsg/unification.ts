@@ -7496,7 +7496,15 @@ function completeSelectedProcedureCoordination(
   // Repeat. Its indication can be a Manner or a selected predicate.
   // A local coordination closes after the second operand. A single
   // action closes after its own arguments and any postfix guard.
-  const guard = scopes?.length === 1 ? scopes[0].condition : undefined;
+  // A dose-licensing Repeat can acquire its local scope only when
+  // its antecedent is selected. Follow the selected occurrence even
+  // when the lexical daughter still carries an independent PRN.
+  const selected = synsem.cont.scopedAdministrations;
+  let guard = scopes?.length === 1 ? scopes[0].condition : undefined;
+  if (!guard && frame && selected?.length === 1 && postposedRepeatIndication(b, frame)) {
+    const local = guardedRepeatTime(selected[0]);
+    if (local && selectedActionOrigin(local) === selectedActionOrigin(frame)) guard = selected[0].condition;
+  }
   if (anonymous && !marker!.implicit && administration === left && repeat && frame &&
       (coordinated || actions?.length === 1 && (elapsedRepeatHead(frame) || selectedPrnRepeatTime(frame) ||
         guard?.frames.length === 1 && selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(frame) &&
