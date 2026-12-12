@@ -4464,20 +4464,24 @@ function recipientChoice(value: HpsgUtterance | undefined): boolean {
  * explicit coordination must connect it to the preceding member, and
  * the selected owner must actually open that member. Thus a procedural
  * prefix is not transferred to just the first application. */
-export function coordinatedPreparation(sign: HpsgSign): number {
+export function coordinatedPreparation(sign: HpsgSign, choice = false): number {
   const u = sign.synsem.cont.utterance;
   if (!u || u.pending || u.mealPattern || u.members.length < 3 || u.links.length !== u.members.length - 1) return 0;
   const first = u.members[0], last = u.members[u.members.length - 1];
-  if (first.choice || !preparationSource(first.synsem) || first.synsem.valence.site || last.choice) return 0;
+  if (first.choice || !preparationSource(first.synsem) || first.synsem.valence.site || !choice && last.choice) return 0;
   const support = last.synsem.head.method?.supportVerb && last.synsem.head.schedule?.sourceRanges?.length &&
     !last.synsem.head.dose && !last.synsem.valence.site;
   const end = support ? u.members.length - 1 : u.members.length;
   if (end < 3) return 0;
   for (let i = 1; i < end; i++) {
     const member = u.members[i], edge = u.links[i - 1];
-    if (member.choice || member.allowance || !selectedRecipient(member.synsem) ||
+    // With a licensed choice the first link still joins preparation
+    // to the recipients. Subsequent alternatives must each open at
+    // their selected Method, never at a shared operation.
+    if (!!member.choice !== choice || member.allowance || !selectedRecipient(member.synsem) ||
         member.synsem.valence.site!.actionOwner!.span.start !== member.sourceRange.start ||
-        edge.from !== i - 1 || edge.to !== i || edge.kind !== "coordination" ||
+        edge.from !== i - 1 || edge.to !== i ||
+        edge.kind !== (choice && i > 1 ? "alternative" : "coordination") ||
         edge.implicit || edge.condition || edge.phaseBoundary) return 0;
   }
   // A distinct timed support Method remains a single occurrence.

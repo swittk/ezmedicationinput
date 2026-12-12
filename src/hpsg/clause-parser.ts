@@ -5719,33 +5719,40 @@ function preparationPhase(context: HpsgClauseContext, starts: LexicalBoundaries,
       binding.frame.span.end !== context.tokens[sign.span.end - 1].sourceEnd) return;
   const owner = selectedActionOrigin(binding.frame);
   const steps: AdviceFrame[] = [owner];
+  let previous: HpsgSign | undefined = sign;
   let end = sign.span.end;
   while (end < context.limit) {
     const link = starts[end]?.find(({ sign }) => sign?.type === "connector-sign" &&
       sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
       sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then)?.sign;
-    if (!link) return;
-    const next = independentSuccessor(starts, link, true, true);
+    // Juxtaposition can continue the nominal chain when the previous
+    // signed projection covers its entire argument and every lexical
+    // successor selects one independent procedural Action.
+    const edge: HpsgSign | undefined = link ?? previous;
+    if (!edge) return;
+    const next = independentSuccessor(starts, edge, true, true);
     if (!next || next.modality || next.polarity || next.force !== AdviceForce.Sequence ||
         !frameActionDefinition(next, context.options)?.procedural) return;
-    if (!link.synsem.cont.instructionRelationMarkers![0].implicit) {
+    if (link && !link.synsem.cont.instructionRelationMarkers![0].implicit) {
       if (steps.length === 1 || alignedSequenceLink(starts, end) !== link) return;
       return { start: sign.span.start, end, following: link.span.end, steps, next: selectedActionOrigin(next) };
     }
-    const marker = link.synsem.cont.coordinationMarker;
+    const marker = link?.synsem.cont.coordinationMarker;
     if (marker && !marker.implicit ||
-        starts[end]?.some(({ sign }) => sign !== link &&
+        link && starts[end]?.some(({ sign }) => sign !== link &&
           (sign?.type !== "event-coordinator-sign" || sign.span.end !== link.span.end)) ||
         !next.args.length ||
         next.args.some(arg => !arg.span || arg.role === AdviceArgumentRole.Time ||
           arg.role === AdviceArgumentRole.Duration || arg.role === AdviceArgumentRole.Manner)) return;
-    const start = link.span.end;
+    const start: number = edge.span.end;
     end = start;
     while (end < context.limit && context.tokens[end].sourceEnd <= next.span.end) end++;
     if (end <= start || context.tokens[end - 1].sourceEnd !== next.span.end) return;
+    previous = undefined;
     for (const { sign: reading } of starts[start] ?? []) {
       if (!reading || reading.span.end > end || reading.synsem.head.dose || reading.synsem.head.schedule ||
           reading.synsem.head.method?.headClass === "administration") return;
+      if (reading.span.end === end && reading.synsem.valence.instructionActions?.length) previous = reading;
     }
     steps.push(selectedActionOrigin(next));
   }
@@ -5992,11 +5999,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   compareOwnedRoots(context, a, b) {
     if (!a.span.start && a.span.end === context.limit && a.consumedTokenIndices.length === context.limit) {
-      const preferred = Number(recipientScope(a)) - Number(recipientScope(b));
+      const choice = recipientScope(a);
+      const preferred = Number(choice) - Number(recipientScope(b));
       if (preferred) return preferred;
       if (context.clinicalCache.explicitConjunction) {
-        const additive = coordinatedPreparation(a) - coordinatedPreparation(b);
-        if (additive) return additive;
+        const parallel = coordinatedPreparation(a, choice) - coordinatedPreparation(b, choice);
+        if (parallel) return parallel;
       }
     }
     const indicationRank = localProcedureIndicationRanks.get(context);

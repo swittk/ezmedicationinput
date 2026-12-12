@@ -658,6 +658,10 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
   const measured = !requireDelimited && (sharedTime || activity)
     ? measuredDirectivePrefix(starts, first, localHeads?.get(first), selected[1].delimiter ?? selected[1].start) : undefined;
   return {
+    // An unmarked directive series can certify independent links
+    // only. Let an overt recipient rank compete separately if this
+    // narrower ownership fails.
+    deferRank: unmarked && !requireDelimited && context.clinicalCache.explicitConjunction,
     admitsDaughters: activity || measured ? (left: HpsgSign, right: HpsgSign) =>
       left !== activity?.fallback && right !== activity?.fallback && (!measured || measured.admits(left)) &&
       (!activity || left.span.start !== 0 || left.span.end < activity.end || !!activity.binding(left)) : undefined,
