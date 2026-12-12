@@ -124,3 +124,18 @@ it("keeps the measured phase change and the side selected by the original eye in
     expect(calculateTotalUnits({ ...query, dosage: data, durationValue: 14 }).totalUnits).toBe(112);
   }
 });
+
+it("keeps a pressure action when the platform joins its verb to the anatomical noun", () => {
+  const source = "กดรูเปิดท่อน้ำตา 1 นาที.";
+  for (const cut of ["กดรู เปิด ท่อ น้ำ ตา", "กด รู เปิด ท่อ น้ำตา"]) {
+    const result = parseWithWords(source, [cut, "นาที"]);
+    expect(result.meta.leftoverText).toBeUndefined();
+    const member = result.meta.canonical.course!.stages[0].administrations[0];
+    expect(member.syntax!.instructionGraph!.actions).toMatchObject([{
+      predicate: { lemma: "press" },
+      args: [{ role: "object", text: "รูเปิดท่อน้ำตา" },
+        { role: "duration", quantity: { value: 1, unit: "min" } }]
+    }]);
+    expect(member.amounts).toBeUndefined();
+  }
+});
