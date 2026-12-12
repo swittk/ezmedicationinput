@@ -472,13 +472,21 @@ export function mergeInstructionAmounts(left: HpsgSynsem, right: HpsgSynsem, nat
 
 /** An affirmative Repeat selecting its own procedural nominal. A
  * medication reference can instead depend on a prior administration. */
-export function directRepeatNominal(action: AdviceFrame): AdviceArgument | undefined {
+export function repeatCadenceNominal(action: AdviceFrame): AdviceArgument | undefined {
   if (action.predicate.semanticClass !== "repeat" || action.force !== AdviceForce.Sequence ||
       action.polarity === AdvicePolarity.Negate || action.modality) return;
-  // A lexical Event can precede the Amount in the argument list.
-  const object = action.args[0]?.role === AdviceArgumentRole.Object ? action.args[0] : selectedProcedureAmount(action);
-  if (object?.span && !object.relation &&
-      (object.role === AdviceArgumentRole.Amount || !repeatMedicationReference(object))) return object;
+  // An explicitly referenced dose can select a local recurrence.
+  // Its antecedent is still required to determine the Amount.
+  const first = action.args[0];
+  if (first?.span && !first.relation &&
+      (first.role === AdviceArgumentRole.Object || repeatMedicationReference(first))) return first;
+  const amount = selectedProcedureAmount(action);
+  if (amount?.span && !amount.relation) return amount;
+}
+
+export function directRepeatNominal(action: AdviceFrame): AdviceArgument | undefined {
+  const object = repeatCadenceNominal(action);
+  if (object && (object.role === AdviceArgumentRole.Amount || !repeatMedicationReference(object))) return object;
 }
 
 export function nominalRepeat(action: AdviceFrame): boolean {
@@ -486,7 +494,7 @@ export function nominalRepeat(action: AdviceFrame): boolean {
 }
 
 export function timedNominalRepeat(action: AdviceFrame): boolean {
-  return nominalRepeat(action) && action.args.some(isCadenceArgument);
+  return !!repeatCadenceNominal(action) && action.args.some(isCadenceArgument);
 }
 
 /** A lexical measure proves uncertainty only while it is still
@@ -576,6 +584,8 @@ export function selectedReviewOnlyFollowUp(
     }
     // Selecting a recurrence on the product resolves its Time, but
     // cannot license the embedded measure for the prior prescription.
+    if (prior && prior.end <= action.span.start && action.args[0] &&
+        repeatMedicationReference(action.args[0]) && timedNominalRepeat(action)) return true;
     if (embedded && nominalRepeat(action) &&
         (action.args.some(isCadenceArgument) || action.args.some(isLocalRepeatEvent))) return true;
     const possibleAmount = !!embedded && (action.args.length === 1 || !!cadence || !!prnTime ||
