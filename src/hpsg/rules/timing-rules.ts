@@ -103,7 +103,7 @@ import {
   OCCURRENCE_COUNT_WORDS,
   MAXIMUM_COUNT_LEAD_FIRST_TOKENS,
   INSTRUCTION_LEADING_SEPARATORS,
-  OCCURRENCE_COUNT_MODIFIERS,
+  COURSE_INITIAL_MODIFIERS, OCCURRENCE_COUNT_MODIFIERS,
   PAIRED_REPEATED_DURATION_RULE,
   INFUSION_DURATION_LEADS,
   RANGE_CONNECTORS, RANGE_HEAD_CONNECTORS,
@@ -2486,7 +2486,7 @@ export function durationNominalAt(
       PAIRED_REPEATED_DURATION_RULE, 8 + complete.end - cursor, complete.maximum, complete.range.high, true);
   }
   const value = range?.low ?? (valueToken.kind === LexKind.Number ? valueToken.value :
-    headed && valueWord === "first" ? 1 : FREQUENCY_NUMBER_WORDS[valueWord]);
+    headed && COURSE_INITIAL_MODIFIERS.has(valueWord) ? 1 : FREQUENCY_NUMBER_WORDS[valueWord]);
   // Unheaded cardinal words are ambiguous dose modifiers. They need the same
   // duration/continuation license as in the ordinary course grammar.
   if (!headed && !marked && !hasModifier && !range && valueToken.kind !== LexKind.Number &&

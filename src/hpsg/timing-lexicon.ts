@@ -6,7 +6,9 @@ import {
   mapPeriodUnitLabel, mapIntervalUnit,
   COUNT_CONNECTOR_WORDS_DATA,
   CALENDAR_COMPLEMENT_DAY_MODIFIERS, CALENDAR_COMPLEMENT_DETERMINERS, CALENDAR_UNIVERSAL_DAY_QUANTIFIERS,
-  COURSE_CONTINUATION_MODIFIERS, COURSE_DURATION_UNITS, DURATION_LEAD_TOKENS, EVENT_ARTICLE_TOKENS, EVENT_OFFSET_ARTICLES,
+  COURSE_CONTINUATION_MODIFIERS, COURSE_INITIAL_MODIFIERS, COURSE_DURATION_UNITS, DURATION_LEAD_TOKENS,
+  EVENT_ARTICLE_TOKENS, EVENT_OFFSET_ARTICLES, EVENT_OFFSET_UNRESOLVED_CONNECTORS,
+  TEMPORAL_RELATION_LEAD_WORDS, AS_NEEDED_LEAD_PHRASES,
   OCCURRENCE_COUNT_MODIFIERS, INSTRUCTION_DURATION_UNITS, normalizeTokenLower, doseRangeNumberAt,
   COUNT_MARKER_TOKENS_DATA,
   EVERY_INTERVAL_TOKENS_DATA,
@@ -228,7 +230,7 @@ export function courseDurationUnit(surface: string): FhirPeriodUnit | undefined 
   return unit && COURSE_DURATION_UNITS.has(unit) ? unit as FhirPeriodUnit : undefined;
 }
 
-/** Bounded lexical constituent for a fronted following treatment course.
+/** Bounded lexical constituent for a qualified treatment course.
  * The planner reuses its source extent; duration consumers retain the
  * same selected numeric daughter.
  * @param tokens Source lexical tokens.
@@ -247,13 +249,16 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
   const modifier = tokens[cursor] && normalizeTokenLower(tokens[cursor]);
   const followingCourse = Boolean(modifier && COURSE_CONTINUATION_MODIFIERS.has(modifier));
   const prospectiveCourse = followingCourse || Boolean(article && hasArticle && COURSE_CONTINUATION_MODIFIERS.has(article));
-  const hasFollowingModifier = followingCourse || Boolean(modifier && OCCURRENCE_COUNT_MODIFIERS.has(modifier));
-  if (hasFollowingModifier) cursor++;
-  const hasModifier = articleModifiesCount || hasFollowingModifier;
+  // An initial period takes its own cardinal when present.
+  // It names the start of this course and cannot license a successor.
+  const initial = Boolean(modifier && COURSE_INITIAL_MODIFIERS.has(modifier));
+  const countModifier = initial || followingCourse || Boolean(modifier && OCCURRENCE_COUNT_MODIFIERS.has(modifier));
+  if (countModifier) cursor++;
+  const hasModifier = articleModifiesCount || countModifier;
   const valueIndex = cursor;
   const value = tokens[valueIndex];
   // A qualified unit, such as "the next week" or "another week", names one.
-  if (hasModifier && (hasArticle || followingCourse) && value &&
+  if (!initial && hasModifier && (hasArticle || followingCourse) && value &&
       (mapIntervalUnit(normalizeTokenLower(value)) ?? INSTRUCTION_DURATION_UNITS.get(normalizeTokenLower(value)))) {
     return { valueIndex, tokenEnd: valueIndex + 1, implicitSingle: true,
       ...(prospectiveCourse && courseDurationUnit(normalizeTokenLower(value)) ? { prospective: true } : {}) };
@@ -268,6 +273,17 @@ export function followingCourseDurationHeaderAt(tokens: readonly LexToken[], sta
   if (trailingModifier) unitIndex++;
   const unit = tokens[unitIndex];
   if (!unit || !(mapIntervalUnit(normalizeTokenLower(unit)) ?? INSTRUCTION_DURATION_UNITS.get(normalizeTokenLower(unit)))) return undefined;
+  if (initial) {
+    // A part of a longer period or an offset from another Event
+    // cannot license a simple treatment length on its own.
+    if (!courseDurationUnit(normalizeTokenLower(unit))) return undefined;
+    const tail = tokens[unitIndex + 1], next = tokens[unitIndex + 2];
+    if (tail) {
+      const lead = normalizeTokenLower(tail);
+      if (EVENT_OFFSET_UNRESOLVED_CONNECTORS.has(lead) || TEMPORAL_RELATION_LEAD_WORDS.has(lead) &&
+          !(next && AS_NEEDED_LEAD_PHRASES.has(lead + " " + normalizeTokenLower(next)))) return undefined;
+    }
+  }
   const count = range?.range.low ?? (value.kind === LexKind.Number ? value.value : FREQUENCY_NUMBER_WORDS[normalizeTokenLower(value)]);
   return { valueIndex, tokenEnd: unitIndex + 1,
     ...(prospectiveCourse && count !== undefined && Number.isFinite(count) && count > 0 &&

@@ -1186,6 +1186,10 @@
     "sixty": 60,
     "ninety": 90
   },
+  "courseInitialModifiers": [
+    "first",
+    "initial"
+  ],
   "courseContinuationModifiers": [
     "next",
     "following",
