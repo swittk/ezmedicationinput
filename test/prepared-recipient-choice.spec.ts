@@ -96,3 +96,22 @@ it.each([
   })).toEqual([[first, "scalp", `2027-01-04T${am}:00+00:00`, 14, "mL"],
     [second, "scalp", `2027-01-04T${pm}:00+00:00`, 14, "mL"]]);
 });
+
+it("keeps the preparation within the alternative that uses it", () => {
+  const parsed = parseSig("Pour 3 mL into a cup; apply to the wound at 08:00 or apply 2 mL to the rash at 19:00.");
+  const dosage = JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)));
+  const rows = importCanonicalCourse(dosage).stages[0].administrations;
+  expect(rows).toHaveLength(2);
+  const from = "2027-01-04T00:00:00Z";
+  expect(rows.map(row => {
+    const { groupId, branchId } = row.choice!;
+    const selected = { from, orderedAt: from, timeZone: "UTC", alternativeChoices: { [groupId]: branchId } };
+    const [due] = nextDueDosesDetailed(dosage, { ...selected, limit: 1 });
+    const total = calculateTotalUnits({ ...selected, dosage, durationValue: 7, durationUnit: FhirPeriodUnit.Day });
+    return [row.syntax?.instructionGraph?.actions.some(a => a.predicate.lemma === "pour") ?? false, due.administration.target?.text,
+      due.time, total.totalUnits, total.unit];
+  })).toEqual([
+    [true, "wound", "2027-01-04T08:00:00+00:00", 21, "mL"],
+    [false, "rash", "2027-01-04T19:00:00+00:00", 14, "mL"]
+  ]);
+});
