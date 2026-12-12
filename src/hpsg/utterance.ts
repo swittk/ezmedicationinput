@@ -7848,6 +7848,26 @@ function extendSelectedScope(
   // closes over the completed choice without repeating the Action.
   if (!scope.alternativeGroup && scope.from === scope.to && members[scope.from].choice &&
       (from < scope.from || to > scope.to)) {
+    // A marked warning can have gained a coordinated predicate on the
+    // selected branch after its initial attachment. Its original daughter
+    // cannot carry just one half of shared negation to another alternative.
+    const branch = members[scope.from];
+    const actions = branch.synsem.valence.instructionActions;
+    const links = branch.synsem.valence.instructionCoordinations;
+    const scoped = scope.synsem.valence.instructionActions;
+    if (links?.length && actions && scoped?.length && markedInstructionWarning(adjunct) &&
+        members[from].choice?.groupId === branch.choice!.groupId &&
+        members[to].choice?.groupId === branch.choice!.groupId) {
+      const selected = selectedActionOccurrences(actions);
+      const carried = selectedActionOccurrences(scoped);
+      for (const link of links) {
+        const tail = selected.current(link.right);
+        if (tail?.polaritySource !== "shared" || tail.polarity !== AdvicePolarity.Negate) continue;
+        const head = selected.current(link.left);
+        if (head?.force === AdviceForce.Warning && head.polarity === AdvicePolarity.Negate &&
+            !!carried.current(head) !== !!carried.current(tail)) return scope;
+      }
+    }
     const target = scope.synsem.cont.clinicalAdjunct?.conditionTarget;
     if (target?.dose && selectedMedicationCalendarTarget(target, scope.synsem) &&
         eventCalendarTargets(adjunct) && members[from].choice?.groupId === members[scope.from].choice!.groupId &&
