@@ -5145,13 +5145,14 @@ function buildActionFrame(
       if (tail.start !== temporalIndex || !(completeTimes || completeCompanion)) return undefined;
     }
   }
-  // A Repeat has one direct nominal. A measured substring of an
-  // unresolved Object is evidence for review, not a second Amount
-  // from which a dose-defining provider can create a schedule.
+  // A procedural Repeat can accept an Amount without defining a
+  // Dose. Its measured Object, like a modal Repeat's, fills the one
+  // nominal slot. Preserve the embedded measure for quantity review.
+  // An independent dose-defining head retains its Amount valence.
   let ownsAmount = parsed.ownsAmount;
   let possibleRepeatAmount: AdviceArgument | undefined;
-  if (!ownsAmount && modality && definition.semanticClass === "repeat" && amount?.quantity?.unit &&
-      amount.span && !definition.argumentParserConfig?.directObjectRole &&
+  if (!ownsAmount && definition.semanticClass === "repeat" && (modality || !definition.definesDose) &&
+      amount?.quantity?.unit && amount.span && !definition.argumentParserConfig?.directObjectRole &&
       !definition.argumentParserConfig?.directObjectCategory && args.length) {
     const object = args[0];
     // A code on the whole phrase takes precedence over its parts.
