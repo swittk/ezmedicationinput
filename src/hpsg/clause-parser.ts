@@ -5287,12 +5287,18 @@ function withEarlierNativeSequencePrefix<T extends {
 // instead of selecting the terminal Action alone. Require its actual site,
 // incoming conjunct and source on that same signed member.
 function conjunctEvent(s: HpsgSynsem, owner: AdviceFrame, start: number, end: number): boolean {
-  const site = s.valence.site?.actionOwner;
-  return !!site && selectedActionOrigin(site) === owner &&
-    !!s.valence.instructionCoordinations?.some(link => link.coordination === "conjunction" &&
-      !link.implicit && selectedActionOrigin(link.right) === owner) &&
-    !!s.cont.eventSelections?.some(event => !event.owner &&
-      event.source.start === start && event.source.end === end);
+  const site = s.valence.site?.actionOwner, binding = s.head.dose?.actionBinding;
+  if (!site || selectedActionOrigin(site) !== owner) return false;
+  const joined = s.valence.instructionCoordinations?.some(link => link.coordination === "conjunction" &&
+    !link.implicit && selectedActionOrigin(link.right) === owner);
+  // A scheduled Event can also be local to the administration that
+  // takes the prepared Amount and the selected direct object together.
+  const administered = binding?.preparation && binding.administration &&
+    selectedActionOrigin(binding.administration) === owner && s.head.method &&
+    selectedActionOwnsMethod(owner, s.head.method);
+  return !!s.cont.eventSelections?.some(event => !event.owner &&
+    event.source.start === start && event.source.end === end &&
+    (joined || administered && event.representation === "schedule"));
 }
 
 function separateOvertArgumentOwners(context: HpsgClauseContext, starts: LexicalBoundaries,
@@ -5384,11 +5390,11 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     const cut = marker.span.start, body = marker.span.end;
     const alternative = marker.synsem.cont.coordinationMarker?.coordination === "disjunction";
     // The joint chart needs the same link as its recipient rank.
-    // A separate Amount has its own Method and cannot establish
-    // a second recipient of the prepared Amount.
-    if (joint && ((joint === "choice") !== alternative ||
+    // Separately measured applications can be additive siblings.
+    // An alternative still has to share the prepared Amount.
+    if (joint && ((joint === "choice") !== alternative || alternative && (
         a.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity) ||
-        b.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity))) return;
+        b.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity)))) return;
     let closureStart = left.start;
     let precedingSite = false;
     let timedSite = false;
@@ -5841,6 +5847,8 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       firstSite: joint && alternative && first.role === AdviceArgumentRole.Site
         ? { start: left.start, end: first.span.end } : undefined,
       secondStart: right.start, after: right.end,
+      measuredStart: joint === "additive" && a.args.some(arg =>
+        arg.role === AdviceArgumentRole.Amount && arg.quantity) ? left.start : undefined,
       // An independent incoming relation may introduce the choice as a
       // whole only after this narrower domain has released its prefix.
       deferRank: alternative && opening === closureStart && starts[opening - 1]?.some(({ sign }) =>
@@ -6641,6 +6649,14 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
     };
   }
   const timed = timedArguments(required[0]);
+  // A direct operation can take the prepared Amount before it
+  // completes its Event. A later Action with a distinct measured
+  // complement cannot require that same Amount.
+  const prepared = required.find(edge => "event" in edge && edge.head &&
+    edge.owner.args.some(arg => arg.role === AdviceArgumentRole.Site && !arg.relation) &&
+    edge.next.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity) &&
+    edge.next.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.relation) &&
+    starts[0]?.some(({ sign }) => sign?.synsem.head.dose?.actionBinding?.preparation));
   return {
     // A separately selected Amount cannot belong to the rank
     // that requires every recipient to be undosed.
@@ -6652,9 +6668,16 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
       if (at && stop > at && !starts[at]?.some(x => x.sign?.type === "connector-sign" && x.sign.span.end === stop))
         return false;
       for (const edge of required) {
-        if (start > edge.head && start < edge.end && stop > edge.end) return false;
+        // A destination can still take the intervening marker before
+        // returning to its own transfer. It cannot take the next head.
+        if (start > edge.head && start < edge.end && stop > edge.end &&
+            !("argument" in edge && edge.argument.role === AdviceArgumentRole.Destination &&
+              starts[start]?.some(({ sign }) => sign?.type === "site-sign" && sign.span.end === edge.end &&
+                sign.synsem.valence.site?.range?.end === edge.argument.span?.end) &&
+              starts[edge.end]?.some(({ sign }) => sign?.type === "connector-sign" && sign.span.end === stop)))
+          return false;
         if (start < edge.head && stop > edge.head && stop < edge.end &&
-            !(amount && "event" in edge && stop === edge.event.span.start && edge.next.args.indexOf(amount) >= 0) &&
+            !(!start && edge === prepared) && !(amount && "event" in edge && stop === edge.event.span.start && edge.next.args.indexOf(amount) >= 0) &&
             !starts[start]?.some(({ sign }) => sign?.type === "connector-sign" && sign.span.end === edge.head))
           return false;
       }
@@ -6693,7 +6716,7 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
         if (!members.some(({ synsem }) => synsem.cont.eventSelections?.some(event =>
             event.source.start === source.start && event.source.end === source.end &&
             event.owner && selectsActivityOwner(synsem, edge.owner, event.owner)) ||
-            joint && conjunctEvent(synsem, edge.owner, source.start, source.end)) ||
+            (joint || edge === prepared) && conjunctEvent(synsem, edge.owner, source.start, source.end)) ||
             !members.some(({ synsem }) => synsem.valence.instructionActions?.some(action =>
               selectedActionOrigin(action) === edge.next))) return false;
       }
@@ -6718,7 +6741,12 @@ function preparationGoal(context: HpsgClauseContext, starts: LexicalBoundaries,
       if (binding?.preparation && selectedActionOrigin(binding.frame) !== steps[0]) return;
     }
     return {
-      supports: goal.supports,
+      supports: (sign: HpsgSign) => goal.supports(sign) ||
+        sign.span.start === start && (sign.span.end <= following ||
+          context.tokens[sign.span.end - 1].sourceEnd <= next.span.end &&
+          !!sign.synsem.valence.instructionActions?.some(action => selectedActionOrigin(action) === next)) &&
+        !!sign.synsem.head.dose?.actionBinding?.preparation &&
+        selectedActionOrigin(sign.synsem.head.dose.actionBinding.frame) === steps[0],
       // Either side can license the transition marker. Keep both
       // bracketings up to that edge, including the chosen proof.
       admits: (low: number, high: number) => low <= start || low >= end || high <= following,
@@ -6959,6 +6987,11 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           } else if (right.synsem.cont.eventSelections?.some(event =>
               !event.owner && event.daughters.some(part => part.relation === AdviceRelation.With))) return true;
         }
+        // Before the first separately measured application, the prepared
+        // Amount may already bind the direct Method and its local Time.
+        if (phase && "measuredStart" in owners && owners.measuredStart !== undefined &&
+            !lo && hi <= owners.measuredStart && rule !== UTTERANCE_RULE &&
+            left.synsem.head.dose?.actionBinding?.preparation) return true;
         if ((!phase || phase.admits(lo, hi)) && rank.supports(left) && rank.supports(right) &&
             owners.admitsDaughters(left, right) &&
             (rule === UTTERANCE_RULE ? time?.joins(left, right) !== false && rank.joins(left, right) &&
@@ -10388,7 +10421,8 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
     // Preserve the explicit Site reading on its preparation. The nominal
     // cannot combine forward into an unrelated following procedure or be
     // consumed by the Amount alone before its actual governor is present.
-    if (left.type === "site-sign" && context.clinicalCache.preparationDestinations?.has(left)) return undefined;
+    if (left.type === "site-sign" && context.clinicalCache.preparationDestinations?.has(left) &&
+        right.type !== "connector-sign") return undefined;
     if (right.type === "site-sign") {
       const owner = context.clinicalCache.preparationDestinations?.get(right);
       if (owner && left.synsem.head.dose?.actionBinding === owner &&

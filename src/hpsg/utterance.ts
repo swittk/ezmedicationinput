@@ -4733,10 +4733,26 @@ function recipientChoice(value: HpsgUtterance | undefined): boolean {
 export function coordinatedPreparation(sign: Pick<HpsgSign, "synsem">, choice = false): number {
   return preparationRecipients(sign.synsem.cont.utterance, choice);
 }
+function localMeasuredApplication(s: HpsgSynsem): boolean {
+  const target = s.valence.site?.actionOwner;
+  return !!target && !!s.head.method?.applicationVerb && !s.valence.instructionCondition && !s.cont.guard &&
+    measuredAdministrationOwner(s) === selectedActionOrigin(target);
+}
+
+function preparedProcedure(s: HpsgSynsem): boolean {
+  const binding = s.head.dose?.actionBinding, owner = s.valence.site?.actionOwner;
+  return !!binding?.preparation && !!owner && !owner.polarity && !owner.modality &&
+    !s.valence.instructionCondition && !s.cont.guard && !s.valence.prn &&
+    binding.frame.span.end <= owner.span.start && owner.args.some(a => a.role === AdviceArgumentRole.Site) &&
+    (!binding.administration || selectedActionOrigin(binding.administration) === selectedActionOrigin(owner));
+}
+
 function preparationRecipients(u: HpsgUtterance | undefined, choice: boolean): number {
   if (!u || u.pending || u.mealPattern || u.members.length < 3 || u.links.length !== u.members.length - 1) return 0;
   const first = u.members[0], last = u.members[u.members.length - 1];
-  if (first.choice || !preparationSource(first.synsem) || first.synsem.valence.site || !choice && last.choice) return 0;
+  const consumed = !choice && preparedProcedure(first.synsem) && localMeasuredApplication(u.members[1].synsem);
+  if (first.choice || !consumed && (!preparationSource(first.synsem) || first.synsem.valence.site) ||
+      !choice && last.choice) return 0;
   const support = last.synsem.head.method?.supportVerb && last.synsem.head.schedule?.sourceRanges?.length &&
     !last.synsem.head.dose && !last.synsem.valence.site;
   const end = support ? u.members.length - 1 : u.members.length;
@@ -4758,10 +4774,8 @@ function preparationRecipients(u: HpsgUtterance | undefined, choice: boolean): n
     const target = member.synsem.valence.site?.actionOwner;
     // A later explicitly measured application can follow an undosed
     // recipient without consuming the prepared Amount itself.
-    const measured = i > 2 && !choice && target && member.synsem.head.method?.applicationVerb &&
-      !member.synsem.valence.instructionCondition && !member.synsem.cont.guard &&
-      localProcedureObject(u.members[1]) && u.members[2].synsem.head.method?.applicationVerb &&
-      measuredAdministrationOwner(member.synsem) === selectedActionOrigin(target);
+    const measured = (consumed || i > 2 && !choice && localProcedureObject(u.members[1]) &&
+      u.members[2].synsem.head.method?.applicationVerb) && localMeasuredApplication(member.synsem);
     if (!step && !!current !== choice || member.allowance || !target ||
         !measured && !selectedRecipient(member.synsem) || target.span.start !== member.sourceRange.start &&
           !(edge.kind === "coordination" && sharedRecipientPosition(u.members[i - 1], member)) ||
@@ -4882,11 +4896,14 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
     sign?.synsem.cont.coordinationMarker?.coordination === "disjunction"));
   const requiredScope = additive ? additiveScope : choiceScope;
   const n = requiredScope.length;
+  let measured = false;
   const prefix = new Uint8Array(limit + 1);
   for (let at = 0; at < limit; at++) {
     const count = prefix[at];
     for (const { sign } of starts[at] ?? []) if (sign) {
       const end = sign.span.end;
+      if (!measured && additive && sign.synsem.head.dose?.actionBinding &&
+          !sign.synsem.head.dose.actionBinding.preparation) measured = true;
       const next = count + Number(!!(requiredScope[count] & scopeCapacity(sign)));
       if (next > prefix[end]) prefix[end] = next;
     }
@@ -4908,7 +4925,8 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
     if (!first) {
       const prep = u?.members[0];
       const source = prep?.synsem ?? sign.synsem;
-      if (prep?.choice || !source.head.dose?.actionBinding?.preparation || source.valence.site) return false;
+      if (prep?.choice || !source.head.dose?.actionBinding?.preparation ||
+          source.valence.site && !(measured && preparedProcedure(source))) return false;
     }
     if (u && additive) {
       // Links already consumed by a daughter can survive only as
@@ -4936,7 +4954,7 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
       const row = u.members[i], s = row.synsem;
       if (!i && !row.choice && s.head.dose?.actionBinding?.preparation) continue;
       if (!row.choice && i === u.members.length - 1 && s.head.method?.supportVerb) continue;
-      if (!selectedRecipient(s)) return false;
+      if (!selectedRecipient(s) && !(measured && localMeasuredApplication(s))) return false;
     }
     return true;
   }
