@@ -140,3 +140,17 @@ it("recognizes a complete measured tablet dose in the same complement position",
     expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain("2 tablets");
   }
 });
+
+it("prints the single measured argument of a registered object-duration action", () => {
+  const options = { instructionActionMap: { inspect: { ...registered, definesDose: true, acceptsAmount: true } } };
+  const result = parseSig("inspect 2 tablets daily", options);
+  for (const input of [result.meta.canonical.course!, result.fhir, result.fhirNext,
+    toFhirR5Dosages(result.fhir, result.course)]) {
+    const dosage = JSON.parse(JSON.stringify(input));
+    const action = importCanonicalCourse(dosage).stages[0].administrations[0].syntax?.instructionGraph?.actions[0];
+    expect(action?.args.map(arg => arg.role)).toEqual(["amount"]);
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toBe("Check 2 tablets once daily.");
+    expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" })).toBe("Check 2 เม็ด วันละครั้ง.");
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(8);
+  }
+});
