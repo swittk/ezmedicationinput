@@ -1718,6 +1718,26 @@ function measuredSuccessor(starts: LexicalBoundaries, marker: HpsgSign): AdviceF
   return selectedActionOrigin(successor);
 }
 
+/** A disjunction inside a governed weekday list cannot connect two
+ * Actions. Require that complete list to close the measured successor,
+ * beyond its selected Times and before the next source boundary. */
+function weekdayChoiceExtent(context: HpsgClauseContext, starts: LexicalBoundaries,
+  owner: AdviceFrame, first: number) {
+  let timeEnd = 0;
+  for (const arg of owner.args) if (arg.role === AdviceArgumentRole.Time && arg.span)
+    timeEnd = Math.max(timeEnd, arg.span.end);
+  if (!timeEnd || timeEnd >= owner.span.end) return;
+  let start = first;
+  while (start < context.limit && context.tokens[start].sourceEnd <= timeEnd) start++;
+  if (start === first || context.tokens[start - 1].sourceEnd !== timeEnd) return;
+  let end = start;
+  while (end < context.limit && context.tokens[end].sourceEnd <= owner.span.end) end++;
+  if (end === start || context.tokens[end - 1].sourceEnd !== owner.span.end) return;
+  const links: TextRange[] = [];
+  const days = measuredWeekdayComplement(starts, start, end, { tokens: context.tokens, links });
+  if (days && new Set(days).size === days.length) return { start, end, days, links };
+}
+
 /** A local indication followed by an independent, explicitly measured
  * head has a fixed source on both sides of the boundary. Retain all
  * local readings. A competing guard, reference or alternative keeps
@@ -1729,12 +1749,17 @@ function independentIndication(context: HpsgClauseContext, starts: LexicalBounda
       range.start !== sign.tokens[0].sourceStart || range.end !== sign.tokens[sign.tokens.length - 1].sourceEnd) return;
   const successor = measuredSuccessor(starts, marker);
   if (!successor) return;
+  let choice: ReturnType<typeof weekdayChoiceExtent> = undefined;
   for (const entries of starts) for (const { sign: reading } of entries ?? []) {
     if (!reading || reading.warnings?.length || reading.type === "guard-marker-sign") return;
     const { valence, cont, nonlocal } = reading.synsem;
     if (valence.prn && reading !== sign || valence.instructionReferences || valence.instructionCondition ||
         valence.instructionConditionAntecedents || cont.condition || cont.guard || cont.regimenAdjustment ||
-        cont.coordinationMarker?.coordination === "disjunction" || nonlocal?.scopeRequirements?.length) return;
+        nonlocal?.scopeRequirements?.length) return;
+    if (cont.coordinationMarker?.coordination === "disjunction") {
+      choice ??= weekdayChoiceExtent(context, starts, successor, marker.span.end);
+      if (!choice || reading.span.start < choice.start || reading.span.end >= choice.end) return;
+    }
   }
   context.clinicalCache.indicationSuccessor = { owner: successor, range, start: sign.span.start };
 }
@@ -2599,15 +2624,16 @@ function indicatedTransfer(context: HpsgClauseContext, starts: LexicalBoundaries
   };
 }
 
-/** Both a syntactic conjunction and a relational marker can
+/** Both a syntactic coordinator and a relational marker can
  * license this junction. All lexical paths must agree on its edge. */
-function conjunctionEnd(starts: LexicalBoundaries, start: number): number | undefined {
+function coordinationEnd(starts: LexicalBoundaries, start: number,
+  kind: "conjunction" | "disjunction" = "conjunction"): number | undefined {
   let end: number | undefined;
   for (const { sign } of starts[start] ?? []) {
     if (!sign || end !== undefined && end !== sign.span.end) return;
     const { eventSyntax, coordinationMarker } = sign.synsem.cont;
-    if (eventSyntax?.kind === "connector" ? eventSyntax.coordination !== "conjunction" :
-        coordinationMarker?.coordination !== "conjunction") return;
+    if (eventSyntax?.kind === "connector" ? eventSyntax.coordination !== kind :
+        coordinationMarker?.coordination !== kind) return;
     end = sign.span.end;
   }
   return end;
@@ -2618,7 +2644,7 @@ function conjunctionEnd(starts: LexicalBoundaries, start: number): number | unde
  * governor may also select the whole coordination from the nominal
  * edge. A directional head still needs its own local complement. */
 function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBoundaries,
-  owner: AdviceFrame, first: number, boundary: number, following: AdviceFrame) {
+  owner: AdviceFrame, first: number, boundary: number, following: AdviceFrame, positions?: string[]) {
   const marker = following.predicate.semanticClass === "withhold-administration"
     ? starts[boundary]?.find(d => d.sign?.type === "connector-sign")?.sign : undefined;
   const held = marker && starts[marker.span.end]?.[0].sign?.synsem.valence.instructionWithholding;
@@ -2633,7 +2659,7 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
     if (arg.role !== AdviceArgumentRole.Time) continue;
     if (!arg.span || next >= boundary) return;
     if (next !== first) {
-      const edge = conjunctionEnd(starts, next);
+      const edge = coordinationEnd(starts, next);
       if (!edge || edge >= boundary) return;
       next = edge;
     }
@@ -2646,6 +2672,11 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
     const events = phrase?.synsem.cont.eventSelections;
     if (!head || !phrase || phrase.span.end > boundary || events?.length !== 1 || events[0].owner ||
         events[0].representation !== "schedule" || events[0].daughters.length !== 1) return;
+    if (positions) {
+      const when = events[0].timing?.schedule.when;
+      if (when?.length !== 1) return;
+      positions.push(when[0]);
+    }
     // The complete predicate can select every position. A separate
     // position after an unaffected conjunction can instead permit
     // that conjunction to rejoin. Both dependencies still require a
@@ -2687,7 +2718,7 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
   // the recipient domain. All entrances must name this same target.
   const partial = target && selected && uncovered && marker && held &&
     !held[0].requiresNegation && !held[0].adviceOnly && !held[0].calendarAdviceOnly &&
-    marker.span.end === conjunctionEnd(starts, boundary) &&
+    marker.span.end === coordinationEnd(starts, boundary) &&
     starts[marker.span.end]?.every(({ sign }) => {
       const claims = sign?.synsem.valence.instructionWithholding;
       return claims?.length === 1 && selectedActionOrigin(claims[0].frame) === following &&
@@ -2700,7 +2731,8 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
 /** A complete weekday coordination modifies the same measured
  * Action as the ordered Event group. All paths must agree on the
  * boundaries of each overt day, its governor and conjunctions. */
-function measuredWeekdayComplement(starts: LexicalBoundaries, start: number, end: number): FhirDayOfWeek[] | undefined {
+function measuredWeekdayComplement(starts: LexicalBoundaries, start: number, end: number,
+  alternatives?: { tokens: HpsgClauseContext["tokens"]; links: TextRange[] }): FhirDayOfWeek[] | undefined {
   let first: number | undefined, on = false;
   for (const { sign } of starts[start] ?? []) {
     if (!sign || sign.warnings?.length || sign.span.end >= end ||
@@ -2723,8 +2755,10 @@ function measuredWeekdayComplement(starts: LexicalBoundaries, start: number, end
     if (constraints?.length !== 1 || constraints[0].owner || constraints[0].value.dayOfWeek?.length !== 1) return;
     days.push(constraints[0].value.dayOfWeek[0]);
     if (day.span.end === end) return position > first ? days : undefined;
-    const next = conjunctionEnd(starts, day.span.end);
+    const next = coordinationEnd(starts, day.span.end, alternatives ? "disjunction" : "conjunction");
     if (!next) return;
+    if (alternatives) alternatives.links.push({ start: alternatives.tokens[day.span.end].sourceStart,
+      end: alternatives.tokens[next - 1].sourceEnd });
     position = next;
   }
 }
@@ -2751,13 +2785,18 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   const amount = starts[head.span.end]?.[0].sign, dose = amount?.synsem.head.dose;
   if (!amount || !dose?.actionBinding || selectedActionOrigin(dose.actionBinding.frame) !== owner) return;
   const argument = dose.actionBinding.argument;
+  let choice: ReturnType<typeof weekdayChoiceExtent> = undefined;
   for (const entries of starts) for (const { sign } of entries ?? []) {
     if (!sign || sign === link) continue;
     if (sign.type === "event-coordinator-sign" && sign.span.start === end && sign.span.end === next) continue;
     if (!procedure && (sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length ||
         sign.synsem.valence.instructionCondition || sign.synsem.valence.instructionReferences ||
         sign.synsem.cont.condition || sign.synsem.cont.guard || sign.synsem.cont.regimenAdjustment ||
-        sign.synsem.cont.coordinationMarker?.coordination === "disjunction" || sign.type === "guard-marker-sign")) return;
+        sign.type === "guard-marker-sign")) return;
+    if (sign.synsem.cont.coordinationMarker?.coordination === "disjunction") {
+      choice ??= weekdayChoiceExtent(context, starts, owner, next);
+      if (!choice || sign.span.start < choice.start || sign.span.end >= choice.end) return;
+    }
     const left = sign.span.start < end;
     if (left ? sign.span.end > end : sign.span.start < next) return;
     const { head: local, valence, cont } = sign.synsem;
@@ -2793,8 +2832,11 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // when ranking the finished roots in either chart.
   const coordinating = following?.predicate.semanticClass === "withhold-administration" &&
     link.synsem.cont.coordinationMarker?.coordination === "conjunction";
+  const choicePositions: string[] | undefined = choice ? [] : undefined;
   const times = following && (coordinating || route || canPlanNativeUnification(context.deps)) &&
-    measuredEventComplements(context, starts, owner, first, boundary, following);
+    measuredEventComplements(context, starts, owner, first, boundary, following, choicePositions);
+  if (choice && (!times || times.end !== choice.start || boundary !== choice.end ||
+      following?.predicate.semanticClass !== "withhold-administration" || !nativeDependencyOptions(context))) return;
   const days = times && times.end < boundary ? measuredWeekdayComplement(starts, times.end, boundary) : undefined;
   const calendar = times && days ? times : undefined;
   const terminal = calendar && soleSequenceLink(starts[context.limit - 1]);
@@ -3026,6 +3068,43 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     }
     return other && selected === restriction.count;
   }
+  // The independently selected Amount must reach every Event in
+  // every weekday branch. A hold may split a branch into several
+  // positions without creating another alternative.
+  function ownsWeekdayChoice(u: NonNullable<HpsgSynsem["cont"]["utterance"]>, from: number): boolean {
+    if (!choice || !following || !choicePositions?.length) return false;
+    const rows = u.members, initial = rows[from], group = initial.choice?.groupId;
+    if (!group || initial.sourceRange.start !== source) return false;
+    const branches = new Set<string>();
+    let day = -1, held = false;
+    let position = 0;
+    for (let index = from; index < rows.length; index++) {
+      const row = rows[index], b = row.synsem, binding = b.head.dose?.actionBinding;
+      if (!row.choice || row.choice.groupId !== group || row.allowance || row.phase !== initial.phase ||
+          !binding || binding.preparation || binding.argument !== argument ||
+          selectedActionOrigin(binding.administration ?? binding.frame) !== owner ||
+          b.valence.prn || !b.head.method || !selectedActionOwnsMethod(owner, b.head.method) ||
+          !ownsTimes(row, row.synsem)) return false;
+      const changed = index === from || row.choice.branchId !== rows[index - 1].choice?.branchId;
+      if (changed) {
+        if (branches.has(row.choice.branchId) || day >= 0 && position !== choicePositions.length) return false;
+        position = 0;
+        branches.add(row.choice.branchId);
+        day++;
+      }
+      const days = b.head.schedule?.dayOfWeek;
+      const when = b.head.schedule?.when;
+      if (days?.length !== 1 || days[0] !== choice.days[day] || !when?.length) return false;
+      for (const timing of when) if (choicePositions[position++] !== timing) return false;
+      const link = choice.links[day - 1];
+      if (index > from && !u.links.some(l => l.from === index - 1 && l.to === index && !l.condition &&
+          (changed ? l.kind === "alternative" && !l.implicit &&
+            link && l.sourceRange.start === link.start && l.sourceRange.end === link.end :
+            l.kind === "coordination" && l.implicit))) return false;
+      if (b.valence.instructionWithholding?.some(h => selectedActionOrigin(h.frame) === following)) held = true;
+    }
+    return held && position === choicePositions.length && branches.size === choice.days.length;
+  }
   function localInstruction(sign: HpsgSign): boolean {
     const u = sign.synsem.cont.utterance;
     return !!u && !u.pending && !u.mealPattern && u.members[1]?.sourceRange.start === source &&
@@ -3082,7 +3161,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
             join.sourceRange.start !== edge.start || join.sourceRange.end !== edge.end ||
             join.to !== join.from + 1) continue;
         const before = u.members[join.from], after = u.members[join.to];
-        if (before.choice || after.choice || before.allowance || after.allowance ||
+        if (before.choice || !choice && after.choice || before.allowance || after.allowance ||
             before.sourceRange.end !== context.tokens[end - 1].sourceEnd || after.sourceRange.start !== source) return false;
         const v = before.synsem.valence, actions = v.instructionActions, range = v.prn?.sourceRange;
         if (!actions?.length) return false;
@@ -3090,8 +3169,9 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
         // administration. Its Action need not occur on the first row.
         // Follow only the native partition of this same Method, Amount
         // and ordered Time source. An independent neighbor cannot help.
+        if (choice && !ownsWeekdayChoice(u, join.to)) return false;
         let index = join.to;
-        for (;;) {
+        while (!choice) {
           const row = u.members[index], b = row.synsem, binding = b.head.dose?.actionBinding;
           if (row.sourceRange.start !== source || row.phase !== after.phase || row.choice || row.allowance ||
               !binding || binding.preparation || selectedActionOrigin(binding.administration ?? binding.frame) !== owner ||
