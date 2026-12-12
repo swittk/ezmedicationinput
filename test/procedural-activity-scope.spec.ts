@@ -33,7 +33,7 @@ describe("procedural Activity scope across coordinated recipients", () => {
       const before = JSON.stringify(input);
       const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
       expect(members.map(member => member.target?.text)).toEqual(["cheek", "neck"]);
-      expect(members.map(member => member.amounts[0].quantity)).toMatchObject([
+      expect(members.map(member => member.amounts?.[0]?.quantity)).toMatchObject([
         { value: 1, unit: "g" }, { value: 2, unit: "g" }
       ]);
       for (const member of members) {

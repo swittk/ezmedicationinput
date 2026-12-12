@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { FhirPeriodUnit } from "../src/types";
 import {
   calculateTotalUnits, importCanonicalCourse, nextDueDosesDetailed, parseSig, projectCanonicalCourse, RouteCode
 } from "../src/index";
@@ -34,7 +35,7 @@ describe("prepared application with a selected treatment locus", () => {
       const due = nextDueDosesDetailed(input, query);
       expect(due).toHaveLength(4);
       for (const item of due) expect(item.administration.amounts?.[0].range?.high).toMatchObject({ value: 2, unit: "mL" });
-      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 7, durationUnit: "d" }))
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 28, unit: "mL", quantityKind: "maximum" });
       expect(input).toStrictEqual(before);
     }
@@ -59,7 +60,7 @@ describe("prepared application with a selected treatment locus", () => {
       const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC",
         limit: 2, eventClock: { MORN: "08:00", EVE: "19:00" } };
       expect(nextDueDosesDetailed(input, query)).toHaveLength(2);
-      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 7, durationUnit: "d" }))
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 28, unit: "mL", quantityKind: "maximum" });
     }
   });
@@ -84,8 +85,31 @@ describe("prepared application with a selected treatment locus", () => {
       for (const action of graph.actions) expect(source.slice(action.span.start, action.span.end)).toBe(action.sourceText);
       const query = { from: "2027-01-01T00:00:00Z", orderedAt: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
       expect(nextDueDosesDetailed(input, query)).toHaveLength(2);
-      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 7, durationUnit: "d" }))
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: total, unit: "mL" });
+    }
+  });
+  it("keeps the measured product on the explicitly selected rash and the cup on the transfer", () => {
+    const source = "Pour 3 mL into a cup and apply to the rash in the evening on Friday.";
+    const parsed = parseSig(source);
+    const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+      eventClock: { EVE: "18:20" }, limit: 2 };
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0], graph = member.syntax!.instructionGraph!;
+      expect(member.target?.text).toBe("rash");
+      const owner = graph.primaryOwnership!;
+      const transfer = graph.actions[owner.dose!.actionIndex];
+      expect(transfer.args.find(arg => arg.role === "destination")?.text).toBe("a cup");
+      expect(graph.actions[owner.administrationActionIndex!].predicate.lemma).toBe("apply");
+      const due = nextDueDosesDetailed(input, query);
+      expect(due[0].time).toBe("2027-01-08T18:20:00+00:00");
+      expect(due[0].administration.amounts?.[0].quantity).toMatchObject({ value: 3, unit: "mL" });
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 3, unit: "mL", quantityKind: "scheduled" });
     }
   });
   it("keeps a different amount on the consuming Action", () => {
