@@ -2246,6 +2246,17 @@ function recurringEventAt(
   return { end: extent, args: clocks ? [time, ...clocks.args] : [time] };
 }
 
+/** Reuse the full quantified complement when deciding whether a
+ * dose-defining Repeat still has an unresolved nominal. An overt
+ * Manner after that Time is a typed adjunct in its own right. */
+export function repeatPositionTail(
+  parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions
+): number | undefined {
+  const time = recurringEventAt(parts, start, end, input, 0, options, true);
+  if (!time || time.end >= end || terminalMannerArgument(parts, time.end, time.end + 1, input, 0, options)) return;
+  return time.end;
+}
+
 function measuredFirstDoseTime(c: ActionArgumentParseContext): ParsedActionArguments | undefined {
   const { parts, segmentEnd, input, offset, options } = c;
   let time = c.firstAdministrationTime ?? measuredFirstDoseArgument(c);

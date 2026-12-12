@@ -12,7 +12,7 @@ import { isFirstAdministrationReference } from "../../instruction-concept-termin
 import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-rules";
 import { selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { combineSigns, unifySynsem } from "../unification";
-import { durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal } from "../../instruction-action-parser";
+import { durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal, repeatPositionTail } from "../../instruction-action-parser";
 import { selectedActionDose, selectedActionValenceAt, widerResultValence } from "../procedural-context";
 import { prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
@@ -1036,6 +1036,22 @@ function unresolvedMaterialQualifier(
   return material && qualifier;
 }
 
+/** A provider can authorize a measured Repeat without resolving the
+ * rest of its Object. A daypart prefix of an unknown nominal cannot
+ * discharge the whole Object as the new dose's schedule. */
+function unresolvedRepeatPosition(context: HpsgClauseContext, frame: AdviceFrame, start: number): boolean {
+  const [object, amount] = frame.args;
+  if (frame.args.length !== 2 || object.role !== AdviceArgumentRole.Object || !object.span ||
+      amount.role !== AdviceArgumentRole.Amount || !amount.quantity?.unit || !amount.span ||
+      object.span.start !== amount.span.start || amount.span.end >= object.span.end) return false;
+  const parts = context.tokens;
+  while (start < context.limit && parts[start].sourceEnd < amount.span.end) start++;
+  if (start >= context.limit || parts[start].sourceEnd !== amount.span.end) return false;
+  const tail = repeatPositionTail(parts, start + 1, context.limit, context.state.input, context.options);
+  return tail !== undefined && parts[tail].sourceEnd <= object.span.end &&
+    !isExplicitPrnClauseLead(parts, tail, context.state.consumed) && unresolvedAdministrationTailAt(context, tail);
+}
+
 function matchProceduralActionAt(
   context: HpsgClauseContext,
   start: number,
@@ -1170,7 +1186,9 @@ function matchProceduralActionAt(
                 !isExplicitPrnClauseLead(context.tokens, sign.span.end, context.state.consumed)));
         });
       if (head?.definition.procedural && head.definition.code === frame.predicate.lemma &&
-          !completeMedicalAdviceHead && !finding && !closedObject) {
+          !completeMedicalAdviceHead && !finding && !closedObject &&
+          !(head.definition.definesDose && frame.predicate.semanticClass === "repeat" &&
+            unresolvedRepeatPosition(context, frame, frameStart + head.length))) {
         const actionHead = lexicalSign({
           type: "instruction-sign", rule: "hpsg.cx.action-head",
           tokens: context.tokens.slice(frameStart, frameStart + head.length),
