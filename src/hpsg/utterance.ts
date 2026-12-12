@@ -12143,10 +12143,10 @@ function join(
   // owns the same Amount and the same application, with its local Site.
   const siteDonor = a.members[a.members.length - 1];
   const siteChoice = !connective.condition && !connective.implicit && b.members.length === 1 &&
-    (connective.kind === "alternative" || connective.kind === "coordination" &&
-      !!siteDonor.synsem.head.dose?.actionBinding?.preparation) &&
-    (a.members.length === 1 && !a.links.length ||
-      connective.kind === "alternative" && singleAdministrationChoice(a, "application")) &&
+    (connective.kind === "alternative" || connective.kind === "coordination") &&
+    !b.members[0].choice && !b.links.length &&
+    (a.members.length === 1 && !a.links.length && !siteDonor.choice ||
+      singleAdministrationChoice(a, "application")) &&
     measuredSiteChoice(siteDonor, b.members[0]);
   if (connective.kind === "alternative" && !connective.condition && a.kind === "independent" && !siteChoice &&
       (connective.implicit || a.members.length !== 1 || a.links.length || b.members.length !== 1 ||
@@ -12668,8 +12668,13 @@ function join(
     }
   }
   let alternativeScope: HpsgUtteranceAdjunct | undefined;
+  // A conjunct that selects the same measured head belongs to the
+  // adjacent branch. A following OR can still extend the same group.
+  if (siteChoice && link.kind === "coordination" && predecessor.choice) {
+    rightMembers[0] = makeBranchMember(rightMembers[0], false, predecessor.choice.groupId, predecessor.choice.branchId);
+  }
   if (connective.kind === "alternative") {
-    let flatLeft = !condition && a.kind === "alternative";
+    let flatLeft = !condition && (a.kind === "alternative" || siteChoice && !!siteDonor.choice);
     if (flatLeft) {
       for (let i = 0; i < a.members.length; i++) if (!a.members[i].choice) { flatLeft = false; break; }
     }
@@ -12884,20 +12889,27 @@ function preparationForChoice(sign: HpsgSign, value: HpsgUtterance): boolean {
  * they select one authored administration and the same actual Amount. */
 function singleAdministrationChoice(value: HpsgUtterance, kind: "weekday" | "independent" | "application"): boolean {
   const application = kind === "application";
-  if (application && (value.kind !== "alternative" || value.links.length !== value.members.length - 1 ||
-      value.links.some((link, i) => link.from !== i || link.to !== i + 1 ||
-        link.kind !== "alternative" || link.implicit || link.condition || link.phaseBoundary))) return false;
+  if (application) {
+    if (!value.links.length || value.links.length !== value.members.length - 1) return false;
+    for (let i = 0; i < value.links.length; i++) {
+      const link = value.links[i];
+      if (link.from !== i || link.to !== i + 1 || link.implicit || link.condition || link.phaseBoundary ||
+          link.kind !== "alternative" && link.kind !== "coordination") return false;
+      const sameBranch = value.members[i].choice?.branchId === value.members[i + 1].choice?.branchId;
+      if (sameBranch !== (link.kind === "coordination")) return false;
+    }
+  }
   const first = value.members[0], choice = first.choice;
   const donor = first.synsem.head.dose?.actionBinding;
-  if (!choice || choice.nested || !donor || donor.preparation && !application) return false;
+  if (choice?.nested || !donor || !application && (!choice || donor.preparation)) return false;
   const origin = selectedActionOrigin(donor.administration ?? donor.frame);
   if (kind === "independent" && (origin.polarity || origin.predicate.semanticClass !== "administration" ||
       !independentlyScheduledRecipient(first.synsem))) return false;
   let other = false;
   for (const member of value.members) {
     const s = member.synsem, binding = s.head.dose?.actionBinding;
-    if (member.phase !== first.phase || member.allowance || member.choice?.groupId !== choice.groupId ||
-        member.choice.nested || !binding || binding.preparation !== donor.preparation || binding.argument !== donor.argument ||
+    if (member.phase !== first.phase || member.allowance || member.choice?.groupId !== choice?.groupId ||
+        member.choice?.nested || !binding || binding.preparation !== donor.preparation || binding.argument !== donor.argument ||
         selectedActionOrigin(binding.administration ?? binding.frame) !== origin ||
         !s.head.method || !selectedActionOwnsMethod(origin, s.head.method)) return false;
     if (application) {
@@ -12905,9 +12917,9 @@ function singleAdministrationChoice(value: HpsgUtterance, kind: "weekday" | "ind
           !hasRecurringTiming(s.head.schedule)) return false;
     } else if (kind === "weekday" ? !s.head.schedule?.dayOfWeek?.length || s.valence.site || s.valence.prn ||
         s.valence.instructionCondition || s.cont.condition || s.cont.guard : !hasAnchors(s.head.schedule)) return false;
-    if (member.choice.branchId !== choice.branchId) other = true;
+    if (member.choice?.branchId !== choice?.branchId) other = true;
   }
-  return other;
+  return application || other;
 }
 
 /** A trailing calendar that selects one measured head scopes over
