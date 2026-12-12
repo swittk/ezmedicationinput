@@ -345,6 +345,7 @@ function writeAllocationTarget(target: AllocationTarget, children: FhirExtension
     if (child) children.push(child);
   }
   if (target.durationBounded) children.push({ url: "durationBounded", valueBoolean: true });
+  if (target.incompleteClockWindow) children.push({ url: "incompleteClockWindow", valueBoolean: true });
   if (target.quantifier) children.push({ url: "quantifier", valueCode: target.quantifier });
   for (const member of target.members ?? []) {
     const parts: FhirExtension[] = [];
@@ -403,6 +404,8 @@ function readAllocationTarget(marker: FhirR6Extension, target: AllocationTarget)
       if (minutes !== undefined) target[child.url] = minutes;
     } else if (child.url === "durationBounded" && child.valueBoolean === true) {
       target.durationBounded = true;
+    } else if (child.url === "incompleteClockWindow" && child.valueBoolean === true) {
+      target.incompleteClockWindow = true;
     } else if (child.url === "quantifier" && (code === "both" || code === "all")) {
       target.quantifier = code;
     } else if (child.url === "targetMember" && child.extension?.length) {

@@ -7832,7 +7832,7 @@ function weekdayTargetClock(
 ): TargetPosition | undefined {
   const target = one.conditionTarget, timing = one.schedule, repeat = timing?.recurrence;
   if (!target?.excludedWeekdays?.length || target.members ||
-      target.durationBounded || target.hasUnconsumedSource || target.excludedDates?.length ||
+      target.durationBounded || target.incompleteClockWindow || target.hasUnconsumedSource || target.excludedDates?.length ||
       target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined) return;
   // A bare weekday condition covers every occurrence on its own day.
   // It requires no allocation, even when no such occurrence is scheduled.
@@ -7886,7 +7886,8 @@ function measuredTargetClock(one: CanonicalAdministration, options: NextDueDoseO
   if (target?.excludedWeekdays?.length) return weekdayTargetClock(one, options);
   if (!options.evaluateCondition || !target?.condition || target.when?.length !== 1 ||
       target.site || target.quantifier || target.members || target.timeOfDay || target.clockRanges ||
-      target.durationBounded || target.hasUnconsumedSource || target.excludedDates || target.excludedWeekdays ||
+      target.durationBounded || target.incompleteClockWindow || target.hasUnconsumedSource ||
+      target.excludedDates || target.excludedWeekdays ||
       target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined ||
       !repeat || !repeat.clocks?.length && !repeat.anchors?.length || one.schedule?.explicitEvents?.length ||
       getAdministrationOffsetMinutes(one) !== undefined) return;
@@ -7904,7 +7905,7 @@ function requiresDueAllocation(one: CanonicalAdministration): boolean {
   // be treated as an unconditional administration or a permanent skip.
   if (target?.timeOfDay?.length && !target.condition &&
       !target.excludedWeekdays?.length && !target.excludedDates?.length) return true;
-  return !!(target?.durationBounded || target?.condition && (target.excludedWeekdays?.length ||
+  return !!(target?.durationBounded || target?.incompleteClockWindow || target?.condition && (target.excludedWeekdays?.length ||
     target.timeOfDay?.length && target.when?.length &&
       (target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined)));
 }
@@ -7921,7 +7922,8 @@ function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDo
     if (target.excludedWeekdays?.length) {
       const weekday = getLocalWeekday(local, zone);
       if (!target.excludedWeekdays.some(day => day === weekday)) return true;
-      if (!target.condition) return false;
+      // A day alone cannot allocate an incomplete interval to every dose.
+      if (!target.condition && !target.incompleteClockWindow) return false;
     }
     if (clock) return conditionAllowsAdministration(target.condition, options, at);
   }
@@ -7930,7 +7932,7 @@ function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDo
 }
 
 function unresolvedConditionAllocation(dosage: CanonicalAdministration): never {
-  if (dosage.conditionTarget?.durationBounded)
+  if (dosage.conditionTarget?.durationBounded || dosage.conditionTarget?.incompleteClockWindow)
     throw new MedicationQuantityCalculationError("condition-allocation-unresolved",
       "Confirm the affected dose and hold interval before scheduling or calculating supply.");
   throw new MedicationQuantityCalculationError("condition-allocation-unresolved",

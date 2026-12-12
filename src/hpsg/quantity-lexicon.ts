@@ -6,6 +6,7 @@ import { normalizeUnit } from "../unit-lexicon";
 import { isMedicationAdministrationMethod, resolveMedicationAdministrationMethod } from "./method-lexicon";
 import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
 import {
+  parseClockToken, CLOCK_LEAD_TOKENS, MERIDIEM_TOKENS,
   quantityTokenAvailable, declaredDoseUnitAt, normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
   additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt, compactMillionDoseNumber,
   DOSE_NUMBER_WORDS, DOSE_FRACTION_WORDS, DOSE_FRACTION_DENOMINATOR_WORDS,
@@ -252,6 +253,30 @@ export function medicationAmountAt(
   if (rawUnit) return normalizeClinicalDoseUnit(rawUnit, context.options)
     ? { end: (qualified?.numericIndex ?? index) + 1 } : undefined;
   return qualified ? directDoseUnitAfter(context, qualified.numericIndex + 1) : undefined;
+}
+
+/** Retain both authored numeric operands without copying one terminal
+ * meridiem. An independently declared dose unit still owns its range. */
+export function incompleteClockRangeAt(context: QuantityLexicalContext, start: number): number | undefined {
+  const { tokens, limit = tokens.length } = context;
+  if (start < 0 || start + 3 >= limit) return;
+  const word = normalizeTokenLower(tokens[start]);
+  const frame = tokens[start].kind !== LexKind.Number &&
+    lexicalVocabulary.clockWindowFrames.some(([head]) => head === word);
+  const left = start + (frame || CLOCK_LEAD_TOKENS.has(word) ? 1 : 0);
+  if (left + 3 >= limit || tokens[left].kind !== LexKind.Number) return;
+  const suffix = tokens[left + 3];
+  if (!MERIDIEM_TOKENS.has(normalizeTokenLower(suffix))) return;
+  const join = normalizeTokenLower(tokens[left + 1]);
+  if (frame || !RANGE_CONNECTORS.has(join)) {
+    if (!left || !lexicalVocabulary.clockWindowFrames.some(([head, link]) =>
+        link === join && head === normalizeTokenLower(tokens[left - 1]))) return;
+  }
+  if (parseClockToken(tokens[left + 2], suffix)?.tokens.length !== 2 ||
+      parseClockToken(tokens[left], suffix)?.tokens.length !== 2 ||
+      directDoseUnitAfter(context, left + 3)) return;
+  for (let i = start; i <= left + 3; i++) if (!quantityTokenAvailable(context, i)) return;
+  return left + 4;
 }
 
 export function hasPrecedingMedicationAmount(context: QuantityLexicalContext, before: number): boolean {

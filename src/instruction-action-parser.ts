@@ -25,7 +25,7 @@ import { enforceHouseholdUnitPolicy, normalizeUnit } from "./unit-lexicon";
 import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
-import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
+import { hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
 import { cadenceTimeArgument, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment } from "./hpsg/cadence-argument";
 import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
@@ -3619,6 +3619,29 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     ...(complement?.terminal ? { tailRelationIndex: -1 } : {}),
     ...(temporalAmount ? { ownsAmount: true } : {}) };
 };
+function authoredClockArgument(parts: Lexeme[], at: number, end: number, input: string, offset: number): AdviceArgument {
+  return { role: AdviceArgumentRole.Time, authoredPhrase: true,
+    text: sourceFor(parts, at, end, input), span: rangeFor(parts, at, end, offset) };
+}
+
+/** A measured administration can select an unresolved interval without
+ * interpreting its connector as a destination or its last hour as a point. */
+function pendingClockAmount(
+  parts: Lexeme[], start: number, limit: number, input: string, offset: number, options?: ParseOptions
+): ReturnType<typeof boundedClockDoseNominal> {
+  if (start + 5 >= limit) return;
+  const context = { tokens: parts, options, limit };
+  const measure = medicationAmountAt(context, start);
+  if (!measure?.unit || measure.range || incompleteClockRangeAt(context, measure.end) !== limit) return;
+  if (options?.instructionConceptMap &&
+      (resolveMedicationInstructionConcept(sourceFor(parts, start, limit, input), options) ||
+       resolveMedicationInstructionConcept(sourceFor(parts, measure.end, limit, input), options))) return;
+  const amount = parseQuantityArgument(parts, start, measure.end, input, offset, options);
+  if (!amount?.quantity?.unit || amount.span?.start !== parts[start].sourceStart + offset ||
+      amount.span.end !== parts[measure.end - 1].sourceEnd + offset) return;
+  return { end: limit, object: amount, time: authoredClockArgument(parts, measure.end, limit, input, offset) };
+}
+
 /** A Clock can modify either side of a dose head. An overt conjunction
  * introduces a new nominal, whose meal modifier stays local to that head. */
 /** A complete clock interval can restrict an explicit dose noun on
@@ -3637,6 +3660,12 @@ function boundedClockDoseNominal(
       normalized: low + "–" + high, text: sourceFor(parts, at, interval.end, input),
       i18n: clockIntervalLabels(low, high), span: rangeFor(parts, at, interval.end, offset) };
   };
+  const timeAt = (at: number, firstClock = at) => {
+    const pending = incompleteClockRangeAt({ tokens: parts, limit, options }, at);
+    if (pending) return { end: pending, time: authoredClockArgument(parts, at, pending, input, offset) };
+    const interval = framedClockRangeAt(parts, at, limit) ?? clockRangeAt(parts, firstClock, limit);
+    return interval && { end: interval.end, time: clockArgument(interval, at) };
+  };
   // A procedure may own a complete Time even without a medication
   // argument. A recipient valence can precede the same interval; leave
   // independent objects, measures and other governors to their parsers.
@@ -3644,7 +3673,7 @@ function boundedClockDoseNominal(
     for (let at = start; at + 2 < limit; at++) {
       const word = key(parts[at]);
       const firstClock = at + (CLOCK_LEAD_TOKENS.has(word) ? 1 : 0);
-      const interval = framedClockRangeAt(parts, at, limit) ?? clockRangeAt(parts, firstClock, limit);
+      const interval = timeAt(at, firstClock);
       if (interval) {
         if (interval.end < limit && !actionArgumentRelation(key(parts[interval.end]))) return;
         const supplied = options?.instructionConceptMap &&
@@ -3653,7 +3682,7 @@ function boundedClockDoseNominal(
         if (supplied) return { end: interval.end, object: {
           ...argumentFromConceptDefinition(supplied, sourceFor(parts, start, interval.end, input)),
           span: rangeFor(parts, start, interval.end, offset) } };
-        const time = clockArgument(interval, at);
+        const { time } = interval;
         if (at === start) return { end: interval.end, object: time };
         const object = argumentFromParts(parts, start, at, input, AdviceArgumentRole.Object, options);
         if (object?.role !== AdviceArgumentRole.Object) return;
@@ -3669,15 +3698,25 @@ function boundedClockDoseNominal(
   // withholding head. Do not split its connector into a destination,
   // or consume an interval modifying a following dose noun.
   const direct = first === start
-    ? framedClockRangeAt(parts, start, limit) ?? clockRangeAt(parts, start, limit) : undefined;
+    ? timeAt(start) : undefined;
   if (direct && (direct.end === limit || actionArgumentRelation(key(parts[direct.end])) ||
       weekdayNominalAt({ tokens: parts, options, limit }, direct.end)?.end === limit)) {
     if (options?.instructionConceptMap &&
         (resolveMedicationInstructionConcept(sourceFor(parts, start, direct.end, input), options) ||
          resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, direct.end), options))) return;
-    return { end: direct.end, object: clockArgument(direct, start) };
+    return { end: direct.end, object: direct.time };
   }
   if (first + 3 >= limit) return;
+  const pending = incompleteClockRangeAt({ tokens: parts, limit, options }, first);
+  if (pending && pending < limit && resolveMedicationInstructionConcept(key(parts[pending]), options)?.code === "medication-dose") {
+    const end = pending + 1;
+    if (options?.instructionConceptMap &&
+        resolveMedicationInstructionConcept(sourceFor(parts, start, end, input), options)) return;
+    // Keep the complete dose nominal when its interval cannot yet
+    // identify an administration position. Neither endpoint stands alone.
+    return { end, object: { role: AdviceArgumentRole.Object, conceptId: "medication-dose",
+      text: sourceFor(parts, start, end, input), span: rangeFor(parts, start, end, offset) } };
+  }
   // A complete measured medication nominal may take its own interval.
   // The measurement and bounded Time are distinct immediate complements.
   const measured = medicationAmountAt({ tokens: parts, options, limit }, start);
@@ -5668,6 +5707,8 @@ function buildActionFrame(
     : definition.procedural && (definition.argumentParser === "site-relation" ||
       definition.argumentParser === "amount-duration")
       ? boundedClockDoseNominal(parts, argumentStart, argumentLimit, input, offset, options, "bare")
+    : definition.semanticClass === "administration" && (!definition.argumentParser || definition.argumentParser === "default")
+      ? pendingClockAmount(parts, argumentStart, argumentLimit, input, offset, options)
       : undefined;
   const relationStart = definition.semanticClass === "repeat"
     ? registeredArgumentEnd(parts, argumentStart, argumentLimit, input, options, AdviceArgumentRole.Object)

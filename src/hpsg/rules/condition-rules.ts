@@ -7,6 +7,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "../feature
 export { actionArgumentSpan } from "../procedural-context";
 import { medicationConditionLexicalFeatures, type MedicationConditionLexicalFeatures } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
+import { incompleteClockRangeAt } from "../quantity-lexicon";
 import { CALENDAR_EXCLUSION_TOKENS, CLOCK_LEAD_TOKENS, clockRangeAt, doseIntervalPositionAt, framedClockRangeAt, parseClockAt } from "../lexical-classes";
 import { registeredActivityDayAt } from "./instruction-rules";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
@@ -723,6 +724,11 @@ function withholdingDoseTarget(
     let end = start;
     while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
     if (span.permitsClockWindow && !span.allowsSite && !target.clockWindow && !target.timeOfDay && !selectors.length) {
+      if (incompleteClockRangeAt(context, start) === end) {
+        selection.clockWindowRange = { start: span.start, end: span.end };
+        target.hasUnconsumedSource = true;
+        continue;
+      }
       const interval = framedClockRangeAt(context.tokens, start, end) ?? clockRangeAt(context.tokens, start, end);
       if (interval?.end === end) {
         selection.clockWindowRange = { start: span.start, end: span.end };
@@ -736,6 +742,12 @@ function withholdingDoseTarget(
     if (span.permitsClockWindow && span.allowsSite && !target.clockWindow &&
         !target.timeOfDay && !selectors.length) {
       const first = start + (DOSE_INTERVAL_DETERMINERS.has(words[start]) ? 1 : 0);
+      if (incompleteClockRangeAt(context, first) === end - 1 &&
+          resolveMedicationInstructionConcept(words[end - 1], context.options)?.code === "medication-dose") {
+        selection.clockWindowRange = { start: span.start, end: span.end };
+        target.hasUnconsumedSource = true;
+        continue;
+      }
       const position = doseIntervalPositionAt(context.tokens, first, end);
       if (position?.end === end && (DOSE_TARGET_SLOT_HEADS.has(words[position.head]) ||
           resolveMedicationInstructionConcept(words[position.head], context.options)?.code === "medication-dose")) {

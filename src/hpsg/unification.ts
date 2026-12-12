@@ -3581,6 +3581,8 @@ function selectedWithholdingCalendar(
     const exclusion = dates.size ? { excludedWeekdays: days, excludedDates: Array.from(dates) }
       : { excludedWeekdays: days };
     const target = Object.assign({}, member.target, exclusion);
+    // The calendar identifies a day, not the missing clock boundary.
+    if (incompleteWithholdingWindow(member)) target.incompleteClockWindow = true;
     // The selected calendar scopes over every member of this actual target.
     // Preserve each selector and its source owner when exposing recipient leaves.
     if (target.members) target.members = target.members.map(selector =>
@@ -5622,6 +5624,14 @@ export function statedWindowClocks(
   });
 }
 
+function incompleteWithholdingWindow(member: HpsgInstructionWithholdingDaughter): boolean {
+  const { frame, target, clockWindowRange: window } = member;
+  return !!(window && target.hasUnconsumedSource && !target.clockWindow && !target.timeOfDay &&
+    !target.dose && !target.site && !target.members && !target.when && !target.clockRanges &&
+    frame.args.some(arg => arg.span?.start === window.start && arg.span.end === window.end &&
+      (arg.role === AdviceArgumentRole.Time || arg.conceptId === "medication-dose")));
+}
+
 /** Two selected Actions disagree on an explicitly scheduled position.
  * The imperative has no date or guard to resolve the exception. Keep its
  * target for review without creating a recurrent or permanent omission. */
@@ -5645,6 +5655,13 @@ function conflictingStandingClock(
         frame.args.some(argument => argument.role === AdviceArgumentRole.Duration) ||
         !warning.valence.instructionActions?.some(action =>
           selectedActionOrigin(action) === selectedActionOrigin(frame))) continue;
+    // A selected but incomplete clock interval has no assignable slot.
+    // Keep its actual warning on the measured administration without
+    // inferring either a meridiem or a recurring omission.
+    if (frame.args.length === 1 && incompleteWithholdingWindow(daughter) &&
+        !owner.head.dose.defaulted && owner.head.dose.attachmentClass !== "procedure")
+      return { frame, target: { sourceActionRanges: [frame.span],
+        incompleteClockWindow: true, allocationUnresolved: true } };
     const times = statedWindowClocks(target, owner);
     if (!times?.length) continue;
     const { clockWindow, ...facts } = target;
@@ -5769,6 +5786,10 @@ function unifyClinicalAdjunctsAndCoordination(
     clinicalAdjunct = mergeClinicalAdjunct(clinicalAdjunct, calendarWithholding.adjunct);
     if (!clinicalAdjunct) return undefined;
   }
+  const pending = clinicalAdjunct?.conditionTarget;
+  if (pending?.incompleteClockWindow && !pending.allocationUnresolved && dose?.actionBinding &&
+      !dose.defaulted && dose.attachmentClass !== "procedure" && !prn && !condition)
+    clinicalAdjunct = { ...clinicalAdjunct!, conditionTarget: { ...pending, allocationUnresolved: true } };
   let conflictFrame: AdviceFrame | undefined;
   if (dose && schedule?.timeOfDay?.length && !clinicalAdjunct?.conditionTarget &&
       !clinicalAdjunct?.condition && !condition && !prn && !calendarWithholding) {

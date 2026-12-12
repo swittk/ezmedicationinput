@@ -1432,14 +1432,15 @@ function selectedClauseAdjunct(left: HpsgSign, right: HpsgSign): {
   // A complete calendar target may select its local punctuation daughter.
   // An explicit conjunction can still join the Calendar nominal's own members;
   // a complete right target alone does not license external adjunct scope.
-  // A partially resolved locative stays on its owning warning. It can consume
-  // the delimiter without licensing any anatomical recipient or amount-only hold.
-  const pendingSite = advice.cont.clinicalAdjunct?.conditionTarget;
-  const unresolvedSite = pendingSite?.hasUnconsumedSource && pendingSite.site &&
-    !pendingSite.members && !pendingSite.condition && !pendingSite.durationBounded &&
-    (pendingSite.excludedWeekdays?.length || pendingSite.excludedDates?.length) &&
-    actions?.length === 1 && actions[0].predicate.semanticClass === "withhold-administration";
-  const calendarTarget = Boolean(anatomical || eventCalendar || unresolvedSite);
+  // A partially resolved location or time stays on its owning warning.
+  // The delimiter does not make an incomplete position executable.
+  const pendingTarget = advice.cont.clinicalAdjunct?.conditionTarget;
+  const unresolvedPosition = pendingTarget?.hasUnconsumedSource &&
+    !pendingTarget.members && !pendingTarget.condition && !pendingTarget.durationBounded &&
+    (pendingTarget.excludedWeekdays?.length || pendingTarget.excludedDates?.length) &&
+    actions?.length === 1 && actions[0].predicate.semanticClass === "withhold-administration" &&
+    (pendingTarget.site || pendingTarget.incompleteClockWindow);
+  const calendarTarget = Boolean(anatomical || eventCalendar || unresolvedPosition);
   // A delimited administration can already include its
   // own withholding target. Its measured head cannot be the trailing
   // calendar adjunct of the preceding instruction.

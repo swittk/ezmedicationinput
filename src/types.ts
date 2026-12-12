@@ -2400,6 +2400,9 @@ export interface CanonicalClinicalAdjuncts {
     /** The action owns a local Duration; retain bounded advice rather than an
      * executable predicate with no temporal extent. */
     durationBounded?: true;
+    /** A withholding interval with an incomplete clock. Its authored
+     * endpoints stay on the Action, never an inferred daily position. */
+    incompleteClockWindow?: true;
     /** Parse-only source coverage: recognized target facts do not cover an
      * additional authored nominal remainder. Never serialized as wire state. */
     hasUnconsumedSource?: true;

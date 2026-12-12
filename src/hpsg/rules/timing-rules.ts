@@ -5,7 +5,7 @@ import { eventComplementCandidatesAt, eventConstituentLexicalRule, opaqueNominal
 import { relatedEventTimingExpression, eventTimingForRelation, mealRelationFromToken, eventExpressionPartsAt,
   eventOffsetQuantityAt, isEventOffsetQualifiedLead, eventOffsetMinutes, type EventOffsetQuantity } from "../event-lexicon";
 export { relatedEventTimingExpression, eventOffsetQuantityAt } from "../event-lexicon";
-import { clinicalMassTerm, directDoseUnitAfter, medicationAmountAt, precedingMedicationAmountEnd, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
+import { incompleteClockRangeAt, clinicalMassTerm, directDoseUnitAfter, medicationAmountAt, precedingMedicationAmountEnd, quantityTokenAvailable, type QuantityLexicalContext } from "../quantity-lexicon";
 import type { CanonicalBoundary } from "../../canonical/course";
 import { medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "../../medication-condition";
 import { resolveRegisteredAdditionalInstruction } from "../../advice";
@@ -1313,6 +1313,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // A registered meridiem on a relative clock cannot introduce
     // a separate daypart recurrence when the hour is already consumed.
     if (descriptor && start >= 2 && isAmPmLower(lower)) {
+      if (pendingClockRange(context, start - 3) === start + 1) return [];
       const relation = resolveActionRelationSurface(normalizeTokenLower(context.tokens[start - 2]));
       if ((relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
           parseClockAt(context.tokens, start - 1, context.limit, context.state.consumed)?.tokens[1] === token) return [];
@@ -3019,11 +3020,48 @@ function unresolvedClockSign(context: HpsgClauseContext, start: number): HpsgSig
   });
 }
 
+export function pendingClockRange(context: HpsgClauseContext, start: number): number | undefined {
+  const end = incompleteClockRangeAt(context, start);
+  if (!end) return;
+  for (let i = start; i < end; i++) {
+    const index = context.tokens[i].index;
+    if (context.clinicalCache.quantityTokenIndices?.has(index) ||
+        context.clinicalCache.unlicensedRateTokenIndices?.has(index)) return;
+  }
+  return end;
+}
+
+function unresolvedClockRange(context: HpsgClauseContext, start: number, end: number): HpsgSign {
+  const tokens = context.tokens.slice(start, end);
+  const span = rangeFromTokens(tokens)!;
+  const text = context.state.input.slice(span.start, span.end);
+  return lexicalSign({
+    type: "schedule-sign", rule: "hpsg.lex.schedule.unresolvedClock", tokens,
+    synsem: {
+      head: { schedule: { unresolvedClock: span } },
+      valence: { instructions: [{ text, attachment: "administration" }] },
+      cont: { clauseKind: "administration" }
+    }
+  });
+}
+
 export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.timeOfDay", (context, start) => {
     const windowHead = context.tokens[start];
     if (windowHead && context.clinicalCache.quantityTokenIndices?.has(windowHead.index)) return [];
     const windowHeadLower = windowHead ? normalizeTokenLower(windowHead) : "";
+    if (windowHead && (windowHead.kind === LexKind.Number || CLOCK_LEAD_TOKENS.has(windowHeadLower) ||
+        CLOCK_WINDOW_HEADS.has(windowHeadLower))) {
+      const end = pendingClockRange(context, start);
+      if (end) {
+        const previous = context.tokens[start - 1];
+        if (previous && (CLOCK_WINDOW_HEADS.has(normalizeTokenLower(previous)) ||
+            CLOCK_LEAD_TOKENS.has(normalizeTokenLower(previous))) && pendingClockRange(context, start - 1) === end)
+          return [];
+        return [unresolvedClockRange(context, start, end)];
+      }
+      if (windowHead.kind === LexKind.Number && pendingClockRange(context, start - 2) === start + 2) return [];
+    }
     if (windowHead && CLOCK_WINDOW_HEADS.has(windowHeadLower)) for (const [head, join] of fixedLexicalClockWindowFrames) {
       if (windowHeadLower !== head) continue;
       const clockLead = context.tokens[start + 1];

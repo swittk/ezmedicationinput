@@ -24,10 +24,14 @@ export function compactClockLink(
   tokens: readonly LexToken[], index: number, input: string, options?: ParseOptions
 ): LexToken[] | undefined {
   const token = tokens[index];
-  if (token.canonical || token.kind !== LexKind.Word) return;
+  if (token.canonical || token.kind !== LexKind.Word && token.kind !== LexKind.NumberRange) return;
   const dash = token.original.search(/[-–—]/u);
   if (dash <= 0 || dash === token.original.length - 1) return;
-  const boundary = token.sourceStart + dash;
+  const body = input.slice(token.sourceStart, token.sourceEnd);
+  const boundary = token.sourceStart + body.indexOf(token.original[dash]);
+  if (boundary < token.sourceStart) return;
+  const leftEnd = token.sourceStart + dash, rightStart = token.sourceEnd - (token.original.length - dash - 1);
+  if (leftEnd > boundary || rightStart <= boundary) return;
   const part = (sourceStart: number, sourceEnd: number): LexToken => {
     const original = input.slice(sourceStart, sourceEnd), lower = original.toLowerCase();
     const canonical = englishCompactClockLexeme(lower);
@@ -35,10 +39,15 @@ export function compactClockLink(
       index: -1, derived: true, surfaceIndices: token.surfaceIndices,
       ...(canonical ? { kind: LexKind.TimeLike } : classifyLexKind(original)) };
   };
-  const left = part(token.sourceStart, boundary);
-  if (!parseClockToken(left) && parseClockToken(tokens[index - 1], left)?.tokens.length !== 2) return;
-  const right = part(boundary + 1, token.sourceEnd);
+  const left = part(token.sourceStart, leftEnd);
+  const right = part(rightStart, token.sourceEnd);
   const next = tokens[index + 1];
+  // A range with one terminal meridiem exposes two possible hours.
+  // This is a lexical boundary only. No meridiem is copied to the left.
+  if (token.kind === LexKind.NumberRange) {
+    if (!next || normalizeUnit(next.original, options) ||
+        parseClockToken(left, next)?.tokens.length !== 2 || parseClockToken(right, next)?.tokens.length !== 2) return;
+  } else if (!parseClockToken(left) && parseClockToken(tokens[index - 1], left)?.tokens.length !== 2) return;
   // An unqualified number after the dash does not by itself license a
   // second clock or a dose. Preserve the lexical boundary only with an
   // actual measure or an explicit time lead for that operand.

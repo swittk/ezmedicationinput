@@ -16,7 +16,7 @@ import {
   phaseDoseNouns as fixedLexicalPhaseDoseNouns,
   phaseTargetLinkers as fixedLexicalPhaseTargetLinkers
 } from "../lexical-classes.json";
-import { closedCadenceNominalEnd, coordinatedTimedDuration, unresolvedTimedMeasureEnd, timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
+import { pendingClockRange, closedCadenceNominalEnd, coordinatedTimedDuration, unresolvedTimedMeasureEnd, timingLexicalRule, timeOfDayRule, isScheduleLead, countAndDurationRule, eventOffsetQuantityAt, eventTimingPhraseRule } from "./timing-rules";
 import { eventExpressionPartsAt, mealRelationFromToken, relatedEventTimingExpression } from "../event-lexicon";
 import { siteLexicalRule } from "./site-rules";
 import {
@@ -2339,6 +2339,8 @@ function isClockDoseContext(
   // an explicitly authored amount unit retains its quantity interpretation.
   const lead = context.tokens[start - 1], meridiem = context.tokens[start + 1];
   const leadLower = lead ? normalizeTokenLower(lead) : "";
+  if (context.tokens[start]?.kind === LexKind.Number &&
+      (pendingClockRange(context, start) || pendingClockRange(context, start - 2) === start + 2)) return true;
   const comparator = comparative || lead &&
     (DOSE_COMPARATOR_PREFIXES.has(leadLower) || DOSE_COMPARATOR_SYMBOLS[leadLower]);
   if (comparator && (isClockLikeLower(lower) ||
