@@ -5041,12 +5041,11 @@ function withEarlierNativeSequencePrefix<T extends {
         cont.clinicalAdjunct || cont.guard || cont.condition || nonlocal?.scopeRequirements?.length) return domain;
   }
   // The same native frontier can also stage an earlier, explicitly
-  // headed sequence. Let ambiguous or overlapping lexical linkers reopen.
+  // headed sequence. Separate linkers with different scopes stay open.
   for (let cut = before - 1; cut > 0; cut--) {
     const connector = soleSequenceLink(starts[cut]);
     if (!connector || connector.span.end >= before ||
-        connector.synsem.cont.instructionRelationMarkers?.[0].implicit ||
-        starts[cut - 1]?.some(x => x.sign?.span.end === connector.span.end)) continue;
+        connector.synsem.cont.instructionRelationMarkers?.[0].implicit) continue;
     const boundary = connector.span.end, headStart = context.tokens[boundary]?.sourceStart;
     let actual = false, crossing = false;
     for (const { sign } of starts[boundary] ?? []) {
@@ -5054,8 +5053,19 @@ function withEarlierNativeSequencePrefix<T extends {
           a.force === AdviceForce.Sequence && !a.polarity && !a.modality)) actual = true;
     }
     if (!actual) continue;
+    // A longer realization of the same explicit relation can also
+    // consume a preceding coordinator. Keep both signed interfaces and
+    // every lexical path up to the later marker. A different relation,
+    // scope or crossing source must retain its original competition.
+    let alternatives: HpsgSign[] | undefined;
     for (let i = 0; i < cut && !crossing; i++) for (const { sign } of starts[i] ?? []) {
-      if (sign && sign.span.end > cut) { crossing = true; break; }
+      if (!sign || sign.span.end <= cut) continue;
+      const links = sign.synsem.cont.instructionRelationMarkers;
+      if (!i || sign.span.end !== boundary || sign.type !== "connector-sign" ||
+          !starts[i]?.some(entry => entry.sign?.span.end === cut) ||
+          sign.synsem.cont.coordinationMarker || links?.length !== 1 ||
+          links[0].implicit || links[0].kind !== AdviceRelation.Then) { crossing = true; break; }
+      (alternatives ??= []).push(sign);
     }
     if (crossing) continue;
     const ownFront = (prefix: HpsgSign): boolean => {
@@ -5077,7 +5087,7 @@ function withEarlierNativeSequencePrefix<T extends {
     };
     // Competing relation scope remains a normal chart result if no
     // proof for the fully composed prefix can be established.
-    const first = signedDependencyPrefixDomain(connector,ownFront,ownLink);
+    const first = signedDependencyPrefixDomain(connector, ownFront, ownLink, alternatives);
     return {
       ...domain,
       admits: (start: number,end: number) => first.admits(start,end) && domain.admits(start,end),
