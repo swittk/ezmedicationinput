@@ -2696,7 +2696,8 @@ function scopeSynsem(
     // An Immediate event before a Repeat supplies its antecedent.
     // A postfix condition cannot bind that earlier event, even
     // when there is no overt verb on the original Dose.
-    if (predicateDaughter?.relation === AdviceRelation.If && condition.targetEnd <= condition.sourceStart &&
+    if ((predicateDaughter?.relation === AdviceRelation.If || predicateDaughter?.relation === AdviceRelation.When) &&
+        condition.targetEnd <= condition.sourceStart &&
         frame.force === AdviceForce.Sequence && frame.polarity !== AdvicePolarity.Negate &&
         condition.targetStart < frame.span.start && temporal?.eventAnchors?.some(anchor =>
           anchor.event === EventTiming.Immediate && anchor.sourceRange.end <= frame.span.start)) return undefined;
@@ -7336,7 +7337,8 @@ function completeSelectedProcedureCoordination(
   const repeat = frame && current && frame.predicate.semanticClass === "repeat" &&
     a.head.schedule?.when?.[0] === EventTiming.Immediate &&
     selectedActionOrigin(current) === selectedActionOrigin(frame) &&
-    (timed || frame.args.length === 1 && isElapsedRepeatReference(frame.args[0]) ||
+    (timed || !marker!.implicit && modalRepeatCadence(frame) ||
+     frame.args.length === 1 && isElapsedRepeatReference(frame.args[0]) ||
      frame.args.length === 2 && isElapsedRepeatReference(frame.args[1]) &&
     (current.args[0]?.role === AdviceArgumentRole.Amount && !!current.args[0].quantity ||
       current.args[0] && repeatObject(current.args[0]) && current.args[0] === frame.args[0] &&
@@ -7363,13 +7365,18 @@ function completeSelectedProcedureCoordination(
       return { ...synsem, cont: { ...synsem.cont, coordinationMarker: undefined } };
   }
   // An explicit conjunction can join the same dose and a dependent
-  // Repeat. Here there is no implicit Then to consume. Both selected
-  // complements and the connector must belong to these daughters.
+  // Repeat. Its indication may be a Manner or a selected predicate.
+  // The right edge includes any postfix guard on that same action.
+  const guard = scopes?.length === 1 ? scopes[0].condition : undefined;
   if (anonymous && !marker!.implicit && administration === left && repeat && frame &&
-      actions?.length === 1 && selectedPrnRepeatTime(frame) && !dose.defaulted &&
+      actions?.length === 1 && (selectedPrnRepeatTime(frame) ||
+        guard?.frames.length === 1 && selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(frame) &&
+        guard.targetStart === frame.span.start && guard.targetStart < guard.sourceStart &&
+        (guard.relation === AdviceRelation.If || guard.relation === AdviceRelation.When)) && !dose.defaulted &&
       dose.attachmentClass !== "procedure" && ranges?.length === 1 && synsem.head.dose === dose &&
       frame.polarity !== AdvicePolarity.Negate && ranges[0].end <= boundary.start &&
-      boundary.end <= frame.span.start && frame.span.end === right.tokens[right.tokens.length - 1]?.sourceEnd)
+      boundary.end <= frame.span.start &&
+      Math.max(frame.span.end, guard?.sourceEnd ?? 0) === right.tokens[right.tokens.length - 1]?.sourceEnd)
     return { ...synsem, cont: { ...synsem.cont, coordinationMarker: undefined } };
   const pause = b.cont.clinicalAdjunct?.treatmentPause;
   if (anonymous && marker!.implicit && administration === left &&

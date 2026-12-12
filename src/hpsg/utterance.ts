@@ -7293,12 +7293,15 @@ function composeUtteranceDaughters(
         const local = successor.synsem, scopes = local.cont.scopedAdministrations;
         const localDose = local.head.dose?.actionBinding ??
           (scopes?.length === 1 ? scopes[0].head.dose?.actionBinding : undefined);
+        const action = local.valence.instructionActions?.[0];
+        const conjoinedImmediate = link.kind === "coordination" && !link.implicit && !link.condition &&
+          prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
+          action?.predicate.semanticClass === "repeat" && action.polarity !== AdvicePolarity.Negate;
         // A postposed condition on the Repeat cannot be shared back
         // onto the earlier administration, even if a separate measure
         // inside the condition was selected as a possible Dose.
         if (prior.synsem.head.dose?.unit && !prior.choice && !successor.choice &&
-            (link.implicit || link.kind === "sequence") && local.valence.instructionActions?.length) {
-          const action = local.valence.instructionActions[0];
+            (link.implicit || link.kind === "sequence" || conjoinedImmediate) && action) {
           if ((action.predicate.semanticClass === "repeat" || action.polarity === AdvicePolarity.Negate) &&
               local.valence.instructionConditionAntecedents?.some(guard => guard.prnReading &&
                 guard.frames.length === 1 && guard.targetStart < guard.sourceStart &&
@@ -7323,13 +7326,10 @@ function composeUtteranceDaughters(
             local.valence.instructionActions?.length === 1 &&
             selectedActionOrigin(localDose.frame) === selectedActionOrigin(local.valence.instructionActions[0]))
           return undefined;
-        // An overt conjunction after an Immediate dose can also link a
-        // dependent Repeat. A conditional predicate has its own scope.
-        const indicatedConjunct = link.kind === "coordination" &&
-          prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
-          !local.valence.instructionConditionAntecedents?.length &&
-          (local.valence.prn?.enabled && local.valence.temporal?.independentCadence ||
-            local.valence.instructionActions?.length && selectedPrnRepeatTime(local.valence.instructionActions[0]));
+        // A direct nominal selected by a conditional Repeat has the
+        // same owner whether its indication is a Manner or a predicate.
+        const indicatedConjunct = conjoinedImmediate &&
+          (local.valence.prn?.enabled && local.valence.temporal?.independentCadence || selectedPrnRepeatTime(action));
         if (!prior.choice && !successor.choice && prior.synsem.head.dose?.unit &&
             local.valence.instructionActions?.length && !localDose && (link.implicit || link.kind === "sequence" || indicatedConjunct)) {
           const first = local.valence.instructionActions[0];
@@ -7362,7 +7362,10 @@ function composeUtteranceDaughters(
         // An indication governing a dependent Repeat and its own
         // recurrence closes a reference to the Immediate dose. A
         // measured object inside that guard cannot open a new phase.
-        if ((link.kind === "sequence" || link.implicit) && !localDose && scopes?.length === 1) {
+        // A binding inside the predicate belongs to the Repeat. It
+        // cannot turn a separate occurrence maximum into another Dose.
+        if ((link.kind === "sequence" || link.implicit || conjoinedImmediate) && scopes?.length === 1 &&
+            (!localDose || !bound && target.head.dose?.occurrenceMaximum && !localDose.administration)) {
           const scope = scopes[0], repeat = guardedRepeatCadence(scope);
           if (repeat && scope.condition.targetStart < scope.condition.sourceStart &&
               selectedActionOrigin(repeat) === selectedActionOrigin(first)) return undefined;
