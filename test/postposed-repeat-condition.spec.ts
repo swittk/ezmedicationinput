@@ -16,6 +16,14 @@ function views(source: string, options?: ParseOptions) {
 }
 
 it.each([
+  { lead: "1 tablet now then ", tail: "repeat 2 tablets every 6 hours if needed", amount: 2 },
+  { lead: "1 tablet now then ", tail: "repeat 2 tablets every 6 hours if pain persists", amount: 2, pain: true },
+  { lead: "1 tablet now ", tail: "repeat 2 tablets if needed every 6 hours", amount: 2 },
+  { lead: "1 tablet now, ", tail: "repeat every 6 hours if needed" },
+  { lead: "1 tablet now, ", tail: "repeat 2 tablets every 6 hours if needed up to 3 doses", amount: 2, cap: 3 },
+  { lead: "Take 1 tablet now then ", tail: "repeat 2 tablets if needed every 6 hours", amount: 2 },
+  { lead: "1 เม็ดทันที แล้ว", tail: "กินซ้ำ 2 เม็ด ทุก 6 ชั่วโมงถ้าปวด", thai: true, amount: 2, pain: true },
+  { lead: "1 เม็ดทันที, ", tail: "กินซ้ำ 2 เม็ด ถ้าจำเป็นทุก 6 ชั่วโมง", thai: true, amount: 2 },
   { tail: "may repeat if needed every 6 hours" },
   { tail: "repeat if needed every 6 hours" },
   { tail: "repeat 1 tablet if needed every 6 hours", amount: 1 },
@@ -25,8 +33,8 @@ it.each([
   { tail: "may retake 2 tablets if needed every 6 hours", amount: 2, custom: true },
   { tail: "อาจกินซ้ำถ้าจำเป็นทุก 6 ชั่วโมง", thai: true },
   { tail: "กินซ้ำ 1 เม็ด ถ้าปวด ทุก 6 ชั่วโมง", thai: true, amount: 1, pain: true }
-])("keeps the predicate and cadence on $tail", ({ tail, amount, pain, cap, custom, thai }) => {
-  const source = (thai ? "กิน 1 เม็ดทันที, " : "Take 1 tablet now, ") + tail;
+])("keeps the predicate and cadence on $tail", ({ lead, tail, amount, pain, cap, custom, thai }) => {
+  const source = (lead ?? (thai ? "กิน 1 เม็ดทันที, " : "Take 1 tablet now, ")) + tail;
   for (const view of views(source, custom ? { instructionActionMap: { retake: provider } } : undefined)) {
     const before = JSON.stringify(view);
     const course = importCanonicalCourse(view);
@@ -106,5 +114,42 @@ it("keeps an unknown predicate visible for translation", () => {
     expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" })).toContain("Zorbix");
     expect(hasUntranslatedText(view, "th")).toBe(true);
     expect(nextDueDoses(view, query)).toEqual(first);
+  }
+});
+
+it("retains the alternative to a timed Repeat after a headless immediate dose", () => {
+  for (const view of views("1 tablet now, repeat 2 tablets every 6 hours if needed or call the clinic")) {
+    const course = importCanonicalCourse(view);
+    expect(course.stages).toHaveLength(1);
+    const members = course.stages[0].administrations;
+    expect(members).toHaveLength(1);
+    expect(members[0].unresolvedFollowUpDose).toBe(true);
+    expect(members[0].syntax?.instructionGraph?.actions).toHaveLength(2);
+    expect(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
+      .toContain("repeat 2 tablets every 6 hours if needed or call the clinic");
+    expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
+      .toContain("ทำซ้ำ 2 เม็ดทุก 6 ชั่วโมงถ้าจำเป็น หรือ โทรติดต่อคลินิก");
+    expect(nextDueDoses(view, query)).toEqual(first);
+    expect(() => calculateTotalUnits({ dosage: view, ...query }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it.each([
+  { object: "blood test", verb: "repeat" },
+  { object: "Koryl", verb: "repeat" },
+  { object: "2 tablets", verb: "retake" }
+])("keeps the calendar on a procedural Object after the immediate dose in $verb $object", ({ object, verb }) => {
+  const options = verb === "retake"
+    ? { instructionActionMap: { retake: { ...provider, definesDose: false, acceptsAmount: false } } } : undefined;
+  for (const view of views("1 tablet now, " + verb + " " + object + " every 6 hours if needed", options)) {
+    const m = importCanonicalCourse(view).stages[0].administrations[0];
+    const frame = m.syntax?.instructionGraph?.actions[0];
+    expect(frame?.args[0]).toMatchObject({ role: "object", text: object });
+    expect(frame?.args[1]).toMatchObject({ role: "time", coding: { code: "Q6H" } });
+    expect(m.unresolvedFollowUpDose).toBeUndefined();
+    if (object === "Koryl") expect(hasUntranslatedText(view, "th")).toBe(true);
+    expect(nextDueDoses(view, query)).toEqual(first);
+    expect(calculateTotalUnits({ dosage: view, ...query })).toMatchObject({ totalUnits: 1, unit: "tab" });
   }
 });
