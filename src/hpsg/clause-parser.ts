@@ -1356,8 +1356,9 @@ function bindActivityMethod(
  * lexical path at the next position selects the same overt Action.
  * A marker with another reading, a free modifier or a dependent head
  * can still extend the preceding nominal. */
-function independentSuccessor(starts: LexicalBoundaries, link: HpsgSign,
+function independentSuccessor(starts: LexicalBoundaries, link: HpsgSign | number,
   alignedSequence = false, sameOwnerViews = false): AdviceFrame | undefined {
+  // A token position denotes a direct lexical lookup, without a marker.
   // A nominal reading of the same verbal head needs an Event
   // selector to its left. A unique sequence edge cannot supply one.
   let nominal: HpsgSign | undefined, method: HpsgSign | undefined;
@@ -1385,13 +1386,14 @@ function independentSuccessor(starts: LexicalBoundaries, link: HpsgSign,
     }
     return true;
   };
-  for (const { sign } of starts[link.span.end] ?? []) {
+  const start = typeof link === "number" ? link : link.span.end;
+  for (const { sign } of starts[start] ?? []) {
     if (!sign || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
     const { valence, cont } = sign.synsem;
     if (sign.type === "event-nominal-sign") {
       if (nominal || cont.eventSyntax?.kind !== "nominal" || cont.eventSyntax.nominal.kind !== "activity" ||
           valence.instructionActions || sign.synsem.head.method || sign.synsem.head.dose ||
-          !alignedSequence && soleSequenceLink(starts[link.span.start]) !== link) return;
+          !alignedSequence && (typeof link === "number" || soleSequenceLink(starts[link.span.start]) !== link)) return;
       nominal = sign;
       continue;
     }
@@ -5693,14 +5695,15 @@ function preparationPhase(context: HpsgClauseContext, starts: LexicalBoundaries,
   }
 }
 
-/** Project the incident Action required by each temporal Activity.
+/** Project the incident Action required by an Activity or nominal.
  * The complete Event and its selected owner remain distinct daughters.
  * A connector can mark that owner before its arguments have closed.
  * A free Event, an unfilled peer or a shared Site leaves both attachments
  * in competition. Nothing here produces or ranks a new sign. */
 function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const { tokens, limit } = context;
-  type Edge = { head: number; end: number; event: HpsgSign; owner: AdviceFrame; next: AdviceFrame };
+  type Edge = { head: number; end: number; owner: AdviceFrame; next: AdviceFrame } &
+    ({ event: HpsgSign } | { argument: AdviceFrame["args"][number] });
   let edges: Edge[] | undefined;
   for (let start = 1; start < limit; start++) {
     const readings = starts[start];
@@ -5752,6 +5755,34 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries) 
       break;
     }
   }
+  // A signed Action can supply an entire selected nominal even
+  // where its Method and nominal are separate lexical daughters.
+  // Use the same ownership interval and leave its interior readings live.
+  let selectedEnd = -1;
+  if (canPlanNativeUnification(context.deps)) for (let head = 0; head < limit; head++) {
+    const row = starts[head];
+    if (!row?.some(x => x.sign?.synsem.valence.instructionActions?.length)) continue;
+    // A lexical head can also start inside another occurrence. In
+    // particular a support verb and its procedural head can overlap.
+    const nested = tokens[head].sourceStart < selectedEnd;
+    for (const { sign } of row) for (const action of sign?.synsem.valence.instructionActions ?? [])
+      if (action.span.end > selectedEnd) selectedEnd = action.span.end;
+    if (nested) continue;
+    const frame = independentSuccessor(starts, head, true, true);
+    if (!frame || frame.polarity || frame.modality || frame.force !== AdviceForce.Sequence ||
+        frame.args.some(a => a.role === AdviceArgumentRole.Time || a.role === AdviceArgumentRole.Duration)) continue;
+    const argument = frame.args.find(a => a.span?.end === frame.span.end && a.role !== AdviceArgumentRole.Amount);
+    if (!argument) continue;
+    let end = head + 1;
+    while (end < limit && tokens[end].sourceEnd <= frame.span.end) end++;
+    if (end <= head + 1 || end >= limit || tokens[end - 1].sourceEnd !== frame.span.end) continue;
+    const marker = starts[end]?.find(({ sign }) => sign?.type === "connector-sign" &&
+      (sign.synsem.cont.coordinationMarker || sign.synsem.cont.instructionRelationMarkers?.some(
+        m => m.kind === AdviceRelation.Then)))?.sign;
+    const next = independentSuccessor(starts, marker ?? end, true, true);
+    if (!next?.args.length || next.modality || next.polarity || next.force !== AdviceForce.Sequence) continue;
+    (edges ??= []).push({ head, end, argument, owner: selectedActionOrigin(frame), next: selectedActionOrigin(next) });
+  }
   if (!edges) return;
   const required = edges;
   return {
@@ -5770,6 +5801,16 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries) 
     owns(root: HpsgSign) {
       const members = root.synsem.cont.utterance?.members ?? [root];
       for (const edge of required) {
+        if ("argument" in edge) {
+          const arg = edge.argument;
+          if (!members.some(({ synsem }) => synsem.valence.instructionActions?.some(a =>
+              selectedActionOrigin(a) === edge.owner && a.args.some(actual =>
+                actual.role === arg.role && actual.relation === arg.relation &&
+                actual.span?.start === arg.span?.start && actual.span?.end === arg.span?.end))) ||
+              !members.some(({ synsem }) => synsem.valence.instructionActions?.some(a =>
+                selectedActionOrigin(a) === edge.next))) return false;
+          continue;
+        }
         const source = edge.event.synsem.cont.eventSelections![0].source;
         if (!members.some(({ synsem }) => synsem.cont.eventSelections?.some(event =>
             event.source.start === source.start && event.source.end === source.end &&

@@ -2318,20 +2318,29 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // One synchronous pending insertion reuses the exact packing decision. It
   // holds no second meaning index and is discarded if materialization fails.
   let pendingAdmission: ChartAdmission | undefined;
-  const independent = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size &&
-    lexicalClosure?.resolve ? connected ?? lexicalClosure.independentMembers?.(context, byStart) : undefined;
-  if (independent) {
+  const contiguousSource = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size;
+  const independent = contiguousSource && lexicalClosure?.resolve
+    ? connected ?? lexicalClosure.independentMembers?.(context, byStart) : undefined;
+  const stagedScope = contiguousSource && (recordingOrder && !independent || !lexicalClosure?.resolve)
+    ? lexicalClosure?.stagedDirectiveDomains?.(context, byStart) : undefined;
+  // When the grammar already requires a local Action and its selected
+  // complement, let the ordinary agenda validate both before widening.
+  // A staged consumer with its own constraints keeps control of its forest.
+  const nativeDomains = contiguousSource && lexicalClosure?.resolve && lexicalClosure.retainsDeductions?.(context, grammar);
+  const stagedArguments = nativeDomains && recordingOrder && !independent && !stagedScope;
+  let incident = stagedArguments ? lexicalClosure?.incidentDomains?.(context, byStart) : undefined;
+  if (independent || incident) {
     stagedRules.clear();
     recordingOrder = false;
   }
   const resolve = !recordingOrder && !beforeUnparsed.size && !nextAfterUnparsed.size ? lexicalClosure?.resolve : undefined;
-  const lexicalDomains: LocalChartDomains | undefined = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size
-    ? resolve ? independent ?? argumentsBound?.domains ?? lexicalClosure?.directiveDomains?.(context, byStart)
-      : lexicalClosure?.stagedDirectiveDomains?.(context, byStart) : undefined;
-  const nativeScope = options.bestOnly && projectRootRanks && resolve && !lexicalDomains?.provisional &&
-    !lexicalDomains?.completeProduct && !lexicalDomains?.broaden && !lexicalDomains?.fragmentEnd &&
-    lexicalClosure?.retainsDeductions?.(context, grammar);
-  let incident = nativeScope ? lexicalClosure?.incidentDomains?.(context, byStart) : undefined;
+  const lexicalDomains: LocalChartDomains | undefined = contiguousSource
+    ? resolve ? independent ?? argumentsBound?.domains ?? lexicalClosure?.directiveDomains?.(context, byStart) : stagedScope
+    : undefined;
+  const nativeScope = nativeDomains && resolve && !lexicalDomains?.provisional &&
+    !lexicalDomains?.completeProduct && !lexicalDomains?.broaden && !lexicalDomains?.fragmentEnd;
+  if (!nativeScope) incident = undefined;
+  else if (!stagedArguments) incident = lexicalClosure?.incidentDomains?.(context, byStart);
   const goal = nativeScope && argumentsToBind
     ? lexicalClosure?.rankGoal?.(argumentsToBind, byStart, byEnd, limit, context) : undefined;
   let provisionalFloor = lexicalDomains?.provisional ? agenda.length : undefined;
@@ -2665,6 +2674,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           ranked = undefined;
           domains = originalDomains;
           paths = staged;
+        } else if (!domains && incident && ranked && sections?.deferRank &&
+            !external && (!winner || !closedRoot(winner, end))) {
+          // No complete root was selected. A fragment cannot witness a
+          // preference for either independent requirement. Resume the
+          // outer recipient competition with the original full alternatives.
+          domains = ranked;
+          incident = undefined;
         } else if (!domains && incident) {
           // A failure to establish local ownership says nothing about the
           // enclosing production. Retain its original argument competition.
