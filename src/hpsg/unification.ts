@@ -7194,6 +7194,27 @@ export function detachedProcedureActivity(
   return false;
 }
 
+/** An independently guarded measured administration after a prohibition
+ * is a new dose. A procedure sequence cannot erase that selected Amount
+ * and leave only the prohibition's schedule on the mother. */
+function lostGuardedAdministration(synsem: HpsgSynsem): boolean {
+  if (synsem.head.dose?.actionBinding) return false;
+  const guards = synsem.valence.instructionConditionAntecedents;
+  if (guards?.length !== 2 || synsem.valence.instructionActions?.length !== 2) return false;
+  const first = guards[0], second = guards[1];
+  if (!first.clinicalGuard || !second.clinicalGuard || first.clinicalCondition?.kind !== "measurement" ||
+      second.clinicalCondition?.kind !== "measurement" || first.frames.length !== 1 || second.frames.length !== 1 ||
+      first.sourceEnd > first.targetStart || first.targetEnd > second.sourceStart ||
+      second.sourceEnd > second.targetStart || first.alternative || second.alternative) return false;
+  const warning = first.frames[0], dose = second.frames[0];
+  return warning.force === AdviceForce.Warning && warning.polarity === AdvicePolarity.Negate &&
+    warning.predicate.semanticClass === "administration" && dose.predicate.semanticClass === "administration" &&
+    dose.force === AdviceForce.Sequence && !dose.polarity && !dose.modality &&
+    dose.span.start === second.targetStart && dose.span.end <= second.targetEnd &&
+    dose.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit && arg.span &&
+      arg.span.start >= dose.span.start && arg.span.end <= dose.span.end);
+}
+
 function hasUnownedProcedureSequenceEvent(eventRight: HpsgSynsem): boolean {
   const events = eventRight.cont.eventSelections;
   const markers = eventRight.cont.instructionRelationMarkers;
@@ -8410,6 +8431,7 @@ function finalizeCombinedSynsem(
   // on an implicit sequence needs the reference Method reading. Reject only
   // the unbound procedure alternative. Explicit sequences retain their scope.
   if (selectedConstruction.construction.kind === "procedure-sequence") {
+    if (lostGuardedAdministration(synsem)) return undefined;
     const dose = synsem.head.dose, binding = dose?.actionBinding;
     const actions = synsem.valence.instructionActions;
     if (binding && !binding.preparation && !binding.administration && !dose?.defaulted &&

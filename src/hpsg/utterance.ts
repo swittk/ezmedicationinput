@@ -772,6 +772,11 @@ function punctuatedLinker(
 ): HpsgUtterance["pending"] {
   if (!left || !right) return undefined;
   if (left.implicit) {
+    // A terminal delimiter on an abbreviated clock can abut the
+    // independent separator. Keep both actual signs and require the
+    // following predicate to close its own administration below.
+    if (left.kind === "independent" && right.kind === "independent" && right.implicit &&
+        left.sourceRange.end === right.sourceRange.start) return left;
     if (right.condition) return right;
     return !right.implicit && connectiveSigns.get(right)?.type === "connector-sign" &&
       left.sourceRange.end <= right.sourceRange.start ? right : undefined;
@@ -9271,6 +9276,14 @@ function join(
   if (boundary?.implicit && boundary.coordination === "conjunction" && boundary.sourceRange &&
       hasUnresolvedWarningBoundary(prior.synsem, next.synsem, boundary.sourceRange)) return undefined;
   const occurrence = next.synsem.head.dose, administered = prior.synsem.head.dose;
+  // Two implicit delimiters can separate measured administrations. A
+  // prohibition can select an Amount without publishing a positive Dose.
+  // A preparatory action alone has no such independent medication head.
+  if (connective.implicit && connective.kind === "independent" &&
+      connectiveSigns.get(connective)?.type === "coordination-phrase" &&
+      (!occurrence || !administered && !prior.synsem.valence.instructionActions?.some(action =>
+        action.predicate.semanticClass === "administration" && action.polarity === AdvicePolarity.Negate &&
+        action.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit)))) return undefined;
   // The comma after a governing IF can introduce its measured Repeat.
   // It cannot simultaneously create an independent medication member.
   if (occurrence && administered && boundary?.implicit && connective.kind === "coordination" &&
