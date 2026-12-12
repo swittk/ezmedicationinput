@@ -4325,6 +4325,96 @@ function scheduledProcedurePeer(context: HpsgClauseContext, starts: LexicalBound
   };
 }
 
+/** Follow the signed Time arguments of one actual support Method and
+ * retain any final warning. A lexical Time without its owning Action is
+ * insufficient to close either a transfer or an independent member. */
+function terminalSupportTime(context: HpsgClauseContext, starts: LexicalBoundaries, support: HpsgSign) {
+  const { tokens, limit } = context;
+  const frame = support.synsem.valence.instructionActions![0], origin = selectedActionOrigin(frame);
+  let stop = support.span.end;
+  for (const argument of frame.args) {
+    if (argument.role !== AdviceArgumentRole.Time || !argument.span) return;
+    let next = 0;
+    for (const { sign } of starts[stop] ?? []) {
+      const events = sign?.synsem.cont.eventSelections;
+      if (!sign || !sign.synsem.head.schedule || events?.length !== 1 || events[0].owner ||
+          events[0].representation !== "schedule" || events[0].source.end !== argument.span.end) continue;
+      if (next && next !== sign.span.end) return;
+      next = sign.span.end;
+    }
+    if (!next) return;
+    stop = next;
+  }
+  if (tokens[stop - 1].sourceEnd !== frame.span.end) return;
+  let warning: AdviceFrame | undefined;
+  if (stop < limit) {
+    const marker = soleSequenceLink(starts[stop]);
+    if (!marker?.synsem.cont.instructionRelationMarkers![0].implicit) return;
+    for (const { sign } of starts[marker.span.end] ?? []) {
+      const actions = sign?.synsem.valence.instructionActions;
+      if (!sign || sign.span.end !== limit || actions?.length !== 1 ||
+          actions[0].force !== AdviceForce.Warning || actions[0].polarity !== AdvicePolarity.Negate) return;
+      if (warning && warning !== selectedActionOrigin(actions[0])) return;
+      warning = selectedActionOrigin(actions[0]);
+    }
+    // A final implicit delimiter has no further Action to select.
+    if (!warning && marker.span.end !== limit) return;
+  }
+  function ownsSupport(b: HpsgSynsem): boolean {
+    if (warning && !b.valence.instructionActions?.some(a => selectedActionOrigin(a) === warning &&
+          a.polarity === AdvicePolarity.Negate && a.force === AdviceForce.Warning)) return false;
+    const events = b.cont.eventSelections;
+    if (!events) return false;
+    let i = 0;
+    for (const event of events) {
+      if (!event.owner || selectedActionOrigin(event.owner) !== origin) continue;
+      if (event.representation !== "schedule" || event.source.end !== frame.args[i++]?.span?.end) return false;
+    }
+    return i === frame.args.length;
+  }
+  return { stop, ownsSupport };
+}
+
+/** A support whose Method opens after both overt recipients can be
+ * joined as a whole to their complete prefix. Require its own Time on
+ * the same free member, including any trailing warning, on the root. */
+function independentSupportTime(context: HpsgClauseContext, starts: LexicalBoundaries, after: number) {
+  for (let at = after; at < context.limit; at++) for (const { sign } of starts[at] ?? []) {
+    if (sign?.type !== "method-sign" || !sign.synsem.head.method?.supportVerb) continue;
+    const frame = sign.synsem.valence.instructionActions?.[0];
+    if (!frame?.args.length || frame.args[0].role !== AdviceArgumentRole.Time) continue;
+    // Multiple Time arguments can combine into a single narrower
+    // schedule across this boundary. Keep that competition intact.
+    if (frame.args.length !== 1 || sign.synsem.valence.instructionActions!.length !== 1 ||
+        frame.modality || frame.polarity || frame.force !== AdviceForce.Sequence ||
+        frame.span.start !== sign.tokens[0].sourceStart ||
+        !selectedActionOwnsMethod(frame, sign.synsem.head.method)) return;
+    const time = terminalSupportTime(context, starts, sign);
+    if (!time) return;
+    let first = at;
+    for (const { sign: link } of starts[at - 1] ?? []) {
+      if (link?.type !== "connector-sign" || link.span.end !== at) continue;
+      const markers = link.synsem.cont.instructionRelationMarkers;
+      if (markers?.length !== 1 || !markers[0].implicit || markers[0].kind !== AdviceRelation.Then) return;
+      first = at - 1;
+    }
+    const owns = (source: HpsgSign) => {
+      const members = source.synsem.cont.utterance?.members;
+      const last = members?.[members.length - 1];
+      const s = last?.synsem ?? source.synsem;
+      return !last?.choice && !!s.head.method?.supportVerb && !!s.head.schedule &&
+        selectedActionOwnsMethod(frame, s.head.method) && time.ownsSupport(s);
+    };
+    return {
+      joins(left: HpsgSign, right: HpsgSign) {
+        if (left.span.start >= first || right.span.end <= first) return true;
+        return !left.span.start && left.span.end === first && right.span.end === context.limit && owns(right);
+      },
+      owns
+    };
+  }
+}
+
 /** A terminal support Method has its own complete Time arguments.
  * A measured preparation before the implicit sequence delimiter can
  * combine with that Method, but cannot govern a bare interior Time. */
@@ -4381,35 +4471,9 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   const link = soleSequenceLink(starts[seam]);
   if (!link || link.span.end !== start || preparer.span.end > tokens[seam].sourceStart ||
       !link.synsem.cont.instructionRelationMarkers![0].implicit) return;
-  let stop = support.span.end;
-  for (const argument of frame.args) {
-    if (argument.role !== AdviceArgumentRole.Time || !argument.span) return;
-    let next = 0;
-    for (const { sign } of starts[stop] ?? []) {
-      const events = sign?.synsem.cont.eventSelections;
-      if (!sign || !sign.synsem.head.schedule || events?.length !== 1 || events[0].owner ||
-          events[0].representation !== "schedule" || events[0].source.end !== argument.span.end) continue;
-      if (next && next !== sign.span.end) return;
-      next = sign.span.end;
-    }
-    if (!next) return;
-    stop = next;
-  }
-  if (tokens[stop - 1].sourceEnd !== frame.span.end) return;
-  let warning: AdviceFrame | undefined;
-  if (stop < limit) {
-    const marker = soleSequenceLink(starts[stop]);
-    if (!marker?.synsem.cont.instructionRelationMarkers![0].implicit) return;
-    for (const { sign } of starts[marker.span.end] ?? []) {
-      const actions = sign?.synsem.valence.instructionActions;
-      if (!sign || sign.span.end !== limit || actions?.length !== 1 ||
-          actions[0].force !== AdviceForce.Warning || actions[0].polarity !== AdvicePolarity.Negate) return;
-      if (warning && warning !== selectedActionOrigin(actions[0])) return;
-      warning = selectedActionOrigin(actions[0]);
-    }
-    // A final implicit delimiter has no further Action to select.
-    if (!warning && marker.span.end !== limit) return;
-  }
+  const time = terminalSupportTime(context, starts, support);
+  if (!time) return;
+  const { stop, ownsSupport } = time;
   const choice = choices && firstTarget && selectedTargetChoice(context, starts, firstTarget, choices);
   if (choices && !choice) return;
   let opening: HpsgSign | undefined;
@@ -4608,18 +4672,6 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
         selectedActionOrigin(e.owner) === prefix && e.source.start === incoming.event.source.start &&
         e.source.end === incoming.event.source.end)) return false;
     return ownsSupport(b);
-  }
-  function ownsSupport(b: HpsgSynsem): boolean {
-    if (warning && !b.valence.instructionActions?.some(a => selectedActionOrigin(a) === warning &&
-          a.polarity === AdvicePolarity.Negate && a.force === AdviceForce.Warning)) return false;
-    const events = b.cont.eventSelections;
-    if (!events) return false;
-    let i = 0;
-    for (const event of events) {
-      if (!event.owner || selectedActionOrigin(event.owner) !== origin) continue;
-      if (event.representation !== "schedule" || event.source.end !== frame.args[i++]?.span?.end) return false;
-    }
-    return i === frame.args.length;
   }
   return {
     // For a separately headed choice the incoming connector
@@ -5296,6 +5348,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       ? new Map(linkedOwners.map((branch, index) => [branch.frame, index]))
       : undefined;
     const native = {
+      after: right.end,
       // An independent incoming relation may introduce the choice as a
       // whole only after this narrower domain has released its prefix.
       deferRank: alternative && opening === closureStart && starts[opening - 1]?.some(({ sign }) =>
@@ -6128,6 +6181,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // choice through the signed connector admitted by opensChoice.
     if (!owners) return;
     const activities = activityDomains(context, starts, true);
+    const time = independentSupportTime(context, starts, owners.after);
     const withHeads = new Uint32Array(context.limit + 1);
     for (let at = 0; at < context.limit; at++) {
       withHeads[at + 1] = withHeads[at];
@@ -6161,7 +6215,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         if (!current() || rule === EVENT_CONSTITUENT_PHRASE_RULE) return true;
         const lo = left.span.start, hi = right.span.end;
         if (rank.supports(left) && rank.supports(right) && owners.admitsDaughters(left, right) &&
-            (rule === UTTERANCE_RULE ? rank.joins(left, right) &&
+            (rule === UTTERANCE_RULE ? time?.joins(left, right) !== false && rank.joins(left, right) &&
               (owners.admits(lo, hi) || rank.opensChoice(left, right)) :
               owners.admits(lo, hi) && (activities?.admits(lo, hi) !== false ||
                 right.type === "connector-sign" && left.synsem.cont.eventSelections?.length ||
@@ -6178,7 +6232,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
             (!a.valence.instructionActions?.length || withHeads[left.span.end] < withHeads[hi]);
       },
       owns(root) {
-        return current() && rank.owns(root) && owners.owns(root) && activities?.owns(root) !== false;
+        return current() && rank.owns(root) && owners.owns(root) &&
+          time?.owns(root) !== false && activities?.owns(root) !== false;
       }
     };
   },
