@@ -6897,22 +6897,25 @@ function extendGuardedEvent(synsem: HpsgSynsem, context: HpsgUnificationContext)
     if (condition.targetRanges || condition.frames.length !== 1 || condition.boundWithholdingActions?.length) continue;
     const postposed = condition.sourceEnd > condition.targetStart;
     // A local Repeat can retain the measure from its selected nominal.
-    // The guarded action already owns a cadence, even in that reading.
-    if (postposed ? !predicateSelectsRepeat(condition.frames[0], condition) ||
-        !condition.frames[0].args.some(isCadenceArgument) : scope.head.dose) continue;
+    // The Event must close on the actual guarded occurrence.
+    if (postposed ? !predicateSelectsRepeat(condition.frames[0], condition) : scope.head.dose) continue;
     const frame = occurrences.current(condition.frames[0]);
     if (!frame || frame.span.start < condition.targetStart || frame.span.start >= condition.targetEnd ||
         frame.span.end <= condition.targetEnd) continue;
     let completes = false, timed = false, separateTiming = false;
     for (const event of events) {
       let local = event.owner === frame && Boolean(event.arguments?.length);
+      const measured = local && postposed && event.daughters.some(daughter => daughter.quantity &&
+        (daughter.relation === "before" || daughter.relation === "after"));
       if (local) for (const arg of event.arguments!) {
         // A measured relative Event may retain one authored Time
         // spanning both its measure and the governed event nominal.
         const offset = postposed && arg.role === AdviceArgumentRole.Time && arg.authoredPhrase &&
           arg.span?.start === event.source.start && arg.span.end === event.source.end &&
           event.daughters.some(daughter => daughter.quantity);
-        if ((postposed ? !isIndicatedRepeatEvent(arg) && !offset : arg.role !== AdviceArgumentRole.Activity) ||
+        const measure = measured && arg.role === AdviceArgumentRole.Duration && arg.quantity &&
+          event.arguments!.some(anchor => anchor.role === AdviceArgumentRole.Activity && anchor.relation === arg.relation);
+        if ((postposed ? !isIndicatedRepeatEvent(arg) && !offset && !measure : arg.role !== AdviceArgumentRole.Activity) ||
             frame.args.indexOf(arg) < 0) {
           local = false;
           break;

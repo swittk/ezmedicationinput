@@ -1420,7 +1420,7 @@ export function realizeDurationArgument(
 }
 
 /** The same typed complements feed either locale's word order. */
-function relationDurationContent(c: InstructionActionRealizationInput) {
+function relationDurationContent(c: InstructionActionRealizationInput, wording: Pick<typeof ENGLISH_COURSE, "relativeEvent">) {
   // An ungoverned activity can be the object of Repeat while a separate
   // Duration supplies the elapsed interval. Keep both selected arguments.
   const task = c.duration && c.activity && c.frame.predicate.semanticClass === "repeat" &&
@@ -1431,6 +1431,13 @@ function relationDurationContent(c: InstructionActionRealizationInput) {
   const complement = c.frame.args.find(argument => argument.role ===
     (c.duration ? AdviceArgumentRole.Duration : AdviceArgumentRole.Activity));
   const targetRelation = complement?.relation ?? c.frame.relation;
+  // A Duration and its Activity share a directional governor. Realize
+  // the complete offset with the same locale rule as a relative Time.
+  if (c.duration && c.activity && complement?.quantity && c.selectedActivity?.relation === complement.relation &&
+      (complement.relation === AdviceRelation.Before || complement.relation === AdviceRelation.After)) {
+    return { object, target: wording.relativeEvent(c.duration, c.activity, complement.relation === AdviceRelation.Before),
+      relation: undefined, objectRelation: undefined, time: realizeTimeArgument(c), course: false };
+  }
   const relation = target && (c.duration
     ? relationHasGrammarFeature(targetRelation, "durationComplement") || relationHasGrammarFeature(targetRelation, "durationLead") ||
       complement?.relation === AdviceRelation.In && complement.quantity
@@ -1447,7 +1454,7 @@ function relationDurationContent(c: InstructionActionRealizationInput) {
 }
 
 function renderEnglishRelationDuration(c: InstructionActionRealizationInput): string {
-  const { object, target, relation, objectRelation, time, course } = relationDurationContent(c);
+  const { object, target, relation, objectRelation, time, course } = relationDurationContent(c, ENGLISH_COURSE);
   const duration = target ? ` ${relation ? relation + " " : ""}${target}` : "";
   const cadence = time ? " " + time : "";
   return `${c.label}${object ? ` ${objectRelation ? objectRelation + " " : ""}${object}` : ""}${renderEnglishAccompaniment(c)}` +
@@ -1949,7 +1956,7 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       const alias = c.definition?.separableAliases?.find((candidate) =>
         !/[\u0E00-\u0E7F]/u.test(candidate.lead + candidate.particle));
       if (!alias) return renderEnglishRelationDuration(c);
-      const { target, relation, time } = relationDurationContent(c);
+      const { target, relation, time } = relationDurationContent(c, ENGLISH_COURSE);
       return `${alias.lead}${object ? ` ${object}` : ""} ${alias.particle}` +
         `${target ? ` ${relation ? relation + " " : ""}${target}` : ""}${time ? ` ${time}` : ""}`;
     }
@@ -2001,7 +2008,7 @@ function thaiAsciiSeparated(value: string | undefined): string {
 }
 
 function renderThaiRelationDuration(c: InstructionActionRealizationInput): string {
-  const { object, target, relation, objectRelation, time, course } = relationDurationContent(c);
+  const { object, target, relation, objectRelation, time, course } = relationDurationContent(c, THAI_COURSE);
   const gap = object && (relation && c.duration || time) && (c.frame.args.length === 2 || c.duration && time) &&
     c.frame.predicate.semanticClass === "repeat" && c.selectedObject?.text === object &&
     /[A-Za-z0-9]$/u.test(object) ? " " : "";
@@ -2151,7 +2158,7 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       const alias = c.definition?.separableAliases?.find((candidate) =>
         /[\u0E00-\u0E7F]/u.test(candidate.lead + candidate.particle));
       if (!alias) return renderThaiRelationDuration(c);
-      const { target, relation, time } = relationDurationContent(c);
+      const { target, relation, time } = relationDurationContent(c, THAI_COURSE);
       return `${alias.lead}${object ?? ""}${alias.particle}` +
         `${target ? `${relation ?? ""}${thaiAsciiSeparated(target)}` : ""}${time ?? ""}`;
     }

@@ -563,6 +563,21 @@ export function selectedReviewOnlyFollowUp(
     const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
     const embedded = prior && prior.end <= action.span.start &&
       (selectedProcedureAmount(action) || selectedRepeatObjectMeasure(action));
+    // A measured relative Event qualifies the follow-up, never the
+    // supplied quantity. The Duration belongs to its actual Activity,
+    // not an elapsed interval since the preceding administration.
+    if (prior && prior.end <= action.span.start && synsem.cont.eventSelections?.length &&
+        (embedded || action.args.some(arg => repeatMedicationReference(arg) ||
+          arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit && !arg.relation))) {
+      for (const event of synsem.cont.eventSelections) {
+        if (!event.owner || occurrences.current(event.owner) !== action || !event.arguments?.length) continue;
+        const measure = event.arguments.find(arg => arg.role === AdviceArgumentRole.Duration && arg.quantity &&
+          (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After));
+        if (measure && action.args.indexOf(measure) >= 0 && event.arguments.some(arg =>
+            arg.role === AdviceArgumentRole.Activity && arg.relation === measure.relation && action.args.indexOf(arg) >= 0))
+          return true;
+      }
+    }
     // Selecting a recurrence on the product resolves its Time, but
     // cannot license the embedded measure for the prior prescription.
     if (embedded && nominalRepeat(action) &&
