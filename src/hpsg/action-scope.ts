@@ -13,7 +13,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts, registeredMedicationMaterialReference } from "../advice";
 import { relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming, type AdviceFrame, type AdviceArgument, type ParseOptions, type TextRange } from "../types";
-import { selectedProcedureAmount, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
+import { selectedProcedureAmount, measuredRepeatActivity, selectedPrnRepeatTime, selectsCompleteSite, isMaterialQuantity, publishSelectedActionOccurrences, preserveSelectedActionOrigin, selectedActionOrigin, orderedActionOrigins, originPosition, methodOwnerPosition, selectedActionOwnsMethod, selectedActionAttachment, selectedActionLocalDuration, intrinsicActionDirective, selectedActionOccurrences, selectedPreparedUseImmediateArgument } from "./action-binding";
 import type { HpsgClockDaughter, HpsgInstructionAmount, HpsgInstructionReference, HpsgDoseFeature, HpsgMethodFeature, HpsgScheduleFeature, HpsgSiteFeature, HpsgRouteFeature, HpsgSign, HpsgSynsem } from "./signature";
 
 /** A refinement keeps the coordination selected by its lexical heads. */
@@ -571,11 +571,7 @@ export function selectedReviewOnlyFollowUp(
           arg.role === AdviceArgumentRole.Amount && arg.quantity?.unit && !arg.relation))) {
       for (const event of synsem.cont.eventSelections) {
         if (!event.owner || occurrences.current(event.owner) !== action || !event.arguments?.length) continue;
-        const measure = event.arguments.find(arg => arg.role === AdviceArgumentRole.Duration && arg.quantity &&
-          (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After));
-        if (measure && action.args.indexOf(measure) >= 0 && event.arguments.some(arg =>
-            arg.role === AdviceArgumentRole.Activity && arg.relation === measure.relation && action.args.indexOf(arg) >= 0))
-          return true;
+        if (measuredRepeatActivity(action, event)) return true;
       }
     }
     // Selecting a recurrence on the product resolves its Time, but

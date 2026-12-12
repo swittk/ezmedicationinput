@@ -401,12 +401,23 @@ export function indicatedRepeatHead(frame?: AdviceFrame): AdviceFrame | undefine
         (repeatObject(frame.args[0]) || frame.args[0].role === AdviceArgumentRole.Amount))) return frame;
 }
 
-/** A local indication and a cadence selected by the very same Repeat.
+/** Only the actual offset and Activity daughter pair can fill this
+ * Time. A duration since administration or a course is independent. */
+export function measuredRepeatActivity(action: AdviceFrame, event: HpsgEventSelection): AdviceArgument | undefined {
+  if (action.predicate.semanticClass !== "repeat" || !event.arguments?.length) return;
+  const measure = event.arguments.find(arg => arg.role === AdviceArgumentRole.Duration && arg.quantity &&
+    (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After));
+  if (measure && action.args.indexOf(measure) >= 0) return event.arguments.find(arg =>
+    arg.role === AdviceArgumentRole.Activity && arg.relation === measure.relation && action.args.indexOf(arg) >= 0);
+}
+
+/** A local indication and a Time selected by the very same Repeat.
  * A generic manner or a separate object is not evidence of a dose. */
 export function selectedPrnRepeatTime(action: AdviceFrame): AdviceArgument | undefined {
   if (action.predicate.semanticClass !== "repeat") return;
-  const indication = bindings.get(action)?.localPrn;
-  if (!indication) return;
+  const binding = bindings.get(action);
+  if (!binding?.localPrn) return;
+  const indication = binding.localPrn;
   const index = action.args.indexOf(indication);
   if (index < 0) return;
   const time = action.args[index + 1];
@@ -417,6 +428,11 @@ export function selectedPrnRepeatTime(action: AdviceFrame): AdviceArgument | und
     if (isElapsedRepeatReference(prior) || isCadenceArgument(prior)) return prior;
   }
   if (index <= 1 && time && (isCadenceArgument(time) || isElapsedRepeatReference(time))) return time;
+  for (const event of binding.events) {
+    const activity = measuredRepeatActivity(action, event);
+    if (activity && indication.span &&
+        (indication.span.end <= event.source.start || event.source.end <= indication.span.start)) return activity;
+  }
 }
 
 /** Two explicitly disjoined Repeat predicates can contrast intervals.
@@ -497,8 +513,8 @@ export function selectedActionAdjunctDaughters(
       ? target.valence.temporal.constraints[0] : undefined;
     const procedure = courseClaim?.owner;
     const indication = procedure && bindings.get(procedure)?.localPrn;
-    // A recurrence and its restricting Event can already be the
-    // selected arguments of Repeat, outside the medication schedule.
+    // A recurrence or a measured Activity can already be local to
+    // Repeat. Its offset and the prospective course occupy distinct slots.
     const timed = duration && !prn && !references?.length && !cadences && !clocks && !constraints?.length &&
       !target.head.schedule && target.valence.instructionActions?.length === 1 &&
       !adjunct.valence.instructionActions?.length ? target.valence.instructionActions[0] : undefined;
@@ -506,7 +522,9 @@ export function selectedActionAdjunctDaughters(
     // course. Only the very Repeat selected by that condition may
     // take a duration across it. Observed states keep their own span.
     const repeat = timed?.predicate.semanticClass === "repeat" && timed.force === AdviceForce.Sequence &&
-      !timed.modality && !timed.polarity && timed.args.some(isCadenceArgument) ? timed : undefined;
+      !timed.modality && !timed.polarity ? timed : undefined;
+    const activity = repeat && target.cont.eventSelections?.find(event =>
+      event.owner === repeat && event.source.end === repeat.span.end && measuredRepeatActivity(repeat, event));
     const guard = repeat && target.cont.scopedAdministrations?.length === 1 &&
       target.valence.instructionConditionAntecedents?.length === 1 ? target.valence.instructionConditionAntecedents[0] : undefined;
     const need = repeat && guard && guard.prnReading && !guard.alternative &&
@@ -515,7 +533,8 @@ export function selectedActionAdjunctDaughters(
       guard.frames.length === 1 && guard.targetStart === repeat.span.start && guard.targetEnd === repeat.span.end &&
       guard.targetEnd <= guard.sourceStart &&
       selectedActionOccurrences([repeat]).current(guard.frames[0]) === repeat ? guard : undefined;
-    const eventCourse = repeat && (need || repeat.args.some(isLocalRepeatEvent)) ? repeat : undefined;
+    const eventCourse = repeat && (activity ||
+      repeat.args.some(isCadenceArgument) && (need || repeat.args.some(isLocalRepeatEvent))) ? repeat : undefined;
     const localCourse = courseClaim && procedure && indication?.span &&
       procedure.args.indexOf(indication) >= 0 && courseClaim.selectedScope === "procedure" &&
       courseClaim.argument && procedure.args.indexOf(courseClaim.argument) >= 0 &&
@@ -613,7 +632,8 @@ export function selectedActionAdjunctDaughters(
     // The governing procedure must already own, or concurrently acquire,
     // the relevant cadence or indication before its bound closes.
     if (bound || clocks) {
-      if (bound && owner.args.some(argument => argument.role === AdviceArgumentRole.Duration)) return undefined;
+      if (bound && owner.args.some(argument => argument.role === AdviceArgumentRole.Duration &&
+          (!activity?.arguments || activity.arguments.indexOf(argument) < 0))) return undefined;
       const boundary = bound?.sourceRange ?? clocks!.sourceRange;
       const origin = selectedActionOrigin(owner);
       const ownsCadence = owner === eventCourse || cadences?.some(range => range.end <= boundary.start) ||
@@ -4362,8 +4382,9 @@ export function bindSelectedActionEvents(
     // Repeat. Its exact Event argument already fills the Time slot
     // on the action and cannot also instruct the administration.
     const localTime = bound.predicate.semanticClass === "repeat" && event.instruction?.attachment === "administration" &&
-      !event.instruction.coding && !event.instruction.i18n && boundReading.arguments?.length === 1 &&
-      isIndicatedRepeatEvent(boundReading.arguments[0]) && bound.args.indexOf(boundReading.arguments[0]) >= 0 &&
+      !event.instruction.coding && !event.instruction.i18n &&
+      (boundReading.arguments?.length === 1 && isIndicatedRepeatEvent(boundReading.arguments[0]) &&
+        bound.args.indexOf(boundReading.arguments[0]) >= 0 || measuredRepeatActivity(bound, boundReading)) &&
       selectedPrnRepeatTime(bound);
     if (localTime || boundMaterialComplement(bound, reading)) {
       if (event.instruction) rows = removeSelectedInstruction(rows, event.instruction);

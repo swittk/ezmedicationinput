@@ -7046,6 +7046,25 @@ export function instructionActionLexicalCandidates(
           }
           repeatNeed = index;
         }
+        // A measured Activity and any explicit indication beside it
+        // are separate adjuncts. Neither can extend the direct Object.
+        if (index > argumentStart && prefix?.polarity !== AdvicePolarity.Negate) {
+          const context = { tokens: parts, options, limit: end };
+          const offset = eventOffsetQuantityAt(context, index);
+          const event = offset && semanticActivityWindowAt(context, offset.next, true);
+          if (offset && event) {
+            const next = offset.next + event.tokens.length;
+            const lead = repeatNeed !== undefined && repeatNeed < index ? repeatNeed :
+              next === end || next < end && !PRN_STANDALONE_REASON_LEADS.has(key(parts[next])) &&
+                isExplicitPrnClauseLead(parts, next) ? index : undefined;
+            if (lead !== undefined && !(options?.instructionConceptMap && (
+                resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, offset.next), options) ||
+                lead < index && resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, index), options)))) {
+              end = lead;
+              break;
+            }
+          }
+        }
         const relation = resolveActionRelationSurface(lower, ["temporal"]);
         if (relation === AdviceRelation.After || relation === AdviceRelation.In) {
           const duration = clinicalDurationAt({ tokens: parts, options, limit: end }, index + 1, true);
