@@ -1,0 +1,76 @@
+import { expect, it } from "vitest";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse,
+  nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+
+const from = "2027-01-01T00:00:00Z";
+const query = { from, orderedAt: from, timeZone: "UTC", limit: 4, durationValue: 1, durationUnit: FhirPeriodUnit.Day };
+const times = ["00:00", "06:00", "12:00", "18:00"];
+function views(source: string) {
+  const p = parseSig(source);
+  return [p.meta.canonical.course!, structuredClone(toFhirR5Dosages(p.fhir, p.course)), structuredClone(p.fhirNext)];
+}
+
+it.each([
+  "Take 1 tablet now, repeat 2 tablets every 6 hours",
+  "Take 1 tablet now, repeat 2 tablets every 6 hours for 3 days",
+  "1 tablet now, repeat 2 tablets q6h",
+  "Take 1 tablet now and repeat 2 tablets every 6 hours",
+  "Take 1 tablet now. Repeat 2 tablets every 6 hours",
+  "กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ดทุก 6 ชั่วโมง",
+  "1 เม็ดทันที, กินซ้ำ 2 เม็ดทุก 6 ชั่วโมง",
+  "กิน 1 เม็ดทันที และกินซ้ำ 2 เม็ดทุก 6 ชั่วโมง"
+])("orders the repeat after the immediate dose in %s", source => {
+  for (const dosage of views(source)) {
+    const c = importCanonicalCourse(dosage);
+    expect(c.stages.map(stage => stage.administrations.map(m => m.amounts?.[0].quantity?.value))).toEqual([[1], [2]]);
+    expect(nextDueDosesDetailed(dosage, query).map(d => d.time.slice(11, 16))).toEqual(times);
+    expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 7, quantityKind: "scheduled" });
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }).split("2 tablets")).toHaveLength(2);
+    expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }).split("2 เม็ด")).toHaveLength(2);
+  }
+});
+
+it("uses the authored minutes instead of a fixed repeat delay", () => {
+  for (const input of views("Take 1 tablet now, repeat 2 tablets every 30 minutes"))
+    expect(nextDueDosesDetailed(input, query).map(d => d.time.slice(11, 16))).toEqual(["00:00", "00:30", "01:00", "01:30"]);
+});
+
+it("counts the stated limit on the independently measured repeat", () => {
+  for (const dosage of views("Take 1 tablet now, repeat 2 tablets every 6 hours up to 3 doses")) {
+    expect(nextDueDosesDetailed(dosage, { ...query, limit: 6 }).map(d => d.time.slice(11, 16))).toEqual(times);
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 4 })).toMatchObject({ totalUnits: 7, quantityKind: "maximum" });
+  }
+});
+
+it.each([", ", " and ", ". "])("preserves alternative membership across %s", link => {
+  const source = "Take 1 tablet now" + link + "repeat 2 tablets every 6 hours if needed or take 3 tablets at bedtime";
+  for (const dosage of views(source)) {
+    expect(() => nextDueDosesDetailed(dosage, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    const stages = importCanonicalCourse(dosage).stages, rows = [];
+    for (const stage of stages) for (const row of stage.administrations) rows.push(row);
+    expect(rows.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2, 3]);
+    const left = rows[1].choice!, right = rows[2].choice!;
+    expect(left.groupId).toBe(right.groupId);
+    expect(left.branchId).not.toBe(right.branchId);
+    expect(rows[0].choice?.branchId).toBe(link === ". " ? undefined : left.branchId);
+    const one = { ...query, alternativeChoices: { [left.groupId]: left.branchId } };
+    const two = { ...query, alternativeChoices: { [right.groupId]: right.branchId } };
+    const hits = nextDueDosesDetailed(dosage, one);
+    expect(hits.map(d => d.time.slice(11, 16))).toEqual(times);
+    expect(hits.map(d => d.asNeeded)).toEqual([false, true, true, true]);
+    expect(calculateTotalUnits({ ...one, dosage })).toMatchObject({ totalUnits: 7, quantityKind: "maximum" });
+    expect(calculateTotalUnits({ ...two, dosage }).totalUnits).toBe(link === ". " ? 4 : 3);
+  }
+});
+
+it.each(["if pain persists every 6 hours", "every 6 hours if vomiting more than 3 times a day"])(
+  "preserves review for a dependent indication in %s", guard => {
+    for (const dosage of views("Take 1 tablet now, repeat 2 tablets " + guard + " or take 3 tablets at bedtime")) {
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 3]);
+      const chosen = { ...query, alternativeChoices: { [rows[0].choice!.groupId]: rows[0].choice!.branchId } };
+      expect(rows[0].unresolvedFollowUpDose).toBe(true);
+      expect(nextDueDosesDetailed(dosage, chosen).map(h => h.time)).toEqual(["2027-01-01T00:00:00+00:00"]);
+      expect(() => calculateTotalUnits({ ...chosen, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
