@@ -23,12 +23,22 @@ const DEFAULT_PROFILE: LocaleRealizationProfile = {
 const PROFILES = source.locales as Record<string, Partial<LocaleRealizationProfile>>;
 /** Use only translations of the complete selected reason. A missing
  * label leaves the authored wording available for that locale. */
-export function localAsNeededLabels(reason?: Readonly<Record<string, string>>): Record<string, string> {
+export function localAsNeededLabels(
+  reason?: Readonly<Record<string, string>>, stockText?: string, authored?: string
+): Record<string, string> {
   if (!reason) return { ...source.localAsNeeded };
   const labels: Record<string, string> = {};
   const patterns: Record<string, string> = source.localAsNeededFor;
   for (const locale of Object.keys(patterns)) {
-    if (reason[locale]) labels[locale] = patterns[locale].replace("{reason}", reason[locale]);
+    const wording = reason[locale];
+    if (!wording) continue;
+    labels[locale] = patterns[locale].replace("{reason}", wording);
+    // Stock English is the definition text. Offer it only when
+    // the complete authored finding matches a translated label.
+    if (!reason.en && stockText && wording === authored && patterns.en) {
+      const english = stockText.replace(/^[A-Z](?=[a-z])/, initial => initial.toLowerCase());
+      labels.en = patterns.en.replace("{reason}", english);
+    }
   }
   return labels;
 }

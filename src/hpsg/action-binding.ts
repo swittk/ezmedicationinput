@@ -1,6 +1,6 @@
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { localAsNeededLabels } from "../locale-realization";
-import { defaultSymptomTextTranslations } from "../symptom-terminology";
+import { defaultSymptomForWording } from "../symptom-terminology";
 import { repeatAccompaniment, repeatCadenceAdjunct, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, selectedCadenceTimeArgument } from "./cadence-argument";
 import { equalStructuredValues } from "../stable-structure";
 import { selectedUnitPeriod } from "./quantity-lexicon";
@@ -517,12 +517,12 @@ export function selectLocalActionAdjuncts(
     // A single coded subphrase does not license removing the remainder.
     if (argument.role === AdviceArgumentRole.Manner && (prn.instructionArguments?.indexOf(argument) ?? -1) >= 0) {
       const component = argument.components?.length === 1 ? argument.components[0] : undefined;
-      const labels = !prn.reasonText && !component ? localAsNeededLabels()
-        : component?.coding && component.text === prn.reasonText && prn.reasons?.length === 1
-        ? defaultSymptomTextTranslations(component.coding.system, component.coding.code, component.text) : undefined;
-      if (labels) {
+      const reason = component?.coding && component.text === prn.reasonText && prn.reasons?.length === 1
+        ? defaultSymptomForWording(component.coding.system, component.coding.code, component.text) : undefined;
+      if (reason?.i18n || !prn.reasonText && !component) {
         const { authoredPhrase, ...selected } = argument;
-        arguments_[i] = { ...selected, i18n: component ? localAsNeededLabels(labels) : labels };
+        arguments_[i] = { ...selected,
+          i18n: localAsNeededLabels(reason?.i18n, reason?.text, component?.text) };
       }
     }
   }
@@ -4382,6 +4382,20 @@ export function selectedActionEventsCompatible(
       // of its alternatives. Independent times remain available outside it.
       if (action.predicate.semanticClass === "repeat" && event.daughters[0]?.nominal.event) {
         const origin = selectedActionOrigin(action);
+        // A recurrent Time and a separately governed Event are two
+        // complements of Repeat. The second governor cannot modify
+        // the first nominal and discharge both arguments by itself.
+        const single = event.daughters.length === 1 && event.daughters[0];
+        if (single && single.recurring && single.relation && !single.quantity &&
+            !actionLexicalValences.get(origin)?.dose) {
+          for (let i = 1; i < origin.args.length; i++) {
+            const first = origin.args[i - 1], second = origin.args[i];
+            if (first.authoredPhrase && first.span?.start === event.source.start &&
+                first.normalized === single.nominal.event?.timing && isLocalRepeatEvent(first) &&
+                second.role === AdviceArgumentRole.Time && second.relation === single.relation &&
+                second.span?.end === event.source.end && first.span.end <= second.span.start) return false;
+          }
+        }
         for (const argument of origin.args) {
           const span = argument.span, source = event.source;
           if (!span || span.start > source.start || span.end < source.end) continue;

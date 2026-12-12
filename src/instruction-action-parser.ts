@@ -2688,7 +2688,9 @@ function resolveDefaultDirectObjectTimeOrSlot(
     const boundary = manner?.start ?? quantifier;
     if (measured && boundary > argumentStart && measured.end === offset + parts[boundary - 1].sourceEnd ||
         repeat && end <= c.segmentEnd &&
-          (isExplicitPrnClauseLead(parts, end) || indicatedRepeatTimeEnd(parts, end))) {
+          (isExplicitPrnClauseLead(parts, end) || indicatedRepeatTimeEnd(parts, end) ||
+            end === c.relIndex && end < c.segmentEnd && isExplicitPrnClauseLead(parts, c.segmentEnd) ||
+            end === c.segmentEnd && PRN_STANDALONE_REASON_LEADS.has(key(parts[end])) && !durationNominalAt(parts, end))) {
       const recurring = recurringEventTime(parts, quantifier, end, input, offset, options, repeat);
       if (recurring) return { matched: true, objectEnd: boundary, measuredManner: manner?.argument,
         selectedMeasuredDoseSlot: false, typedLocalTimes: recurring };
@@ -7473,8 +7475,8 @@ export function instructionActionLexicalCandidates(
               options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
             const args = complete?.frame.args;
             if (args && args.length >= 2 && args.some(arg => arg.span?.end === parts[index - 1].sourceEnd &&
-                (isIndicatedRepeatEvent(arg) || args.length === 2 &&
-                  !definition.definesDose && repeatAccompaniment(arg))) &&
+                (isIndicatedRepeatEvent(arg) || !definition.definesDose && repeatAccompaniment(arg) &&
+                  (args.length === 2 || args.some(time => time.authoredPhrase && isLocalRepeatEvent(time))))) &&
                 args.some(arg => arg.role === AdviceArgumentRole.Object || arg.role === AdviceArgumentRole.Amount ||
                   repeatMedicationReference(arg))) {
               completedValence = complete;
@@ -7490,6 +7492,15 @@ export function instructionActionLexicalCandidates(
         if (index > argumentStart && !definition.definesDose && !prefix?.modality &&
             prefix?.polarity !== AdvicePolarity.Negate && (EVERY_INTERVAL_TOKENS.has(lower) || weeklyWeekdayFromSurface(lower))) {
           const time = recurringEventAt(parts, index, end, sourceText, 0, options, true);
+          // A registered reason can select its own FOR after a
+          // complete position. Courses retain their own governor.
+          if (time && time.end + 1 < end && PRN_STANDALONE_REASON_LEADS.has(key(parts[time.end])) &&
+              !durationNominalAt(parts, time.end) &&
+              resolveSymptomDefinition(canonicalTokenRange(parts, time.end + 1, end),
+                options?.prnReasonMap, options?.symptomMap)) {
+            end = time.end;
+            break;
+          }
           const extent = time && time.end < end && indicatedRepeatTimeEnd(parts, time.end);
           if (extent && extent < end) {
             end = extent;
