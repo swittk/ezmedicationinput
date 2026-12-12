@@ -7,6 +7,8 @@ import type { HpsgMotherAcceptance, HpsgSign, HpsgType } from "./signature";
 interface Path {
   sign: HpsgSign;
   deviations: readonly HpsgSign[];
+  independent: boolean;
+  position?: Position;
 }
 
 const basePath: readonly HpsgSign[] = [];
@@ -50,6 +52,88 @@ function independent(sign: HpsgSign): boolean {
   if (used.length !== sign.span.end - sign.span.start || !used.length || !Number.isSafeInteger(sign.score)) return false;
   for (let i = 0; i < used.length; i++) if (used[i] !== sign.span.start + i) return false;
   return true;
+}
+
+/** Unheaded Day and Time arguments have a second associative domain.
+ * A path here contains only direct, unowned temporal arguments in
+ * source order. Keep each lexical identity in the existing edge proof. */
+interface Position {
+  start: number;
+  end: number;
+  day: boolean;
+  clock: boolean;
+  event: boolean;
+  marker: boolean;
+  days: boolean;
+  clocks: boolean;
+}
+const positionHeads = new Set(["schedule"]);
+const positionValues = new Set(["dayOfWeek", "timeOfDay", "when", "sourceRanges"]);
+const positionContent = new Set(["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections"]);
+const positionValence = new Set(["temporal"]);
+const positionTemporal = new Set(["clocks", "constraints", "eventAnchors"]);
+const positionNonlocal = new Set(["scopeRequirements"]);
+
+function argument(sign: HpsgSign): Position | undefined {
+  if (sign.type !== "schedule-sign" && sign.type !== "event-complement-phrase" &&
+      sign.type !== "connector-sign") return undefined;
+  const { head, valence, cont, nonlocal } = sign.synsem;
+  const t = valence.temporal, s = head.schedule, m = cont.coordinationMarker;
+  if (!only(head, positionHeads) || !only(valence, positionValence) ||
+      !only(cont, positionContent) || nonlocal && (!only(nonlocal, positionNonlocal) ||
+        nonlocal.scopeRequirements?.length) || cont.clauseKind && cont.clauseKind !== "administration" ||
+      t && !only(t, positionTemporal) || s && !only(s, positionValues) ||
+      m && (m.implicit || !m.sourceRange || m.coordination !== "conjunction")) return undefined;
+  const used = sign.consumedTokenIndices;
+  if (used.length !== sign.span.end - sign.span.start || !used.length || !Number.isSafeInteger(sign.score)) return undefined;
+  for (let i = 0; i < used.length; i++) if (used[i] !== sign.span.start + i) return undefined;
+  const d = t?.constraints?.[0], c = t?.clocks?.[0], e = t?.eventAnchors?.[0];
+  if (sign.type === "connector-sign") {
+    if (s || t || cont.eventSelections || cont.eventSyntax) return undefined;
+  } else {
+    if (m || !s || s.sourceRanges?.length !== 1 || !t ||
+        Number(!!d) + Number(!!c) + Number(!!e) !== 1 ||
+        (s.dayOfWeek?.length ?? 0) !== Number(!!d) ||
+        (s.timeOfDay?.length ?? 0) !== Number(!!c) ||
+        (s.when?.length ?? 0) !== Number(!!e)) return undefined;
+    if (d && (t.constraints!.length !== 1 || d.owner || d.argument || d.selectedScope ||
+        d.value.dayOfWeek?.length !== 1 || d.value.dayOfWeek[0] !== s.dayOfWeek![0] ||
+        !only(d.value, positionValues))) return undefined;
+    if (c && (t.clocks!.length !== 1 || c.owner || c.relation || c.selectedScope ||
+        c.values.length !== 1 || c.values[0] !== s.timeOfDay![0])) return undefined;
+    if (e && (t.eventAnchors!.length !== 1 || e.owner || e.administration || e.selectedScope ||
+        e.event !== s.when![0])) return undefined;
+    if (cont.eventSelections || cont.eventSyntax) {
+      const x = cont.eventSelections?.[0];
+      if (!e || !x || cont.eventSelections!.length !== 1 || cont.eventSyntax?.kind !== "phrase" ||
+          cont.eventSyntax.selection !== x || x.owner || x.administration || x.condition ||
+          x.representation !== "schedule" || x.immediateBase || x.inheritedAdministration ||
+          !x.timing || x.timing.anchors?.length !== 1 || x.timing.anchors[0].sourceRange !== e.sourceRange ||
+          x.timing.anchors[0].event !== e.event || x.timing.schedule.activityTiming?.length ||
+          x.daughters.some(v => v.nominal.action)) return undefined;
+    }
+    const source = (d ?? c ?? e)!.sourceRange;
+    if (source.start !== s.sourceRanges[0].start || source.end !== s.sourceRanges[0].end) return undefined;
+  }
+  const source = m?.sourceRange ?? s?.sourceRanges?.[0];
+  return { start: source?.start ?? Infinity, end: source?.end ?? -1,
+    day: !!d, clock: !!c, event: !!e, marker: !!m, days: false, clocks: false };
+}
+
+/** A single conjunction can bind Day or Clock daughters. If both could
+ * claim it, preserve all bracketings. Otherwise the innermost edge with
+ * a daughter on each side closes it, independently of grouping. Direct
+ * schedule Events cannot close an instruction coordinator. */
+function positionJoin(a: Position | undefined, b: Position | undefined): Position | undefined {
+  if (!a || !b || a.end > b.start || a.marker && b.marker ||
+      a.clock && b.event || a.event && b.clock) return undefined;
+  const marker = a.marker || b.marker;
+  const days = a.days || b.days || a.day && b.day;
+  const clocks = a.clocks || b.clocks || a.clock && b.clock;
+  if (marker && days && clocks) return undefined;
+  return { start: Math.min(a.start, b.start), end: Math.max(a.end, b.end),
+    day: a.day || b.day, clock: a.clock || b.clock, event: a.event || b.event,
+    marker, days, clocks };
 }
 
 function sameEdges(whole: readonly HpsgSign[], a: readonly HpsgSign[], b: readonly HpsgSign[]): boolean {
@@ -96,11 +180,12 @@ export class ScheduleConstituents {
   private operand(sign: HpsgSign): Path | null {
     let path = this.paths.get(sign);
     if (path !== undefined) return path;
-    if (!independent(sign)) path = null;
+    const plain = independent(sign), position = argument(sign);
+    if (!plain && !position) path = null;
     else {
       const start = sign.span.start;
       const edge = this.first[start] ?? (this.first[start] = sign);
-      path = { sign, deviations: edge === sign ? basePath : [sign] };
+      path = { sign, independent: plain, position, deviations: edge === sign ? basePath : [sign] };
     }
     this.paths.set(sign, path);
     return path;
@@ -108,11 +193,13 @@ export class ScheduleConstituents {
 
   dominated(left: HpsgSign, right: HpsgSign, type: HpsgType): boolean {
     const cell = this.admitted.get(left.span.start * this.stride + right.span.end);
-    if (!cell || !compatible(left, right)) return false;
+    if (!cell || left.span.end !== right.span.start) return false;
     const a = this.operand(left), b = a && this.operand(right);
     if (!a || !b) return false;
+    const plain = a.independent && b.independent && compatible(left, right);
     for (const prior of cell) {
       if (!sameEdges(prior.deviations, a.deviations, b.deviations)) continue;
+      if (!(plain && prior.independent) && !(prior.position && positionJoin(a.position, b.position))) continue;
       // A new specific mother can displace an earlier generic derivation.
       // The chart owns the rank test. Its incumbent can only improve.
       return !this.accept.improvesKnown!(type, prior.sign.synsem, right.span.end - left.span.start,
@@ -122,12 +209,15 @@ export class ScheduleConstituents {
   }
 
   record(left: HpsgSign, right: HpsgSign, result: HpsgSign): void {
-    if (!compatible(left, right)) return;
+    if (left.span.end !== right.span.start) return;
     const a = this.operand(left), b = a && this.operand(right);
     if (!a || !b) return;
+    const plain = a.independent && b.independent && compatible(left, right);
+    const position = positionJoin(a.position, b.position);
+    if (!plain && !position) return;
     const x = a.deviations, y = b.deviations;
     const deviations = !x.length ? y : !y.length ? x : x.concat(y);
-    const path = { sign: result, deviations };
+    const path = { sign: result, deviations, independent: plain, position };
     this.paths.set(result, path);
     const key = left.span.start * this.stride + right.span.end;
     const cell = this.admitted.get(key);

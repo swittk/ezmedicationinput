@@ -8759,7 +8759,8 @@ export function combineSigns(
     if (!ordinary || requiresPreparationUse || selectedLeftSign !== left || selectedRightSign !== right ||
         selectedConstruction.motherType !== "clause-sign" && selectedConstruction.motherType !== "head-marker-phrase")
       temporal = undefined;
-    else if (temporal.dominated(left, right, selectedConstruction.motherType)) return undefined;
+    else if (!ls.head.schedule?.when && !rs.head.schedule?.when &&
+        temporal.dominated(left, right, selectedConstruction.motherType)) return undefined;
   }
   const needsPrepare = requiresPreparationUse || Boolean(
     ls.valence.opaqueInstruction || rs.valence.opaqueInstruction ||
@@ -8782,6 +8783,11 @@ export function combineSigns(
       unresolvedSource: undefined, actionAdjunctTokens: undefined
     };
   if (!prepared) return undefined;
+  // An actual Event attachment may refine a broad daypart. Only unchanged
+  // selected daughters can share a temporal path with an admitted mother.
+  if (temporal && (ls.head.schedule?.when || rs.head.schedule?.when) &&
+      !prepared.refined && prepared.selectedLeft === ls && prepared.selectedRight === rs &&
+      temporal.dominated(left, right, selectedConstruction.motherType)) return undefined;
   if ((operation === "unify" || operation === "coordinate-actions") &&
       prepared.selectedRight.cont.eventSelections?.length &&
       detachedProcedureActivity(left, right, prepared.selectedLeft, prepared.selectedRight, context)) return undefined;
