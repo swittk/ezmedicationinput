@@ -206,3 +206,39 @@ it("keeps an independently prescribed second-week dose on its own calendar", () 
     expect(due[14]).toMatchObject({ time: "2027-01-14T20:00:00+00:00", asNeeded: true });
   }
 });
+
+it.each(["for the next 3 days", "for 3 days max 3 doses"])(
+  "keeps the guarded course on the second measured command with %s", tail => {
+    const source = "Take 1 tablet now, take 2 tablets daily if needed " + tail;
+    const next = tail === "for the next 3 days";
+    for (const dosage of views(source)) {
+      const stages = importCanonicalCourse(dosage).stages;
+      expect(stages.map(s => s.administrations.length)).toEqual(next ? [1, 1] : [2]);
+      const initial = stages[0].administrations[0];
+      const later = next ? stages[1].administrations[0] : stages[0].administrations[1];
+      expect(initial.asNeeded).toBeFalsy();
+      expect(initial.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect(initial.schedule?.recurrence?.countMax).toBeUndefined();
+      expect(initial.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(later.asNeeded).toBe(true);
+      expect(later.schedule?.recurrence).toMatchObject({
+        frequency: 1, period: 1, periodUnit: "d", courseLength: { value: 3 }
+      });
+      expect(later.schedule?.recurrence?.countMax).toBe(next ? undefined : 3);
+      const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+      if (next) {
+        expect(en).toContain("Then take 2 tablets");
+        expect(th).toContain("จากนั้นรับประทานครั้งละ 2 เม็ด");
+      } else {
+        expect(en.split("up to 3 doses")).toHaveLength(2);
+        expect(th.split("ไม่เกิน 3 ครั้ง")).toHaveLength(2);
+      }
+      expect(nextDueDosesDetailed(dosage, query).map(d => [d.time, d.asNeeded])).toEqual([
+        ["2027-01-01T00:00:00+00:00", false], ["2027-01-01T09:00:00+00:00", true],
+        ["2027-01-02T09:00:00+00:00", true], ["2027-01-03T09:00:00+00:00", true]
+      ]);
+      expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(7);
+    }
+  }
+);
