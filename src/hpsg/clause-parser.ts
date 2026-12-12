@@ -6558,7 +6558,7 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
       if (!point || point.time.warnings?.length || calendar && (calendar.daySign.warnings?.length ||
           !emptyCalendarMarker(starts[point.time.span.start === begin ? point.time.span.end : begin],
             calendar.daySign.span.start))) return;
-      return { site, nominal, local, begin, on: point.time.span.end, ...point, day: calendar?.day,
+      return { site, nominal, local, alternative, begin, on: point.time.span.end, ...point, day: calendar?.day,
         dayEnd: calendar?.daySign.span.end, end: calendar?.end ?? point.time.span.end };
     }
     const first = position(head.span.end);
@@ -6567,15 +6567,20 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
         time && tokens[first.on - 1].sourceEnd !== time.span!.end) return;
     const positions = [first];
     let end = first.end;
-    const alternative = !!coordinationEnd(starts, end, "disjunction");
+    // Each overt link belongs to its own occurrence. A conjunction
+    // continues its branch, even when a disjunction preceded it.
+    let alternatives = 0;
     for (;;) {
-      const at = coordinationEnd(starts, end, alternative ? "disjunction" : "conjunction");
+      const choice = coordinationEnd(starts, end, "disjunction");
+      const at = choice ?? coordinationEnd(starts, end);
       if (!at) break;
-      const next = position(at, alternative);
+      const next = position(at, !!choice);
       if (!next || !!next.day !== !!first.day) return;
+      if (choice) alternatives++;
       positions.push(next);
       end = next.end;
     }
+    const alternative = alternatives > 0;
     const independent = positions.some(p => !!p.local);
     if (positions.length === 1 || !independent && (!time || !first.day || first.time.span.start !== first.begin) ||
         independent && (!method.applicationVerb || positions.some(p => p !== first && !p.local))) return;
@@ -6584,10 +6589,35 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
     // under the full left Action, with each local time still attached.
     const separate = alternative || positions.some(p => p !== first && (p.site || p.day !== first.day));
     const terminal = end + 1 === limit && soleSequenceLink(starts[end])?.synsem.cont.instructionRelationMarkers?.[0].implicit;
+    // The typed Duration can complete a local calendar before a
+    // postposed PRN. Keep the actual guard readings in competition.
+    const duration = alternative && !independent && procedureDuration(starts[end]);
+    const stop = duration ? duration.span.end : end;
+    // A conjunct can complete the shared head before its Weekday
+    // combines with a following Duration. Keep both attachments.
+    const last = positions[positions.length - 1];
+    const openDay = duration && !last.alternative && last.dayEnd === end && last.on < end;
+    const guards = alternative && starts[stop];
+    const need = guards && guards.find(x => x.sign?.synsem.valence.instructionCondition?.prnReading)?.sign;
+    const predicate = need && guards && guards.every(({ sign }) => sign?.type === "medication-guard-phrase" &&
+      !sign.warnings?.length && sign.span.end === need.span.end) &&
+      (need.span.end === limit || need.span.end === limit - 1 &&
+        soleSequenceLink(starts[need.span.end])?.synsem.cont.instructionRelationMarkers?.[0].implicit) ? need : undefined;
     return {
       end, independent,
       admits(a: number, b: number) {
         if (separate && !alternative && terminal && a >= first.end && b > end) return false;
+        // Let the pending alternative consume a neutral terminal once.
+        // A shared dependent instead selects the whole coordinated head.
+        if (alternative && terminal && a === edge.head && b === end) return false;
+        if (predicate) {
+          if (a === edge.head && (duration && b === end || independent && b >= end && b < limit)) return false;
+          if (!independent && (a >= first.end && a < stop && b > stop || a === stop && b > predicate.span.end)) return false;
+        }
+        // An elided Site with a local calendar selects the measured
+        // head. It cannot provide that head to another pending Site.
+        if (separate && !independent && a >= first.end && a < end &&
+            positions.some(p => a < p.end && p.end < b && p.end < end)) return false;
         // A single Time, unlike a full Day and Time argument, can
         // still form a constituent with the nominal below its governor.
         if (first.day && a > start && a < first.begin && b > first.begin ||
@@ -6597,7 +6627,8 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
         if (a < start && b > start && !separate && b < end) return false;
         if (b <= first.end) return !(a < start && b > first.begin && b < first.end);
         if (a === edge.end || separate && a > edge.head && a < first.end) return false;
-        return a > start || b >= end || positions.some(p => p.end === b);
+        return a > start || b >= end || openDay && a === edge.head && b === last.on ||
+          positions.some(p => p.end === b);
       },
       joins(left: HpsgSign, right: HpsgSign) {
         const a = left.span.start, b = left.span.end, c = right.span.end;
@@ -6623,11 +6654,28 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
           const rows = course?.members, group = rows?.[0]?.choice?.groupId;
           if (!rows || !group || rows.length !== positions.length ||
               rows.some(row => row.choice?.groupId !== group || row.choice.nested) ||
-              new Set(rows.map(row => row.choice!.branchId)).size !== rows.length) return false;
+              new Set(rows.map(row => row.choice!.branchId)).size !== alternatives + 1) return false;
+          for (let i = 1; i < rows.length; i++) {
+            const link = course?.links[i - 1];
+            if (!link || link.implicit || link.condition || link.phaseBoundary || link.from !== i - 1 || link.to !== i ||
+                link.kind !== (positions[i].alternative ? "alternative" : "coordination") ||
+                positions[i].alternative !== (rows[i - 1].choice!.branchId !== rows[i].choice!.branchId)) return false;
+          }
         }
         return positions.every((p, i) => members.some(({ synsem: s }, index) => {
           if (alternative && i !== index) return false;
           const schedule = s.head.schedule;
+          if (predicate) {
+            const prn = s.valence.prn;
+            if (!independent || i === positions.length - 1) {
+              if (!prn?.enabled || prn.sourceRange?.start !== tokens[stop].sourceStart ||
+                  prn.sourceRange.end !== tokens[predicate.span.end - 1].sourceEnd) return false;
+            } else if (prn) return false;
+            if (duration && (!schedule || schedule.duration !== duration.synsem.head.schedule!.duration ||
+                schedule.durationUnit !== duration.synsem.head.schedule!.durationUnit ||
+                !schedule.sourceRanges?.some(r => r.start === tokens[end].sourceStart &&
+                  r.end === tokens[stop - 1].sourceEnd))) return false;
+          }
           const current = s.head.dose?.actionBinding;
           if (p.local) {
             const link = course?.links[i - 1];
