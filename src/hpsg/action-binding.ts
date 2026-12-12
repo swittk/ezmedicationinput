@@ -4374,8 +4374,13 @@ export function selectedActionEventsCompatible(
           // Object by itself. A separately selected Amount or other
           // complement can still license a local event on that head.
           if (origin.args.length === 1 && argument.role === AdviceArgumentRole.Object &&
-              event.daughters[0].recurring && span.start < source.start && source.end < span.end &&
-              !actionLexicalValences.get(origin)?.dose) return false;
+              span.start < source.start && source.end < span.end && !actionLexicalValences.get(origin)?.dose) {
+            // The quantifier can remain on a separate daughter of a
+            // coordinated Event. It still lies inside this same Object.
+            const lead = sourceTokens?.[event.start - 1];
+            if (event.daughters[0].recurring || lead && span.start < lead.sourceStart &&
+                EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(lead))) return false;
+          }
           if (argument.components && argument.authoredPhrase &&
               (span.start < source.start || source.end < span.end) && isLocalRepeatEvent(argument)) return false;
         }
