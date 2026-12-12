@@ -396,3 +396,56 @@ it("requests the measured guard only for occurrences inside the signed window", 
     expect(nextDueDoses(input, outside)).toEqual(daily.map(d => d.replace("08:00", "07:00")));
   }
 });
+
+it("retains the measured weekday and full interval through a separate follow-up instruction", () => {
+  for (const warning of [
+    "Do not take 1 tablet on Mondays between 8 am and 8 pm.",
+    "Do not take 1 tablet daily between 8 am and 8 pm on Mondays."
+  ]) for (const tail of [" Call the clinic if dizzy.", " Wash your hands."]) {
+    for (const input of views(parseSig("Take 1 tablet daily. " + warning + tail))) {
+      const [row] = importCanonicalCourse(input).stages[0].administrations;
+      expect(row.conditionTarget).toMatchObject({
+        dose: { value: 1, unit: "tab" }, excludedWeekdays: ["mon"],
+        clockWindow: { start: "08:00:00", end: "20:00:00", endInclusive: true }
+      });
+      expect(row.conditionTarget?.condition).toBeUndefined();
+      expect(row.schedule?.recurrence?.clockWindow).toBeUndefined();
+      expect(nextDueDoses(input, query)).toEqual([daily[1], "2027-01-06T08:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...query, ...week, dosage: input }).totalUnits).toBe(6);
+    }
+  }
+});
+
+it("keeps each measured weekday paired with its own complete interval", () => {
+  const monday = "Do not take 1 tablet on Mondays between 8 am and 10 am.";
+  const tuesday = "Do not take 1 tablet between 6 pm and 8 pm on Tuesdays.";
+  for (const warnings of [[monday, tuesday], [tuesday, monday]]) {
+    for (const input of views(parseSig("Take 1 tablet twice daily. " + warnings.join(" ")))) {
+      const [row] = importCanonicalCourse(input).stages[0].administrations;
+      expect(row.conditionTarget?.members).toHaveLength(2);
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-04T20:00:00+00:00", daily[1]]);
+      expect(calculateTotalUnits({ ...query, ...week, dosage: input }).totalUnits).toBe(12);
+    }
+  }
+});
+
+it("requests the signed condition only inside both its selected weekday and interval", () => {
+  const source = "Take 1 tablet daily. No alcohol or taking 1 tablet daily between 8 am and 8 pm on Mondays if dizzy.";
+  for (const input of views(parseSig(source))) {
+    const days: string[] = [];
+    const check = { ...query, ...week, dosage: input };
+    const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+    expect(() => nextDueDoses(input, query)).toThrow(error);
+    expect(() => calculateTotalUnits(check)).toThrow(error);
+    const active = (_condition: unknown, at: string) => {
+      days.push(at);
+      return false;
+    };
+    expect(calculateTotalUnits({ ...check, evaluateCondition: active }).totalUnits).toBe(6);
+    expect(days).toEqual([daily[0]]);
+    expect(nextDueDoses(input, { ...query, evaluateCondition: () => true })).toEqual(daily);
+    const outside = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": ["07:00"] } },
+      evaluateCondition: () => { throw new Error("unrelated occurrence"); } };
+    expect(calculateTotalUnits({ ...outside, ...week, dosage: input }).totalUnits).toBe(7);
+  }
+});
