@@ -6666,6 +6666,14 @@ export function instructionActionLexicalCandidates(
         const connector = end + 2 < parts.length ? key(parts[end + 1]) : undefined;
         if (connector && definition.argumentParser === "mix-substance" &&
             isInstructionQuantityNominalConnector(connector)) { end++; continue; }
+        // A measured preparation can select its own instrumental nominal
+        // after the unit period. A new directive still opens its own clause.
+        if (connector && definition.argumentParser === "object-amount-material" &&
+            relationHasGrammarFeature(actionArgumentRelation(connector), "accompanimentComplement") && !heads[end + 2]) { end++; continue; }
+        // A following cadence is a separate daughter. The abbreviated
+        // administered quantity can finish at its own registered punctuation.
+        if (definitionCanRepresentPrimaryAdministration(definition) && !heads[end + 1] &&
+            cadenceBoundaryNominalAt({ tokens: parts, options }, end + 1)) { end++; break; }
         // An abbreviated quantity can end a longer direct nominal.
         // The Repeat still licenses its own measured interval across
         // that period, up to the next independent instruction.
