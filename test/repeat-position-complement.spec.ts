@@ -21,6 +21,11 @@ it.each([
   ["every morning before meals PRN", "before food", "time", "meals"],
   ["every morning on Monday PRN", "on Monday", "time", "Monday"],
   ["every morning for vomiting", "for vomiting", "manner", "for vomiting"],
+  ["every morning for blood tests", "for blood tests", "manner", "for blood tests"],
+  ["every morning for pain despite rest", "for pain despite rest", "manner", "for pain despite rest"],
+  ["every morning for severe pain", "for severe pain", "manner", "for severe pain"],
+  ["ทุกเช้า สำหรับอาเจียนรุนแรง", "สำหรับอาเจียนรุนแรง", "manner", "สำหรับอาเจียนรุนแรง"],
+  ["ทุกเช้า สำหรับโรคเอ", "สำหรับโรคเอ", "manner", "สำหรับโรคเอ"],
   ["ทุกเช้า หลังอาหาร PRN", "after food", "time", "อาหาร"],
   ["ทุกเช้า สำหรับอาเจียน", "for vomiting", "manner", "สำหรับอาเจียน"],
   ["ทุกเช้า พร้อมนม PRN", "with milk", "substance", "นม"]
