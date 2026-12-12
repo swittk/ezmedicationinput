@@ -8270,6 +8270,39 @@ function finalizeCombinedSynsem(
     if (!composedSynsem) return undefined;
     synsem = composedSynsem;
   }
+  // A retained treatment keeps its Method. A later local procedure
+  // cannot take the Site owner's Event or its explicit Route across
+  // the selected end of the retention interval.
+  const locus = synsem.valence.site;
+  if (hasRelationWork && locus?.actionOwner && locus.attachmentClass === "procedure" &&
+      !locus.administrationOwner && !synsem.head.dose && synsem.head.method?.procedureHead &&
+      !synsem.head.schedule && !synsem.valence.instructionCondition && !synsem.valence.prn) {
+    const owner = locus.actionOwner, method = synsem.head.method;
+    const route = synsem.head.route?.sourceRange;
+    if (method.sourceRange && owner.span.end <= method.sourceRange.start &&
+        owner.force === AdviceForce.Sequence && !owner.modality && !owner.polarity &&
+        (route && owner.span.start < route.start && route.end <= owner.span.end ||
+         synsem.cont.eventSelections?.some(event => event.owner && event.timing?.schedule.when?.length &&
+           selectedActionOrigin(event.owner) === selectedActionOrigin(owner))) &&
+        frameActionDefinition(owner, context.options)?.primaryAdministrationHead) {
+      const links = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
+      for (let i = 0; i < links; i++) {
+        const edge = relationView ? relationView.relationAtSlot(i) : synsem.cont.instructionRelations![i];
+        const prior = edge?.from.action, target = edge?.to.action;
+        if (edge?.kind !== AdviceRelation.Then || !prior || !target ||
+            prior.predicate.semanticClass !== "retain" || owner.span.end > prior.span.start ||
+            prior.force !== AdviceForce.Sequence || prior.polarity || prior.modality ||
+            !prior.args.some(arg => arg.role === AdviceArgumentRole.Duration && arg.span &&
+              (arg.quantity || arg.conceptId)) ||
+            target.force !== AdviceForce.Sequence || target.polarity || target.modality ||
+            !selectedActionOwnsMethod(target, method)) continue;
+        if (target.args.every(arg => arg.role === AdviceArgumentRole.Manner ||
+            arg.role === AdviceArgumentRole.Time && synsem.cont.eventSelections?.some(event =>
+              event.owner && event.representation === "instruction" &&
+              selectedActionOrigin(event.owner) === selectedActionOrigin(target)))) return undefined;
+      }
+    }
+  }
   // A preposed procedure cannot select a Clock across its own
   // Before/After complement. Require the selected anonymous Amount
   // endpoint and the same Action owner, not just surface word order.
