@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, AdvicePolarity, AdviceRelation, calculateTotalUnits, evaluateMedicationCondition,
+  AdviceArgumentRole, AdvicePolarity, AdviceRelation, FhirPeriodUnit, calculateTotalUnits, evaluateMedicationCondition,
   formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
 } from "../src";
 
@@ -49,7 +49,7 @@ describe("complete clinical owners after measured and selected nominals", () => 
         "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00",
         "2027-01-02T08:00:00+00:00", "2027-01-02T20:00:00+00:00"
       ]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "maximum" });
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("pain");
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("at onset of pain");
@@ -107,11 +107,33 @@ describe("complete clinical owners after measured and selected nominals", () => 
           const omitted = dizzy && offset === held, clock = offset === 30 ? "07:30" : "07:00";
           expect(nextDueDoses(input, options)).toEqual(omitted ? [] :
             ["01", "02", "03", "04"].map(day => "2027-01-" + day + "T" + clock + ":00+00:00"));
-          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: "d" }))
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
             .toMatchObject({ totalUnits: omitted ? 0 : 2, unit: "tab" });
         }
       }
-      for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).not.toBe("");
+      for (const locale of ["en", "th"] as const) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        const prefix = locale === "en" ? "Choose one: " : "เลือกอย่างใดอย่างหนึ่ง: ";
+        expect(text.split(prefix)).toHaveLength(2);
+        const alternatives = text.split(prefix)[1].split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
+        expect(alternatives).toHaveLength(2);
+        expect(alternatives[0]).toMatch(locale === "en"
+          ? /(?<![\d.])30\s+minutes?\s+before breakfast\b/iu : /ก่อนอาหารเช้า\s*30\s*นาที(?!\s*\d)/u);
+        expect(alternatives[1]).toMatch(locale === "en"
+          ? /(?<![\d.])(?:1\s+hour|60\s+minutes?)\s+before breakfast\b/iu
+          : /ก่อนอาหารเช้า\s*(?:1\s*ชั่วโมง|60\s*นาที)(?!\s*\d)/u);
+        for (const [index, option] of alternatives.entries()) {
+          const dizzy = locale === "en" ? /\bdizz(?:y|iness)\b/iu : /เวียนศีรษะ/u;
+          const hold = locale === "en" ? /\bhold\b/iu : /งด/u;
+          if ((index ? 60 : 30) === held) {
+            expect(option).toMatch(dizzy);
+            expect(option).toMatch(hold);
+          } else {
+            expect(option).not.toMatch(dizzy);
+            expect(option).not.toMatch(hold);
+          }
+        }
+      }
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
     }
@@ -149,7 +171,7 @@ describe("complete clinical owners after measured and selected nominals", () => 
           ? ["01", "02", "03", "04"].map(day => "2027-01-" + day + "T22:00:00+00:00")
           : ["01", "02"].flatMap(day => ["2027-01-" + day + "T" + clock + ":00+00:00", "2027-01-" + day + "T22:00:00+00:00"]);
         expect(nextDueDoses(input, options)).toEqual(expected);
-        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: state.nausea ? 0 : omitMorning ? 2 : 3, unit: "tab" });
       }
       for (const locale of ["en", "th"]) expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).not.toBe("");
@@ -249,7 +271,7 @@ describe("complete clinical owners after measured and selected nominals", () => 
       expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
       expect(members[1].schedule?.recurrence?.clocks).toEqual(["20:00:00"]);
       expect(members[1].schedule?.recurrence?.frequency).toBeUndefined();
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 6, unit: "tab" });
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
@@ -339,7 +361,7 @@ describe("Selected amount and header translation coverage", () => {
         const original = structuredClone(wire);
         for (const input of [wire, importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
           const before = structuredClone(input);
-          const amount = importCanonicalCourse(input).stages[0].administrations[0].amounts[0];
+          const amount = importCanonicalCourse(input).stages[0].administrations[0].amounts![0];
           expect(amount.rate).toMatchObject({ value: 25, unit: "mL/h" });
           expect(amount.role?.coding).toEqual(coding);
           const englishLabel = formatSig(input, "long", en), thaiLabel = formatSig(input, "long", th);

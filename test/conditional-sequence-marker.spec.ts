@@ -1,0 +1,65 @@
+import { expect, it } from "vitest";
+import { formatSig, hasUntranslatedText, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+
+function views(source: string) {
+  const result = parseSig(source);
+  return [result.meta.canonical.course!, structuredClone(toFhirR5Dosages(result.fhir, result.course)),
+    structuredClone(result.fhirNext)];
+}
+const en = { locale: "en", realizationMode: "normalized" } as const;
+const th = { locale: "th", realizationMode: "normalized" } as const;
+const from = "2027-01-01T00:00:00Z";
+
+it("keeps each sequence marker on the external relation but outside the selected rash condition", () => {
+  for (const [prefix, predicate, command, english, thai] of [
+    ["If rash then", "rash", " call your doctor", "If rash, call your doctor.", "ถ้ามีผื่นให้โทรติดต่อแพทย์ของคุณ."],
+    ["If rash, then", "rash", " call your doctor", "If rash, call your doctor.", "ถ้ามีผื่นให้โทรติดต่อแพทย์ของคุณ."],
+    ["ถ้ามีผื่นแล้ว", "มีผื่น", "โทรหาแพทย์", "If rash, call doctor.", "ถ้ามีผื่นให้โทรติดต่อแพทย์."],
+    ["ถ้ามีผื่น, แล้ว", "มีผื่น", "โทรหาแพทย์", "If rash, call doctor.", "ถ้ามีผื่นให้โทรติดต่อแพทย์."],
+    ["ถ้ามีผื่นแล้ว", "มีผื่น", "ห้ามขับรถ", "If rash, do not drive.", "ถ้ามีผื่นห้ามขับรถ."]
+  ]) {
+    const source = prefix + command;
+    for (const input of views(source)) {
+      const before = structuredClone(input), course = importCanonicalCourse(input);
+      const graph = course.stages[0].administrations[0].syntax?.instructionGraph;
+      const start = source.indexOf(predicate);
+      expect(course.instruction).toBe(source);
+      expect(graph?.relations?.[0]).toMatchObject({
+        kind: "if", toActionIndex: 0, text: prefix, span: { start: 0, end: prefix.length },
+        condition: { text: predicate, coding: { code: "271807003" }, span: { start, end: start + predicate.length } }
+      });
+      expect(graph?.connectorSpans?.[0]?.end).toBe(prefix.length);
+      expect(formatSig(input, "long", en)).toBe(english);
+      expect(formatSig(input, "long", th)).toBe(thai);
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      expect(nextDueDoses(input, { from, orderedAt: from, timeZone: "UTC", limit: 2 })).toEqual([]);
+      expect(input).toStrictEqual(before);
+    }
+  }
+});
+
+it("preserves the separate clock, disjunction and subsequent action in guarded calls", () => {
+  for (const [source, english, thai] of [
+    ["If rash after dialysis then call your doctor.", "If rash after dialysis, call your doctor.",
+      "ถ้ามีผื่นหลังการฟอกไตให้โทรติดต่อแพทย์ของคุณ."],
+    ["If dizziness or nausea then call your doctor.", "If dizziness or nausea, call your doctor.",
+      "ถ้าเวียนศีรษะ หรือ คลื่นไส้ให้โทรติดต่อแพทย์ของคุณ."],
+    ["If rash then call your doctor, then wash your hands.", "If rash, call your doctor, then wash your hands.",
+      "ถ้ามีผื่นให้โทรติดต่อแพทย์ของคุณ จากนั้นล้างมือของคุณ."],
+    ["Unless dizzy then call the clinic.", "Unless dizzy, call the clinic.", "เว้นแต่เวียนศีรษะให้โทรติดต่อคลินิก."]
+  ]) for (const input of views(source)) {
+    expect(formatSig(input, "long", en)).toBe(english);
+    expect(formatSig(input, "long", th)).toBe(thai);
+  }
+});
+
+it("keeps the unregistered qualification and an unrelated imperative sequence intact", () => {
+  for (const input of views("If itchy rash then call your doctor.")) {
+    expect(formatSig(input, "long", th)).toContain("itchy rash");
+    expect(hasUntranslatedText(input, "th")).toBe(true);
+  }
+  for (const input of views("Call your doctor then wash hands.")) {
+    expect(formatSig(input, "long", en)).toBe("Call your doctor; then wash hands.");
+    expect(formatSig(input, "long", th)).toBe("โทรติดต่อแพทย์ของคุณ จากนั้นล้างมือ.");
+  }
+});
