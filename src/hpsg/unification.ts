@@ -3791,13 +3791,25 @@ function localRepeatNominal(frame: AdviceFrame, sign: HpsgSign, context: HpsgUni
   return !completeRepeatMeasure(direct.span!, sign, context);
 }
 
+/** A warning against a direct Object can specify its own recurrence
+ * without a grammatical negative. Keep typed substances and other
+ * medication restrictions under their separate attachment rules. */
+function avoidanceObject(action: AdviceFrame): boolean {
+  return action.force === AdviceForce.Warning && action.predicate.semanticClass === "avoidance" &&
+    action.args.length === 1 && action.args[0].role === AdviceArgumentRole.Object &&
+    action.args[0].span?.end === action.span.end;
+}
+
+function prohibitiveHead(action: AdviceFrame): boolean {
+  return action.polarity === AdvicePolarity.Negate || avoidanceObject(action);
+}
+
 function selectsActionCadence(value: HpsgSynsem, options?: ParseOptions): boolean {
   return Boolean(value.valence.instructionActions?.some(modalRepeat) || postposedActionCondition(value) ||
     nominalRepeatTarget(value) || independentNominalDirective(value, options) ||
     value.valence.instructionWithholding?.some(member => !member.requiresNegation ||
       member.frame.polarity === AdvicePolarity.Negate) ||
-    value.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
-      d.frame.polarity === AdvicePolarity.Negate));
+    value.valence.instructionDirectives?.some(d => d.explicit && !d.dependent && prohibitiveHead(d.frame)));
 }
 
 /** A translated lexical head may carry its standard display in another
@@ -3809,7 +3821,13 @@ function localizedStockHead(
   const coding = row.coding;
   if (!coding?.system || !coding.code) return false;
   const definition = findAdditionalInstructionDefinitionByCoding(coding.system, coding.code);
-  return !!definition && localizedValue(definition.i18n, locale) === source &&
+  // A grammar-built elliptical prohibition can select this same
+  // stock row even though the nominal lacks the template's full verb.
+  const frame = row.frames?.[0];
+  return !!definition && (localizedValue(definition.i18n, locale) === source ||
+      frame?.origin === "grammar" && frame.polarity === AdvicePolarity.Negate &&
+      frame.force === AdviceForce.Warning && frame.args.length === 1 &&
+      frame.args[0].role === AdviceArgumentRole.Substance) &&
     isStockAdditionalInstructionWording(row.text, definition);
 }
 
@@ -4091,11 +4109,12 @@ function selectedActionCalendarDaughters(
       // slots on Repeat. A second Time cannot fill this slot again.
       if (action.args.length && (action.args.length !== 1 ||
           !repeatObject(action.args[0]) && action.args[0].role !== AdviceArgumentRole.Amount)) return undefined;
-    } else if (timeRange && actions.length === 1 && actions[0].polarity === AdvicePolarity.Negate &&
+    } else if (timeRange && (actions.length === 1 && actions[0].polarity === AdvicePolarity.Negate ||
+        avoidanceObject(actions[actions.length - 1])) &&
         target.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
-          occurrences.current(d.frame) === actions[0])) {
-      if (actions[0].args.some(isCadenceArgument)) return undefined;
-      action = actions[0];
+          occurrences.current(d.frame) === actions[actions.length - 1])) {
+      action = actions[actions.length - 1];
+      if (action.args.some(isCadenceArgument)) return undefined;
     } else if (activityDay && equalStructuredValues(activityDay.condition, activityDay.calendarDayCondition)) {
       // An ordinary procedure has no medication-withholding target. Its actual
       // edge Action may select this Day phrase, never a preceding Dose owner.
@@ -4137,7 +4156,7 @@ function selectedActionCalendarDaughters(
       action.span.start <= token.sourceStart && token.sourceEnd <= action.span.end ||
       guard && guard.sourceStart <= token.sourceStart && token.sourceEnd <= guard.sourceEnd);
     if (timeRange) {
-      if (!guard && !indicated && !independent && (!member || member.requiresNegation) && action.polarity !== AdvicePolarity.Negate && !modalRepeat(action) ||
+      if (!guard && !indicated && !independent && (!member || member.requiresNegation) && !prohibitiveHead(action) && !modalRepeat(action) ||
           Math.max(guard?.sourceEnd ?? 0, action.span.end) !== targetSign.tokens[targetSign.tokens.length - 1]?.sourceEnd ||
           !tokens.every(token => timeRange.start <= token.sourceStart && token.sourceEnd <= timeRange.end ||
             duration && duration.start <= token.sourceStart && token.sourceEnd <= duration.end ||
@@ -9972,8 +9991,13 @@ function finalizeCombinedSynsem(
       signed.every(frame => frame.polarity === AdvicePolarity.Negate)) {
     const owner = signed[signed.length - 1];
     const link = selectedActionLink(synsem, signed[signed.length - 2], owner);
+    // A nonfinite list member that actually owns a measured Amount
+    // still licenses the cadence of its own signed occurrence.
+    const bound = synsem.head.dose?.actionBinding;
+    const measured = bound?.frame === owner && owner.args.indexOf(bound.argument) >= 0 &&
+      synsem.valence.instructionAmounts?.some(item => item.dose === synsem.head.dose);
     const directive = synsem.valence.instructionDirectives?.find(d =>
-      d.frame === owner && !d.dependent && d.activityForm !== "nonfinite");
+      d.frame === owner && !d.dependent && (d.activityForm !== "nonfinite" || measured));
     if (link && !link.implicit && directive && link.sourceRange.end <= owner.span.start &&
         !owner.args.some(isCadenceArgument) && owner.args.every(arg => !!arg.span)) {
       // A selected implicit delimiter closes the clause, outside
@@ -10244,8 +10268,7 @@ function finalizeCombinedSynsem(
       selectedActionOrigin(member.frame) === selectedActionOrigin(owner));
     // A lone explicit prohibition has no separate administration to
     // receive the remainder of its own authored Time.
-    const negativeHead = retained.length === 1 && !synsem.head.dose &&
-      owner.polarity === AdvicePolarity.Negate &&
+    const negativeHead = retained.length === 1 && !synsem.head.dose && prohibitiveHead(owner) &&
       synsem.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
         selectedActionOccurrences(retained).current(d.frame) === owner);
     // The entire local cadence belongs to the guarded Repeat. A

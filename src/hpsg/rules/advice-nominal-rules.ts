@@ -128,8 +128,14 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     // but it cannot supply an unexpressed command across a delimiter.
     if (!owner && style && (actionStyle ?? nominal).role === AdviceArgumentRole.Manner &&
         isInstructionSeparator(context, start - 1)) return [];
+    // The elliptical substance has the same registered identity as
+    // its overt nominal. Keep that wording on a coordinated Action too.
+    const term = negative && nominal.conceptId && !nominal.i18n
+      ? resolveMedicationInstructionConcept(argumentText, context.options) : undefined;
+    const substance = term && term.code === nominal.conceptId && term.role === nominal.role
+      ? argumentFromConceptDefinition(term, argumentText) : nominal;
     const argument: AdviceArgument = selectedArgument ?? {
-      ...(actionStyle ?? nominal), text: argumentText, span: argumentSpan };
+      ...(actionStyle ?? substance), text: argumentText, span: argumentSpan };
     const frame: AdviceFrame = {
       ...(owner ? owner.frame : {}),
       force: negative || effect ? AdviceForce.Warning : owner?.frame.force ?? AdviceForce.Instruction,
@@ -199,6 +205,11 @@ export function adviceNominalLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         patientInstruction: { text: argumentText, sourceRange: argumentSpan }
       } : {
         instructions: [row],
+        // The overt negative head still governs its selected nominal frame
+        // when a coordinator supplies another Activity.
+        ...(negative ? { instructionDirectives: [{
+          frame: selectedFrame, head: { start: first.sourceStart, end: first.sourceEnd }, explicit: true
+        }] } : {}),
         ...(owner && argument.role === AdviceArgumentRole.Manner ? {
           instructionManners: [{ frame: owner.frame, argument, instruction: row }]
         } : {})

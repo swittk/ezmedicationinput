@@ -1207,6 +1207,10 @@ export function closesDirectiveScope(
   // A new predicate on the next action closes a previous directive
   // for either conjunction or disjunction. Mere adjacency cannot do so.
   if (independentlyGuarded(right, edge.sourceRange, after.frame)) return true;
+  // A nominal activity list can continue with another such activity.
+  // A separate finite call following AND is a new directive.
+  if (edge.coordination === "conjunction" && before.activityForm === "nonfinite" &&
+      !after.activityForm && !after.dependent && !after.complementRelation && isFollowUpAction(after.frame)) return true;
   const separate = postfix?.predicate && !postfix.alternative && after.head.end <= postfix.sourceStart;
   if (!separate && edge.coordination !== "conjunction") return false;
   const tail = before.unresolvedCoordinationTail, instruction = tail?.instruction;
@@ -1960,10 +1964,16 @@ export function completeDirectiveArguments(left: HpsgSign, right: HpsgSign, syns
     const directive = directiveAt(toSource);
     if (!to || !from || !directive || directive.explicit || to.polaritySource !== "shared" ||
         to.polarity !== AdvicePolarity.Negate || from.polarity !== AdvicePolarity.Negate) continue;
+    // A measured activity in a nominal prohibition owns its own
+    // recurrence, even if a later action extends the instruction list.
+    const measured = directive.activityForm === "nonfinite" &&
+      to.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity) &&
+      !from.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity);
     const qualification: AdviceArgument[] = [];
     for (let j = 0; j < to.args.length; j++) {
       const argument = to.args[j];
       if (!isConsumedSpan(argument.span, tokens, consumed) || directive.head.end > argument.span!.start || !temporalArgument(argument, to)) continue;
+      if (measured && isCadenceArgument(argument)) continue;
       // A recipient's own urgency stays local even when the
       // coordinated commands share a prohibition.
       if (directive.directObjectCategory === "recipient" &&
