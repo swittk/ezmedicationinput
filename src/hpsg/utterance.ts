@@ -14363,12 +14363,17 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
     }
     if (!guards.length) return;
     const delimiters = starts[body];
-    let directive: HpsgSign | undefined;
+    let directive: HpsgSign | undefined, instruction: HpsgSign | undefined;
     if (delimiters?.some(row => row.sign?.type === "connector-sign")) {
       for (const { sign } of delimiters) {
         if (!sign) return;
-        if (sign.type === "instruction-sign" && !directive && sign.synsem.valence.instructionActions?.length === 1) {
-          directive = sign;
+        if (sign.type === "instruction-sign" && !directive && !instruction) {
+          const { valence } = sign.synsem;
+          if (valence.instructionActions?.length === 1) directive = sign;
+          else if (onlyDefinedFields(valence, ["instructions"]) && valence.instructions?.length === 1 &&
+              valence.instructions[0].attachment === "administration" && !valence.instructions[0].frames?.length)
+            instruction = sign;
+          else return;
           continue;
         }
         if (sign.span.end !== body + 1) return;
@@ -14388,7 +14393,30 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
         head.synsem.valence.instructionActions?.length !== 1 || !action || action.modality || action.polarity ||
         !selectedActionOwnsMethod(action, method)) return;
     let amount = soleGuardLeaf(starts, head.span.end);
-    const other = directive?.synsem.valence.instructionActions?.[0];
+    let other = directive?.synsem.valence.instructionActions?.[0];
+    if (instruction) {
+      // A local instruction may carry the selected wording without
+      // projecting an Action. Its Amount still has both signed owners.
+      // Require the exact same arguments from the embedded Method and
+      // the enclosing command, and leave both in local competition.
+      for (const { sign } of starts[head.span.end] ?? []) {
+        const selected = sign?.synsem.head.dose?.actionBinding, frame = selected?.frame;
+        if (!sign || sign.type !== "dose-sign" || !selected || !frame || selected.preparation ||
+            selected.administration || sign.span.end > instruction.span.end ||
+            selected.argument.span?.start !== tokens[head.span.end].sourceStart ||
+            selected.argument.span.end !== tokens[sign.span.end - 1].sourceEnd ||
+            frame.args.indexOf(selected.argument) < 0) return;
+        if (frame === action) amount = sign;
+        else if (!other && !frame.polarity && !frame.modality &&
+            frame.span.start === tokens[body - 1].sourceStart && frame.span.end === action.span.end &&
+            frame.predicate.lemma === action.predicate.lemma &&
+            frame.predicate.semanticClass === action.predicate.semanticClass &&
+            equalStructuredValues(frame.args, action.args)) other = frame;
+        else return;
+      }
+      if (!other || !amount) return;
+      overlapping = true;
+    }
     if (other && directive) {
       // A directive starting at the guard delimiter can select the same
       // local Amount as the enclosed Method. Keep both native readings.
@@ -14417,11 +14445,29 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       if (end > amount.span.end) for (const { sign } of starts[end] ?? []) {
         if (sign?.type !== "connector-sign") continue;
         const edge = marker(sign);
+        // A connector can also be the actual Time head shared by the
+        // two competing Amount owners. Its local readings still compete.
+        if (instruction && !choice && !edge?.condition && edge?.kind !== "alternative" &&
+            !sign.synsem.valence.instructionCondition && end === instruction.span.end &&
+            starts[end]?.some(row => row.sign?.type === "event-head-sign" && row.sign.span.end === sign.span.end) &&
+            starts[end]?.some(row => {
+              const event = row.sign?.synsem.cont.eventSelections?.[0];
+              return row.sign?.type === "event-complement-phrase" && event?.kind === "complement" &&
+                event.daughters.length === 1 && event.daughters[0].recurring && !event.condition && !event.owner &&
+                event.daughters[0].nominal.start === sign.span.end &&
+                event.daughters[0].nominal.end === row.sign.span.end &&
+                action.args.some(a => a.role === AdviceArgumentRole.Time && a.span &&
+                  (a.span.start === event.source.start ||
+                    a.span.start === tokens[event.daughters[0].nominal.start].sourceStart) &&
+                  a.span.end === event.source.end);
+            })) continue;
         if (choice || edge?.kind !== "alternative" || edge.condition || edge.implicit) return;
         choice = sign;
       }
       end++;
     }
+    if (instruction && (choice || !other || other.span.end !== tokens[end - 1].sourceEnd ||
+        instruction.span.end >= end)) return;
     // The directive and its enclosed Method must select the same
     // Time. A following cadence outside the Action is no such witness.
     if (other && !choice && guards.every(g => g.synsem.valence.instructionCondition?.clinicalGuard) &&
