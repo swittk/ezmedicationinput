@@ -70,3 +70,36 @@ it("preserves the separate measured tablet schedule after pressure", () => {
       .toMatchObject({ totalUnits: 7, unit: "tab", quantityKind: "scheduled" });
   }
 });
+
+it("keeps a terminal pressure duration separate from the instrument", () => {
+  for (const [source, locale, instrument] of [
+    ["Press the punctum with a finger 1 minute.", "en", "a finger"],
+    ["กดรูเปิดท่อน้ำตาด้วยนิ้วมือ 1 นาที.", "th", "นิ้วมือ"]
+  ] as const) {
+    for (const value of views(parseSig(source, { locale }))) {
+      const input = structuredClone(value);
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.syntax?.instructionGraph?.actions).toMatchObject([
+        { predicate: { lemma: "press" }, args: [
+          { role: "object" },
+          { role: "object", relation: "with", text: instrument },
+          { role: "duration", quantity: { value: 1, unit: "min" } }
+        ] }
+      ]);
+      expect(member.schedule).toBeUndefined();
+      expect(nextDueDoses(input, timing)).toEqual([]);
+    }
+  }
+});
+
+it("retains a registered instrument that contains a duration", () => {
+  const parsed = parseSig("Press patch with probe 10 seconds.", { instructionConceptMap: {
+    "probe 10 seconds": { code: "probe", display: "probe", role: "object", coding: { system: "urn:clinic", code: "P" } }
+  } });
+  for (const value of views(parsed)) {
+    const member = importCanonicalCourse(value).stages[0].administrations[0];
+    expect(member.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+      { role: "object", conceptId: "patch" }, { role: "object", relation: "with", coding: { code: "P" } }
+    ]);
+  }
+});
