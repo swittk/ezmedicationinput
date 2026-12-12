@@ -25,6 +25,29 @@ describe("procedural arguments and their source", () => {
     }
   });
 
+  it("keeps before-use on shaking and the syringe on measuring when the oral dose is smaller", () => {
+    const source = "Shake bottle before use, measure 10 mL with an oral syringe, take 5 mL twice daily";
+    const parsed = parseSig(source);
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const course = importCanonicalCourse(JSON.parse(JSON.stringify(input)));
+      const rows = projectCanonicalCourse(course).fhir;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 5, unit: "mL" });
+      expect(rows[0].method?.text).toBe("Take");
+      expect(rows[0].route?.text).toBe("by mouth");
+      expect(rows[0].timing?.repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+      const actions = course.stages[0].administrations[0].syntax!.instructionGraph!.actions;
+      expect(actions.map(action => action.predicate.lemma)).toEqual(["shake", "measure"]);
+      expect(actions[0].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "activity", relation: "before", text: "use" })
+      ]));
+      expect(actions[1].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "amount", quantity: { value: 10, unit: "mL" } }),
+        expect.objectContaining({ role: "material", relation: "with", text: "an oral syringe" })
+      ]));
+    }
+  });
+
   it("keeps the old and new patches on their own procedures and the cadence on the application", () => {
     const source = "Remove old patch, apply new patch to clean dry hairless skin twice weekly; rotate sites";
     const parsed = parseSig(source);
