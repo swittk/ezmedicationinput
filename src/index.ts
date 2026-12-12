@@ -1480,6 +1480,12 @@ export function formatSigBatch(
         member.predicate && member.syntax?.instructionGraph?.relations?.some(relation=>relation.targetBindingComplete)))
       return formatCanonicalCourse(course,style,options);
   }
+  // After group classification a single row needs neither a separator nor
+  // sentence detection. Preserve custom whitespace except for a blank result.
+  if (dosages.length === 1) {
+    const value = formatSig(dosages[0], style, options);
+    return value.trim() ? value : "";
+  }
   const text:string[]=[];
   let completeSentences=style==="long"&&options?.separator===undefined;
   for(const dosage of dosages){

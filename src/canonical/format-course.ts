@@ -1297,6 +1297,60 @@ function formatCanonicalBase(
     formatCanonicalBaseNative(a, target, options, clause, env, source, authored, deferredDirections));
 }
 
+/** The main clause already owns an ordinary scalar dose. Only separate
+ * labels and distinct range endpoints need a second dose presentation. */
+function appendSeparateAmounts(
+  ranges: string[], a: CanonicalAdministration, clause: CanonicalSigClause,
+  displayClause: CanonicalSigClause, primaryAmount: CanonicalAmount | undefined,
+  style: "short" | "long", env: CourseFormatEnvironment,
+  formatDose: ReturnType<typeof resolveSigDoseFormatter>
+): void {
+  const words = env.words;
+  const labelled = !primaryAmount;
+  // Target count is independent of quantity scope. Labelled discrete amounts
+  // can be per-target; metric/biologic totals do not become per-target doses.
+  const targetScope: SigDoseScope | undefined = a.doseAllocation !== "total" &&
+    a.targetCount !== undefined && a.targetCount > 1 &&
+    a.amounts?.length && (labelled || !displayClause.dose) ? {
+      targetCount: a.targetCount,
+      site: resolveBodySitePhrase(clause.site?.text ?? clause.site?.coding?.display ?? "")?.definition
+    } : undefined;
+  for (let index = 0; index < (a.amounts?.length ?? 0); index++) {
+    const amount = a.amounts![index];
+    const scope = targetScope && (amount.quantity ? usesTargetScope(amount.quantity) :
+      amount.range && (amount.range.low?.value === undefined || usesTargetScope(amount.range.low)) &&
+        (amount.range.high?.value === undefined || usesTargetScope(amount.range.high))) ? targetScope : undefined;
+    // One untyped or ordered dose appears in the primary clause. Multiple
+    // entries and other roles remain complete, labelled native amounts.
+    if (labelled && amount.quantity) {
+      const unit = measureUnitTranslation(amount.quantity, env.locale) ??
+        amount.quantity.unit ?? getDoseQuantityUnit(amount.quantity);
+      const fallback = (amount.quantity.value === undefined ? words.unspecified
+        : (getQuantityComparator(amount.quantity) ?? "") + amount.quantity.value) + (unit ? " " + unit : "");
+      const dose = amount.quantity.value !== undefined
+        ? { value: amount.quantity.value, unit, comparator: getQuantityComparator(amount.quantity) } : fallback;
+      ranges.push(amountLabel(amount, "dose", words, env.locale, amount === primaryAmount) +
+        (formatDose.call(env.localization, dose, style, scope) ??
+          resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? fallback));
+    }
+    if (amount.range && (labelled || doseRangeNeedsEndpointPreview(amount.range, env.locale))) {
+      const text = rateRangePreview(amount.range, env.locale, style, env.localization);
+      if (text) {
+        let dose: CanonicalDoseExpr | string = text;
+        if (!doseRangeNeedsEndpointPreview(amount.range, env.locale)) {
+          const low = amount.range.low?.value !== undefined ? amount.range.low : undefined;
+          const high = amount.range.high?.value !== undefined ? amount.range.high : undefined;
+          const unit = measureUnitTranslation(low, env.locale) || low?.unit || getDoseQuantityUnit(low) ||
+            measureUnitTranslation(high, env.locale) || high?.unit || getDoseQuantityUnit(high) || undefined;
+          dose = { range: { low: amount.range.low?.value, high: amount.range.high?.value }, unit };
+        }
+        ranges.push(amountLabel(amount, "dose", words, env.locale, amount === primaryAmount) + (formatDose.call(env.localization, dose, style, scope) ??
+          resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? text));
+      }
+    }
+  }
+}
+
 function formatCanonicalBaseNative(
   a: CanonicalAdministration,
   style: "short" | "long",
@@ -1395,7 +1449,7 @@ function formatCanonicalBaseNative(
     displayClause = { ...displayClause, instructionGraph: undefined, additionalInstructions: undefined };
   const authoredPrimary = partialAuthoredDirections && sourceOwnsPrimary && (!deferredDirections || hasPrimaryQualifiers)
     ? selectedText : undefined;
-  const ranges: string[] = [];
+  let ranges: string[] | undefined;
   const primaryAmount = primaryAdministrationAmount(a);
   // The callback owns the shared numeric range. Only its native display
   // delegates distinct labels to the endpoint renderer below.
@@ -1413,53 +1467,13 @@ function formatCanonicalBaseNative(
     ? undefined : suppliedAmountRoleWording(primaryRole, env.locale);
   const primaryRoleText = roleOnPair ? undefined : orderedRole
     ? independentAmountRoleText(primaryRole, orderedRole, selectedRoleText) : selectedRoleText;
-  if (primaryRoleText) ranges.push(primaryRoleText);
-  // Target count is independent of quantity scope. Labelled discrete amounts
-  // can be per-target; metric/biologic totals do not become per-target doses.
-  const targetScope: SigDoseScope | undefined = a.doseAllocation !== "total" &&
-    a.targetCount !== undefined && a.targetCount > 1 &&
-    a.amounts?.length && (labelled || !displayClause.dose) ? {
-      targetCount: a.targetCount,
-      site: resolveBodySitePhrase(clause.site?.text ?? clause.site?.coding?.display ?? "")?.definition
-    } : undefined;
+  if (primaryRoleText) ranges = [primaryRoleText];
   const formatDose = resolveSigDoseFormatter(env.localization);
-  for (let index = 0; index < (a.amounts?.length ?? 0); index++) {
-    const amount = a.amounts![index];
-    const scope = targetScope && (amount.quantity ? usesTargetScope(amount.quantity) :
-      amount.range && (amount.range.low?.value === undefined || usesTargetScope(amount.range.low)) &&
-        (amount.range.high?.value === undefined || usesTargetScope(amount.range.high))) ? targetScope : undefined;
-    // One untyped or ordered dose appears in the primary clause. Multiple
-    // entries and other roles remain complete, labelled native amounts.
-    if (labelled && amount.quantity) {
-      const unit = measureUnitTranslation(amount.quantity, env.locale) ??
-        amount.quantity.unit ?? getDoseQuantityUnit(amount.quantity);
-      const fallback = (amount.quantity.value === undefined ? words.unspecified
-        : (getQuantityComparator(amount.quantity) ?? "") + amount.quantity.value) + (unit ? " " + unit : "");
-      const dose = amount.quantity.value !== undefined
-        ? { value: amount.quantity.value, unit, comparator: getQuantityComparator(amount.quantity) } : fallback;
-      ranges.push(amountLabel(amount, "dose", words, env.locale, amount === primaryAmount) +
-        (formatDose.call(env.localization, dose, style, scope) ??
-          resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? fallback));
-    }
-    if (amount.range && (labelled || doseRangeNeedsEndpointPreview(amount.range, env.locale))) {
-      const text = rateRangePreview(amount.range, env.locale, style, env.localization);
-      if (text) {
-        let dose: CanonicalDoseExpr | string = text;
-        if (!doseRangeNeedsEndpointPreview(amount.range, env.locale)) {
-          const low = amount.range.low?.value !== undefined ? amount.range.low : undefined;
-          const high = amount.range.high?.value !== undefined ? amount.range.high : undefined;
-          const unit = measureUnitTranslation(low, env.locale) || low?.unit || getDoseQuantityUnit(low) ||
-            measureUnitTranslation(high, env.locale) || high?.unit || getDoseQuantityUnit(high) || undefined;
-          dose = { range: { low: amount.range.low?.value, high: amount.range.high?.value }, unit };
-        }
-        ranges.push(amountLabel(amount, "dose", words, env.locale, amount === primaryAmount) + (formatDose.call(env.localization, dose, style, scope) ??
-          resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? text));
-      }
-    }
-  }
+  if (labelled || primaryAmount?.range)
+    appendSeparateAmounts(ranges ??= [], a, clause, displayClause, primaryAmount, style, env, formatDose);
   let primaryDirections = deferredDirections?.current ? deferredDirections
     : authoredPrimary && hasPrimaryQualifiers ? deferredDirections ?? {} : undefined;
-  if (ranges.length) primaryDirections = {
+  if (ranges?.length) primaryDirections = {
     ...primaryDirections,
     current: joinGeneratedClauses(primaryDirections?.current ? [primaryDirections.current, ...ranges] : ranges)
   };

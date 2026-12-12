@@ -377,6 +377,7 @@ interface AdviceCodingRuleSource {
 
 interface AdviceCodingRule {
   id: string;
+  composition?: "mixed" | "only";
   definition: AdditionalInstructionDefinition;
   eventAlternativeWording?: Pick<AdditionalInstructionDefinition, "text" | "i18n">;
   frames: AdviceFrameTemplate[];
@@ -760,6 +761,8 @@ function buildAdviceCodingRule(source: AdviceCodingRuleSource): AdviceCodingRule
   }
   const rule: AdviceCodingRule = {
     id: source.id,
+    composition: adviceMatcherRequiresComposedFrames(matcher)
+      ? adviceMatcherHasPositiveLexicalEvidence(matcher) ? "mixed" : "only" : undefined,
     definition: createDefinitionFromSource(source.definition),
     frames,
     matcher
@@ -772,6 +775,8 @@ function buildAdviceCodingRule(source: AdviceCodingRuleSource): AdviceCodingRule
 }
 
 const ADDITIONAL_INSTRUCTION_RULES: AdviceCodingRule[] = [];
+const COMPOSED_ADVICE_RULES: AdviceCodingRule[] = [];
+const REGISTERED_ADVICE_BY_SYSTEM = new Map<string, Map<string, AdviceCodingRule>>();
 const REGISTERED_ADVICE_BY_TEXT = new Map<string, AdviceCodingRule>();
 const REGISTERED_ADVICE_BY_EVENT_ALTERNATIVE = new Map<string, AdviceCodingRule>();
 
@@ -793,6 +798,15 @@ function registerAdviceTexts(rule: AdviceCodingRule, matcher: AdviceMatcher): vo
 for (const sourceRule of ADVICE_RULES.rules) {
   const rule = buildAdviceCodingRule(sourceRule);
   ADDITIONAL_INSTRUCTION_RULES.push(rule);
+  // Preserve declaration order for both the composed matcher and the first
+  // exact system/code match. A mixed lexical and frame rule still participates.
+  if (rule.composition) COMPOSED_ADVICE_RULES.push(rule);
+  const coding = rule.definition.coding;
+  if (coding?.system !== undefined && coding.code !== undefined) {
+    let system = REGISTERED_ADVICE_BY_SYSTEM.get(coding.system);
+    if (!system) REGISTERED_ADVICE_BY_SYSTEM.set(coding.system, system = new Map());
+    if (!system.has(coding.code)) system.set(coding.code, rule);
+  }
   registerAdviceTexts(rule, rule.matcher);
   if (sourceRule.eventAlternative) {
     const { first, second } = sourceRule.eventAlternative;
@@ -1095,14 +1109,16 @@ export function matchComposedAdviceCodings(
   frames: readonly AdviceFrame[], locale?: string
 ): AdditionalInstructionDefinition[] {
   if (!frames.length) return [];
-  return ADDITIONAL_INSTRUCTION_RULES
-    .filter((rule) => adviceMatcherRequiresComposedFrames(rule.matcher) &&
-      matchesAdviceMatcher(frames, "", rule.matcher, undefined, locale))
-    .map((rule) => ({
+  const results: AdditionalInstructionDefinition[] = [];
+  for (const rule of COMPOSED_ADVICE_RULES) {
+    if (!matchesAdviceMatcher(frames, "", rule.matcher, undefined, locale)) continue;
+    results.push({
       ...rule.definition,
       coding: rule.definition.coding ? { ...rule.definition.coding } : undefined,
       i18n: rule.definition.i18n ? { ...rule.definition.i18n } : undefined
-    }));
+    });
+  }
+  return results;
 }
 
 /** A rule may be licensed by an exact lexical constituent OR composed frames.
@@ -1132,8 +1148,7 @@ export function composedAdviceCodingDefinition(
   code: string
 ): AdditionalInstructionDefinition | undefined {
   const rule = findRuleByCoding(system, code);
-  return rule && adviceMatcherRequiresComposedFrames(rule.matcher) &&
-    !adviceMatcherHasPositiveLexicalEvidence(rule.matcher) ? rule.definition : undefined;
+  return rule?.composition === "only" ? rule.definition : undefined;
 }
 
 /** Retain the selected occurrences whose complete qualifiers are represented by
@@ -1199,17 +1214,7 @@ export function localizedStockGuardClause(
 }
 
 function findRuleByCoding(system: string, code: string): AdviceCodingRule | undefined {
-  for (let index = 0; index < ADDITIONAL_INSTRUCTION_RULES.length; index++) {
-    const rule = ADDITIONAL_INSTRUCTION_RULES[index];
-    if (rule.definition.coding?.system !== system) {
-      continue;
-    }
-    if (rule.definition.coding?.code !== code) {
-      continue;
-    }
-    return rule;
-  }
-  return undefined;
+  return REGISTERED_ADVICE_BY_SYSTEM.get(system)?.get(code);
 }
 
 /**

@@ -1558,22 +1558,24 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     return clause.instructionGraph.sourceText.trim();
   }
   if (!hasCanonicalAdministration) {
-    const parts = [formatPatientInstructionSentence(preGraphInstruction, false),
-      formatPatientInstructionSentence(graphInstruction, false), fallbackPatientInstruction]
-      .filter((value): value is string => Boolean(value));
+    const leading = formatPatientInstructionSentence(preGraphInstruction, false);
+    const main = formatPatientInstructionSentence(graphInstruction, false);
+    let directions = leading ?? "";
+    if (main) directions += (directions ? " " : "") + main;
+    if (fallbackPatientInstruction) directions += (directions ? " " : "") + fallbackPatientInstruction;
     if (deferredDirections?.current || authoredPrimary || condition || hasCalendarQualifiers) {
       const primary = composeNativePrimaryDirections(
         authoredPrimary ? "" : verb, authoredPrimary, condition, words, deferredDirections, clause, conditionLocale);
-      parts.unshift(parts.length ? formatPatientInstructionSentence(primary)! : primary);
+      directions = directions ? (formatPatientInstructionSentence(primary) ?? "") + " " + directions : primary;
     }
-    return parts.join(" ").trim() || `${verb}.`;
+    return directions.trim() || `${verb}.`;
   }
   // Graph and additional-instruction previews already own complete wording.
   // Only the separate unstructured patient fallback may add an implicit verb.
   const patientInstruction = postFlowsFromAdministration
     ? undefined : formatPatientInstructionSentence(graphInstruction, false);
-  const trailingInstructionText = [patientInstruction, fallbackPatientInstruction]
-    .filter(Boolean).join(" ").trim() || undefined;
+  const trailingInstructionText = patientInstruction && fallbackPatientInstruction
+    ? patientInstruction + " " + fallbackPatientInstruction : patientInstruction ?? fallbackPatientInstruction;
   const leadingInstructionText = preFlowsIntoAdministration
     ? undefined
     : preGraphInstruction

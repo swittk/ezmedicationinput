@@ -700,9 +700,6 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     result.sourceHasStructuredEvents = a.provenance.sourceHasStructuredEvents;
   if (a.provenance?.sourceHasStructuredSite !== undefined)
     result.sourceHasStructuredSite = a.provenance.sourceHasStructuredSite;
-  const r=a.schedule?.recurrence;
-  const length=r?.courseLength??a.anchoredLength?.quantity;
-  const range=r?.courseLengthRange??a.anchoredLength?.range;
   // A single untyped or ordered amount supplies the compact dose. Native
   // role coding remains complete; multiple amounts keep independent labels.
   const value=primaryAdministrationAmount(a);
@@ -733,77 +730,7 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   }else result.dose=undefined;
   if (result.dose && a.doseAllocation !== undefined) result.dose.allocation = a.doseAllocation;
   if(a.schedule){
-    type ClauseSchedule = NonNullable<CanonicalSigClause["schedule"]>;
-    const duration = length ?? (range?.low?.value !== undefined ? range.low : range?.high);
-    const durationUnit = getQuantityDurationUnit(duration);
-    const durationMaxUnit = getQuantityDurationUnit(range?.high);
-    let limits:NonNullable<ClauseSchedule["maxDosePerPeriod"]>|undefined;
-    let administrationLimits: ClauseSchedule["maxDosePerAdministration"];
-    // Incomplete quantities remain native limits and part of the default preview;
-    // the compact callback fields describe only supplied numeric values.
-    for(const limit of a.limits??[]){
-      if (limit.scope === "administration" && limit.amount?.value !== undefined) {
-        (administrationLimits ??= []).push({ amount: limit.amount.value, unit: limit.amount.unit ?? limit.amount.code ?? "",
-          amountComparator: limit.amount.comparator });
-      }
-      if(limit.scope!=="period"||limit.amount?.value===undefined||limit.period?.value===undefined)continue;
-      (limits??=[]).push({amount:limit.amount.value,unit:limit.amount.unit??limit.amount.code??"",
-        amountComparator:limit.amount.comparator,period:limit.period.value,
-        periodUnit:(getQuantityDurationUnit(limit.period)??limit.period.code??limit.period.unit) as NonNullable<ClauseSchedule["periodUnit"]>,periodComparator:limit.period.comparator});
-    }
-    const coding = preferredTimingCoding(a.schedule);
-    const displayOnly = !coding && a.schedule.code?.text === undefined ? codeLessTimingDisplay(a.schedule) : undefined;
-    const literalTimingText = coding ? !isPreviewTimingCoding(coding) : displayOnly !== undefined;
-    // Keep the fixed fields together, including own properties whose value is undefined.
-    const fields: ClauseSchedule = {
-      count: r?.count, countMax: r?.countMax,
-      frequency: r?.frequency, frequencyMax: r?.frequencyMax,
-      period: r?.period, periodMax: r?.periodMax, periodUnit: r?.periodUnit,
-      administrationDuration: r?.occurrenceDuration, administrationDurationMax: r?.occurrenceDurationMax,
-      administrationDurationUnit: r?.occurrenceDurationUnit,
-      administrationDurationComparator: r?.occurrenceDurationComparator,
-      administrationDurationRange: r?.occurrenceDurationRange,
-      duration: length?.value ?? range?.low?.value, durationMax: range?.high?.value,
-      durationIsRange: range ? true : undefined, durationUnit, durationMaxUnit,
-      durationUnitLabel: duration?.unit ?? (!durationUnit ? duration?.code : undefined),
-      durationMaxUnitLabel: range?.high?.unit ?? (!durationMaxUnit ? range?.high?.code : undefined),
-      durationComparator: length?.comparator ?? range?.low?.comparator,
-      durationMaxComparator: range?.high?.comparator,
-      boundsStart: r?.calendarWindow?.start, boundsEnd: r?.calendarWindow?.end,
-      timeOfDay: r?.clocks, when: r?.anchors, dayOfWeek: r?.dayOfWeek,
-      dayOfMonth: r?.monthDays, weekdayOrdinal: r?.weekdayOrdinal as ClauseSchedule["weekdayOrdinal"],
-      activityTiming: r?.activityTiming, eventWindow: r?.eventWindow, clockWindow: r?.clockWindow,
-      occurrenceCap: r?.occurrenceCap, offset: r?.offset, offsetMin: r?.offsetMin, offsetMax: r?.offsetMax,
-      administrationOffsetMinutes: a.delayMinutes, cycleDayConstraint: a.cycleDays,
-      maxDosePerPeriod: limits,
-      timingCode: literalTimingText ? undefined : timingCodeMeaning(coding) ?? a.schedule.code?.text,
-      timingText: coding
-        ? a.schedule.code?.text ?? (literalTimingText ? coding.display ?? coding.code : undefined)
-        : displayOnly,
-      timingTextIsLiteral: literalTimingText ? true : undefined
-    };
-    const calendar = a.schedule.explicitEvents?.length || base?.schedule?.calendarEvents;
-    let schedule = fields;
-    if (r?.sharedCount || r?.frequencyWithinDay || calendar || administrationLimits) {
-      // Conditional fields belong at their original positions for provider callbacks.
-      schedule = Object.assign({}, base?.schedule);
-      const copy = <K extends keyof ClauseSchedule>(key: K) => { schedule[key] = fields[key]; };
-      for (const key of Object.keys(fields) as (keyof ClauseSchedule)[]) {
-        copy(key);
-        if (key === "countMax" && r?.sharedCount) schedule.sharedCount = r.sharedCount;
-        if (key === "frequencyMax" && r?.frequencyWithinDay) schedule.frequencyWithinDay = true;
-        if (key === "boundsEnd" && calendar) schedule.calendarEvents = calendarEventsForAdministration(a);
-        if (key === "maxDosePerPeriod" && administrationLimits) schedule.maxDosePerAdministration = administrationLimits;
-      }
-    } else if (base?.schedule) {
-      schedule = Object.assign({}, base.schedule, fields);
-    }
-    if (base?.schedule) {
-      if (!r?.sharedCount && schedule.sharedCount) delete schedule.sharedCount;
-      if (!r?.frequencyWithinDay && schedule.frequencyWithinDay) delete schedule.frequencyWithinDay;
-      if (!administrationLimits) delete schedule.maxDosePerAdministration;
-    }
-    result.schedule = schedule;
+    result.schedule = scheduleForAdministration(a, a.schedule);
   } else {
     // Cycle eligibility is a modifier in its own right, even without a Timing.
     result.schedule = a.delayMinutes !== undefined ? { administrationOffsetMinutes: a.delayMinutes } : undefined;
@@ -826,22 +753,8 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     result.prn=base?.prn?Object.assign({},base.prn):{enabled:true};
     result.prn.enabled=true;
   } else result.prn=base?.prn;
-  if (result.prn && a.provenance?.sourceTextVerified === false) {
-    const prn = result.prn;
-    let reasons = prn.reasons;
-    for (let index = 0; index < (prn.reasons?.length ?? 0); index++) {
-      const original = prn.reasons![index], current = prnReasonForDisplay(original)!;
-      if (current === original) continue;
-      if (reasons === prn.reasons) reasons = prn.reasons!.slice();
-      reasons![index] = current;
-    }
-    const reason = prn.reason === prn.reasons?.[0] ? reasons?.[0] : prnReasonForDisplay(prn.reason);
-    if (reason !== prn.reason || reasons !== prn.reasons) {
-      result.prn = Object.assign({}, prn);
-      result.prn.reason = reason;
-      result.prn.reasons = reasons;
-    }
-  }
+  if (result.prn && a.provenance?.sourceTextVerified === false)
+    result.prn = reconciledPreviewReasons(result.prn);
   const routeCode = routeCodeFromCodings(a.route?.coding);
   if(a.route){
     const routeDisplay = routeDisplayForFormat(a.route, routeCode,
@@ -855,6 +768,107 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     result.route.text=routeText;
     if (codingDisplay !== undefined) result.route.codingDisplay=codingDisplay;
   }else result.route=undefined;
+  if (a.target || a.siteReference || a.siteSpatialRelation) applyAdministrationSite(result, a, options);
+  else result.site = undefined;
+  const methodCode=selectMedicationInstructionMethodCoding(a.method?.coding, options);
+  if(a.method){
+    const liveMethod={text:a.method.text,coding:methodCode};
+    const text=resolveMedicationInstructionActionForMethod(liveMethod, options)?.display ??
+      a.method.text ?? methodCode?.display ?? a.method.coding?.find(coding => coding.display)?.display;
+    const same=text===base?.method?.text&&methodCode?.code===base?.method?.coding?.code;
+    result.method=same&&base?.method?Object.assign({},base.method):{};
+    result.method.text=text;
+    if(methodCode)result.method.coding=methodCode;
+  }else result.method=undefined;
+  return result;
+}
+
+/** Recover the display recurrence only for a member that supplies timing.
+ * Leave the no-Timing delay and cycle-day modifiers with the caller. */
+function scheduleForAdministration(
+  a: CanonicalAdministration, timing: NonNullable<CanonicalAdministration["schedule"]>
+): NonNullable<CanonicalSigClause["schedule"]> {
+  const base = a.syntax;
+  const r=timing.recurrence;
+  const length=r?.courseLength??a.anchoredLength?.quantity;
+  const range=r?.courseLengthRange??a.anchoredLength?.range;
+  type ClauseSchedule = NonNullable<CanonicalSigClause["schedule"]>;
+  const duration = length ?? (range?.low?.value !== undefined ? range.low : range?.high);
+  const durationUnit = getQuantityDurationUnit(duration);
+  const durationMaxUnit = getQuantityDurationUnit(range?.high);
+  let limits:NonNullable<ClauseSchedule["maxDosePerPeriod"]>|undefined;
+  let administrationLimits: ClauseSchedule["maxDosePerAdministration"];
+  // Incomplete quantities remain native limits and part of the default preview;
+  // the compact callback fields describe only supplied numeric values.
+  for(const limit of a.limits??[]){
+    if (limit.scope === "administration" && limit.amount?.value !== undefined) {
+      (administrationLimits ??= []).push({ amount: limit.amount.value, unit: limit.amount.unit ?? limit.amount.code ?? "",
+        amountComparator: limit.amount.comparator });
+    }
+    if(limit.scope!=="period"||limit.amount?.value===undefined||limit.period?.value===undefined)continue;
+    (limits??=[]).push({amount:limit.amount.value,unit:limit.amount.unit??limit.amount.code??"",
+      amountComparator:limit.amount.comparator,period:limit.period.value,
+      periodUnit:(getQuantityDurationUnit(limit.period)??limit.period.code??limit.period.unit) as NonNullable<ClauseSchedule["periodUnit"]>,periodComparator:limit.period.comparator});
+  }
+  const coding = preferredTimingCoding(timing);
+  const displayOnly = !coding && timing.code?.text === undefined ? codeLessTimingDisplay(timing) : undefined;
+  const literalTimingText = coding ? !isPreviewTimingCoding(coding) : displayOnly !== undefined;
+  // Keep the fixed fields together, including own properties whose value is undefined.
+  const fields: ClauseSchedule = {
+    count: r?.count, countMax: r?.countMax,
+    frequency: r?.frequency, frequencyMax: r?.frequencyMax,
+    period: r?.period, periodMax: r?.periodMax, periodUnit: r?.periodUnit,
+    administrationDuration: r?.occurrenceDuration, administrationDurationMax: r?.occurrenceDurationMax,
+    administrationDurationUnit: r?.occurrenceDurationUnit,
+    administrationDurationComparator: r?.occurrenceDurationComparator,
+    administrationDurationRange: r?.occurrenceDurationRange,
+    duration: length?.value ?? range?.low?.value, durationMax: range?.high?.value,
+    durationIsRange: range ? true : undefined, durationUnit, durationMaxUnit,
+    durationUnitLabel: duration?.unit ?? (!durationUnit ? duration?.code : undefined),
+    durationMaxUnitLabel: range?.high?.unit ?? (!durationMaxUnit ? range?.high?.code : undefined),
+    durationComparator: length?.comparator ?? range?.low?.comparator,
+    durationMaxComparator: range?.high?.comparator,
+    boundsStart: r?.calendarWindow?.start, boundsEnd: r?.calendarWindow?.end,
+    timeOfDay: r?.clocks, when: r?.anchors, dayOfWeek: r?.dayOfWeek,
+    dayOfMonth: r?.monthDays, weekdayOrdinal: r?.weekdayOrdinal as ClauseSchedule["weekdayOrdinal"],
+    activityTiming: r?.activityTiming, eventWindow: r?.eventWindow, clockWindow: r?.clockWindow,
+    occurrenceCap: r?.occurrenceCap, offset: r?.offset, offsetMin: r?.offsetMin, offsetMax: r?.offsetMax,
+    administrationOffsetMinutes: a.delayMinutes, cycleDayConstraint: a.cycleDays,
+    maxDosePerPeriod: limits,
+    timingCode: literalTimingText ? undefined : timingCodeMeaning(coding) ?? timing.code?.text,
+    timingText: coding
+      ? timing.code?.text ?? (literalTimingText ? coding.display ?? coding.code : undefined)
+      : displayOnly,
+    timingTextIsLiteral: literalTimingText ? true : undefined
+  };
+  const calendar = timing.explicitEvents?.length || base?.schedule?.calendarEvents;
+  let schedule = fields;
+  if (r?.sharedCount || r?.frequencyWithinDay || calendar || administrationLimits) {
+    // Conditional fields belong at their original positions for provider callbacks.
+    schedule = Object.assign({}, base?.schedule);
+    const copy = <K extends keyof ClauseSchedule>(key: K) => { schedule[key] = fields[key]; };
+    for (const key of Object.keys(fields) as (keyof ClauseSchedule)[]) {
+      copy(key);
+      if (key === "countMax" && r?.sharedCount) schedule.sharedCount = r.sharedCount;
+      if (key === "frequencyMax" && r?.frequencyWithinDay) schedule.frequencyWithinDay = true;
+      if (key === "boundsEnd" && calendar) schedule.calendarEvents = calendarEventsForAdministration(a);
+      if (key === "maxDosePerPeriod" && administrationLimits) schedule.maxDosePerAdministration = administrationLimits;
+    }
+  } else if (base?.schedule) {
+    schedule = Object.assign({}, base.schedule, fields);
+  }
+  if (base?.schedule) {
+    if (!r?.sharedCount && schedule.sharedCount) delete schedule.sharedCount;
+    if (!r?.frequencyWithinDay && schedule.frequencyWithinDay) delete schedule.frequencyWithinDay;
+    if (!administrationLimits) delete schedule.maxDosePerAdministration;
+  }
+  return schedule;
+}
+
+function applyAdministrationSite(
+  result: CanonicalSigClause, a: CanonicalAdministration, options?: ParseOptions
+): void {
+  const base = a.syntax;
   // Retain the complete concept while sharing the interchange site selector.
   const targetCode = selectPreferredSiteCoding(a.target);
   const siteReference = a.siteReference as (typeof a.siteReference & { _display?: FhirR6PrimitiveElement });
@@ -893,17 +907,21 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
   };
   else result.site=undefined;
   if (a.siteSpatialRelation) (result.site ??= {}).spatialRelation = a.siteSpatialRelation;
-  const methodCode=selectMedicationInstructionMethodCoding(a.method?.coding, options);
-  if(a.method){
-    const liveMethod={text:a.method.text,coding:methodCode};
-    const text=resolveMedicationInstructionActionForMethod(liveMethod, options)?.display ??
-      a.method.text ?? methodCode?.display ?? a.method.coding?.find(coding => coding.display)?.display;
-    const same=text===base?.method?.text&&methodCode?.code===base?.method?.coding?.code;
-    result.method=same&&base?.method?Object.assign({},base.method):{};
-    result.method.text=text;
-    if(methodCode)result.method.coding=methodCode;
-  }else result.method=undefined;
-  return result;
+}
+
+function reconciledPreviewReasons(
+  prn: NonNullable<CanonicalSigClause["prn"]>
+): NonNullable<CanonicalSigClause["prn"]> {
+  let reasons = prn.reasons;
+  for (let index = 0; index < (prn.reasons?.length ?? 0); index++) {
+    const original = prn.reasons![index], current = prnReasonForDisplay(original)!;
+    if (current === original) continue;
+    if (reasons === prn.reasons) reasons = prn.reasons!.slice();
+    reasons![index] = current;
+  }
+  const reason = prn.reason === prn.reasons?.[0] ? reasons?.[0] : prnReasonForDisplay(prn.reason);
+  return reason === prn.reason && reasons === prn.reasons
+    ? prn : Object.assign({}, prn, { reason, reasons });
 }
 
 /** Compose the already-scoped administrations into a single clinical course.
