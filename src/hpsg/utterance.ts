@@ -869,6 +869,11 @@ function utterance(sign: HpsgSign): HpsgUtterance {
   }
   return { members: [selected], links: [], ...(adjuncts.length ? { adjuncts } : {}) };
 }
+function memberWithSynsem(original: HpsgSign, synsem: HpsgSynsem): HpsgSign {
+  return synsem === original.synsem ? original : { ...original, synsem,
+    fs: { ...original.fs, features: { ...original.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+}
+
 function changedMember(
   prior: HpsgUtteranceMember, synsem: HpsgSynsem, sign?: HpsgSign,
   phase = prior.phase, choice = prior.choice
@@ -876,8 +881,7 @@ function changedMember(
   if (synsem === prior.synsem && phase === prior.phase && choice === prior.choice && !sign) return prior;
   const original = sign ?? memberSigns.get(prior)!;
   const value = { ...prior, synsem, phase, ...(choice ? { choice } : {}) };
-  memberSigns.set(value, synsem === original.synsem ? original : { ...original, synsem,
-    fs: { ...original.fs, features: { ...original.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } });
+  memberSigns.set(value, memberWithSynsem(original, synsem));
   return value;
 }
 /** Defaults discharge each selected clause's existing valence, never a second parse. */
@@ -4501,7 +4505,7 @@ function linkedCalendarScope(value: HpsgUtterance, adjunct: HpsgSign): HpsgUtter
 type DelimiterRule = `hpsg.cx.utterance.${string}`;
 
 interface SelectedDaughter {
-  operation: "scope" | DelimiterRule | "reference";
+  operation: "scope" | DelimiterRule | "reference" | "recipient";
   flags: number;
   revision: number;
   sign: HpsgSign | undefined;
@@ -4532,7 +4536,10 @@ function selectedDaughter(context: HpsgClauseContext, left: HpsgSign, right: Hps
   const sign = compose();
   if (reads === providerReads && revision === providerRevision) {
     const entry = { operation, flags, revision, sign };
-    if (selections) selections.push(entry);
+    // A recipient may just have established its underlying scope
+    // deduction for the same two signs.
+    const existing = selections ?? index.get(right);
+    if (existing) existing.push(entry);
     else index.set(right, [entry]);
   }
   return sign;
@@ -8679,6 +8686,24 @@ function measuredManipulationTarget(
   return recipient;
 }
 
+/** The utterance owns the shared predicate. A recipient keeps its own
+ * span and the selected evidence for later joins in every parent. */
+function scopedRecipient(
+  original: HpsgSign, adjunct: HpsgSign, selected: HpsgSign | undefined
+): HpsgSign | undefined {
+  if (!selected || !closed(selected)) return undefined;
+  const synsem = selected.synsem.cont.clinicalAdjunct
+    ? Object.assign({}, selected.synsem, {
+        cont: Object.assign({}, selected.synsem.cont, {
+          clinicalAdjunct: Object.assign({}, selected.synsem.cont.clinicalAdjunct, {
+            localRanges: localRangesOutsideSharedPredicate(original, adjunct)
+          })
+        })
+      })
+    : selected.synsem;
+  return memberWithSynsem({ ...original, evidence: selected.evidence }, synsem);
+}
+
 function extendSelectedScope(
   members: HpsgUtteranceMember[], scope: HpsgUtteranceAdjunct,
   from: number, to: number, context: HpsgClauseContext
@@ -8775,22 +8800,14 @@ function extendSelectedScope(
     // Late left siblings need the selected target daughter as well as the
     // predicate. An empty target list would retain advice without its guard.
     if (pairedSite && !eventCalendarTargetMatches(pairedSite, members[index], false, adjunct.synsem)) continue;
-    const selected = targets ? inheritCalendarAdjunct(original, adjunct, targets, context)
-      : pairedSite ? composeAdjunct(original, adjunct, context, "left", [pairedSite], false, false, false, true)
-      : composeSharedAdjunct(original, adjunct, context);
-    if (!selected || !closed(selected)) return undefined;
-    const synsem = selected.synsem.cont.clinicalAdjunct
-      ? Object.assign({}, selected.synsem, {
-          cont: Object.assign({}, selected.synsem.cont, {
-            clinicalAdjunct: Object.assign({}, selected.synsem.cont.clinicalAdjunct, {
-              localRanges: localRangesOutsideSharedPredicate(original, adjunct)
-            })
-          })
-        })
-      : selected.synsem;
-    // The shared daughter belongs to the utterance adjunct. Keep this
-    // clause's actual constituent extent for subsequent reference composition.
-    members[index] = changedMember(members[index], synsem, Object.assign({}, original, { evidence: selected.evidence }));
+    const recipient = targets
+      ? scopedRecipient(original, adjunct, inheritCalendarAdjunct(original, adjunct, targets, context))
+      : pairedSite
+        ? scopedRecipient(original, adjunct, composeAdjunct(original, adjunct, context, "left", [pairedSite], false, false, false, true))
+        : selectedDaughter(context, original, adjunct, "recipient", 0, () =>
+            scopedRecipient(original, adjunct, composeSharedAdjunct(original, adjunct, context)));
+    if (!recipient) return undefined;
+    members[index] = changedMember(members[index], recipient.synsem, recipient);
   }
   return movedScope(scope, from, to);
 }
