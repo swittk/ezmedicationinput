@@ -177,7 +177,16 @@ function indicatedRepeatOperand(s: HpsgSynsem, action: AdviceFrame, end: number)
       action.span.end <= range.start && range.end <= end));
 }
 
-/** A guarded Repeat or one with an independently timed Object can
+/** A selected recurrence closes its own procedure's Time domain. */
+function timedRepeatProcedure(value: HpsgSynsem): boolean {
+  const actions = value.valence.instructionActions;
+  if (actions?.length !== 1 || value.head.dose && value.head.dose.attachmentClass !== "procedure") return false;
+  const frame = actions[0];
+  return timedNominalRepeat(frame) || !!selectedPrnRepeatTime(frame) ||
+    frame.args.some(isCadenceArgument) && !!postposedRepeatGuard(value, frame);
+}
+
+/** A guarded Repeat or one with a locally timed nominal can
  * supply a choice branch. Neither inherits the other branch's Dose
  * or calendar. */
 function repeatChoiceOperand(sign: HpsgSign, allowGuard = true): boolean {
@@ -192,7 +201,9 @@ function repeatChoiceOperand(sign: HpsgSign, allowGuard = true): boolean {
   let end = frame.span.end;
   if (cont.condition || cont.scopedAdministrations?.length ||
       !selectedPrnRepeatTime(frame) && !timedNominalRepeat(frame)) {
-    const guard = allowGuard && postposedRepeatGuard(sign.synsem, frame);
+    // A leading Repeat with its own cadence closes at its selected
+    // predicate and can stand opposite an independent medication.
+    const guard = (allowGuard || frame.args.some(isCadenceArgument)) && postposedRepeatGuard(sign.synsem, frame);
     if (!guard) return false;
     end = Math.max(end, guard.sourceEnd);
   }
@@ -10600,7 +10611,8 @@ function join(
           connective.implicit && donor.synsem.head.schedule && preparationBeforeDose(leftMembers[index], donor)) continue;
       // A local procedure does not share a Dose domain with the
       // alternative administration. Its Course remains local.
-      if (preparationChoice || connective.kind === "alternative" && durationProcedure(leftMembers[index].synsem)) continue;
+      if (preparationChoice || connective.kind === "alternative" &&
+          (durationProcedure(leftMembers[index].synsem) || timedRepeatProcedure(leftMembers[index].synsem))) continue;
       leftMembers[index] = shareSchedule(leftMembers[index], donor, COURSE, context, courseProof);
     }
     // The selected calendar predicate already closes the preceding day domain;
@@ -10954,11 +10966,13 @@ function postposedAdjunctHasLocalTiming(
   // The same boundary applies when a trailing Time is combined
   // after the choice rather than inside its administration daughter.
   if (prior.choice && prior.choice.groupId === adjacent.choice?.groupId &&
-      prior.choice.branchId !== adjacent.choice.branchId && adjunct.synsem.head.schedule &&
-      (durationProcedure(prior.synsem) ||
+      prior.choice.branchId !== adjacent.choice.branchId && measuredAdministrationOwner(adjacent.synsem)) {
+    if (adjunct.synsem.head.schedule && (durationProcedure(prior.synsem) ||
         prior.synsem.valence.instructionActions?.length === 1 &&
-        elapsedRepeatHead(prior.synsem.valence.instructionActions[0])) &&
-      measuredAdministrationOwner(adjacent.synsem)) return true;
+        elapsedRepeatHead(prior.synsem.valence.instructionActions[0]))) return true;
+    if ((adjunct.synsem.head.schedule || adjunct.synsem.valence.prn?.enabled ||
+         adjunct.synsem.valence.instructionCondition?.predicate) && timedRepeatProcedure(prior.synsem)) return true;
+  }
   if (successorOwnsCourse(prior.synsem, adjacent.synsem, adjunct.synsem)) return true;
   // The Repeat branch owns its trailing predicate, delay and
   // occurrence maximum, including after its cadence has closed.
