@@ -8,6 +8,7 @@ import { LexKind } from "../lexer/token-types";
 import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { ownedClinicalSourceRanges, sourceLength, uniqueIndependentMaximum } from "./chart";
+import { prnAt } from "./rules/prn-rules";
 import { generalEventOperandClosed, intrinsicConditionMarkerAt } from "./constructions";
 import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
@@ -10382,6 +10383,10 @@ function join(
     // An adjacent open condition must select its own target before
     // a provisional measured reading can supply a sequence boundary.
     !intrinsicConditionMarkerAt(context, memberSigns.get(next)!.span.end) &&
+    // A provider-bound Dose can still take an explicit PRN daughter
+    // without a conditional marker. Let that daughter close first.
+    (!next.synsem.head.dose?.actionBinding || memberSigns.get(next)!.span.end >= context.limit ||
+      !prnAt(context, memberSigns.get(next)!.span.end).length) &&
     scheduledRepeatHead(memberSigns.get(next)!);
   const scheduled = intervalRepeat || !condition && !point &&
     successor.synsem.valence.instructionActions?.[0]?.predicate.semanticClass === "repeat" &&
