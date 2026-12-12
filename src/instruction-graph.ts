@@ -2644,8 +2644,13 @@ function sameWithholdingTranslation(
   }
   if (frame.args.length || frame.polarity !== AdvicePolarity.Negate) return false;
   const label = localizedValue(condition.i18n, locale);
-  if (label ? label !== localizedValue(codedInstructionConditionDefinition(condition)?.conditionI18n, locale)
-      : condition.coding?.code || condition.codings?.length || condition.normalized) return false;
+  if (label) {
+    // Some findings use one label both on its own and after the condition
+    // marker. A supplied label must match the selected finding in full.
+    const finding = codedInstructionConditionDefinition(condition);
+    if (!finding || label !== (localizedValue(finding.conditionI18n, locale) ??
+        localizedValue(finding.i18n, locale))) return false;
+  } else if (condition.coding?.code || condition.codings?.length || condition.normalized) return false;
   const definition = instructionActionDefinitionForRealization(frame);
   if (!definition || hasSelectedActionWording(frame, locale) ||
       (frame.predicate.realizer ?? definition.realizer ?? "default") !== "default") return false;
