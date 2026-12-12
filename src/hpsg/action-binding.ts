@@ -965,6 +965,36 @@ export function selectedReciprocalPreparation(
     codingSystemWithSnomedDefault(target) !== codingSystemWithSnomedDefault(site.coding) : Boolean(locus.routeHint);
 }
 
+/** A plain indication may close the provisional Site extent. Require
+ * the actual Site and PRN daughters to cover the same untyped argument.
+ * An already coded whole, another qualifier or a reason stays open. */
+export function selectedApplicationNeed(patient: AdviceFrame,
+  site: HpsgSynsem["valence"]["site"], prn: HpsgSynsem["valence"]["prn"]): AdviceArgument | undefined {
+  const range = site?.range, source = prn?.sourceRange;
+  const need = prn?.instructionArguments?.length === 1 && prn.instructionArguments[0];
+  const arg = patient.args[0];
+  if (!prn?.enabled || !source || prn.conditional || prn.reasonText || prn.triggerPhase ||
+      prn.lookupRequest || prn.lookupRequests?.length || prn.reasons?.length || !need ||
+      need.role !== AdviceArgumentRole.Manner || need.span?.start !== source.start || need.span.end !== source.end ||
+      !site || !range || site.actionOwner && site.actionOwner !== patient || site.coordination ||
+      site.restrictions?.length || site.spatialRelation || site.locationOnly || patient.polarity || patient.modality ||
+      patient.force !== AdviceForce.Sequence ||
+      patient.args.length !== 1 || patient.span.end !== source.end ||
+      arg.role !== AdviceArgumentRole.Site || !arg.span || arg.span.start > range.start || arg.span.end !== source.end ||
+      arg.authoredPhrase || arg.sourceId || arg.sourceExtensions?.length ||
+      hasAdviceArgumentFacts({ ...arg, relation: undefined }) || range.end > source.start ||
+      arg.text.length !== arg.span.end - arg.span.start ||
+      arg.text.slice(range.end - arg.span.start, source.start - arg.span.start).trim() ||
+      arg.text.slice(source.start - arg.span.start) !== need.text) return;
+  return arg;
+}
+
+function localApplicationNeed(s: HpsgSynsem, patient: AdviceFrame) {
+  if (s.cont.guard || s.valence.instructionCondition || s.valence.instructionReferences?.length ||
+      s.head.schedule && !s.head.schedule.sourceRanges?.every(range => range.end <= patient.span.start)) return;
+  return selectedApplicationNeed(patient, s.valence.site, s.valence.prn);
+}
+
 /** A transfer may have closed on its actual application before the
  * support head arrives. A local Activity qualifies that application
  * without setting an independent cadence. Preserve competing times,
@@ -976,7 +1006,7 @@ export function boundApplicationSupport(a: HpsgSynsem, b: HpsgSynsem): boolean {
       b.head.dose || b.valence.site || a.valence.instructionSupports?.length ||
       a.head.dose?.attachmentClass !== "administration" || a.cont.condition || b.cont.condition ||
       a.cont.clinicalAdjunct || b.cont.clinicalAdjunct && !b.cont.clinicalAdjunct.programBoundary ||
-      a.valence.prn || b.valence.prn) return false;
+      b.valence.prn || a.valence.prn && !localApplicationNeed(a, patient)) return false;
   const schedule = a.head.schedule;
   if (schedule) {
     if (!schedule.activityTiming?.length) return false;
@@ -1027,11 +1057,13 @@ export function preparationUseDaughters(
   // must all be selected by these two daughters. Keep the specific head.
   const patient = leftSynsem.valence.site?.actionOwner, located = leftSynsem.head.method;
   let application: AdviceFrame | undefined;
+  const prn = leftSynsem.valence.prn;
+  const need = prn && patient && localApplicationNeed(leftSynsem, patient);
   if (patient && located?.applicationVerb && method?.supportVerb && use &&
       binding.preparation === "amount" && (binding.administration || dose.attachmentClass === "procedure") &&
       !rightSynsem.head.dose && !locus && !method.productFormKey && !method.doseReference &&
       !method.actionOwner && !method.sourceRanges && !rightSynsem.valence.instructionSupports?.length &&
-      !leftSynsem.valence.prn && !rightSynsem.valence.prn && !leftSynsem.cont.guard && !rightSynsem.cont.guard &&
+      (!prn || need) && !rightSynsem.valence.prn && !leftSynsem.cont.guard && !rightSynsem.cont.guard &&
       patient.force === AdviceForce.Sequence && !patient.modality && !patient.polarity &&
       use.force === AdviceForce.Sequence && preparation.span.end <= patient.span.start &&
       patient.span.end <= use.span.start && selectedActionOwnsMethod(patient, located) &&
@@ -1166,6 +1198,20 @@ export function preparationUseDaughters(
   if (application) {
     const selected = leftSynsem.head.method!;
     if (!selected.sourceRange || selected.actionOwner || selected.sourceRanges || method.sourceRanges) return undefined;
+    if (need) {
+      const arg = need;
+      const actions = leftSynsem.valence.instructionActions, index = actions?.indexOf(application);
+      if (!arg?.span || !actions || index === undefined || index < 0) return;
+      // Only the Site discharges the argument. The PRN remains an
+      // administration feature and the original Action retains its source.
+      const end = leftSynsem.valence.site!.range!.end;
+      const text = arg.text.slice(0, end - arg.span.start);
+      const target = { ...arg, text, normalized: text.toLowerCase(), span: { start: arg.span.start, end } };
+      application = preserveSelectedActionOrigin(application, { ...application, args: [target] });
+      const occurrences = actions.slice();
+      occurrences[index] = application;
+      leftSynsem = publishSelectedActionOccurrences(leftSynsem, selected, occurrences);
+    }
     // Keep both Method sources for Event ownership. The selected support
     // is now a complement, so it cannot also emit a separate instruction.
     rightSynsem = { ...rightSynsem, valence: { ...rightSynsem.valence, instructionSupports: [

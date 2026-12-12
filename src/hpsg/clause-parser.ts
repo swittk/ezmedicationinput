@@ -14,7 +14,7 @@ import { independentlyGuardedConjunct } from "./action-scope";
 import { hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation } from "./instruction-relations";
-import { selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
+import { selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -2992,12 +2992,17 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   if (transfers?.size !== 1) return;
   const [destination, binding] = transfers.entries().next().value!;
   const preparer = selectedActionOrigin(binding.frame);
+  let indication: HpsgSign | undefined;
   let support: HpsgSign | undefined, selected: HpsgSign | undefined, seam = -1;
   let governor: HpsgSign | undefined, firstTarget: HpsgSign | undefined, choices: HpsgSign[] | undefined;
   for (const entries of starts) for (const { sign } of entries ?? []) {
     if (!sign || sign.warnings?.length) return;
     const { head, valence, nonlocal, cont } = sign.synsem;
-    if (valence.prn || valence.instructionReferences || valence.instructionCondition ||
+    if (valence.prn) {
+      if (indication || sign.type !== "prn-sign") return;
+      indication = sign;
+    }
+    if (valence.instructionReferences || valence.instructionCondition ||
         valence.instructionConditionAntecedents || valence.relativeInterval || valence.instructionSiteEllipsis ||
         nonlocal?.scopeRequirements?.length || cont.condition || cont.guard || cont.regimenAdjustment ||
         head.method?.doseReference) return;
@@ -3121,6 +3126,19 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   // Without an alternative, multiple explicit applications can
   // still introduce distinct administrations outside this domain.
   if (!alternatives && firstTarget?.synsem.head.method?.applicationVerb) return;
+  if (indication) {
+    if (!recipient || coordinated || indication.span.end !== seam || indication.span.start <= target) return;
+    // Require an actual unqualified Site and its adjacent plain PRN.
+    // Longer registered arguments and a separate indication retain
+    // the unrestricted chart and the original scope competition.
+    let located = false;
+    for (let i = target; i < indication.span.start; i++) for (const { sign } of starts[i] ?? []) {
+      if (!sign || sign.synsem.cont.coordinationMarker) return;
+      if (sign.type === "site-sign" && sign.span.end === indication.span.start &&
+          selectedApplicationNeed(recipient, sign.synsem.valence.site, indication.synsem.valence.prn)) located = true;
+    }
+    if (!located) return;
+  }
   // If the measured transfer itself opens the source, the marked
   // support can still travel with its direct application to the
   // transfer. It can only enter across a selected procedure link.
@@ -3208,6 +3226,9 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     const b = u ? u.members[0].synsem : root.synsem;
     const patient = b.valence.site?.actionOwner, amount = b.head.dose?.actionBinding;
     const method = b.head.method, receiver = amount?.administration;
+    if (indication && (!b.valence.prn?.enabled ||
+        !equalStructuredValues(b.valence.prn.sourceRange, indication.synsem.valence.prn!.sourceRange) ||
+        !patient || patient.args.length !== 1 || patient.args[0].span?.end !== b.valence.site?.range?.end)) return false;
     if (!method || !selectedActionOwnsMethod(frame, method) || !receiver ||
         selectedActionOrigin(amount.frame) !== preparer || amount.argument !== binding.argument ||
         b.head.dose?.attachmentClass !== "administration" || !b.head.schedule) return false;
@@ -3257,7 +3278,8 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   return {
     // For a separately headed choice the incoming connector
     // establishes the left boundary even without a longer procedure.
-    restrict: !coordinated || !!run || !!alternatives && !!opening,
+    restrict: indication ? !!run || soleSequenceLink(starts[bound.end])?.span.end === target :
+      !coordinated || !!run || !!alternatives && !!opening,
     admits(low: number, high: number): boolean {
       // The transfer has no preceding Event to anchor the left edge.
       // A complete left prefix may carry a selected link. Its right
