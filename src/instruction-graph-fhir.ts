@@ -567,13 +567,171 @@ function quantityFieldMetadata(field: FhirExtension | undefined, valueKey: "valu
   return metadata;
 }
 
+function parseArgumentQuantity(quantity: FhirExtension): AdviceArgument["quantity"] {
+  let value: FhirExtension | undefined,
+    low: FhirExtension | undefined,
+    high: FhirExtension | undefined,
+    unit: FhirExtension | undefined;
+  let comparatorExtensions: FhirR6Extension[] | undefined;
+  const quantityFields = quantity.extension;
+  if (quantityFields)
+    for (let quantityIndex = 0; quantityIndex < quantityFields.length; quantityIndex++) {
+      const field = quantityFields[quantityIndex];
+      switch (field.url) {
+        case "value":
+          if (!value) value = field;
+          break;
+        case "low":
+          if (!low) low = field;
+          break;
+        case "high":
+          if (!high) high = field;
+          break;
+        case "unit":
+          if (!unit) unit = field;
+          break;
+        default:
+          // The quantity decoder owns operators; unfamiliar annotations remain
+          // retained data beside them and must survive a graph rebuild.
+          (comparatorExtensions ??= []).push(field);
+          break;
+      }
+    }
+  const amount = value?.valueDecimal,
+    lower = low?.valueDecimal,
+    upper = high?.valueDecimal,
+    units = unit?.valueString;
+  const valueMetadata = quantityFieldMetadata(value, "valueDecimal"),
+    lowMetadata = quantityFieldMetadata(low, "valueDecimal"),
+    highMetadata = quantityFieldMetadata(high, "valueDecimal"),
+    unitMetadata = quantityFieldMetadata(unit, "valueString");
+  let fieldMetadata: NonNullable<AdviceArgument["quantity"]>["fieldMetadata"];
+  if (valueMetadata || lowMetadata || highMetadata || unitMetadata) {
+    fieldMetadata = {};
+    if (valueMetadata) fieldMetadata.value = valueMetadata;
+    if (lowMetadata) fieldMetadata.low = lowMetadata;
+    if (highMetadata) fieldMetadata.high = highMetadata;
+    if (unitMetadata) fieldMetadata.unit = unitMetadata;
+  }
+  const current = comparatorExtensions ? quantityFromWire({ extension: comparatorExtensions }) : undefined;
+  const comparator = current?.comparator,
+    comparatorElement = current?._comparator;
+  comparatorExtensions = current?.extension;
+  if (
+    amount !== undefined ||
+    lower !== undefined ||
+    upper !== undefined ||
+    units !== undefined ||
+    comparator !== undefined ||
+    comparatorElement ||
+    comparatorExtensions?.length ||
+    fieldMetadata
+  ) {
+    const parsed: NonNullable<AdviceArgument["quantity"]> = {
+      value: amount,
+      range: lower !== undefined || upper !== undefined ? { low: lower, high: upper } : undefined,
+      unit: units
+    };
+    if (comparator) parsed.comparator = comparator;
+    if (comparatorElement) parsed.comparatorElement = comparatorElement;
+    if (comparatorExtensions) parsed.comparatorExtensions = comparatorExtensions;
+    if (fieldMetadata) parsed.fieldMetadata = fieldMetadata;
+    return parsed;
+  }
+  return undefined;
+}
+
+function parseArgumentComponent(entry: FhirExtension): NonNullable<AdviceArgument["components"]>[number] | undefined {
+  let componentRole: FhirExtension | undefined,
+    componentText: FhirExtension | undefined,
+    componentCoding: FhirExtension | undefined;
+  let componentSource: FhirExtension[] | undefined;
+  const componentFields = entry.extension;
+  if (componentFields)
+    for (let componentIndex = 0; componentIndex < componentFields.length; componentIndex++) {
+      const part = componentFields[componentIndex];
+      switch (part.url) {
+        case "role":
+          if (!componentRole) componentRole = part;
+          if (hasFieldMetadata(part, "valueCode")) (componentSource ??= []).push(part);
+          break;
+        case "text":
+          if (!componentText) componentText = part;
+          if (hasFieldMetadata(part, "valueString")) (componentSource ??= []).push(part);
+          break;
+        case "coding":
+          if (!componentCoding) componentCoding = part;
+          if (hasFieldMetadata(part, "valueCoding") || hasCodingMetadata(part.valueCoding))
+            (componentSource ??= []).push(part);
+          break;
+        default:
+          (componentSource ??= []).push(part);
+          break;
+      }
+    }
+  const value = componentRole?.valueCode,
+    body = componentText?.valueString;
+  if ((value === "head" || value === "qualifier" || value === "amount") && body !== undefined) {
+    const term = readCoding(componentCoding?.valueCoding);
+    const component: NonNullable<AdviceArgument["components"]>[number] = { role: value, text: body };
+    if (term) component.coding = term;
+    if (entry.id) component.sourceId = entry.id;
+    if (componentSource) component.sourceExtensions = componentSource;
+    return component;
+  }
+  return undefined;
+}
+
+function parsePredicateComponent(
+  field: FhirExtension
+): NonNullable<AdviceFrame["predicate"]["semanticComponents"]>[number] | undefined {
+  let role: FhirExtension | undefined, coding: FhirExtension | undefined, componentSource: FhirExtension[] | undefined;
+  for (const part of field.extension ?? [])
+    switch (part.url) {
+      case "role":
+        if (!role) role = part;
+        if (hasFieldMetadata(part, "valueCode")) (componentSource ??= []).push(part);
+        break;
+      case "coding":
+        if (!coding) coding = part;
+        if (hasFieldMetadata(part, "valueCoding") || hasCodingMetadata(part.valueCoding))
+          (componentSource ??= []).push(part);
+        break;
+      default:
+        (componentSource ??= []).push(part);
+        break;
+    }
+  const value = role?.valueCode,
+    code = readCoding(coding?.valueCoding);
+  if (
+    (value === "activity" ||
+      value === "technique" ||
+      value === "target-state" ||
+      value === "target-site" ||
+      value === "target-object" ||
+      value === "operation" ||
+      value === "orientation" ||
+      value === "mechanism" ||
+      value === "situation") &&
+    code?.system &&
+    code.code
+  ) {
+    const component: NonNullable<AdviceFrame["predicate"]["semanticComponents"]>[number] = { role: value, coding: code };
+    if (field.id) component.sourceId = field.id;
+    if (componentSource) component.sourceExtensions = componentSource;
+    return component;
+  }
+  return undefined;
+}
+
 function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefined {
   let role:FhirExtension|undefined,text:FhirExtension|undefined,relation:FhirExtension|undefined,
     relationCoding:FhirExtension|undefined,normalized:FhirExtension|undefined,concept:FhirExtension|undefined,
     coding:FhirExtension|undefined,administrationTargetCount:FhirExtension|undefined,
     spanStart:FhirExtension|undefined,spanEnd:FhirExtension|undefined,
     quantity:FhirExtension|undefined;
-  const codings:FhirCoding[]=[],components:NonNullable<AdviceArgument["components"]>=[];
+  const codings: FhirCoding[] = [];
+  let components: AdviceArgument["components"];
   let i18n:Record<string,string>|undefined,sourceExtensions:FhirExtension[]|undefined;
   let codingSources: FhirExtension[] | undefined;
   const fields = extension.extension;
@@ -645,34 +803,10 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
         if (value.source) (sourceExtensions ??= []).push(entry);
         break;
       }
-      case "component":{
-        let componentRole:FhirExtension|undefined,componentText:FhirExtension|undefined,componentCoding:FhirExtension|undefined;
-        let componentSource:FhirExtension[]|undefined;
-        const componentFields = entry.extension;
-        if (componentFields) for (let componentIndex = 0; componentIndex < componentFields.length; componentIndex++) {
-          const part = componentFields[componentIndex];
-          switch (part.url) {
-            case "role":
-              if (!componentRole) componentRole = part;
-              if (hasFieldMetadata(part, "valueCode")) (componentSource ??= []).push(part);
-              break;
-            case "text":
-              if (!componentText) componentText = part;
-              if (hasFieldMetadata(part, "valueString")) (componentSource ??= []).push(part);
-              break;
-            case "coding":
-              if (!componentCoding) componentCoding = part;
-              if (hasFieldMetadata(part, "valueCoding") || hasCodingMetadata(part.valueCoding)) (componentSource ??= []).push(part);
-              break;
-            default:(componentSource??=[]).push(part);break;
-          }
-        }
-        const value=componentRole?.valueCode,body=componentText?.valueString;
-        if((value==="head"||value==="qualifier"||value==="amount")&&body!==undefined){
-          const term=readCoding(componentCoding?.valueCoding);
-          components.push({role:value,text:body,...(term?{coding:term}:{}),
-            ...(entry.id?{sourceId:entry.id}:{}),...(componentSource?{sourceExtensions:componentSource}:{})});
-        } else (sourceExtensions ??= []).push(entry);
+      case "component": {
+        const component = parseArgumentComponent(entry);
+        if (component) (components ??= []).push(component);
+        else (sourceExtensions ??= []).push(entry);
         break;
       }
       default:(sourceExtensions??=[]).push(entry);break;
@@ -689,55 +823,16 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     result.administrationTargetCount=administrationTargetCount.valueInteger;
   if(extension.id!==undefined)result.sourceId=extension.id;
   if(relationCoding?.valueCoding)result.sourceRelationCoding=readCoding(relationCoding.valueCoding);
-  if(components.length)result.components=components;
+  if (components) result.components = components;
   if (codingSources) for (let index = 0; index < codingSources.length; index++)
     (sourceExtensions ??= []).push(codingSources[index]);
   sourceExtensions = retainIncompleteSpanFields(spanStart, spanEnd, sourceExtensions);
   if(sourceExtensions)result.sourceExtensions=sourceExtensions;
   if(spanStart?.valueInteger!==undefined&&spanEnd?.valueInteger!==undefined)
     result.span={start:spanStart.valueInteger,end:spanEnd.valueInteger};
-  if(quantity){
-    let value:FhirExtension|undefined,low:FhirExtension|undefined,high:FhirExtension|undefined,unit:FhirExtension|undefined;
-    let comparatorExtensions:FhirR6Extension[]|undefined;
-    const quantityFields = quantity.extension;
-    if (quantityFields) for (let quantityIndex = 0; quantityIndex < quantityFields.length; quantityIndex++) {
-      const field = quantityFields[quantityIndex];
-      switch (field.url) {
-        case "value":if(!value)value=field;break;case "low":if(!low)low=field;break;
-        case "high":if(!high)high=field;break;case "unit":if(!unit)unit=field;break;
-        default:
-          // The quantity decoder owns operators; unfamiliar annotations remain
-          // retained data beside them and must survive a graph rebuild.
-          (comparatorExtensions??=[]).push(field);break;
-      }
-    }
-    const amount=value?.valueDecimal,lower=low?.valueDecimal,upper=high?.valueDecimal,units=unit?.valueString;
-    const valueMetadata=quantityFieldMetadata(value,"valueDecimal"),lowMetadata=quantityFieldMetadata(low,"valueDecimal"),
-      highMetadata=quantityFieldMetadata(high,"valueDecimal"),unitMetadata=quantityFieldMetadata(unit,"valueString");
-    let fieldMetadata: NonNullable<AdviceArgument["quantity"]>["fieldMetadata"];
-    if (valueMetadata || lowMetadata || highMetadata || unitMetadata) {
-      fieldMetadata = {};
-      if (valueMetadata) fieldMetadata.value = valueMetadata;
-      if (lowMetadata) fieldMetadata.low = lowMetadata;
-      if (highMetadata) fieldMetadata.high = highMetadata;
-      if (unitMetadata) fieldMetadata.unit = unitMetadata;
-    }
-    const current=comparatorExtensions?quantityFromWire({extension:comparatorExtensions}):undefined;
-    const comparator=current?.comparator,comparatorElement=current?._comparator;
-    comparatorExtensions=current?.extension;
-    if (amount !== undefined || lower !== undefined || upper !== undefined || units !== undefined ||
-        comparator !== undefined || comparatorElement || comparatorExtensions?.length || fieldMetadata) {
-      const parsed: NonNullable<AdviceArgument["quantity"]> = {
-        value: amount,
-        range: lower !== undefined || upper !== undefined ? { low: lower, high: upper } : undefined,
-        unit: units
-      };
-      if (comparator) parsed.comparator = comparator;
-      if (comparatorElement) parsed.comparatorElement = comparatorElement;
-      if (comparatorExtensions) parsed.comparatorExtensions = comparatorExtensions;
-      if (fieldMetadata) parsed.fieldMetadata = fieldMetadata;
-      result.quantity = parsed;
-    }
+  if (quantity) {
+    const parsed = parseArgumentQuantity(quantity);
+    if (parsed) result.quantity = parsed;
   }
   if(i18n)result.i18n=i18n;
   return result;
@@ -916,25 +1011,10 @@ function parseActionExtension(extension:FhirExtension):AdviceFrame|undefined {
       });
       break;
     }
-    case "predicateComponent":{
-      let role:FhirExtension|undefined,coding:FhirExtension|undefined,componentSource:FhirExtension[]|undefined;
-      for(const part of field.extension??[])switch(part.url){
-        case "role":
-          if(!role)role=part;
-          if(hasFieldMetadata(part,"valueCode"))(componentSource??=[]).push(part);
-          break;
-        case "coding":
-          if(!coding)coding=part;
-          if(hasFieldMetadata(part,"valueCoding")||hasCodingMetadata(part.valueCoding))(componentSource??=[]).push(part);
-          break;
-        default:(componentSource??=[]).push(part);break;
-      }
-      const value=role?.valueCode,code=readCoding(coding?.valueCoding);
-      if((value==="activity"||value==="technique"||value==="target-state"||value==="target-site"||
-        value==="target-object"||value==="operation"||value==="orientation"||value==="mechanism"||value==="situation")&&code?.system&&code.code)
-        (semanticComponents??=[]).push({role:value,coding:code,...(field.id?{sourceId:field.id}:{}),
-          ...(componentSource?{sourceExtensions:componentSource}:{})});
-      else (sourceExtensions??=[]).push(field);
+    case "predicateComponent": {
+      const component = parsePredicateComponent(field);
+      if (component) (semanticComponents ??= []).push(component);
+      else (sourceExtensions ??= []).push(field);
       break;
     }
     default:(sourceExtensions??=[]).push(field);break;
