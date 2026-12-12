@@ -440,6 +440,54 @@ function attachedClockParts(tokens: readonly LexToken[], index: number, input: s
   return undefined;
 }
 
+// The segmenter may put the connector on either clock, or retain the
+// entire chain in one word. Expose the separator at its actual extent.
+// The grammar still has to distinguish a Clock from a measured Amount.
+function attachedClockConnector(
+  tokens: readonly LexToken[], index: number, previous: readonly LexToken[] | undefined, input: string
+): LexToken[] | undefined {
+  const token = tokens[index];
+  if (token.kind !== LexKind.Word || token.canonical || token.lower.length < 2) return;
+  const before = previous ?? tokens, count = previous ? previous.length : index;
+  if (before[count - 1]?.kind !== LexKind.Number && !/[0-9๐-๙]/u.test(token.original)) return;
+  for (const connector of RANGE_CONNECTORS) {
+    const at = token.lower.indexOf(connector);
+    if (at < 0 || token.lower === connector) continue;
+    const start = token.sourceStart + at, end = start + connector.length;
+    const right = end < token.sourceEnd ? fragmentToken(token, input, end, token.sourceEnd) : undefined;
+    if (!/^[0-9๐-๙]/u.test((right ?? tokens[index + 1])?.original ?? "")) continue;
+    const tail = right ? attachedClockParts([right], 0, input) : undefined;
+    if (right && !tail) continue;
+    const prefix = at ? fragmentToken(token, input, token.sourceStart, start) : undefined;
+    let head = prefix && attachedClockParts([prefix], 0, input);
+    if (!head) {
+      // A separate numeral can already have been emitted. Only an
+      // independently licensed clock suffix can complete that numeral.
+      const unit = prefix ?? before[count - 1];
+      const number = before[count - (prefix ? 1 : 2)];
+      if (!number || !unit || !fixedLexicalClockSuffixSequences.some(parts =>
+          parts.length === 1 && clockSuffixMatches([unit], 0, unit, parts))) continue;
+      const suffix = { ...unit, clockSuffixLength: 1 };
+      if (parseClockAt([number, suffix], 0)?.tokens.length !== 2) continue;
+      head = prefix ? [suffix] : [];
+    }
+    return [...head, fragmentToken(token, input, start, end), ...(tail ?? [])];
+  }
+  return;
+}
+
+// Numeric segmentation may leave a suffix joined to its connector
+// immediately before a separately segmented medication amount.
+function splitClockLinks(tokens: LexToken[], input: string): LexToken[] {
+  let result: LexToken[] | undefined;
+  for (let index = 0; index < tokens.length; index++) {
+    const parts = attachedClockConnector(tokens, index, result, input);
+    if (parts) (result ??= tokens.slice(0, index)).push(...parts);
+    else if (result) result.push(tokens[index]);
+  }
+  return result ?? tokens;
+}
+
 function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string, options?: ParseOptions): LexToken[] {
   const result: LexToken[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
@@ -988,7 +1036,8 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
   const dateBounded = /[0-9๐-๙][/-][0-9๐-๙]/u.test(input)
     ? splitTokensAtRecognizedThaiDateBoundaries(tokens, input, { locale: "th" })
     : tokens;
-  const prepared = splitThaiGrammarPrefixTokens(splitThaiQuantityTokens(dateBounded, input, options));
+  const quantities = splitThaiQuantityTokens(dateBounded, input, options);
+  const prepared = splitThaiGrammarPrefixTokens(splitClockLinks(quantities, input));
   const normalized: LexToken[] = [];
   let cursor = 0;
 
