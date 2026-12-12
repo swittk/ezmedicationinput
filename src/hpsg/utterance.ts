@@ -4377,6 +4377,27 @@ export function linkedMeasuredTime(sign: HpsgSign, rival: HpsgSign): boolean {
   if (!group || !other || group.pending || other.pending || group.members.length < 2 ||
       group.members.length !== other.members.length || group.links.length !== group.members.length - 1 ||
       group.links.length !== other.links.length) return false;
+  // The same measured administrations can compete with a reading
+  // where the final Activity has become a separate instruction.
+  // Prefer actual local owners when each member selects its own Time.
+  const last = group.members.length - 1;
+  const final = group.members[last].synsem;
+  if (final.head.schedule?.activityTiming?.length && !other.members[last].synsem.head.schedule?.activityTiming?.length &&
+      group.members[last - 1].synsem.head.schedule?.activityTiming?.length) {
+    return group.members.every((member, i) => {
+      const syn = member.synsem, alt = other.members[i].synsem, dose = syn.head.dose?.actionBinding;
+      const link = i && group.links[i - 1], old = i && other.links[i - 1];
+      return !!dose && !dose.preparation && dose.argument === alt.head.dose?.actionBinding?.argument &&
+        syn.head.method?.headClass === "administration" && !!syn.valence.site?.range &&
+        equalStructuredValues(syn.valence.site.range, alt.valence.site?.range) &&
+        (!link || !!old && !link.implicit && (link.kind === "alternative" || link.kind === "coordination") &&
+          link.kind === old.kind && link.sourceRange.start === old.sourceRange.start &&
+          link.sourceRange.end === old.sourceRange.end) &&
+        syn.cont.eventSelections?.some(event => event.representation === "schedule" && event.owner &&
+          selectedActionOrigin(event.owner) === selectedActionOrigin(dose.frame) &&
+          event.timing?.schedule.activityTiming?.length);
+    });
+  }
   let linked = false;
   for (let i = 0; i < group.members.length; i++) {
     const item = group.members[i], peer = other.members[i];
@@ -12191,6 +12212,12 @@ function join(
   const nextDay = weekday && scheduledWeekday(successor.synsem);
   const weekdayChoice = weekday && nextDay && weekday.end <= connective.sourceRange.start &&
     connective.sourceRange.end <= nextDay.start;
+  // A bare weekday inherits the adjoining measured Time. A different
+  // measured calendar already closed by a conjunct cannot become an
+  // optional part of this branch. Complete the local choice first.
+  if (weekdayChoice && a.links.some(link => link.kind === "coordination" &&
+      scheduledWeekday(a.members[link.from].synsem) && separateMeasuredAmounts(a.members[link.from], predecessor)))
+    return undefined;
   // A withholding target requires a recipient. An unheaded position
   // must first acquire its Amount and Action through coordination.
   if (weekdayPair && (successor.synsem.cont.clinicalAdjunct?.conditionTarget ||

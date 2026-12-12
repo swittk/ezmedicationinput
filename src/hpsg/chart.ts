@@ -46,7 +46,11 @@ interface LocalChartDomains {
    * needed by the ranked root. */
   deferRank?: boolean;
   /** Lexical variants offered only under a complete ownership proof. */
-  provisional?: { signs: readonly HpsgSign[]; discard(): void };
+  provisional?: {
+    signs: readonly HpsgSign[];
+    supplies?(owner: HpsgSign, start: number, end: number): boolean;
+    discard(): void;
+  };
   /** On failed ownership a grammar may release one further local
    * dependency before returning to the unrestricted agenda. */
   broaden?(rejected: HpsgSign): boolean;
@@ -1688,7 +1692,8 @@ function registerSelectedDaughterRequests<TContext extends HpsgChartContext>(
   selectedRules: readonly HpsgPhraseRule<TContext>[],
   requestedDaughters: Map<number, { owner: ChartEntry; rule: HpsgPhraseRule<TContext>; end: number }[]>,
   byStart: (ChartEntry[] | undefined)[],
-  combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void
+  combineRule: (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => void,
+  provisional?: LocalChartDomains["provisional"]
 ): void {
   for (let r = 0; r < selectedRules.length; r++) {
     const rule = selectedRules[r];
@@ -1696,6 +1701,9 @@ function registerSelectedDaughterRequests<TContext extends HpsgChartContext>(
     const spans = rule.selectedDaughters!(context, currentSign);
     for (let s = 0; s < spans.length; s++) {
       const span = spans[s];
+      // A provisional native operand can already supply this exact
+      // selected daughter. On failure rewind reissues every request.
+      if (provisional?.supplies?.(currentSign, span.start, span.end)) continue;
       const earlier = byStart[span.start];
       if (earlier) for (let d = 0; d < earlier.length; d++) {
         const daughter = earlier[d];
@@ -2856,7 +2864,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
     processingPhase = 1;
     if (hasSelectedRules) {
-      registerSelectedDaughterRequests(context, current, currentSign, selectedRules, requestedDaughters, byStart, combineRule);
+      registerSelectedDaughterRequests(context, current, currentSign, selectedRules, requestedDaughters, byStart, combineRule, domains?.provisional);
     }
 
     // Both directions see pairs. Keep the first visit, including its order.

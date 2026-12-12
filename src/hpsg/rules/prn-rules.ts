@@ -315,6 +315,14 @@ function markedSiteAdministration(context: HpsgClauseContext, start: number): bo
     licensesAdministrationSite(action.frame, action.definition);
 }
 
+/** Once the following Action selects its own Site, the coordinator
+ * can no longer be the last token of the preceding need predicate.
+ * Preserve a longer explicitly selected nominal. */
+function separateSiteAction(context: HpsgClauseContext, at: number, lower: string, reason: Token[]): boolean {
+  return ACTION_COORDINATION_CONNECTORS.has(lower) && PRN_REASON_COORDINATORS.has(lower) &&
+    markedSiteAdministration(context, at + 1) && selectedPrnReasonEnd(context, reason, at, true) === undefined;
+}
+
 /** The ordinary reason boundary is shared with bounded selected-extent lookup. */
 function endsPrnReasonAt(
   context: HpsgClauseContext, cursor: number, hasReason: boolean
@@ -1130,7 +1138,8 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const lower = next < context.limit ? normalizeTokenLower(context.tokens[next]) : undefined;
       const reason = lower && PRN_REASON_LEAD_INS.has(lower) &&
         resolveActionRelationSurface(lower) === AdviceRelation.For && !prnBoundAt(context, next, lower);
-      closedNeed = !reason && (next >= context.limit || endsPrnReasonAt(context, next, true));
+      closedNeed = !reason && (next >= context.limit || endsPrnReasonAt(context, next, true) ||
+        !!lower && separateSiteAction(context, next, lower, [predicate]));
       if (!reason && !closedNeed && durationAfterNeed(context, next)) {
         needReasonEnd = selectedPrnReasonEnd(context, [predicate], next, true) ?? -1;
         closedNeed = needReasonEnd <= next;
@@ -1204,6 +1213,8 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
           observedFrequency ??= { start: candidate.sourceStart, end: context.tokens[end - 1].sourceEnd };
         }
       }
+      if (cursor >= selectedReasonEnd && reasonTokens.length &&
+          separateSiteAction(context, cursor, normalizeTokenLower(candidate), reasonTokens)) break;
       if (cursor >= selectedReasonEnd && endsPrnReasonAt(context, cursor, reasonTokens.length > 0)) {
         // A complete configured reason can contain a time-like word.
         // Only an exact nominal selection can override this boundary.
