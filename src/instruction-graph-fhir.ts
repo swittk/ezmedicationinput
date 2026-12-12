@@ -1498,7 +1498,20 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
   return graph ? readInstructionGraph(graph) : undefined;
 }
 
-function readInstructionGraph(graph: FhirExtension): CanonicalInstructionGraph | undefined {
+/** The execution view only uses graphs with a timed primary. Locate its
+ * ownership before decoding actions, regardless of wire field order. */
+export function readRoundGraph(source: FhirExtension | FhirR6Extension): CanonicalInstructionGraph | undefined {
+  const graph = source as FhirExtension;
+  for (const field of graph.extension ?? []) if (field.url === "primaryOwnership") {
+    const owner = parsePrimaryOwnership(field);
+    return owner?.administrationActionIndex === undefined ? undefined : readInstructionGraph(graph, owner);
+  }
+  return undefined;
+}
+
+function readInstructionGraph(
+  graph: FhirExtension, timedOwner?: CanonicalInstructionGraph["primaryOwnership"]
+): CanonicalInstructionGraph | undefined {
   const actions: AdviceFrame[] = [];
   let relations: CanonicalInstructionRelation[] | undefined;
   let opaque: CanonicalSourceSpan[] | undefined;
@@ -1510,7 +1523,16 @@ function readInstructionGraph(graph: FhirExtension): CanonicalInstructionGraph |
   if (fields) for (let index = 0; index < fields.length; index++) {
     const field = fields[index];
     switch (field.url) {
-      case "action":{const action=parseActionExtension(field);if(action)actions.push(action);break;}
+      case "action": {
+        const action = parseActionExtension(field);
+        if (!action) break;
+        // Indices count decoded actions. Without a primary Time neither a
+        // subsequent action nor graph-level advice can restrict the rounds.
+        if (timedOwner?.administrationActionIndex === actions.length &&
+            !action.args.some(arg => arg.role === AdviceArgumentRole.Time)) return undefined;
+        actions.push(action);
+        break;
+      }
       case "graphRelation": {
         const relation = parseGraphRelation(field);
         if (relation) (relations ??= []).push(relation);
@@ -1562,7 +1584,7 @@ function readInstructionGraph(graph: FhirExtension): CanonicalInstructionGraph |
   if (!actions.length && !opaque) return undefined;
   const parsedCoverage = coverage ? parseGraphCoverage(coverage) : undefined;
   if (coverage && !parsedCoverage) (sourceExtensions ??= []).push(coverage);
-  const parsedOwnership = ownership ? parsePrimaryOwnership(ownership) : undefined;
+  const parsedOwnership = timedOwner ?? (ownership ? parsePrimaryOwnership(ownership) : undefined);
   if (ownership && !parsedOwnership) (sourceExtensions ??= []).push(ownership);
   sourceExtensions = retainIncompleteSpanFields(start, end, sourceExtensions);
   const result: CanonicalInstructionGraph = {

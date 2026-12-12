@@ -1,7 +1,7 @@
 import { getQuantityDurationUnit } from "../unit-lexicon";
 import { clonePrimitiveElement, getPrimitiveTranslation, getPrimitiveTranslations, mergeTranslationPrimitiveElement } from "../fhir-translations";
 import { resolveCourseLanguage, resolveSigWordingLocale } from "../i18n";
-import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
+import { readRoundGraph, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { BODY_SITE_SPATIAL_RELATION_EXTENSION_URL, buildBodySiteSpatialRelationExtension,
   bodySiteSpatialRelationForWire, parseBodySiteSpatialRelationExtension } from "../body-site-spatial";
 import { projectR6ModifierWrapper, reconcileLiftedR5Safety, R5_EXPRESSION_SLOT_SOURCE_URL, getDosageSourceTextAgreement, sourceOwnership, isSourceAgreementMarker } from "../dosage-course";
@@ -107,6 +107,7 @@ import {
   getTimingClocks,
   getTimingEvents, TIMING_ADDITIONAL_CLOCK_EXTENSION_URL,
   projectTimingClocks,
+  createEmptyCanonicalClause,
   deserializeCanonicalContext,
   cycleDayConstraintExtension,
   infusionCarrierMaterialExtension, infusionCarrierMaterialFromFhir,
@@ -771,7 +772,8 @@ function baseAdministration(
   const choice = choiceMarker ? getDosageAlternativeChoice({ modifierExtension: [choiceMarker] }) : undefined;
   let weekdaysMarker: FhirR6Extension | undefined;
   let sourceFields: ReturnType<typeof sourceOwnership>;
-  let hasCarrierMaterial = false, hasInstructionGraph = false;
+  let hasCarrierMaterial = false;
+  let graphSource: FhirR6Extension | FhirExtension | undefined;
   let carrierVolume: CanonicalMeasure | undefined;
   if (raw.extension) for (let index = 0; index < raw.extension.length; index++) {
     const e = raw.extension[index];
@@ -781,7 +783,7 @@ function baseAdministration(
     else if (e.url === INFUSION_CARRIER_MATERIAL_EXTENSION_URL) hasCarrierMaterial = true;
     else if (e.url === INFUSION_CARRIER_VOLUME_EXTENSION_URL)
       carrierVolume = format === "r5" ? measureFromR5(e.valueQuantity) : measureFromWire(e.valueQuantity);
-    else if (e.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) hasInstructionGraph = true;
+    else if (e.url === MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL) graphSource ??= e;
   }
   const amounts: CanonicalAmount[] | undefined = raw.doseAndRate ? [] : undefined;
   if (raw.doseAndRate) for (let index = 0; index < raw.doseAndRate.length; index++) {
@@ -791,7 +793,7 @@ function baseAdministration(
   let sourceTextVerified = format === "r6" ? false : getDosageSourceTextAgreement(raw);
   const carrier = raw.doseAndRate?.[0]?.rateRatio && (sourceContext || format === "r5" && hasCarrierMaterial)
     ? clinicalCarrierQuantityFromFhir(raw as FhirDosage) : undefined;
-  if (format === "r5" && (sourceContext || hasInstructionGraph || sourceFields?.clocks || carrier?.carrierMaterial) &&
+  if (format === "r5" && (sourceContext || graphSource || sourceFields?.clocks || carrier?.carrierMaterial) &&
       sourceTextVerified !== false && raw.extension?.length) {
     const matches = dosageMatchesSavedProjection(input);
     if (matches === false) {
@@ -801,7 +803,7 @@ function baseAdministration(
       if (raw.text === undefined || originalText === undefined || originalText === dosageTextFingerprint(input))
         sourceTextVerified = false;
     } else if (matches === undefined && sourceTextVerified === undefined &&
-        (hasInstructionGraph || carrier?.carrierMaterial) && !getFreshDoseSource(input)) {
+        (graphSource || carrier?.carrierMaterial) && !getFreshDoseSource(input)) {
       // A saved graph or carrier without positive source agreement cannot
       // certify its old wording. Keep it as provenance while live facts render.
       sourceTextVerified = false;
@@ -949,11 +951,14 @@ function baseAdministration(
     // The existing typed carrier feature supplies only its current material
     // label to presentation; native amounts still own every dose/rate value.
     if (carrier?.carrierMaterial) output.syntax.clinicalQuantity = carrier;
-  } else if (hasInstructionGraph && raw.timing) {
+  } else if (graphSource && raw.timing) {
     // Execution needs a timed primary action. Importing presentation
     // context here would also regenerate independent advice on projection.
-    const syntax = deserializeCanonicalContext({ text: raw.text, extension: raw.extension });
-    if (primaryRoundLimits(syntax.instructionGraph)) output.syntax = syntax;
+    const rounds = readRoundGraph(graphSource);
+    if (rounds && primaryRoundLimits(rounds)) {
+      output.syntax = createEmptyCanonicalClause(raw.text ?? "");
+      output.syntax.instructionGraph = rounds;
+    }
   }
   const graph = output.syntax?.instructionGraph;
   if (format === "r5" && sourceTextVerified === false && !amounts?.length && graph && !graph.primaryAdministrationSpan) {

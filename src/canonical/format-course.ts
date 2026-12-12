@@ -719,6 +719,7 @@ type PreviewSharedGroup = {
   acrossStages: boolean;
   members?: number;
   choiceGroups?: Map<string, number>;
+  choices?: NonNullable<CanonicalAdministration["choice"]>[];
   sourceOrigin?: CanonicalMeasure;
 };
 // Numeric source-member identities stay separate from authored string group IDs.
@@ -758,6 +759,7 @@ function previewChoiceGroups(
           });
           if (shared) {
             group.members = (group.members ?? 0) + 1;
+            if (choice) (group.choices ??= []).push(choice);
             for (let selected = choice; selected; selected = selected.nested) {
               const membership = group.choiceGroups ??= new Map();
               membership.set(selected.groupId, (membership.get(selected.groupId) ?? 0) + 1);
@@ -2016,25 +2018,23 @@ function formatCourseStages(
       if (!needsLabel && (group.choiceGroups?.size ?? 0) > 1) {
         // Two independent choices can spend the same allowance in one branch.
         // Mutually exclusive branches and ancestor-only memberships stay local.
-        const stageMembers = oneOrCourse.stages[group.firstStage].administrations;
-        for (let leftIndex = 0; leftIndex < stageMembers.length && !needsLabel; leftIndex++) {
-          const left = stageMembers[leftIndex];
-          if (left.schedule?.recurrence?.sharedCount?.groupId !== groupId || !left.choice) continue;
-          for (let rightIndex = leftIndex + 1; rightIndex < stageMembers.length && !needsLabel; rightIndex++) {
-            const right = stageMembers[rightIndex];
-            if (right.schedule?.recurrence?.sharedCount?.groupId !== groupId || !right.choice) continue;
+        const paths = group.choices!;
+        for (let leftIndex = 0; leftIndex < paths.length && !needsLabel; leftIndex++) {
+          const left = paths[leftIndex];
+          for (let rightIndex = leftIndex + 1; rightIndex < paths.length && !needsLabel; rightIndex++) {
+            const right = paths[rightIndex];
             let compatible = true, leftIndependent = false, rightIndependent = false;
-            for (let selected: CanonicalAdministration["choice"] = left.choice; selected; selected = selected.nested) {
+            for (let selected: CanonicalAdministration["choice"] = left; selected; selected = selected.nested) {
               let matched = false;
-              for (let other: CanonicalAdministration["choice"] = right.choice; other; other = other.nested) if (other.groupId === selected.groupId) {
+              for (let other: CanonicalAdministration["choice"] = right; other; other = other.nested) if (other.groupId === selected.groupId) {
                 matched = true;
                 if (other.branchId !== selected.branchId) compatible = false;
               }
               if (!matched) leftIndependent = true;
             }
-            for (let selected: CanonicalAdministration["choice"] = right.choice; selected; selected = selected.nested) {
+            for (let selected: CanonicalAdministration["choice"] = right; selected; selected = selected.nested) {
               let matched = false;
-              for (let other: CanonicalAdministration["choice"] = left.choice; other; other = other.nested)
+              for (let other: CanonicalAdministration["choice"] = left; other; other = other.nested)
                 if (other.groupId === selected.groupId) matched = true;
               if (!matched) rightIndependent = true;
             }
