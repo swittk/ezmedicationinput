@@ -419,21 +419,21 @@ function mergeInstructions(
   if (!leftLength && !rightLength) return undefined;
   if (leftLength + rightLength === 1) return leftLength ? left : right;
   const result: HpsgInstructionFeature[] = [];
-  for (let index = 0; index < leftLength + rightLength; index++) {
+  nextInstruction: for (let index = 0; index < leftLength + rightLength; index++) {
     const instruction = index < leftLength ? left![index] : right![index - leftLength];
-    if (result.some(candidate => instructionRefines(candidate, instruction))) continue;
-    for (let index = result.length - 1; index >= 0; index -= 1) {
-      if (instructionRefines(instruction, result[index])) result.splice(index, 1);
+    for (let prior = 0; prior < result.length; prior++) {
+      if (instructionRefines(result[prior], instruction)) continue nextInstruction;
     }
-    if (
-      !result.some((candidate) =>
-        candidate.text === instruction.text &&
-        sameCoding(candidate.coding, instruction.coding) &&
-        sameInstructionSourceOccurrence(candidate, instruction)
-      )
-    ) {
-      result.push(instruction);
+    for (let prior = result.length - 1; prior >= 0; prior--) {
+      if (instructionRefines(instruction, result[prior])) result.splice(prior, 1);
     }
+    for (let prior = 0; prior < result.length; prior++) {
+      const candidate = result[prior];
+      if (candidate.text === instruction.text &&
+          sameCoding(candidate.coding, instruction.coding) &&
+          sameInstructionSourceOccurrence(candidate, instruction)) continue nextInstruction;
+    }
+    result.push(instruction);
   }
   return result.length ? result : undefined;
 }

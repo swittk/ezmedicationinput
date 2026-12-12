@@ -91,6 +91,7 @@ export class HpsgTypeSystem {
   }
 
   mostSpecificCompatibleType(left: string, right: string): string | undefined {
+    if (left === right) return left;
     const cacheKey = left <= right ? `${left}\u0000${right}` : `${right}\u0000${left}`;
     const cached = this.compatibleTypeCache.get(cacheKey);
     if (cached !== undefined) return cached ?? undefined;

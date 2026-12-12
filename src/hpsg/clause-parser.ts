@@ -76,80 +76,97 @@ function withScopeRequirements(
       const conditions = getConditionFeatures(context);
       const signs = rule.match(context, start);
       if (!signs.length) return signs;
-      const admitted = opaqueSpans?.length ? signs.filter(sign => !sign.tokens.some(token =>
-        opaqueSpans.some(span => span.start < token.sourceEnd && token.sourceStart < span.end))) : signs;
-      return admitted.map((sign) => {
-        if (!sign.tokens.length || sign.type === "conditional-sign") return sign;
-        let sourceStart = Infinity, sourceEnd = -Infinity;
-        for (const token of sign.tokens) {
-          sourceStart = Math.min(sourceStart, token.sourceStart);
-          sourceEnd = Math.max(sourceEnd, token.sourceEnd);
-        }
-        const existing = sign.synsem.nonlocal?.scopeRequirements ?? EMPTY_NONLOCAL.scopeRequirements!;
-        let merged = existing;
-        for (const requirement of conditions) {
-          if (!(sourceStart >= requirement.targetStart && sourceEnd <= requirement.targetEnd)) continue;
-          if (!merged.some((candidate) =>
-            candidate.sourceStart === requirement.sourceStart &&
-            candidate.sourceEnd === requirement.sourceEnd &&
-            candidate.targetStart === requirement.targetStart &&
-            candidate.targetEnd === requirement.targetEnd
-          )) {
-            if (merged === existing) merged = [...existing];
-            merged.push(requirement);
-          }
-        }
-        const attachmentClass = sign.synsem.head.schedule?.attachmentClass ??
-          (sign.synsem.head.schedule?.cycleDayConstraint?.maxTreatmentDays !== undefined ? "administration" : undefined) ??
-          sourceRangeAttachmentClass(
-          context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose || sign.synsem.valence.site ||
-            sign.synsem.head.schedule?.maxDosePerPeriod?.length ||
-            sign.synsem.head.schedule?.maxDosePerAdministration?.length || sign.synsem.head.schedule?.occurrenceCap ||
-            sign.synsem.head.schedule?.countMax !== undefined),
-          sign.synsem.head.schedule?.phaseStartReference === "treatment-day-start", Boolean(sign.synsem.head.schedule));
-        if (sign.synsem.head.schedule && attachmentClass === "administration" && sign.tokens.length > 1) {
-          const owned = context.clinicalCache.scheduleTokenIndices ??= new Set<number>();
-          for (const token of sign.tokens) owned.add(token.index);
-          if (sign.ownedScheduleDaughterStart !== undefined && !merged.length) {
-            (context.clinicalCache.ownedScheduleDaughterStarts ??= new Set()).add(sign.ownedScheduleDaughterStart);
-          }
-        }
-        // Reuse immutable daughters whose selected attachment has not changed.
-        // Keep the same normalized empty scope record used for chart equality.
-        const original = sign.synsem;
-        let head = original.head, valence = original.valence;
-        const routeChanged = head.route && head.route.attachmentClass !== attachmentClass;
-        const doseChanged = head.dose && head.dose.attachmentClass !== attachmentClass;
-        const scheduleChanged = head.schedule && head.schedule.attachmentClass !== attachmentClass;
-        if (routeChanged || doseChanged || scheduleChanged) {
-          head = Object.assign({}, head);
-          if (routeChanged) head.route = Object.assign({}, head.route, { attachmentClass });
-          if (doseChanged) head.dose = Object.assign({}, head.dose, { attachmentClass });
-          if (scheduleChanged) head.schedule = Object.assign({}, head.schedule, { attachmentClass });
-        }
-        if (valence.site && valence.site.attachmentClass !== attachmentClass)
-          valence = Object.assign({}, valence, { site: Object.assign({}, valence.site, { attachmentClass }) });
-        const nonlocal = original.nonlocal?.scopeRequirements === merged ? original.nonlocal
-          : !original.nonlocal && merged === EMPTY_NONLOCAL.scopeRequirements ? EMPTY_NONLOCAL
-          : Object.assign({}, original.nonlocal, { scopeRequirements: merged });
-        if (head === original.head && valence === original.valence && nonlocal === original.nonlocal) return sign;
-        const synsem = Object.assign({}, original, { head, valence, nonlocal });
-        // Lexical constructions may already contain a typed phrase. Rebind
-        // its SYNSEM while retaining its daughters; rebuilding it as a bare
-        // word would erase the grammatical derivation and headed constraints.
-        const left = sign.fs.features.LEFT_DTR;
-        const right = sign.fs.features.RIGHT_DTR;
-        // Attachment classes do not change the typed feature graph's shape.
-        // Rebuild that graph only when the selected scope requirements changed.
-        const fs = merged === existing ? sign.fs
-          : left?.kind === "node" && right?.kind === "node"
-            ? combineSignFeatureStructures(left, right, sign.type,
-              sign.construction?.headSide, synsem)!
-            : signFeatureStructure(sign.type, synsem);
-        return Object.assign({}, sign, { synsem, fs });
-      });
+      const result: HpsgSign[] = [];
+      for (let index = 0; index < signs.length; index++) {
+        const sign = signs[index];
+        if (opaqueSpans?.length && overlapsOpaqueSpan(sign, opaqueSpans)) continue;
+        result.push(attachLexicalScope(context, sign, conditions));
+      }
+      return result;
     }
   };
+}
+
+function overlapsOpaqueSpan(sign: HpsgSign, spans: readonly TextRange[]): boolean {
+  for (const token of sign.tokens) {
+    for (const span of spans) {
+      if (span.start < token.sourceEnd && token.sourceStart < span.end) return true;
+    }
+  }
+  return false;
+}
+
+function attachLexicalScope(
+  context: HpsgClauseContext, sign: HpsgSign, conditions: ReturnType<typeof getConditionFeatures>
+): HpsgSign {
+  if (!sign.tokens.length || sign.type === "conditional-sign") return sign;
+  let sourceStart = Infinity, sourceEnd = -Infinity;
+  for (const token of sign.tokens) {
+    sourceStart = Math.min(sourceStart, token.sourceStart);
+    sourceEnd = Math.max(sourceEnd, token.sourceEnd);
+  }
+  const existing = sign.synsem.nonlocal?.scopeRequirements ?? EMPTY_NONLOCAL.scopeRequirements!;
+  let merged = existing;
+  for (const requirement of conditions) {
+    if (!(sourceStart >= requirement.targetStart && sourceEnd <= requirement.targetEnd)) continue;
+    if (!merged.some((candidate) =>
+      candidate.sourceStart === requirement.sourceStart &&
+      candidate.sourceEnd === requirement.sourceEnd &&
+      candidate.targetStart === requirement.targetStart &&
+      candidate.targetEnd === requirement.targetEnd
+    )) {
+      if (merged === existing) merged = [...existing];
+      merged.push(requirement);
+    }
+  }
+  const attachmentClass = sign.synsem.head.schedule?.attachmentClass ??
+    (sign.synsem.head.schedule?.cycleDayConstraint?.maxTreatmentDays !== undefined ? "administration" : undefined) ??
+    sourceRangeAttachmentClass(
+    context, sourceStart, sourceEnd, Boolean(sign.synsem.head.dose || sign.synsem.valence.site ||
+      sign.synsem.head.schedule?.maxDosePerPeriod?.length ||
+      sign.synsem.head.schedule?.maxDosePerAdministration?.length || sign.synsem.head.schedule?.occurrenceCap ||
+      sign.synsem.head.schedule?.countMax !== undefined),
+    sign.synsem.head.schedule?.phaseStartReference === "treatment-day-start", Boolean(sign.synsem.head.schedule));
+  if (sign.synsem.head.schedule && attachmentClass === "administration" && sign.tokens.length > 1) {
+    const owned = context.clinicalCache.scheduleTokenIndices ??= new Set<number>();
+    for (const token of sign.tokens) owned.add(token.index);
+    if (sign.ownedScheduleDaughterStart !== undefined && !merged.length) {
+      (context.clinicalCache.ownedScheduleDaughterStarts ??= new Set()).add(sign.ownedScheduleDaughterStart);
+    }
+  }
+  // Reuse immutable daughters whose selected attachment has not changed.
+  // Keep the same normalized empty scope record used for chart equality.
+  const original = sign.synsem;
+  let head = original.head, valence = original.valence;
+  const routeChanged = head.route && head.route.attachmentClass !== attachmentClass;
+  const doseChanged = head.dose && head.dose.attachmentClass !== attachmentClass;
+  const scheduleChanged = head.schedule && head.schedule.attachmentClass !== attachmentClass;
+  if (routeChanged || doseChanged || scheduleChanged) {
+    head = Object.assign({}, head);
+    if (routeChanged) head.route = Object.assign({}, head.route, { attachmentClass });
+    if (doseChanged) head.dose = Object.assign({}, head.dose, { attachmentClass });
+    if (scheduleChanged) head.schedule = Object.assign({}, head.schedule, { attachmentClass });
+  }
+  if (valence.site && valence.site.attachmentClass !== attachmentClass)
+    valence = Object.assign({}, valence, { site: Object.assign({}, valence.site, { attachmentClass }) });
+  const nonlocal = original.nonlocal?.scopeRequirements === merged ? original.nonlocal
+    : !original.nonlocal && merged === EMPTY_NONLOCAL.scopeRequirements ? EMPTY_NONLOCAL
+    : Object.assign({}, original.nonlocal, { scopeRequirements: merged });
+  if (head === original.head && valence === original.valence && nonlocal === original.nonlocal) return sign;
+  const synsem = Object.assign({}, original, { head, valence, nonlocal });
+  // Lexical constructions may already contain a typed phrase. Rebind
+  // its SYNSEM while retaining its daughters; rebuilding it as a bare
+  // word would erase the grammatical derivation and headed constraints.
+  const left = sign.fs.features.LEFT_DTR;
+  const right = sign.fs.features.RIGHT_DTR;
+  // Attachment classes do not change the typed feature graph's shape.
+  // Rebuild that graph only when the selected scope requirements changed.
+  const fs = merged === existing ? sign.fs
+    : left?.kind === "node" && right?.kind === "node"
+      ? combineSignFeatureStructures(left, right, sign.type,
+        sign.construction?.headSide, synsem)!
+      : signFeatureStructure(sign.type, synsem);
+  return Object.assign({}, sign, { synsem, fs });
 }
 
 // Rule definitions contain no clause state. Each invocation receives its own
