@@ -29,7 +29,7 @@ import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { hasRegisteredLocaleDetectors, inferMedicationLocale } from "../locale-detection";
 import { completesProceduralIndication, parseHpsgChart, requestsLexicalBinding, type HpsgLexicalClosure } from "./chart";
 import { providerRevision } from "../native-callbacks";
-import { canPlanNativeUnification, isNativeUnificationContext, nativeDependencyOptions, nativeNonActionCallbacks } from "./native-unification-context";
+import { canPlanNativeUnification, isNativeUnificationContext, nativeDependencyOptions, nativeNonActionCallbacks, nativeOutsideAction } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
 import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
 import { admittedActivity, isCalendarGovernor, needsLeftEventGovernor, eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
@@ -5090,7 +5090,19 @@ function withEarlierNativeSequencePrefix<T extends {
   return domain;
 }
 
-function separateOvertArgumentOwners(context: HpsgClauseContext, starts: LexicalBoundaries) {
+// The Event of a coordinated administration may remain on the compound
+// instead of selecting the terminal Action alone. Require its actual site,
+// incoming conjunct and source on that same signed member.
+function conjunctEvent(s: HpsgSynsem, owner: AdviceFrame, start: number, end: number): boolean {
+  const site = s.valence.site?.actionOwner;
+  return !!site && selectedActionOrigin(site) === owner &&
+    !!s.valence.instructionCoordinations?.some(link => link.coordination === "conjunction" &&
+      !link.implicit && selectedActionOrigin(link.right) === owner) &&
+    !!s.cont.eventSelections?.some(event => !event.owner &&
+      event.source.start === start && event.source.end === end);
+}
+
+function separateOvertArgumentOwners(context: HpsgClauseContext, starts: LexicalBoundaries, joint = false) {
   const inventory = prepareInstructionCandidates(context).actions;
   if (inventory.length < 2) return;
   const { tokens, limit } = context;
@@ -5293,7 +5305,8 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
           // This dependent alternative remains observable: the native
           // action must own its Event, rather than borrowing a different
           // member's qualifying cadence, condition or schedule.
-          if (!selected.cont.eventSelections?.some(event => event.owner &&
+          if (!(joint && conjunctEvent(selected, a, sourceStart, sourceEnd)) &&
+              !selected.cont.eventSelections?.some(event => event.owner &&
               selectedActionOrigin(event.owner) === a && event.source.start >= sourceStart &&
               event.source.end === sourceEnd) &&
               !selected.valence.instructionActions?.some(action => selectedActionOrigin(action) === a &&
@@ -5700,7 +5713,7 @@ function preparationPhase(context: HpsgClauseContext, starts: LexicalBoundaries,
  * A connector can mark that owner before its arguments have closed.
  * A free Event, an unfilled peer or a shared Site leaves both attachments
  * in competition. Nothing here produces or ranks a new sign. */
-function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
+function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, joint = false) {
   const { tokens, limit } = context;
   type Edge = { head: number; end: number; owner: AdviceFrame; next: AdviceFrame } &
     ({ event: HpsgSign } | { argument: AdviceFrame["args"][number] });
@@ -5832,7 +5845,8 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries) 
         const source = edge.event.synsem.cont.eventSelections![0].source;
         if (!members.some(({ synsem }) => synsem.cont.eventSelections?.some(event =>
             event.source.start === source.start && event.source.end === source.end &&
-            event.owner && selectedActionOrigin(event.owner) === edge.owner)) ||
+            event.owner && selectedActionOrigin(event.owner) === edge.owner) ||
+            joint && conjunctEvent(synsem, edge.owner, source.start, source.end)) ||
             !members.some(({ synsem }) => synsem.valence.instructionActions?.some(action =>
               selectedActionOrigin(action) === edge.next))) return false;
       }
@@ -5981,6 +5995,52 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       };
     }
     return ordinary;
+  },
+  observedGoal(context, grammar, candidates, starts, ends) {
+    if (grammar.phraseRules !== PHRASE_RULES || !isNativeUnificationContext(context.deps) ||
+        !nativeOutsideAction() || !nativeDependencyOptions(context, "action")) return;
+    const rank = recipientScopeGoal(candidates, starts, ends, context.limit);
+    if (!rank || rank.additive) return;
+    const owners = separateOvertArgumentOwners(context, starts, true);
+    // deferRank orders two native competitions. Here there is no earlier
+    // native domain. An incoming sequence can still introduce the whole
+    // choice through the signed connector admitted by opensChoice.
+    if (!owners) return;
+    const activities = activityDomains(context, starts, true);
+    const withHeads = new Uint32Array(context.limit + 1);
+    for (let at = 0; at < context.limit; at++) {
+      withHeads[at + 1] = withHeads[at];
+      if (starts[at]?.some(({ sign }) => {
+        const syntax = sign?.synsem.cont.eventSyntax;
+        return syntax?.kind === "head" && syntax.heads.some(head => head.relation === AdviceRelation.With);
+      })) withHeads[at + 1]++;
+    }
+    const initial = providerRevision;
+    return {
+      admits(rule, left, right) {
+        if (initial !== providerRevision || rule === EVENT_CONSTITUENT_PHRASE_RULE) return true;
+        const lo = left.span.start, hi = right.span.end;
+        if (rank.supports(left) && rank.supports(right) && owners.admitsDaughters(left, right) &&
+            (rule === UTTERANCE_RULE ? rank.joins(left, right) &&
+              (owners.admits(lo, hi) || rank.opensChoice(left, right)) :
+              owners.admits(lo, hi) && (activities?.admits(lo, hi) !== false ||
+                right.type === "connector-sign" && left.synsem.cont.eventSelections?.length ||
+                left.synsem.cont.coordinationMarker && left.synsem.cont.eventSelections?.length &&
+                right.synsem.valence.site?.actionOwner))) return true;
+        // The binding consumer sees the Action before it selects an Event
+        // and the Event before that Event acquires its own governor. Allow
+        // each side to grow past any clinical domain, in the original order.
+        const a = left.synsem, b = right.synsem;
+        if (rule === UTTERANCE_RULE || a.cont.utterance || b.cont.utterance) return false;
+        if (!withHeads[context.limit]) return false;
+        return withHeads[hi] < withHeads[context.limit] ||
+          !b.valence.instructionActions?.length &&
+            (!a.valence.instructionActions?.length || withHeads[left.span.end] < withHeads[hi]);
+      },
+      owns(root) {
+        return initial === providerRevision && rank.owns(root) && owners.owns(root) && activities?.owns(root) !== false;
+      }
+    };
   },
   independentMembers(context, starts) {
     const indicated = context.clinicalCache.indicationSuccessor;

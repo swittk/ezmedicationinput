@@ -4552,7 +4552,41 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
     // A clause can supply a single member, or the marker itself.
     return after === first + 1 && !!(scopeCapacity(sign) & requiredScope[first]);
   }
-  return { additive, supports, owns: additive ? (root: HpsgSign) => coordinatedPreparation(root) > 0 : recipientScope };
+  function members(sign: HpsgSign) {
+    const u = sign.synsem.cont.utterance;
+    if (!u) return true;
+    for (let i = 0; i < u.members.length; i++) {
+      const row = u.members[i], s = row.synsem;
+      if (!i && !row.choice && s.head.dose?.actionBinding?.preparation) continue;
+      if (!row.choice && i === u.members.length - 1 && s.head.method?.supportVerb) continue;
+      if (!selectedRecipient(s)) return false;
+    }
+    return true;
+  }
+  function opensChoice(left: HpsgSign, right: HpsgSign) {
+    const target = right.synsem.cont.utterance;
+    if (left.type === "connector-sign" || target && !target.pending &&
+        (left.synsem.valence.instructionCondition || left.synsem.valence.instructionConditionAntecedents?.length)) return true;
+    const u = left.synsem.cont.utterance;
+    return selectedRecipient(u?.members[0].synsem ?? left.synsem);
+  }
+  function joins(left: HpsgSign, right: HpsgSign) {
+    const u = left.synsem.cont.utterance;
+    const prep = u?.members[0].synsem ?? left.synsem;
+    if (prep.head.dose?.actionBinding?.preparation) {
+      const value = right.synsem.cont.utterance;
+      if (!left.span.start && !u && value && !value.pending && value.members[0].choice &&
+          !administration(left)) return false;
+      const link = value?.pending;
+      if (link?.kind === "alternative" && !link.condition &&
+          !u?.adjuncts?.some(item => item.alternativeGroup)) return false;
+      if (!left.span.start && u && !u.pending && u.members.length > 1 && !u.members.some(m => m.choice) &&
+          !u.adjuncts?.some(a => a.alternativeGroup) && !u.links.some(l => l.condition)) return false;
+    }
+    return members(left) && members(right);
+  }
+  return { additive, supports, joins, opensChoice,
+    owns: additive ? (root: HpsgSign) => coordinatedPreparation(root) > 0 : recipientScope };
 }
 
 /** The same lexical licenses admit a possible juxtaposition in

@@ -38,8 +38,13 @@ export function nativeGrammarCallbacks(): boolean {
  * may use this narrower inventory only if its entire deduction has no
  * further Action wording, material or interpretation requests. */
 export function nativeNonActionCallbacks(): boolean {
-  return !hasRegisteredAdviceCallbacks() &&
-    !hasRegisteredMaterialQualifier() && !hasRegisteredLocaleDetectors() && !hasRegisteredMedicationLexerCallbacks() &&
+  return !hasRegisteredMaterialQualifier() && nativeOutsideAction();
+}
+
+/** Action wording and its material complement are the only late
+ * registrations whose observer domains the grammar projects. */
+export function nativeOutsideAction(): boolean {
+  return !hasRegisteredAdviceCallbacks() && !hasRegisteredLocaleDetectors() && !hasRegisteredMedicationLexerCallbacks() &&
     !hasRegisteredMedicationSurfaceCallbacks();
 }
 
@@ -51,7 +56,7 @@ export function nativeNonActionCallbacks(): boolean {
  * The stock lexical cache needs the stronger condition that no caller
  * vocabulary or settings are present. Additional metadata has no reader
  * in either case. */
-export function nativeDependencyOptions(context: HpsgClauseContext, mode: "native" | "stock" = "native"): boolean {
+export function nativeDependencyOptions(context: HpsgClauseContext, mode: "native" | "stock" | "action" = "native"): boolean {
   let configured = false;
   for (const field in context.options) {
     const key = field as keyof ParseOptions;
@@ -88,5 +93,5 @@ export function nativeDependencyOptions(context: HpsgClauseContext, mode: "nativ
         break;
     }
   }
-  return !configured || mode !== "stock" && canPlanNativeUnification(context.deps);
+  return !configured || mode === "action" || mode !== "stock" && canPlanNativeUnification(context.deps);
 }

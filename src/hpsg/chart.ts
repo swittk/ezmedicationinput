@@ -93,6 +93,12 @@ export interface HpsgLexicalClosure<TContext> {
     ends: readonly (readonly LiveDaughter[] | undefined)[], limit: number, context: TContext):
     { supports(sign: HpsgSign): boolean; owns(root: HpsgSign): boolean;
       admits?(start: number, end: number): boolean } | undefined;
+  /** Two sources of demand in the same agenda. Only the ordinary
+   * clinical root can close it. Observer work has no ranking weight. */
+  observedGoal?(context: TContext, grammar: HpsgGrammar<TContext>, candidates: readonly LiveDaughter[],
+    starts: readonly (readonly LiveDaughter[] | undefined)[], ends: readonly (readonly LiveDaughter[] | undefined)[]):
+    { admits(rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign): boolean;
+      owns(root: HpsgSign): boolean } | undefined;
   /** Whether a lexical ending supports speculative whole-root constraints. */
   closedEnding?(entries: readonly LiveDaughter[]): boolean;
   /** Restrict retained construction results to the native grammar and
@@ -2343,6 +2349,14 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   else if (!stagedArguments) incident = lexicalClosure?.incidentDomains?.(context, byStart);
   const goal = nativeScope && argumentsToBind
     ? lexicalClosure?.rankGoal?.(argumentsToBind, byStart, byEnd, limit, context) : undefined;
+  const observed = !nativeScope && !lexicalDomains && argumentsToBind && options.bestOnly && projectRootRanks && resolve
+    ? lexicalClosure?.observedGoal?.(context, grammar, argumentsToBind, byStart, byEnd) : undefined;
+  // A completed provider call belongs to the original rule and its actual
+  // daughters. On reopening, keep the signed result, including rejection.
+  // Retain the producing ancestry so replay reaches those same objects.
+  const issued = observed ? new Map<HpsgPhraseRule<TContext>,
+    WeakMap<HpsgSign, WeakMap<HpsgSign, HpsgSign | false>>>() : undefined;
+  let issuing = observed;
   let provisionalFloor = lexicalDomains?.provisional ? agenda.length : undefined;
   if (lexicalDomains?.provisional) for (const sign of lexicalDomains.provisional.signs) enqueue(sign);
   const makeAcceptance = (): HpsgMotherAcceptance => {
@@ -2380,7 +2394,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }
   const combineRule = (rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign) => {
     if (!canCombine(rule, left, right)) return;
-    if (domains && left.span.end === right.span.start && (!domains.admits(left.span.start, right.span.end) ||
+    if (issuing && !issuing.admits(rule, left, right) ||
+        domains && left.span.end === right.span.start && (!domains.admits(left.span.start, right.span.end) ||
           domains.admitsDaughters?.(left, right, byStart) === false) ||
         paths && !rule.selectedDaughters && (!paths.prefix[left.span.start] || !paths.suffix[right.span.end]) ||
         rule.outside && outside?.get(rule)?.(left, right) === false) {
@@ -2402,7 +2417,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     const reads = providerReads;
     if (confirmed) prior = stable!.get(rule)?.get(left)?.get(right);
     else dominatedBy = undefined;
-    const combined = recordingOrder && stagedRules.has(rule)
+    const receipt = issued && !issuing ? issued.get(rule)?.get(left)?.get(right) : undefined;
+    const combined = receipt !== undefined ? receipt || undefined : recordingOrder && stagedRules.has(rule)
       ? rule.restricted!.seed?.(context, left, right, acceptMother)
       : rule.combine(context, left, right, acceptMother);
     if (confirmed) prior = undefined;
@@ -2412,6 +2428,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       let row = rows.get(left);
       if (!row) rows.set(left, row = new WeakMap());
       row.set(right, combined ? { mother: combined } : { incumbent: dominatedBy! });
+    }
+    if (issued && issuing && (combined || reads !== providerReads)) {
+      let rows = issued.get(rule);
+      if (!rows) issued.set(rule, rows = new WeakMap());
+      let row = rows.get(left);
+      if (!row) rows.set(left, row = new WeakMap());
+      row.set(right, combined || false);
     }
     const admission = pendingAdmission;
     pendingAdmission = undefined;
@@ -2508,6 +2531,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
   }
 
+  if (observed) domains = { admits: () => true, owns: observed.owns };
   const originalDomains = domains?.deferRank ? undefined : domains;
   let ranked: LocalChartDomains | undefined;
   if (goal) {
@@ -2654,6 +2678,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         // replacement. Replaying only the skipped pairs would lose it.
         // Retain lexical closure and every agenda turn before this one.
         agreement = undefined;
+        issuing = undefined;
         if (sections?.provisional) {
           sections.provisional.discard();
           provisionalFloor = undefined;
