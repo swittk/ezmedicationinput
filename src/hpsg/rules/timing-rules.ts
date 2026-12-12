@@ -972,7 +972,7 @@ export function countFrequencyNominalAt(context: QuantityLexicalContext, start: 
     } else if (!FREQUENCY_TIMES_WORDS.has(surface) && !FREQUENCY_CONNECTOR_WORDS.has(surface)) {
       const event = sawCue ? EVENT_TIMING_TOKENS[surface] : undefined;
       if (event && event !== EventTiming.Immediate) {
-        const complete = resolveEventTimingExpression(eventExpressionPartsAt(context, cursor).parts);
+        const complete = eventTimingExpressionAt(context.tokens, cursor, context.state?.consumed, context.limit);
         cadence = { period: 1, periodUnit: FhirPeriodUnit.Day, when: [complete?.timing ?? event] };
         cursor += complete?.length ?? 1;
         break;
@@ -1612,21 +1612,20 @@ export function eventTimingPhraseRule(): HpsgLexicalRule<HpsgClauseContext> {
       ? normalizeTokenLower(second)
       : undefined;
 
-    const eventExpression = eventExpressionPartsAt(context, start);
-    const fixedPhrase = resolveEventTimingExpression(eventExpression.parts);
+    const fixedPhrase = eventTimingExpressionAt(context.tokens, start, context.state.consumed, context.limit);
     if (fixedPhrase && fixedPhrase.length > 1) {
       signs.push(
         lexicalSign({
           type: "schedule-sign",
           rule: "hpsg.lex.schedule.eventPhrase.fixed",
-          tokens: eventExpression.members.slice(0, fixedPhrase.length),
+          tokens: context.tokens.slice(start, start + fixedPhrase.length),
           synsem: {
             head: { schedule: { when: [fixedPhrase.timing] } },
             valence: { temporal: { eventAnchors: [{ event: fixedPhrase.timing,
               ...eventTimingNominalFacts(fixedPhrase.timing),
               ...(fixedPhrase.nominalEllipsis ? { nominalEllipsis: fixedPhrase.nominalEllipsis } : {}),
-              sourceRange: { start: eventExpression.members[0].sourceStart,
-                end: eventExpression.members[fixedPhrase.length - 1].sourceEnd } }] } },
+              sourceRange: { start: first.sourceStart,
+                end: context.tokens[start + fixedPhrase.length - 1].sourceEnd } }] } },
             cont: { clauseKind: "administration" }
           },
           score: 13 + fixedPhrase.length
@@ -3166,7 +3165,7 @@ export function isScheduleLead(context: HpsgClauseContext, index: number): boole
     const next = context.tokens[index + 1];
     const nextLower = next ? normalizeTokenLower(next) : "";
     return (
-      resolveEventTimingExpression(eventExpressionPartsAt(context, index + 1).parts) !== undefined ||
+      eventTimingExpressionAt(context.tokens, index + 1, context.state?.consumed, context.limit) !== undefined ||
       FOOD_EVENT_ALIASES.has(nextLower) ||
       SLEEP_EVENT_ALIASES.has(nextLower) ||
       WAKE_EVENT_ALIASES.has(nextLower)

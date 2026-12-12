@@ -599,42 +599,63 @@ const FIXED_EVENT_NOMINAL_ELLIPSIS = (() => {
   return result;
 })();
 
-export const MAX_EVENT_TIMING_EXPRESSION_PARTS = 1 + Math.max(
-  1,
-  ...Array.from(FIXED_EVENT_PHRASES.keys()).map((phrase) => phrase.split(/\s+/u).length)
-);
-
-/** Resolve the most specific canonical event expression at `start`. */
-export function resolveEventTimingExpression(
-  parts: readonly string[],
-  start = 0,
-  endExclusive = parts.length
-): EventTimingExpression | undefined {
-  const articleLength = INSTRUCTION_NOMINAL_ARTICLES.has(parts[start] ?? "") ? 1 : 0;
-  const nominalStart = start + articleLength;
-  const available = Math.max(0, Math.min(endExclusive, parts.length) - nominalStart);
-  if (!available) return undefined;
-  const longest = Math.min(MAX_EVENT_TIMING_EXPRESSION_PARTS - 1, available);
-  for (let length = longest; length >= 2; length -= 1) {
-    const phrase = parts.slice(nominalStart, nominalStart + length).join(" ");
-    const timing = FIXED_EVENT_PHRASES.get(phrase);
-    if (timing) return { timing, length: length + articleLength,
-      ...(FIXED_EVENT_NOMINAL_ELLIPSIS.has(phrase)
-        ? { nominalEllipsis: FIXED_EVENT_NOMINAL_ELLIPSIS.get(phrase) } : {}) };
+// A surface token can itself contain spaces. Index every possible
+// word boundary so aliases can still match the longest registered phrase.
+const fixedEventPrefixes = new Set<string>();
+export const MAX_EVENT_TIMING_EXPRESSION_PARTS = (() => {
+  let longest = 1;
+  for (const phrase of FIXED_EVENT_PHRASES.keys()) {
+    longest = Math.max(longest, phrase.split(/\s+/u).length);
+    for (let i = phrase.indexOf(" "); i >= 0; i = phrase.indexOf(" ", i + 1))
+      fixedEventPrefixes.add(phrase.slice(0, i));
   }
-  const direct = EVENT_TIMING_TOKENS[parts[nominalStart] ?? ""];
-  return direct ? { timing: direct, length: 1 + articleLength } : undefined;
+  return 1 + longest;
+})();
+
+function eventWord(part: string | LexToken | undefined, consumed?: ReadonlySet<number>): string | undefined {
+  if (typeof part === "string") return part;
+  if (part && !consumed?.has(part.index)) return normalizeTokenLower(part);
 }
 
-
-export function eventTimingExpressionAt(tokens: readonly LexToken[], start: number, consumed?: ReadonlySet<number>): EventTimingExpression | undefined {
-  const parts: string[] = [];
-  for (let offset = 0; offset < MAX_EVENT_TIMING_EXPRESSION_PARTS; offset++) {
-    const token = tokens[start + offset];
-    if (!token || consumed?.has(token.index)) break;
-    parts.push(normalizeTokenLower(token));
+/** The same longest licensed nominal serves lexical tokens and already
+ * normalized, possibly elliptical argument parts. Never cross a consumed
+ * daughter or a caller's limit to complete a longer expression. */
+export function resolveEventTimingExpression(
+  parts: readonly string[] | readonly LexToken[],
+  start = 0,
+  endExclusive = parts.length,
+  consumed?: ReadonlySet<number>
+): EventTimingExpression | undefined {
+  if (start >= endExclusive) return undefined;
+  const lead = eventWord(parts[start], consumed);
+  if (lead === undefined) return undefined;
+  const nominal = INSTRUCTION_NOMINAL_ARTICLES.has(lead) ? start + 1 : start;
+  if (nominal >= endExclusive) return undefined;
+  const head = nominal === start ? lead : eventWord(parts[nominal], consumed);
+  if (head === undefined) return undefined;
+  let phrase = head;
+  let best: EventTimingExpression | undefined;
+  const limit = Math.min(endExclusive, nominal + MAX_EVENT_TIMING_EXPRESSION_PARTS - 1);
+  for (let i = nominal + 1; i < limit && fixedEventPrefixes.has(phrase); i++) {
+    const next = eventWord(parts[i], consumed);
+    if (next === undefined) break;
+    phrase += " " + next;
+    const timing = FIXED_EVENT_PHRASES.get(phrase);
+    if (timing) {
+      best = { timing, length: i + 1 - start };
+      const ellipsis = FIXED_EVENT_NOMINAL_ELLIPSIS.get(phrase);
+      if (ellipsis) best.nominalEllipsis = ellipsis;
+    }
   }
-  return resolveEventTimingExpression(parts);
+  if (best) return best;
+  const direct = EVENT_TIMING_TOKENS[head];
+  return direct ? { timing: direct, length: nominal + 1 - start } : undefined;
+}
+
+export function eventTimingExpressionAt(
+  tokens: readonly LexToken[], start: number, consumed?: ReadonlySet<number>, limit = tokens.length
+): EventTimingExpression | undefined {
+  return resolveEventTimingExpression(tokens, start, limit, consumed);
 }
 
 /** Realize the existing meal lexicon's instruction wording and translations.

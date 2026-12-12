@@ -17,7 +17,7 @@ import { inferMedicationLocale } from "../locale-detection";
 import { actionMatchAt, administrationSiteHead, nativeDeclaredMaterial } from "../instruction-action-parser";
 import { resolveAdviceNominalArgument, resolveCompoundAdviceNominalAt, selectAdditionalInstructionFromFrames, resolveSelectedRelationAlternativeInstruction } from "../advice";
 import {
-  qualifiedMealStateNominalAt, resolveEventTimingExpression, eventTimingNominalFacts, isAccompanimentClauseBoundary,
+  qualifiedMealStateNominalAt, eventTimingExpressionAt, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression, eventTimingNominalFacts, isAccompanimentClauseBoundary,
   type EventTimingExpression
 } from "../event-timing-expression";
 import {
@@ -36,7 +36,7 @@ import {
   ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
 } from "./lexical-classes";
 import {
-  eventExpressionPartsAt, eventOffsetQuantityAt, licensesTrailingEventOffset, isEventOffsetQualifiedLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation,
+  eventOffsetQuantityAt, licensesTrailingEventOffset, isEventOffsetQualifiedLead, mealRelationFromToken, eventTimingForRelation, mealAnchorForDaypart, mealTimingForRelation,
   type EventOffsetQuantity
 } from "./event-lexicon";
 import { coordinateInstructionNominals, type SelectedInstructionNominal } from "./nominal-coordination";
@@ -306,13 +306,13 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
     result.push({ start, end: qualified.end, kind: "qualified-meal", lead,
       argument: { ...qualified.argument, text: source(context, start, qualified.end) },
       specificity: nominalSpecificity(context, start, qualified.end, 3) });
-  const parts = eventExpressionPartsAt(context, start).parts;
-  let event = resolveEventTimingExpression(parts);
+  let event = eventTimingExpressionAt(context.tokens, start, context.state.consumed, context.limit);
   // A shared meal / dose noun needs a temporal governor for its meal reading.
   // Bare dose slots retain their target interpretation in instructions and guards.
-  if (!event && start > 0 && parts.length > 1 && RELATIONAL_MEAL_HEADS.has(lead) &&
+  if (!event && start > 0 && RELATIONAL_MEAL_HEADS.has(lead) &&
       mealRelationFromToken(normalizeTokenLower(context.tokens[start - 1]))) {
-    const daypart = resolveEventTimingExpression(parts, 1);
+    const daypart = eventTimingExpressionAt(context.tokens, start + 1, context.state.consumed,
+      Math.min(context.limit, start + MAX_EVENT_TIMING_EXPRESSION_PARTS));
     const timing = daypart && mealAnchorForDaypart(daypart.timing);
     if (timing && daypart) event = { timing, length: daypart.length + 1 };
   }
@@ -1086,7 +1086,7 @@ function splitsFixedMeal(context: HpsgClauseContext, nominal: HpsgEventNominal):
       nominal.argument.relation || nominal.adjuncts || nominal.locations || nominal.action ||
       nominal.end >= context.limit ||
       context.tokens[nominal.end - 1].sourceEnd !== context.tokens[nominal.end].sourceStart) return false;
-  const event = resolveEventTimingExpression(eventExpressionPartsAt(context, nominal.start).parts);
+  const event = eventTimingExpressionAt(context.tokens, nominal.start, context.state.consumed, context.limit);
   if (!event?.nominalEllipsis || nominal.start + event.length !== nominal.end + 1) return false;
   const tail = resolveEventTimingExpression([normalizeTokenLower(context.tokens[nominal.end])]);
   return !!tail && event.nominalEllipsis[tail.timing] === event.timing &&
