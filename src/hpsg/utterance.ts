@@ -4488,6 +4488,24 @@ export function coordinatedPreparation(sign: Pick<HpsgSign, "synsem">, choice = 
         edge.kind !== link ||
         edge.implicit || edge.condition || edge.phaseBoundary) return 0;
   }
+  // A postposed Activity between two separately timed recipients is
+  // local to the first. An unowned copy on the earlier preparation
+  // must not outrank its actual owner by adding a schedule there.
+  if (!choice && first.synsem.head.schedule?.activityTiming?.length) {
+    for (const event of first.synsem.cont.eventSelections ?? []) {
+      if (event.owner || event.representation !== "schedule" || event.source.start < first.sourceRange.end) continue;
+      for (let i = 1; i + 1 < end; i++) {
+        const member = u.members[i], following = u.members[i + 1];
+        if (member.sourceRange.start > event.source.start || event.source.end > following.sourceRange.start ||
+            !following.synsem.head.schedule?.activityTiming?.length) continue;
+        const owner = member.synsem.valence.site!.actionOwner!;
+        if (member.synsem.cont.eventSelections?.some(local => local.owner &&
+            selectedActionOrigin(local.owner) === selectedActionOrigin(owner) &&
+            local.representation === "schedule" && local.source.start === event.source.start &&
+            local.source.end === event.source.end)) return 0;
+      }
+    }
+  }
   // A distinct timed support Method remains a single occurrence.
   // Copying it down the conjuncts loses its own executable schedule.
   return support ? 2 : 1;

@@ -6209,7 +6209,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // choice through the signed connector admitted by opensChoice.
     if (!owners) return;
     const activities = activityDomains(context, starts, true);
-    const time = rank.additive ? undefined : independentSupportTime(context, starts, owners.after);
+    // The terminal Method and its schedule remain a single independent
+    // occurrence after a disjunction or a signed preparation with
+    // additive recipients. Its own selected Event must survive in owns().
+    const time = independentSupportTime(context, starts, owners.after);
     const withHeads = new Uint32Array(context.limit + 1);
     for (let at = 0; at < context.limit; at++) {
       withHeads[at + 1] = withHeads[at];
