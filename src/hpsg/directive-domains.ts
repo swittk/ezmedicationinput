@@ -148,10 +148,29 @@ function activityContinuation(context: HpsgClauseContext, starts: Daughters,
     // The fallback may stop inside an argument. Demand the entire
     // native constituent and require its full span on the selected root.
     const action = directiveOrigin(row, tokens[cursor].sourceStart, true, fallback);
-    if (!action || action.span.end < tokens[cursor].sourceEnd || !row?.some(({ sign }) =>
-        sign && sign.synsem.valence.instructionActions?.length === 1 &&
-        selectedActionOrigin(sign.synsem.valence.instructionActions[0]) === action &&
-        tokens[sign.span.end - 1].sourceEnd === action.span.end)) return;
+    if (!action || action.span.end < tokens[cursor].sourceEnd || !row?.some(({ sign }) => {
+      if (!sign || sign.synsem.valence.instructionActions?.length !== 1 ||
+          selectedActionOrigin(sign.synsem.valence.instructionActions[0]) !== action) return false;
+      const next = sign.span.end;
+      if (tokens[next - 1].sourceEnd === action.span.end) return true;
+      // The lexical head may already select the adjacent anatomical
+      // daughter even before the chart has built their complete phrase.
+      if (next >= tokens.length || action.args.length !== 1) return false;
+      const { role, span, coding, conceptId, normalized, text } = action.args[0];
+      if (role !== AdviceArgumentRole.Site || !span ||
+          span.start !== tokens[next].sourceStart || span.end !== action.span.end) return false;
+      return starts[next]?.some(({ sign: daughter }) => {
+        if (daughter?.type !== "site-sign" || tokens[daughter.span.end - 1].sourceEnd !== action.span.end) return false;
+        const site = daughter.synsem.valence.site;
+        if (site?.range?.start !== span.start || site.range.end !== action.span.end) return false;
+        if (coding?.code) return !!site.coding && site.coding.code === coding.code && site.coding.system === coding.system;
+        // A declared treatment locus can have a lexical concept but no
+        // external code. Require its actual nominal and selected source.
+        return !coding && !site.coding && !!conceptId && site.treatmentLocus && site.source === "text" &&
+          !site.coordination && !site.spatialRelation && !site.restrictions?.length &&
+          site.text === normalized && !!site.lookupRequest && site.lookupRequest.sourceText === text && !site.lookupRequest.isProbe;
+      });
+    })) return;
     following.push(action);
     while (cursor < end && tokens[cursor].sourceEnd <= action.span.end) cursor++;
     if (cursor < end && starts[cursor]?.some(({ sign }) => sign?.type === "connector-sign" &&
@@ -159,12 +178,18 @@ function activityContinuation(context: HpsgClauseContext, starts: Daughters,
       if (++cursor === end) return;
     }
   }
-  return { fallback, end: event.end, owns(root: HpsgSign, actions: readonly AdviceFrame[]) {
-    const selected = root.synsem.cont.eventSelections?.find(e => e.start === start &&
-      e.end === event.end && e.representation === "instruction" && e.daughters.length === 1 &&
-      e.daughters[0] === daughter);
-    const owner = selected?.owner;
-    if (!owner || selectedActionOrigin(owner) !== governor || owner.span.end !== tokens[event.end - 1].sourceEnd ||
+  // The same selected owner must survive the completed Activity
+  // before a later independent directive can consume the prefix.
+  const eventEnd = event.end;
+  function binding(sign: HpsgSign) {
+    const owner = sign.synsem.cont.eventSelections?.find(e => e.start === start &&
+      e.end === eventEnd && e.representation === "instruction" && e.daughters.length === 1 &&
+      e.daughters[0] === daughter)?.owner;
+    return owner && selectedActionOrigin(owner) === governor ? owner : undefined;
+  }
+  return { fallback, end: event.end, binding, owns(root: HpsgSign, actions: readonly AdviceFrame[]) {
+    const owner = binding(root);
+    if (!owner || owner.span.end !== tokens[event.end - 1].sourceEnd ||
         !owner.args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.relation === relation &&
           arg.span?.start === tokens[nominal.start].sourceStart && arg.span.end === tokens[nominal.end - 1].sourceEnd)) return false;
     let position = actions.indexOf(owner);
@@ -430,7 +455,8 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
     ? measuredDirectivePrefix(starts, first, localHeads?.get(first), selected[1].delimiter ?? selected[1].start) : undefined;
   return {
     admitsDaughters: activity || measured ? (left: HpsgSign, right: HpsgSign) =>
-      left !== activity?.fallback && right !== activity?.fallback && (!measured || measured.admits(left)) : undefined,
+      left !== activity?.fallback && right !== activity?.fallback && (!measured || measured.admits(left)) &&
+      (!activity || left.span.start !== 0 || left.span.end < activity.end || !!activity.binding(left)) : undefined,
     admits(start: number, end: number): boolean {
       // Keep both Time selectors together. For an unbound prefix also
       // retain partial attachments through the later independent heads.
