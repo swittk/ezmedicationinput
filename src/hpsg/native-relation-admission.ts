@@ -90,7 +90,7 @@ type CompleteRangeFields = AssertNoMissingFields<Exclude<keyof TextRange, "start
 type CompleteDirectiveFields = AssertNoMissingFields<
   Exclude<keyof HpsgInstructionDirective,
     "frame" | "head" | "explicit" | "dependent" | "safetyScopeTarget" | "activityForm" | "implicitComplement" |
-    "directObjectRole" | "directObjectCategory" | "directObjectCoordinations" | "indicatedSite" |
+    "directObjectRole" | "directObjectCategory" | "directObjectCoordinations" | "indicatedSite" | "independentRightBoundary" |
     "unresolvedCoordinationTail" | "possibleRepeatAmount" | "terminalMethodManner" | "preparedMedium" | "prefixMethodManner" | "accompanimentAmounts" | "complementRelation" | "complementSource" | "requiredPolarity">
 >;
 type CompleteCoordinationFields = AssertNoMissingFields<
@@ -329,6 +329,7 @@ const K_ALT_GROUP = hashKey("alternativeGroup"), K_BOUNDARY_PENDING = hashKey("b
 const K_FRAME = hashKey("frame"), K_HEAD = hashKey("head"), K_EXPLICIT = hashKey("explicit");
 const K_DEPENDENT = hashKey("dependent"), K_ACTIVITY_FORM = hashKey("activityForm"), K_IMPLICIT_COMP = hashKey("implicitComplement");
 const K_DIR_SAFETY = hashKey("safetyScopeTarget");
+const K_INDEPENDENT_RIGHT_BOUNDARY = hashKey("independentRightBoundary");
 const K_DIR_OBJ_ROLE = hashKey("directObjectRole"), K_DIR_OBJ_CAT = hashKey("directObjectCategory");
 const K_DIR_OBJ_COORDS = hashKey("directObjectCoordinations"), K_UNRES_TAIL = hashKey("unresolvedCoordinationTail");
 const K_POSSIBLE_REPEAT_AMOUNT = hashKey("possibleRepeatAmount");
@@ -998,6 +999,8 @@ function equalDirective(
       a.complementRelation !== b.complementRelation || a.requiredPolarity !== b.requiredPolarity) return false;
   if (!equalRange(a.complementSource, b.complementSource)) return false;
   if (!equalActionReference(a.frame, b.frame, left, right, at)) return false;
+  if (a.independentRightBoundary !== b.independentRightBoundary &&
+      !equalStructuredValues(a.independentRightBoundary, b.independentRightBoundary)) return false;
   if (a.directObjectCoordinations !== b.directObjectCoordinations &&
       !equalStructuredValues(a.directObjectCoordinations, b.directObjectCoordinations)) return false;
   if (a.unresolvedCoordinationTail !== b.unresolvedCoordinationTail &&
@@ -2118,6 +2121,10 @@ export class NativeRelationAdmissionHash {
     if (d.implicitComplement !== undefined) { hash = (hash + Math.imul(K_IMPLICIT_COMP ^ hashBool(d.implicitComplement), 0x01000193)) >>> 0; count++; }
     if (d.directObjectRole !== undefined) { hash = (hash + Math.imul(K_DIR_OBJ_ROLE ^ hashStr(d.directObjectRole), 0x01000193)) >>> 0; count++; }
     if (d.directObjectCategory !== undefined) { hash = (hash + Math.imul(K_DIR_OBJ_CAT ^ hashStr(d.directObjectCategory), 0x01000193)) >>> 0; count++; }
+    if (d.independentRightBoundary !== undefined) {
+      hash = (hash + Math.imul(K_INDEPENDENT_RIGHT_BOUNDARY ^ hashStructuredValue(d.independentRightBoundary, this.values), 0x01000193)) >>> 0;
+      count++;
+    }
     if (d.directObjectCoordinations !== undefined) { hash = (hash + Math.imul(K_DIR_OBJ_COORDS ^ hashStructuredValue(d.directObjectCoordinations, this.values), 0x01000193)) >>> 0; count++; }
     if (d.unresolvedCoordinationTail !== undefined) { hash = (hash + Math.imul(K_UNRES_TAIL ^ hashStructuredValue(d.unresolvedCoordinationTail, this.values), 0x01000193)) >>> 0; count++; }
     if (d.possibleRepeatAmount !== undefined) {

@@ -11005,17 +11005,27 @@ function preparationForChoice(sign: HpsgSign, value: HpsgUtterance): boolean {
       steps?.length !== 1 || markers?.length !== 1 || !markers[0].implicit || markers[0].kind !== AdviceRelation.Then ||
       v.site?.actionOwner !== steps[0] || !untimedProcedureStep(steps[0]) ||
       steps[0].span.end > markers[0].sourceRange.start || markers[0].sourceRange.end > first.sourceRange.start) return false;
+  return singleAdministrationChoice(value, "weekday");
+}
+
+/** Timing alternatives can share an external instruction only when
+ * they select one authored administration and the same actual Amount. */
+function singleAdministrationChoice(value: HpsgUtterance, kind: "weekday" | "independent"): boolean {
+  const first = value.members[0], choice = first.choice;
   const donor = first.synsem.head.dose?.actionBinding;
-  if (!donor || donor.preparation) return false;
+  if (!choice || choice.nested || !donor || donor.preparation) return false;
   const origin = selectedActionOrigin(donor.administration ?? donor.frame);
+  if (kind === "independent" && (origin.polarity || origin.predicate.semanticClass !== "administration" ||
+      !independentlyScheduledRecipient(first.synsem))) return false;
   let other = false;
   for (const member of value.members) {
     const s = member.synsem, binding = s.head.dose?.actionBinding;
     if (member.phase !== first.phase || member.allowance || member.choice?.groupId !== choice.groupId ||
         member.choice.nested || !binding || binding.preparation || binding.argument !== donor.argument ||
         selectedActionOrigin(binding.administration ?? binding.frame) !== origin ||
-        !s.head.method || !selectedActionOwnsMethod(origin, s.head.method) || !s.head.schedule?.dayOfWeek?.length ||
-        s.valence.site || s.valence.prn || s.valence.instructionCondition || s.cont.condition || s.cont.guard) return false;
+        !s.head.method || !selectedActionOwnsMethod(origin, s.head.method)) return false;
+    if (kind === "weekday" ? !s.head.schedule?.dayOfWeek?.length || s.valence.site || s.valence.prn ||
+        s.valence.instructionCondition || s.cont.condition || s.cont.guard : !hasAnchors(s.head.schedule)) return false;
     if (member.choice.branchId !== choice.branchId) other = true;
   }
   return other;
@@ -11320,11 +11330,23 @@ function frontedPendingCalendar(sign: HpsgSign): boolean {
 /** A complete weekday prohibition can supply the instruction before a
  * conjunction or sequence. It does not introduce a positive first dose.
  * Other fronted adjuncts still require their own punctuation. */
+/** A completed negative preparation can precede a separately measured
+ * administration under AND. It must have its own governed argument.
+ * A bare coordinated head still requires the directive construction. */
+function independentPreparationWarning(sign: HpsgSign): boolean {
+  const owner = sign.synsem.valence.instructionActions?.[0];
+  return !!owner && owner.polarity === AdvicePolarity.Negate &&
+    (owner.predicate.semanticClass === "prepare" || owner.predicate.semanticClass === "prepare_device") &&
+    !!owner.args.length && sign.consumedTokenIndices.length === sign.tokens.length &&
+    independentInstructionHead(sign, true);
+}
+
 function allowsFrontedPendingAdjunct(pending: NonNullable<HpsgUtterance["pending"]>, adjunct: HpsgSign): boolean {
   return pending.kind === "independent" ||
     pending.kind === "coordination" && pending.implicit === true ||
     (pending.kind === "coordination" || pending.kind === "sequence") && !pending.condition &&
-      frontedPendingCalendar(adjunct);
+      frontedPendingCalendar(adjunct) ||
+    pending.kind === "coordination" && !pending.condition && independentPreparationWarning(adjunct);
 }
 
 function applyExtendPendingRight(
@@ -11341,7 +11363,9 @@ function applyExtendPendingRight(
   const frontedHold = pending.kind === "independent" && pending.implicit &&
     frontedWithholdingDirective(adjunct);
   const calendarWarning = frontedPendingCalendar(adjunct);
-  const frontedWarning = guarded || calendarWarning || pending.kind === "independent" &&
+  const preparationWarning = !guarded && !calendarWarning && pending.kind === "coordination" &&
+    !pending.implicit && !pending.condition && singleAdministrationChoice(value, "independent");
+  const frontedWarning = guarded || calendarWarning || preparationWarning || pending.kind === "independent" &&
     (frontedHold || terminalInstruction(adjunct));
   // A fronted Course or relative interval owns its actual comma before
   // the selected administration. Neither delimiter introduces another phase.
@@ -11385,7 +11409,7 @@ function applyExtendPendingRight(
   // the following recipient intact for the actual Amount agreement.
   // The delimited prohibition already selected its own boundary.
   // It must not also introduce a relation on the adjacent Method.
-  const synsem = guarded || frontedSchedule || frontedInstruction || frontedHold || calendarWarning ||
+  const synsem = guarded || preparationWarning || frontedSchedule || frontedInstruction || frontedHold || calendarWarning ||
       markedInstructionWarning(adjunct)
     ? target.synsem : unifySynsem(connector.synsem, target.synsem, context.deps);
   const marked = synsem && clauseMother(connector, target, synsem, frontedWarning
@@ -11780,6 +11804,21 @@ function extend(
     }
     const nextVal = applyExtendPendingRight(value, adjunct, context, cadence, guarded);
     if (!nextVal) return undefined;
+    // The independent directive keeps its own side of the actual AND.
+    // Inherited choices reuse this same ordered boundary.
+    if (!guarded && value.pending.kind === "coordination" && !value.pending.implicit &&
+        !value.pending.condition && independentPreparationWarning(adjunct)) {
+      const boundary = connectiveSigns.get(value.pending)?.synsem.cont.coordinationMarker;
+      const { valence } = adjunct.synsem;
+      if (boundary?.coordination === "conjunction" && boundary.sourceRange && valence.instructionDirectives?.length) {
+        const owner = selectedActionOrigin(valence.instructionActions![0]);
+        const instructionDirectives = valence.instructionDirectives.map(d =>
+          selectedActionOrigin(d.frame) === owner ? { ...d, independentRightBoundary: boundary } : d);
+        const synsem = { ...adjunct.synsem, valence: { ...valence, instructionDirectives } };
+        adjunct = { ...adjunct, synsem,
+          fs: { ...adjunct.fs, features: { ...adjunct.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+      }
+    }
     value = nextVal;
   }
   // Timing fusion retained these actual authored daughters. A clinical guard
@@ -13757,7 +13796,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     const s = sign.synsem;
     const guarded = !isAdministration && !connective && guardedInstruction(sign);
     const measuredWarning = frontedMeasuredWarning(sign);
-    const frontedPendingRight = guarded || measuredWarning || general && Boolean(
+    const frontedPendingRight = guarded || measuredWarning || independentPreparationWarning(sign) || general && Boolean(
       frontedAdministrationInstruction(sign) || initialIndication(sign) || initialCadence(sign) ||
       scheduleAdjunct(sign) && (frontedTreatmentIndex(sign) || cycleDefinition(sign) ||
         frontedDuration(s) ||

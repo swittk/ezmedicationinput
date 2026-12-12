@@ -730,7 +730,18 @@ function composeMaterialReferenceInstructions(
       const inLeft = leftActions.some(value => selectedActionOrigin(value) === origin);
       const inRight = rightActions.some(value => selectedActionOrigin(value) === origin);
       if (inLeft === inRight || !(inLeft ? fromRight : fromLeft)) continue;
-      if (inLeft) opposite = rightActions;
+      if (inLeft) {
+        opposite = rightActions;
+        // A material antecedent must precede the reference. An independent
+        // directive whose actual AND still separates every opposite Action
+        // cannot select a material in that later daughter.
+        const boundary = frame.polarity === AdvicePolarity.Negate
+          ? left.valence.instructionDirectives?.find(d => d.independentRightBoundary &&
+              selectedActionOrigin(d.frame) === origin)?.independentRightBoundary?.sourceRange
+          : undefined;
+        if (boundary && frame.span.end <= boundary.start &&
+            rightActions.every(action => action.span.start >= boundary.end)) continue;
+      }
     }
     const arguments_ = boundAdviceMaterialReferenceArguments(frame, actions, locale, opposite);
     if (!arguments_) continue;
