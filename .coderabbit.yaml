@@ -160,6 +160,10 @@ reviews:
     # review. These two unchanged suites run in the full local qualification.
     - "!test/clinical-output-integrity.spec.ts"
     - "!test/clinical-wording-selection.spec.ts"
+    # This unchanged aggregate exceeded the provider's file limit. All
+    # its assertions remain in the full local suite. Review the changed
+    # FHIR production code within the single pass authorized in #6088.
+    - "!test/review-fresh-graph-wording.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |
