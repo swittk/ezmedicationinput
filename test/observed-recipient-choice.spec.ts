@@ -138,3 +138,26 @@ it("does not duplicate a shared cadence or carry a site across an explicit chang
     expect(p.longText.toLowerCase()).toContain(source.includes("eye") ? "right eye" : "twice daily");
   }
 });
+
+it("binds the activity to the prohibited action preceding two alternative Sites", () => {
+  for (const separator of ["; ", ", ", ". ", " "]) {
+    const source = "Pour 2 mL into the palm" + separator +
+      "do not wash the face before use and apply to the wound after use or apply to the scalp before use for 3 days";
+    const p = parseSig(source, { locale: "en" });
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext,
+      toFhirR5Dosages(p.fhir, p.course), toFhirR5Dosages(p.fhirNext)]) {
+      const rows = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations;
+      expect(rows[0].amounts?.[0]?.quantity?.value).toBe(2);
+      const actions = rows[0].syntax!.instructionGraph!.actions;
+      expect(actions.map(a => a.predicate.lemma)).toEqual(["pour", "wash"]);
+      expect(actions[0].args.some(arg => arg.role === "activity")).toBe(false);
+      expect(actions[1].polarity).toBe("negate");
+      expect(actions[1].args).toContainEqual(expect.objectContaining({ role: "activity", relation: "before" }));
+      expect(rows.slice(1).map(row => row.target?.text)).toEqual(["wound", "scalp"]);
+      expect(rows[1].choice?.groupId).toBeTruthy();
+      expect(rows[2].choice?.groupId).toBe(rows[1].choice?.groupId);
+      expect(rows[2].choice?.branchId).not.toBe(rows[1].choice?.branchId);
+    }
+  }
+});
