@@ -515,4 +515,121 @@ describe("Direct clock intervals and independent amounts", () => {
         .toContain("Do not take 2 tablets");
     }
   });
+
+  it.each([
+    "Take 1 tablet at 9 pm. Do not take 1 tablet after 8 pm to 10 pm on Fridays.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Fridays.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm Fridays.",
+    "Take 1 tablet at 9 pm. Hold 1 tablet after 8 pm to 10 pm on Fridays.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet at 8 to 10 pm on Fridays.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet at 8 pm to 10 on Fridays.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet on Fridays before 8 pm to 10 pm.",
+    "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์",
+    "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด เวลา 8 ถึง 10 pm วันศุกร์"
+  ])("keeps a measured unresolved interval on its stated weekday in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].schedule?.recurrence?.clocks).toEqual(["21:00:00"]);
+      expect(rows[0].conditionTarget).toMatchObject({
+        dose: { value: 1, unit: "tab" }, incompleteClockWindow: true,
+        excludedWeekdays: ["fri"], allocationUnresolved: true
+      });
+      expect(formatSig(order, "long", { realizationMode: "normalized", locale: "en" })).toContain("Friday");
+      expect(formatSig(order, "long", { realizationMode: "normalized", locale: "th" })).toContain("ศุกร์");
+      expect(nextDueDoses(order, { ...query, limit: 1 })).toEqual(["2027-01-04T21:00:00+00:00"]);
+      const friday = { ...query, from: "2027-01-08T00:00:00Z", limit: 1 };
+      const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      expect(() => nextDueDoses(order, friday)).toThrowError(error);
+      expect(() => nextDueDosesDetailed(order, friday)).toThrowError(error);
+      expect(() => calculateTotalUnits({ ...query, dosage: order })).toThrowError(error);
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 9 pm. Do not take 1 tablet after 8 pm to 10 pm on Mondays and Fridays."
+  ])("keeps coordinated days on a single measured restriction in %s", source => {
+    for (const order of orders(source)) {
+      const row = importCanonicalCourse(order).stages[0].administrations[0];
+      expect(row.conditionTarget?.excludedWeekdays?.slice().sort()).toEqual(["fri", "mon"]);
+      expect(row.conditionTarget?.members).toBeUndefined();
+      expect(row.conditionTarget?.incompleteClockWindow).toBe(true);
+      expect(() => calculateTotalUnits({ ...query, dosage: order })).toThrowError(
+        expect.objectContaining({ code: "condition-allocation-unresolved" }));
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm for 2 days.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet after 8 pm to 10 pm for 2 weeks.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet after 8 pm to 10 pm for 2 hours.",
+    "Take 1 tablet at 9 pm. Hold 1 tablet after 8 pm to 10 pm for 2 days.",
+    "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 เป็นเวลา 2 วัน"
+  ])("retains both the duration and the unresolved clock restriction in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].schedule?.recurrence?.clocks).toEqual(["21:00:00"]);
+      expect(rows[0].conditionTarget).toMatchObject({
+        dose: { value: 1, unit: "tab" }, durationBounded: true,
+        incompleteClockWindow: true, allocationUnresolved: true
+      });
+      const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      expect(() => nextDueDoses(order, query)).toThrowError(error);
+      expect(() => nextDueDosesDetailed(order, query)).toThrowError(error);
+      expect(() => calculateTotalUnits({ ...query, dosage: order })).toThrowError(error);
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 9 pm. Do not take 2 tablets after 8 pm to 10 pm on Fridays.",
+    "Take 1 tablet at 9 pm. Do not take 1 capsule after 8 pm to 10 pm on Fridays.",
+    "Take 1 tablet at 9 pm. Do not take 2 tablets before 8 pm to 10 pm for 2 days.",
+    "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 2 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์"
+  ])("does not apply a bounded warning for a different amount or form in %s", source => {
+    for (const order of orders(source)) {
+      const row = importCanonicalCourse(order).stages[0].administrations[0];
+      expect(row.conditionTarget).toBeUndefined();
+      expect(row.schedule?.recurrence?.clocks).toEqual(["21:00:00"]);
+      expect(calculateTotalUnits({ ...query, dosage: order }).totalUnits).toBe(7);
+      expect(formatSig(order, "long", { realizationMode: "normalized", locale: "th" })).toContain("ห้าม");
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or take 2 tablets at noon.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or do not take 2 tablets at noon.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet after 8 pm to 10 pm on Fridays or take 2 tablets at noon.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or take 2 tablets daily.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or take 2 tablets at noon on Mondays.",
+    "Do not take 1 tablet before 8 pm to 10 pm on Fridays or take 2 tablets at noon.",
+    "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์ หรือรับประทาน 2 เม็ด ตอนเที่ยง"
+  ])("keeps an explicit disjoined second dose under the same prohibition in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows.flatMap(row => row.amounts ?? []).some(amount => amount.quantity?.value === 2)).toBe(false);
+      const en = formatSig(order, "long", { realizationMode: "normalized", locale: "en" });
+      const th = formatSig(order, "long", { realizationMode: "normalized", locale: "th" });
+      expect(en).toMatch(/do not take 2 tablets/i);
+      expect(en).toContain("Friday");
+      expect(th).toContain("ห้ามรับประทาน 2 เม็ด");
+      expect(th).toContain("ศุกร์");
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday and take 2 tablets at noon.",
+    "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์ แล้วรับประทาน 2 เม็ด ตอนเที่ยง"
+  ])("keeps a separate affirmative noon dose outside the prohibition in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.flatMap(stage => stage.administrations);
+      expect(rows.flatMap(row => row.amounts ?? []).map(amount => amount.quantity?.value)).toEqual([1, 2]);
+      const en = formatSig(order, "long", { realizationMode: "normalized", locale: "en" });
+      const th = formatSig(order, "long", { realizationMode: "normalized", locale: "th" });
+      expect(en).toMatch(/take 2 tablets orally at noon/i);
+      expect(en).not.toMatch(/do not take 2 tablets/i);
+      expect(th).toContain("รับประทานครั้งละ 2 เม็ด");
+      expect(th).not.toContain("ห้ามรับประทาน 2 เม็ด");
+    }
+  });
 });
