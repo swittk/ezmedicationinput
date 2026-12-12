@@ -1,4 +1,5 @@
 import { absorbsIndicationAndPredicate, prnAt } from "./prn-rules";
+import { canPlanNativeUnification, nativeDependencyOptions } from "../native-unification-context";
 import { argumentEventTiming, selectedDirectClock } from "../../instruction-graph-ownership";
 import { intrinsicActionDirective, preserveSelectedActionOrigin } from "../action-binding";
 import { actionMatchAt } from "../../instruction-action-parser";
@@ -1163,6 +1164,30 @@ function absorbsGuardedRate(context: HpsgClauseContext, state: HpsgSign, reading
   return false;
 }
 
+/** A complete comparison licenses its unit as one constituent. An
+ * otherwise opaque prefix ending inside that unit cannot turn its
+ * denominator into the head of a separate imperative. A predicate
+ * licensed in its own right still competes at its own boundary. */
+function splitsMeasurementUnit(context: HpsgClauseContext, sign: HpsgSign, readings: HpsgSign[]): boolean {
+  const part = sign.synsem.valence.instructionCondition;
+  const state = part?.clinicalCondition;
+  if (!part?.predicate?.span || part.clinicalGuard || part.prnReading || part.predicateTiming ||
+      state?.kind !== "state" || state.finding || state.wording ||
+      part.predicate.span.end !== part.sourceEnd) return false;
+  for (const reading of readings) {
+    const whole = reading.synsem.valence.instructionCondition;
+    const measurement = whole?.clinicalCondition;
+    if (!whole?.clinicalGuard || measurement?.kind !== "measurement" || !measurement.unit ||
+        whole.sourceStart !== part.sourceStart || whole.relation !== part.relation ||
+        whole.predicate?.span?.start !== part.predicate.span.start ||
+        whole.predicate.span.end !== whole.sourceEnd || whole.sourceEnd <= part.sourceEnd) continue;
+    const unitStart = whole.sourceEnd - measurement.unit.length;
+    if (unitStart < part.sourceEnd && context.state.input.slice(unitStart, whole.sourceEnd) === measurement.unit &&
+        canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)) return true;
+  }
+  return false;
+}
+
 export function conditionLexicalRule(
   allowOverlappingGuard = false,
   nextLexicalRule?: HpsgLexicalRule<HpsgClauseContext>
@@ -1171,7 +1196,8 @@ export function conditionLexicalRule(
     const alternative = otherwiseConditionMarkerAt(context, start);
     const intrinsic = alternative ? [alternative] : intrinsicConditionCandidatesAt(context, start);
     const primary = intrinsic.length ? intrinsic.filter(sign =>
-      (intrinsic.length < 2 || !absorbsGuardedRate(context, sign, intrinsic)) &&
+      (intrinsic.length < 2 || !absorbsGuardedRate(context, sign, intrinsic) &&
+        !splitsMeasurementUnit(context, sign, intrinsic)) &&
       !absorbsIndicationAndPredicate(context, sign)) : intrinsic;
     const next = nextLexicalRule?.match(context, start);
     // Clinical guards are already among the intrinsic candidates. The only
