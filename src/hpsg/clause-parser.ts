@@ -4492,6 +4492,7 @@ function independentSupportTime(context: HpsgClauseContext, starts: LexicalBound
         selectedActionOwnsMethod(frame, s.head.method) && time.ownsSupport(s);
     };
     return {
+      first,
       // An exterior consumer can wait for this signed local Time domain.
       // Leave complete crossings and both ways of building them intact.
       overlapsUnclosed(start: number, end: number) {
@@ -5473,11 +5474,48 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       const connector = entrance;
       const support = independentSupportTime(context, starts, right.end, true);
 
+      // The actual connective chain before the first disjunction can
+      // carry a selected choice, but cannot introduce its missing alias.
+      const entrances = new Map<number, HpsgSign>();
+      const bodies = new Set<number>();
+      if (support) for (const link of [connector, marker, ...linkedOwners.map(owner => owner.marker)]) {
+        entrances.set(link.span.start, link);
+        bodies.add(link.span.end);
+      }
+      function choiceSupport(synsem: HpsgSynsem, withSupport: boolean): boolean {
+        const body = synsem.cont.utterance;
+        if (!body) return true;
+        const last = body.members.length - 1, terminal = body.members[last];
+        const firstChoice = body.members[0]?.choice;
+        if (!firstChoice || withSupport && (last < 2 || terminal.choice || !terminal.synsem.head.method?.supportVerb ||
+            !terminal.synsem.head.schedule)) return false;
+        const recipients = withSupport ? last : last + 1;
+        for (let i = 0; i < recipients; i++) {
+          const choice = body.members[i].choice;
+          if (!choice || choice.nested || choice.groupId !== firstChoice.groupId) return false;
+        }
+        return true;
+      }
       return {
         after: right.end,
         admits: (start: number, end: number) => !support?.overlapsUnclosed(start, end),
+        admitsMother(type: HpsgSign["type"], start: number, end: number, synsem: HpsgSynsem) {
+          if (!support || end !== limit && end !== support.first) return true;
+          const withSupport = end === limit;
+          if (!start && type === "utterance-phrase")
+            return recipientScope({ synsem }) && coordinatedPreparation({ synsem }, true) === (withSupport ? 2 : 1);
+          if (bodies.has(start) && type === "utterance-phrase") return choiceSupport(synsem, withSupport);
+          const entry = entrances.get(start);
+          if (!entry || type !== "utterance-coordination-tail") return true;
+          const pending = synsem.cont.utterance?.pending;
+          if (pending?.kind !== "coordination" || pending.implicit || pending.condition ||
+              pending.sourceRange.start !== tokens[entry.span.start].sourceStart ||
+              pending.sourceRange.end !== tokens[entry.span.end - 1].sourceEnd) return true;
+          return choiceSupport(synsem, withSupport);
+        },
         admitsDaughters(left: HpsgSign, right: HpsgSign) {
-          return incident(left, right, connector) && !support?.overlapsUnclosed(left.span.start, right.span.end);
+          if (!incident(left, right, connector) || support?.overlapsUnclosed(left.span.start, right.span.end)) return false;
+          return true;
         },
         owns(root: HpsgSign) {
           // The established clinical comparator gives this maximum only
