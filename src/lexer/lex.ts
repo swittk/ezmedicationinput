@@ -667,6 +667,38 @@ function clockWithFollowingSuffix(
   return clock && clock.tokens.length > 1 ? clock : undefined;
 }
 
+function clockEndsAtRegisteredSuffix(
+  preceding: readonly LexToken[], surfaces: readonly SurfaceToken[], divider: number,
+  tail: LexToken, input: string, locale: string
+): boolean {
+  const pack = getMedicationLexerLocalePack(locale) ?? getMedicationLexerLocalePack("en");
+  for (const words of pack?.clockSuffixSequences ?? []) {
+    const start = divider - words.length;
+    if (!words.length || start < 0 || !words.every((word, i) => !i || word === surfaces[start + i].lower))
+      continue;
+    if (surfaces[start].lower !== words[0]) {
+      // The hour and first suffix word may share a surface. Require the
+      // provider to recognize the entire bounded operand up to the divider.
+      const first = preceding.length - words.length;
+      const joined = preceding[first];
+      if (joined?.kind !== LexKind.Word || joined.sourceStart !== surfaces[start].start ||
+          !joined.lower.endsWith(words[0])) continue;
+      const localized = applyLocaleLexicon(preceding.slice(first), input, locale);
+      const clock = parseClockAt(localized, 0);
+      if (clock && clock.tokens.length === localized.length &&
+          clock.tokens[0].sourceStart === joined.sourceStart &&
+          clock.tokens[clock.tokens.length - 1].sourceEnd === tail.sourceEnd) return true;
+      continue;
+    }
+    const head = preceding[preceding.length - words.length - 1];
+    if (!head || head.surfaceIndices[head.surfaceIndices.length - 1] + 1 !== start ||
+        head.kind !== LexKind.Number && head.kind !== LexKind.TimeLike && head.kind !== LexKind.Word) continue;
+    const clock = clockWithFollowingSuffix(head, 0, surfaces, start, input, locale, words.length);
+    if (clock && clock.tokens[clock.tokens.length - 1].sourceEnd === tail.sourceEnd) return true;
+  }
+  return false;
+}
+
 /** The locale can expose a complete dose inside the operand or a numeric
  * or fraction head whose unit starts at the next surface boundary. */
 function localizedSlashDose(
@@ -933,12 +965,15 @@ function tryNumericSlashToken(
     // clock and the next complete clock still license the same local list.
     if (!parts[0]) {
       const separator = buildToken("/", [left], input, start, start + 1, true);
-      // A provider may already have licensed a complete hour and suffix.
-      // The next divider can begin its own surface after whitespace.
-      const tail = preceding[preceding.length - 1];
-      const suffix = precedingSuffix?.tokens[precedingSuffix.tokens.length - 1];
-      if ((!tail || !suffix || suffix.sourceEnd !== tail.sourceEnd) &&
-          !hasClockListContext(preceding, input, locale, separator)) return undefined;
+      if (!hasClockListContext(preceding, input, locale, separator)) {
+        const tail = preceding[preceding.length - 1];
+        if (!tail || tail.sourceEnd > start || !/^\s*$/u.test(input.slice(tail.sourceEnd, start))) return undefined;
+        // A previous operand may have proved this entire suffix already.
+        // Otherwise probe only a declared suffix ending just before the slash.
+        const proved = precedingSuffix?.tokens[precedingSuffix.tokens.length - 1];
+        if (proved?.sourceEnd !== tail.sourceEnd &&
+            !clockEndsAtRegisteredSuffix(preceding, surfaces, index, tail, input, locale)) return undefined;
+      }
       tokens.push(separator);
       start++;
     }
