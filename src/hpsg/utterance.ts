@@ -6825,14 +6825,21 @@ function independentlyTimedProcedure(
 /** A listed preparation is not another recipient of a trailing medication
  * clock or course. Reuse the same action and endpoint proof before either
  * route for schedule sharing can enlarge the local daughter's extent. */
-function preparationBeforeDose(prior: HpsgUtteranceMember, next: HpsgUtteranceMember): boolean {
+function preparationBeforeAdministration(prior: HpsgUtteranceMember, next: HpsgUtteranceMember): boolean {
   const a = prior.synsem, b = next.synsem, dose = b.head.dose, binding = dose?.actionBinding;
-  if (!dose || !binding || dose.defaulted || dose.attachmentClass === "procedure" || !b.head.method ||
-      !a.head.method?.procedureHead || a.head.method.doseReference || a.head.dose || a.head.schedule ||
+  const method = b.head.method;
+  if (!method || !a.head.method?.procedureHead || a.head.method.doseReference || a.head.dose || a.head.schedule ||
       !a.valence.site?.actionOwner || prior.choice || next.choice || prior.allowance || next.allowance) return false;
-  const owner = binding.administration ?? binding.frame, actions = a.valence.instructionActions;
+  // An overt administration can own a Site without a numeric Amount.
+  // The preparatory procedure already selected its own local object.
+  // A borrowed Method or a second procedure cannot establish this boundary.
+  const owner = dose
+    ? binding && !dose.defaulted && dose.attachmentClass !== "procedure" && (binding.administration ?? binding.frame)
+    : !method.procedureHead && method.headClass === "administration" && b.valence.site?.actionOwner;
+  const actions = a.valence.instructionActions;
+  if (!owner || !dose && selectedActionAttachment(owner, undefined, method) !== "administration") return false;
   if (!actions?.length || owner.polarity === AdvicePolarity.Negate ||
-      !selectedActionOwnsMethod(owner, b.head.method) || !selectedActionOwnsMethod(actions[0], a.head.method) ||
+      !selectedActionOwnsMethod(owner, method) || !selectedActionOwnsMethod(actions[0], a.head.method) ||
       !unqualifiedProcedureRecipient(a, actions[0]) || !unqualifiedProcedureRecipient(b, owner)) return false;
   return !!selectedPreparationList(procedureOccurrences(a), actions, procedureOccurrences(b), owner, a);
 }
@@ -11355,7 +11362,7 @@ function join(
     for (let index = 0; index < leftMembers.length; index++) {
       if (leftMembers[index].phase !== predecessor.phase) continue;
       if (index === leftMembers.length - 1 && !donorIndex && connective.kind === "coordination" &&
-          connective.implicit && donor.synsem.head.schedule && preparationBeforeDose(leftMembers[index], donor)) continue;
+          connective.implicit && donor.synsem.head.schedule && preparationBeforeAdministration(leftMembers[index], donor)) continue;
       // A local procedure does not share a Dose domain with the
       // alternative administration. Its Course remains local.
       if (preparationChoice || connective.kind === "alternative" &&
@@ -12835,9 +12842,9 @@ function extend(
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
     if (index !== edge && accompanimentAmount && accompanimentAmount.end <= event!.source.start &&
         selectedDoseAccompaniment(members[index].synsem, accompanimentAmount)) return undefined;
-    if (index + 1 === edge && headSide === "left" && boundSchedule && members[edge].synsem.head.dose &&
+    if (index + 1 === edge && headSide === "left" && boundSchedule &&
         value.links.some(link => link.from === index && link.to === edge && link.kind === "coordination" && link.implicit) &&
-        preparationBeforeDose(members[index], members[edge])) continue;
+        preparationBeforeAdministration(members[index], members[edge])) continue;
     if (index !== edge && boundOwnersSelected) {
       const actions = members[index].synsem.valence.instructionActions;
       let ownsBounds = true;
