@@ -34,14 +34,21 @@ export function elapsedRepeatHead(first: AdviceFrame): boolean {
     isElapsedRepeatReference(args[args.length - 1]);
 }
 
+/** The lexical duration can precede the cadence. It restricts the
+ * selected Repeat without supplying a medication object or elapsed delay. */
+function repeatCourse(arg: AdviceArgument): boolean {
+  return arg.role === AdviceArgumentRole.Duration && arg.relation === AdviceRelation.For &&
+    !!arg.quantity?.unit;
+}
+
 /** An affirmative Repeat can select a following recurrence before the
  * alternative marker. A separate indication has its own construction. */
 export function pendingRepeatCadence(s: HpsgSynsem, first: AdviceFrame, end: number): boolean {
-  const nominal = first.args[0];
-  return first.predicate.semanticClass === "repeat" && first.force === AdviceForce.Sequence &&
-    first.polarity !== AdvicePolarity.Negate && !s.valence.prn && !s.cont.scopedAdministrations?.length &&
-    (!nominal || first.args.length === 1 && (nominal.role === AdviceArgumentRole.Amount || repeatObject(nominal)) ||
-      elapsedRepeatHead(first)) &&
+  if (first.predicate.semanticClass !== "repeat" || first.force !== AdviceForce.Sequence ||
+      first.polarity === AdvicePolarity.Negate || s.valence.prn || s.cont.scopedAdministrations?.length) return false;
+  const args = first.args, last = args[args.length - 1];
+  const count = last && (repeatCourse(last) || isElapsedRepeatReference(last)) ? args.length - 1 : args.length;
+  return (count === 0 || count === 1 && (args[0].role === AdviceArgumentRole.Amount || repeatObject(args[0]))) &&
     !!s.valence.temporal?.recurrenceRanges?.some(range => first.span.end <= range.start && range.end <= end);
 }
 
@@ -530,7 +537,12 @@ export function selectedReviewOnlyFollowUp(
     const scope = synsem.cont.scopedAdministrations?.find(scope => scope.condition.frames.length === 1 &&
       occurrences.current(scope.condition.frames[0]) === action);
     const argument = cadence || scope && action.args.find(isCadenceArgument) || action.args[action.args.length - 1];
-    if (!argument || !selectsRepeatDose(action, possibleAmount || !!scope?.head.dose, argument) ||
+    // A course before a cadence closes the same direct nominal. It
+    // cannot itself establish a second scheduled administration.
+    const boundary = choice && argument ? action.args.indexOf(argument) : -1;
+    const complement = boundary > 0 && repeatCourse(action.args[boundary - 1])
+      ? action.args[boundary - 1] : argument;
+    if (!argument || !selectsRepeatDose(action, possibleAmount || !!scope?.head.dose, complement) ||
         !(isElapsedRepeatReference(argument) || (modal || choice || scope) && isRepeatTime(argument))) continue;
     // The Immediate Amount is an actual antecedent even when its verb
     // is omitted. An elapsed Repeat can select it without a THEN edge.

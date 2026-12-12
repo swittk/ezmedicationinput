@@ -429,16 +429,20 @@ function selectsElapsedAmount(sign: HpsgSign, action: AdviceFrame): boolean {
   return sign.synsem.head.dose?.value !== undefined && matchesElapsedNominal(sign.synsem, action, sign);
 }
 
-function matchesElapsedNominal(
-  { head, valence }: HpsgSynsem, action: AdviceFrame, sign: HpsgSign
+function matchesElapsedNominal(s: HpsgSynsem, action: AdviceFrame, sign: HpsgSign): boolean {
+  const interval = s.valence.relativeInterval;
+  return !!interval && action.args.length === 2 && !!action.args[0].span &&
+    action.args[0].span.end <= interval.sourceRange.start && matchesRepeatNominal(s, action.args[0], sign);
+}
+
+function matchesRepeatNominal(
+  { head, valence }: HpsgSynsem, object: AdviceArgument, sign: HpsgSign
 ): boolean {
-  if (!head.dose || !valence.relativeInterval) return false;
   // The separate Amount daughter must match the whole direct nominal.
   // A registered Object retains independent meaning.
-  const object = action.args[0], range = valence.temporal?.doseRanges;
-  if (action.args.length !== 2 || !head.dose.unit || head.dose.defaulted ||
-      head.dose.value === undefined && !head.dose.range ||
-      !object.span || object.span.end > valence.relativeInterval.sourceRange.start) return false;
+  const range = valence.temporal?.doseRanges;
+  if (!head.dose?.unit || head.dose.defaulted || !object.span ||
+      head.dose.value === undefined && !head.dose.range) return false;
   if (object.role === AdviceArgumentRole.Amount)
     return head.dose.attachmentClass !== "procedure" && head.dose.actionBinding?.argument === object;
   return range?.length === 1 && object.role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(object) &&
@@ -7378,11 +7382,20 @@ function composeUtteranceDaughters(
         const indicated = last && indicatedRepeatOperand(prior.synsem, last, link.sourceRange.start);
         const recurring = last && (pendingRepeatCadence(prior.synsem, last, link.sourceRange.start) ||
           measuredPrnRepeatCadence(prior.synsem, last, link.sourceRange.start));
-        // The initial dose can be a separate member of this same
-        // branch. Its indication can also be provisionally shared.
-        if ((indicated || recurring) && value.links.some(edge => {
+        // The initial dose can be a separate member of this branch.
+        // Repeat can remain on it while its direct nominal combines
+        // with a cadence. That same nominal cannot head a new dose.
+        const nominal = !last && prior.synsem.head.dose && !prior.synsem.head.dose.actionBinding &&
+          prior.synsem.valence.temporal?.independentCadence;
+        if ((indicated || recurring || nominal) && value.links.some(edge => {
           if (edge.to !== link.from || edge.condition || edge.kind !== "coordination" && edge.kind !== "sequence") return false;
           const initial = value.members[edge.from].synsem;
+          if (!last) {
+            const actions = initial.valence.instructionActions, repeat = actions?.[actions.length - 1];
+            return repeat?.args[0] && immediateMeasuredAntecedent(initial) &&
+              pendingRepeatCadence(prior.synsem, repeat, link.sourceRange.start) &&
+              matchesRepeatNominal(prior.synsem, repeat.args[0], memberSigns.get(prior)!);
+          }
           return indicated ? initial.head.schedule?.when?.[0] === EventTiming.Immediate && !!initial.head.dose?.unit
             : immediateBeforeRepeat(initial, prior.synsem, last, link.sourceRange.start);
         })) return undefined;

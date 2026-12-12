@@ -377,7 +377,7 @@ export function hasRegisteredInstructionActionWording(locale: string, negated: b
     (negated ? actual.renderNegated !== stock.renderNegated : actual.applyPositiveModality !== stock.applyPositiveModality);
 }
 
-/** A selected cadence and elapsed complement remain translatable
+/** A selected cadence and duration remain translatable
  * beside an untranslated noun. Retain the complete Object spelling.
  * A provider that owns the source decision or renderer keeps that decision. */
 export function timedRepeatObject(frame: AdviceFrame, locale: string): AdviceArgument | undefined {
@@ -388,13 +388,18 @@ export function timedRepeatObject(frame: AdviceFrame, locale: string): AdviceArg
   if (!object?.text || object.quantity || object.relation || object.conceptId || object.coding || object.codings?.length ||
       localizedValue(object.i18n, locale) || object.normalized && object.normalized !== object.text.toLowerCase())
     return undefined;
-  let cadence = false, elapsed = false;
+  // A governor already selected by the Duration does not also
+  // introduce the independent cadence, in either source order.
+  const relation = frame.relation && !frame.args.some(arg =>
+    arg.role === AdviceArgumentRole.Duration && arg.relation === frame.relation) ? frame.relation : undefined;
+  let cadence = false, duration = false;
   for (const arg of frame.args) {
     if (arg === object) continue;
-    if (!cadence && arg.role === AdviceArgumentRole.Time && translatedCadenceTime(arg, locale, arg.relation ?? frame.relation))
+    if (!cadence && arg.role === AdviceArgumentRole.Time && translatedCadenceTime(arg, locale, arg.relation ?? relation))
       cadence = true;
-    else if (!elapsed && isElapsedRepeatReference(arg) && arg.quantity && getQuantityDurationUnit(arg.quantity) &&
-        (arg.quantity.value !== undefined || arg.quantity.range)) elapsed = true;
+    else if (!duration && arg.role === AdviceArgumentRole.Duration && arg.quantity &&
+        (isElapsedRepeatReference(arg) || arg.relation === AdviceRelation.For && frame.args.length === 3) &&
+        getQuantityDurationUnit(arg.quantity) && (arg.quantity.value !== undefined || arg.quantity.range)) duration = true;
     else return undefined;
   }
   const adapter = getInstructionActionLocaleAdapter(locale);
@@ -1405,13 +1410,20 @@ function relationDurationContent(c: InstructionActionRealizationInput) {
   const objectRelation = !c.amount && !target && !c.time && object &&
     relationHasSemanticClass(c.frame.relation, "locative")
     ? localizeAdviceRelation(c.frame.relation, c.locale) ?? c.frame.relation : undefined;
-  return { object, target, relation, objectRelation, time: realizeTimeArgument(c) };
+  // A course bounds the cadence. Keep the recurrence beside its
+  // verb before expressing that bound, independently of an After/In delay.
+  const course = c.frame.predicate.semanticClass === "repeat" && complement?.relation === AdviceRelation.For &&
+    !!c.duration && !!c.time;
+  return { object, target, relation, objectRelation, time: realizeTimeArgument(c), course };
 }
 
 function renderEnglishRelationDuration(c: InstructionActionRealizationInput): string {
-  const { object, target, relation, objectRelation, time } = relationDurationContent(c);
+  const { object, target, relation, objectRelation, time, course } = relationDurationContent(c);
+  const duration = target ? ` ${relation ? relation + " " : ""}${target}` : "";
+  const cadence = time ? " " + time : "";
   return `${c.label}${object ? ` ${objectRelation ? objectRelation + " " : ""}${object}` : ""}${renderEnglishAccompaniment(c)}` +
-    `${c.manner ? ` ${c.manner}` : ""}${target ? ` ${relation ? relation + " " : ""}${target}` : ""}${time ? ` ${time}` : ""}`;
+    `${c.manner ? ` ${c.manner}` : ""}` +
+    (course ? cadence + duration : duration + cadence);
 }
 
 export function quantityOnlyInstructionArgument(arg: AdviceArgument | undefined): boolean {
@@ -1960,12 +1972,13 @@ function thaiAsciiSeparated(value: string | undefined): string {
 }
 
 function renderThaiRelationDuration(c: InstructionActionRealizationInput): string {
-  const { object, target, relation, objectRelation, time } = relationDurationContent(c);
+  const { object, target, relation, objectRelation, time, course } = relationDurationContent(c);
   const gap = object && (relation && c.duration || time) && (c.frame.args.length === 2 || c.duration && time) &&
     c.frame.predicate.semanticClass === "repeat" && c.selectedObject?.text === object &&
     /[A-Za-z0-9]$/u.test(object) ? " " : "";
+  const duration = target ? `${relation ?? ""}${thaiAsciiSeparated(target)}` : "";
   return `${c.label}${objectRelation ?? ""}${thaiAsciiSeparated(object)}${renderThaiAccompaniment(c)}` +
-    `${thaiAsciiSeparated(c.manner)}${target ? `${gap}${relation ?? ""}${thaiAsciiSeparated(target)}` : ""}${time ? (target ? "" : gap) + time : ""}`;
+    thaiAsciiSeparated(c.manner) + gap + (course && time ? time + " " + duration : duration + (time ?? ""));
 }
 
 function thaiDirectTime(time: string, selected?: AdviceArgument, relation?: AdviceRelation, locale = "th"): string | undefined {
