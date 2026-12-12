@@ -401,6 +401,7 @@ export function activityEventNominalAt(context: QuantityLexicalContext, start: n
     while (quantityTokenAvailable(context, end) && WORKFLOW_NOUNS.has(normalizeTokenLower(context.tokens[end]))) end++;
     if (end === nounStart) return undefined;
   }
+  const nounEnd = end;
   const phase = quantityTokenAvailable(context, end) ? context.tokens[end] : undefined;
   if (phase?.canonical !== undefined && WORKFLOW_EVENT_PHASE_VERBS.has(normalizeTokenLower(phase))) {
     hasEventPhase = true;
@@ -408,7 +409,7 @@ export function activityEventNominalAt(context: QuantityLexicalContext, start: n
   }
   // A prefixed phase names a timing anchor. A following verb instead
   // closes a clause whose complete wording belongs to the instruction.
-  return { start, activity, hasEventPhase, phaseNominal: nounStart > start && end === nounStart + (activity?.length ?? 0), end };
+  return { start, activity, hasEventPhase, phaseNominal: nounStart > start && end === nounEnd, end };
 }
 
 

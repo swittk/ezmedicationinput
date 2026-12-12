@@ -954,7 +954,14 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       }
       // A complete PRN modifier can precede its cadence without an
       // indication. An explicit reason introducer still selects its noun.
-      if (endsPrnReasonAt(context, cursor, reasonTokens.length > 0, cursor === modifierEnd)) break;
+      if (endsPrnReasonAt(context, cursor, reasonTokens.length > 0, cursor === modifierEnd)) {
+        // A bare reason may start with a schedule word. Only the complete
+        // selected nominal can take that word away from a real cadence.
+        if (cursor !== modifierEnd || reasonTokens.length || !isScheduleLead(context, cursor) ||
+            endsPrnReasonAt(context, cursor, false)) break;
+        selectedReasonEnd = selectedPrnReasonEnd(context, [candidate], cursor + 1) ?? -1;
+        if (selectedReasonEnd <= cursor) break;
+      }
       if (
         hasConditionalReasonLead &&
         reasonTokens.length > 0 &&

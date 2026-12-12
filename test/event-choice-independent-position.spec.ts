@@ -172,13 +172,14 @@ it.each([{ words: "daily", frequency: 1 }, { words: "twice daily", frequency: 2 
         }
         const options = {
           orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-08T00:00:00Z",
-          timeZone: "UTC", eventClock: { CM: "08:00" }, limit: frequency,
+          timeZone: "UTC", eventClock: { CM: "08:00" }, limit: frequency + 1,
           alternativeChoices: { [choice.groupId]: choice.branchId },
           config: { frequencyDefaults: { byCode: { BID: ["09:00", "17:00"] } } }
         };
         expect(nextDueDosesDetailed(input, options).map(dose => dose.time))
           .toEqual((frequency === 1 ? [clock] : ["09:00", "17:00"])
-            .map(value => "2027-01-08T" + value + ":00+00:00"));
+            .map(value => "2027-01-08T" + value + ":00+00:00")
+            .concat("2027-01-09T" + (frequency === 1 ? clock : "09:00") + ":00+00:00"));
       }
       expect(JSON.stringify(input)).toBe(saved);
     }
@@ -1239,13 +1240,14 @@ describe("FULL622901 NEXT and authored option obligations", () => {
           }
           const options = {
             orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-08T00:00:00Z",
-            timeZone: "UTC", eventClock: { CM: "08:00" }, limit: frequency,
+            timeZone: "UTC", eventClock: { CM: "08:00" }, limit: frequency + 1,
             alternativeChoices: { [choice.groupId]: choice.branchId },
             config: { frequencyDefaults: { byCode: { BID: ["09:00", "17:00"] } } }
           };
           expect(nextDueDosesDetailed(input, options).map(item => item.time))
             .toEqual((frequency === 1 ? [index ? "09:00" : "07:30"] : ["09:00", "17:00"])
-              .map(clock => "2027-01-08T" + clock + ":00+00:00"));
+              .map(clock => "2027-01-08T" + clock + ":00+00:00")
+              .concat("2027-01-09T" + (frequency === 1 && !index ? "07:30" : "09:00") + ":00+00:00"));
         }
         expect(input).toStrictEqual(before);
       }

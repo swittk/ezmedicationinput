@@ -1403,7 +1403,10 @@ describe("FULL626347 elapsed procedure clock ownership", () => {
       expect(survivor?.amounts?.[0].quantity?.value).toBe(1);
       const bedtime = stages[1].administrations.find(member => member.schedule?.recurrence?.anchors?.includes(EventTiming["Before Sleep"]));
       expect(bedtime?.amounts?.[0].quantity?.value).toBe(2);
-      expect(formatSig(input, "long", { locale: "en" }).split("Then").pop()).not.toContain("twice daily");
+      const successor = formatSig(input, "long", { locale: "en" }).split("Then").pop()!;
+      expect(successor).not.toContain("twice daily");
+      expect(successor).toMatch(/1 tablet[^;.]*at 8:00 am/i);
+      expect(successor).toMatch(/2 tablets[^;.]*at bedtime/i);
     }
   });
 

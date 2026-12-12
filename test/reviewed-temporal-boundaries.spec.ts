@@ -4776,6 +4776,55 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
     }
   });
 
+  it.each(["2027-01-02", "2027-01-02T20:00:00Z"])(
+    "charges actual PRN history against a dated opportunity on %s", event => {
+      const member: Member = { ...amount(1), asNeeded: true, schedule: {
+        explicitEvents: [event], recurrence: { ...daily, clocks: ["20:00:00"] }
+      } };
+      const later = { ...query, orderedAt: "2027-01-02T00:00:00Z", from: "2027-01-02T12:00:00Z" };
+      for (const input of forms({ kind: "course", stages: [{ administrations: [member] }] })) {
+        const saved = fresh(input);
+        expect(nextDueDoses(input, later)).toEqual(["2027-01-02T20:00:00+00:00"]);
+        expect(calculateTotalUnits({ ...later, dosage: input, durationUnit: day, durationValue: 1 }).totalUnits).toBe(1);
+        const used = { ...later, priorDoseTimes: ["2027-01-02T08:00:00Z"] };
+        expect(nextDueDoses(input, used)).toEqual([]);
+        expect(nextDueDosesDetailed(input, used)).toEqual([]);
+        expect(calculateTotalUnits({ ...used, dosage: input, durationUnit: day, durationValue: 1 }).totalUnits).toBe(0);
+        expect(input).toStrictEqual(saved);
+      }
+    });
+
+  it("measures the end of a workflow without turning the lead into a course", () => {
+    const source = "Take 1 tablet 30 minutes after the end of the dressing change";
+    for (const input of views(parseSig(source))) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.schedule?.recurrence?.activityTiming).toMatchObject([
+        { relation: "after", activity: { text: "end of the dressing change" }, offset: 30 }
+      ]);
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toMatch(/30 minutes after (?:the )?end of the dressing change/i);
+      expect(text).not.toContain("for 30 minutes");
+    }
+  });
+
+  it("keeps a registered morning indication separate from a bare PRN clock", () => {
+    const options = { prnReasonMap: { "morning stiffness": { text: "morning stiffness",
+      coding: { system: "urn:clinic", code: "STIFF" } } } };
+    const parsed = parseSig("Take 1 tablet PRN morning stiffness", options);
+    for (const input of views(parsed)) {
+      const member = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.asNeeded).toBe(true);
+      expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+        .toMatch(/as needed (?:for )?morning stiffness/i);
+    }
+    const clock = parseSig("Take 1 tablet PRN morning", options);
+    expect(clock.meta.canonical.course!.stages[0].administrations[0].schedule?.recurrence?.anchors).toEqual(["MORN"]);
+  });
+
   it("uses optional daily clocks and meals only within the PRN allowance", () => {
     for (const [source, early, late] of [
       ["Take 1 tablet once daily at 08:00 and 20:00 as needed for pain", "08:00", "20:00"],

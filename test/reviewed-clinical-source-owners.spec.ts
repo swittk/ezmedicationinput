@@ -125,8 +125,11 @@ describe("complete clinical owners after measured and selected nominals", () => 
         expect(text.split(prefix)).toHaveLength(2);
         const alternatives = text.split(prefix)[1].split(locale === "en" ? /\s+or\s+/iu : /\s+หรือ\s+/u);
         expect(alternatives).toHaveLength(2);
-        expect(alternatives[0]).toMatch(locale === "en" ? /30\s+minutes?\b/iu : /30\s*นาที/u);
-        expect(alternatives[1]).toMatch(locale === "en" ? /(?:1\s+hour|60\s+minutes?)\b/iu : /(?:1\s*ชั่วโมง|60\s*นาที)/u);
+        expect(alternatives[0]).toMatch(locale === "en"
+          ? /(?<![\d.])30\s+minutes?\s+before breakfast\b/iu : /ก่อนอาหารเช้า\s*30\s*นาที(?!\s*\d)/u);
+        expect(alternatives[1]).toMatch(locale === "en"
+          ? /(?<![\d.])(?:1\s+hour|60\s+minutes?)\s+before breakfast\b/iu
+          : /ก่อนอาหารเช้า\s*(?:1\s*ชั่วโมง|60\s*นาที)(?!\s*\d)/u);
         for (const [index, option] of alternatives.entries()) {
           const dizziness = locale === "en" ? /\bdizz(?:y|iness)\b/iu : /เวียนศีรษะ/u;
           if ((index ? 60 : 30) === held) {
@@ -1037,6 +1040,7 @@ describe("FULL6271593562 complete minor clinical owners", () => {
       const members = course.stages.flatMap(stage => stage.administrations);
       expect(members).toHaveLength(1);
       expect(members[0].siteReference?.reference).toBe("BodyStructure/selected-target");
+      expect(members[0].siteReference).toEqual(fixture.expected.siteReference);
       expect(members[0].amounts[0].quantity).toMatchObject(fixture.expected.amount);
       for (const style of ["short", "long"] as const)
         expect(review627159BApi.formatSig(input, style, { locale: "th", realizationMode: "normalized" }))

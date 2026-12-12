@@ -6962,13 +6962,15 @@ function prnMemberForExecution(
   // positions. A clinic event can expand to several actual opportunities.
   if (!repeat || repeat.period !== 1 || repeat.periodUnit !== DurationUnit.Day ||
       repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
-      repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
-      member.schedule?.explicitEvents?.length) return member;
+      repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency) return member;
   const max = positiveInteger(repeat.frequency);
   // A fixed list bounds generated opportunities only. Recorded administrations
   // may already have consumed today's allowance away from those positions.
   // Without history, keep independent cycles separate when the list fits.
-  if (!max || !hasHistory && !repeat.anchors?.length && repeat.clocks?.length && repeat.clocks.length <= max) return member;
+  // Explicit dates and instants can contribute opportunities beyond the
+  // displayed clock list. They still pass through the same local-day ledger.
+  if (!max || !hasHistory && !member.schedule?.explicitEvents?.length && !repeat.anchors?.length &&
+      repeat.clocks?.length && repeat.clocks.length <= max) return member;
   const cap = repeat.occurrenceCap;
   const daily = cap?.period === 1 && cap.periodUnit === DurationUnit.Day;
   if (daily && cap.max <= max) return member;

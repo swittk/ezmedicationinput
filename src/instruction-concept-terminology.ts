@@ -100,24 +100,54 @@ export function normalizeConceptSurface(value: string): string {
   return value.trim().toLowerCase().replace(/[{}]/g, " ").replace(/\s+/g, " ").trim();
 }
 
+interface ConfiguredConceptIndex {
+  byAlias: Map<string, string>;
+  byLead: Map<string, number>;
+  byEnd: Map<string, number>;
+  longest: number;
+}
+
+const configuredConcepts = new WeakMap<NonNullable<ParseOptions["instructionConceptMap"]>, ConfiguredConceptIndex>();
+
+/** Share the same normalized aliases across bounds and exact selection.
+ * The first configured surface retains precedence when aliases overlap. */
+function configuredConceptIndex(map: NonNullable<ParseOptions["instructionConceptMap"]>): ConfiguredConceptIndex {
+  const cached = configuredConcepts.get(map);
+  if (cached) return cached;
+  const byAlias = new Map<string, string>();
+  const byLead = new Map<string, number>();
+  const byEnd = new Map<string, number>();
+  let longest = 1;
+  for (const surface of Object.keys(map)) {
+    const input = map[surface];
+    for (const alias of [surface, input.code ?? "", ...(input.aliases ?? []),
+      ...flattenLocaleAliases(input.localeAliases)]) {
+      const value = normalizeConceptSurface(alias);
+      if (byAlias.has(value)) continue;
+      byAlias.set(value, surface);
+      const words = value.split(" ");
+      const last = words[words.length - 1];
+      longest = Math.max(longest, words.length);
+      byLead.set(words[0], Math.max(byLead.get(words[0]) ?? 1, words.length));
+      byEnd.set(last, Math.max(byEnd.get(last) ?? 1, words.length));
+    }
+  }
+  const index = { byAlias, byLead, byEnd, longest };
+  configuredConcepts.set(map, index);
+  return index;
+}
+
 /** Bound complete nominal arbitration by the same registered surfaces as exact lookup. */
 export function medicationInstructionConceptSpanLimit(
   anchor: string | undefined, options?: ParseOptions, edge: "start" | "end" = "start"
 ): number {
   const spans = edge === "start" ? DEFAULT_SPAN_BY_LEAD : DEFAULT_SPAN_BY_END;
-  let limit = anchor === undefined ? DEFAULT_NOMINAL_PARTS : spans.get(anchor) ?? 1;
+  const limit = anchor === undefined ? DEFAULT_NOMINAL_PARTS : spans.get(anchor) ?? 1;
   const map = options?.instructionConceptMap;
   if (!map) return limit;
-  for (const surface of Object.keys(map)) {
-    const input = map[surface];
-    for (const alias of [surface, input.code ?? "", ...(input.aliases ?? []),
-      ...flattenLocaleAliases(input.localeAliases)]) {
-      const words = normalizeConceptSurface(alias).split(" ");
-      if (anchor === undefined || words[edge === "start" ? 0 : words.length - 1] === anchor)
-        limit = Math.max(limit, words.length);
-    }
-  }
-  return limit;
+  const index = configuredConceptIndex(map);
+  return Math.max(limit, anchor === undefined ? index.longest :
+    (edge === "start" ? index.byLead : index.byEnd).get(anchor) ?? 1);
 }
 
 function cloneCoding(coding: FhirCoding | undefined): FhirCoding | undefined {
@@ -215,18 +245,8 @@ function customDefinitionForSurface(
 ): MedicationInstructionConceptDefinition | undefined {
   const map = options?.instructionConceptMap;
   if (!map) return undefined;
-  const target = normalizeConceptSurface(surface);
-  for (const configuredSurface of Object.keys(map)) {
-    const input = map[configuredSurface];
-    const candidates = [
-      configuredSurface, input.code ?? "", ...(input.aliases ?? []),
-      ...flattenLocaleAliases(input.localeAliases)
-    ];
-    if (candidates.some((candidate) => normalizeConceptSurface(candidate) === target)) {
-      return normalizeCustomDefinition(configuredSurface, input);
-    }
-  }
-  return undefined;
+  const configured = configuredConceptIndex(map).byAlias.get(normalizeConceptSurface(surface));
+  return configured === undefined ? undefined : normalizeCustomDefinition(configured, map[configured]);
 }
 
 /** Dictionary definitions are immutable by caller contract. Repeated

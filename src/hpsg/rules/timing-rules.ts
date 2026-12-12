@@ -2535,7 +2535,7 @@ export function semanticActivityWindowAt(
   const relation = resolveActionRelationSurface(normalizeTokenLower(context.tokens[start]));
   if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
   nominal ??= activityEventNominalAt(context, start + 1);
-  if (!nominal?.activity) return undefined;
+  if (!nominal?.activity && !nominal?.phaseNominal) return undefined;
   const tokens = tokensAvailable(context, start, nominal.end - start);
   return tokens ? { definition: undefined, tokens, relation,
     activity: nominal.hasEventPhase ? undefined : nominal.activity,
