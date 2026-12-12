@@ -243,7 +243,17 @@ export function ownedClinicalSourceRanges(
             valence.site.attachmentClass === "administration" && siteRange && valence.site.locativeGovernor &&
             binding.administration.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span &&
               arg.relation === valence.site?.locativeGovernor && arg.span.start <= siteRange.start &&
-              arg.span.end === siteRange.end && !!arg.coding?.code && codingEquivalent(arg.coding, valence.site?.coding)) ||
+              arg.span.end === siteRange.end && (
+                !!arg.coding?.code && codingEquivalent(arg.coding, valence.site?.coding) ||
+                // An uncoded instruction argument can contain the lexical
+                // Site of this very application. Both select the same
+                // governor and right edge. Keep any distinct identification
+                // or structured argument for independent adjudication.
+                !arg.coding && !arg.codings?.length && !arg.conceptId && !arg.components?.length &&
+                !arg.quantity && !arg.relationAlternatives?.length && !!valence.site?.coding?.code &&
+                !valence.site.coordination && !valence.site.destination && !valence.site.locationOnly &&
+                !valence.site.spatialRelation && !valence.site.restrictions?.length &&
+                !binding.administration!.args.some(other => other !== arg && other.role === AdviceArgumentRole.Site))) ||
             distributed ||
             synsem.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then && !edge.implicit &&
               edge.from.action === binding.administration && edge.to.action?.args.some(arg =>
