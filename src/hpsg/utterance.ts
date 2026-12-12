@@ -650,6 +650,17 @@ function closeAdditionSequenceAmounts(value: HpsgUtterance, context: HpsgClauseC
   return members === value.members ? value : { ...value, members, links };
 }
 
+/** A complete cadence or PRN can fill the other Time slot in a
+ * disjunction. A new Action or predicate must select its own arguments. */
+function alternativeTiming(sign: HpsgSign): boolean {
+  const s = sign.synsem;
+  if (s.head.method || s.head.dose || s.cont.utterance ||
+      s.valence.instructionActions?.length || s.valence.instructionConditionAntecedents?.length) return false;
+  if (!s.valence.instructionCondition) return cadenceFragment(sign) || prnSequenceFragment(sign);
+  const prn = s.valence.instructionCondition.prnReading;
+  return !!prn && !prn.reasonText && !prn.reasons?.length && !prn.lookupRequest && prnSequenceFragment(sign);
+}
+
 /** A temporal alternative inherits its head from an actual Time-bearing daughter. */
 function timeAlternativeAntecedent(member: HpsgUtteranceMember): boolean {
   const synsem = member.synsem;
@@ -3192,13 +3203,13 @@ function closeGovernedAmountHead(
  * Its own Clock or Event replaces the other branch's Time arguments. */
 function shareAlternativeTime(
   target: HpsgUtteranceMember, antecedent: HpsgUtteranceMember, context: HpsgClauseContext,
-  rule = "hpsg.cx.utterance.shared-alternative-time"
+  rule = "hpsg.cx.utterance.shared-alternative-time", independentTime = false
 ): HpsgUtteranceMember {
   const source = antecedent.synsem, binding = source.head.dose?.actionBinding;
   const clocks = target.synsem.valence.temporal?.clocks;
   const events = clocks?.length ? undefined : target.synsem.cont.eventSelections?.filter(event =>
     event.timing && (event.representation === "schedule" || event.timing.schedule.activityTiming?.length));
-  if (!binding || binding.preparation || !clocks?.length && !events?.length ||
+  if (!binding || binding.preparation || !independentTime && !clocks?.length && !events?.length ||
       target.synsem.valence.instructionActions?.length) return target;
   const origin = selectedActionOrigin(binding.administration ?? binding.frame);
   const head = source.valence.instructionActions?.find(frame => selectedActionOrigin(frame) === origin);
@@ -3209,6 +3220,14 @@ function shareAlternativeTime(
     previous.push(...(event.timing?.arguments ?? []));
   const actual = clocks?.reduce((values, clock) => values.concat(clock.arguments ?? []), [] as AdviceArgument[]) ?? [];
   for (const event of events ?? []) actual.push(...event.timing!.arguments);
+  // Bare Events also select Time arguments, even when no composite
+  // Event daughter was needed. Only this Action's own anchor can
+  // discharge its argument when the new position supplies another Time.
+  for (const anchor of source.valence.temporal?.eventAnchors ?? []) {
+    if (!anchor.owner || selectedActionOrigin(anchor.owner) !== origin || anchor.selectedScope === "procedure") continue;
+    for (const arg of head.args) if (arg.role === AdviceArgumentRole.Time &&
+        arg.span?.start === anchor.sourceRange.start && arg.span.end === anchor.sourceRange.end) previous.push(arg);
+  }
   const args = head.args.filter(argument => !previous.some(value => value.role === argument.role &&
     value.span && argument.span && value.span.start === argument.span.start && value.span.end === argument.span.end));
   args.push(...actual);
@@ -9632,7 +9651,8 @@ function join(
   const successorSign = memberSigns.get(successor)!;
   const timeAlternative = connective.kind === "alternative" && !condition &&
     !successor.synsem.head.dose && !successor.synsem.head.method &&
-    (eventFragment(successorSign) || pendingActivityTime(successorSign) || clockFragment(successorSign));
+    (eventFragment(successorSign) || pendingActivityTime(successorSign) || clockFragment(successorSign) ||
+      alternativeTiming(successorSign));
   if (timeAlternative && !timeAlternativeAntecedent(predecessor)) return undefined;
   // An explicitly coordinated external trigger and a fixed clock occupy
   // distinct times. Share only the overt administration head and Amount:
@@ -9702,7 +9722,12 @@ function join(
   // A sequence can continue either a measured dose or a complete undosed
   // administration. Inherit its selected head/target without inventing Amount;
   // the successor's authored cadence and Course remain local to the new phase.
-  const cadenceEllipsis = sequential && cadenceFragment(latestSuccessorSign) &&
+  // A cadence or PRN has no independent Action. It can reuse the
+  // measured head only through the Amount that selected that Action.
+  // Unmeasured procedures have their own argument and scope requirements.
+  const alternativeBinding = predecessor.synsem.head.dose?.actionBinding;
+  const alternativeSlot = timeAlternative && !!alternativeBinding && !alternativeBinding.preparation && alternativeTiming(latestSuccessorSign);
+  const cadenceEllipsis = (sequential && cadenceFragment(latestSuccessorSign) || alternativeSlot) &&
     Boolean(predecessor.synsem.head.dose || administration(memberSigns.get(predecessor)!));
   let alternativeEvent = false;
   if (connective.kind === "alternative" && eventFragment(latestSuccessorSign)) {
@@ -9763,6 +9788,8 @@ function join(
     if (repeatChoice && index === 0) continue;
     rightMembers[index] = (additionEllipsis || rateCadence) && index === 0
       ? selectSequenceAmount(rightMembers[index], [], predecessor)
+      : alternativeSlot && index === 0 && rightMembers[index].synsem.valence.instructionCondition
+      ? selectSequenceAmount(rightMembers[index], [predecessor], predecessor)
       : prnEllipsis && index === 0
       ? selectSequenceAmount(rightMembers[index], a.members.filter(item => item.phase === predecessor.phase), predecessor)
       : inheritHead(rightMembers[index], antecedent, eventEllipsis && index === 0);
@@ -9771,7 +9798,23 @@ function join(
     const recipient = rightMembers[index].synsem;
     if (recipient.head.schedule?.duration !== undefined && openElapsedComplement(recipient)) return undefined;
     if (eventEllipsis && index === 0 && connective.kind === "alternative" && !weekdayPair)
-      rightMembers[index] = shareAlternativeTime(rightMembers[index], antecedent, context);
+      rightMembers[index] = shareAlternativeTime(rightMembers[index], antecedent, context, undefined, alternativeSlot);
+  }
+  if (alternativeSlot && rightMembers[0].synsem.valence.prn?.enabled) {
+    // An empty PRN slot can still depend on the fronted indication
+    // selected by this very Action. Reuse the predicate daughter and
+    // ordinary adjunct composition, leaving a local reason independent.
+    const prn = rightMembers[0].synsem.valence.prn;
+    const guard = measuredIndication(predecessor.synsem);
+    if (guard && guard.sourceEnd <= guard.targetStart && !prn.reasonText && !prn.reasons?.length &&
+        !prn.lookupRequest && !rightMembers[0].synsem.valence.instructionConditionAntecedents?.length) {
+      const indication = selectedConditionPredicateSign(guard);
+      if (!indication) return undefined;
+      const recipient = rightMembers[0];
+      const selected = composeSharedAdjunct(memberSigns.get(recipient)!, indication, context, "right");
+      if (!selected || !closed(selected)) return undefined;
+      rightMembers[0] = changedMember(recipient, selected.synsem, selected);
+    }
   }
   if (eventEllipsis && (connective.kind === "coordination" || weekdayPair) && connector) {
     if (!preparedUseEventEllipsisCompatible(predecessor, rightMembers[0], connector)) return undefined;
@@ -9821,7 +9864,7 @@ function join(
     // this newly bound Amount and its own Clock keep a later cadence local.
     // A Repeat alternative can select a following cadence for its
     // own predicate, even when both branches omit their Method.
-    if (!condition && !calendarAmountEllipsis && !repeatChoice && sharedCadenceHead(predecessor, donor) &&
+    if (!condition && !alternativeSlot && !calendarAmountEllipsis && !repeatChoice && sharedCadenceHead(predecessor, donor) &&
         !(connective.kind === "alternative" && indicationBetweenAmounts(predecessor, rightMembers[0])))
       cadenceDonor = donorIndex;
     // Only the actual cadence daughter licenses this fronted shared scope.
@@ -12526,7 +12569,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
       acceptsMarker: (isAdministration || eventFragment(sign) || timedRecipientFragment(sign) ? 8 : 0) |
         (indexedAddition(sign) ? 16 : 0) | (nextDayFragment(sign) ? 5 : 0) |
         (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || measuredActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
-        (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || prnRepeatOperand(sign) ? 2 : 0) |
+        (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || prnRepeatOperand(sign) || alternativeTiming(sign) ? 2 : 0) |
         (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) ? 4 : 0),
       adjunct: !connective && !isAdministration && selectedDirectiveClosure(sign).closed &&
         (sign.type === "utterance-adjunct-phrase" || Boolean(pendingConditionalTarget(sign.synsem)) || generalEventOperandClosed(sign)),
@@ -12729,7 +12772,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
         (connective.kind === "coordination" || connective.kind === "sequence") && nextDayFragment(right) ||
         connective.kind === "coordination" && (lateralSiteFragment(right) || pendingCalendarAmount(right) || measuredActivityTime(right) || independentClockTime(right)) ||
         connective.kind === "alternative" && (clockFragment(right) || pendingActivityTime(right) || bareEventFragment(right) ||
-          !connective.implicit && !connective.condition && prnRepeatOperand(right)) ||
+          alternativeTiming(right) || !connective.implicit && !connective.condition && prnRepeatOperand(right)) ||
         connective.kind === "sequence" && (cadenceFragment(right) || recipientFragment(right) || prnSequenceFragment(right) || elapsedRepeatPoint(right) || additionSequenceFragment(right)) ||
         right.synsem.cont.utterance && !right.synsem.cont.utterance.pending)) {
       const body = utterance(right);

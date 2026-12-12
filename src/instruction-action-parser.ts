@@ -7343,7 +7343,23 @@ export function instructionActionLexicalCandidates(
         if (primaryAmount?.unit && primaryAmount.end < index && !PRN_STANDALONE_REASON_LEADS.has(key(parts[index]))) {
           // A delimiter belongs to the next condition. Let the same
           // measured Action close on its actual Time before that delimiter.
-          const timeEnd = parts[index - 1].original === "," ? index - 1 : index;
+          const alternative = coordinationConnectorKind(key(parts[index - 1])) === "disjunction";
+          const timeEnd = alternative || parts[index - 1].original === "," ? index - 1 : index;
+          // A complete measured Action with a terminal Time can stand
+          // before a separate PRN alternative. Leave the connector and
+          // the PRN daughter for the chart to attach.
+          if (alternative && primaryAmount.end < timeEnd && !wholeNominal) {
+            const local = buildActionFrame(parts, start, timeEnd, argumentStart, sourceText, 0, 0,
+              options, prefix, undefined, undefined, elapsed, match);
+            if (local?.frame.args.some(arg => arg.role === AdviceArgumentRole.Time &&
+                arg.span?.end === parts[timeEnd - 1].sourceEnd) &&
+                local.frame.args.some(arg => arg.role === AdviceArgumentRole.Amount &&
+                  arg.span?.end === parts[primaryAmount.end - 1].sourceEnd)) {
+              completedValence = local;
+              end = timeEnd;
+              break;
+            }
+          }
           if (primaryAmount.end < timeEnd && (
               primaryAmount.end + 1 === timeEnd &&
                 EVENT_TIMING_TOKENS[key(parts[primaryAmount.end])] === EventTiming.Immediate ||
