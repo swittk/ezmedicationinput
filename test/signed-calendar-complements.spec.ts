@@ -181,3 +181,30 @@ it("matches the measured member of a shared weekday prohibition to its dose and 
       .toContain("ห้ามรับประทาน");
   }
 });
+
+it("keeps joined weekdays on the shared prohibition beside a separate daily dose", () => {
+  const dailyDose = "รับประทาน 1 เม็ด วันละครั้ง ห้ามดื่มสุราหรือรับประทาน 1 เม็ด วันละครั้ง ";
+  for (const [source, days, units, first] of [
+    [dailyDose + "ทุกวันจันทร์", "ทุกวันจันทร์", 6, daily[1]],
+    ["รับประทาน 1 เม็ด วันละ 2 ครั้ง ห้ามดื่มสุราหรือรับประทาน 1 เม็ด วันละ 2 ครั้ง ทุกวันจันทร์", "ทุกวันจันทร์", 12, daily[1]],
+    [dailyDose + "ทุกวันจันทร์และวันพุธ", "ทุกวันจันทร์และวันพุธ", 5, daily[1]],
+    [dailyDose + "ทุกวันจันทร์หรือวันพุธ", "ทุกวันจันทร์หรือวันพุธ", 7, daily[0]],
+    ["Take 1 tablet daily no alcohol or taking 1 tablet daily on Mondays or Wednesdays.", "on Mondays or Wednesdays", 7, daily[0]]
+  ] as const) for (const input of views(parseSig(source))) {
+    expect(calculateTotalUnits({ ...query, ...week, dosage: input }))
+      .toMatchObject({ totalUnits: units, unit: "tab", quantityKind: "scheduled" });
+    const due = nextDueDoses(input, query);
+    expect(due[0]).toBe(first);
+    if (units === 12) expect(due[1]).toBe(first.replace("08:00", "20:00"));
+    const actions = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions;
+    const warning = actions[actions.length - 1];
+    expect(warning).toMatchObject({ predicate: { lemma: "take" }, polarity: "negate" });
+    expect(warning.args[warning.args.length - 1]).toMatchObject({ role: "time", text: days });
+  }
+  const opaque = "No Zorbix or taking 1 tablet daily on Mondays or Wednesdays.";
+  for (const input of views(parseSig(opaque))) {
+    expect(nextDueDoses(input, query)).toEqual([]);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+      .toContain(opaque);
+  }
+});
