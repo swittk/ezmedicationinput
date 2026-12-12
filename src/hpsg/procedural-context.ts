@@ -2,7 +2,7 @@ import { intrinsicActionDirective, registerActionLexicalValence } from "./action
 import { actionValenceCovering, type ActionValenceSelection, type HpsgAttachmentClass, type InstructionValenceSelection } from "./action-valence";
 import { classifyArgument } from "../advice";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
-import { instructionActionLexicalCandidates, definitionCanRepresentPrimaryAdministration, actionFrameHasExplicitDirective, type InstructionActionProgram } from "../instruction-action-parser";
+import { instructionActionLexicalCandidates, definitionCanRepresentPrimaryAdministration, actionFrameHasExplicitDirective } from "../instruction-action-parser";
 import {
   isSupplementalHydrationInstruction, isMedicationAdministrationAdvice, frameActionDefinition, actionMatchAt, actionFrameHasEmbeddedModal
 } from "../instruction-graph";
@@ -22,7 +22,7 @@ import { explicitDoseLexicalEnd, contextualDoseLexicalEnd, explicitRouteEnd } fr
 import { cadenceNominalEnd, weekdayNominalAt, isScheduleLead, cycleSchedulesForContext } from "./rules/timing-rules";
 import { hasKnownPrnNominalBefore, hasSymptomOnsetPrnAt, knownPrnNominalEndBefore, prnAt, prnNominalOwnsOpaqueRange } from "./rules/prn-rules";
 
-type InstructionCandidates = Pick<InstructionActionProgram, "frames" | "interleavedCadences" | "governedElapsedNominals">;
+type InstructionCandidates = ReturnType<typeof instructionActionLexicalCandidates>;
 const INSTRUCTION_CANDIDATE_CACHE = new WeakMap<object, InstructionCandidates>();
 const FRAME_POSITIONS = new WeakMap<InstructionCandidates, Map<number, number[]>>();
 const NO_POSITIONS: readonly number[] = [];
@@ -264,6 +264,13 @@ export function selectedActionValenceAt(
 ): ActionValenceSelection | undefined {
   const selection = actionValenceCandidates(context).selection;
   return actionValenceCovering(selection.actions, sourceStart, sourceEnd);
+}
+
+/** Method and Result must project the same two lexical origins.
+ * The shortest covering frame alone cannot represent that choice. */
+export function widerResultValence(context: HpsgClauseContext, frame: AdviceFrame) {
+  const index = getInstructionActionCandidates(context).widerResults?.get(frame);
+  if (index !== undefined) return actionValenceCandidates(context).selection.actions[index];
 }
 
 /** A procedure's overt preposed modifier belongs to that same lexical

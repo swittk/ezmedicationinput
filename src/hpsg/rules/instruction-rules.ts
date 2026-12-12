@@ -13,7 +13,7 @@ import { isInstructionSeparator, registeredStyleAtSpan } from "./advice-nominal-
 import { selectedWarningSite, bindSelectedActionEvents, selectActionArguments, extendLocalDuration, selectedActionOwnsMethod, preserveSelectedActionOrigin, selectedActionOrigin, registerIntrinsicActionDirective, intrinsicActionDirective, publishSelectedActionOccurrences } from "../action-binding";
 import { combineSigns, unifySynsem } from "../unification";
 import { durationArgumentAt, nativeDeclaredMaterial, negativeLocativeAt, preposedActionDaughters, referenceClockNominal } from "../../instruction-action-parser";
-import { selectedActionDose, selectedActionValenceAt } from "../procedural-context";
+import { selectedActionDose, selectedActionValenceAt, widerResultValence } from "../procedural-context";
 import { prnAt, prnNominalOwnsUnresolvedToken } from "./prn-rules";
 import { directArticleSite, selectedAnchoredSites, bareSiteHasSign, siteModifierHasSign, siteRelativeHasSign, siteLexicalRule } from "./site-rules";
 import { isAccompanimentClauseBoundary, isExplicitPrnClauseLead } from "../../event-timing-expression";
@@ -1077,15 +1077,24 @@ function matchProceduralActionAt(
       argument.span && argument.relation &&
       resolveAdviceRelationSurface(normalizeTokenLower(startToken)) === argument.relation &&
       context.tokens[frameStart + 1]?.sourceStart === argument.span.start);
-    if (resultArgument?.span) {
-      const members = context.tokens.filter(token => startToken.sourceStart <= token.sourceStart &&
-        token.sourceEnd <= resultArgument.span!.end);
-      if (members.length > 1 && members[members.length - 1].sourceEnd === resultArgument.span.end &&
-          members.every(token => !context.state.consumed.has(token.index))) signs.push(lexicalSign({
-        type: "instruction-sign", rule: "hpsg.lex.action.resultComplement", lexicalCategory: "instruction", tokens: members,
-        synsem: { head: {}, valence: { instructionActions: [durationOwner!.frame] }, cont: { clauseKind: "administration" } },
-        score: 12 + members.length
-      }));
+    if (resultArgument?.span && durationOwner) {
+      const owners = [durationOwner];
+      const wider = widerResultValence(context, durationOwner.frame);
+      if (wider) owners.push(wider);
+      for (const { frame } of owners) {
+        const span = frame === durationOwner.frame ? resultArgument.span : frame.args.find(arg =>
+          arg.role === resultArgument.role && arg.relation === resultArgument.relation &&
+          arg.span?.start === resultArgument.span!.start)?.span;
+        if (!span) continue;
+        const members = context.tokens.filter(token => startToken.sourceStart <= token.sourceStart &&
+          token.sourceEnd <= span.end);
+        if (members.length > 1 && members[members.length - 1].sourceEnd === span.end &&
+            members.every(token => !context.state.consumed.has(token.index))) signs.push(lexicalSign({
+          type: "instruction-sign", rule: "hpsg.lex.action.resultComplement", lexicalCategory: "instruction", tokens: members,
+          synsem: { head: {}, valence: { instructionActions: [frame] }, cont: { clauseKind: "administration" } },
+          score: 12 + members.length
+        }));
+      }
     }
     for (const frameIndex of actionCandidatePositions(candidates, startToken.sourceStart)) {
       const frame = selectedFrames[frameIndex];

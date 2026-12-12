@@ -6,7 +6,7 @@ import { mealPatternValues, mealPatternSign } from "../meal-pattern";
 import { doseUnitIndexAfter, hasPrecedingMedicationAmount, quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
-import { licensesAdministrationSite, prepareInstructionCandidates, selectedActionValenceAt } from "../procedural-context";
+import { licensesAdministrationSite, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "../procedural-context";
 import { intrinsicActionDirective, preserveSelectedActionOrigin, selectActionArguments } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import {
@@ -462,6 +462,10 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
     if (productPrefix && !isPunctuation(productPrefix) && productRouteHint(productPrefix + " " + verb)) return [];
     const initialValence = directive ?? selectedActionValenceAt(context, first.sourceStart, token.sourceEnd);
     const valences = [initialValence];
+    if (!directive && initialValence?.dose) {
+      const wider = widerResultValence(context, initialValence.frame);
+      if (wider) valences.push(wider);
+    }
     // A short known nominal may retain an unresolved coordinated tail. It is
     // one lexical reading, not authority to hide a complete reading of this
     // same intrinsic head whose actual Amount daughter has its own binding.

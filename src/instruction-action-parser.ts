@@ -6645,6 +6645,8 @@ export interface InstructionActionProgram {
   opaqueSpans?: CanonicalSourceSpan[];
   interleavedCadences?: Map<AdviceFrame, InterleavedCadence>;
   governedElapsedNominals?: Map<AdviceFrame, AdviceArgument>;
+  /** Short Result reading to its co-generated whole Action in frames. */
+  widerResults?: Map<AdviceFrame, number>;
 }
 
 function isUnregisteredGovernedActivity(
@@ -6993,7 +6995,7 @@ function preparedOffsetAt(
 export function instructionActionLexicalCandidates(
   sourceText: string, options?: ParseOptions, parts = lexInput(sourceText, options),
   routeEndAt?: RouteEndAt
-): Pick<InstructionActionProgram, "frames" | "interleavedCadences" | "governedElapsedNominals"> {
+): Pick<InstructionActionProgram, "frames" | "interleavedCadences" | "governedElapsedNominals" | "widerResults"> {
   const heads = parts.map((part, start) => {
     const prefix = prefixedActionAt(parts, start, options);
     const match = prefix?.match ?? actionMatchAt(parts, start, options, true);
@@ -7005,6 +7007,7 @@ export function instructionActionLexicalCandidates(
   const frames: AdviceFrame[] = [];
   let interleavedCadences: InstructionActionProgram["interleavedCadences"];
   let governedElapsedNominals: InstructionActionProgram["governedElapsedNominals"];
+  let widerResults: InstructionActionProgram["widerResults"];
   for (const head of heads) {
     if (!head) continue;
     const { start, actionStart, argumentStart, prefix, match } = head;
@@ -7096,6 +7099,7 @@ export function instructionActionLexicalCandidates(
     let preparedMedium: AdviceArgument | undefined;
     let terminalMethodManner: AdviceArgument | undefined;
     let completedValence: ReturnType<typeof buildActionFrame>;
+    let alternativeResultEnd: number | undefined;
     let measuredRepeat: ReturnType<typeof buildActionFrame>;
     let measuredReference: AdviceArgument | undefined;
     let referenceCadence: AdviceArgument | undefined;
@@ -7520,6 +7524,29 @@ export function instructionActionLexicalCandidates(
               object.span.start <= parts[other.start].sourceStart &&
               object.span.end === parts[other.argumentStart - 1].sourceEnd &&
               actionCandidateIsNominalComplement(parts, other.start, definition, options, argumentStart, sourceText, end);
+            // A separately timed, measured administration also licenses
+            // a shorter opaque Until complement. Keep the whole reading
+            // in competition. A bare amount may describe ability.
+            if (other === nextHead && primaryAmount?.unit && !prefix?.modality &&
+                prefix?.polarity !== AdvicePolarity.Negate && !other.prefix &&
+                activityRelationStart !== undefined && activityRelationStart + 2 < index &&
+                coordinationConnectorKind(key(parts[index - 1])) === "disjunction" &&
+                definitionCanRepresentPrimaryAdministration(other.match.definition)) {
+              const resultStart = parts[activityRelationStart + 1].sourceStart;
+              const result = complete.frame.args.find(arg => arg.role === AdviceArgumentRole.Result &&
+                arg.relation === AdviceRelation.Until && arg.span?.start === resultStart);
+              if (result?.span && result.span.end >= parts[other.argumentStart - 1].sourceEnd &&
+                  result.conceptId === undefined && !result.coding && !result.codings?.length &&
+                  !result.components?.length && !result.quantity && !result.i18n) {
+                const doseEnd = explicitDoseLexicalEnd(parts, other.argumentStart, options, boundary);
+                if (doseEnd !== undefined && doseEnd < boundary &&
+                    (result.span.end === parts[doseEnd - 1].sourceEnd &&
+                       detachedTimeAt(parts, doseEnd, boundary, sourceText, options) ||
+                     recurringEventTime(parts, doseEnd, boundary, sourceText, 0, options))) {
+                  alternativeResultEnd = index - 1;
+                }
+              }
+            }
             const owned = ownsObjectHead ||
               governedResultOwnsHead(complete.frame, parts, argumentStart,
                 other.start, other.argumentStart, other.prefix, sourceText, options, definition.argumentParserConfig?.objectResult) ||
@@ -8094,6 +8121,15 @@ export function instructionActionLexicalCandidates(
       directObjectCoordinations?: HpsgInstructionDirective["directObjectCoordinations"];
     }> = governedNominal && governedNominal.frame.span.end > built.frame.span.end
       ? [built, governedNominal] : [built];
+    let shorterResult: AdviceFrame | undefined;
+    if (alternativeResultEnd !== undefined && alternativeResultEnd < end) {
+      const alternative = buildActionFrame(parts, start, alternativeResultEnd, argumentStart, sourceText,
+        0, 0, options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+      if (alternative && alternative.frame.span.end < built.frame.span.end) {
+        shorterResult = alternative.frame;
+        candidates.push(alternative);
+      }
+    }
     if (measuredRepeat && measuredRepeat.frame.span.end < built.frame.span.end)
       candidates.push(measuredRepeat);
     const opaqueObject = built.frame.args[0];
@@ -8309,6 +8345,7 @@ export function instructionActionLexicalCandidates(
           : frame === built.frame && unresolvedCoordinationTail ? { unresolvedCoordinationTail } : {}),
         ...(accompanimentAmounts ? { accompanimentAmounts } : {})
       });
+      if (shorterResult && frame === built.frame) (widerResults ??= new Map()).set(shorterResult, frames.length);
       frames.push(frame);
       // A bare verb in the complement of WITH may instead be part of its
       // material nominal. Keep the elapsed argument available to either head.
@@ -8326,7 +8363,7 @@ export function instructionActionLexicalCandidates(
         (interleavedCadences ??= new Map()).set(frame, elapsed.cadence);
     }
   }
-  return { frames, interleavedCadences, governedElapsedNominals };
+  return { frames, interleavedCadences, governedElapsedNominals, widerResults };
 }
 
 /** Compatibility output for internal callers: interpretation comes exclusively

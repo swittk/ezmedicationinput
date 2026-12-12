@@ -413,6 +413,23 @@ export function ownedClinicalSourceRanges(
       }
     };
     addClinical(clinical);
+    // A selected alternative between two measured administrations
+    // owns its overt OR just as a single course limit owns the OR
+    // within its unresolved criterion. Do not reward swallowing
+    // the second administration as text solely for this connector.
+    if (includeIntrinsicHeads && course && !course.pending && clinical?.courseEnd?.anchor === "unresolved" &&
+        head.dose?.actionBinding && head.method && selectedActionOwnsMethod(head.dose.actionBinding.frame, head.method)) {
+      const member = course.members[index];
+      for (const link of course.links) {
+        if (link.from !== index || link.kind !== "alternative" || link.implicit || link.condition ||
+            !member.choice || member.sourceRange.end > link.sourceRange.start) continue;
+        const next = course.members[link.to], target = next.synsem.head;
+        if (next.choice?.groupId === member.choice.groupId && next.choice.branchId !== member.choice.branchId &&
+            link.sourceRange.end <= next.sourceRange.start && target.schedule && target.method &&
+            target.dose?.actionBinding && target.dose.actionBinding !== head.dose.actionBinding &&
+            selectedActionOwnsMethod(target.dose.actionBinding.frame, target.method)) ranges.push(link.sourceRange);
+      }
+    }
     for (const member of scoped ?? []) {
       addClinical(member.clinicalAdjunct);
       const predicate = member.condition.predicateDaughter ?? member.condition;
