@@ -1368,6 +1368,7 @@
     },
     {
       "id": "gently",
+      "wordingIncludesPredicate": true,
       "definition": {
         "code": "418449005",
         "display": "Gently",

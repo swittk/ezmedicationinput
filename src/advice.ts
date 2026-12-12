@@ -410,6 +410,7 @@ interface AdviceRelationAlternativeMatcher {
 }
 
 interface AdviceCodingRuleSource {
+  wordingIncludesPredicate?: boolean;
   id: string;
   definition: AdviceDefinitionSource;
   frames: AdviceFrameTemplateSource[];
@@ -418,6 +419,7 @@ interface AdviceCodingRuleSource {
 }
 
 interface AdviceCodingRule {
+  wordingIncludesPredicate?: boolean;
   id: string;
   definition: AdditionalInstructionDefinition;
   relationAlternativeWording?: Pick<AdditionalInstructionDefinition, "text" | "i18n">;
@@ -840,6 +842,7 @@ function buildAdviceCodingRule(source: AdviceCodingRuleSource): AdviceCodingRule
   }
   const rule: AdviceCodingRule = {
     id: source.id,
+    wordingIncludesPredicate: source.wordingIncludesPredicate,
     definition: createDefinitionFromSource(source.definition),
     frames,
     matcher,
@@ -3065,6 +3068,20 @@ export function selectAdditionalInstructionFromFrames(
   const rule = normalized && !frames.some(frame => frame.args.some(argument => argument.relationAlternatives?.length))
     ? matchAdviceCodingRule(frames, normalized, uncodedText !== undefined && !POSITIVE_ADVICE_WORDING.has(normalized)
         ? FRAME_ADVICE_RULES : ADDITIONAL_INSTRUCTION_RULES) : undefined;
+  // A lexical style can share its coding with a complete imperative.
+  // Only the selected head supplies the verb. A template for a different
+  // predicate licenses the modifier code but none of its command wording.
+  const frame = frames.length === 1 ? frames[0] : undefined;
+  const style = frame?.args.length === 1 ? frame.args[0] : undefined;
+  if (rule?.wordingIncludesPredicate && rule.frames.length === 1 && frame && style?.role === AdviceArgumentRole.Manner &&
+      style.span && style.coding?.code && rule.definition.coding?.code === style.coding.code &&
+      codingSystemWithSnomedDefault(style.coding) === codingSystemWithSnomedDefault(rule.definition.coding) &&
+      rule.frames[0].predicate.lemma !== frame.predicate.lemma) {
+    const i18n = composeLocalizedRecords([frame.predicate.i18n, style.i18n],
+      (parts, locale) => joinLocalizedTokens(locale, parts));
+    return { text: realizeAdviceFramesText(frames) ?? text, i18n, coding: style.coding,
+      frames: frames.slice() };
+  }
   return {
     text: rule?.definition.text ?? (!rule ? uncodedText : undefined) ?? realizeAdviceFramesText(frames) ?? text,
     coding: cloneDefinitionCoding(rule?.definition.coding, rule?.definition.i18n),
