@@ -18,7 +18,7 @@ import { hasAdviceArgumentFacts, findAdditionalInstructionDefinitionByCoding, is
 import { getMedicationInstructionAction, normalizeActionSurface, resolveMedicationInstructionActionByMethod, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { localizedValue, quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
-import { canonicalSiteOwnsPrimaryPhrase, realizeInstructionGraph, type InstructionGraphPrimaryCondition } from "./instruction-graph";
+import { canonicalSiteOwnsPrimaryPhrase, realizeClauseInstructions, type InstructionGraphPrimaryCondition } from "./instruction-graph";
 import { instructionGraphPreparationOwnsDose, primaryDoseAmountOwner, quantityCoveredByDose, siteArgumentCoveredByClause } from "./instruction-graph-ownership";
 
 import { relationHasGrammarFeature, relationHasSemanticClass } from "./relation-terminology";
@@ -1055,12 +1055,24 @@ export function formatNativeCanonicalClause(
     : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections, localization?.locale, administrationTimingNote, displayedWarnings);
   // The abbreviated primary schedule cannot express a separate
   // follow-up schedule. Keep its selected indication and timing together.
-  if (style === "short" && !monitoring && clause.instructionGraph && timedRepeatFollowUp(clause.instructionGraph, true)) {
-    const locale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale;
-    const followUp = realizeInstructionGraph(clause.instructionGraph, locale, {
-      position: "post", omitCanonicalAdministration: clause, instructionActionMap: options?.instructionActionMap
-    });
-    if (followUp) rendered = rendered ? rendered + words.stageSeparator + followUp : followUp;
+  const graph = clause.instructionGraph;
+  if (style === "short" && !monitoring && graph) {
+    const sequence = timedRepeatFollowUp(graph, true);
+    const conjunction = graph.connectorSpans?.some(span => span.coordination === "conjunction") &&
+      graph.actions.some((action, index) => action.predicate.semanticClass === "repeat" &&
+        index !== graph.primaryOwnership?.administrationActionIndex);
+    if (sequence || conjunction) {
+      const locale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale;
+      // The primary administration can be represented by its clause alone.
+      // Use the full label's selected connector at the actual boundary.
+      // Only a sequence can supply a missing separator.
+      const preview = realizeClauseInstructions(clause, locale ?? graph.sourceLocale ?? "en", {
+        omitCanonicalAdministration: clause, instructionActionMap: options?.instructionActionMap
+      }, () => undefined);
+      const separator = preview.postAdministrationSeparator ?? (sequence ? words.stageSeparator : undefined);
+      if (preview.post && separator !== undefined)
+        rendered = rendered ? rendered + separator + preview.post : preview.post;
+    }
   }
   const schedule = clause.schedule;
   const authoredTiming = !schedule?.timingTextIsLiteral &&
