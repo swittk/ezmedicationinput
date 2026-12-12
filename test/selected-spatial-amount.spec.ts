@@ -47,3 +47,23 @@ it("retains an independent product inside the measured object", () => {
   expect(parsed.meta.canonical.clauses[0].instructionGraph!.actions[0].args.some(arg =>
     arg.role === AdviceArgumentRole.Object && arg.text.includes("special gel"))).toBe(true);
 });
+
+it("keeps the administration site out of the washing activity in natural wording", () => {
+  const source = "Apply 1 mL around the eye after washing BID";
+  const p = parseSig(source);
+  expect(p.meta.canonical.clauses[0].schedule?.activityTiming?.[0].activity.text).toBe("washing");
+  for (const view of [p.meta.canonical.course!, p.fhir, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+    const input = structuredClone(view);
+    for (const [locale, site, event] of [
+      ["en", "around the eye", "after washing"], ["th", "บริเวณรอบตา", "หลังการล้าง"]
+    ] as const) {
+      const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+      expect(text.split(site)).toHaveLength(2);
+      expect(text.split(event)).toHaveLength(2);
+      expect(text.indexOf(site)).toBeLessThan(text.indexOf(event));
+      const trailing = formatSig(input, "long", { locale, realizationMode: "normalized", sitePlacement: "trailing" });
+      expect(trailing.indexOf(event)).toBeGreaterThan(-1);
+      expect(trailing.indexOf(site)).toBeGreaterThan(trailing.indexOf(event));
+    }
+  }
+});
