@@ -131,7 +131,8 @@ it("keeps a separately authored amount even when equal to a predicate or duratio
 it.each([
   ["หรือกิน 3 เม็ดก่อนนอน", "HS", 3, false],
   ["หรือกิน 2 เม็ดทุกเย็น", "EVE", 2, false],
-  ["หรือกิน 3 เม็ดก่อนนอน", "HS", 3, true]
+  ["หรือกิน 3 เม็ดก่อนนอน", "HS", 3, true],
+  ["หรือกิน 3 เม็ดทุกเช้า", "MORN", 3, true]
 ] as const)("keeps %s as a measured alternative after the Until result (%s, %i, separate guard %s)",
   (other, anchor, amount, separate) => {
     const criterion = "หรือจนกว่าจะดีขึ้น";
@@ -168,8 +169,9 @@ it.each([
       const selected = { ...query, eventClock: clocks, limit: separate ? 2 : 1,
         alternativeChoices: { [choice.groupId]: choice.branchId } };
       const due = nextDueDoses(dosage, selected);
-      expect(due).toEqual((separate ? ["18:00", "22:00"] : [anchor === "HS" ? "22:00" : "18:00"])
-        .map(time => "2027-01-04T" + time + ":00+00:00"));
+      const expected = separate ? (anchor === "MORN" ? ["08:00", "18:00"] : ["18:00", "22:00"])
+        : [anchor === "HS" ? "22:00" : "18:00"];
+      expect(due).toEqual(expected.map(time => "2027-01-04T" + time + ":00+00:00"));
       expect(calculateTotalUnits({ ...selected, dosage }).totalUnits).toBe(amount + (separate ? 2 : 0));
       expect(() => nextDueDoses(dosage, { ...selected,
         alternativeChoices: { [choice.groupId]: first.choice!.branchId } })).toThrow(/RelativeTime/);
@@ -190,5 +192,38 @@ it.each(["กิน 3 เม็ดได้", "กิน 3 เม็ดไม่
       expect(rows[0].choice).toBeUndefined();
       expect(() => nextDueDoses(dosage, query)).toThrow(/RelativeTime/);
       expect(() => calculateTotalUnits({ ...query, dosage })).toThrow(/RelativeTime/);
+    }
+  });
+
+it.each([
+  ["th", morning, evening, "หรือกิน 3 เม็ดทุกเช้า", "08:00"],
+  ["th", morning, evening, "หรือกิน 3 เม็ดก่อนนอน", "22:00"],
+  ["en", "If SBP < 90, take 1 tablet every morning for 7 days",
+    "If pulse < 60, take 2 tablets every evening for 3 days", " or take 3 tablets every morning", "08:00"]
+])("keeps both measured choices independent, even at the same clock (%s %s, %s, %s)",
+  (locale, first, second, option, time) => {
+    for (const dosage of views(first + option + "; " + second + option, locale)) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual([1, 3, 2, 3]);
+      expect(rows.map(r => r.schedule?.recurrence?.courseLength?.value)).toEqual([7, undefined, 3, undefined]);
+      const [a, b, c, d] = rows.map(row => row.choice!);
+      expect(a.groupId).toEqual(b.groupId);
+      expect(c.groupId).toEqual(d.groupId);
+      expect(a.groupId).not.toEqual(c.groupId);
+      for (const [pressureChoice, pressureUnits] of [[a, 1], [b, 3]] as const) {
+        for (const [pulseChoice, pulseUnits] of [[c, 2], [d, 3]] as const) {
+          const selected = { ...query, dosage, limit: 2, eventClock: { ...query.eventClock, HS: "22:00" },
+            alternativeChoices: { [a.groupId]: pressureChoice.branchId, [c.groupId]: pulseChoice.branchId } };
+          const clocks = [pressureUnits === 1 ? "08:00" : time, pulseUnits === 2 ? "18:00" : time];
+          expect(nextDueDoses(dosage, selected)).toEqual(
+            clocks.sort().map(clock => from.slice(0, 11) + clock + ":00+00:00"));
+          for (const [sbp, pulse] of [[89, 59], [90, 59], [89, 60], [90, 60]]) {
+            const evaluateCondition = (p: MedicationCondition) => p.kind === "measurement" &&
+              p.operation === "lt" && (p.name === "sbp" ? sbp : pulse) < p.value;
+            const units = (sbp < 90 ? pressureUnits : 0) + (pulse < 60 ? pulseUnits : 0);
+            expect(calculateTotalUnits({ ...selected, evaluateCondition }).totalUnits).toBe(units);
+          }
+        }
+      }
     }
   });
