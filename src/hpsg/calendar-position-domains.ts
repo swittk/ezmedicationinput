@@ -51,13 +51,22 @@ function measuredEntrance(starts: Daughters, members = false) {
  * Keep all competing readings inside a slot and leave coupled tails open. */
 function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, first: HpsgSign, dose: HpsgDoseFeature) {
   const { tokens, limit } = context;
-  let positions: { marker: HpsgSign; amount: HpsgSign }[] | undefined;
+  let positions: { start: number; source: TextRange; implicit?: boolean; independent: boolean; amount: HpsgSign }[] | undefined;
   for (let i = first.span.end; i < limit; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign) continue;
     const marker = sign.synsem.cont.coordinationMarker;
-    if (!marker || marker.coordination !== "conjunction") continue;
+    const boundary = !marker && sign.type === "connector-sign" ? sign.synsem.cont.instructionRelationMarkers?.[0] : undefined;
+    // For unmarked coordination the Amount itself is the entrance.
+    // Require its own Time daughter and keep the gap as source evidence.
+    const bare = sign.type === "dose-sign";
+    if (bare) {
+      if (i === first.span.end || sign.synsem.head.dose?.unit !== dose.unit ||
+          positions && positions[positions.length - 1].amount.span.start === i ||
+          starts[i - 1]?.some(e => e.sign?.type === "connector-sign") ||
+          !starts[sign.span.end]?.some(e => e.sign?.synsem.cont.eventSelections?.length || e.sign?.synsem.head.schedule)) continue;
+    } else if (marker?.coordination !== "conjunction" && !boundary?.implicit) continue;
     let amount: HpsgSign | undefined;
-    for (const entry of starts[sign.span.end] ?? []) {
+    for (const entry of starts[bare ? i : sign.span.end] ?? []) {
       const candidate = entry.sign;
       if (candidate?.type !== "dose-sign") continue;
       const other = candidate.synsem.head.dose;
@@ -67,17 +76,19 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
       amount = candidate;
     }
     if (!amount) continue;
-    if (!marker.sourceRange || sign.warnings?.length || positions && positions[positions.length - 1].amount.span.end > i) return;
-    (positions ??= []).push({ marker: sign, amount });
+    const source = bare ? { start: tokens[i - 1].sourceEnd, end: tokens[i].sourceStart } :
+      (boundary ?? marker)?.sourceRange;
+    if (!source || sign.warnings?.length || positions && positions[positions.length - 1].amount.span.end > i) return;
+    (positions ??= []).push({ start: i, source, implicit: bare || !!boundary || marker?.implicit, independent: !!boundary, amount });
   }
   if (!positions || dose.clinicalQuantity || dose.occurrenceMaximum || dose.allocation || dose.unresolvedAmount) return;
   // ends bounds rightward growth. startsAt is its converse. The Method
   // can take an entire local position without taking its partial Time.
   const members = positions, ends = new Int32Array(limit), startsAt = new Int32Array(limit);
   for (let i = 0; i <= members.length; i++) {
-    const marker = i ? members[i - 1].marker.span.start : 0;
+    const marker = i ? members[i - 1].start : 0;
     const amount = i ? members[i - 1].amount : first;
-    const end = members[i]?.marker.span.start ?? limit;
+    const end = members[i]?.start ?? limit;
     // Method/marker + Amount is the shared entrance. Aliases and
     // nested readings up to its right edge participate as usual.
     ends.fill(amount.span.end, marker + 1, amount.span.end);
@@ -146,26 +157,33 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
   }
   // A lexical reading crossing a proposed boundary is a competing
   // consumer. Do not split it or commit to the new partition.
-  let position = 0;
+  let position = 0, withholding = false, guard = false;
+  const tail = members[members.length - 1].amount.span.end;
   for (let i = 1; i < limit; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign) continue;
-    if (sign.synsem.head.method || sign.synsem.valence.instructionActions?.length) return;
+    if (sign.synsem.head.method) return;
+    if (i >= tail && sign.synsem.valence.instructionCondition) guard = true;
+    if (sign.synsem.valence.instructionActions?.length) {
+      if (i < tail || !sign.synsem.valence.instructionWithholding?.length) return;
+      withholding = true;
+    }
     if (ends[i] && sign.span.end > ends[i]) {
-      // An unregistered Substance can borrow the following conjunct's
+      // A compositional Substance can borrow the following conjunct's
       // quantity in a longer lexical reading. The actual marker and that
       // Amount must both survive on the result. A registered whole stays open.
       const syntax = sign.synsem.cont.eventSyntax;
       const n = syntax?.kind === "nominal" ? syntax.nominal :
         syntax?.kind === "phrase" && syntax.selection.daughters.length === 1 ? syntax.selection.daughters[0].nominal : undefined;
       const arg = n?.argument, next = members[position];
-      if (!next || !n || n.kind !== "substance" || n.specificity >= 4 || arg?.conceptId || arg?.coding || arg?.codings?.length ||
+      if (!next || !n || n.kind !== "substance" || n.specificity >= 4 ||
           !arg?.quantity || arg.quantity.unit !== dose.unit || arg.quantity.value !== next.amount.synsem.head.dose!.value ||
-          n.start >= next.marker.span.start || n.end < next.amount.span.end ||
-          dose.actionBinding!.frame.span.end > tokens[next.marker.span.start].sourceStart) return;
+          n.start >= next.start || n.end < next.amount.span.end ||
+          dose.actionBinding!.frame.span.end > tokens[next.start].sourceStart) return;
     }
     if (sign.type === "dose-sign" && sign.synsem.head.dose?.unit && sign.span.start !== first.span.start &&
         members[position++]?.amount !== sign) return;
   }
+  if (withholding && !guard) return;
   return {
     admits(start: number, end: number) {
       return (!ends[start] || end <= ends[start]) && (!startsAt[end] || start >= startsAt[end]);
@@ -191,13 +209,24 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
         for (const event of member.synsem.cont.eventSelections ?? [])
           if (event.source.start < ranges[0].end || event.source.end > member.sourceRange.end) return false;
         if (i) {
-          const marker = members[i - 1].marker.synsem.cont.coordinationMarker!;
-          const link = links[i - 1], source = marker.sourceRange!;
-          if (link.kind !== "coordination" || link.phaseBoundary || link.condition ||
-              link.implicit !== marker.implicit ||
+          const marker = members[i - 1];
+          const link = links[i - 1], source = marker.source;
+          if (link.kind !== (marker.independent ? "independent" : "coordination") ||
+              !!link.phaseBoundary !== marker.independent || link.condition || link.implicit !== marker.implicit ||
               link.from !== i - 1 || link.to !== i || link.sourceRange.start !== source.start ||
-              link.sourceRange.end !== source.end || member.sourceRange.start < source.end ||
-              rows[i - 1].sourceRange.end > source.start) return false;
+              link.sourceRange.end !== source.end || member.sourceRange.start < source.end) return false;
+          // Only an actual withheld action selected for this member may
+          // extend it beyond the link. Its condition and target both
+          // follow the final Amount, even when another row voices it.
+          const prior = rows[i - 1];
+          if (prior.sourceRange.end > source.start) {
+            if (!withholding || !prior.synsem.valence.instructionWithholding?.some(({ frame }) =>
+                selectedActionOrigin(frame) === selectedActionOrigin(binding.frame))) return false;
+            if (!rows.some(r => r.synsem.valence.instructionConditionAntecedents?.some(a =>
+                Math.min(a.sourceStart, a.targetStart) >= tokens[tail - 1].sourceEnd &&
+                Math.max(a.sourceEnd, a.targetEnd) === prior.sourceRange.end &&
+                a.frames.some(f => a.targetStart <= f.span.start && a.targetEnd >= f.span.end)))) return false;
+          }
         }
       }
       return true;
