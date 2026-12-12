@@ -675,6 +675,39 @@ function retainsMeasuredPreparation(direct: HpsgSign, fragmented: HpsgSign): boo
     event.arguments?.length === 1 && event.owner.args.indexOf(event.arguments[0]) >= 0) ?? false;
 }
 
+/** A complete measured Time can share a bare numeral and daypart with
+ * an implicit second administration. The latter has no independently
+ * authored medication head, unit or timing governor at that occurrence. */
+function retainsMeasuredTime(direct: HpsgSynsem, other: HpsgSynsem): boolean {
+  const durations = direct.valence.temporal?.durations, course = other.cont.utterance;
+  if (!durations?.length || course?.members.length !== 2 || course.links.length !== 1 ||
+      !course.links[0].implicit || course.links[0].kind !== "coordination" || course.links[0].condition) return false;
+  const [first, last] = course.members;
+  const prior = first.synsem, tail = last.synsem, quantity = tail.head.dose;
+  if (!quantity || quantity.actionBinding || !direct.head.dose?.actionBinding ||
+      direct.head.dose !== prior.head.dose || direct.head.method !== prior.head.method ||
+      direct.head.route !== prior.head.route || direct.valence.site !== prior.valence.site ||
+      direct.valence.instructionActions !== prior.valence.instructionActions ||
+      prior.head.method !== tail.head.method || tail.valence.instructionActions?.length ||
+      last.choice || last.allowance || tail.valence.prn || tail.cont.guard || tail.cont.condition ||
+      tail.cont.clinicalAdjunct || tail.valence.instructions?.length) return false;
+  const time = tail.valence.temporal, measure = time?.doseRanges, anchors = time?.eventAnchors;
+  if (measure?.length !== 1 || anchors?.length !== 1 || !anchors[0].bare ||
+      measure[0].start !== last.sourceRange.start || measure[0].end > anchors[0].sourceRange.start ||
+      anchors[0].sourceRange.end !== last.sourceRange.end ||
+      direct.head.schedule?.duration !== quantity.value || !direct.head.schedule?.durationUnit ||
+      !durations.some(d => d.kind === "duration" && d.sourceRange.start === last.sourceRange.start &&
+        d.sourceRange.end === last.sourceRange.end)) return false;
+  // The same signed Time owns the tail in the intact reading. Preserve
+  // explicit separate amounts and the original Action's other timings.
+  return !!direct.valence.instructionActions?.some(action => action.args.some(argument =>
+    argument.role === AdviceArgumentRole.Time && argument.span &&
+    argument.span.start < last.sourceRange.start && argument.span.end === last.sourceRange.end)) &&
+    !!prior.head.schedule && Object.keys(prior.head.schedule).every(key => key === "sourceRanges" ||
+      equalStructuredValues(prior.head.schedule![key as keyof typeof prior.head.schedule],
+        direct.head.schedule![key as keyof typeof prior.head.schedule]));
+}
+
 function isBetterSign(
   candidate: HpsgSign, best: HpsgSign | undefined, ownedSource: (sign: HpsgSign) => number,
   preferWholeActionProgram = false
@@ -741,6 +774,8 @@ function isBetterSign(
     bestHead.sourceRange.start < candidateHead.sourceRange.end;
   if (competingHeadReadings && candidateHeadLength !== bestHeadLength)
     return candidateHeadLength > bestHeadLength;
+  if (retainsMeasuredTime(candidate.synsem, best.synsem)) return true;
+  if (retainsMeasuredTime(best.synsem, candidate.synsem)) return false;
   const candidateFeatures = countSynsemFeatures(candidate);
   const bestFeatures = countSynsemFeatures(best);
   if (candidateFeatures !== bestFeatures) {
