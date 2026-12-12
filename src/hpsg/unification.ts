@@ -6896,7 +6896,12 @@ function extendGuardedEvent(synsem: HpsgSynsem, context: HpsgUnificationContext)
     for (const event of events) {
       let local = event.owner === frame && Boolean(event.arguments?.length);
       if (local) for (const arg of event.arguments!) {
-        if ((postposed ? !isLocalRepeatEvent(arg) : arg.role !== AdviceArgumentRole.Activity) ||
+        // A measured relative Event may retain one authored Time
+        // spanning both its measure and the governed event nominal.
+        const offset = postposed && arg.role === AdviceArgumentRole.Time && arg.authoredPhrase &&
+          arg.span?.start === event.source.start && arg.span.end === event.source.end &&
+          event.daughters.some(daughter => daughter.quantity);
+        if ((postposed ? !isIndicatedRepeatEvent(arg) && !offset : arg.role !== AdviceArgumentRole.Activity) ||
             frame.args.indexOf(arg) < 0) {
           local = false;
           break;
@@ -9703,7 +9708,8 @@ function finalizeCombinedSynsem(
       // selected a predicate before the Event. Its intervening cadence
       // belongs to that occurrence, just like a direct Object's.
       const guarded = retained.length === 1 && owner.predicate.semanticClass === "repeat" &&
-        owner.args.some(isLocalRepeatEvent) &&
+        synsem.cont.eventSelections?.some(event => event.owner === owner &&
+          event.arguments?.some(arg => owner.args.indexOf(arg) >= 0)) &&
         synsem.cont.scopedAdministrations?.find(scope => {
           const head = scope.condition.frames[0];
           return head && predicateSelectsRepeat(head, scope.condition) &&

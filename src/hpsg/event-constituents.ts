@@ -1,5 +1,5 @@
 import { canPlanNativeUnification, nativeDependencyOptions } from "./native-unification-context";
-import { countFrequencyNominalAt } from "./rules/timing-rules";
+import { closedCadenceNominalEnd, countFrequencyNominalAt } from "./rules/timing-rules";
 import { selectedCadenceTimeArgument } from "./cadence-argument";
 import { opaqueWorkflowArgument, selectedVerbalActivitySite } from "./action-binding";
 import type { HpsgLexicalClosure } from "./chart";
@@ -583,7 +583,12 @@ export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext
         { kind: "connector", connector: lower,
           coordination: coordination === "disjunction" ? "disjunction" : "conjunction" }));
     const quantity = eventOffsetQuantityAt(context, start);
-    if (quantity) signs.push(eventLexeme(context, start, quantity.next, "event-measure-sign",
+    // The complete interval selected by a recurrence head cannot
+    // simultaneously measure an Event offset. A separate offset has
+    // its own measure, outside the interval's exact nominal span.
+    const cadence = quantity && start > 0 && EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(context.tokens[start - 1])) &&
+      closedCadenceNominalEnd(context, start - 1) === quantity.next;
+    if (quantity && !cadence) signs.push(eventLexeme(context, start, quantity.next, "event-measure-sign",
       { kind: "measure", quantity }));
     if (words) words[start] = signs;
     return signs;
