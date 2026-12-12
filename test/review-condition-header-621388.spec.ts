@@ -2,7 +2,7 @@ import { buildConditionExtension, isModeledConditionExtension } from "../src/ins
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdviceRelation, FhirPeriodUnit,
-  buildInstructionGraphExtension, calculateTotalUnits, evaluateMedicationCondition,
+  buildInstructionGraphExtension, calculateTotalUnits, combineMultilingualDosages, evaluateMedicationCondition,
   formatSig, hasUntranslatedText, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed,
   parseSig, projectCanonicalCourse, toFhirR5Dosages, compareDosages, withPrimitiveTranslation,
   type CanonicalCourse, type CanonicalInstructionGraph, type FhirCoding, type FhirDosage, type ParseOptions
@@ -314,6 +314,21 @@ describe("complete typed conditions across fresh projections", () => {
     }
     const extra = r6({ ...state, wording: { role, text: name, codings: [dizziness, nausea] } });
     expect(compareDosages(extra, plain).status).toBe("indeterminate");
+  });
+
+  it("does not merge different observations carrying the same local finding", () => {
+    const order = (text: string) => fresh(projectCanonicalCourse(course({
+      ...state, text, name: text,
+      finding: { system: "urn:clinic", code: "rash" },
+      wording: { role, text }
+    })).fhirNext);
+    const shower = order("rash after showering"), exercise = order("rash after exercise");
+    expect(importCanonicalCourse(shower).stages[0].administrations[0].predicate)
+      .toMatchObject({ kind: "state", name: "rash after showering" });
+    expect(compareDosages(shower, exercise).status).toBe("indeterminate");
+    expect(combineMultilingualDosages({ en: shower, th: exercise }).ok).toBe(false);
+    expect(combineMultilingualDosages({ th: exercise, en: shower }).ok).toBe(false);
+    expect(combineMultilingualDosages({ en: shower, th: fresh(shower) }).ok).toBe(true);
   });
 
   it("keeps different lateralized wording codes under the same broad eye finding", () => {

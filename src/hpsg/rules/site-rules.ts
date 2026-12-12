@@ -870,7 +870,8 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
       !resolved?.siteI18n && !resolved?.spatialRelation
       ? resolveMedicationInstructionConcept(displayText, context.options) : undefined;
     const instructionSiteI18n = instructionSite?.role === AdviceArgumentRole.Site ? instructionSite.i18n : undefined;
-    const canonical = inherited ? normalizeBodySiteKey(displayText)
+    // A configured label can differ from the registered anatomical lookup key.
+    const canonical = inherited ? inherited.lookupKey ?? normalizeBodySiteKey(displayText)
       : resolved?.resolutionCanonical ?? normalizeBodySiteKey(displayText);
     const rawRange = rangeFromTokens(displayTokens);
     let range = rawRange;
@@ -1008,7 +1009,7 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
               source: "text", range,
               lookupRequest: {
                 originalText: sourceText, text: sourceText, normalized: sourceText.toLowerCase(),
-                canonical: normalizeBodySiteKey(definition.text ?? sourceText), isProbe: false,
+                canonical: definition.lookupKey ?? normalizeBodySiteKey(definition.text ?? sourceText), isProbe: false,
                 inputText: context.state.input,
                 sourceText: range ? context.state.input.slice(range.start, range.end) : sourceText,
                 range

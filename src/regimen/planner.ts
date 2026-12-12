@@ -15,8 +15,8 @@ import {
   hasTimingAbbreviationMeaning
 } from '../lexer/meaning';
 import { LexKind, type LexToken } from '../lexer/token-types';
-import { EVENT_TIMING_TOKENS } from '../maps';
-import { uncodedLateralSiteHead } from '../body-site-target';
+import { BODY_SITE_LATERALITIES, EVENT_TIMING_TOKENS } from '../maps';
+import { lateralBodySiteDefinition, uncodedLateralSiteHead } from '../body-site-target';
 import { maximumCountLeadAt, maximumDosePerPeriodAt, medicationAmountAt, parseClockToken } from '../hpsg/rule-context';
 import { contextualDoseLexicalEnd, explicitDoseLexicalEnd, phaseAdjustmentAt } from '../hpsg/rules/core-rules';
 import { unownedDoseLexicalEnd, isPreparedMedicationUse } from '../hpsg/procedural-context';
@@ -1670,7 +1670,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             const selectedSite = right.clause.site;
             const mayInheritSite = !selectedSite?.coding && !selectedSite?.i18n && right.hasDose && !right.method &&
               site.kind === 'coordination' && semanticConnectorKind(site) === 'conjunction';
-            let lateralTarget = mayInheritSite && LATERAL_MODIFIER_WORDS.has(lexeme(tokens[site.rightIndex]));
+            let lateralTarget = mayInheritSite && LATERAL_MODIFIER_WORDS.has(lexeme(tokens[site.rightIndex]))
+              ? tokens[site.rightIndex] : undefined;
             if (mayInheritSite && !lateralTarget && selectedSite?.range) {
               const range = selectedSite.range;
               for (let cursor = site.rightIndex; cursor < tokens.length; cursor++) {
@@ -1678,7 +1679,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
                 if (token.sourceStart > right.start + range.start) break;
                 if (token.sourceStart === right.start + range.start &&
                     token.sourceEnd === right.start + range.end) {
-                  lateralTarget = LATERAL_MODIFIER_WORDS.has(lexeme(token));
+                  if (LATERAL_MODIFIER_WORDS.has(lexeme(token))) lateralTarget = token;
                   break;
                 }
               }
@@ -1691,8 +1692,14 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
               if (left.complete && left.hasDose && anatomy && (anatomy.coding?.code || uncodedHead)) {
                 const contextual = evidence.probe(rightStart, end, undefined, anatomy);
                 const target = contextual.clause.site;
+                // A configured daughter can supply a local name or coding. Compare it
+                // with the actual expansion of this side, not a second stock lookup.
+                const side = uncodedHead && BODY_SITE_LATERALITIES.find(entry =>
+                  entry.textPrefix === lexeme(lateralTarget));
+                const expanded = side && lateralBodySiteDefinition(anatomy, side.code, options?.siteCodeMap);
                 if (contextual.complete && contextual.hasDose && target && (uncodedHead
-                    ? uncodedLateralSiteHead(target, options?.siteCodeMap) === uncodedHead && target.text !== anatomy.text
+                    ? expanded && target.text === expanded.text && target.text !== anatomy.text &&
+                      target.coding?.code === expanded.coding?.code && target.coding?.system === expanded.coding?.system
                     : target.coding?.code)) {
                   inheritedSiteProbe = { probe: contextual, site: anatomy };
                   return rightValue = contextual;

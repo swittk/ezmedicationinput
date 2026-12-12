@@ -270,7 +270,7 @@ export function uncodedLateralSiteHead(
  * the bilateral splitter. The inherited anatomy must resolve; source stays local. */
 export function lateralBodySiteDefinition(
   site: CanonicalSiteExpr, lateralityCode: string, configured?: Record<string, BodySiteDefinition>
-): BodySiteDefinition | undefined {
+): (BodySiteDefinition & { lookupKey?: string }) | undefined {
   if ((site.coding && site.spatialRelation) || site.restrictions?.length) return undefined;
   let identity = bodySiteSelectionIdentity(site);
   // An exact local Coding of a registered unilateral nominal still
@@ -283,14 +283,16 @@ export function lateralBodySiteDefinition(
       identity = bodySiteSelectionIdentity(stock);
   }
   if (!identity) {
-    const head = uncodedLateralSiteHead(site);
+    const head = uncodedLateralSiteHead(site, configured);
     if (!head || lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE) return undefined;
     const side = BODY_SITE_LATERALITIES.find(entry => entry.code === lateralityCode);
     if (!side) return undefined;
     const key = side.textPrefix + " " + head;
+    if (key === normalizeBodySiteKey(site.text!)) return undefined;
+    const local = lookupBodySiteDefinition(configured, key);
+    if (local) return { ...local, lookupKey: key };
     const target = DEFAULT_BODY_SITE_SNOMED[key];
-    return key !== normalizeBodySiteKey(site.text!) && target?.text === key && !target.coding
-      ? target : undefined;
+    return target?.text === key && !target.coding ? target : undefined;
   }
   const code = UNILATERAL_SITE_CODES.get(identity.siteCode + "\0" + lateralityCode) ??
     buildSnomedBodySiteLateralityPostcoordinationCode(identity.siteCode, lateralityCode);
@@ -299,7 +301,7 @@ export function lateralBodySiteDefinition(
   if (!text) return undefined;
   const key = normalizeBodySiteKey(text);
   const local = lookupBodySiteDefinition(configured, key);
-  if (local) return local;
+  if (local) return { ...local, lookupKey: key };
   const definition = DEFAULT_BODY_SITE_SNOMED[key];
   return { ...definition, text, coding: { ...definition?.coding, ...coding } };
 }

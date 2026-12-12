@@ -515,7 +515,7 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
           const firstMeaning = resolveCompletePrnWording({ text: a.name, coding: a.finding });
           const secondMeaning = firstMeaning && resolveCompletePrnWording({ text: b.name, coding: b.finding });
           if (!firstMeaning || !secondMeaning)
-            return uncertain(state, path, a, b, "uncompared-modifier");
+            return !!state && uncertain(state, path, a, b, "uncompared-modifier");
           // Registered translations share their complete symptom definition.
           // A broad finding code can also label a distinct qualified symptom.
           if (firstMeaning.symptom.text !== secondMeaning.symptom.text) return false;
@@ -527,7 +527,7 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
               !before.targetCoding?.code || !after.targetCoding?.code) ||
               x?.nominalModifiers?.length || y?.nominalModifiers?.length ||
               x?.restrictions?.length || y?.restrictions?.length)
-            return uncertain(state, path, a, b, "uncompared-modifier");
+            return !!state && uncertain(state, path, a, b, "uncompared-modifier");
         }
         return sameSelectedStateWording(a, b, state, path);
       }

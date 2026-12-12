@@ -5128,6 +5128,9 @@ function elapsedClockAt(
   if (lead) {
     const time = clocks.args[0], quantity = lead.duration.quantity;
     if (!quantity || !lead.duration.span || !time.span) return undefined;
+    // The public argument owns the whole measure. Keep the lexical clock
+    // daughters at their original positions for the procedure's timing rules.
+    if (!clocks.clockAlternatives) clocks.clockAlternatives = [Object.assign({}, time)];
     const start = lead.duration.span.start;
     time.span = { start, end: time.span.end };
     time.text = input.slice(start - offset, time.span.end - offset);

@@ -4820,6 +4820,52 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
   });
 
   const from = "2027-01-03T00:00:00Z";
+  it("retains a configured lateral calf definition on the independent second dose", () => {
+    const source = "Apply 1 g to the left calf and 2 g to the right";
+    for (const definition of [
+      { text: "right calf", i18n: { th: "น่องขวาด้านนอก" } },
+      { text: "right gastrocnemius", coding: { system: "urn:clinic", code: "calf-r" } }
+    ]) {
+      const result = parseSig(source, { siteCodeMap: { "right calf": definition } });
+      const [left, right] = result.meta.canonical.clauses;
+      expect(left.dose).toMatchObject({ value: 1, unit: "g" });
+      expect(left.site?.text).toBe("left calf");
+      expect(right.dose).toMatchObject({ value: 2, unit: "g" });
+      expect(right.site).toMatchObject(definition);
+      expect(source.slice(right.site!.range!.start, right.site!.range!.end)).toBe("right");
+      expect(result.fhir[1].site?.text).toBe(definition.text);
+    }
+  });
+
+  it.each(["30 minutes before 8 am", "before 8 am or 8 pm", "before 8 am or before 8 pm"])(
+    "retains only the twice-daily cadence for the governed clock phrase %s", tail => {
+      const source = "Gargle 10 mL for 30 seconds twice daily " + tail;
+      const parsed = parseSig(source);
+      for (const input of views(parsed)) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 10, unit: "mL" });
+        const repeat = member.schedule?.recurrence;
+        expect(repeat).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(repeat?.clocks).toBeUndefined();
+        expect(repeat?.courseLength).toBeUndefined();
+        const action = member.syntax!.instructionGraph!.actions[0];
+        expect(action.args).toContainEqual(expect.objectContaining({
+          role: AdviceArgumentRole.Duration, quantity: { value: 30, unit: "s" }
+        }));
+        const time = action.args.find(a => a.role === AdviceArgumentRole.Time)!;
+        expect(time.text).toBe(tail);
+        if (tail.startsWith("30")) {
+          expect(time).toMatchObject({ relation: AdviceRelation.Before, normalized: "08:00:00",
+            quantity: { value: 30, unit: "min" } });
+        } else {
+          expect(time.clockAlternatives).toMatchObject([
+            { relation: AdviceRelation.Before, time: "08:00:00" },
+            { relation: AdviceRelation.Before, time: "20:00:00" }
+          ]);
+        }
+      }
+    });
+
   it("checks the actual counted visit start against the preceding course cutoff", () => {
     const options = { ...query, orderedAt: "2027-01-02T08:15:00Z", from: "2027-01-03T08:15:00Z" };
     for (const delayMinutes of [30, 15, 14]) {

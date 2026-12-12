@@ -3272,7 +3272,8 @@ function timingRangeIsProcedureLocalDuration(
     const definition = frameActionDefinition(frame, context.options);
     if (definition?.procedural) {
       for (const arg of frame.args) {
-        if (arg.role !== AdviceArgumentRole.Duration || !arg.span) continue;
+        if (!arg.span || arg.role !== AdviceArgumentRole.Duration &&
+            !(arg.role === AdviceArgumentRole.Time && (arg.quantity || arg.clockAlternatives?.length))) continue;
         if (arg.span.start <= start && end <= arg.span.end) return true;
       }
       continue;
@@ -4014,9 +4015,13 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       // A selected BEFORE/AFTER clock of a measured procedure is a time
       // reference. Its exact hour is already owned by that action.
       const governor = context.tokens[cursor - 1];
-      const relative = governor && resolveActionRelationSurface(normalizeTokenLower(governor));
-      if ((relative === AdviceRelation.Before || relative === AdviceRelation.After) &&
-          procedureOwnsRelativeClock(context, token.sourceStart, parsed.value, relative)) {
+      const leadWord = governor && normalizeTokenLower(governor);
+      const relative = leadWord && resolveActionRelationSurface(leadWord);
+      // A coordinated clock may inherit its relation. Cover the connector
+      // and clock together so its number cannot form a second dose.
+      if (leadWord && (relative === AdviceRelation.Before || relative === AdviceRelation.After ||
+          isClockListSeparator(leadWord) || coordinationConnectorKind(leadWord) === "disjunction") &&
+          procedureOwnsRelativeClock(context, token.sourceStart, parsed.value)) {
         if (cursor !== start || context.state.consumed.has(governor.index)) break;
         return [lexicalSign({
           type: "schedule-sign",
