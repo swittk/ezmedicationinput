@@ -1703,9 +1703,13 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     return [leadingInstructionText, effectiveBase, effectiveTrailing].filter(Boolean).join(" ").trim();
   };
   if (!body) {
-    if (!deferredDirections?.current && !authoredPrimary && !hasCalendarQualifiers && !trailingInstructionText && !leadingInstructionText && !preGraphInstruction && !primaryConditions?.length)
-      return condition ? appendClinicalConditionText(`${verb}.`, condition, words, adviceLocale) : `${verb}.`;
-    return hasExplicitMethod || preparationSuppliesDose ? compose(`${verb}.`) : compose("");
+    // A Method without a dose or timing phrase can still own a complete
+    // primary Action or introduce a selected continuation. Compose both
+    // through the same graph, including its connector and qualifiers.
+    const needsVerb = hasExplicitMethod || preparationSuppliesDose ||
+      !deferredDirections?.current && !authoredPrimary && !hasCalendarQualifiers &&
+      !trailingInstructionText && !leadingInstructionText && !preGraphInstruction && !primaryConditions?.length;
+    return compose(needsVerb ? `${verb}.` : "");
   }
   return compose(`${verb} ${body}.`);
 }
