@@ -92,6 +92,15 @@ export interface HpsgEventHead {
   /** Explicit non-offset governor retained for the selected action argument. */
   argumentRelation?: AdviceRelation;
 }
+
+/** Only a neutral Event head selects a weekday as a Calendar. */
+export function isCalendarGovernor(syntax: HpsgEventSyntax | undefined): boolean {
+  if (syntax?.kind !== "head" || syntax.heads.length !== 1) return false;
+  const head = syntax.heads[0];
+  return head.argumentRelation === AdviceRelation.On && !head.relation && !head.quantity &&
+    !head.cadence && !head.recurring && !head.nominalRelation && !head.unresolved;
+}
+
 export interface HpsgEventComplement extends HpsgEventHead {
   /** This daughter is authored without its own event governor. */
   bare?: true;
@@ -1722,10 +1731,7 @@ function combineEventLeftWithClinicalRight(
     // A neutral temporal governor selects the actual weekday Calendar. Keep
     // the Calendar SYNSEM; the complete daughter then fills an Action's Time.
     const calendar = right.synsem, calendarConstraints = calendar.valence.temporal?.constraints;
-    if (l.kind === "head" && l.heads.length === 1 &&
-        l.heads[0].argumentRelation === AdviceRelation.On && !l.heads[0].relation &&
-        !l.heads[0].quantity && !l.heads[0].cadence && !l.heads[0].recurring &&
-        !l.heads[0].nominalRelation && !l.heads[0].unresolved &&
+    if (isCalendarGovernor(l) &&
         calendarConstraints?.length && calendarConstraints.every(value =>
           !value.owner && value.value.dayOfWeek?.length) &&
         !calendar.head.method && !calendar.head.dose && !calendar.head.route &&

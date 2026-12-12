@@ -954,6 +954,16 @@ function argumentFromParts(
   // A declared Object slot keeps an unclassified noun instead of choosing
   // its bare anatomical homonym. Complete concepts and qualified Sites win above.
   let resolvedSite = declaredRole ? undefined : codingFromSite(text, options);
+  // A transfer can select a locative phrase as its Destination. Preserve
+  // the complete governed source while resolving its nominal daughter.
+  // Complete registered phrases above and interactive lookups take priority.
+  if (!resolvedSite && preferredRole === AdviceArgumentRole.Destination && start + 1 < endExclusive &&
+      !text.includes("{") && !text.includes("}") &&
+      relationHasSemanticClass(resolveActionRelationSurface(key(parts[start])), "locative")) {
+    const nominal = sourceFor(parts, start + 1, endExclusive, input);
+    const site = resolveInstructionSite(nominal, options);
+    if (site?.coding?.code) resolvedSite = argumentFromResolvedSite(site, text);
+  }
   if (!resolvedSite && isBodySiteNominalModifier(key(parts[start]))) {
     const nominal = bodySiteModifierNominalAt(parts, start, options?.siteCodeMap, {
       bodySiteContext: options?.context?.bodySiteContext, allowTerminalModifierInheritance: true

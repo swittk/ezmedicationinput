@@ -2,7 +2,7 @@ import { compareAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./ag
 import { completeSpanPaths, constraintForest } from "./constraint-forest";
 import { intrinsicActionDirective, selectedActionOrigin, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { codingEquivalent } from "../instruction-graph-ownership";
-import { AdviceArgumentRole, AdviceRelation, type CanonicalInstructionCondition } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdviceRelation, type CanonicalInstructionCondition } from "../types";
 import { hasAdviceArgumentFacts } from "../advice";
 import type { HpsgEventComplement, HpsgEventSelection } from "./event-constituents";
 import { hasOpenInstructionDirective } from "./action-directives";
@@ -629,17 +629,9 @@ function retainsMeasuredPreparation(direct: HpsgSign, fragmented: HpsgSign): boo
   const [first, second] = course.members, link = course.links[0];
   const prep = first.synsem, administration = second.synsem, complete = direct.synsem;
   const prepared = prep.head.dose?.actionBinding, given = administration.head.dose?.actionBinding;
-  if (!prepared?.preparation || prepared.administration || prep.head.method || prep.head.route ||
-      prep.valence.site || prep.valence.instructionCondition ||
-      prep.cont.guard || prep.cont.condition || prep.cont.clinicalAdjunct || prep.cont.scopedAdministrations?.length ||
-      first.choice || second.choice || first.allowance || second.allowance || link.condition ||
-      link.kind === "alternative" || complete.cont.utterance && complete.cont.utterance.members.length !== 1 ||
-      !given || given.preparation || complete.head.dose?.actionBinding?.argument !== given.argument ||
-      !complete.head.method || !selectedActionOwnsMethod(given.frame, complete.head.method) ||
-      complete.valence.site !== administration.valence.site ||
-      complete.valence.prn !== administration.valence.prn || complete.valence.relativeInterval !== administration.valence.relativeInterval ||
-      complete.cont.guard !== administration.cont.guard || complete.cont.condition !== administration.cont.condition ||
-      complete.cont.clinicalAdjunct !== administration.cont.clinicalAdjunct) return false;
+  if (!prepared || prepared.administration || first.choice || second.choice || first.allowance || second.allowance ||
+      link.condition || link.kind === "alternative" || complete.cont.utterance && complete.cont.utterance.members.length !== 1)
+    return false;
   const actions = complete.valence.instructionActions;
   const left = prep.valence.instructionActions, right = administration.valence.instructionActions;
   if (!left?.length || !right?.length || actions?.length !== left.length + right.length) return false;
@@ -648,6 +640,58 @@ function retainsMeasuredPreparation(direct: HpsgSign, fragmented: HpsgSign): boo
     if (selectedActionOrigin(actual) !== selectedActionOrigin(original) ||
         !original.args.every(argument => actual.args.indexOf(argument) >= 0)) return false;
   }
+  // The Amount can instead belong to the already scheduled support
+  // Method. A transfer and its located application then remain ordered
+  // arguments of that administration, whichever side retains the transfer
+  // in the competing split. Neither procedure supplies another dose.
+  if (!prepared.preparation) {
+    const { head, valence } = prep, target = administration.head;
+    if (!head.method?.supportVerb || !head.schedule || head.dose?.defaulted || head.dose?.attachmentClass === "procedure" ||
+        !prepared.argument.quantity || !selectedActionOwnsMethod(prepared.frame, head.method) ||
+        complete.head.dose !== head.dose || complete.head.method !== head.method || complete.head.route !== head.route ||
+        !target.method?.applicationVerb || target.method.doseReference || target.dose || target.schedule || target.route ||
+        valence.prn || administration.valence.prn || valence.relativeInterval || administration.valence.relativeInterval ||
+        link.kind !== "sequence" && !(link.kind === "independent" && link.implicit)) return false;
+    const application = right[right.length - 1], transfer = actions[actions.length - 2];
+    if (administration.valence.site?.actionOwner !== application || !selectedActionOwnsMethod(application, target.method) ||
+        application.args.length !== 1 || application.args[0].role !== AdviceArgumentRole.Site || !application.args[0].span ||
+        !transfer.args.some(arg => arg.role === AdviceArgumentRole.Destination && arg.span) ||
+        valence.site && valence.site.actionOwner !== left[left.length - 1] &&
+          !(valence.site.destination && transfer.args.indexOf(valence.site.destination) >= 0)) return false;
+    for (const member of [prep, administration, complete])
+      if (member.valence.instructionCondition || member.valence.instructionWithholding?.some(d => !d.requiresNegation) ||
+          member.cont.guard || member.cont.condition || member.cont.clinicalAdjunct ||
+          member.cont.scopedAdministrations?.length) return false;
+    for (const action of actions)
+      if (action.force !== AdviceForce.Sequence || action.polarity || action.modality) return false;
+    const timing = complete.head.schedule;
+    if (timing === head.schedule) return true;
+    // Adjacent selected Times can project one compound extent or the
+    // contiguous daughter extents on the same retained Method.
+    let prior = head.schedule;
+    const whole = timing?.sourceRanges;
+    if (!timing || whole?.length !== 1 || !prior.sourceRanges?.length) return false;
+    const ranges = prior.sourceRanges;
+    let end = ranges.length - 1;
+    if (prior.activityTiming?.length === 1 && !timing.activityTiming &&
+        retainsLocalActivity(complete, ranges[end])) {
+      const { activityTiming, ...rest } = prior;
+      prior = rest;
+      end--;
+    }
+    if (end < 0 || ranges[0].start !== whole[0].start || ranges[end].end !== whole[0].end) return false;
+    for (let i = 1; i <= end; i++) if (ranges[i - 1].end !== ranges[i].start) return false;
+    return equalStructuredValues({ ...timing, sourceRanges: ranges }, prior);
+  }
+  if (prep.head.method || prep.head.route ||
+      prep.valence.site || prep.valence.instructionCondition ||
+      prep.cont.guard || prep.cont.condition || prep.cont.clinicalAdjunct || prep.cont.scopedAdministrations?.length ||
+      !given || given.preparation || complete.head.dose?.actionBinding?.argument !== given.argument ||
+      !complete.head.method || !selectedActionOwnsMethod(given.frame, complete.head.method) ||
+      complete.valence.site !== administration.valence.site ||
+      complete.valence.prn !== administration.valence.prn || complete.valence.relativeInterval !== administration.valence.relativeInterval ||
+      complete.cont.guard !== administration.cont.guard || complete.cont.condition !== administration.cont.condition ||
+      complete.cont.clinicalAdjunct !== administration.cont.clinicalAdjunct) return false;
   // A fragmented course can distribute its one trailing adjunct to both
   // members. Its source must actually follow the consuming head, and the
   // unfragmented alternative must retain the very same selected daughter.
@@ -669,7 +713,10 @@ function retainsMeasuredPreparation(direct: HpsgSign, fragmented: HpsgSign): boo
   // by the preparation. Independent cadences, clocks and bounds stay open.
   if (timing.activityTiming?.length !== 1 || timing.sourceRanges?.length !== 1 ||
       Object.keys(timing).some(key => key !== "activityTiming" && key !== "sourceRanges" && key !== "attachmentClass")) return false;
-  const range = timing.sourceRanges[0];
+  return retainsLocalActivity(complete, timing.sourceRanges[0]);
+}
+
+function retainsLocalActivity(complete: HpsgSynsem, range: { start: number; end: number }): boolean {
   return complete.cont.eventSelections?.some(event => event.representation === "instruction" && event.owner &&
     event.source.start === range.start && event.source.end === range.end &&
     event.arguments?.length === 1 && event.owner.args.indexOf(event.arguments[0]) >= 0) ?? false;
