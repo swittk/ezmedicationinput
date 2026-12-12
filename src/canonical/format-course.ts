@@ -2165,7 +2165,13 @@ export function formatCanonicalCourse(
           return memberTiming ? memberTiming + ": " + body : body;
         };
         const rendered = formatCanonicalClause(clause, style, environment.localization, options, nativeDefault);
-        return sharedLabel === undefined ? rendered : "(" + sharedLabel + ") " + rendered;
+        // A complete procedure can have no abbreviated dose or schedule.
+        // Keep its selected instruction in the choice. A supplied clause
+        // formatter controls its own output, including an empty string.
+        const text = style === "short" && !customFormatter && component.choice &&
+          !rendered.trim() && clause.instructionGraph?.actions.length
+          ? nativeDefault("long") : rendered;
+        return sharedLabel === undefined ? text : "(" + sharedLabel + ") " + text;
       },
       (member) => member.choice,
       words,
