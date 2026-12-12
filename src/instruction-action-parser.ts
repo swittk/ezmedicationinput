@@ -6663,6 +6663,20 @@ function measuredNominalRange(
   return before !== undefined && start < before ? { start, end: before, suffix: amount.text } : undefined;
 }
 
+/** A measured but unnamed vehicle can retain a nominal complement.
+ * An independent temporal, anatomical or route reading is not a medium. */
+function unregisteredMediumNoun(
+  parts: Lexeme[], start: number, end: number, options?: ParseOptions, routeEndAt?: RouteEndAt
+): boolean {
+  for (let p = start; p < end; p++)
+    if (parts[p].kind !== LexKind.Word || hasEventTimingMeaning(parts[p]) ||
+        hasRouteMeaning(parts[p]) || p + 1 < end && routeEndAt?.(p, true) !== undefined ||
+        isBodySiteNominalModifier(key(parts[p])) || getPrimarySiteMeaningCandidate(parts[p]) ||
+        weekdayNominalAt({ tokens: parts, options, limit: end }, p) ||
+        cadenceBoundaryNominalAt({ tokens: parts, options }, p)) return false;
+  return start < end;
+}
+
 /** A leading quantity can scope over a choice of material nouns. A
  * separate measured operand keeps its own amount and its own noun.
  * Conjoined nouns retain the location of the first amount without
@@ -6676,6 +6690,7 @@ function measuredMediumChoice(
   if (type !== "disjunction" && type !== "conjunction") return undefined;
   const components: NonNullable<AdviceArgument["components"]> = [];
   let licensed = false, separate = false;
+  let openUnit: string | undefined;
   for (let i = 0; i < members.length; i++) {
     const member = members[i];
     let start = member.start, end = member.end;
@@ -6691,7 +6706,18 @@ function measuredMediumChoice(
     }
     const amount = i ? parseQuantityArgument(parts, start, end, input, 0, options) : first;
     let suffix: string | undefined;
+    // A coordinate measurement can share the following nominal only
+    // across compatible explicit quantities. No head or unit is borrowed
+    // from the medication being prepared.
+    if (openUnit && amount?.quantity?.unit !== openUnit) return;
     if (amount) {
+      if (amount.quantity?.unit && amount.span?.start === parts[start].sourceStart &&
+          amount.span.end === parts[end - 1].sourceEnd && i + 1 < members.length) {
+        components.push({ role: "amount", text: amount.text });
+        openUnit = amount.quantity.unit;
+        separate = true;
+        continue;
+      }
       const noun = measuredNominalRange(parts, start, end, amount);
       if (!noun) return undefined;
       start = noun.start;
@@ -6706,6 +6732,7 @@ function measuredMediumChoice(
     const role = declaredNominalRole(parts, start, end, input, options, medium);
     if (role === AdviceArgumentRole.Substance || role === AdviceArgumentRole.Material) {
       licensed = true;
+      openUnit = undefined;
       // Preserve the licensed components of a complete registered noun
       // even if one of its tokens also has an imperative reading.
       if (hasHead(start, end)) separate = true;
@@ -6716,16 +6743,16 @@ function measuredMediumChoice(
     // Only a leading measure licenses an unregistered material noun.
     // Keep a separate clinical complement outside that position.
     if (role !== undefined || suffix || hasHead(start, end)) return undefined;
-    for (let p = start; p < end; p++)
-      if (parts[p].kind !== LexKind.Word || hasEventTimingMeaning(parts[p]) ||
-          hasRouteMeaning(parts[p]) ||
-          i && amount && p + 1 < end && routeEndAt?.(p, true) !== undefined ||
-          isBodySiteNominalModifier(key(parts[p])) ||
-          getPrimarySiteMeaningCandidate(parts[p]) ||
-          cadenceBoundaryNominalAt({ tokens: parts, options }, p)) return undefined;
+    if (!unregisteredMediumNoun(parts, start, end, options, i && amount ? routeEndAt : undefined)) return;
+    // As in an individual measured medium, a shared noun need not
+    // have a code. Both actual quantities already license that noun.
+    if (openUnit) {
+      openUnit = undefined;
+      licensed = true;
+    }
     components.push(medium);
   }
-  if (!licensed) return undefined;
+  if (openUnit || !licensed) return undefined;
   if (!separate && type === "disjunction") return true;
   const start = members[0].start, end = members[members.length - 1].end;
   const text = sourceFor(parts, start, end, input);
@@ -7584,11 +7611,16 @@ export function instructionActionLexicalCandidates(
             const firstEnd = members[0].end;
             const noun = measuredNominalRange(parts, target, firstEnd, measure);
             const role = noun && declaredNominalRole(parts, noun.start, noun.end, sourceText, options);
-            if ((role === AdviceArgumentRole.Material || role === AdviceArgumentRole.Substance) &&
-                !hasHead(target, firstEnd))
+            if (noun && !hasHead(target, firstEnd) &&
+                (role === AdviceArgumentRole.Material || role === AdviceArgumentRole.Substance ||
+                  role === undefined && !noun.suffix && unregisteredMediumNoun(parts, noun.start, noun.end, options)))
               stop = firstEnd;
+            // A separately declared complement keeps its own lexical role.
+            // Only the preceding measurement belongs to this medium.
+            else if (noun && role && measure.span?.start === parts[target].sourceStart)
+              stop = partIndexAfterAbsoluteSourceEnd(parts, measure.span.end, 0) ?? stop;
           }
-          const simple = members.length === 1 || stop === members[0]?.end;
+          const simple = members.length === 1 || members.length > 1 && stop <= members[0].end;
           const declared = measure && measure.quantity?.unit ? undefined :
             resolveMedicationInstructionConcept(canonicalTokenRange(parts, target, stop), options);
           const licensed = measure && measure.quantity?.unit && (simple || shared === true ||

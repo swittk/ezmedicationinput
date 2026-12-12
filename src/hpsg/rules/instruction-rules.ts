@@ -1930,8 +1930,15 @@ function unresolvedAdministrationTailAt(context: HpsgClauseContext, start: numbe
   // This fallback has no independent directive or delimiter license.
   const owner = selectedActionValenceAt(context, token.sourceStart, token.sourceEnd);
   if (owner && owner.frame.span.start < token.sourceStart &&
-      owner.complements.some(item => item.span?.start === token.sourceStart &&
-        item.span.end >= token.sourceEnd)) return false;
+      owner.complements.some(({ span, argument }) => span && span.end >= token.sourceEnd &&
+        (span.start === token.sourceStart ||
+         // The nominal inside a measured complement is still selected by
+         // that governor. Its unit cannot start an independent dose and
+         // send the remainder of the same noun to free advice.
+         span.start < token.sourceStart && argument.relation &&
+         (argument.quantity?.unit || argument.components?.some(part => part.role === "amount")) &&
+         (argument.role === AdviceArgumentRole.Material || argument.role === AdviceArgumentRole.Substance ||
+          argument.role === AdviceArgumentRole.Destination)))) return false;
   // An unfinished source-final provider lexeme is not a complete advice body.
   // Exact spellings keep their authority, and explicit detached instructions
   // are admitted by the separate licensed-source pathway.
