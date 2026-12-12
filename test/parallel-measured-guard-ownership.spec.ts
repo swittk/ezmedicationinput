@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
+  calculateTotalUnits, FhirPeriodUnit, getInstructionActionLocaleAdapter, importCanonicalCourse, nextDueDoses, parseSig,
+  registerInstructionActionLocaleAdapter, toFhirR5Dosages
 } from "../src";
 import type { MedicationCondition } from "../src";
 
@@ -125,3 +126,40 @@ it.each([
     expect(JSON.stringify(dosage)).toBe(saved);
   }
 });
+
+it.each([
+  ["en", "If SBP < 90, take 1 tablet every morning If pulse < 60, take 2 tablets every evening or take 3 tablets at bedtime", "pulse"],
+  ["th", "ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ดทุกเช้า ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ดทุกเย็นหรือกิน 3 เม็ดก่อนนอน", "ชีพจร"]
+])("keeps both alternatives inside the second comparison in %s", (locale, source, name) => {
+  const stock = views(source, locale);
+  const adapter = getInstructionActionLocaleAdapter(locale);
+  let registered;
+  try {
+    registerInstructionActionLocaleAdapter({ ...adapter, render(...args) { return adapter.render(...args); } });
+    registered = views(source, locale);
+  } finally {
+    registerInstructionActionLocaleAdapter(adapter);
+  }
+  for (const dosage of [...stock, ...registered]) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(s => s.administrations);
+    expect(rows.map(r => r.predicate)).toMatchObject([
+      { kind: "measurement", name: "sbp", value: 90 },
+      { kind: "measurement", name, value: 60 },
+      { kind: "measurement", name, value: 60 }
+    ]);
+    expect(rows.map(r => r.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["EVE"], ["HS"]]);
+    const [first, a, b] = rows.map(r => r.choice);
+    expect(first).toBeUndefined();
+    expect(a!.groupId).toBe(b!.groupId);
+    expect(a!.branchId).not.toBe(b!.branchId);
+    for (const [choice, amount] of [[a!, 2], [b!, 3]] as const) {
+      for (const [sbp, rate] of [[89, 59], [89, 60], [90, 59], [90, 60]]) {
+        const evaluateCondition = (p: MedicationCondition) => p.kind === "measurement" &&
+          (p.name === "sbp" ? sbp : rate) < p.value;
+        expect(calculateTotalUnits({ ...query, dosage, evaluateCondition, eventClock: { ...query.eventClock, HS: "22:00" },
+          alternativeChoices: { [choice.groupId]: choice.branchId } }).totalUnits)
+          .toEqual((sbp < 90 ? 1 : 0) + (rate < 60 ? amount : 0));
+      }
+    }
+  }
+}, 30000);
