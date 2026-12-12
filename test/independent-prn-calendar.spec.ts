@@ -14,11 +14,12 @@ function views(source: string) {
     JSON.parse(JSON.stringify(toFhirR5Dosages(p.fhir, p.course)))];
 }
 
-function checkCapsules(source: string, prepared: boolean) {
+function checkCapsules(source: string, prepared: boolean, rinseOnly = false) {
   for (const v of views(source)) {
     const rows = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
     const procedural = rows[rows.length - 3], capsules = rows.slice(-2);
-    expect(procedural.asNeeded).toBe(true);
+    if (rinseOnly) expect(procedural.asNeeded).toBeUndefined();
+    else expect(procedural.asNeeded).toBe(true);
     expect(rows).toHaveLength(3);
     const graph = procedural.syntax!.instructionGraph!;
     expect(graph.actions.map(a => a.predicate.lemma)).toEqual(prepared
@@ -42,20 +43,33 @@ function checkCapsules(source: string, prepared: boolean) {
       "2027-01-05T22:00:00+00:00", "2027-01-07T08:00:00+00:00", "2027-01-07T22:00:00+00:00"
     ]);
     expect(required.slice(0, 3).map(point => point.administration.amounts?.[0]?.quantity?.value)).toEqual([2, 2, 2]);
-    if (prepared) {
+    if (rinseOnly) {
+      // The time on the subsequent rinse cannot create an extra 2 mL treatment.
+      expect(graph.actions[3].args).toContainEqual(expect.objectContaining({
+        role: "time", text: "once daily as needed"
+      }));
+      expect(graph.actions[2].args.some(a => a.role === "time")).toBe(false);
+      expect(points).toHaveLength(10);
+      expect(points.every(point => !point.asNeeded &&
+        point.administration.amounts?.[0]?.quantity?.unit === "cap")).toBe(true);
+    } else if (prepared) {
       const optional = points.filter(point => point.asNeeded);
       expect(optional).toHaveLength(7);
       for (const point of optional)
         expect(point.administration.amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "mL" });
     }
     expect(() => calculateTotalUnits({ ...query, dosage: v })).toThrowError(expect.objectContaining({
-      code: prepared ? "incompatible-dose-units" : "missing-dose"
+      code: rinseOnly ? "timing-required" : prepared ? "incompatible-dose-units" : "missing-dose"
     }));
   }
 }
 
 it("keeps the ordered scalp rinse as needed and the subsequent capsule calendar fixed", () => {
-  checkCapsules("Shake well. Pour 2 mL into the palm. Rub into the scalp, then rinse the scalp once daily as needed. Take 2 capsules in the morning and at bedtime on Tuesdays and Thursdays, hold the morning dose on Tuesday.", true);
+  checkCapsules("Shake well. Pour 2 mL into the palm. Rub into the scalp, then rinse the scalp once daily as needed. Take 2 capsules in the morning and at bedtime on Tuesdays and Thursdays, hold the morning dose on Tuesday.", true, true);
+});
+
+it("keeps seven optional 2 mL applications when the indication belongs to the treatment before rinsing", () => {
+  checkCapsules("Shake well. Pour 2 mL into the palm. Rub into the scalp once daily as needed, then rinse the scalp. Take 2 capsules in the morning and at bedtime on Tuesdays and Thursdays, hold the morning dose on Tuesday.", true);
 });
 
 it("excludes only Tuesday morning after an undosed procedure sequence", () => {
