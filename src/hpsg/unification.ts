@@ -3571,12 +3571,16 @@ function guardedActionOwnsInterval(synsem: HpsgSynsem, context: HpsgUnificationC
 function nominalRepeatTarget(value: HpsgSynsem): AdviceFrame | undefined {
   const actions = value.valence.instructionActions;
   if (actions?.length !== 1 || value.head.schedule || value.valence.instructionConditionAntecedents?.length) return;
-  if (openObjectCadence(actions[0])) return actions[0];
+  if (repeatCadenceNominal(actions[0]) && openObjectCadence(actions[0], value)) return actions[0];
 }
 
-function openObjectCadence(frame: AdviceFrame): boolean {
-  return !!repeatCadenceNominal(frame) && (frame.args.length === 1 || elapsedRepeatHead(frame) ||
-    frame.args.length === 2 && frame.args.some(isLocalRepeatEvent));
+// An offset and its Activity are one selected Event. The offset
+// measures that relation, leaving the recurrence slot available.
+function openObjectCadence(frame: AdviceFrame, target: HpsgSynsem): boolean {
+  return frame.args.length === 1 || elapsedRepeatHead(frame) ||
+    frame.args.length === 2 && frame.args.some(isIndicatedRepeatEvent) ||
+    frame.args.length === 3 && target.cont.eventSelections?.some(event =>
+      event.owner === frame && measuredRepeatActivity(frame, event)) === true;
 }
 
 /** A larger Object must close with its own Time before it can
@@ -3584,9 +3588,10 @@ function openObjectCadence(frame: AdviceFrame): boolean {
 function ownsObjectCadence(
   frame: AdviceFrame, left: HpsgSign, right: HpsgSign, context: HpsgUnificationContext
 ): boolean {
-  if (!openObjectCadence(frame)) return false;
-  const span = repeatCadenceNominal(frame)!.span!;
-  return localRepeatNominal(frame, span.start >= right.tokens[0]?.sourceStart ? right : left, context);
+  const nominal = repeatCadenceNominal(frame);
+  if (!nominal) return false;
+  const sign = nominal.span!.start >= right.tokens[0]?.sourceStart ? right : left;
+  return openObjectCadence(frame, sign.synsem) && localRepeatNominal(frame, sign, context);
 }
 
 function localRepeatNominal(frame: AdviceFrame, sign: HpsgSign, context: HpsgUnificationContext): boolean {
@@ -4043,12 +4048,15 @@ function selectedActionCalendarDaughters(
     }
     let args = choice ? action.args.map(value => value === choice!.previous ? choice!.argument : value)
       : existing.length ? action.args : [...action.args, argument];
-    // The point restricts the cadence in either surface order. Keep
-    // its governor on the Event alone, so it cannot govern both Times.
-    const event = recurrence && (localObject && action.args.length === 2 ||
-      independent && action.predicate.semanticClass === "observe") && action.args.find(isLocalRepeatEvent);
-    if (event && localObject) args = [repeatCadenceNominal(action)!, argument, event];
-    else if (event && !existing.length) {
+    // The Event restricts the cadence in either surface order. Keep
+    // its governor and any selected offset together on the Event.
+    const event = recurrence && (localObject ? action.args.find(isIndicatedRepeatEvent) :
+      independent && action.predicate.semanticClass === "observe" && action.args.find(isLocalRepeatEvent));
+    if (event && localObject) {
+      const nominal = repeatCadenceNominal(action)!;
+      args = [nominal, argument];
+      for (const arg of action.args) if (arg !== nominal) args.push(arg);
+    } else if (event && !existing.length) {
       args = action.args.slice();
       args.splice(args.indexOf(event), 0, argument);
     }
