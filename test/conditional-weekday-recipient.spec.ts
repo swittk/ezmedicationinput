@@ -129,3 +129,54 @@ it("retains the other scheduled days when the Friday measurement cannot authoriz
     expect(results[0].consulted.every(time => time.startsWith("08T"))).toBe(true);
   }
 });
+
+function callsByBranch(input: Input) {
+  return importCanonicalCourse(input).stages[0].administrations.map(m =>
+    m.syntax?.instructionGraph?.actions.filter(a => a.predicate.lemma === "call").length ?? 0);
+}
+
+it("keeps an independent call while evaluating the actual Tuesday morning or evening position", () => {
+  for (const [source, remaining] of [
+    ["Take 1 tablet twice daily on Tuesdays or Thursdays. Hold the morning dose on Tuesday if dizzy and call your doctor.", "05T19:45"],
+    ["Take 1 tablet twice daily on Tuesdays or Thursdays. Hold the evening dose on Tuesday if dizzy and call your doctor.", "05T07:15"],
+    ["รับประทาน 1 เม็ด วันละ 2 ครั้ง วันอังคารหรือวันพฤหัสบดี งดยามื้อเช้าวันอังคารถ้าเวียนศีรษะและโทรหาแพทย์", "05T19:45"]
+  ] as const) for (const input of views(source)) {
+    const [tue, thu] = branches(input);
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members[0].conditionTarget?.excludedWeekdays).toEqual(["tue"]);
+    expect(members[1].conditionTarget).toBeUndefined();
+    expect(callsByBranch(input)).toEqual([1, 1]);
+    const results = states.map(mode => run(input, mode, tue));
+    expect(results.map(r => r.totalUnits)).toEqual([1, 2, 1, 2]);
+    expect(results[0].due).toEqual([remaining]);
+    expect(results[1].due).toEqual(["05T07:15", "05T19:45"]);
+    expect(results[3].quantityKind).toBe("maximum");
+    expect(run(input, "active", thu)).toEqual({
+      due: ["07T07:15", "07T19:45"], totalUnits: 2, quantityKind: "scheduled", consulted: []
+    });
+  }
+});
+
+it("retains a call under the same fronted guard as its withholding instruction", () => {
+  for (const source of [
+    "Take 1 tablet twice daily on Tuesdays or Thursdays. If dizzy, hold the morning dose on Tuesday and call your doctor.",
+    "รับประทาน 1 เม็ด วันละ 2 ครั้ง วันอังคารหรือวันพฤหัสบดี ถ้าเวียนศีรษะให้งดยามื้อเช้าวันอังคารและโทรหาแพทย์"
+  ]) for (const input of views(source)) {
+    const [tue, thu] = branches(input);
+    expect(callsByBranch(input)).toEqual([1, 0]);
+    expect(run(input, "active", tue).due).toEqual(["05T19:45"]);
+    expect(run(input, "inactive", tue).due).toEqual(["05T07:15", "05T19:45"]);
+    expect(run(input, "active", thu).consulted).toEqual([]);
+  }
+});
+
+it("leaves an adjacent Thursday instruction on its own measured branch", () => {
+  const source = "Take 1 tablet twice daily on Tuesdays or Thursdays. Hold the evening dose on Thursday if pulse <60 and call your doctor.";
+  for (const input of views(source)) {
+    const [tue, thu] = branches(input);
+    expect(callsByBranch(input)).toEqual([0, 1]);
+    expect(run(input, "active", tue).consulted).toEqual([]);
+    expect(run(input, "active", thu).due).toEqual(["07T07:15"]);
+    expect(run(input, "inactive", thu).due).toEqual(["07T07:15", "07T19:45"]);
+  }
+});
