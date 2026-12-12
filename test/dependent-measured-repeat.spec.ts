@@ -674,3 +674,80 @@ it.each([true, false])("uses the registered repeat's dose contract when definesD
     }
   }
 });
+
+it.each([
+  { source: "1 tablet now, retake 2 tablets every 6 hours if needed", provider: true },
+  { source: "1 tablet now, retake 2 tablets if needed every 6 hours", provider: true },
+  { source: "1 tablet now, retake 2 tablets every 6 hours as needed", provider: true },
+  { source: "1 tablet now, retake 2 tablets every 6 hours if needed up to 3 doses", provider: true, cap: 3 },
+  { source: "1 tablet now, take 2 tablets if needed every 6 hours" },
+  { source: "1 tablet now, 2 tablets every 6 hours if needed" },
+  { source: "1 เม็ดทันที, 2 เม็ด ถ้าจำเป็นทุก 6 ชั่วโมง" }
+])("keeps the later indication and recurrence local in $source", ({ source, provider, cap }) => {
+  for (const input of views(source, provider ? registered : undefined)) {
+    const before = JSON.stringify(input);
+    const course = importCanonicalCourse(input);
+    expect(course.stages).toHaveLength(1);
+    const members = course.stages[0].administrations;
+    expect(members.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+    expect(members[0].asNeeded).not.toBe(true);
+    expect(members[0].schedule?.recurrence?.period).toBeUndefined();
+    expect(members[0].schedule?.recurrence?.countMax).toBeUndefined();
+    expect(members[1].asNeeded).toBe(true);
+    expect(members[1].schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
+    expect(members[1].schedule?.recurrence?.countMax).toBe(cap);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }).split("every 6 hours")).toHaveLength(2);
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }).split("ทุก 6 ชั่วโมง")).toHaveLength(2);
+    expect(nextDueDosesDetailed(input, { ...query, limit: 3 }).map(item => [item.time, item.asNeeded])).toEqual([
+      [immediate[0], false], [immediate[0], true], ["2027-01-01T06:00:00+00:00", true]
+    ]);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: cap ? 7 : 17, unit: "tab", quantityKind: "maximum" });
+    expect(JSON.stringify(input)).toBe(before);
+  }
+});
+
+it("keeps an immediate alternative separate from a registered repeat calendar", () => {
+  for (const input of views("1 tablet now or retake 2 tablets every 6 hours if needed", registered)) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+    expect(members[0].schedule?.recurrence?.period).toBeUndefined();
+    expect(members[1].schedule?.recurrence).toMatchObject({ period: 6, periodUnit: "h" });
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("immediately or");
+    expect(() => nextDueDoses(input, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+  }
+});
+
+it("keeps a later measured interval and indication off the first immediate amount", () => {
+  for (const input of views("Take 1 tablet now, 2 tablets after 6 hours if needed")) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+    expect(members[0].delayMinutes).toBeUndefined();
+    expect(members[0].asNeeded).not.toBe(true);
+    expect(members[1].delayMinutes).toBe(360);
+    expect(members[1].asNeeded).toBe(true);
+    expect(nextDueDoses(input, query)).toEqual(immediate);
+    expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("keeps an elapsed procedure object out of the immediate dose and the repeat quantity", () => {
+  const retake = { ...registered.instructionActionMap.retake, definesDose: false, acceptsAmount: false };
+  for (const input of views("Take 1 tablet now, retake 2 tablets if needed after 6 hours", { instructionActionMap: { retake } })) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    expect(members[0].delayMinutes).toBeUndefined();
+    expect(members[0].asNeeded).not.toBe(true);
+    expect(members[0].unresolvedFollowUpDose).toBeUndefined();
+    expect(members[0].syntax?.instructionGraph?.actions[0].args).toMatchObject([
+      { role: "object", text: "2 tablets" },
+      { role: "duration", relation: "after", quantity: { value: 6, unit: "h" } }
+    ]);
+    expect(nextDueDoses(input, query)).toEqual(immediate);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 1, unit: "tab" });
+  }
+});
