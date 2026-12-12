@@ -3191,14 +3191,30 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   }
   let objectEnd = durationIndex !== undefined ? durationIndex : segmentEnd;
   if (relIndex >= argumentStart && relIndex < objectEnd) objectEnd = relIndex;
-  // Temporal relation daughters belong to the same action. When an opaque
-  // day/calendar qualifier is not executable, keep it as an editable Time
-  // argument rather than rendering an unconditional withholding directive.
+  // A retention head selects where its object remains, independently of
+  // how long it remains there. A complete clock or calendar is still a Time.
+  // A medication withholding head instead keeps an opaque calendar as Time.
+  const location = c.definition.semanticClass === "retain" &&
+    !c.definition.argumentParserConfig?.medicationConditionEffect && !c.conditionalTail &&
+    relIndex >= argumentStart && relationHasSemanticClass(c.relation, "locative");
+  const targetEnd = location && durationIndex !== undefined
+    ? Math.min(durationIndex, c.relationTargetEnd) : c.relationTargetEnd;
+  // A whole registered Object already contains the governor. It leaves
+  // only the independently measured duration for the retention head.
+  if (location && options?.instructionConceptMap && relIndex > argumentStart && targetEnd > relIndex + 1) {
+    const text = sourceFor(parts, argumentStart, targetEnd, input);
+    const complete = resolveMedicationInstructionConcept(text, options) ??
+      resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, targetEnd), options);
+    if (complete?.role === AdviceArgumentRole.Object) return { ownsFrameRelation: true,
+      args: parsedArgs({ ...argumentFromConceptDefinition(complete, text),
+        span: rangeFor(parts, argumentStart, targetEnd, offset) }, duration) };
+  }
   let localTime = relIndex >= argumentStart && relIndex + 1 < segmentEnd &&
-    (!duration || durationIndex !== undefined && durationIndex >= c.relationTargetEnd) && !c.conditionalTail
+    (!duration || durationIndex !== undefined && durationIndex >= targetEnd) && !c.conditionalTail
       ? relationHasGrammarFeature(c.relation, "timeComplement")
-        ? timeArgumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, true, options, true) ??
-          argumentFromParts(parts, relIndex + 1, c.relationTargetEnd, input, AdviceArgumentRole.Time, options)
+        ? timeArgumentFromParts(parts, relIndex + 1, targetEnd, input, true, options, true) ??
+          argumentFromParts(parts, relIndex + 1, targetEnd, input,
+            location ? AdviceArgumentRole.Site : AdviceArgumentRole.Time, options)
         // A temporal event nominal remains an Activity; it never becomes an
         // executable clock or steals its governor's preceding object.
         : relationHasSemanticClass(c.relation, "temporal") &&
@@ -3207,8 +3223,8 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           : undefined
       : undefined;
   if (localTime?.role === AdviceArgumentRole.Time &&
-      weekdayNominalAt({ tokens: parts, options, limit: c.relationTargetEnd }, relIndex + 1)?.end === c.relationTargetEnd) {
-    localTime.span = rangeFor(parts, relIndex + 1, c.relationTargetEnd, offset);
+      weekdayNominalAt({ tokens: parts, options, limit: targetEnd }, relIndex + 1)?.end === targetEnd) {
+    localTime.span = rangeFor(parts, relIndex + 1, targetEnd, offset);
   }
   // The typed local daughter owns its governor even when its registered role
   // is Activity or Result; the preceding nominal does not inherit that relation.
