@@ -2651,29 +2651,45 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   };
 }
 
-/** In a measured sequence, closed steps have only their two incident
- * links. Collect those links through the next procedural Method. Its
- * arguments must remain local, but a following Activity can still
- * modify either the procedure or the application. */
+/** Only singly governed, unmeasured steps transmit an incoming
+ * implicit link unchanged. Stop at the first other lexical path.
+ * The same edge index serves both partial and complete constituents. */
+function closedProcedureLinks(context: HpsgClauseContext, starts: LexicalBoundaries,
+  start: number, boundary: number) {
+  const interior = new Map<AdviceFrame, HpsgSign>();
+  while (start < boundary) {
+    const incoming = soleSequenceLink(starts[start]);
+    if (!incoming?.synsem.cont.instructionRelationMarkers![0].implicit || incoming.span.end !== start + 1) break;
+    const step = closedInteriorAction(context, starts, incoming);
+    if (!step || step.span.end > boundary) break;
+    const action = step.synsem.valence.instructionActions![0];
+    if (interior.has(action)) break;
+    interior.set(action, incoming);
+    start = step.span.end;
+  }
+  return { interior, end: start };
+}
+
+/** A closed interior has no argument on which to attach an external
+ * continuation independently of its measured governor. Retain every
+ * local constituent. Verify the same incident edges on the real root. */
 function scheduledPreparationRun(context: HpsgClauseContext, starts: LexicalBoundaries,
-  preparer: AdviceFrame, start: number, target: number) {
+  preparer: AdviceFrame, start: number, target: number, recipient: AdviceFrame | undefined) {
   const owners = [preparer], links: HpsgSign[] = [];
-  let last = start;
-  for (;;) {
-    const link = soleSequenceLink(starts[last]);
-    if (!link || link.span.end >= target) return;
-    links.push(link);
-    if (!link.synsem.cont.instructionRelationMarkers![0].implicit) break;
-    const step = closedInteriorAction(context, starts, link);
-    if (!step || step.span.end >= target) return;
-    const owner = selectedActionOrigin(step.synsem.valence.instructionActions![0]);
-    for (const { sign } of starts[step.span.start]!) {
-      if (!sign || selectedActionOrigin(sign.synsem.valence.instructionActions![0]) !== owner) return;
+  const { interior, end: last } = closedProcedureLinks(context, starts, start, target);
+  for (const [frame, link] of interior) {
+    const owner = selectedActionOrigin(frame);
+    for (const { sign } of starts[link.span.end]!) {
+      const heads = sign?.synsem.valence.instructionActions;
+      if (heads?.length !== 1 || selectedActionOrigin(heads[0]) !== owner) return;
     }
     owners.push(owner);
-    last = step.span.end;
+    links.push(link);
   }
-  const head = links[links.length - 1].span.end;
+  const outgoing = soleSequenceLink(starts[last]);
+  if (!outgoing || outgoing.span.end >= target || outgoing.synsem.cont.instructionRelationMarkers![0].implicit) return;
+  if (!recipient && !links.length) return;
+  const head = outgoing.span.end;
   let procedure: AdviceFrame | undefined, end = head;
   for (const { sign } of starts[head] ?? []) {
     const actions = sign?.synsem.valence.instructionActions;
@@ -2689,12 +2705,16 @@ function scheduledPreparationRun(context: HpsgClauseContext, starts: LexicalBoun
   }
   if (!procedure || end === head || end > target) return;
   owners.push(procedure);
+  links.push(outgoing);
   // A distinct clinical argument, action or crossing sign can give the
   // measured prefix another recipient. An Activity's own nominal Method
   // remains available to its selecting Event head.
   for (let i = 0; i < target; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign || sign.span.end > target || i < start && sign.span.end > start) return;
-    if (i <= head) continue;
+    // With no patient selected, the continuation remains entirely
+    // open. Only the cut at the last closed step is shared.
+    if (!recipient && i < last && sign.span.end > last) return;
+    if (i <= head || !recipient) continue;
     const { head: h, valence: v, cont } = sign.synsem;
     if (h.schedule) {
       const events = cont.eventSelections;
@@ -2709,6 +2729,10 @@ function scheduledPreparationRun(context: HpsgClauseContext, starts: LexicalBoun
       // Introduce the measured argument once its recipient is present.
       // An internal suffix has no independent use beyond the closed
       // steps. Keep the last procedure and all local Event attachments.
+      if (!recipient) {
+        if (low < start) return !low || high <= start;
+        return low >= last || high <= last;
+      }
       if (low < start) return high <= start || high > target;
       if (low === start) return true;
       return (low >= last || high <= last) && (low >= end || high <= target);
@@ -2730,6 +2754,65 @@ function scheduledPreparationRun(context: HpsgClauseContext, starts: LexicalBoun
   };
 }
 
+// Every connector must occur between the actual adjacent targets.
+// Agreement on the number of targets cannot establish ownership.
+function ownsTargets(context: HpsgClauseContext, internal: HpsgSign[],
+  site: HpsgSign["synsem"]["valence"]["site"]) {
+  const group = site?.coordination;
+  if (!group || group.targets.length !== internal.length + 1) return false;
+  for (let i = 0; i < internal.length; i++) {
+    const link = internal[i];
+    if (group.coordination !== link.synsem.cont.coordinationMarker?.coordination ||
+        group.targets[i].range?.end !== context.tokens[link.span.start - 1].sourceEnd ||
+        group.targets[i + 1].range?.start !== context.tokens[link.span.end].sourceStart) return false;
+  }
+  return true;
+}
+
+/** A choice inside a selected nominal need not open a choice between
+ * two administrations. Require a single lexical governor, no second
+ * predicate in the argument and all the exact target boundaries on
+ * the resulting Site. A choice outside that argument stays open. */
+function selectedTargetChoice(context: HpsgClauseContext, starts: LexicalBoundaries,
+  method: HpsgSign, markers: HpsgSign[]) {
+  const first = markers[0].span.start, last = markers[markers.length - 1].span.end;
+  const owner = selectedActionOrigin(method.synsem.valence.instructionActions![0]);
+  if (method.span.end >= first || owner.polarity || owner.modality || owner.force !== AdviceForce.Sequence ||
+      owner.span.start !== method.tokens[0].sourceStart || !selectedActionOwnsMethod(owner, method.synsem.head.method!)) return;
+  for (const { sign } of starts[method.span.start] ?? []) {
+    if (!sign || sign.span.end !== method.span.end) return;
+    if (sign.type === "event-nominal-sign" || sign.type === "event-modifier-sign") continue;
+    const actions = sign.synsem.valence.instructionActions;
+    if (actions?.length !== 1 || selectedActionOrigin(actions[0]) !== owner) return;
+  }
+  const arg = owner.args[0], span = arg.span;
+  if (arg.role !== AdviceArgumentRole.Site || !span || span.start !== context.tokens[method.span.end].sourceStart ||
+      span.end !== owner.span.end || last >= context.limit || span.end < context.tokens[last].sourceEnd) return;
+  let end = last;
+  while (end < context.limit && context.tokens[end].sourceEnd <= span.end) end++;
+  if (context.tokens[end - 1].sourceEnd !== span.end) return;
+  for (let i = method.span.end; i < end; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign || sign.span.end > end) return;
+    if (sign.type === "event-modifier-sign" || sign.type === "event-nominal-sign" ||
+        sign.type === "event-coordinator-sign" || markers.indexOf(sign) >= 0) continue;
+    const site = sign.synsem.valence.site;
+    if (sign.type !== "site-sign" || !site?.coding || site.actionOwner || site.administrationOwner ||
+        site.treatmentLocus || site.locativeGovernor || site.coordination || site.restrictions?.length) return;
+  }
+  const start = method.span.start;
+  return {
+    admits(low: number, high: number) {
+      return !(low < start && high > start && high < end || low > start && low < end && high > end);
+    },
+    witnessed(b: HpsgSynsem) {
+      const { site, instructionActions } = b.valence, frame = site?.actionOwner;
+      return !!frame && selectedActionOrigin(frame) === owner && !!instructionActions && instructionActions.indexOf(frame) >= 0 &&
+        frame.args.indexOf(arg) >= 0 && site.range?.end === span.end && site.range.start >= span.start &&
+        ownsTargets(context, markers, site);
+    }
+  };
+}
+
 /** A terminal support Method has its own complete Time arguments.
  * A measured preparation before the implicit sequence delimiter can
  * combine with that Method, but cannot govern a bare interior Time. */
@@ -2740,13 +2823,29 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   const [destination, binding] = transfers.entries().next().value!;
   const preparer = selectedActionOrigin(binding.frame);
   let support: HpsgSign | undefined, selected: HpsgSign | undefined, seam = -1;
+  let governor: HpsgSign | undefined, nominal: HpsgSign | undefined, choices: HpsgSign[] | undefined;
   for (const entries of starts) for (const { sign } of entries ?? []) {
     if (!sign || sign.warnings?.length) return;
     const { head, valence, nonlocal, cont } = sign.synsem;
     if (valence.prn || valence.instructionReferences || valence.instructionCondition ||
         valence.instructionConditionAntecedents || valence.relativeInterval || valence.instructionSiteEllipsis ||
         nonlocal?.scopeRequirements?.length || cont.condition || cont.guard || cont.regimenAdjustment ||
-        cont.coordinationMarker?.coordination === "disjunction" || head.method?.doseReference) return;
+        head.method?.doseReference) return;
+    // Classify the connector by its selected argument, independently
+    // of its operator. An alternative outside that source remains open.
+    const action = valence.instructionActions?.[0];
+    if (head.method?.procedureHead && action?.args.length === 1 &&
+        action.args[0].role === AdviceArgumentRole.Site) governor = sign;
+    const marker = cont.coordinationMarker;
+    if (marker) {
+      const span = governor?.synsem.valence.instructionActions![0].args[0].span;
+      if (governor && span && marker.sourceRange && marker.sourceRange.start > span.start &&
+          marker.sourceRange.end < span.end) {
+        if (nominal && nominal !== governor) return;
+        nominal = governor;
+        (choices ??= []).push(sign);
+      } else if (marker.coordination === "disjunction") return;
+    }
     if (head.dose) {
       if (head.dose.actionBinding !== binding) return;
       if (sign.type === "instruction-sign" && sign.span.end === destination.span.end) selected = sign;
@@ -2818,6 +2917,8 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     if (recipient && recipient !== patient) return;
     recipient = patient;
   }
+  const choice = choices && nominal && selectedTargetChoice(context, starts, nominal, choices);
+  if (choices && !choice) return;
   const bound = selected.span, patientEnd = recipient?.span.end;
   let target = seam;
   while (recipient && target && tokens[target - 1].sourceStart >= recipient.span.start) target--;
@@ -2835,10 +2936,11 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   let end = 0;
   if (prefix) while (end < bound.start && tokens[end].sourceEnd <= prefix.span.end) end++;
   const initial = end && prefix?.span.end === tokens[end - 1].sourceEnd ? codedActivity(end, starts) : undefined;
-  const prior = recipient && initial && initial.link.span.end === bound.start &&
+  const incoming = initial && initial.link.span.end === bound.start &&
     initial.link.synsem.cont.instructionRelationMarkers![0].implicit &&
     independentSuccessor(starts, initial.link) === preparer ? initial : undefined;
-  const run = prior && scheduledPreparationRun(context, starts, preparer, bound.end, target);
+  const prior = recipient && incoming;
+  const run = incoming && scheduledPreparationRun(context, starts, preparer, bound.end, target, recipient);
   function single(sign: HpsgSign) {
     const u = sign.synsem.cont.utterance;
     return !u ? sign.synsem : u.members.length === 1 && !u.members[0].choice && !u.members[0].allowance
@@ -2862,8 +2964,9 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     if (!method || !selectedActionOwnsMethod(frame, method) || !receiver ||
         selectedActionOrigin(amount.frame) !== preparer || amount.argument !== binding.argument ||
         b.head.dose?.attachmentClass !== "administration" || !b.head.schedule) return false;
+    if (run && !run.witnessed(b) || choice && !choice.witnessed(b)) return false;
     if (recipient) {
-      if (!patient || !body(b) || receiver !== patient || run && !run.witnessed(b) ||
+      if (!patient || !body(b) || receiver !== patient ||
           !b.valence.instructionSupports?.some(s => s.administration === patient &&
             selectedActionOrigin(s.frame) === origin)) return false;
     } else {
@@ -2890,7 +2993,8 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     if (warning && !b.valence.instructionActions?.some(a => selectedActionOrigin(a) === warning &&
           a.polarity === AdvicePolarity.Negate && a.force === AdviceForce.Warning)) return false;
     const events = b.cont.eventSelections;
-    if (!events) return false;
+    if (!events || run && !recipient && incoming && !events.some(e => e.owner && selectedActionOrigin(e.owner) === prefix &&
+        e.source.start === incoming.event.source.start && e.source.end === incoming.event.source.end)) return false;
     let i = 0;
     for (const event of events) {
       if (!event.owner || selectedActionOrigin(event.owner) !== origin) continue;
@@ -2900,7 +3004,7 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   }
   return {
     admits(low: number, high: number): boolean {
-      if (run && !run.admits(low, high)) return false;
+      if (run && !run.admits(low, high) || choice && !choice.admits(low, high)) return false;
       if (prior && low > 0 && (low < prior.phrase.span.end && high > prior.phrase.span.end ||
           low < bound.end && high > target)) return false;
       if (patientEnd !== undefined && low < bound.end && high > target && tokens[high - 1].sourceEnd < patientEnd) return false;
@@ -4533,19 +4637,6 @@ function localProcedurePair(context: HpsgClauseContext, starts: LexicalBoundarie
   const internal: HpsgSign[] = [];
   const row = starts[boundary.span.end]!, join = marker.synsem.cont.coordinationMarker!;
   let index = 0;
-  // Every connector must occur between the actual adjacent targets.
-  // Agreement on the number of targets cannot establish ownership.
-  function ownsTargets(site: HpsgSign["synsem"]["valence"]["site"]) {
-    const group = site?.coordination;
-    if (!group || group.targets.length !== internal.length + 1) return false;
-    for (let i = 0; i < internal.length; i++) {
-      const link = internal[i];
-      if (group.coordination !== link.synsem.cont.coordinationMarker?.coordination ||
-          group.targets[i].range?.end !== context.tokens[link.span.start - 1].sourceEnd ||
-          group.targets[i + 1].range?.start !== context.tokens[link.span.end].sourceStart) return false;
-    }
-    return true;
-  }
   const current = () => {
     candidate: for (; index < row.length; index++) {
       const sign = row[index].sign;
@@ -4573,7 +4664,7 @@ function localProcedurePair(context: HpsgClauseContext, starts: LexicalBoundarie
       // A coordinated Site must discharge every internal marker at
       // its own target boundary. An independent Activity retains its
       // own exact Event and argument inside the second Action.
-      if (internal.length && (valence.site?.actionOwner !== b || !ownsTargets(valence.site))) continue;
+      if (internal.length && (valence.site?.actionOwner !== b || !ownsTargets(context, internal, valence.site))) continue;
       if (administration && (valence.site?.actionOwner !== b || valence.site.attachmentClass !== "administration" ||
           !head.method || !selectedActionOwnsMethod(b, head.method))) continue;
       let bound = !activity;
@@ -4619,7 +4710,7 @@ function localProcedurePair(context: HpsgClauseContext, starts: LexicalBoundarie
           sign.consumedTokenIndices.length !== sign.span.end - sign.span.start ||
           sign.synsem.valence.instructionActions || sign.synsem.head.dose || sign.synsem.head.method ||
           !equalStructuredValues(group.targets[0], site)) continue;
-      if (!ownsTargets(sign.synsem.valence.site)) continue;
+      if (!ownsTargets(context, internal, sign.synsem.valence.site)) continue;
       for (const arg of last.args) if (arg.role === AdviceArgumentRole.Site &&
           arg.span?.start === sign.tokens[0].sourceStart &&
           arg.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd) return true;
@@ -5050,21 +5141,7 @@ function outsideBindings(context: HpsgClauseContext, starts: LexicalBoundaries, 
   const complete = coordinated ? coordinatedArgument(coordinated.method, coordinated.markers, starts, coordinated.local) :
     paired?.current ?? distinct?.current;
   const boundary = paired?.start ?? coordinated?.method.span.start ?? distinct?.methods[0].span.start ?? end;
-  const interior = complete && boundary > end ? closedLinks(boundary) : undefined;
-  // Only singly governed, unmeasured steps can transmit an incoming
-  // implicit link unchanged. Stop at the first other lexical path.
-  function closedLinks(boundary: number) {
-    const interior = new Map<AdviceFrame, HpsgSign>();
-    for (let start = end; start < boundary;) {
-      const incoming = soleSequenceLink(starts[start]);
-      if (!incoming?.synsem.cont.instructionRelationMarkers![0].implicit || incoming.span.end !== start + 1) break;
-      const step = closedInteriorAction(context, starts, incoming);
-      if (!step || step.span.end > boundary) break;
-      interior.set(step.synsem.valence.instructionActions![0], incoming);
-      start = step.span.end;
-    }
-    return interior;
-  }
+  const interior = complete && boundary > end ? closedProcedureLinks(context, starts, end, boundary).interior : undefined;
   // The same left steps must already occur in an admitted measured
   // prefix. An unmarked step can still start a separate member unless
   // the next closed step selects it through its own implicit link.
