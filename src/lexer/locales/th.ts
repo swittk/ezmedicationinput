@@ -415,6 +415,8 @@ const THAI_PHRASES: readonly LocalePhrase[] = [
   { parts: ["หลัง", "ตื่น", "นอน"], canonical: "wake" },
   { parts: ["ตื่น", "นอน"], canonical: "wake" },
   { parts: ["ยา", "พ่น"], canonical: "inhaler" },
+  { parts: ["ยา", "เหน็บ", "ช่อง", "คลอด"], canonical: "pessary" },
+  { parts: ["ยา", "เหน็บ", "ช่องคลอด"], canonical: "pessary" },
   { parts: ["ยา", "เหน็บ"], canonical: "suppository" },
   { parts: ["แผ่น", "แปะ"], canonical: "patch" },
   { parts: ["ใช้", "ครั้ง", "เดียว"], canonical: "once" },
@@ -473,6 +475,22 @@ function lexicalThaiSegmenter(): (text: string) => MedicationSurfaceSegment[] {
     const spelling = phrase.parts.join("");
     if (!phrases.has(spelling)) phrases.set(spelling, phrase.parts);
     for (const word of phrase.parts) words.add(word);
+  }
+  // When a medication verb also has a longer alias ending at the start
+  // of a registered presentation, the complete product supplies the
+  // boundary even without a platform word breaker.
+  for (const phrase of THAI_PHRASES) {
+    if (phrase.parts.length < 2 || !DOSE_UNIT_CANONICALS.has(phrase.canonical)) continue;
+    const first = phrase.parts[0];
+    for (const action of (instructionActionSource as DeclarativeTerminologySource).actions ?? []) {
+      for (const alias of action.aliases ?? []) {
+        if (!alias.endsWith(first) || alias.length === first.length) continue;
+        const head = alias.slice(0, -first.length);
+        if (canonicalLocaleLexeme(head) !== action.code) continue;
+        const surface = head + phrase.parts.join("");
+        if (!phrases.has(surface)) phrases.set(surface, [head, ...phrase.parts]);
+      }
+    }
   }
   // Declared multiword lexemes have one segmentation even when their joined
   // spelling is also a domain alias. Their individual words stay available.
@@ -828,13 +846,21 @@ function knownDomainCompoundAt(
   }
   const sourceText = input.slice(first.sourceStart, tokens[bestEnd].sourceEnd)
     .replace(/\s+ๆ/gu, "ๆ").toLowerCase();
+  const canonical = canonicalLocaleLexeme(sourceText);
+  if (bestEnd === start + 1 && canonical && canonicalLocaleLexeme(first.lower) === canonical &&
+      getMedicationInstructionAction(canonical) && LOCALE_PHRASES_BY_FIRST_WORD.get(tokens[bestEnd].lower)?.some(
+        phrase => DOSE_UNIT_CANONICALS.has(phrase.canonical) && phraseMatches(tokens, bestEnd, phrase))) {
+    // Leave the shorter verb for this iteration. The next token starts
+    // the complete registered product, including its action-like suffix.
+    return undefined;
+  }
   return {
     token: mergeSourceSpan(
       tokens,
       start,
       bestEnd,
       input,
-      canonicalLocaleLexeme(sourceText)
+      canonical
     ),
     length: bestEnd - start + 1
   };
