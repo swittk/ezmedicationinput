@@ -1920,7 +1920,8 @@ export function procedureAdministrationConjunction(target: HpsgSynsem, frames: r
 /** The actual complete head determines whether this predicate is a dose guard
  * or an instruction condition. A reference Time keeps its measured follow-up local. */
 export function conditionTargetIsAdministration(
-  target: HpsgSynsem, frames: readonly AdviceFrame[], preposed = false
+  target: HpsgSynsem, frames: readonly AdviceFrame[], preposed = false,
+  predicate?: HpsgSynsem["valence"]["instructionCondition"]
 ): boolean {
   if (frames.some(frame => frame.polarity === AdvicePolarity.Negate ||
       frame.force === AdviceForce.Warning || frame.force === AdviceForce.Caution ||
@@ -1929,6 +1930,16 @@ export function conditionTargetIsAdministration(
   const dose = target.head.dose, binding = dose?.actionBinding;
   const method = target.head.method, schedule = target.head.schedule;
   if (binding?.preparation && !binding.administration && binding.frame.predicate.semanticClass === "prepare") return false;
+  // An indication can select one administration across the two bound
+  // heads. The preparation owns this Amount and the consumer owns the
+  // Method. A local Immediate must close on the consumer before PRN
+  // takes shared scope. A lexical guard still selects its own target.
+  if (predicate?.prnReading && !predicate.clinicalGuard &&
+      dose && dose.attachmentClass !== "procedure" && binding?.preparation && binding.administration &&
+      (schedule?.when?.indexOf(EventTiming.Immediate) ?? -1) < 0 &&
+      frames.length === 2 && frames[0] === binding.frame && frames[1] === binding.administration &&
+      frames[0].args.indexOf(binding.argument) >= 0 && !frames[0].modality && !frames[1].modality &&
+      method?.headClass === "administration" && selectedActionOwnsMethod(frames[1], method)) return true;
   if (dose && dose.attachmentClass !== "procedure" && (binding ? frames.length > 0 && frames.every(frame =>
       selectedActionOrigin(frame) === selectedActionOrigin(binding.administration ?? binding.frame)) ||
       preposed && !target.valence.instructionConditionAntecedents?.length &&
@@ -2308,7 +2319,7 @@ export function selectedInstructionCondition(
   // One selected amount has one administration owner. A separately composed
   // procedure cannot make that amount part of its own postfix condition.
   const administration = !opaqueTarget && conditionTargetIsAdministration(
-    targetSign.synsem, frames, daughter.sourceEnd <= first.sourceStart);
+    targetSign.synsem, frames, daughter.sourceEnd <= first.sourceStart, daughter);
   if (binding && !administration && frames.some(frame => selectedActionOrigin(frame) !==
       selectedActionOrigin(binding.administration ?? binding.frame) &&
       !targetSign.synsem.valence.instructionReferences?.some(reference =>

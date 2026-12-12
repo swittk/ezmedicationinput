@@ -2890,7 +2890,7 @@ function scopeSynsem(
     cont: { ...target.cont, scopeClosed: true }
   };
   const administrationTarget = conditionTargetIsAdministration(
-    target, condition.frames, condition.sourceEnd <= condition.targetStart);
+    target, condition.frames, condition.sourceEnd <= condition.targetStart, predicateDaughter);
   // A trailing predicate cannot guard only the nominal while its
   // own recurrence and Event become a separate administration.
   if (!administrationTarget && condition.frames.length === 1 && condition.targetEnd <= condition.sourceStart) {
