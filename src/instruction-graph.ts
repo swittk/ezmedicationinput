@@ -3404,7 +3404,7 @@ function inlineInstructionConditions(
 
 /** A direct translation may change the preceding action or add another
  * instruction. Only the matched guard's own clause can realize its Time. */
-function directTimedGuard(wording: string, relation: SelectedInstructionCondition, locale: string) {
+function directTimedGuard(wording: string, relation: SelectedInstructionCondition, sourceLocale: string, locale: string) {
   const spaced = localeRealizationProfile(locale).tokenSeparator;
   function locate(guard: string) {
     const start = wording.indexOf(guard), end = start + guard.length;
@@ -3428,7 +3428,12 @@ function directTimedGuard(wording: string, relation: SelectedInstructionConditio
   const retained = relation.text && locate(trimSemanticText(relation.text));
   if (retained) return retained;
   const condition = relation.condition;
-  const label = condition && !("operator" in condition) && localizedValue(condition.i18n, locale)?.trim();
+  // A supplied same-language row can keep the selected condition label
+  // but shorten its surrounding words. Use this anchor only to establish
+  // coverage of the guard's already selected Time in that row.
+  const label = condition && !("operator" in condition) &&
+    (localizedValue(condition.i18n, locale)?.trim() ||
+      (baseLanguageTag(sourceLocale) === baseLanguageTag(locale) && condition.text?.trim()));
   const lead = label && localizeAdviceRelation(relation.kind, locale);
   return lead && label ? locate(lead + spaced + label) : undefined;
 }
@@ -5037,7 +5042,7 @@ function realizeInstructionGraphInternal(
             ? node.text.slice(before.length, node.text.length - after.length) : undefined;
           const terminal = span.end === node.end && span.start > target.span.start;
           const selected = terminal && relation.conditionTiming
-            ? directTimedGuard(node.text, relation, locale) : undefined;
+            ? directTimedGuard(node.text, relation, sourceLocale, locale) : undefined;
           const supplement = finding
             ? directFindingSupplement(relation, target, sourceLocale, locale, node.text, guard, terminal)
             : coveredConditionSupplement(relation, target, sourceLocale, locale, locale, guard, terminal, selected);
