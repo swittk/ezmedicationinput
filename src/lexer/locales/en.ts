@@ -1,6 +1,8 @@
 import { getRelationLocalePhrases } from "../../relation-terminology";
-import { EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES } from "../../hpsg/lexical-classes";
-import { mergeLexicalSourceSpan } from "../surface";
+import type { ParseOptions } from "../../types";
+import { normalizeUnit } from "../../unit-lexicon";
+import { CLOCK_LEAD_TOKENS, EVENT_PREPOSITIONS, INSTRUCTION_NOMINAL_ARTICLES, parseClockToken } from "../../hpsg/lexical-classes";
+import { classifyLexKind, mergeLexicalSourceSpan } from "../surface";
 import { LexKind, type LexToken } from "../token-types";
 
 export const englishScriptBoundary = /[A-Za-z]/u;
@@ -12,6 +14,37 @@ const COMPACT_MERIDIEM = /^@?([0-9]{1,2})(?:[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9
 export function englishCompactClockLexeme(value: string): string | undefined {
   const match = COMPACT_MERIDIEM.exec(value);
   return match ? `${match[1]}:${match[2] ?? "00"}${match[3] === undefined ? "" : ":" + match[3]} ${match[4].toLowerCase()}m` : undefined;
+}
+
+/** An attached dash can occur inside a clock pair or between a
+ * meridiem and the next hour. Expose the same three lexical pieces
+ * as a spaced pair only after a complete clock. The next numeral
+ * can belong to another clock or an independent measured dose. */
+export function compactClockLink(
+  tokens: readonly LexToken[], index: number, input: string, options?: ParseOptions
+): LexToken[] | undefined {
+  const token = tokens[index];
+  if (token.canonical || token.kind !== LexKind.Word) return;
+  const dash = token.original.search(/[-–—]/u);
+  if (dash <= 0 || dash === token.original.length - 1) return;
+  const boundary = token.sourceStart + dash;
+  const part = (sourceStart: number, sourceEnd: number): LexToken => {
+    const original = input.slice(sourceStart, sourceEnd), lower = original.toLowerCase();
+    const canonical = englishCompactClockLexeme(lower);
+    return { original, lower, sourceStart, sourceEnd, canonical, sourceText: original,
+      index: -1, derived: true, surfaceIndices: token.surfaceIndices,
+      ...(canonical ? { kind: LexKind.TimeLike } : classifyLexKind(original)) };
+  };
+  const left = part(token.sourceStart, boundary);
+  if (!parseClockToken(left) && parseClockToken(tokens[index - 1], left)?.tokens.length !== 2) return;
+  const right = part(boundary + 1, token.sourceEnd);
+  const next = tokens[index + 1];
+  // An unqualified number after the dash does not by itself license a
+  // second clock or a dose. Preserve the lexical boundary only with an
+  // actual measure or an explicit time lead for that operand.
+  if (!parseClockToken(right, next) && !(right.kind === LexKind.Number && next &&
+      (normalizeUnit(next.original, options) || CLOCK_LEAD_TOKENS.has(next.canonical ?? next.lower)))) return;
+  return [left, part(boundary, boundary + 1), right];
 }
 
 const RELATION_PHRASES = new Map<string, Array<{ parts: string[]; canonical: string }>>();
@@ -43,7 +76,7 @@ export function englishRelationPhraseAt(
   };
 }
 
-export function applyEnglishLocaleLexicon(tokens: readonly LexToken[], input: string): LexToken[] {
+export function applyEnglishLocaleLexicon(tokens: readonly LexToken[], input: string, options?: ParseOptions): LexToken[] {
   const result: LexToken[] = [];
   for (let cursor = 0; cursor < tokens.length; cursor++) {
     const token = tokens[cursor];
@@ -51,6 +84,11 @@ export function applyEnglishLocaleLexicon(tokens: readonly LexToken[], input: st
     if (phrase) {
       result.push({ ...phrase.token, index: result.length });
       cursor += phrase.length - 1;
+      continue;
+    }
+    const pair = compactClockLink(tokens, cursor, input, options);
+    if (pair) {
+      for (const part of pair) result.push({ ...part, index: result.length });
       continue;
     }
     const clock = token.canonical ? undefined : englishCompactClockLexeme(token.lower);

@@ -15,7 +15,7 @@ import {
 } from "./th-lexical-tables";
 import { lookupThaiLocaleLexeme } from "./th-lexeme-lookup";
 import { scanSurfaceTokens, mergeLexicalSourceSpan as mergeSourceSpan } from "../surface";
-import { englishCompactClockLexeme, englishRelationPhraseAt } from "./en";
+import { compactClockLink, englishCompactClockLexeme, englishRelationPhraseAt } from "./en";
 import { findMedicationDateListSpans } from "../../date-interpretation";
 import type { ParseOptions } from "../../types";
 import {
@@ -1199,6 +1199,12 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     if (englishRelation) {
       normalized.push(englishRelation.token);
       cursor += englishRelation.length;
+      continue;
+    }
+    const pair = compactClockLink(prepared, cursor, input, options);
+    if (pair) {
+      normalized.push(...pair);
+      cursor += 1;
       continue;
     }
     // Thai digits in a compact comparative number retain their original
