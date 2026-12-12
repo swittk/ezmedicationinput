@@ -1055,7 +1055,7 @@ export function formatNativeCanonicalClause(
     : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections, localization?.locale, administrationTimingNote, displayedWarnings);
   // The abbreviated primary schedule cannot express a separate
   // follow-up schedule. Keep its selected indication and timing together.
-  if (style === "short" && !monitoring && clause.instructionGraph && timedRepeatFollowUp(clause.instructionGraph)) {
+  if (style === "short" && !monitoring && clause.instructionGraph && timedRepeatFollowUp(clause.instructionGraph, true)) {
     const locale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale;
     const followUp = realizeInstructionGraph(clause.instructionGraph, locale, {
       position: "post", omitCanonicalAdministration: clause, instructionActionMap: options?.instructionActionMap

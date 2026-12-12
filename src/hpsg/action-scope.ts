@@ -589,7 +589,10 @@ export function selectedReviewOnlyFollowUp(
         (action.args[0].role === AdviceArgumentRole.Amount && action.args[0].quantity?.unit ||
          repeatMedicationReference(action.args[0]))));
     if (direct && !primary && synsem.head.schedule?.when?.[0] === EventTiming.Immediate && actions[0] === action) return true;
-    const argument = cadence || scope && action.args.find(isCadenceArgument) || action.args[action.args.length - 1];
+    // A course bound follows its point. It does not replace the
+    // selected Time that licenses the dependent Amount or reference.
+    const argument = cadence || scope && (action.args.find(isCadenceArgument) ||
+      action.args.find(isLocalRepeatEvent)) || action.args[action.args.length - 1];
     // A course before a cadence closes the same direct nominal. It
     // cannot itself establish a second scheduled administration.
     const boundary = choice && argument ? action.args.indexOf(argument) : -1;

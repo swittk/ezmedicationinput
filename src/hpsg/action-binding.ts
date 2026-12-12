@@ -367,13 +367,17 @@ export function repeatIndicationWithCadence(
   // second Dose with the previously administered Method.
   const nominal = action.args[0]?.span;
   const interval = target.valence.relativeInterval;
-  if (nominal && (temporal?.independentCadence || interval) && target.valence.instructionConditionAntecedents?.some(guard =>
+  if (nominal && target.valence.instructionConditionAntecedents?.some(guard =>
       guard.prnReading && !guard.frames.length && guard.targetStart === nominal.start &&
       nominal.end <= guard.targetEnd && guard.targetEnd <= guard.sourceStart &&
-      (interval && (guard.sourceEnd <= interval.sourceRange.start ||
-        nominal.end <= interval.sourceRange.start && interval.sourceRange.end <= guard.targetEnd &&
-        action.args.some(arg => isElapsedRepeatReference(arg) && arg.relation === interval.relation &&
-          arg.span?.end === interval.sourceRange.end)) ||
+      // Only a point already inside the guarded nominal belongs to
+      // this occurrence. A later schedule can license a separate Dose.
+      (action.args.length === 2 && isLocalRepeatEvent(action.args[1]) &&
+        action.args[1].span?.end === guard.targetEnd ||
+        interval && (guard.sourceEnd <= interval.sourceRange.start ||
+          nominal.end <= interval.sourceRange.start && interval.sourceRange.end <= guard.targetEnd &&
+          action.args.some(arg => isElapsedRepeatReference(arg) && arg.relation === interval.relation &&
+            arg.span?.end === interval.sourceRange.end)) ||
         temporal?.recurrenceRanges?.some(time => guard.sourceEnd <= time.start ||
           nominal.end <= time.start && time.end <= guard.targetEnd)))) return true;
   const span = prn?.sourceRange;
@@ -533,7 +537,7 @@ export function selectedActionAdjunctDaughters(
       guard.frames.length === 1 && guard.targetStart === repeat.span.start && guard.targetEnd === repeat.span.end &&
       guard.targetEnd <= guard.sourceStart &&
       selectedActionOccurrences([repeat]).current(guard.frames[0]) === repeat ? guard : undefined;
-    const eventCourse = repeat && (activity ||
+    const eventCourse = repeat && (activity || need && repeat.args.some(isLocalRepeatEvent) ||
       repeat.args.some(isCadenceArgument) && (need || repeat.args.some(isLocalRepeatEvent))) ? repeat : undefined;
     const localCourse = courseClaim && procedure && indication?.span &&
       procedure.args.indexOf(indication) >= 0 && courseClaim.selectedScope === "procedure" &&

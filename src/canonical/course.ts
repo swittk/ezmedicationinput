@@ -40,7 +40,7 @@ import type {
 /** A follow-up cadence or course can outlast the primary administration,
  * including when the repeated task consumes no medication. Only a
  * selected sequence endpoint establishes that dependency. */
-export function timedRepeatFollowUp(graph: CanonicalSigClause["instructionGraph"]): boolean {
+export function timedRepeatFollowUp(graph: CanonicalSigClause["instructionGraph"], includePoint = false): boolean {
   if (!graph?.relations) return false;
   const primary = graph.primaryOwnership?.administrationActionIndex;
   for (const link of graph.relations) {
@@ -50,7 +50,10 @@ export function timedRepeatFollowUp(graph: CanonicalSigClause["instructionGraph"
     if (action?.predicate.semanticClass !== "repeat" || action.force !== AdviceForce.Sequence ||
         action.polarity === AdvicePolarity.Negate || link.toActionIndex === primary) continue;
     for (const argument of action.args) {
-      if (isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Duration &&
+      // A lone point matters for wording. It does not establish a
+      // recurring course on an independent nonmedication procedure.
+      if (includePoint && argument.role === AdviceArgumentRole.Time && argument.relation ||
+          isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Duration &&
           argument.relation === AdviceRelation.For && argument.quantity) return true;
     }
   }

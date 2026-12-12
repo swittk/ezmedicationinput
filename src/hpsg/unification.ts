@@ -2841,8 +2841,9 @@ function scopeSynsem(
         modalRepeat(frame) && target.valence.instructionActions?.length === 1)
       selectedRepeat = selectedRepeatAmount(selectedRepeat ?? frame, targetSign, context,
         selectedRepeat?.args.find(isCadenceArgument)) ?? selectedRepeat;
-    else if (frame.args.length === 1 && frame.force === AdviceForce.Sequence &&
-        condition.targetEnd <= condition.sourceStart && predicateSelectsRepeat(frame, condition) &&
+    else if ((frame.args.length === 1 || frame.args.length === 2 && isLocalRepeatEvent(frame.args[1])) &&
+        frame.force === AdviceForce.Sequence && condition.targetEnd <= condition.sourceStart &&
+        predicateSelectsRepeat(frame, condition) &&
         target.valence.instructionActions?.length === 1 &&
         selectedActionOrigin(target.valence.instructionActions[0]) === selectedActionOrigin(frame)) {
       const directive = intrinsicActionDirective(frame);
@@ -3469,6 +3470,7 @@ function selectedGuardedAdjunct(target: HpsgSynsem): HpsgSynsem {
   if (!guard.alternative && guard.prnReading && guard.frames.length === 1 &&
       guard.targetStart < guard.sourceStart && guard.sourceEnd <= frame.span.end &&
       guard.targetEnd === guard.frames[0].span.end && (frame.args.some(isCadenceArgument) ||
+        guard.followingCourse?.end === frame.span.end && frame.args.some(isLocalRepeatEvent) ||
         target.cont.eventSelections?.some(event => event.owner === frame && measuredRepeatActivity(frame, event)))) {
     const prior = selectedActionPredecessor(frame);
     if (prior && prior.span.end === guard.targetEnd &&
@@ -9786,6 +9788,7 @@ function finalizeCombinedSynsem(
         scope.condition.targetEnd === owner.span.end &&
         selectedActionOrigin(scope.condition.frames[0]) === selectedActionOrigin(owner));
     const guardedCadence = guardedRepeat && (owner.args.some(isCadenceArgument) ||
+      temporal?.durations?.length && owner.args.some(isLocalRepeatEvent) ||
       synsem.cont.eventSelections?.some(event => event.owner === owner && measuredRepeatActivity(owner, event)));
     const nominalCadence = timedNominalRepeat(owner);
     const nominalTime = nominalCadence || temporal?.recurrenceRanges?.length && ownsObjectCadence(owner, left, right, context);
