@@ -11268,9 +11268,12 @@ function join(
       separateMeasuredAmounts(prior, next) &&
       !connective.condition && !prior.choice && !next.choice &&
       simpleNamedPosition(pendingTarget) &&
-      prior.synsem.head.schedule?.when?.length === 1 && next.synsem.head.schedule?.when?.length === 1 &&
-      pendingTarget.when!.indexOf(prior.synsem.head.schedule.when[0]) >= 0 &&
-      pendingTarget.when!.indexOf(next.synsem.head.schedule.when[0]) < 0) return undefined;
+      (prior.synsem.head.schedule?.when?.length === 1 && next.synsem.head.schedule?.when?.length === 1 &&
+       pendingTarget.when!.indexOf(prior.synsem.head.schedule.when[0]) >= 0 &&
+       pendingTarget.when!.indexOf(next.synsem.head.schedule.when[0]) < 0 ||
+       prior.synsem.head.schedule?.timeOfDay?.length === 1 && next.synsem.head.schedule?.timeOfDay?.length === 1 &&
+       targetSelectsClock(pendingTarget, prior.synsem.head.schedule.timeOfDay[0]) &&
+       !targetSelectsClock(pendingTarget, next.synsem.head.schedule.timeOfDay[0]))) return undefined;
   // Two implicit delimiters can separate measured administrations. A
   // prohibition can select an Amount without publishing a positive Dose.
   // A preparatory action alone has no such independent medication head.
@@ -13336,7 +13339,7 @@ function extend(
       if (!method || head.method?.sourceRange?.start !== method.start || head.method.sourceRange.end !== method.end ||
           item.choice || item.allowance || !head.dose || head.schedule?.duration ||
           i && !separateMeasuredAmounts(value.members[i - 1], item) ||
-          head.schedule?.when?.length !== 1 || head.schedule.timeOfDay?.length) { match = undefined; break; }
+          (head.schedule?.when?.length ?? 0) + (head.schedule?.timeOfDay?.length ?? 0) !== 1) { match = undefined; break; }
       if (!eventCalendarTargetMatches(position, item, false, adjunct.synsem)) continue;
       if (match !== undefined) { match = undefined; break; }
       match = i;
