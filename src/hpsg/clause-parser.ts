@@ -875,6 +875,29 @@ function measuredConsequentBoundary(context: HpsgClauseContext, starts: LexicalB
   return context.limit;
 }
 
+/** A partial clause cannot detach a measured Action from its explicit
+ * prohibition. The signed lexical daughter and every complete reading
+ * remain available. A later independent command lies outside this span. */
+function measuredProhibitionBoundary(context: HpsgClauseContext, starts: LexicalBoundaries): number {
+  let end = 0;
+  for (const { sign } of starts[0] ?? []) {
+    if (sign?.type !== "instruction-sign") continue;
+    const { instructionActions: actions, instructionDirectives: directives } = sign.synsem.valence;
+    if (actions?.length !== 1 || directives?.length !== 1) continue;
+    const action = actions[0], directive = directives[0];
+    if (directive.frame !== action || !directive.explicit || directive.dependent || directive.complementRelation ||
+        action.polarity !== AdvicePolarity.Negate || action.force !== AdviceForce.Warning ||
+        action.span.start !== sign.tokens[0].sourceStart || directive.head.start < action.span.start) continue;
+    if (!action.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity && arg.span &&
+        arg.span.start >= directive.head.end && arg.span.end <= action.span.end)) continue;
+    // A separated Time can still be open on this lexical head. The
+    // dependency extends through its own arguments, not just the Amount.
+    const span = tokenSpanForSource(context, action.span);
+    if (span) end = Math.max(end, span.end);
+  }
+  return end;
+}
+
 /** An incomplete administration cannot introduce an unbound scalar Dose
  * by cutting the value out of a signed predicate or a quantity with a
  * time unit. Check the actual number occurrence, never just its value.
@@ -5246,9 +5269,9 @@ function selectedTerminalQualifiers(context: HpsgClauseContext, starts: LexicalB
 const terminalQualifierRanks = new WeakMap<HpsgClauseContext, (left: HpsgSign, right: HpsgSign) => number>();
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   fragmentDomain(context, starts) {
-    const limit = measuredConsequentBoundary(context, starts);
+    const limit = Math.max(measuredConsequentBoundary(context, starts), measuredProhibitionBoundary(context, starts));
     return sign => {
-      // The consequent cannot be detached from its required predicate.
+      // A governed head or its arguments cannot start inside their directive.
       if (sign.span.start > 0 && sign.span.start < limit) return false;
       const members = sign.synsem.cont.utterance?.members;
       if (!members) return !borrowedMeasure(context, sign.synsem, starts);
