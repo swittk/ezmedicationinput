@@ -95,7 +95,7 @@ export function routeCodingForDisplay(
   return codings?.find(item => item.display) ?? codings?.find(item => item._display);
 }
 
-function stockRouteLabel(route: RouteCode, text: string): boolean {
+export function stockRouteLabel(route: RouteCode, text: string): boolean {
   const key = normalizeLoosePhraseKey(text), stock = DEFAULT_ROUTE_SYNONYMS[key];
   const localized = lexicalVocabulary.routeLexicon.labels as Record<string, readonly string[]>;
   return (localized[route]?.indexOf(key) ?? -1) >= 0 || stock?.code === route && stock.text === ROUTE_TEXT[route] ||

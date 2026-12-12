@@ -2036,6 +2036,51 @@ describe("translation scope on detached clinical directions", () => {
     expect(wire).toStrictEqual(saved);
   }
 
+  it("retains a syringe technique behind a generic oral route translation", () => {
+    const oral = { system: SNOMED, code: "26643006" }, display = "Oral via an oral syringe";
+    check({ route: { text: "oral", _text: tr("th", "ทางปาก"), coding: [{ ...oral, display }] } }, "th", display, true);
+    for (const label of ["Oral route", display])
+      check({ route: { _text: tr("en", label), coding: [oral] } }, "th", "รับประทาน", label === display);
+  });
+
+  it("follows the selected uncoded eye when localizing a generic eye label", () => {
+    for (const text of ["right eye", "eye"]) {
+      const result = parseSig("Instill 1 drop into the left eye daily", {
+        siteCodeMap: { "left eye": { text, i18n: { en: "eye" } } }
+      });
+      const projected = projectCanonicalCourse(result.meta.canonical.course!);
+      for (const site of [projected.fhir[0].site, projected.fhirNext.step![0].component![0].site?.concept]) {
+        const selected = text === "eye" ? "left eye" : text;
+        expect(site?.text).toBe(selected);
+        expect(getPrimitiveTranslation(site?._text, "en")).toBe(selected);
+      }
+    }
+  });
+
+  it("preserves a shared numeric range for a dose override and distinct native endpoint labels", () => {
+    const endpoint = (value: number, label: string) => ({ value, unit: "tablet", _unit: tr("en", label) });
+    const wire: FhirDosage = fresh({ doseAndRate: [{ doseRange: {
+      low: endpoint(1, "clinic tablet"), high: endpoint(2, "clinic tablets")
+    } }] });
+    const native = importCanonicalCourse(wire);
+    for (const input of [wire, native, fresh(projectCanonicalCourse(native).fhirNext)]) {
+      for (const custom of [false, true]) {
+        const calls: unknown[] = [];
+        const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized",
+          i18n: { formatDose(dose) {
+            calls.push(dose);
+            return custom && typeof dose !== "string" && dose.range ? "clinic interval" : undefined;
+          } } });
+        expect(calls).toMatchObject([{ range: { low: 1, high: 2 } }]);
+        if (custom) expect(text).toContain("clinic interval");
+        else {
+          expect(text).toContain("1 clinic tablet");
+          expect(text).toContain("2 clinic tablets");
+        }
+      }
+    }
+  });
+
   it("keeps the translated technique only for equivalent route labels", () => {
     const text = "Oral route", display = "Oral via an oral syringe", th = "ให้ทางปากด้วยกระบอกป้อนยา";
     const oral = { system: SNOMED, code: "26643006", display: text };
@@ -2058,6 +2103,11 @@ describe("translation scope on detached clinical directions", () => {
     check(reason("22253000", th, en), "en-GB", en);
     check(reason("22253000", th, en), "th", th);
     check(reason("22253000", th, "Pain"), "en-GB", th, true);
+    for (const translation of ["Pain", en]) {
+      const _text = withPrimitiveTranslation(tr("th", th), "en", translation);
+      check({ asNeeded: true, asNeededFor: [{ _text, coding: [{ system: SNOMED, code: "22253000" }] }] },
+        "en", translation === en ? en : th, translation !== en);
+    }
   });
 
   it("keeps a waking-hours restriction and translates only literal recurrence units", () => {
@@ -2286,6 +2336,21 @@ describe("FULL6292439675 selected clinical wording", () => {
     expect(wire).toStrictEqual(before);
   }
 
+  it("uses an equivalent sibling translation of the preferred BID restriction", () => {
+    const english = "Twice daily during waking hours", thai = "วันละสองครั้งเฉพาะเวลาตื่น";
+    const standard = { system: gts, code: "BID", display: english };
+    const local = { system: "urn:clinic", code: "awake", _display: labels(english, thai) };
+    for (const coding of [[standard, local], [local, standard]]) {
+      const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [{ ...dose,
+        timing: { code: { coding }, repeat: { ...daily, frequency: 2 } } }] }] });
+      check(wire, input => {
+        expect(formatSig(input, "long", th)).toContain(thai);
+        expect(hasUntranslatedText(input, "th")).toBe(false);
+        expect(formatSig(input, "long", en).toLowerCase()).toContain(english.toLowerCase());
+      });
+    }
+  });
+
   it("I03 preserves the waking-hours restriction on a display-less R6 BID Coding", () => {
     const english = "Twice daily during waking hours", thai = "วันละสองครั้งเฉพาะเวลาตื่น";
     for (const translated of [false, true]) {
@@ -2332,9 +2397,9 @@ describe("FULL6292439675 selected clinical wording", () => {
   it("I09 retains the clinic day-one rule when only its English companion is available", () => {
     const english = "First day of full menstrual flow (not spotting).";
     const thai = "วันแรกที่ประจำเดือนมาเต็มที่ (ไม่นับเลือดกะปริดกะปรอย)";
+    for (const event of [{ system: "urn:clinic:cycle", code: "full-flow" }, { system: SNOMED, code: "769564007" }])
     for (const translated of [false, true]) {
-      const dayOneEvent = { system: "urn:clinic:cycle", code: "full-flow",
-        _display: labels(english, translated ? thai : undefined) };
+      const dayOneEvent = { ...event, _display: labels(english, translated ? thai : undefined) };
       const modifier = q628888Cycle({ days: [1, 2, 3, 4, 5],
         cycleConcept: { system: "https://www.nlm.nih.gov/mesh", code: "D008597" }, dayOneEvent,
         sourceText: "", reason: "missing-or-unresolved-cycle-anchor" });

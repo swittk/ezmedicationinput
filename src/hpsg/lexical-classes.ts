@@ -237,6 +237,7 @@ export const SITE_SELF_DISPLAY_ANCHORS = new Set([
   ...BODY_SITE_LOCATIVE_LEAD_TOKENS,
   ...BODY_SITE_EXTERNAL_LOCATIVE_PREFIXES
 ]);
+export const THAI_ORAL_ROUTE_PHRASE = source.routeLexicon.labels[RouteCode["Oral route"]][0];
 export const SITE_FILLERS = setOf(source.siteFillers);
 export const BODY_SITE_PARTITIVE_HEADS = setOf(source.bodySitePartitiveHeads);
 export const BODY_SITE_PARTITIVE_MODIFIERS = setOf(source.bodySitePartitiveModifiers);

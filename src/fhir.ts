@@ -1322,14 +1322,17 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
     firstTranslationContent(coding?._display, independent));
   const i18n = codeableConceptTranslationI18n(concept, coding, companion ? undefined : stock);
   if (companion) {
-    // Only a complete display can fill a missing locale for a qualified
-    // reason. A generic label on the same broad code can lose the site.
-    let labels: Record<string, string> | undefined;
-    for (const locale in i18n.display) {
-      const label = i18n.display[locale];
-      if (independent(label)) (labels ??= {})[locale] = label;
-    }
-    i18n.text = withTranslationFallback(i18n.text, withTranslationFallback(labels,
+    // Either primitive may repeat the broad code while the other locale
+    // qualifies the finding. Keep the usual concept-before-display priority.
+    const complete = (translations?: Record<string, string>) => {
+      let labels: Record<string, string> | undefined;
+      for (const locale in translations) {
+        const label = translations[locale];
+        if (independent(label)) (labels ??= {})[locale] = label;
+      }
+      return labels;
+    };
+    i18n.text = withTranslationFallback(complete(i18n.text), withTranslationFallback(complete(i18n.display),
       defaultSymptomTextTranslations(system, coding?.code, companion)));
   }
   const spatialRelation = parseBodySiteSpatialRelationExtension(concept);

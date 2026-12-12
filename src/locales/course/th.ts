@@ -132,8 +132,8 @@ export const THAI_COURSE: CourseLanguage = {
       : `รวม 1 รอบ; ระยะรอบการใช้ยา: ${interval}.`;
     const iterations = count === undefined ? "" : ` รวม ${count} รอบ (นับรวมรอบแรก)`;
     return exact
-      ? pause ? `จากนั้นเว้นยา ${pause} แล้วทำซ้ำทุก ${interval}${iterations}.`
-        : `ทำซ้ำแผนการใช้ยานี้ทุก ${interval}${iterations} (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).`
+      ? (pause ? `จากนั้นเว้นยา ${pause} แล้วทำซ้ำ` : "ทำซ้ำแผนการใช้ยานี้") +
+        `ทุก ${interval}${iterations} (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).`
       : `ระยะรอบการใช้ยา: ${interval}${iterations}.`;
   },
 };

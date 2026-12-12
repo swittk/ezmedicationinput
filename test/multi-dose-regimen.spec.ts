@@ -1011,7 +1011,7 @@ describe("ordinary typed active and rest cycle presentation", () => {
       expect.soft(formatSig(view, "long", { locale: "en", realizationMode: "normalized" }))
         .toBe("Take 1 tablet orally once daily for 21 days. Then stop for 7 days. Repeat this schedule every 28 days.");
       expect.soft(formatSig(view, "long", { locale: "th", realizationMode: "normalized" }))
-        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 21 วัน. จากนั้นเว้นยา 7 วัน แล้วทำซ้ำทุก 28 วัน.");
+        .toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 21 วัน. จากนั้นเว้นยา 7 วัน แล้วทำซ้ำทุก 28 วัน (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).");
       expect(JSON.stringify(view)).toBe(before);
     }
   });
@@ -1042,7 +1042,7 @@ describe("detached nominal duration preserves the active medication course", () 
       if (repeats) {
         expect(course.cycleInterval).toMatchObject({ value: 28, unit: "d" });
         expect(en).toBe("Take 1 tablet orally once daily for 24 days. Then stop for 4 days. Repeat this schedule every 28 days.");
-        expect(th).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 24 วัน. จากนั้นเว้นยา 4 วัน แล้วทำซ้ำทุก 28 วัน.");
+        expect(th).toBe("รับประทานครั้งละ 1 เม็ด วันละครั้ง เป็นเวลา 24 วัน. จากนั้นเว้นยา 4 วัน แล้วทำซ้ำทุก 28 วัน (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).");
       } else {
         expect(course.cycleInterval).toBeUndefined();
         expect(administration.additionalInstructions).toContainEqual({ text: "no tablets for 4 days" });

@@ -66,7 +66,7 @@ import {
   ACTION_COORDINATION_CONNECTORS,
   ACTION_COORDINATION_CONNECTOR_I18N,
   ADMINISTRATION_WINDOW_INSTRUCTIONS,
-  BODY_SITE_ATTRIBUTIVE_MODIFIERS,
+  BODY_SITE_ATTRIBUTIVE_MODIFIERS, THAI_ORAL_ROUTE_PHRASE,
 } from "./hpsg/lexical-classes";
 import { realizeCodedCondition,
   instructionGraphPrimaryAdministrationModality,
@@ -942,7 +942,7 @@ interface ThaiRouteGrammar {
 const DEFAULT_THAI_ROUTE_GRAMMAR: ThaiRouteGrammar = { verb: "ใช้" };
 
 const THAI_ROUTE_GRAMMAR: Partial<Record<RouteCode, ThaiRouteGrammar>> = {
-  [RouteCode["Oral route"]]: { verb: "รับประทาน", routePhrase: "ทางปาก" },
+  [RouteCode["Oral route"]]: { verb: "รับประทาน", routePhrase: THAI_ORAL_ROUTE_PHRASE },
   [RouteCode["Sublingual route"]]: { verb: "อมใต้ลิ้น", routePhrase: "ใต้ลิ้น" },
   [RouteCode["Buccal route"]]: { verb: "อมกระพุ้งแก้ม", routePhrase: "ที่กระพุ้งแก้ม" },
   [RouteCode["Respiratory tract route (qualifier value)"]]: {
@@ -1681,7 +1681,7 @@ function buildRoutePhraseThai(
       if (normalized?.startsWith("by ") || normalized?.startsWith("per ") || normalized?.startsWith("via ")) {
         return retained?.text ?? text;
       } else if (normalized === "oral") {
-        phrase = "ทางปาก";
+        phrase = THAI_ORAL_ROUTE_PHRASE;
       } else if (normalized === "intravenous") {
         phrase = "เข้าหลอดเลือดดำ";
       } else if (normalized === "intramuscular") {

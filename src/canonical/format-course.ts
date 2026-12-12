@@ -18,7 +18,7 @@ import type {
 import { independentTrackCourses, measureOperator as getQuantityComparator, compareRegimenPositions, standardAmountRoleCode, primaryAdministrationAmount, administrationHasAmountFacts, courseNeedsAuthoredHeader, administrationHasDatedStart, administrationHasDatedSelectedStart, absoluteEventCycleDisplacement, isPreviousPhaseAnchor, stageRepeatsSharedAllowance } from "./course";
 import { findAdditionalInstructionDefinitionByCoding } from "../advice";
 import { codingSystemWithSnomedDefault } from "../snomed";
-import { clauseForAdministration, doseRangeNeedsEndpointPreview } from "./compile";
+import { clauseForAdministration, compactDoseRange, doseRangeNeedsEndpointPreview } from "./compile";
 import { preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding } from "../timing-summary";
 import { canonicalClauseHasAdministrationSemantics, shiftCanonicalSigClauses } from "../ir";
 import { AdviceForce, EventTiming } from "../types";
@@ -1267,16 +1267,17 @@ export function independentTimingDisplay(
   const label = coding.display?.trim();
   // A scalar may spell out the same compact interval as the code.
   // Its expansion belongs to the cadence renderer unless known to differ.
-  if (!source && label && stockTimingLabel(coding, label) === false) return { text: label, scalarDisplay: true };
+  const scalar = !source && label && stockTimingLabel(coding, label) === false;
   // Other Codings of this concept can supply wording without choosing a
   // different executable cadence. Compare all labels with that same cadence.
   source ??= firstTranslationContent(coding._display, independent);
   if (concept.coding && concept.coding.length > 1) for (const other of concept.coding) {
-    if (other === coding) continue;
+    if (other === coding || isPreviewTimingCoding(other) && other.code?.toUpperCase() !== coding.code.toUpperCase()) continue;
     const wording = getPrimitiveTranslation(other._display, locale) ?? localizedValue(other.i18n, locale);
     if (wording && independent(wording)) return { text: wording };
     source ??= firstTranslationContent(other._display, independent);
   }
+  if (scalar && label) return { text: label, scalarDisplay: true };
   return source ? { text: source, retained: true } : undefined;
 }
 
@@ -1337,16 +1338,25 @@ function appendSeparateAmounts(
     if (amount.range && (labelled || doseRangeNeedsEndpointPreview(amount.range, env.locale))) {
       const text = rateRangePreview(amount.range, env.locale, style, env.localization);
       if (text) {
+        const native = resolveNativeClauseRendering(env.localization);
+        const separate = doseRangeNeedsEndpointPreview(amount.range, env.locale);
         let dose: CanonicalDoseExpr | string = text;
-        if (!doseRangeNeedsEndpointPreview(amount.range, env.locale)) {
+        if (separate && compactDoseRange(amount.range)) {
+          // Numeric endpoints still have one clinical unit. An override can
+          // own that range, while native fallback retains both selected labels.
+          const { low, high } = amount.range;
+          dose = { range: { low: low?.value, high: high?.value },
+            unit: getDoseQuantityUnit(low) || getDoseQuantityUnit(high) || undefined };
+        } else if (!separate) {
           const low = amount.range.low?.value !== undefined ? amount.range.low : undefined;
           const high = amount.range.high?.value !== undefined ? amount.range.high : undefined;
           const unit = measureUnitTranslation(low, env.locale) || low?.unit || getDoseQuantityUnit(low) ||
             measureUnitTranslation(high, env.locale) || high?.unit || getDoseQuantityUnit(high) || undefined;
           dose = { range: { low: amount.range.low?.value, high: amount.range.high?.value }, unit };
         }
-        ranges.push(amountLabel(amount, "dose", words, env.locale, amount === primaryAmount) + (formatDose.call(env.localization, dose, style, scope) ??
-          resolveNativeClauseRendering(env.localization).dose(dose, style, scope) ?? text));
+        const custom = formatDose !== native.dose ? formatDose.call(env.localization, dose, style, scope) : undefined;
+        ranges.push(amountLabel(amount, "dose", words, env.locale, amount === primaryAmount) +
+          (custom ?? (separate ? text : native.dose(dose, style, scope) ?? text)));
       }
     }
   }

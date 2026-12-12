@@ -550,9 +550,9 @@ describe("round78 saved action and cycle locale ownership", () => {
         expect(th).not.toContain("ทำซ้ำ");
         expect(th).not.toContain("ทุก 28 วัน");
       } else if (count === 2) {
-        expect(th).toContain("จากนั้นเว้นยา 21 วัน แล้วทำซ้ำทุก 28 วัน รวม 2 รอบ (นับรวมรอบแรก).");
+        expect(th).toContain("จากนั้นเว้นยา 21 วัน แล้วทำซ้ำทุก 28 วัน รวม 2 รอบ (นับรวมรอบแรก) (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).");
       } else {
-        expect(th).toContain("จากนั้นเว้นยา 21 วัน แล้วทำซ้ำทุก 28 วัน.");
+        expect(th).toContain("จากนั้นเว้นยา 21 วัน แล้วทำซ้ำทุก 28 วัน (นับระยะเวลาจากจุดเริ่มต้นของแต่ละรอบ).");
         expect(th).not.toMatch(/จำนวน\s*\d+\s*รอบ|รวม\s*\d+\s*รอบ/u);
       }
       expect(getCourseCycleCount(Array.isArray(input) ? toDosageDetails(input) : input)).toBe(count);

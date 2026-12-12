@@ -15,7 +15,7 @@ import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructi
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
-import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeCodingForDisplay, retainedRouteQualification, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeDisplayForFormat, routeCodingForDisplay, retainedRouteQualification, stockRouteLabel, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isMetricDoseUnitAbbreviation } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod, selectMedicationInstructionMethodCoding } from "./instruction-action-terminology";
@@ -93,12 +93,13 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
     }
     complete = Boolean(method || manner && isStockAdditionalInstructionWording(text ?? coding?.display, manner));
   } else if (kind === "route") {
-    if (!text && missingCompanionWording(value._text, locale)) return true;
     const label = text ?? coding?.display?.trim();
     const key = label?.trim().replace(/\s+/gu, " ").toLowerCase();
     const registered = key ? DEFAULT_ROUTE_SYNONYMS[key] : undefined;
     const codedRoute = routeCodeFromCodings(value.coding);
     const route = codedRoute ?? registered?.code;
+    if (!text && firstTranslationContent(value._text, content => !codedRoute || !stockRouteLabel(codedRoute, content)))
+      return true;
     // Check the complete selected route wording before the native-code exit.
     const retained = retainedRouteQualification(value.coding, codedRoute, locale, text, hasNativeRouteWording);
     if (retained) return !retained.translated && !compatibleLocale(getPrimitiveLanguage(retained.scalar), locale);
@@ -473,8 +474,10 @@ function untranslatedPrnReason(
     ? reason.i18n : getPrnReasonTextFallbackI18n(reason, locale) ?? reason.i18n;
   if (!reason.text?.trim() && !reason.coding?.display?.trim() &&
       !localizedValue(i18n, locale) && missingCompanionWording(raw?._text, locale)) return true;
+  // For a companion-only finding the imported labels already exclude
+  // generic translations that do not cover the selected qualification.
   if (untranslatedWording({ text: reason.text, coding: reason.coding ? [reason.coding] : undefined,
-      _text: raw?._text }, locale, "prn", i18n, sourceLocale)) return true;
+      _text: raw?.text || !reason.text ? raw?._text : undefined }, locale, "prn", i18n, sourceLocale)) return true;
   const spatial = reason.spatialRelation;
   if (!spatial) return false;
   const wording = localizedValue(i18n, locale) ?? reason.text ?? reason.coding?.display;

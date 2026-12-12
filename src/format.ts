@@ -800,10 +800,13 @@ export function selectedCycleDayOneWording(
   const event = cycle.dayOneEvent;
   const definition = event?.code && getMedicationInstructionConcept(event.code, event.system);
   const suppliedTranslation = localizedValue(event?.i18n, locale) ?? getPrimitiveTranslation(event?._display, locale);
-  const displayDefinition = instructionConceptDefinitionForWording(event?.display?.trim(), event);
+  // A display-less Coding may carry the only full definition on its
+  // primitive. The standard onset code alone cannot cover that qualification.
+  const display = event?.display?.trim() || firstTranslationContent(event?._display,
+    text => !instructionConceptDefinitionForWording(text, event));
+  const displayDefinition = instructionConceptDefinitionForWording(display, event);
   const translated = suppliedTranslation ?? (displayDefinition ? localizedValue(displayDefinition.i18n, locale) : undefined);
-  const label = translated ?? (displayDefinition ? displayDefinition.display :
-    event?.display?.trim() || firstTranslationContent(event?._display));
+  const label = translated ?? (displayDefinition ? displayDefinition.display : display);
   const sourceText = cycle.dayOneSourceText?.trim();
   const definitionText = label && words.cycleDayOneDefinition?.(label);
   if (sourceText && definitionText) {

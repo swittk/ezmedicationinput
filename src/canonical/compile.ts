@@ -655,7 +655,7 @@ function prnReasonForDisplay(reason: CanonicalPrnReasonExpr | undefined): Canoni
 /** The grammar's compact dose range has one shared unit and no endpoint
  * operators. Rich native ranges must retain each independently authored
  * endpoint instead of compressing them into a misleading scalar-unit view. */
-function compactDoseRange(range: CanonicalRange): boolean {
+export function compactDoseRange(range: CanonicalRange): boolean {
   const low = range.low, high = range.high;
   if (low?.comparator || high?.comparator) return false;
   return low?.value === undefined || high?.value === undefined ||
