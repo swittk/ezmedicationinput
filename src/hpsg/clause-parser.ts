@@ -1372,6 +1372,16 @@ function independentSuccessor(starts: LexicalBoundaries, link: HpsgSign,
   return successor;
 }
 
+/** An interior daughter still owes its governor an argument. The
+ * following head is independent. Without an intervening marker it may
+ * participate in a wider attachment once its own condition closes. */
+function bindArgumentSuccessor(context: HpsgClauseContext, start: number, end: number,
+  origin: AdviceFrame, conditionEnd?: number): void {
+  const bounds = context.clinicalCache.argumentSuccessors ??= new Map();
+  const dependency = { origin, conditionEnd };
+  for (let i = start; i < end; i++) bounds.set(i, dependency);
+}
+
 /** Every lexical reading of this head needs the same final argument.
  * It cannot license an interior complement attached to the next actual
  * head first: the two heads would then have to meet with this argument
@@ -1463,9 +1473,7 @@ function bindArgumentExtent(context: HpsgClauseContext, sign: HpsgSign,
       frameActionDefinition(frame, context.options)?.procedural)
     bindPrecedingDirective(context, starts, frame, dependent, link, next);
   if (dependent) (context.clinicalCache.leftDependentFragments ??= new Set()).add(dependent);
-  const bounds = context.clinicalCache.argumentSuccessors ??= new Map();
-  const origin = selectedActionOrigin(next);
-  for (let i = start + 1; i < end; i++) bounds.set(i, origin);
+  bindArgumentSuccessor(context, start + 1, end, selectedActionOrigin(next));
 }
 
 /** Both the intrinsic directive and its explicit Manner can precede
@@ -1743,8 +1751,7 @@ function bindOpenSiteExtent(context: HpsgClauseContext, head: HpsgSign,
   if (!link) return;
   const next = independentSuccessor(starts, link);
   if (!next || selectedActionOrigin(next) === selectedActionOrigin(action)) return;
-  const bounds = context.clinicalCache.argumentSuccessors ??= new Map();
-  for (let i = end; i < cut; i++) bounds.set(i, selectedActionOrigin(next));
+  bindArgumentSuccessor(context, end, cut, selectedActionOrigin(next));
 }
 
 /** Every reading after this link selects one Method and its own exact
@@ -1848,7 +1855,7 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
   for (const { sign } of ends[after] ?? []) {
     if (sign?.type === "schedule-sign" && sign.synsem.head.schedule?.dayOfWeek?.length === 1 &&
         ends[after]?.length === 1 && successor.synsem.valence.instructionWithholding?.length === 1 &&
-        canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)) {
+        nativeDependencyOptions(context)) {
       lastDay = sign;
       continue;
     }
@@ -2010,18 +2017,25 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
     // Time nominal. Keep its ordinary chart entrances intact. Only the
     // complete measured extent below can use that independent boundary.
     const competing = lastDay || precedingSite || coordinator || entrance?.synsem.cont.coordinationMarker;
-    // Across an independent sequence marker, a second governor with
-    // its own Time cannot collect the first Method's bound Amount or
-    // its temporal complements. Preserve the ordinary associations of
-    // an abutting Calendar, which supplies no independent marker.
+    // An independent marker separates the two governors. A Calendar
+    // can instead abut the following head. In that case allow both
+    // associations after the actual predicate has attached.
     const native = canPlanNativeUnification(context.deps);
-    const measured = marker && amount &&
-      next.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation && arg.span) &&
-      (native || !observableMaterialBinding(frame, next, starts)) ? amount : undefined;
-    if (measured || native && !form && !route && !competing) {
-      const bounds = context.clinicalCache.argumentSuccessors ??= new Map();
-      for (let i = measured?.span.start ?? first; i < end; i++) bounds.set(i, origin);
+    if (amount && next.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation && arg.span) &&
+        (native || !observableMaterialBinding(frame, next, starts))) {
+      let conditionEnd: number | undefined;
+      if (lastDay) {
+        let position = after;
+        while (position < context.limit && context.tokens[position].sourceStart < next.span.end) position++;
+        const predicate = starts[position]?.[0]?.sign;
+        if (predicate) conditionEnd = laterHoldCondition(context, starts, next, predicate)?.span.end;
+      }
+      if (marker || conditionEnd !== undefined)
+        bindArgumentSuccessor(context, amount.span.start, end, origin, conditionEnd);
+    } else if (native && !form && !route && !competing) {
+      bindArgumentSuccessor(context, first, end, origin);
     }
+    if (lastDay && !native) return;
     const previous = precedingSite ?? entrance;
     if (!amount || !previous?.span.start || precedingSite && (coordinator || entrance) ||
         coordinator && coordinator.span.start !== previous.span.start) return;
@@ -3161,10 +3175,10 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   const route = selected?.route;
   const explicit = route?.type === "route-sign" ? route : undefined;
   const first = explicit?.span.end ?? amount.span.end;
-  const outside = selected?.following ?? successors?.get(first);
+  const outside = selected?.following ?? successors?.get(first)?.origin;
   let boundary = selected?.boundary ?? first;
   if (!selected && outside && successors && outside !== owner) {
-    while (boundary < context.limit && successors.get(boundary) === outside) boundary++;
+    while (boundary < context.limit && successors.get(boundary)?.origin === outside) boundary++;
     if (boundary === context.limit || context.tokens[boundary - 1].sourceEnd !== owner.span.end ||
         outside.span.start < context.tokens[boundary].sourceEnd) boundary = first;
   }
@@ -8679,9 +8693,10 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
         (left.type === "site-sign" || left.type === "head-marker-phrase") &&
         measuredSiteInterior(context, left)) return undefined;
     const successor = context.clinicalCache.argumentSuccessors?.get(left.span.start);
-    if (successor && right.synsem.valence.instructionActions?.length) {
+    if (successor && right.synsem.valence.instructionActions?.length &&
+        (successor.conditionEnd === undefined || right.span.end < successor.conditionEnd)) {
       for (const head of selectedDirectiveClosure(right).heads)
-        if (selectedActionOrigin(head.frame) === successor) return undefined;
+        if (selectedActionOrigin(head.frame) === successor.origin) return undefined;
     }
     const bounds = context.clinicalCache.calendarArguments;
     if (bounds && !left.synsem.valence.instructionActions?.length && !left.synsem.head.method &&
