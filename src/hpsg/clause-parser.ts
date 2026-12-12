@@ -5373,8 +5373,20 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     // starts its own member. Its incoming overt conjunction must
     // survive independently of the link between the two alternatives.
     // An earlier coordination can itself open a member in the group.
-    let entrance = joint && alternative && !precedingSite && context.clinicalCache.explicitConjunction &&
-      first.role === AdviceArgumentRole.Site && closureStart < left.start ? priorLink : undefined;
+    const terminalOwner = linkedOwners.length ? linkedOwners[linkedOwners.length - 1].frame : b;
+    const boundaryAfter = tokenSpanForSource(context, terminalOwner.span)?.end;
+    const outerChoice = !joint && !alternative && boundaryAfter !== undefined &&
+      starts[boundaryAfter]?.some(({ sign }) => {
+        if (sign?.type !== "connector-sign" ||
+            sign.synsem.cont.coordinationMarker?.coordination !== "disjunction" ||
+            sign.synsem.cont.coordinationMarker.implicit) return false;
+        const successor = independentSuccessor(starts, sign, true);
+        const argument = successor && nominal(successor);
+        return argument?.role === first.role && argument.relation === first.relation;
+      });
+    const independentEntrance = joint ? alternative && context.clinicalCache.explicitConjunction : outerChoice;
+    let entrance = independentEntrance && !precedingSite && first.role === AdviceArgumentRole.Site &&
+      closureStart < left.start ? priorLink : undefined;
     for (let i = 0; entrance && i < entrance.span.start; i++) {
       if (starts[i]?.some(({ sign }) => sign?.synsem.cont.coordinationMarker &&
           !sign.synsem.cont.coordinationMarker.implicit)) entrance = undefined;
@@ -5404,6 +5416,21 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     const choiceByOrigin = alternative && linkedOwners.length
       ? new Map(linkedOwners.map((branch, index) => [branch.frame, index]))
       : undefined;
+    if (!joint && entrance) {
+      const connector = entrance;
+      return {
+        after: right.end,
+        admits: () => true,
+        admitsDaughters(left: HpsgSign, right: HpsgSign) {
+          return incident(left, right, connector);
+        },
+        owns(root: HpsgSign) {
+          // The established clinical comparator gives this maximum only
+          // when the independently timed support remains its own member.
+          return recipientScope(root) && coordinatedPreparation(root, true) === 2;
+        }
+      };
+    }
     const native = {
       after: right.end,
       // An independent incoming relation may introduce the choice as a
