@@ -488,10 +488,90 @@ function splitClockLinks(tokens: LexToken[], input: string): LexToken[] {
   return result ?? tokens;
 }
 
+// A connector between two clocks may be grouped with the hour on
+// its right, or with the neighbouring fields of both clocks. Keep it
+// independent so each field can be read up to its actual boundary.
+function splitThaiClockConnectors(tokens: readonly LexToken[], input: string): readonly LexToken[] {
+  let result: LexToken[] | undefined;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i], colon = tokens[i + 1];
+    const fields = colon?.original === ":" && colon.sourceStart === token.sourceEnd &&
+      token.kind === LexKind.Word && !token.canonical &&
+      /^([0-9๐-๙]*)([^0-9๐-๙]+)([0-9๐-๙]{1,2})$/u.exec(token.original);
+    const link = fields && (canonicalLocaleLexeme(fields[2]) ?? fields[2]);
+    if (fields && link && (RANGE_CONNECTORS.has(link) || ACTION_COORDINATION_CONNECTORS.has(link))) {
+      const start = token.sourceStart + fields[1].length, stop = start + fields[2].length;
+      result ??= tokens.slice(0, i);
+      if (fields[1]) result.push(fragmentToken(token, input, token.sourceStart, start));
+      result.push(fragmentToken(token, input, start, stop), fragmentToken(token, input, stop, token.sourceEnd));
+    } else if (result) result.push(token);
+  }
+  return result ?? tokens;
+}
+
+/** The surface scanner may separate Thai clock digits at a colon, or
+ * leave the last digits attached to a suffix. Preserve the source and let
+ * the shared clock reader validate the complete canonical token. */
+function thaiDigitClockAt(
+  tokens: readonly LexToken[], start: number, input: string
+): { clock: LexToken; end: number; suffix?: LexToken } | undefined {
+  const first = tokens[start];
+  if (!/^[0-9๐-๙]/u.test(first.original) || first.canonical || first.invalidFraction) return;
+  const at = first.sourceStart;
+  const matched = /^[0-9๐-๙]{1,2}(?::[0-9๐-๙]{1,2}|\.[0-9๐-๙]{2})(?::[0-9๐-๙]{1,2}(?:\.[0-9๐-๙]+)?)?(?![0-9๐-๙:]|\.[0-9๐-๙])/u.exec(input.slice(at));
+  if (!matched) return;
+  if (!/[๐-๙]/u.test(matched[0])) {
+    // Only join ASCII digits if splitting a Thai connector has just
+    // exposed their hour. Keep already licensed times unchanged.
+    const previous = tokens[start - 1];
+    if (!first.derived || !previous?.derived || previous.sourceEnd !== at ||
+        first.sourceEnd !== at + matched[0].search(/[:.]/u) ||
+        !previous.surfaceIndices.some(i => first.surfaceIndices.indexOf(i) >= 0)) return;
+  }
+  const stop = at + matched[0].length;
+  let end = start;
+  while (end < tokens.length && tokens[end].sourceEnd < stop) end++;
+  for (let index = start + 1; index <= end && index < tokens.length; index++)
+    if (tokens[index].canonical || tokens[index].invalidFraction || tokens[index].sourceStart !== tokens[index - 1].sourceEnd) return;
+  const last = tokens[end];
+  if (!last || last.sourceStart >= stop) return;
+  let suffix: LexToken | undefined;
+  const attached = last.sourceEnd > stop;
+  if (attached || !matched[0].includes(":")) {
+    const cursor = attached ? end : end + 1;
+    const unit = attached ? fragmentToken(last, input, stop, last.sourceEnd) : tokens[cursor];
+    if (!unit || !fixedLexicalClockSuffixSequences.some(parts =>
+        clockSuffixMatches(tokens, cursor, unit, parts))) return;
+    if (attached) suffix = unit;
+  }
+  const clock = fragmentToken(first, input, at, stop);
+  clock.canonical = matched[0].replace(/[๐-๙]/gu, digit => String(digit.charCodeAt(0) - 0x0e50));
+  clock.kind = LexKind.TimeLike;
+  clock.value = undefined;
+  // A colon-delimited numeral is one lexical item even if its time
+  // value is invalid. Only parseClockAt licenses a clock reading. Dotted
+  // decimals retain their quantity reading unless a full clock is licensed.
+  if (!matched[0].includes(":") && !parseClockAt([clock], 0)) return;
+  for (let index = start + 1; index <= end; index++) {
+    for (const surface of tokens[index].surfaceIndices)
+      if (clock.surfaceIndices.indexOf(surface) < 0) clock.surfaceIndices.push(surface);
+  }
+  return { clock, suffix, end: end + 1 };
+}
+
 function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string, options?: ParseOptions): LexToken[] {
+  const hasDigitClock = /[๐-๙]/u.test(input) && /[:.]/u.test(input);
+  if (hasDigitClock) tokens = splitThaiClockConnectors(tokens, input);
   const result: LexToken[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
     const token = tokens[index];
+    const selected = hasDigitClock && thaiDigitClockAt(tokens, index, input);
+    if (selected) {
+      result.push(selected.clock);
+      if (selected.suffix) result.push(selected.suffix);
+      index = selected.end - 1;
+      continue;
+    }
     const numericParts = attachedClockParts(tokens, index, input) ?? segmentedQuantityAt(token, input, options) ??
       splitThaiCompactNumericToken(tokens, index, input);
     if (numericParts) {
