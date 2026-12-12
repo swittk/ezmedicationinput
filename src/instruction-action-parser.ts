@@ -87,7 +87,7 @@ import {
   DOSE_TOTAL_NOMINAL_PREFIXES,
   DOSE_UNIT_CONNECTORS,
   isInstructionQuantityNominalConnector,
-  DOSE_TARGET_SLOT_HEADS, DOSE_TARGET_EVENT_MEMBERS,
+  DOSE_TARGET_SLOT_HEADS, DOSE_TARGET_EVENT_MEMBERS, DOSE_INTERVAL_DETERMINERS,
   DOSE_TARGET_MERIDIEM_CLOCK_RANGES,
   POSTNUMERAL_DOSE_MODIFIERS,
   compactDurationParts,
@@ -3104,7 +3104,10 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       break;
     }
   }
-  let object = intervalObject ?? argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options,
+  // A postposed ungoverned weekday may complete after the interval
+  // nominal. Its own selected Time leaves the same bounded Object.
+  const terminalInterval = c.boundedDose?.end === objectEnd ? c.boundedDose.object : undefined;
+  let object = terminalInterval ?? argumentFromParts(parts, argumentStart, objectEnd, input, undefined, options,
     c.definition.argumentParserConfig?.directObjectRole);
   // A complete registered nominal retains its whole span. A head licensing
   // an independent Duration can instead close an unresolved object before
@@ -3550,8 +3553,15 @@ function boundedClockDoseNominal(
   parts: Lexeme[], start: number, limit: number, input: string, offset: number, options?: ParseOptions
 ): { end: number; object: AdviceArgument; site?: AdviceArgument; time?: AdviceArgument } | undefined {
   if (start >= limit) return;
-  const first = start + (INSTRUCTION_NOMINAL_ARTICLES.has(key(parts[start])) ? 1 : 0);
+  const first = start + (DOSE_INTERVAL_DETERMINERS.has(key(parts[start])) ? 1 : 0);
   if (first + 3 >= limit) return;
+  const clockArgument = (interval: NonNullable<ReturnType<typeof framedClockRangeAt>>, at: number): AdviceArgument => {
+    const label = (clock: typeof interval.left) => clock.secondsSpecified ? clock.value : clock.value.slice(0, 5);
+    const low = label(interval.left), high = label(interval.right);
+    return { role: AdviceArgumentRole.Time, authoredPhrase: true,
+      normalized: low + "–" + high, text: sourceFor(parts, at, interval.end, input),
+      i18n: clockIntervalLabels(low, high), span: rangeFor(parts, at, interval.end, offset) };
+  };
   // A complete measured medication nominal may take its own interval.
   // The measurement and bounded Time are distinct immediate complements.
   const measured = medicationAmountAt({ tokens: parts, options, limit }, start);
@@ -3564,19 +3574,36 @@ function boundedClockDoseNominal(
     if (options?.instructionConceptMap &&
         (resolveMedicationInstructionConcept(sourceFor(parts, start, end, input), options) ||
          resolveMedicationInstructionConcept(sourceFor(parts, measured.end, end, input), options))) return;
-    const label = (clock: typeof window.left) => clock.secondsSpecified ? clock.value : clock.value.slice(0, 5);
-    const i18n = clockIntervalLabels(label(window.left), label(window.right));
     // A measured tablet/capsule has both unit morphology and a lexical
     // dosage-form head. A physical unit or a provider nominal is not one.
     const form = resolveMedicationInstructionConcept(parts[measured.end - 1].lower, options);
     const object = form?.role === AdviceArgumentRole.Object && isMedicationDosageFormConcept(form.code)
       ? { ...amount, conceptId: form.code } : amount;
-    return { end, object, time: { role: AdviceArgumentRole.Time, authoredPhrase: true,
-      normalized: label(window.left) + "–" + label(window.right),
-      text: sourceFor(parts, measured.end, end, input), i18n, span: rangeFor(parts, measured.end, end, offset) } };
+    return { end, object, time: clockArgument(window, measured.end) };
   }
   let position = doseIntervalPositionAt(parts, first, limit);
   let site: AdviceArgument | undefined;
+  // An Object or Theme licenses a separate bounded Time too. Preserve
+  // the declared nominal role: a physical container is not a medication.
+  const product = position && resolveMedicationInstructionConcept(key(parts[position.head]), options);
+  const whole = position && options?.instructionConceptMap &&
+    resolveMedicationInstructionConcept(sourceFor(parts, start, position.end, input), options);
+  if (position && product?.code === "product" && !whole) {
+    const head = position.head, from = head === first ? start : head;
+    const text = sourceFor(parts, from, head + 1, input);
+    const object = argumentFromConceptDefinition(product, text);
+    if (product === getMedicationInstructionConcept(product.code))
+      object.i18n = { ...object.i18n, [inferMedicationLocale(text)]: text };
+    object.span = rangeFor(parts, from, head + 1, offset);
+    return { end: position.end, object, time: clockArgument(position.interval, position.at) };
+  }
+  if (position && !whole && position.head === first && product?.code !== "medication-dose" &&
+      !DOSE_TARGET_SLOT_HEADS.has(key(parts[first]))) {
+    const nominal = argumentFromParts(parts, start, first + 1, input, AdviceArgumentRole.Object, options);
+    if (nominal && (nominal.role === AdviceArgumentRole.Object || nominal.role === AdviceArgumentRole.Theme))
+      return { end: position.end, object: { ...nominal, span: rangeFor(parts, start, first + 1, offset) },
+        time: clockArgument(position.interval, position.at) };
+  }
   const point = !position && parseClockAt(parts, first, limit);
   // A time after the named dose may be a further boundary of the hold.
   // It is not safe to treat it as a new amount or as a two-clock list.
@@ -3607,7 +3634,25 @@ function boundedClockDoseNominal(
       }
       break;
     }
-    if (!position) return;
+    if (!position) {
+      if (parts[first].kind !== LexKind.Word || actionArgumentRelation(key(parts[first]))) return;
+      for (let at = first + 1; at + 3 < limit; at++) {
+        const interval = framedClockRangeAt(parts, at, limit);
+        if (interval) {
+          if (options?.instructionConceptMap &&
+              resolveMedicationInstructionConcept(sourceFor(parts, start, interval.end, input), options)) return;
+          const nominal = argumentFromParts(parts, start, at, input, AdviceArgumentRole.Object, options);
+          if (nominal && (nominal.role === AdviceArgumentRole.Object || nominal.role === AdviceArgumentRole.Theme))
+            return { end: interval.end, object: { ...nominal, span: rangeFor(parts, start, at, offset) },
+              time: clockArgument(interval, at) };
+          return;
+        }
+        const word = key(parts[at]);
+        if (actionArgumentRelation(word) || ACTION_SEQUENCE_MARKERS.has(word) ||
+            ACTION_COORDINATION_CONNECTORS.has(word) || parts[at].kind !== LexKind.Word) break;
+      }
+      return;
+    }
   }
   const { head, at, interval, end } = position;
   const text = sourceFor(parts, start, end, input), span = rangeFor(parts, start, end, offset);
@@ -3868,8 +3913,11 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       span: rangeFor(parts, argumentStart, objectEnd, offset)
     };
   }
-  if (object?.role === AdviceArgumentRole.Object)
-    object = selectDeterminedAdviceObject(c, object, argumentStart, objectEnd);
+  if (object?.role === AdviceArgumentRole.Object) {
+    const nominalEnd = boundedDose?.span && c.boundedDose?.time
+      ? partIndexAfterAbsoluteSourceEnd(parts, boundedDose.span.end, offset) : undefined;
+    object = selectDeterminedAdviceObject(c, object, argumentStart, nominalEnd ?? objectEnd);
+  }
   if (object && !duration && !localTime && !localTimes && objectEnd === segmentEnd &&
       c.definition.argumentParserConfig?.directObjectCategory === "recipient" && unresolvedObjectArgument(object) &&
       !(objectEnd < parts.length && relationHasSemanticClass(actionArgumentRelation(key(parts[objectEnd])), "temporal"))) {
@@ -5592,7 +5640,11 @@ function buildActionFrame(
     separableParticleIndex: actionMatch.separableParticleIndex
   });
   const args = parsed.args;
-  if (boundedDose && args.indexOf(boundedDose.object) >= 0) {
+  // A determiner can refine a selected Object without taking the
+  // adjacent interval. Keep that Time on the exact refined daughter.
+  if (boundedDose && args.some(arg => arg === boundedDose.object ||
+      boundedDose.time && arg.role === boundedDose.object.role && arg.span && boundedDose.object.span &&
+      arg.span.start === boundedDose.object.span.start && arg.span.end === boundedDose.object.span.end)) {
     pushArgument(args, boundedDose.site);
     pushArgument(args, boundedDose.time);
   }

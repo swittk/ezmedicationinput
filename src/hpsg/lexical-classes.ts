@@ -589,6 +589,7 @@ export const CALENDAR_EVENT_DETERMINERS = setOf(source.calendarEventDeterminers)
 export const EVENT_PREPOSITIONS = setOf([...source.eventPrepositions, ...CALENDAR_EVENT_DETERMINERS]);
 export const EVENT_ARTICLE_TOKENS = setOf(source.eventArticleTokens);
 export const INSTRUCTION_NOMINAL_ARTICLES = setOf(source.instructionNominalArticles);
+export const DOSE_INTERVAL_DETERMINERS = setOf(source.instructionNominalArticles.concat(source.doseTargetDeterminers));
 export const FIXED_EVENT_PHRASES = eventTimingMap(source.fixedEventPhrases);
 export const MEAL_RELATION_BY_TOKEN = new Map<string, MealRelation>(
   stringEntries(source.mealRelationTokens).map(([token, relation]) => [token, relation as MealRelation])

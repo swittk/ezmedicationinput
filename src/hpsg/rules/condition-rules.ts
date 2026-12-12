@@ -28,7 +28,7 @@ import {
 } from "../../relation-terminology";
 import { actionArgumentSpan, prepareInstructionCandidates } from "../procedural-context";
 import { clinicalQuantityAt } from "./clinical-quantity-rules";
-import { ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
+import { ACTION_DIRECTIVE_PREFIXES, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, coordinationConnectorKind, CALENDAR_EXCLUSION_DAY_HEADS, NEGATIVE_ACTION_DIRECTIVE_LEADS, SUPPLEMENTAL_DOSE_MODIFIERS, DOSE_TARGET_QUANTIFIERS, DOSE_TARGET_MERIDIEM_CLOCK_RANGES, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_SLOT_HEADS, MEDICATION_OBJECT_MODIFIERS, INSTRUCTION_NOMINAL_ARTICLES, DOSE_INTERVAL_DETERMINERS, MEAL_RELATION_BY_TOKEN, MEAL_TIMING_BY_RELATION } from "../lexical-classes";
 import { EVENT_TIMING_TOKENS, normalizeBodySiteKey } from "../../maps";
 import { isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, MAX_EVENT_TIMING_EXPRESSION_PARTS, resolveEventTimingExpression } from "../../event-timing-expression";
 import { coordinatedWeekdayTimeAt, weekdayNominalPrefixAt, countAndDurationRule, countFrequencyRule, timingLexicalRule, eventTimingPhraseRule } from "./timing-rules";
@@ -735,7 +735,7 @@ function withholdingDoseTarget(
     // another Site analysis of one of its interior phrases.
     if (span.permitsClockWindow && span.allowsSite && !target.clockWindow &&
         !target.timeOfDay && !selectors.length) {
-      const first = start + (INSTRUCTION_NOMINAL_ARTICLES.has(words[start]) ? 1 : 0);
+      const first = start + (DOSE_INTERVAL_DETERMINERS.has(words[start]) ? 1 : 0);
       const position = doseIntervalPositionAt(context.tokens, first, end);
       if (position?.end === end && (DOSE_TARGET_SLOT_HEADS.has(words[position.head]) ||
           resolveMedicationInstructionConcept(words[position.head], context.options)?.code === "medication-dose")) {

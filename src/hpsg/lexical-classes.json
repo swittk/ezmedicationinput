@@ -43,8 +43,12 @@
   "relationalMealHeads": [
     "มื้อ"
   ],
+  "doseTargetDeterminers": [
+    "your"
+  ],
   "doseTargetSlotHeads": [
-    "มื้อ"
+    "มื้อ",
+    "โดส"
   ],
   "doseTargetQuantifiers": {
     "all": "all",
