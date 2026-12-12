@@ -1,0 +1,97 @@
+import { expect, it } from "vitest";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig,
+  toFhirR5Dosages, type ParseOptions } from "../src";
+
+const from = "2027-01-01T00:00:00Z";
+const query = { from, orderedAt: from, timeZone: "UTC", limit: 6, durationValue: 4, durationUnit: FhirPeriodUnit.Day };
+function views(source: string, options?: ParseOptions) {
+  const initial = structuredClone(options);
+  const result = parseSig(source, options);
+  expect(options).toEqual(initial);
+  return [result.meta.canonical.course!, structuredClone(toFhirR5Dosages(result.fhir, result.course)),
+    structuredClone(result.fhirNext)];
+}
+
+const registered = { code: "inspect", display: "Check", semanticClass: "observe", procedural: true,
+  realizer: "object-duration" as const, argumentParser: "object-duration" as const };
+
+const observed = "Observe for dizziness";
+const daily = observed + " daily";
+const next = ", take 2 tablets as needed";
+
+it.each([
+  daily + next,
+  "Check blood pressure daily" + next,
+  "Inspect for fever daily" + next,
+  "Observe for 30 minutes daily" + next,
+  daily + ", if needed take 2 tablets",
+  daily + ", if needed, take 2 tablets",
+  daily + ", take 2 tablets if dizzy",
+  daily + " at 08:00" + next,
+  daily + " for 3 days" + next,
+  "สังเกตอาการเวียนศีรษะ วันละครั้ง, กิน 2 เม็ด เมื่อจำเป็น",
+  "ตรวจความดันโลหิต วันละครั้ง, กิน 2 เม็ด เมื่อจำเป็น"
+])("leaves the PRN dose without an invented recurrence in %s", source => {
+  const options = source.startsWith("Inspect") ? { instructionActionMap: { inspect: registered } } : undefined;
+  for (const dosage of views(source, options)) {
+    const first = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(first.amounts?.[0].quantity?.value).toBe(2);
+    expect(first.asNeeded).toBe(true);
+    expect(first.schedule?.recurrence?.frequency).toBeUndefined();
+    expect(first.schedule?.recurrence?.courseLength).toBeUndefined();
+    const action = first.syntax?.instructionGraph?.actions[0];
+    expect(action?.predicate.semanticClass).toBe("observe");
+    const thai = source.charCodeAt(0) > 127;
+    expect(action?.args).toContainEqual(expect.objectContaining({ role: "time", text: thai ? "วันละครั้ง" : "daily" }));
+    if (source.includes("08:00"))
+      expect(action?.args).toContainEqual(expect.objectContaining({ role: "time", text: "08:00" }));
+    if (source.includes("3 days"))
+      expect(action?.args).toContainEqual(expect.objectContaining({ role: "duration", relation: "for" }));
+    const label = formatSig(dosage, "long", { locale: thai ? "th" : "en", realizationMode: "normalized" });
+    expect(label.indexOf(thai ? "วันละครั้ง" : "once daily")).toBeGreaterThanOrEqual(0);
+    expect(label.indexOf(thai ? "วันละครั้ง" : "once daily")).toBeLessThan(label.indexOf(thai ? "2 เม็ด" : "2 tablets"));
+    expect(nextDueDoses(dosage, query)).toEqual([]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it.each([daily + " if needed", observed + " if needed daily"])(
+  "keeps a predicate before the delimiter on %s", prefix => {
+    for (const dosage of views(prefix + ", take 2 tablets")) {
+      const first = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(first.asNeeded).toBeFalsy();
+      const graph = first.syntax?.instructionGraph;
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+      expect(graph?.actions[0].args).toContainEqual(expect.objectContaining({ role: "time", text: "daily" }));
+      expect(nextDueDoses(dosage, query)).toEqual([]);
+    }
+  });
+
+it("keeps an independently repeated dose optional after the delimiter", () => {
+  for (const dosage of views(daily + ", if dizzy take 2 tablets twice daily")) {
+    const first = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(first.asNeeded).toBe(true);
+    expect(first.schedule?.recurrence?.frequency).toBe(2);
+    expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 16, quantityKind: "maximum" });
+  }
+});
+
+it.each([observed + ", daily take 2 tablets", observed + ", take 2 tablets daily"])(
+  "honors the tablet's own recurrence after the delimiter in %s", source => {
+    for (const dosage of views(source)) {
+      const first = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(first.asNeeded).toBeFalsy();
+      expect(first.schedule?.recurrence?.frequency).toBe(1);
+      expect(first.syntax?.instructionGraph?.actions[0].args.some(a => a.role === "time")).toBe(false);
+      expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(8);
+    }
+  });
+
+it("preserves both the observation and a separately guarded contact instruction", () => {
+  for (const dosage of views(daily + ", if needed contact your doctor")) {
+    const graph = importCanonicalCourse(dosage).stages[0].administrations[0].syntax?.instructionGraph;
+    expect(graph?.actions[0].args).toContainEqual(expect.objectContaining({ role: "time", text: "daily" }));
+    expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 1 }));
+    expect(nextDueDoses(dosage, query)).toEqual([]);
+  }
+});
