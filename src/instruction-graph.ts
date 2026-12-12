@@ -1289,13 +1289,14 @@ function finalizeInstructionGraph(
   if (!clause.method && actions.some(action => !isInstructionGraphDisplayWarning(action) &&
       (graph.relations?.length || !adviceOwnsAction(clause, action)))) {
     let firstStart = input.length, lastEnd = 0;
-    for (const action of actions) {
+    for (let index = 0; index < actions.length; index++) {
+      const action = actions[index];
       // A shared terminal warning keeps its graph occurrence and advice row.
       // Extending the local procedure to that row would also copy the entire
       // intervening dose from another member into this patient instruction.
       if (selection.memberSourceRange && selection.memberSourceRange.end <= action.span.start &&
-          !graph.relations?.length && isInstructionGraphDisplayWarning(action) &&
-          adviceOwnsAction(clause, action)) continue;
+          isInstructionGraphDisplayWarning(action) && adviceOwnsAction(clause, action) &&
+          !graph.relations?.some(link => link.fromActionIndex === index || link.toActionIndex === index)) continue;
       firstStart = Math.min(firstStart, action.span.start);
       lastEnd = Math.max(lastEnd, action.span.end);
     }

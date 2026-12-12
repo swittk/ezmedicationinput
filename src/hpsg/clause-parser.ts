@@ -104,7 +104,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
+  recipientScope, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -5219,6 +5219,11 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         previous = frame;
       }
     }
+    // An implicit connective can mark the entire choice as the
+    // recipient of a shared preparation, outside either branch.
+    const opening = alternative && starts[closureStart - 1]?.some(({ sign }) =>
+      sign?.type === "connector-sign" && sign.span.end === closureStart &&
+      sign.synsem.cont.coordinationMarker?.implicit) ? closureStart - 1 : closureStart;
     const choiceByOrigin = choiceOwners.length
       ? new Map(choiceOwners.map((branch, index) => [branch.frame, index]))
       : undefined;
@@ -5229,7 +5234,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         // same conjunction with different untouched prefixes.
         // The first real owner can still form the complete compound:
         // a postposed dependent may observe both recipients together.
-        return !start || start >= closureStart || end <= body;
+        return !start || start >= opening || end <= body;
       },
       owns(root: HpsgSign) {
         const value = root.synsem.cont.utterance;
@@ -5613,6 +5618,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     };
   },
   compareOwnedRoots(context, a, b) {
+    if (!a.span.start && a.span.end === context.limit && a.consumedTokenIndices.length === context.limit) {
+      const preferred = Number(recipientScope(a)) - Number(recipientScope(b));
+      if (preferred) return preferred;
+    }
     const indicationRank = localProcedureIndicationRanks.get(context);
     if (indicationRank && a.span.start === 0 && b.span.start === 0 &&
         a.span.end === context.limit && b.span.end === context.limit) {

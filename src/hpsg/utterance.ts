@@ -4389,10 +4389,60 @@ function independentlyTimedRecipient(sign: HpsgSign): boolean {
     schedule.sourceRanges.every(r => target.end <= r.start);
 }
 
+/** A complete measured preparation can govern alternative recipients.
+ * The medication on either side of OR has its own Method and anatomical
+ * complement, but neither supplies a second Amount. */
+function preparationSource(s: HpsgSynsem): boolean {
+  const binding = s.head.dose?.actionBinding;
+  return !!binding?.preparation && !binding.administration && !s.valence.prn && !s.valence.instructionCondition &&
+    !s.cont.guard && !s.cont.condition && !binding.frame.polarity && !binding.frame.modality &&
+    !!binding.argument.quantity && binding.frame.args.indexOf(binding.argument) >= 0;
+}
+
+function selectedRecipient(s: HpsgSynsem): boolean {
+  const owner = s.valence.site?.actionOwner, method = s.head.method;
+  return !!owner && !!method && !s.head.dose && !!s.valence.site?.range &&
+    !s.valence.instructionCondition && !s.cont.guard && !owner.polarity && !owner.modality &&
+    selectedActionOwnsMethod(owner, method);
+}
+
+function timedSupport(s: HpsgSynsem): boolean {
+  return !!s.head.method?.supportVerb && !!s.head.schedule?.sourceRanges?.length &&
+    !s.head.dose && !s.valence.site && !s.valence.prn && !s.valence.instructionCondition && !s.cont.guard;
+}
+
+function recipientChoice(value: HpsgUtterance | undefined): boolean {
+  if (!value || value.pending || value.mealPattern) return false;
+  for (const edge of value.links) {
+    if (edge.kind !== "alternative" || edge.condition || edge.implicit) continue;
+    const left = value.members[edge.from], right = value.members[edge.to];
+    if (left.choice && right.choice && left.choice.groupId === right.choice.groupId &&
+        left.choice.branchId !== right.choice.branchId && selectedRecipient(left.synsem) &&
+        selectedRecipient(right.synsem)) return true;
+  }
+  return false;
+}
+
+/** An implicit boundary does not by itself narrow the scope of a
+ * preparation or the independent support head around coordinated sites. */
+export function recipientScope(sign: HpsgSign): boolean {
+  const u = sign.synsem.cont.utterance;
+  if (!u || !recipientChoice(u)) return false;
+  const first = u.members[0], last = u.members[u.members.length - 1];
+  if (first.choice || !preparationSource(first.synsem) || first.synsem.valence.site) return false;
+  const end = !last.choice && timedSupport(last.synsem) ? u.members.length - 1 : u.members.length;
+  for (let i = 1; i < end; i++) {
+    const row = u.members[i];
+    if (!row.choice || !selectedRecipient(row.synsem)) return false;
+  }
+  return true;
+}
+
 /** The same lexical licenses admit a possible juxtaposition in
  * the ranked forest and in the ordinary binary production. */
 function juxtapositionOperand(sign: HpsgSign): boolean {
   return independentlyTimedAmount(sign) || independentlyTargetedCadence(sign) ||
+    preparationSource(sign.synsem) || timedSupport(sign.synsem) ||
     qualifiedMeasuredDirective(sign) || !!sign.synsem.valence.site && independentlyTimedRecipient(sign) ||
     !!sign.synsem.cont.utterance && frontedMeasuredChoice(sign.synsem.cont.utterance);
 }
@@ -4423,6 +4473,8 @@ function timedMeasuredSite(sign: HpsgSign, amount: TextRange): boolean {
 
 function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   if (!administration(left) || !administration(right)) return false;
+  if (preparationSource(left.synsem) && recipientChoice(right.synsem.cont.utterance) ||
+      timedSupport(right.synsem) && recipientChoice(left.synsem.cont.utterance)) return true;
   const a = left.synsem.cont.utterance?.members[left.synsem.cont.utterance.members.length - 1], b = right.synsem.cont.utterance?.members[0];
   const first = a ? memberSigns.get(a)! : left, second = b ? memberSigns.get(b)! : right;
   const from = doseSource(first), to = doseSource(second);
@@ -14812,7 +14864,7 @@ const restrictedUtteranceProduction: HpsgRestrictedProduction<HpsgClauseContext>
     // Without an open link only juxtaposition remains. Both licenses read
     // the first actual member, not an aggregate or inherited phrase head.
     const first = memberSigns.get(value.members[0])!;
-    return !juxtapositionOperand(first);
+    return !juxtapositionOperand(first) && !recipientChoice(value);
   },
   prepareContinuation: prepareClockContinuations,
   ranking: { memberFeatures: utteranceMemberRankBound,
