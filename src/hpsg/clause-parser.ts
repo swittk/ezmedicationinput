@@ -2693,9 +2693,26 @@ function measuredOpening(context: HpsgClauseContext, starts: LexicalBoundaries) 
   // The Amount and these Time arguments must cover the entire
   // valence. Retain both the nominal and schedule readings locally.
   const times: HpsgSign[] = [];
+  // The Event and clause readings of a coordinator can cover
+  // the same gap. Only a live, coindexed conjunction may absorb it.
+  const conjunction = (sign?: HpsgSign) => {
+    if (!sign || sign.span.end !== end + 1 || sign.warnings?.length) return false;
+    const content = sign.synsem.cont;
+    if (sign.type === "event-coordinator-sign")
+      return content.eventSyntax?.kind === "connector" && content.eventSyntax.coordination === "conjunction";
+    return sign.type === "connector-sign" && content.coordinationMarker?.coordination !== "disjunction" &&
+      (content.coordinationMarker?.coordination === "conjunction" ||
+        content.instructionRelationMarkers?.length === 1 &&
+        content.instructionRelationMarkers[0].kind === AdviceRelation.Then);
+  };
   while (end < context.limit && context.tokens[end].sourceStart < owner.span.end) {
     const entries = starts[end];
     if (!entries) return;
+    if (times.length && entries.some(row => row.sign?.type === "event-coordinator-sign") &&
+        entries.every(row => conjunction(row.sign))) {
+      end++;
+      continue;
+    }
     let time: HpsgSign | undefined;
     for (const { sign } of entries) {
       if (!sign || sign.warnings?.length) return;
@@ -2721,27 +2738,24 @@ function measuredOpening(context: HpsgClauseContext, starts: LexicalBoundaries) 
   }
   if (!times.length || due.size || end >= context.limit ||
       context.tokens[end - 1].sourceEnd !== owner.span.end || context.tokens[end].sourceStart < owner.span.end) return;
-  const next = independentSuccessor(starts, times[times.length - 1]);
+  const boundaries = starts[end];
+  const link = soleSequenceLink(boundaries) ?? (boundaries?.length &&
+    boundaries.every(({ sign }) => conjunction(sign)) ?
+      boundaries.find(({ sign }) => sign?.type === "connector-sign")?.sign : undefined);
+  const next = independentSuccessor(starts, link ?? times[times.length - 1], true, true);
   if (!next || next.predicate.semanticClass === "administration" || next.span.start < owner.span.end) return;
-  for (let i = end; i < context.limit; i++) for (const { sign } of starts[i] ?? []) {
-    if (!sign) continue;
-    const { head, valence, cont, nonlocal } = sign.synsem;
-    if (head.dose || head.schedule && (!cont.eventSelections?.length ||
-        cont.eventSelections.some(event => event.timing && !event.owner && !event.daughters.some(d =>
-          d.nominal.temporalActivity))) || valence.prn ||
-        valence.instructionReferences?.length || valence.instructionCondition || cont.condition ||
-        cont.guard || cont.clinicalAdjunct || nonlocal?.scopeRequirements?.length ||
-        sign.type === "guard-marker-sign") return;
-    if (i === end && sign.type !== "instruction-sign") return;
-  }
+  // A competing Method can still take a separate Time and a
+  // recipient of its own. Keep that entrance to the full chart.
+  if (starts[link?.span.end ?? end]?.some(row => row.sign?.synsem.head.method)) return;
   // Check the current admission, including the actual Amount object and
   // every Time owner. A lexical frame alone is not a derivation.
   const method = head.synsem.head.method, dose = amount.synsem.head.dose;
+  const revision = providerRevision;
   let first = roots.length;
   return (left: HpsgSign, right: HpsgSign) => {
-    if (!left.span.start || left.span.end !== end || right.span.start !== end ||
+    if (revision !== providerRevision || !left.span.start || left.span.end !== end || right.span.start !== end ||
         !right.synsem.valence.instructionActions?.length ||
-        selectedActionOrigin(right.synsem.valence.instructionActions[0]) !== next ||
+        selectedActionOrigin(right.synsem.valence.instructionActions[0]) !== selectedActionOrigin(next) ||
         left.warnings?.length || left.synsem.valence.instructionActions?.length ||
         left.synsem.head.dose && left.synsem.head.dose !== dose || !left.synsem.valence.temporal?.eventAnchors?.length)
       return false;
@@ -5951,6 +5965,11 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     // an independent timed head can exclude that split. Keep observable
     // material-reference joins in order, including a third Action.
     if (native || !hasRegisteredLocaleDetectors() && !hasRegisteredAdviceCallbacks()) {
+      const opening = measuredOpening(context, starts);
+      if (opening) {
+        context.clinicalCache.measuredOpening = opening;
+        if (native) context.clinicalCache.selectedProcedureRuns = { selected: new Map(), preserveHead: true };
+      }
       const revision = providerRevision;
       const cover = requiredArgumentEnds(starts, context.limit, "first-time");
       if (cover.separateHeads && cover.ends[context.limit] !== undefined) {
@@ -6010,11 +6029,6 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       return;
     }
     if (destinations) context.clinicalCache.preparationDestinations = destinations;
-    const opening = measuredOpening(context, starts);
-    if (opening) {
-      context.clinicalCache.measuredOpening = opening;
-      context.clinicalCache.selectedProcedureRuns = { selected: new Map(), preserveHead: true };
-    }
     // Only a single source indication can qualify. Check its alternatives
     // at most once, even on a sequence containing several PRNs.
     let seenIndication = false;
