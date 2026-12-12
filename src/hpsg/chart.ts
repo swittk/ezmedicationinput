@@ -34,6 +34,8 @@ interface LiveDaughter {
 }
 
 interface LocalChartDomains {
+  /** Lexical variants offered only under a complete ownership proof. */
+  provisional?: { signs: readonly HpsgSign[]; discard(): void };
   /** On failed ownership a grammar may release one further local
    * dependency before returning to the unrestricted agenda. */
   broaden?(rejected: HpsgSign): boolean;
@@ -2020,9 +2022,11 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     recordingOrder = false;
   }
   const resolve = !recordingOrder && !beforeUnparsed.size && !nextAfterUnparsed.size ? lexicalClosure?.resolve : undefined;
-  const lexicalDomains = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size
+  const lexicalDomains: LocalChartDomains | undefined = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size
     ? resolve ? independent ?? argumentsBound?.domains ?? lexicalClosure?.directiveDomains?.(context, byStart)
       : lexicalClosure?.stagedDirectiveDomains?.(context, byStart) : undefined;
+  let provisionalFloor = lexicalDomains?.provisional ? agenda.length : undefined;
+  if (lexicalDomains?.provisional) for (const sign of lexicalDomains.provisional.signs) enqueue(sign);
   const makeAcceptance = (): HpsgMotherAcceptance => {
     if (observe) return () => true;
     const accept: HpsgMotherAcceptance = (type, start, end, synsem, consumed, score, evidence, relations) => {
@@ -2154,9 +2158,10 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   const hasPriorGaps = beforeUnparsed.size > 0;
   const hasFollowingGaps = nextAfterUnparsed.size > 0;
   let resolving = resolve, releasedProduct = false, broadened = false;
-  while (agendaCursor < agenda.length || resolving || (paths || domains) && resume) {
+  while (agendaCursor < agenda.length || resolving || (paths || domains) && (resume || provisionalFloor !== undefined)) {
     if (agendaCursor === agenda.length) {
-      const undo = resume, staged = paths, sections = domains;
+      const undo = provisionalFloor === undefined ? resume : { turn: 0, length: provisionalFloor };
+      const staged = paths, sections = domains;
       domains = undefined;
       paths = undefined;
       outside = undefined;
@@ -2214,6 +2219,10 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         // replacement. Replaying only the skipped pairs would lose it.
         // Retain lexical closure and every agenda turn before this one.
         agreement = undefined;
+        if (sections?.provisional) {
+          sections.provisional.discard();
+          provisionalFloor = undefined;
+        }
         rewindAgenda(undo, agenda, signs, replaced, spanStride, flatPhraseCells, phraseCellsMap,
           cells, meaningHashes, byStart, byEnd, daughterRetrievals, requestedDaughters);
         rewindHistories(undo.length);

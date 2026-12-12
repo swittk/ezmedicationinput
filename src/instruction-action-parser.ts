@@ -5772,6 +5772,8 @@ function actionTailPhraseTokens(phrases: ReadonlySet<string>): string[][] {
 
 /** An overt indication can stand alone or take a complete registered
  * reason. It cannot consume an outstanding duration or another adjunct. */
+export const signedLocalIndicationAlternative = new WeakMap<AdviceFrame, AdviceFrame>();
+
 function completeSiteIndication(parts: Lexeme[], start: number, index: number, end: number,
   input: string, options?: ParseOptions): boolean {
   let reason = index + 1;
@@ -7916,13 +7918,17 @@ export function instructionActionLexicalCandidates(
             !PRN_STANDALONE_REASON_LEADS.has(key(parts[boundary])) &&
             isExplicitPrnClauseLead(parts, boundary)) {
           const next = heads[end + 1];
-          if (cadenceBoundary === end ? !primary : definition.procedural && next && !next.prefix &&
+          const offerSiteAlternative = definition.procedural && nativeGrammarCallbacks() &&
+            !options?.siteCodeResolvers && !options?.siteCodeSuggestionResolvers &&
+            !options?.prnReasonResolvers && !options?.prnReasonSuggestionResolvers &&
+            completeSiteIndication(parts, argumentStart, boundary, end, sourceText, options);
+          if (offerSiteAlternative || (cadenceBoundary === end ? !primary : definition.procedural && next && !next.prefix &&
               nativeGrammarCallbacks() && !options?.siteCodeResolvers && !options?.siteCodeSuggestionResolvers &&
               !options?.prnReasonResolvers && !options?.prnReasonSuggestionResolvers &&
               actionAtDirectiveBoundary(parts, end + 1) &&
               definitionCanRepresentPrimaryAdministration(next.match.definition) &&
               explicitDoseLexicalEnd(parts, next.argumentStart, options) !== undefined &&
-              completeSiteIndication(parts, argumentStart, boundary, end, sourceText, options)) {
+              completeSiteIndication(parts, argumentStart, boundary, end, sourceText, options))) {
             const candidate = buildActionFrame(parts, start, boundary, argumentStart, sourceText, 0, 0,
               options, prefix, undefined, undefined, undefined, match, routeEndAt);
             const site = candidate?.frame.args[0];
@@ -7934,7 +7940,17 @@ export function instructionActionLexicalCandidates(
               // A dual-use Method has selected a direct Site before
               // this indication. Retain that very argument so a
               // locative or a different Method keeps its own scope.
-              else candidates[0] = primary ? { ...candidate, indicatedSite: site } : candidate;
+              else if (next && !next.prefix && nativeGrammarCallbacks() && !options?.siteCodeResolvers &&
+                  !options?.siteCodeSuggestionResolvers && !options?.prnReasonResolvers &&
+                  !options?.prnReasonSuggestionResolvers && actionAtDirectiveBoundary(parts, end + 1) &&
+                  definitionCanRepresentPrimaryAdministration(next.match.definition) &&
+                  explicitDoseLexicalEnd(parts, next.argumentStart, options) !== undefined &&
+                  completeSiteIndication(parts, argumentStart, boundary, end, sourceText, options))
+                candidates[0] = primary ? { ...candidate, indicatedSite: site } : candidate;
+              else if (offerSiteAlternative) {
+                const argument = site.span ? site : { ...site, span: rangeFor(parts, argumentStart, boundary, 0) };
+                signedLocalIndicationAlternative.set(built.frame, { ...candidate.frame, args: [argument] });
+              }
             }
           }
         }

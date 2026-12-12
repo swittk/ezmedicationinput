@@ -1,3 +1,4 @@
+import { signedLocalIndicationAlternative } from "../instruction-action-parser";
 import { signedDependencyPrefixDomain } from "./signed-dependency-domain";
 import { selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
 import { measuredPhaseDomains } from "./measured-phase-sequence";
@@ -18,7 +19,7 @@ import { independentlyGuardedConjunct } from "./action-scope";
 import { hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation } from "./instruction-relations";
-import { procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
+import { registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -1295,11 +1296,34 @@ function bindActivityMethod(
  * A marker with another reading, a free modifier or a dependent head
  * can still extend the preceding nominal. */
 function independentSuccessor(starts: LexicalBoundaries, link: HpsgSign,
-  alignedSequence = false): AdviceFrame | undefined {
+  alignedSequence = false, sameOwnerViews = false): AdviceFrame | undefined {
   // A nominal reading of the same verbal head needs an Event
   // selector to its left. A unique sequence edge cannot supply one.
   let nominal: HpsgSign | undefined, method: HpsgSign | undefined;
   let successor: AdviceFrame | undefined;
+  const sameCertified = (left: AdviceFrame, right: AdviceFrame) => {
+    if (left === right) return true;
+    if (!sameOwnerViews || selectedActionOrigin(left) !== selectedActionOrigin(right)) return false;
+    if (equalStructuredValues(left, right)) return true;
+    if (!equalStructuredValues({ ...left, args: undefined }, { ...right, args: undefined }) ||
+        left.args.length !== right.args.length || !left.args.length) return false;
+    // Optional native coding does not create another recipient or time
+    // port. This certifies only the scope interface; both actual signed
+    // views still compete for their values and evidence in the chart.
+    for (let i = 0; i < left.args.length; i++) {
+      const a = left.args[i], b = right.args[i];
+      if (a.role !== AdviceArgumentRole.Time || b.role !== a.role || !a.span || !b.span ||
+          !a.normalized || !equalStructuredValues(a.normalized, b.normalized) ||
+          a.span.start !== b.span.start || a.span.end !== b.span.end ||
+          a.relation !== b.relation || a.text !== b.text) return false;
+      const { conceptId: ac, coding: ak, codings: aks, i18n: ai, ...restA } = a;
+      const { conceptId: bc, coding: bk, codings: bks, i18n: bi, ...restB } = b;
+      if (ac && bc && ac !== bc || ak && bk && !equalStructuredValues(ak,bk) ||
+          aks && bks && !equalStructuredValues(aks,bks) || ai && bi && !equalStructuredValues(ai,bi) ||
+          !equalStructuredValues(restA, restB)) return false;
+    }
+    return true;
+  };
   for (const { sign } of starts[link.span.end] ?? []) {
     if (!sign || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
     const { valence, cont } = sign.synsem;
@@ -1312,10 +1336,10 @@ function independentSuccessor(starts: LexicalBoundaries, link: HpsgSign,
     }
     if (sign.type === "method-sign") method = sign;
     const frames = valence.instructionActions, directives = valence.instructionDirectives;
-    if (frames?.length !== 1 || directives?.length !== 1 || directives[0].frame !== frames[0] ||
+    if (frames?.length !== 1 || directives?.length !== 1 || !sameCertified(directives[0].frame, frames[0]) ||
         directives[0].dependent || directives[0].complementRelation || directives[0].unresolvedCoordinationTail ||
         valence.instructionCondition || valence.instructionReferences || cont.coordinationMarker ||
-        frames[0].span.start !== sign.tokens[0].sourceStart || successor && successor !== frames[0]) return;
+        frames[0].span.start !== sign.tokens[0].sourceStart || successor && !sameCertified(successor, frames[0])) return;
     if (selectedDirectiveClosure(sign).heads[0] !== directives[0]) return;
     for (const arg of frames[0].args) if (!arg.span || arg.span.start < frames[0].span.start) return;
     successor = frames[0];
@@ -4384,6 +4408,126 @@ function separateSequenceMembers(cut: number, body: number, limit: number, owns:
   };
 }
 
+const localProcedureIndicationRanks = new WeakMap<HpsgClauseContext, (root: HpsgSign) => number>();
+/** A closed local procedure may keep its actual signed indication
+ * independently of a later command with its own overt Time. Both
+ * attachments still come from the native grammar, not a text split. */
+function nativeLocalProcedureIndicationDomain(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  let qualifier: HpsgSign | undefined;
+  for (const list of starts) for (const {sign} of list ?? []) {
+    if (!sign || sign.type !== "prn-sign") continue;
+    const prn = sign.synsem.valence.prn;
+    if (!prn?.enabled || prn.conditional || prn.reasonText || prn.reasons?.length || prn.lookupRequest ||
+        prn.instructionArguments?.length !== 1 || !prn.sourceRange) return undefined;
+    if (qualifier && qualifier !== sign) return undefined;
+    qualifier = sign;
+  }
+  if (!qualifier || !context.deps.sourceText) return undefined;
+  const chosenQualifier = qualifier, indication = chosenQualifier.synsem.valence.prn!.sourceRange!;
+  const marker = soleSequenceLink(starts[chosenQualifier.span.end]);
+  const following = marker && independentSuccessor(starts, marker, true, true);
+  if (!marker || !following || following.polarity || following.modality ||
+      following.force !== AdviceForce.Sequence ||
+      !following.args.some(arg => arg.role === AdviceArgumentRole.Time && !!arg.span) ||
+      following.args.some(arg => arg.role !== AdviceArgumentRole.Time &&
+        arg.role !== AdviceArgumentRole.Amount && arg.role !== AdviceArgumentRole.Site)) return undefined;
+  for (let i = marker.span.end; i < context.limit; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign) continue;
+    const {cont, valence} = sign.synsem;
+    if (cont.coordinationMarker?.coordination === "disjunction" || cont.guard || valence.instructionCondition ||
+        valence.instructionConditionAntecedents?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+  }
+  const successor = selectedActionOrigin(following);
+  const overtTime = following.args.filter(arg => arg.role === AdviceArgumentRole.Time);
+  // A lexical sign crossing the delimiter can introduce a genuine
+  // outside dependency. Do not split that registered reading.
+  for (let i = 0; i < marker.span.start; i++) for (const { sign } of starts[i] ?? []) {
+    if (sign && sign.span.end > marker.span.start) return;
+  }
+  let procedure: AdviceFrame | undefined, selected: HpsgSign | undefined, speculative: HpsgSign | undefined;
+  for (let i = 0; i < chosenQualifier.span.start; i++) for (const {sign} of starts[i] ?? []) {
+    if (sign?.type !== "instruction-sign" || sign.warnings?.length ||
+        sign.synsem.valence.instructionActions?.length !== 1) continue;
+    let frame = sign.synsem.valence.instructionActions[0], possible = sign;
+    if (sign.span.end === chosenQualifier.span.end && !sign.synsem.head.dose &&
+        !sign.synsem.valence.instructions?.length && !sign.selectedScheduleDaughters?.length) {
+      const offered = signedLocalIndicationAlternative.get(selectedActionOrigin(frame));
+      const original = intrinsicActionDirective(frame);
+      if (!offered || !original || offered.span.end !== context.tokens[chosenQualifier.span.start - 1]?.sourceEnd) continue;
+      const { frame: lexicalOwner, ...facts } = original;
+      registerIntrinsicActionDirective(offered, facts);
+      frame = offered;
+      possible = lexicalSign({ type: "instruction-sign", rule: "hpsg.lex.patientInstruction.procedure",
+        tokens: sign.tokens.slice(0, chosenQualifier.span.start - sign.span.start),
+        synsem: { head: {}, valence: { instructionActions: [offered] }, cont: { clauseKind: "administration" } },
+        score: 20 + chosenQualifier.span.start - sign.span.start });
+    }
+    if (possible.span.end !== chosenQualifier.span.start ||
+        !directProcedureIndication(frame, chosenQualifier.synsem.valence, context.deps.sourceText)) continue;
+    const owner = selectedActionOrigin(frame);
+    if (procedure && procedure !== owner) return undefined;
+    procedure = owner;
+    if (!selected || !speculative) {
+      selected = possible;
+      speculative = possible === sign ? undefined : possible;
+    }
+  }
+  if (!procedure || !selected) return undefined;
+  const owner = procedure;
+  const local = UNIFY_ADJACENT.combine(context, selected, chosenQualifier);
+  const owns = (frame: AdviceFrame): boolean => selectedActionOrigin(frame) === owner &&
+    frame.args.some(arg => arg.span?.start === indication.start && arg.span.end === indication.end &&
+      arg.role === AdviceArgumentRole.Manner && ownsProcedureIndication(frame,arg));
+  if (!local || local.synsem.valence.prn || !local.synsem.valence.instructionActions?.some(owns)) return undefined;
+  const ranks = new WeakMap<HpsgSign, number>();
+  const readRank = (root: HpsgSign): number => {
+    const members = root.synsem.cont.utterance?.members;
+    let left = false, right = false;
+    for (let i = 0; i < (members?.length ?? 1); i++) {
+      const s = members?.[i].synsem ?? root.synsem;
+      const prn = s.valence.prn?.sourceRange;
+      if (prn?.start === indication.start && prn.end === indication.end) return -1;
+      for (const frame of s.valence.instructionActions ?? []) {
+        if (owns(frame)) left = true;
+        if (selectedActionOrigin(frame) === successor) {
+          if (frame.args.some(arg => arg.span?.start === indication.start && arg.span.end === indication.end)) return -1;
+          right ||= overtTime.every(time => frame.args.some(arg => arg === time || sameSourceArgument(arg, time)));
+        }
+      }
+    }
+    return left && right ? 1 : 0;
+  };
+  function sameSourceArgument(a: AdviceFrame["args"][number], b: AdviceFrame["args"][number]): boolean {
+    return a.role === b.role && a.relation === b.relation && a.text === b.text &&
+      a.span?.start === b.span?.start && a.span?.end === b.span?.end &&
+      equalStructuredValues(a.normalized, b.normalized);
+  }
+  const rank = (root: HpsgSign): number => {
+    const stored = ranks.get(root);
+    if (stored !== undefined) return stored;
+    const value = readRank(root);
+    ranks.set(root, value);
+    return value;
+  };
+  localProcedureIndicationRanks.set(context, rank);
+
+  const domain = signedDependencyPrefixDomain(marker, rankLeft, prefix => rank(prefix) === 1);
+  return withEarlierNativeSequencePrefix(context, starts, selected.span.start, {
+    ...domain,
+    provisional: speculative ? {
+      signs: [speculative],
+      discard() { localProcedureIndicationRanks.delete(context); }
+    } : undefined
+  });
+
+  function rankLeft(left: HpsgSign): boolean {
+    const members = left.synsem.cont.utterance?.members;
+    if (!members) return !!left.synsem.valence.instructionActions?.some(owns);
+    for (let i=0;i<members.length;i++) if (members[i].synsem.valence.instructionActions?.some(owns)) return true;
+    return false;
+  }
+}
+
 /** A provisional locative Object can be exhausted by separately selected
  * clinical constituents. Preserve annotated Objects or any uncovered word. */
 function resolvedLocatedObject(context: HpsgClauseContext, starts: LexicalBoundaries, synsem: HpsgSynsem,
@@ -4416,15 +4560,12 @@ function resolvedLocatedObject(context: HpsgClauseContext, starts: LexicalBounda
 /** Experiment: isolate a proved interface between two actual local
  * argument owners. The speculative chart can retain both lexical
  * interpretations; on missing ownership the original chart reopens. */
-function withEarlierNativeSequencePrefix(
-  context: HpsgClauseContext, starts: LexicalBoundaries, before: number,
-  domain: {
-    admits(start: number, end: number): boolean;
-    admitsDaughters?(left: HpsgSign, right: HpsgSign): boolean;
-    unrestricted?(start: number, end: number): boolean;
-    owns(root: HpsgSign): boolean;
-  }
-) {
+function withEarlierNativeSequencePrefix<T extends {
+  admits(start: number, end: number): boolean;
+  admitsDaughters?(left: HpsgSign, right: HpsgSign): boolean;
+  unrestricted?(start: number, end: number): boolean;
+  owns(root: HpsgSign): boolean;
+}>(context: HpsgClauseContext, starts: LexicalBoundaries, before: number, domain: T) {
   // A still open native scope can observe which member contains
   // the earlier prefix. Do not reuse a prefix until that scope has
   // selected its actual owner. The original chart continues unchanged.
@@ -4473,6 +4614,7 @@ function withEarlierNativeSequencePrefix(
     // proof for the fully composed prefix can be established.
     const first = signedDependencyPrefixDomain(connector,ownFront,ownLink);
     return {
+      ...domain,
       admits: (start: number,end: number) => first.admits(start,end) && domain.admits(start,end),
       admitsDaughters: (left: HpsgSign,right: HpsgSign) =>
         first.admitsDaughters(left,right) && domain.admitsDaughters?.(left,right) !== false,
@@ -4858,6 +5000,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     };
   },
   compareOwnedRoots(context, a, b) {
+    const indicationRank = localProcedureIndicationRanks.get(context);
+    if (indicationRank && a.span.start === 0 && b.span.start === 0 &&
+        a.span.end === context.limit && b.span.end === context.limit) {
+      const selected = indicationRank(a) - indicationRank(b);
+      if (selected) return selected;
+    }
     if (context.clinicalCache.explicitConjunction && a.span.start === 0 && a.span.end === context.limit &&
         a.consumedTokenIndices.length === context.limit) {
       if (joinsPreparatoryConjunction(a, b)) return 1;
@@ -4905,6 +5053,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (sequence) return sequence;
       const selectedActivities = completeSelectedActivityCover(context, starts, UTTERANCE_RULE);
       if (selectedActivities) return selectedActivities;
+      // Keep the certified owner ranking without replacing any other
+      // native local source domain.
+      const bound = nativeLocalProcedureIndicationDomain(context, starts);
+      if (bound) return bound;
       const owners = separateOvertArgumentOwners(context, starts);
       if (owners) return owners;
       const terminal = terminalProcedureAfterDose(context, starts);
@@ -8091,6 +8243,7 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
       return undefined;
     const indication = context.clinicalCache.indicationSuccessor;
     if (indication && crossesProcedureIndication(left, right, indication)) return undefined;
+
     if (context.clinicalCache.measuredOpening?.(left, right)) return undefined;
     if (context.clinicalCache.measuredLocatives && right.synsem.head.schedule &&
         !right.synsem.valence.instructionActions?.length && !right.synsem.cont.eventSyntax &&
