@@ -35,3 +35,19 @@ it.each([
     expect(JSON.stringify(input)).toBe(before);
   }
 });
+
+it("renders the daily dose clock once and retains its authored morning qualifier in the graph", () => {
+  const result = parseSig("Take 1 tablet now, then have 2 tablets every morning at 08:00 for 3 days");
+  for (const view of [result.meta.canonical.course!, result.fhir, result.fhirNext]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const event = importCanonicalCourse(input).stages[1].administrations[0];
+    const graph = event.syntax?.instructionGraph;
+    const owner = graph?.primaryOwnership?.dose;
+    expect(owner?.clockDaypartArgumentIndex).toBeDefined();
+    expect(graph?.actions[owner!.actionIndex].args[owner!.clockDaypartArgumentIndex!].normalized).toBe("MORN");
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+      .toContain("2 tablets daily at 8:00 am for 3 days");
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+      .toContain("2 เม็ด ทุกวัน เวลา 08:00");
+  }
+});
