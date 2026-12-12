@@ -506,7 +506,9 @@ describe("HPSG structural equality hygiene", () => {
     const tokens = tokenize("1 tab");
     const one = lexicalSign({ type: "dose-sign", rule: "test.dose.one", tokens,
       synsem: { head: { dose: { value: 1, unit: "tab" } }, valence: {}, cont: {} } });
-    const alternatives = [2, 3, 4].map(value => lexicalSign({
+    // Cross the chart's promotion threshold before inserting the last
+    // distinct dose and the higher-scoring equivalent.
+    const alternatives = [2, 3, 4, 5, 6, 7, 8, 9].map(value => lexicalSign({
       type: "dose-sign", rule: "test.dose.alternative", tokens,
       synsem: { head: { dose: { value, unit: "tab" } }, valence: {}, cont: {} }
     }));
@@ -520,6 +522,7 @@ describe("HPSG structural equality hygiene", () => {
           start === 0 ? [one, ...alternatives, equivalent] : [] }],
         phraseRules: []
       });
+      expect(hash).toHaveBeenCalled();
     } finally {
       hash.mockRestore();
     }

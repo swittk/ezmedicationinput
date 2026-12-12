@@ -36,9 +36,8 @@ function ownedScheduleSourceLength(sign: HpsgSign): number {
   return length;
 }
 
-function countSynsemFeatures(sign: HpsgSign): number {
+function countSynsemFeatures({ head, valence, cont }: HpsgSynsem): number {
   let count = 0;
-  const { head, valence, cont } = sign.synsem;
   if (head.method) count += 1;
   if (head.route) count += 1;
   if (head.dose) count += 1;
@@ -77,8 +76,8 @@ function isBetterSign(candidate: HpsgSign, best: HpsgSign | undefined): boolean 
   if (candidateOwnedSource !== bestOwnedSource) {
     return candidateOwnedSource > bestOwnedSource;
   }
-  const candidateFeatures = countSynsemFeatures(candidate);
-  const bestFeatures = countSynsemFeatures(best);
+  const candidateFeatures = countSynsemFeatures(candidate.synsem);
+  const bestFeatures = countSynsemFeatures(best.synsem);
   if (candidateFeatures !== bestFeatures) {
     return candidateFeatures > bestFeatures;
   }
@@ -125,12 +124,16 @@ interface ChartEntry {
   rightVisitedUntil: number;
 }
 
-type ChartCell = ChartEntry[] | Map<number, ChartEntry[]>;
+/** A wide cell first groups by feature count. Only a crowded group
+ * needs full hashes. Equality remains mandatory in both representations. */
+type ChartBucket = ChartEntry[] | Map<number, ChartEntry[]>;
+type ChartCell = ChartEntry[] | Map<number, ChartBucket>;
 
 interface ChartAdmission {
   key: string;
   flat: boolean;
-  indexed?: Map<number, ChartEntry[]>;
+  indexed?: Map<number, ChartBucket>;
+  feature: number;
   hash: number;
   bucket?: ChartEntry[];
   slot: number;
@@ -176,8 +179,11 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     const cell = cells.get(key);
     const flat = Array.isArray(cell);
     const indexed = flat ? undefined : cell;
-    const hash = indexed ? hashStructuredValue(synsem) : 0;
-    const bucket = flat ? cell : indexed?.get(hash);
+    const feature = indexed ? countSynsemFeatures(synsem) : 0;
+    const group = flat ? cell : indexed?.get(feature);
+    const nested = group && !Array.isArray(group) ? group : undefined;
+    const hash = nested ? hashStructuredValue(synsem) : 0;
+    const bucket = Array.isArray(group) ? group : nested?.get(hash);
     let slot = signs.length;
     let replacement = -1;
     if (bucket) {
@@ -194,14 +200,14 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     }
 
 
-    return { key, flat, indexed, hash, bucket, slot, replacement };
+    return { key, flat, indexed, feature, hash, bucket, slot, replacement };
   };
 
   const enqueue = (sign: HpsgSign, prepared?: ChartAdmission): void => {
     const admission = prepared ?? prepareEnqueue(sign.type, sign.span.start, sign.span.end, sign.synsem,
       sign.consumedTokenIndices.length, sign.score, sign.evidence.length);
     if (!admission) return;
-    const { key, flat, indexed, hash, bucket, slot, replacement } = admission;
+    const { key, flat, indexed, feature, hash, bucket, slot, replacement } = admission;
     // Preserve the incumbent until the accepted mother has a complete FS.
     if (replacement >= 0) bucket![replacement].slot = -1;
 
@@ -210,8 +216,12 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     };
     signs[slot] = sign;
     if (!bucket) {
-      if (indexed) indexed.set(hash, [entry]);
-      else cells.set(key, [entry]);
+      if (!indexed) cells.set(key, [entry]);
+      else {
+        const group = indexed.get(feature);
+        if (group && !Array.isArray(group)) group.set(hash, [entry]);
+        else indexed.set(feature, [entry]);
+      }
     } else if (replacement >= 0) {
       bucket[replacement] = entry;
     } else {
@@ -219,11 +229,13 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       // Most cells have just one or two meanings. Keep their comparison
       // bounded and pay for structural hashing only in wider cells.
       if (flat && bucket.length === 3) {
+        const groups = new Map<number, ChartEntry[]>();
+        for (const member of bucket) addToIndex(groups, countSynsemFeatures(member.sign.synsem), member);
+        cells.set(key, groups);
+      } else if (indexed && bucket.length === 8 && indexed.get(feature) === bucket) {
         const byMeaning = new Map<number, ChartEntry[]>();
-        for (const member of bucket) {
-          addToIndex(byMeaning, hashStructuredValue(member.sign.synsem), member);
-        }
-        cells.set(key, byMeaning);
+        for (const member of bucket) addToIndex(byMeaning, hashStructuredValue(member.sign.synsem), member);
+        indexed.set(feature, byMeaning);
       }
     }
     agenda.push(entry);
