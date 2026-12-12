@@ -1957,15 +1957,13 @@ function repeatNumeral(parts: Lexeme[], start: number, end: number, options?: Pa
 }
 
 /** A dose-defining Repeat still requires an actual measure.
- * A count before a separately governed complement has no unit. */
+ * An unmeasured count can take a procedural noun or stand alone.
+ * Either nominal can select its own position, course and indication. */
 function dependentRepeatPosition(
   definition: ActionDefinition, parts: Lexeme[], start: number, end: number, options?: ParseOptions
 ): boolean {
-  if (definition.semanticClass !== "repeat") return false;
-  if (!definition.definesDose) return true;
-  if (start + 1 >= end || !repeatNumeral(parts, start, start + 1, options)) return false;
-  const lead = key(parts[start + 1]);
-  return EVERY_INTERVAL_TOKENS.has(lead) || actionArgumentRelation(lead) === AdviceRelation.With;
+  return definition.semanticClass === "repeat" &&
+    (!definition.definesDose || countedProcedureObject(parts, start, end, options));
 }
 
 /** A unit-bearing amount can modify an unknown nominal on either
@@ -2678,11 +2676,10 @@ function localInstructionObjectAt(parts: Lexeme[], start: number, end: number, o
   return reference?.role === AdviceArgumentRole.Object && reference.localInstructionObject === true;
 }
 
-/** A numeral preceding an overt noun is a potential procedure
- * count. A selected medication unit, including a provider unit,
- * retains its own Amount reading instead. */
+/** A numeral before a noun or a separate complement can be a count.
+ * A medication unit, including a provider unit, selects an Amount. */
 function countedProcedureObject(parts: Lexeme[], start: number, end: number, options?: ParseOptions): boolean {
-  return end > start + 1 && parts[start].kind === LexKind.Number &&
+  return end > start + 1 && !!repeatNumeral(parts, start, start + 1, options) &&
     !medicationAmountAt({ tokens: parts, options, limit: end }, start)?.unit;
 }
 
