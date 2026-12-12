@@ -94,7 +94,7 @@ export interface HpsgLexicalClosure<TContext> {
   incidentDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): LocalChartDomains | undefined;
   /** Closed members whose native competition can finish before the utterance joins. */
   independentMembers?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[], grammar: HpsgGrammar<TContext>):
-    LocalChartDomains | { observed: ObservedGoal<TContext> } | undefined;
+    HpsgSign | LocalChartDomains | { observed: ObservedGoal<TContext> } | undefined;
   /** Necessary daughter capacity for a grammar-ranked root. Retry the
    * original competition when no complete preferred witness survives. */
   rankGoal?(candidates: readonly LiveDaughter[], starts: readonly (readonly LiveDaughter[] | undefined)[],
@@ -2339,8 +2339,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // holds no second meaning index and is discarded if materialization fails.
   let pendingAdmission: ChartAdmission | undefined;
   const contiguousSource = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size;
-  const localMembers = contiguousSource && lexicalClosure?.resolve
+  const prepared = contiguousSource && lexicalClosure?.resolve
     ? connected ?? lexicalClosure.independentMembers?.(context, byStart, grammar) : undefined;
+  if (prepared && "span" in prepared && closedRoot(prepared, limit)) return { best: prepared };
+  const localMembers = prepared && !("span" in prepared) ? prepared : undefined;
   const independent = localMembers && !("observed" in localMembers) ? localMembers : undefined;
   const observer = localMembers && "observed" in localMembers ? localMembers.observed : undefined;
   const stagedScope = !observer && contiguousSource && (recordingOrder && !independent || !lexicalClosure?.resolve)

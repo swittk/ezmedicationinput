@@ -2596,8 +2596,6 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (sequence || sequenceRelation) context.clinicalCache.explicitPhaseSequence = true;
     if (ordinary && coordination === "conjunction" && !synsem.cont.coordinationMarker?.implicit)
       context.clinicalCache.explicitConjunction = true;
-    if (ordinary && coordination === "disjunction" && !synsem.cont.coordinationMarker?.implicit)
-      context.clinicalCache.explicitDisjunction = true;
     if (sequenceTokens && sequenceRelation) {
       const selected = emptySynsem();
       selected.cont.instructionRelationMarkers = [{
@@ -2609,7 +2607,6 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     }
     for (const phrase of phrases) {
       if (phrase.coordination === "conjunction") context.clinicalCache.explicitConjunction = true;
-      if (phrase.coordination === "disjunction") context.clinicalCache.explicitDisjunction = true;
       const selected = emptySynsem();
       selected.cont.coordinationMarker = { coordination: phrase.coordination,
         sourceRange: { start: token.sourceStart, end: phrase.tokens[phrase.tokens.length - 1].sourceEnd } };

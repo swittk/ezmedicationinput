@@ -3,7 +3,7 @@ import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
 import { selectedActionOrigin } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
-import type { AdviceFrame } from "../types";
+import { AdviceRelation, type AdviceFrame } from "../types";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 
@@ -195,20 +195,26 @@ interface Administration {
   prn?: HpsgSign;
 }
 
-/** Each overt administration binds its own local Method, Amount, Site,
- * Time and indication. Preserve the lexical writers and all bracketings
- * within a member. Across an overt link only combine a saturated prefix
- * and the next marked member. The same source obligations certify the
- * selected utterance before the unrestricted chart can be released. */
+type Boundary = "coordination" | "alternative" | "independent" | "sequence" | "adjacent";
+
+/** Each measured member binds its own lexical arguments. When the
+ * native rules discharge every obligation directly, no other interval
+ * needs publishing. Otherwise the same boundaries admit competing local
+ * derivations and the selected utterance must still own every argument.
+ * Implicit links are determined by the actual juxtaposition production. */
 export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: Daughters) {
   const { limit, tokens } = context;
   if (!starts[0]?.some(({ sign }) => sign?.synsem.head.method || sign?.synsem.head.dose)) return;
   const members: Administration[] = [], cells: (Administration | undefined)[] = [], tails: (Administration | undefined)[] = [];
-  let independentCadence = false;
-  let at = 0, marker: HpsgSign | undefined, relation: "coordination" | "alternative" | undefined;
+  let independentCadence = false, bounded: boolean | undefined, calendar: boolean | undefined;
+  let at = 0, marker: HpsgSign | undefined, relation: Boundary | undefined;
+  function opensMember(start: number): boolean {
+    return !!starts[start]?.some(d => d.sign?.synsem.head.method || d.sign?.synsem.head.dose?.unit);
+  }
   for (;;) {
     const member: Administration = { start: at, end: at, marker, daughters: [] };
-    let dose: HpsgSign | undefined, time = false, site = false, route = false;
+    let dose: HpsgSign | undefined, time: HpsgSign | undefined, homograph: HpsgSign | undefined;
+    let duration = false, days = false, site = false, route = false;
     while (at < limit) {
       const row = starts[at];
       if (!row) return;
@@ -220,12 +226,29 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         // An independent cadence can contain a shorter frequency
         // projection. Do not discard a second full lexical reading.
         if (actual?.synsem.head.schedule && head.schedule && actual.span.end !== sign.span.end) {
+          const a = actual.synsem.head.schedule, b = head.schedule;
+          if (!a.frequency || a.frequency !== b.frequency || a.period !== b.period || a.periodUnit !== b.periodUnit) return;
           if (actual.span.end < sign.span.end) actual = sign;
+          continue;
+        }
+        // A Site may be homographic with a frequency. Keep its cadence
+        // reading open unless another signed frequency excludes it.
+        if (actual?.span.end === sign.span.end &&
+            (valence.site && actual.synsem.head.schedule || head.schedule && actual.synsem.valence.site)) {
+          if (homograph) return;
+          homograph = valence.site ? actual : sign;
+          if (valence.site) actual = sign;
           continue;
         }
         if (actual) return;
         actual = sign;
       }
+      if (time && dose && (actual?.synsem.head.method || actual?.synsem.head.dose?.unit)) break;
+      // A separate weekday introducer is consumed by the same native
+      // adjacency production. It cannot stand for a competing link.
+      if (!actual && starts[at + 1]?.some(d => d.sign?.synsem.head.schedule?.dayOfWeek))
+        actual = row.find(d => d.sign?.type === "connector-sign" && d.sign.span.end === at + 1 &&
+          !d.sign.synsem.cont.coordinationMarker && !d.sign.synsem.cont.instructionRelationMarkers)?.sign;
       if (!actual) break;
       const { head, valence, cont } = actual.synsem;
       if (head.method) {
@@ -240,11 +263,18 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         dose = actual;
       } else if (head.schedule) {
         const event = cont.eventSelections?.[0];
-        if (time || !head.schedule.sourceRanges?.length ||
-            !(head.schedule.when || head.schedule.timeOfDay || head.schedule.frequency) ||
+        if (!head.schedule.sourceRanges?.length ||
             event && (cont.eventSelections!.length !== 1 || event.kind !== "complement" ||
               event.daughters.length !== 1 || event.representation !== "schedule" || event.owner)) return;
-        time = true;
+        const sched = head.schedule;
+        if (sched.duration !== undefined) {
+          if (duration) return;
+          duration = true;
+        } else if (sched.dayOfWeek) {
+          if (days) return;
+          days = true;
+        } else if (!time && (sched.when || sched.timeOfDay || sched.period || sched.frequency)) time = actual;
+        else return;
       } else if (valence.prn) {
         // A final indication can modify the entire coordination of
         // elliptical Amounts. Leave that competition open unless an
@@ -255,7 +285,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       } else if (valence.site) {
         if (site || !valence.site.range) return;
         site = true;
-      } else {
+      } else if (actual.type !== "connector-sign") {
         if (route || !head.route?.sourceRange) return;
         route = true;
       }
@@ -264,11 +294,16 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       for (let i = at; i < end; i++) for (const { sign } of starts[i] ?? []) {
         if (!sign) continue;
         const s = sign.synsem;
+        // Duration numerals and the unit constituent of a fractional
+        // Amount are not further independently measured administrations.
+        if (sign !== actual && s.head.dose && !(head.schedule?.duration && !s.head.dose.unit ||
+            head.dose?.actionBinding && !s.head.dose.actionBinding && s.head.dose.unit === head.dose.unit &&
+            sign.span.end === end && i > at)) return;
         if (sign.span.end > end || sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
             s.nonlocal?.scopeRequirements?.length || s.cont.coordinationMarker || s.cont.eventSyntax?.kind === "connector" ||
             s.cont.guard || s.cont.condition || s.valence.prn && !valence.prn || s.valence.instructionCondition ||
-            sign !== actual && (s.head.method || s.head.dose || s.valence.instructionActions?.length ||
-              s.valence.site && !valence.site || s.head.schedule && !head.schedule ||
+            sign !== actual && (s.head.method || s.valence.instructionActions?.length ||
+              s.valence.site && !valence.site || s.head.schedule && !head.schedule && sign !== homograph ||
               s.head.route && !valence.site && !head.dose)) return;
       }
       cells[at] = member;
@@ -276,6 +311,14 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       at = end;
     }
     if (!dose && !(site && member.owner) || !time) return;
+    if (homograph) {
+      const a = homograph.synsem.head.schedule!, b = time.synsem.head.schedule!;
+      if (!a.frequency || !b.period || a.period === b.period && a.periodUnit === b.periodUnit &&
+          (!b.frequency || a.frequency === b.frequency)) return;
+    }
+    // A single trailing bound or day can range over the full coordination.
+    if (bounded !== undefined && duration !== bounded || calendar !== undefined && days !== calendar) return;
+    bounded = duration; calendar = days;
     const binding = dose?.synsem.head.dose!.actionBinding;
     if (dose && (binding ? selectedActionOrigin(binding.frame) !== member.owner : member.owner)) return;
     member.end = at;
@@ -285,19 +328,33 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     if (marker) tails[marker.span.start] = member;
     marker = undefined;
     for (const { sign } of starts[at] ?? []) {
-      const link = sign?.synsem.cont.coordinationMarker;
-      if (!sign || !link || link.implicit) continue;
-      const kind = link.coordination === "disjunction" ? "alternative" : "coordination";
-      if (marker || !link.sourceRange || relation && kind !== relation) return;
+      if (!sign || sign.type !== "connector-sign") continue;
+      const link = sign.synsem.cont.coordinationMarker;
+      const actions = sign.synsem.cont.instructionRelationMarkers;
+      const step = actions?.length === 1 && actions[0].kind === AdviceRelation.Then ? actions[0] : undefined;
+      let kind: Boundary;
+      if (link?.sourceRange && !link.implicit)
+        kind = link.coordination === "disjunction" ? "alternative" : "coordination";
+      else if (step && opensMember(sign.span.end))
+        kind = !step.implicit ? "sequence" : link?.implicit ? "adjacent" : "independent";
+      else continue;
+      if (marker || relation && kind !== relation) return;
       marker = sign;
       relation = kind;
     }
-    if (!marker) break;
+    if (!marker) {
+      if (at === limit || !opensMember(at)) break;
+      if (relation && relation !== "adjacent") return;
+      relation = "adjacent";
+      continue;
+    }
     for (const { sign } of starts[at]!) if (sign && sign !== marker &&
         (sign.span.end !== marker.span.end || sign.type !== "event-coordinator-sign")) return;
     at = marker.span.end;
   }
   if (!relation) return;
+  const phases = relation === "independent" || relation === "sequence";
+  if ((phases || relation === "adjacent") && at < limit) return;
   let targeted = false;
   const end = at;
   // Open times, shared indications and further coordinators need their
@@ -316,6 +373,26 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     }
   }
   return {
+    complete(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
+      if (end !== limit) return;
+      let root: HpsgSign | undefined;
+      for (const member of members) {
+        let local: HpsgSign | undefined;
+        for (const daughter of member.daughters) {
+          local = local ? unify.combine(context, local, daughter) : daughter;
+          if (!local) return;
+        }
+        if (!local) return;
+        if (!root) root = local;
+        else {
+          const pending = member.marker ? utterance.combine(context, member.marker, local) : local;
+          root = pending && utterance.combine(context, root, pending);
+          if (!root) return;
+        }
+      }
+      return root && this.owns(root) ? root : undefined;
+    },
+    adjacent: relation === "adjacent",
     admits(start: number, stop: number): boolean {
       if (start >= end || !start && (stop >= end || tails[stop])) return true;
       const member = cells[start] ?? tails[start];
@@ -338,11 +415,15 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       return members.every((member, index) => {
         const selected = course.members[index];
         if (selected.sourceRange.start !== tokens[member.start].sourceStart ||
-            selected.sourceRange.end < tokens[member.end - 1].sourceEnd || selected.phase !== course.members[0].phase) return false;
+            selected.sourceRange.end < tokens[member.end - 1].sourceEnd ||
+            relation !== "adjacent" && !phases && selected.phase !== course.members[0].phase) return false;
         if (index) {
-          const link = course.links[index - 1], range = member.marker!.synsem.cont.coordinationMarker!.sourceRange!;
-          if (link.from !== index - 1 || link.to !== index || link.kind !== relation || link.implicit ||
-              link.sourceRange.start !== range.start || link.sourceRange.end !== range.end) return false;
+          const link = course.links[index - 1], cont = member.marker?.synsem.cont;
+          const range = cont?.coordinationMarker?.sourceRange ?? cont?.instructionRelationMarkers?.[0].sourceRange;
+          if (link.from !== index - 1 || link.to !== index || relation !== "adjacent" && link.kind !== relation ||
+              !!link.implicit !== (relation === "independent" || relation === "adjacent") ||
+              link.sourceRange.start !== (range?.start ?? tokens[member.start - 1].sourceEnd) ||
+              link.sourceRange.end !== (range?.end ?? tokens[member.start].sourceStart)) return false;
         }
         const prn = selected.synsem.valence.prn;
         if (member.prn && !equalStructuredValues(member.prn.synsem.valence.prn?.sourceRange, prn?.sourceRange) ||

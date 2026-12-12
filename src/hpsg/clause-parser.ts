@@ -6492,14 +6492,18 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     };
   },
   independentMembers(context, starts, grammar) {
-    if ((context.clinicalCache.explicitConjunction || context.clinicalCache.explicitDisjunction) &&
-        grammar.phraseRules === PHRASE_RULES && isNativeUnificationContext(context.deps) &&
-        nativeDependencyOptions(context, "action")) {
+    const native = nativePhraseGrammar(context, grammar);
+    if (native || grammar.phraseRules === PHRASE_RULES && isNativeUnificationContext(context.deps) &&
+        nativeOutsideAction() && nativeDependencyOptions(context, "action")) {
       const coordinated = coordinatedDaughterDomains(context, starts);
       if (coordinated) {
-        if (canPlanNativeUnification(context.deps)) return coordinated;
-        if (nativeOutsideAction() && temporalActionDependencies(starts))
+        if (native) {
+          const proof = coordinated.complete(UNIFY_ADJACENT, UTTERANCE_RULE);
+          if (proof) return proof;
+          if (!coordinated.adjacent) return coordinated;
+        } else if (!coordinated.adjacent && temporalActionDependencies(starts)) {
           return { observed: observedTemporalArguments(coordinated) };
+        }
       }
     }
     const indicated = context.clinicalCache.indicationSuccessor;

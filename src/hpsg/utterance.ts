@@ -2799,6 +2799,14 @@ function successorOwnsCourse(initial: HpsgSynsem, successor: HpsgSynsem, time: H
  * retains the actual selected Method feature of its antecedent. */
 function sharedCadenceHead(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
   if (measuredSuccessorOfImmediate(left.synsem, right.synsem)) return false;
+  // A course bound between two measured administrations closes the
+  // first Time. A duration distributed back from the right cannot.
+  const time = left.synsem.head.schedule;
+  if (time?.duration && time.attachmentClass !== "procedure" && (time.when?.length || time.timeOfDay?.length)) {
+    const a = doseSource(memberSigns.get(left)!), b = doseSource(memberSigns.get(right)!);
+    if (a && b && left.synsem.valence.temporal?.durations?.some(d =>
+        d.kind === "duration" && a.end <= d.sourceRange.start && d.sourceRange.end <= b.start)) return false;
+  }
   return equalStructuredValues(left.synsem.head.method, right.synsem.head.method);
 }
 /** Unresolved source inside this cadence clause leaves its shared domain open.
@@ -3211,6 +3219,11 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
     for (const index of recipients) {
       const target = members[index], temporal = target.synsem.valence.temporal, schedule = target.synsem.head.schedule;
       const reference = selectsPreviousTime(target.synsem);
+      // Equal daily counts alone do not license the preceding recipient's
+      // Time on a newly measured Action with its own Site and frequency.
+      if (!reference && temporal?.independentFrequency && target.synsem.valence.site && donor.synsem.valence.site &&
+          measuredAdministrationOwner(target.synsem) && measuredAdministrationOwner(donor.synsem) &&
+          distinctTimedSites(target.synsem.valence.site, donor.synsem.valence.site)) continue;
       const sameImplicitDailyCount = dailyCount !== undefined && schedule?.frequency === dailyCount &&
         schedule.frequencyMax === undefined && schedule.period === 1 &&
         schedule.periodMax === undefined && schedule.periodUnit === FhirPeriodUnit.Day;
@@ -4737,8 +4750,15 @@ function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
     frontedMeasuredCommand(second, to) && frontedMeasuredChoice(left.synsem.cont.utterance!);
   if (!followUp && !parallel && !separateChoice && (!independentlyTimedAmount(first) || !independentlyTimedAmount(second)) &&
       !indexedAdministrationPair(first, second)) {
-    if (!timedMeasuredSite(first, from) || !timedMeasuredSite(second, to) ||
-        !distinctTimedSites(first.synsem.valence.site!, second.synsem.valence.site!)) return false;
+    // A complete indication can also close an independently recurring
+    // measured Action before the next timed, measured command.
+    const indicated = first.synsem.valence.prn?.sourceRange;
+    const nextOwner = indicated && measuredAdministrationOwner(second.synsem);
+    const separate = indicated && nextOwner && from.end <= indicated.start && indicated.end <= nextOwner.span.start &&
+      qualifiedMeasuredDirective(first) && independentlyScheduledRecipient(first.synsem) &&
+      independentlyScheduledRecipient(second.synsem);
+    if (!separate && (!timedMeasuredSite(first, from) || !timedMeasuredSite(second, to) ||
+        !distinctTimedSites(first.synsem.valence.site!, second.synsem.valence.site!))) return false;
   }
   // A parenthesis can restate the preceding Amount and Time to
   // qualify them. Its free wording remains an instruction of that
