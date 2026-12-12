@@ -13566,7 +13566,19 @@ function extend(
       selectedTargets = merged;
     }
     if (preparedCourse && index === edge) { changed = true; continue; }
-    const original = memberSigns.get(members[index])!;
+    let original = memberSigns.get(members[index])!;
+    // A postposed indication selects the whole measured choice when
+    // its alternatives share one actual administration. Use its full
+    // phrase for attachment, preserving each position’s local SYNSEM.
+    if (index !== edge && headSide === "left" && adjunct.synsem.valence.instructionCondition?.prnReading &&
+        members[index].choice && members[index].choice!.groupId === members[edge].choice?.groupId) {
+      const neighbor = members[edge], binding = original.synsem.head.dose?.actionBinding;
+      const whole = memberSigns.get(neighbor)!, owner = measuredAdministrationOwner(neighbor.synsem);
+      if (binding && binding.argument === neighbor.synsem.head.dose?.actionBinding?.argument &&
+          owner && measuredAdministrationOwner(original.synsem) === owner && whole.span.start <= original.span.start &&
+          whole.span.end === adjunct.span.start && whole.span.end > original.span.end)
+        original = memberWithSynsem(whole, original.synsem);
+    }
     if (index === edge && !completedCourseEdge && !mealRelation &&
         (headSide === "left" ? original.span.end === adjunct.span.start : adjunct.span.end === original.span.start) &&
         unfilledExteriorLink(adjunct, context, headSide, anatomical)) return undefined;
