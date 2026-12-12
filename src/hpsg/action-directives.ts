@@ -1373,6 +1373,31 @@ function orderedDirectiveEdges(
   return edges;
 }
 
+/** A selected weekday may still need its calendar sign. That single
+ * named slot cannot separate the surrounding signed directive from
+ * its explicit coordinator. No implicit link is licensed across it. */
+function coordinatedWarningSlot(left: HpsgSign, right: HpsgSign, marker: HpsgSynsem["cont"]["coordinationMarker"]): boolean {
+  if (!marker?.sourceRange || marker.implicit || left.span.end !== right.span.start ||
+      right.consumedTokenIndices.length !== right.span.end - right.span.start ||
+      !left.selectedScheduleDaughters?.length) return false;
+  const source = marker.sourceRange;
+  for (const member of left.synsem.valence.instructionWithholding ?? []) {
+    const { frame } = member;
+    if (frame.polarity !== AdvicePolarity.Negate || frame.span.end > source.start || member.requiresNegation ||
+        !left.synsem.valence.instructionDirectives?.some(d => d.explicit && !d.dependent &&
+          selectedActionOrigin(d.frame) === selectedActionOrigin(frame)))
+      continue;
+    for (const slot of left.selectedScheduleDaughters) {
+      if (left.consumedTokenIndices.length + slot.tokenIndices.length !== left.span.end - left.span.start ||
+          slot.span.start < left.span.start || slot.span.end > left.span.end ||
+          slot.tokenIndices.some(index => left.consumedTokenIndices.indexOf(index) >= 0)) continue;
+      if (frame.args.some(a => a.role === AdviceArgumentRole.Time && a.span &&
+          slot.sourceRange.start <= a.span.start && a.span.end === slot.sourceRange.end)) return true;
+    }
+  }
+  return false;
+}
+
 /** Only actual head/connective daughters establish a shared directive. Intrinsic
  * argument candidates cannot establish a relation to a neighboring command. */
 export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
@@ -1392,8 +1417,10 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
   const adjacent = left.span.end === right.span.start &&
     left.consumedTokenIndices.length === left.span.end - left.span.start &&
     right.consumedTokenIndices.length === right.span.end - right.span.start;
+  const explicit = coordinate && !adjacent && leftDirectives?.length && rightDirectives?.length &&
+    coordinatedWarningSlot(left, right, leftSynsem.cont.coordinationMarker ?? rightSynsem.cont.coordinationMarker);
   if (!leftCoords?.length && !rightCoords?.length) {
-    if (!adjacent || !leftActions?.length || !rightActions?.length) return undefined;
+    if (!adjacent && !explicit || !leftActions?.length || !rightActions?.length) return undefined;
     if (!coordinate && !mayLinkImplicitDirectives(left, right, leftSynsem, rightSynsem, leftActions))
       return undefined;
   }
@@ -1406,7 +1433,7 @@ export function actionDirectiveDaughters(left: HpsgSign, right: HpsgSign,
     lastHead!.head.end <= nextHead!.head.start &&
     alignedDirectiveActions(first, leftActions) && alignedDirectiveActions(second, rightActions));
   let coordinations = mergeInstructionCoordinations(leftCoords, rightCoords);
-  if (coordinate && adjacent && leftActions?.length && rightActions?.length) {
+  if (coordinate && (adjacent || explicit) && leftActions?.length && rightActions?.length) {
     const marker = leftSynsem.cont.coordinationMarker ?? rightSynsem.cont.coordinationMarker;
     const range = marker?.sourceRange;
     if (range && (marker?.coordination === "conjunction" || marker?.coordination === "disjunction")) {

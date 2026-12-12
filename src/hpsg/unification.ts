@@ -3582,7 +3582,8 @@ function completeWithholdingTargets(sign: HpsgSign, other: HpsgSign): HpsgSign {
 function selectedWithholdingCalendar(
   members: HpsgSynsem["valence"]["instructionWithholding"],
   constraints: NonNullable<HpsgSynsem["valence"]["temporal"]>["constraints"],
-  actions: readonly AdviceFrame[] | undefined
+  actions: readonly AdviceFrame[] | undefined,
+  dose: HpsgSynsem["head"]["dose"]
 ): { adjunct?: HpsgClinicalAdjunctFeature; frames: AdviceFrame[] } | undefined {
   let adjunct: HpsgClinicalAdjunctFeature | undefined;
   const frames: AdviceFrame[] = [];
@@ -3617,6 +3618,13 @@ function selectedWithholdingCalendar(
     const target = Object.assign({}, member.target, exclusion);
     // The calendar identifies a day, not the missing clock boundary.
     if (incompleteWithholdingWindow(member)) target.incompleteClockWindow = true;
+    if (member.clockWindowRange && target.hasUnconsumedSource && target.dose && !target.clockWindow) {
+      // Do not discharge a measured interval with one day of an open list
+      // or with the wrong administration. The frame retains its own Time.
+      if (!dose?.actionBinding || sameScalarTargetDose(target.dose, dose) !== true ||
+          !measuredPendingWindow(member, complete)) continue;
+      target.incompleteClockWindow = true;
+    }
     // The selected calendar scopes over every member of this actual target.
     // Preserve each selector and its source owner when exposing recipient leaves.
     if (target.members) target.members = target.members.map(selector =>
@@ -5883,13 +5891,21 @@ export function statedWindowClocks(
 /** The complete measured negative or hold selects this unresolved Time.
  * The Amount must be its actual bound argument, not a similar quantity
  * from another occurrence. */
-function measuredPendingWindow(member: HpsgInstructionWithholdingDaughter): boolean {
+function measuredPendingWindow(
+  member: HpsgInstructionWithholdingDaughter, calendar?: readonly AdviceArgument[]
+): boolean {
   const { frame, target, clockWindowRange: window } = member;
+  const duration = !calendar && window && frame.args.find(arg => arg.role === AdviceArgumentRole.Duration &&
+    arg.quantity?.value && arg.quantity.unit && arg.span && arg.span.start >= window.end &&
+    arg.span.end === frame.span.end);
   return !!(window && target.hasUnconsumedSource && target.dose && !target.timeOfDay && !target.clockWindow &&
     !target.members && !target.site && !target.when && !target.clockRanges && !target.quantifier &&
     !member.requiresNegation && !member.adviceOnly && !member.calendarAdviceOnly && !frame.modality &&
     (frame.polarity === AdvicePolarity.Negate || frame.predicate.semanticClass === "withhold-administration") &&
-    frame.span.end === window.end && frame.args.length === 2 &&
+    (duration || frame.span.end === window.end || calendar?.some(day => day.span?.end === frame.span.end)) &&
+    (!calendar || calendar.every(day => day.span &&
+      (day.span.start >= window.end || day.span.end <= window.start))) &&
+    frame.args.length === 2 + (duration ? 1 : calendar?.length ?? 0) &&
     frame.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity === target.dose) &&
     frame.args.some(a => a.role === AdviceArgumentRole.Time && a.span?.start === window.start && a.span.end === window.end));
 }
@@ -5926,6 +5942,8 @@ function conflictingStandingClock(
         frame.span.start >= administration.span.end && selectWithholdingTarget(daughter, warning.valence.instructionActions) &&
         sameScalarTargetDose(target.dose, owner.head.dose) === true)
       return { frame, target: { dose: target.dose, sourceActionRanges: [frame.span],
+        ...(frame.args.some(arg => arg.role === AdviceArgumentRole.Duration)
+          ? { durationBounded: true as const } : {}),
         incompleteClockWindow: true, allocationUnresolved: true } };
     if (target.incompleteClockWindow && target.dose &&
         !daughter.adviceOnly && !daughter.calendarAdviceOnly && !target.condition &&
@@ -6078,7 +6096,7 @@ function unifyClinicalAdjunctsAndCoordination(
       }
     }
   }
-  const calendarWithholding = selectedWithholdingCalendar(instructionWithholding, constraints, instructionActions);
+  const calendarWithholding = selectedWithholdingCalendar(instructionWithholding, constraints, instructionActions, dose);
   if (calendarWithholding?.adjunct) {
     clinicalAdjunct = mergeClinicalAdjunct(clinicalAdjunct, calendarWithholding.adjunct);
     if (!clinicalAdjunct) return undefined;

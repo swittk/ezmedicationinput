@@ -3193,7 +3193,8 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   let selectedDoseSlot: MedicationDoseSlotEventSelection | undefined;
   let selectedMeasuredDoseSlot = false;
   const intervalObject = c.boundedDose?.end === objectEnd ? c.boundedDose.object : undefined;
-  for (let index = argumentStart; !intervalObject && index < objectEnd; index += 1) {
+  const firstTime = c.boundedDose?.postposedWeekday ? c.boundedDose.end : argumentStart;
+  for (let index = firstTime; !intervalObject && index < objectEnd; index += 1) {
     const clock = parts[index].kind === LexKind.Number ? parseClockAt(parts, index) : undefined;
     // A registered multi-token clock is one lexical Time daughter. Its suffix
     // cannot alone take the preceding clock hour as part of the opaque Object.
@@ -3703,7 +3704,8 @@ function pendingClockAmount(
 function boundedClockDoseNominal(
   parts: Lexeme[], start: number, limit: number, input: string, offset: number, options?: ParseOptions,
   procedure?: "recipient" | "bare"
-): { end: number; object: AdviceArgument; site?: AdviceArgument; time?: AdviceArgument } | undefined {
+): { end: number; object: AdviceArgument; site?: AdviceArgument; time?: AdviceArgument;
+  postposedWeekday?: true } | undefined {
   if (start >= limit) return;
   const first = start + (DOSE_INTERVAL_DETERMINERS.has(key(parts[start])) ? 1 : 0);
   if (start + 2 >= limit) return;
@@ -3787,8 +3789,21 @@ function boundedClockDoseNominal(
   const window = measured?.unit && !measured.range ? framedClockRangeAt(parts, measured.end, limit) : undefined;
   const unresolved = !window && measured?.unit && !measured.range
     ? incompleteClockRangeAt({ tokens: parts, limit, options }, measured.end) : undefined;
-  if (measured && (window || unresolved === limit)) {
-    const end = window?.end ?? limit;
+  // A measured interval can precede a weekday or a separate duration.
+  // Leave each complement to its own nominal parser. A weekday can
+  // restrict the warning only through the selected calendar daughter.
+  const tail = unresolved !== undefined && unresolved < limit ? unresolved : undefined;
+  const relation = tail === undefined ? undefined : actionArgumentRelation(key(parts[tail]));
+  const day = tail === undefined ? undefined : weekdayNominalAt({ tokens: parts, options, limit },
+    relation === AdviceRelation.On || relation === AdviceRelation.In ? tail + 1 : tail);
+  const postposedWeekday = day?.end === limit && !day.alternative;
+  const bounded = tail !== undefined && relation === AdviceRelation.For &&
+    durationNominalAt(parts, tail, limit)?.span.end === limit;
+  const measuredEnd = window?.end ?? (unresolved === limit || postposedWeekday || bounded ? unresolved : undefined);
+  if (measured && measuredEnd !== undefined) {
+    const end = measuredEnd;
+    if (tail !== undefined && options?.instructionConceptMap &&
+        resolveMedicationInstructionConcept(sourceFor(parts, start, limit, input), options)) return;
     const amount = parseQuantityArgument(parts, start, measured.end, input, offset, options);
     if (!amount?.quantity?.unit || amount.span?.start !== parts[start].sourceStart + offset ||
         amount.span.end !== parts[measured.end - 1].sourceEnd + offset) return;
@@ -3801,7 +3816,8 @@ function boundedClockDoseNominal(
     const object = form?.role === AdviceArgumentRole.Object && isMedicationDosageFormConcept(form.code)
       ? { ...amount, conceptId: form.code } : amount;
     return { end, object, time: window ? clockArgument(window, measured.end)
-      : authoredClockArgument(parts, measured.end, end, input, offset) };
+      : authoredClockArgument(parts, measured.end, end, input, offset),
+      ...(postposedWeekday ? { postposedWeekday: true as const } : {}) };
   }
   let position = doseIntervalPositionAt(parts, first, limit);
   let site: AdviceArgument | undefined;
@@ -4067,7 +4083,8 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     let timeStart = argumentStart + (nominalEnd ?? 0);
     if (nominalEnd === undefined && !physicalMeal && c.polarity !== AdvicePolarity.Negate) {
       const context = { tokens: parts, limit: objectEnd, options };
-      const scope = c.boundedDose?.object.role === AdviceArgumentRole.Time ? c.boundedDose : undefined;
+      const scope = c.boundedDose?.object.role === AdviceArgumentRole.Time || c.boundedDose?.postposedWeekday
+        ? c.boundedDose : undefined;
       const dose = scope ? undefined : medicationAmountAt(context, argumentStart);
       const next = scope?.end ?? (dose?.unit && !dose.range && dose.end < objectEnd
         ? dose.end + (dottedDoseUnitAt(parts, dose.end - 1) ? 1 : 0) : undefined);
