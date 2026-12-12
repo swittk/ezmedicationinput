@@ -176,7 +176,7 @@ export interface HpsgClauseContext {
     measuredEntrance?: {
       /** A product form or overt Route whose Method agrees with the measured Action. */
       route?: HpsgSign;
-      /** The actual preceding connector or complete procedural Site. */
+      /** The actual preceding connector, procedural Site or timing qualifier. */
       previous: HpsgSign;
       owner: AdviceFrame;
       following: AdviceFrame;

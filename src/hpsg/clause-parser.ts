@@ -2087,8 +2087,16 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
     // A complete procedural Site can itself border the measured
     // Action. Verify its actual owner and range before using that
     // boundary. An Event modifier alone cannot introduce an Action.
-    let precedingSite: HpsgSign | undefined;
+    let precedingSite: HpsgSign | undefined, qualified: HpsgSign | undefined;
     for (const { sign } of ends[start] ?? []) {
+      // A separately timed Action may abut a new measured Method.
+      // The terminal only nominates the boundary. The selected prior
+      // member must still own a local Site and an independent cadence.
+      if ((sign?.type === "prn-sign" || sign?.type === "schedule-sign") && amount &&
+          next.predicate.semanticClass === "withhold-administration" && nativeDependencyOptions(context)) {
+        if (!qualified || sign.span.start < qualified.span.start) qualified = sign;
+        continue;
+      }
       if ((sign?.type === "site-sign" || sign?.type === "event-modifier-sign") &&
           initial?.synsem.head.method?.procedureHead && amount &&
           next.predicate.semanticClass === "withhold-administration" && canPlanNativeUnification(context.deps) &&
@@ -2119,12 +2127,12 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
     // A coextensive Event coordinator cannot select a Method as a
     // Time nominal. Keep its ordinary chart entrances intact. Only the
     // complete measured extent below can use that independent boundary.
-    const competing = lastDay || precedingSite || coordinator || entrance?.synsem.cont.coordinationMarker;
+    const competing = qualified || lastDay || precedingSite || coordinator || entrance?.synsem.cont.coordinationMarker;
     // An independent marker separates the two governors. A Calendar
     // can instead abut the following head. In that case allow both
     // associations after the actual local dependencies close.
     const native = canPlanNativeUnification(context.deps);
-    if (amount && next.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation && arg.span) &&
+    if (!qualified && amount && next.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation && arg.span) &&
         (native || !observableMaterialBinding(frame, next, starts))) {
       const requiredEnd = lastDay ? earliestArgumentEnd(context, starts, after, next) : undefined;
       if (marker || requiredEnd !== undefined) {
@@ -2137,11 +2145,12 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
     } else if (native && !form && !route && !competing) {
       bindArgumentSuccessor(context, first, end, origin);
     }
-    if (lastDay && !native) return;
-    const previous = precedingSite ?? entrance;
+    if (lastDay && !native && !qualified) return;
+    if (qualified && (precedingSite || entrance || coordinator)) return;
+    const previous = qualified ?? precedingSite ?? entrance;
     if (!amount || !previous?.span.start || precedingSite && (coordinator || entrance) ||
         coordinator && coordinator.span.start !== previous.span.start) return;
-    const owner = precedingSite ? selectedMeasuredAction(starts, precedingSite) : measuredSuccessor(starts, previous);
+    const owner = qualified || precedingSite ? selectedMeasuredAction(starts, previous) : measuredSuccessor(starts, previous);
     if (!owner || owner !== selectedActionOrigin(frame)) return;
     const known = context.clinicalCache.measuredEntrance;
     if (known === undefined)
@@ -3008,8 +3017,10 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
   owner: AdviceFrame, first: number, boundary: number, following: AdviceFrame, positions?: string[]) {
   const marker = following.predicate.semanticClass === "withhold-administration"
     ? starts[boundary]?.find(d => d.sign?.type === "connector-sign")?.sign : undefined;
+  const entranceSign = context.clinicalCache.measuredEntrance?.previous;
   const local = context.clinicalCache.measuredEntrance?.following === following &&
-    canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
+    (entranceSign?.type === "prn-sign" || entranceSign?.type === "schedule-sign" || canPlanNativeUnification(context.deps)) &&
+    nativeDependencyOptions(context);
   const at = marker?.span.end ?? boundary;
   const held = marker || local ? starts[at]?.[0].sign?.synsem.valence.instructionWithholding : undefined;
   let target = held?.length === 1 && selectedActionOrigin(held[0].frame) === following ? held[0].target.when : undefined;
@@ -3360,12 +3371,14 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   const incoming = prn ? soleSequenceLink(starts[prn.span.end]) : extent?.previous;
   if (!incoming || procedure && !prn) return;
   const adjacent = incoming.type === "site-sign";
-  const link = adjacent ? undefined : incoming;
+  const qualified = incoming.type === "prn-sign" || incoming.type === "schedule-sign" ? incoming : undefined;
+  const link = adjacent || qualified ? undefined : incoming;
   const owner = prn && indicated ? indicated.owner : extent?.owner;
   if (!owner) return;
   const next = incoming.span.end;
   const end = link?.span.start ?? next;
-  const edge = link?.synsem.cont.instructionRelationMarkers![0].sourceRange;
+  const edge = qualified ? { start: context.tokens[end - 1].sourceEnd, end: context.tokens[next].sourceStart }
+    : link?.synsem.cont.instructionRelationMarkers![0].sourceRange;
   const priorEnd = edge?.start ?? owner.span.start;
   const source = owner.span.start;
   const head = starts[next]?.[0].sign, method = head?.synsem.head.method;
@@ -3483,7 +3496,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // A disjoint target can leave a coordinated prefix intact.
   // Its rejoined positions must prove the shared measured Route
   // independently of a match with the withholding predicate.
-  const disjointRoute = route && !choice && !restriction?.count;
+  const disjointRoute = !qualified && route && !choice && !restriction?.count;
   if (disjointRoute && (!planned || !restriction || !calendar?.rejoin || indicated)) return;
   if (phase && (!partition || !restriction.covered)) return;
   if (guarded && (!partition || !restriction.covered || !calendar?.rejoin)) return;
@@ -3517,6 +3530,12 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       } else if (left.span.start !== first || right.type !== "event-coordination-tail" ||
           left.type !== "event-complement-phrase" && left.type !== "event-coordination-phrase") return false;
     }
+    // The previous local cadence cannot supply this measured head.
+    // Keep its complete daughters on both sides until the actual
+    // independent link and the selected calendar have been witnessed.
+    if (qualified && left.span.start < next && right.span.end > next &&
+        (left.span.end !== next || !left.synsem.head.schedule || !left.synsem.head.method ||
+          qualified.type === "prn-sign" && !left.synsem.valence.prn || !right.synsem.cont.utterance)) return false;
     if (sharedOn && (left === sharedOn || right === sharedOn)) return false;
     // The Hold locally asks for its entire Time. Let all of its
     // daughters compete. Only when it leaves that local interval
@@ -3709,6 +3728,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   // them can rejoin. The preceding Site is still a single procedure.
   const joinedSite = complete && restriction && calendar?.whole ? bare : undefined;
   let shared = calendar?.rejoin || coordinated || instruction || localSite ? bare : undefined;
+  if (qualified && (!restriction || planned && (!sharedOn || !heldOn) || phase || guarded || indicated)) return;
   if ((disjointRoute || guarded) && (!bare || !sharedOn || !heldOn)) return;
   if (adjacent && (!bare || !shared || !sharedOn || !heldOn || indicated ||
       !site || site !== incoming.synsem.valence.site)) return;
@@ -3970,6 +3990,8 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
         // Follow only the native partition of this same Method, Amount
         // and ordered Time source. An independent neighbor cannot help.
         if (prefix && !prefix.owns(root, join.to)) return false;
+        if (qualified && (!v.temporal?.independentCadence || !v.site?.range ||
+            qualified.type === "prn-sign" && !equalStructuredValues(range, qualified.synsem.valence.prn?.sourceRange))) return false;
         if (choice && !ownsWeekdayChoice(u, join.to)) return false;
         let index = join.to;
         while (!choice) {

@@ -4668,8 +4668,24 @@ function timedMeasuredSite(sign: HpsgSign, amount: TextRange): boolean {
     head.schedule!.sourceRanges!.every(r => r.start >= amount.end && r.start >= site.end);
 }
 
+/** A Site and its independently signed cadence precede a different
+ * Method with its own measured Amount and Time. Neither schedule
+ * supplies a missing argument of its neighbor. */
+function independentlyScheduledActions(left: HpsgSynsem, right: HpsgSynsem, boundary: TextRange): boolean {
+  const site = left.valence.site?.range, temporal = left.valence.temporal;
+  const a = left.head.method?.sourceRange, b = right.head.method?.sourceRange;
+  return !!(a && b && site && a.end <= site.start && b.start >= boundary.end &&
+    temporal?.independentCadence && temporal.recurrenceRanges?.length && left.head.schedule &&
+    temporal.recurrenceRanges.every(r => r.start >= site.end && r.end <= boundary.start) &&
+    independentlyScheduledRecipient(right) && measuredAdministrationOwner(right));
+}
+
 function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   if (!administration(left) || !administration(right)) return false;
+  const initial = right.synsem.cont.utterance?.members[0];
+  if (initial && left.synsem.valence.temporal?.independentCadence &&
+      independentlyScheduledActions(left.synsem, initial.synsem,
+        { start: sourceRange(left).end, end: sourceRange(right).start })) return true;
   if (preparationSource(left.synsem) && recipientChoice(right.synsem.cont.utterance) ||
       timedSupport(right.synsem) && (recipientChoice(left.synsem.cont.utterance) ||
         coordinatedPreparation(left) === 1)) return true;
@@ -11378,9 +11394,11 @@ function join(
     if (source) connectiveSigns.set(connective, source);
   }
   if (connective.kind === "coordination" && connective.implicit && !connective.condition &&
-      prior.synsem.valence.prn && independentlyTimedProcedure(prior, next, connective.sourceRange)) {
+      (prior.synsem.valence.prn && independentlyTimedProcedure(prior, next, connective.sourceRange) ||
+        independentlyScheduledActions(prior.synsem, next.synsem, connective.sourceRange))) {
     const delimiter = connectiveSigns.get(connective);
-    if (delimiter && implicitCoordinationDelimiter(delimiter))
+    if (!delimiter) connective = { ...connective, kind: "independent" };
+    else if (implicitCoordinationDelimiter(delimiter))
       connective = selectedConnective(delimiter, { ...connective, kind: "independent" });
   }
   if (connective.kind === "sequence" || connective.kind === "independent") {
