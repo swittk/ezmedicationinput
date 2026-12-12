@@ -1003,6 +1003,39 @@ function relativeClockChoice(
   return preserveSelectedActionOrigin(action, { ...action, args });
 }
 
+/** A list of exact Clock points without its own recipient. All positions
+ * must belong to these daughters, including each point of a lexical list. */
+export function unboundClockPositions(s: HpsgSynsem): HpsgClockDaughter[] | undefined {
+  const temporal = s.valence.temporal, clocks = temporal?.clocks, times = s.head.schedule?.timeOfDay;
+  if (!clocks?.length || !times?.length || s.head.dose || s.head.method || s.cont.utterance ||
+      s.valence.instructionActions?.length || temporal?.eventAnchors?.length) return;
+  let at = 0;
+  for (const clock of clocks) {
+    if (clock.owner || clock.relation || clock.selectedScope === "procedure" ||
+        !clock.arguments?.length || clock.arguments.length !== clock.values.length) return;
+    for (let i = 0; i < clock.values.length; i++) {
+      const arg = clock.arguments[i];
+      if (!arg.span || arg.role !== AdviceArgumentRole.Time || arg.quantity ||
+          arg.relation && arg.relation !== AdviceRelation.On ||
+          arg.normalized !== clock.values[i] || clock.values[i] !== times[at++]) return;
+    }
+  }
+  return at === times.length ? clocks : undefined;
+}
+
+/** The selected OR joins two complete clock operands. A lexical list
+ * within either operand remains a conjunction. */
+export function clockPositionChoice(s: HpsgSynsem) {
+  const marker = s.cont.coordinationMarker;
+  if (marker?.coordination !== "disjunction" || marker.implicit || !marker.sourceRange) return;
+  const clocks = unboundClockPositions(s);
+  if (!clocks || s.valence.temporal?.coordinationRanges?.some(edge => edge.coordination === "disjunction")) return;
+  const link = marker.sourceRange;
+  const split = clocks.findIndex(point => link.end <= point.sourceRange.start);
+  if (split <= 0 || clocks[split - 1].sourceRange.end > link.start) return;
+  return { clocks, link, split };
+}
+
 /** A relative Clock discharges the unique selected head's Time valence.
  * Its actual argument remains the same across different binary associations. */
 export function bindSelectedRelativeClockDaughters(
