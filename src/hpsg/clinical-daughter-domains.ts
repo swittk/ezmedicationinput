@@ -287,12 +287,12 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       // dimension may scope over the entire coordination. Keep its own
       // lexical and phrasal readings on the agenda. A repeated local
       // bound (or weekday) belongs to the same slot as its predecessors.
-      if (time && marker && relation !== "sequence" && relation !== "independent") {
+      if (time && marker && (relation === "coordination" || relation === "alternative")) {
         const schedule = actual?.synsem.head.schedule;
         // A right-edge Course can close a complete coordination at
         // a phase boundary. It is not a daughter of the last dose.
-        if (actual && schedule?.duration && !bounded && !duration && relation !== "adjacent" &&
-            (partition || starts[actual.span.end]?.some(({ sign }) =>
+        if (actual && schedule?.duration && !bounded && !duration &&
+            (partition || opensMember(actual.span.end) || starts[actual.span.end]?.some(({ sign }) =>
               sign?.synsem.cont.instructionRelationMarkers?.[0].kind === AdviceRelation.Then &&
               opensMember(sign.span.end)))) member.groupBound = actual;
         else if (schedule && !(calendar && schedule.dayOfWeek || bounded && schedule.duration) ||
@@ -466,7 +466,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       else if (step && opensMember(sign.span.end))
         kind = !step.implicit ? "sequence" : link?.implicit ? "adjacent" : "independent";
       else continue;
-      if (kind === "sequence" || kind === "independent") {
+      if (kind === "sequence" || kind === "independent" || kind === "adjacent") {
         // Each independent operand establishes its own parallel slots.
         bounded = calendar = undefined;
         independentCadence = false;
@@ -475,7 +475,6 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       if (relation && kind !== relation) {
         if (kind !== "coordination" && kind !== "alternative" ||
             relation !== "coordination" && relation !== "alternative") {
-          if (kind === "adjacent" || relation === "adjacent") return;
           partition = true;
         }
         mixed = true;
@@ -493,7 +492,11 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
               a.polarity === AdvicePolarity.Negate))) return;
       }
       if (at === limit || !opensMember(at)) break;
-      if (relation && relation !== "adjacent") return;
+      if (relation && relation !== "adjacent") {
+        bounded = calendar = undefined;
+        independentCadence = false;
+        mixed = partition = true;
+      }
       relation = "adjacent";
       continue;
     }
@@ -524,7 +527,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     }
   }
   const phases = relation === "independent" || relation === "sequence";
-  if (!partition && ((phases || relation === "adjacent") && at < limit || members[members.length - 1].groupBound)) return;
+  if (!partition && ((phases || relation === "adjacent" && !unify) && at < limit || members[members.length - 1].groupBound)) return;
   // Keep every bracketing when links vary inside one coordination.
   if (partition && members.some((m, i) => m.antecedent || m.openSite ||
       m.link === "alternative" && members[i + 1]?.link === "coordination" ||
@@ -728,9 +731,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       const m = members[i];
       if (m.groupBound) bound = m.groupBound;
       m.sharedBound = bound;
-      if (m.link === "sequence" || m.link === "independent") {
+      if (m.link === "sequence" || m.link === "independent" || m.link === "adjacent") {
         m.programEnd = stop;
-        stop = m.marker!.span.start;
+        stop = m.marker?.span.start ?? m.start;
         bound = undefined;
       }
     }
@@ -849,7 +852,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         // select the continuation, or the complete prefix may do so.
         // Neither attachment is made here. Failure of the full source
         // proof releases both operands through ordinary chart rewind.
-        if (root && members[i].end === end && end < limit) {
+        if (root && members[i].end === end && end < limit && relation !== "adjacent") {
           domain.provisional = { signs: [root, local], supplies, discard() { domain.provisional = undefined; } };
           return;
         }
@@ -866,7 +869,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       }
       // An initial modifier selects the whole coordination. Its actual
       // scope and any surrounding instruction remain ordinary deductions.
-      if (begin && root) {
+      if ((begin || end < limit) && root) {
         domain.provisional = { signs: [root], supplies, discard() { domain.provisional = undefined; } };
         return;
       }
@@ -895,7 +898,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       const member = cells[start];
       return !!member && (!closed || !!member.openSite) && stop < member.end;
     }),
-    adjacent: !!closed && relation === "adjacent",
+    adjacent: !!closed && !partition && relation === "adjacent",
     admits(start: number, stop: number): boolean {
       if (stop <= begin || start >= end) return true;
       if (start < begin) return stop >= end;
@@ -908,7 +911,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (stop === member.end && !tails[start]) return !domain.provisional || !!member.openSite;
       if (start !== member.start && !tails[start]) return false;
       if (stop > end && targeted && start !== begin) return false;
-      if (mixed && !width) return stop >= end || !!tails[stop];
+      if (mixed && !width) return stop >= end || !!tails[stop] || cells[stop]?.link === "adjacent";
       if (tails[start]) {
         const operand = width && member.link === "alternative" ? member.programEnd! : member.end;
         return stop === operand || operand === end && stop > end;
@@ -936,6 +939,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         if (!closed && split > tail.start) return right.span.end <= tail.end;
         return left === tail.marker && right.span.end >= (closed ? tail.end : tail.time!.span.end);
       }
+      if (partition && cells[split]?.link === "adjacent" && cells[split]?.start === split)
+        return right.span.end >= cells[split]!.programEnd!;
       const next = tails[split];
       if (partition && next?.programEnd && right.span.end < next.programEnd) return false;
       if (next) return right.type === "utterance-coordination-tail" && right.span.end >= next.end &&
