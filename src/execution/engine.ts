@@ -3374,8 +3374,7 @@ function resolveAdministrationWindow(
         !getTimingOccurrenceCap(recurrence) && !readOccurrenceDurationRange(recurrence) &&
         !hasAuthoredQuantityRange(administration) && !hasLifetimeLimit(administration) && hasPeriodLimits(administration)) {
       const caps = executableQuantityCaps(administration, capContext);
-      if (caps.length && caps.every(cap => cap.periodUnit !== DurationUnit.Month && cap.periodUnit !== DurationUnit.Year))
-        explicitThrough = completion.explicitThrough;
+      if (caps.length) explicitThrough = completion.explicitThrough;
     }
     if (completion && !explicitThrough) {
       const fence = completion.point ? new Date(completion.end.getTime() + 1) : completion.end;
@@ -3535,6 +3534,10 @@ function firstExplicitOpening(
     if (event.length < 10 || !acceptDate && event.length === 10) return null;
     const opening = resolveRepeatBoundsPeriod({ calendarWindow: { start: event } },
       zone, event.length === 10 ? 0 : displacement).start;
+    // An independent visit may straddle the previous cutoff. Only the
+    // isolated visit traversal can select a suffix. The stage traversal
+    // still needs the first actual opening to advance a dependent phase.
+    if (visitFloor && opening && opening < visitFloor) continue;
     start = earlierDate(start, opening);
   }
   if (earliestPartial && start && earliestPartial <= start)
@@ -3584,8 +3587,13 @@ function independentAppointmentOpening(
       { possible: false, requireClock: true })?.[0];
     return visit ? new Date(occurrenceTime(visit)) : null;
   }
+  // Negative offsets already shift the opening. Positive delays are
+  // applied once by the dated reader, so compare in nominal time.
+  const floor = scope === "visit" && visitFloor
+    ? displacement > 0 ? new Date(visitFloor.getTime() - displacement) : visitFloor
+    : undefined;
   return firstExplicitOpening(events, zone, Math.min(0, displacement), false,
-    !displacement && !repeat?.anchors?.length && !repeat?.activityTiming?.length, visitFloor);
+    !displacement && !repeat?.anchors?.length && !repeat?.activityTiming?.length, floor);
 }
 
 /** A dated replacement owns its calendar opening and selected clock/weekday.
@@ -4179,7 +4187,8 @@ function* independentAppointments(
     for (let sourceIndex = 0; sourceIndex < next.administrations.length; sourceIndex++) {
       const member = next.administrations[sourceIndex];
       const opening = independentAppointmentOpening(member, timeZone, "visit", closed, options);
-      if (!opening || opening < closed) continue;
+      if (!opening || opening.getTime() + Math.max(0, getAdministrationOffsetMinutes(member) ?? 0) * 60000 <
+          closed.getTime()) continue;
       // An isolated visit can use the eligibility floor to read exact events.
       // Neither the floor nor the visit proves a predecessor's endpoint.
       const dated = resolveAdministrationWindow(member, next, nextStageIndex, anchor, opening, undefined,
@@ -4384,9 +4393,9 @@ interface SharedCycleCountAllowance extends CycleCountAllowance {
   rangeWitness?: { remaining: number; quantity: number; maximum: number; historyAfter: number; after?: number } | null;
 }
 interface CycleEventQuota extends CycleCountAllowance {
-  /** The acceptor alone can prove a dated rolling list exhausted. */
-  explicitThrough?: Date;
-  explicitExhausted?: true;
+  /** Only the rolling ledger can advance past blocked dated starts.
+   * A truncated search is not proof of the last source occurrence. */
+  dated?: { starts: readonly Occurrence[]; next: number; through: number; exhausted?: true };
   shared?: SharedCycleCountAllowance;
   /** Explicit-event uncertainty is checked after this phase's accepted plan. */
   explicitEventStatus?: ExplicitEventStatus;
@@ -4909,13 +4918,15 @@ function scheduleTreatmentRelativeCourse(
           // member is withheld. Rejected opportunities never spend a dose.
           // Resolve the proved finite list once with its original detail owner.
           // Offer one start at a time; an empty or clipped search never closes it.
-          const dated = member.explicitThrough ? scheduleDue(execution, { ...localOptions, limit }, detail) : undefined;
-          if (dated) quota.explicitThrough = member.explicitThrough;
-          let datedIndex = 0;
+          if (member.explicitThrough) quota.dated = {
+            starts: scheduleDue(execution, { ...localOptions, limit }, detail),
+            next: 0, through: member.explicitThrough.getTime()
+          };
           let remainingCandidates = limit;
           const emitNext = (after: Date) => {
             if (collect(undefined, key, original, quota)) return;
-            const next = dated ? dated[datedIndex++] : remainingCandidates-- > 0
+            const dated = quota.dated;
+            const next = dated ? dated.starts[dated.next++] : remainingCandidates-- > 0
               ? scheduleDue(execution, { ...localOptions, from: after, limit: 1 }, detail)[0] : undefined;
             if (next && (!effectiveEnd || Date.parse(occurrenceTime(next)) < effectiveEnd.getTime()))
               collect(occurrenceTime(next), key, original, quota,
@@ -4927,7 +4938,7 @@ function scheduleTreatmentRelativeCourse(
             // A condition-eligible candidate restarts the existing search
             // allowance even when a rolling cap withholds that opportunity.
             if (conditionEligible) remainingCandidates = limit;
-            if (accepted && (quota.explicitExhausted || cycleCountAllowance(quota).remaining === 0)) {
+            if (accepted && (quota.dated?.exhausted || cycleCountAllowance(quota).remaining === 0)) {
               const completion = completionAfterAcceptedAdministration(original, new Date(at), timeZone);
               if (!completion) {
                 // The authored fence still completes this window when the
@@ -5714,17 +5725,21 @@ function chronologicalCapAcceptor(
     }
     if (occurrence && !rollingOccurrence) policy.occurrenceUsed++;
     if (rollingOccurrence && policy.occurrenceTimes) policy.occurrenceTimes.push(at);
-    const through = event.quota.explicitThrough;
-    if (through && !event.quota.shared && !state.rangePlan && !memberRange) {
-      // The new start is irrevocable. If the most recent cap.max admitted
-      // starts are still inside an elapsed window at the LAST opportunity,
-      // that cap bars every intervening start too. Never advance heads into
-      // the future or backdate a successor after a later rejection.
-      if (at === through.getTime() || at < through.getTime() && caps.some(cap =>
-          cap.periodUnit !== DurationUnit.Month && cap.periodUnit !== DurationUnit.Year &&
-          state.times.length >= cap.max &&
-          state.times[state.times.length - cap.max] > quantityCapWindowStart(through, cap, zone)))
-        event.quota.explicitExhausted = true;
+    const dated = event.quota.dated;
+    if (dated && !event.quota.shared && !state.rangePlan && !memberRange) {
+      // This independent fixed list has no other admissions or prior history.
+      // Check actual candidate cutoffs, including month-end clamps. A rejected
+      // start spends nothing, so the same ledger still governs the next one.
+      // Settle at the last admission before queuing any later unrelated event.
+      let last = at;
+      while (last < dated.through && dated.next < dated.starts.length) {
+        const next = new Date(occurrenceTime(dated.starts[dated.next]));
+        if (!caps.some(cap => state.times.length >= cap.max &&
+            state.times[state.times.length - cap.max] > quantityCapWindowStart(next, cap, zone))) break;
+        last = next.getTime();
+        dated.next++;
+      }
+      if (last === dated.through) dated.exhausted = true;
     }
     return true;
   };
