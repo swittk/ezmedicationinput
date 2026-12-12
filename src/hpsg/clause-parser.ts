@@ -4464,14 +4464,14 @@ function terminalSupportTime(context: HpsgClauseContext, starts: LexicalBoundari
 /** A support whose Method opens after both overt recipients can be
  * joined as a whole to their complete prefix. Require its own Time on
  * the same free member, including any trailing warning, on the root. */
-function independentSupportTime(context: HpsgClauseContext, starts: LexicalBoundaries, after: number) {
+function independentSupportTime(context: HpsgClauseContext, starts: LexicalBoundaries, after: number, allowMultipleTimes = false) {
   for (let at = after; at < context.limit; at++) for (const { sign } of starts[at] ?? []) {
     if (sign?.type !== "method-sign" || !sign.synsem.head.method?.supportVerb) continue;
     const frame = sign.synsem.valence.instructionActions?.[0];
     if (!frame?.args.length || frame.args[0].role !== AdviceArgumentRole.Time) continue;
     // Multiple Time arguments can combine into a single narrower
     // schedule across this boundary. Keep that competition intact.
-    if (frame.args.length !== 1 || sign.synsem.valence.instructionActions!.length !== 1 ||
+    if ((!allowMultipleTimes && frame.args.length !== 1) || sign.synsem.valence.instructionActions!.length !== 1 ||
         frame.modality || frame.polarity || frame.force !== AdviceForce.Sequence ||
         frame.span.start !== sign.tokens[0].sourceStart ||
         !selectedActionOwnsMethod(frame, sign.synsem.head.method)) return;
@@ -4492,6 +4492,11 @@ function independentSupportTime(context: HpsgClauseContext, starts: LexicalBound
         selectedActionOwnsMethod(frame, s.head.method) && time.ownsSupport(s);
     };
     return {
+      // An exterior consumer can wait for this signed local Time domain.
+      // Leave complete crossings and both ways of building them intact.
+      overlapsUnclosed(start: number, end: number) {
+        return start < first && end > first && end <= time.stop && end < context.limit;
+      },
       joins(left: HpsgSign, right: HpsgSign) {
         if (left.span.start >= first || right.span.end <= first) return true;
         return !left.span.start && left.span.end === first && right.span.end === context.limit && owns(right);
@@ -5466,11 +5471,13 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       : undefined;
     if (!joint && entrance) {
       const connector = entrance;
+      const support = independentSupportTime(context, starts, right.end, true);
+
       return {
         after: right.end,
-        admits: () => true,
+        admits: (start: number, end: number) => !support?.overlapsUnclosed(start, end),
         admitsDaughters(left: HpsgSign, right: HpsgSign) {
-          return incident(left, right, connector);
+          return incident(left, right, connector) && !support?.overlapsUnclosed(left.span.start, right.span.end);
         },
         owns(root: HpsgSign) {
           // The established clinical comparator gives this maximum only
