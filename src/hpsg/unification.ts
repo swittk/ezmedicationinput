@@ -19,7 +19,7 @@ import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, complet
 import { selectedActionLink, measuredRepeatBinding, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureConjunction, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatCadence, endsInImmediateDoseGuard, ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationBeforeCadence, selectedPrnRepeatTime, intrinsicActionDirective, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationWithCadence, selectedPrnRepeatTime, intrinsicActionDirective, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -2424,13 +2424,11 @@ function dependentRepeatAmount(
     if (prior && prior.end <= last.span.start &&
         context.sourceText?.(prior.end, last.span.start).trim() === "") return undefined;
   }
-  // The earlier administration supplies the dose. A direct nominal
-  // inside a guarded Repeat cannot supply it again, even if a further
-  // action closes the Repeat before the administration combines.
-  // A following coordinated action can close after the Repeat.
-  // Its local indication still selects the earlier conjunct.
+  // The earlier administration supplies the dose. An indicated Repeat
+  // keeps its own nominal even when a later conjunct closes first.
   const indicated = synsem.valence.instructionConditionAntecedents?.length ||
-    synsem.valence.prn?.enabled && synsem.valence.temporal?.independentCadence;
+    synsem.valence.prn?.enabled && synsem.valence.temporal?.independentCadence ||
+    synsem.head.schedule?.when?.[0] === EventTiming.Immediate && synsem.valence.instructionCoordinations?.length;
   if (last && actions && dose?.unit && !dose.defaulted && dose.attachmentClass !== "procedure" &&
       (last.predicate.semanticClass === "repeat" || indicated)) {
     const range = primaryBinding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
@@ -2438,18 +2436,19 @@ function dependentRepeatAmount(
     if (range) for (let i = start; i < actions.length; i++) {
       const action = actions[i];
       if (action.predicate.semanticClass !== "repeat" || range.end > action.span.start ||
-          action.args[0]?.role !== AdviceArgumentRole.Object && action.args[0]?.role !== AdviceArgumentRole.Amount)
+          action.args.length && action.args[0].role !== AdviceArgumentRole.Object && action.args[0].role !== AdviceArgumentRole.Amount)
         continue;
       // The PRN interpretation of a measured Repeat is a standalone
       // administration only. Its own predicate cannot license the earlier Dose.
       const indication = synsem.valence.prn?.sourceRange;
       if (indication && postposedRepeatIndication(synsem, action, indication)) return undefined;
-      if (repeatIndicationBeforeCadence(synsem, action)) return undefined;
-      if (action === last && selectedPrnRepeatTime(last)) {
-        const target = last.span.start >= right.tokens[0].sourceStart ? right : left;
-        const selected = selectedRepeatAmount(last, target, context);
+      if (repeatIndicationWithCadence(synsem, action)) return undefined;
+      const time = selectedPrnRepeatTime(action);
+      if (time) {
+        const target = action.span.start >= right.tokens[0].sourceStart ? right : left;
+        const selected = selectedRepeatAmount(action, target, context, time);
         if (selected) return publishSelectedActionOccurrences(synsem, synsem.head.method,
-          actions.map(value => value === last ? selected : value));
+          actions.map(value => value === action ? selected : value));
       }
     }
   }
@@ -7363,6 +7362,15 @@ function completeSelectedProcedureCoordination(
     if (licensed)
       return { ...synsem, cont: { ...synsem.cont, coordinationMarker: undefined } };
   }
+  // An explicit conjunction can join the same dose and a dependent
+  // Repeat. Here there is no implicit Then to consume. Both selected
+  // complements and the connector must belong to these daughters.
+  if (anonymous && !marker!.implicit && administration === left && repeat && frame &&
+      actions?.length === 1 && selectedPrnRepeatTime(frame) && !dose.defaulted &&
+      dose.attachmentClass !== "procedure" && ranges?.length === 1 && synsem.head.dose === dose &&
+      frame.polarity !== AdvicePolarity.Negate && ranges[0].end <= boundary.start &&
+      boundary.end <= frame.span.start && frame.span.end === right.tokens[right.tokens.length - 1]?.sourceEnd)
+    return { ...synsem, cont: { ...synsem.cont, coordinationMarker: undefined } };
   const pause = b.cont.clinicalAdjunct?.treatmentPause;
   if (anonymous && marker!.implicit && administration === left &&
       !dose.defaulted && dose.attachmentClass !== "procedure" && ranges?.length === 1 &&
