@@ -901,7 +901,7 @@ function measuredPreparation(entries: Daughters[number], origin: AdviceFrame): b
  * Only the first position belongs inside the projecting directive. The
  * others need that whole head, including its measured preparation. */
 function directivePositions(context: HpsgClauseContext, starts: Daughters,
-  start: number, end: number, origin: AdviceFrame) {
+  start: number, end: number, origin: AdviceFrame, prepared: boolean) {
   if (end < context.limit - 1 || !origin.args.some(a => a.role === AdviceArgumentRole.Time)) return;
   let first: number | undefined, calendar: number | undefined, days = 0;
   for (let i = start + 1; i < end; i++) for (const { sign } of starts[i] ?? []) {
@@ -919,7 +919,9 @@ function directivePositions(context: HpsgClauseContext, starts: Daughters,
   // in every branch. Equal clock values do not merge disjoint weekday
   // choices. Conjunction still admits a shared schedule.
   const positions = calendarPositions(context, starts, calendar ?? first, {
-    requireDisjoint: true, allowExtension: true, administration: true, sharedGovernor: calendar !== undefined
+    requireDisjoint: true, allowExtension: true, administration: true, sharedGovernor: calendar !== undefined,
+    preparedTimes: prepared ? origin.args.filter(arg => arg.role === AdviceArgumentRole.Time && arg.span)
+      .map(arg => arg.span!) : undefined
   });
   // Shared conjunctions require the unrestricted directive chart.
   if (positions && !positions.shared && (positions.indication?.span.end ?? positions.duration?.span.end ?? positions.members[positions.members.length - 1].end) === end) return positions;
@@ -1060,7 +1062,7 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     while (end < limit && tokens[end - 1].sourceEnd < origin.span.end) end++;
     if (tokens[end - 1].sourceEnd !== origin.span.end) return;
     let choice: ReturnType<typeof selectedEventCoordination>;
-    if (selected.length) calendar = directivePositions(context, starts, start, end, origin);
+    if (selected.length) calendar = directivePositions(context, starts, start, end, origin, !!conjunction && !prefix);
     for (let i = start; i < end; i++) for (const { sign } of starts[i] ?? []) {
       if (!sign) continue;
       const { cont, valence, nonlocal } = sign.synsem;
@@ -1131,9 +1133,24 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
   const lo = new Int32Array(limit + 1), hi = new Int32Array(limit + 1);
   hi.fill(limit);
   const markers = new Map<HpsgSign, HpsgSign>();
+  let terminalReceiver: number | undefined;
   for (const member of selected) {
     const { start, end } = member;
-    lo.fill(start, start + 1, end);
+    // Once the selected Method has taken its local Site, either the
+    // recipient or the complete measured head may take each following
+    // adjunct. Both derivations retain the same explicit action edge.
+    let required = end;
+    if (member.conjunction && calendar && !prefix && member === selected[selected.length - 1]) {
+      terminalReceiver = start;
+      const site = member.origin.args.find(arg => arg.role === AdviceArgumentRole.Site)?.span;
+      if (site) for (let i = start + 1; i < end; i++) {
+        if (tokens[i - 1].sourceEnd === site.end) {
+          required = i;
+          break;
+        }
+      }
+    }
+    lo.fill(start, start + 1, required);
     hi.fill(end, start + 1, end);
     member.timed = selectedTimeIntervals(context, starts, member, lo, hi, markers);
     const event = member.choice;
@@ -1157,7 +1174,10 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     // Keep a complete coordination available before the indication.
     // Its final member can also take the indication locally.
     lo.fill(from, from + 1, calendar.members[i].end);
-    hi.fill(to, from, to);
+    // A prepared head can project the last position with its own
+    // trailing course bound or terminator. Its earlier positions still
+    // expose only whole local schedules to the projecting head.
+    hi.fill(terminalReceiver !== undefined && i === calendar.members.length - 1 ? limit : to, from, to);
   }
   // Defer unprojected occurrences only at the exterior boundary. Their
   // lexical signs remain live for all internal deductions. Require the
@@ -1192,7 +1212,12 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       // with a selected Site. If even that premise is absent no later
       // combination can witness this deferred lexical occurrence.
       if (origin.args.some(arg => (arg.role === AdviceArgumentRole.Destination ||
-          arg.role === AdviceArgumentRole.Site) && !arg.coding?.code)) return;
+          arg.role === AdviceArgumentRole.Site) && !arg.coding?.code)) {
+        // With a proved calendar, keep the whole bare preparation
+        // available to the recipient at the exterior boundary.
+        if (terminalReceiver !== undefined && selected[selected.length - 2].origin === origin) continue;
+        return;
+      }
       (deferred ??= new Set()).add(sign);
     }
   }
@@ -1209,10 +1234,11 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     admitsDaughters: deferred ? (left: HpsgSign, right: HpsgSign) =>
       !deferred.has(left) && !deferred.has(right) : undefined,
     deferred,
-    // The sole implicit terminator closes the final member's source.
-    // Let the utterance construction attach it to the complete body.
+    // The final calendar position may take the terminal delimiter
+    // either before or after the recipient shares its arguments.
     admitsStaged(start: number, end: number): boolean {
-      return admits(start, end) && (!terminal || end < limit || start === 0);
+      return admits(start, end) && (!terminal || end < limit || start === 0 ||
+        terminalReceiver !== undefined && !!calendar && start >= calendar.members[calendar.members.length - 2].end);
     },
     unrestricted(start: number, end: number): boolean {
       for (const member of selected) {

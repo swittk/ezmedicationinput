@@ -136,7 +136,8 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
  * head supplying their Amount. A shared directive still needs the same
  * calendar agreement and connective proof as a bare measured Method. */
 export function calendarPositions(context: HpsgClauseContext, starts: Daughters, start: number,
-  { requireDisjoint, allowExtension, administration, sharedGovernor, directAmount }: {
+  { requireDisjoint, allowExtension, administration, sharedGovernor, directAmount, preparedTimes }: {
+    preparedTimes?: readonly TextRange[];
     // A directive may instead inherit its Amount from a preparation.
     // The selected Time can then belong to a different action.
     directAmount?: HpsgDoseFeature;
@@ -237,9 +238,14 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
   if (!alternative && (requireDisjoint || extension)) {
     // If adjacent positions can share a schedule, they must compete
     // as a single head as well as independently measured members.
+    // The explicit consumer can select the projecting Time while
+    // later positions take it as a complete measured head. Each other
+    // Time has its own nominal. Reject competing lexical heads below.
+    const seed = members[0].timeRange;
+    const selected = preparedTimes?.some(range => range.start >= seed.start && range.end === seed.end);
     const projection = (m: typeof members[number]) => ({
       day: m.day, time: m.when ?? m.clock, event: m.when,
-      following: administration && directAmount && !indication ? m.link : undefined, timeEnd: m.timeRange.end,
+      following: administration && (directAmount || selected) && !indication ? m.link : undefined, timeEnd: m.timeRange.end,
       firstDay: m.dayRange.start, lastDay: m.dayRange.start,
       firstTime: m.timeRange.start, lastTime: m.timeRange.start
     });
