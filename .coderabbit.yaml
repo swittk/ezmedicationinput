@@ -164,6 +164,7 @@ reviews:
     # its assertions remain in the full local suite. Review the changed
     # FHIR production code within the single pass authorized in #6088.
     - "!test/review-fresh-graph-wording.spec.ts"
+    - "!test/selected-course-ownership.spec.ts"
   path_instructions:
     - path: "**/*"
       instructions: |
