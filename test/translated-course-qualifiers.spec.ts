@@ -97,3 +97,43 @@ for (const [value, wording, position] of [
     }
   });
 }
+
+for (const [wording, expected] of [
+  ["hours or minutes", "hours"],
+  ["hours/minutes", "hours"],
+  ["mg", "hours"],
+  ["hours (elapsed)", "hours (elapsed)"]
+] as const) {
+  it("checks all units on an appointment labeled " + wording, () => {
+    const end = { contextReference: { reference: "Appointment/dialysis", display: "Dialysis session" },
+      offsetDuration: { value: 2, unit: "h", code: "h", system: "http://unitsofmeasure.org",
+        _unit: translation(wording, "en-GB") } };
+    for (const { en, th } of labels({ step: [{ end, component: [tablet] }] })) {
+      expect(en).toContain("2 " + expected + " after Dialysis session");
+      expect(en).toContain("1 tablet");
+      expect(en).toContain("8:00");
+      expect(th).toContain("2 ชั่วโมง");
+      if (wording !== expected) expect(en).not.toContain(wording);
+    }
+  });
+}
+
+for (const [wording, expected] of [
+  ["ชั่วโมงที่ผ่านไป", "ชั่วโมงที่ผ่านไป"],
+  ["ชม.ตามเวลาจริง", "ชม.ตามเวลาจริง"],
+  ["ชั่วโมงหรือนาที", "ชั่วโมง"]
+] as const) {
+  it("checks localized unit wording before dialysis for " + wording, () => {
+    const end = { contextReference: { reference: "Appointment/dialysis", display: "Dialysis session" },
+      offsetDuration: { value: -2, unit: "h", code: "h", system: "http://unitsofmeasure.org",
+        _unit: translation(wording, "th-TH") } };
+    for (const { en, th } of labels({ step: [{ end, component: [tablet] }] })) {
+      expect(en).toContain("2 hours before Dialysis session");
+      expect(th).toContain("2 " + expected);
+      expect(th).toContain("ก่อน");
+      expect(th).toContain("08:00");
+      if (wording !== expected) expect(th).not.toContain(wording);
+      expect(en).not.toContain(wording);
+    }
+  });
+}

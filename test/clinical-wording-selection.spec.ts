@@ -502,3 +502,81 @@ describe("FULL621209 root advice-only clinical wording", () => {
     }
   });
 });
+
+describe("FULL6274849664 Release selected role safety boundary and locale", () => {
+  const fixtures: Array<{
+    id: string;
+    kind: "safety";
+    finding: "O01";
+    r6: FhirR6DosageInstruction;
+    options: import("../src").FormatOptions;
+    expected: { contains: string[]; absent?: string[]; once?: string[]; noAmounts: true };
+  }> = [
+    {
+      id: "O01-header-companion-safety",
+      finding: "O01",
+      kind: "safety",
+      r6: {"renderedInstruction": "Use the blue bottle", "_renderedInstruction": {"id": "header-translation", "extension": [{"url": "http://hl7.org/fhir/StructureDefinition/translation", "extension": [{"url": "lang", "valueCode": "th"}, {"url": "content", "valueString": "ใช้ขวดสีฟ้า"}]}]}, "safety": {"id": "course-safety", "_ifExceeded": {"id": "safety-translation", "extension": [{"url": "http://hl7.org/fhir/StructureDefinition/translation", "extension": [{"url": "lang", "valueCode": "th"}, {"url": "content", "valueString": "หากเกินขนาดให้ติดต่อคลินิก"}]}]}, "extension": [{"url": "urn:clinic:safety-owner", "valueString": "keep"}]}},
+      options: {"locale": "th", "realizationMode": "roundtrip"},
+      expected: {"contains": ["ใช้ขวดสีฟ้า", "หากเกินขนาดให้ติดต่อคลินิก"], "once": ["หากเกินขนาดให้ติดต่อคลินิก"], "noAmounts": true}
+    },
+    {
+      id: "O01-regional-safety-override",
+      finding: "O01",
+      kind: "safety",
+      r6: {"renderedInstruction": "Use the blue bottle", "_renderedInstruction": {"id": "header-translation", "extension": [{"url": "http://hl7.org/fhir/StructureDefinition/translation", "extension": [{"url": "lang", "valueCode": "th"}, {"url": "content", "valueString": "ใช้ขวดสีฟ้า"}]}]}, "safety": {"_ifExceeded": {"extension": [{"url": "http://hl7.org/fhir/StructureDefinition/translation", "extension": [{"url": "lang", "valueCode": "en-GB"}, {"url": "content", "valueString": "Contact the clinic if the limit is exceeded."}]}]}}},
+      options: {"locale": "en-US", "i18n": {"locale": "en-GB"}, "realizationMode": "roundtrip"},
+      expected: {"contains": ["Use the blue bottle", "Contact the clinic if the limit is exceeded"], "once": ["Contact the clinic if the limit is exceeded"], "noAmounts": true}
+    },
+    {
+      id: "O01-unmatched-safety-translation-control",
+      finding: "O01",
+      kind: "safety",
+      r6: {"renderedInstruction": "Use the blue bottle", "_renderedInstruction": {"id": "header-translation", "extension": [{"url": "http://hl7.org/fhir/StructureDefinition/translation", "extension": [{"url": "lang", "valueCode": "th"}, {"url": "content", "valueString": "ใช้ขวดสีฟ้า"}]}]}, "safety": {"_ifExceeded": {"extension": [{"url": "http://hl7.org/fhir/StructureDefinition/translation", "extension": [{"url": "lang", "valueCode": "ja"}, {"url": "content", "valueString": "上限を超えたら連絡"}]}]}}},
+      options: {"locale": "th", "realizationMode": "roundtrip"},
+      expected: {"contains": ["ใช้ขวดสีฟ้า"], "absent": ["上限を超えたら連絡"], "noAmounts": true}
+    },
+    {
+      id: "O01-empty-safety-companion-control",
+      finding: "O01",
+      kind: "safety",
+      r6: {"renderedInstruction": "Use the blue bottle", "_renderedInstruction": {"id": "header-translation", "extension": [{"url": "http://hl7.org/fhir/StructureDefinition/translation", "extension": [{"url": "lang", "valueCode": "th"}, {"url": "content", "valueString": "ใช้ขวดสีฟ้า"}]}]}, "safety": {"_ifExceeded": {"extension": [{"url": "http://hl7.org/fhir/StructureDefinition/translation", "extension": [{"url": "lang", "valueCode": "th"}, {"url": "content", "valueString": ""}]}]}}},
+      options: {"locale": "th", "realizationMode": "roundtrip"},
+      expected: {"contains": ["ใช้ขวดสีฟ้า"], "noAmounts": true}
+    }
+  ];
+  for (const fixture of fixtures) it(fixture.id, () => {
+    const originalFixture = structuredClone(fixture);
+    const source = structuredClone(fixture.r6);
+    const original = structuredClone(source);
+    const views = [
+      importCanonicalCourse(source),
+      structuredClone(toFhirR5Dosages(source)),
+      structuredClone(source)
+    ];
+    expect(source).toStrictEqual(original);
+    for (const input of views) {
+      const before = structuredClone(input);
+      const options = structuredClone(fixture.options);
+      const course = importCanonicalCourse(input);
+      const savedCourse = structuredClone(course);
+      for (const style of ["short", "long"] as const) {
+        const text = formatSig(input, style, options);
+        for (const part of fixture.expected.contains) expect(text).toContain(part);
+        for (const part of fixture.expected.absent ?? []) expect(text).not.toContain(part);
+        for (const part of fixture.expected.once ?? []) expect(text.split(part).length - 1).toBe(1);
+      }
+      const projected = projectCanonicalCourse(course);
+      expect(projected.fhirNext.safety).toStrictEqual(fixture.r6.safety);
+      expect(Object.keys(projected.fhirNext.safety!).indexOf("ifExceeded") !== -1)
+        .toBe(Object.keys(fixture.r6.safety!).indexOf("ifExceeded") !== -1);
+      expect(projected.fhirNext.safety!._ifExceeded).toStrictEqual(fixture.r6.safety!._ifExceeded);
+      for (const stage of course.stages) for (const member of stage.administrations)
+        expect(member.amounts?.length ?? 0).toBe(0);
+      expect(options).toStrictEqual(fixture.options);
+      expect(course).toStrictEqual(savedCourse);
+      expect(input).toStrictEqual(before);
+    }
+    expect(fixture).toStrictEqual(originalFixture);
+  });
+});
