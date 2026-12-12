@@ -8,7 +8,7 @@ it.each([
   ["Pour 1-2 mL into the cup", "1-2 mL", "cup", "en"],
   ["เท 3 มิลลิลิตรลงในถ้วย", "3 มิลลิลิตร", "ถ้วย", "th"]
 ])("selects a single measured argument and a separate destination in %s", (text, measure, vessel, locale) => {
-  const { valence } = parseClauseSign(text, { locale }).synsem;
+  const { valence } = parseClauseSign(text, { locale })!.synsem;
   const destination = valence.instructionActions![0].args.find(a => a.role === AdviceArgumentRole.Destination);
   expect(destination).toBeDefined();
   expect(valence.site?.destination).toBe(destination);
@@ -36,7 +36,7 @@ it("keeps the preparation vessel separate from the next administration and its e
   expect(unspecified.fhir[0].doseAndRate?.[0].doseQuantity?.value).toBe(3);
   const specified = parseSig(preparation + "apply to the wound twice daily");
   expect(specified.fhir.map(d => d.site?.text).filter(Boolean)).toEqual(["wound"]);
-  const palm = parseClauseSign("Pour 3 mL into the palm").synsem.valence.site;
+  const palm = parseClauseSign("Pour 3 mL into the palm")!.synsem.valence.site;
   expect(palm?.destination).toBeUndefined();
   expect(palm?.actionOwner).toBeDefined();
   expect(parseSig("Pour 3 mL into the palm").fhir[0].site?.text).toBe("palm");
@@ -84,7 +84,7 @@ it.each(["บนฝ่ามือ", "ที่ฝ่ามือ", "บนม�
     const member = members[0];
     expect(member.syntax?.site).toBeUndefined();
     expect(member.schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
-    expect(member.amounts[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(member.amounts![0].quantity).toMatchObject({ value: 2, unit: "mL" });
     const actions = member.syntax!.instructionGraph!.actions;
     expect(actions.map(a => a.predicate.lemma)).toEqual(["pour", "wash"]);
     const arg = actions[0].args[0];
@@ -100,7 +100,7 @@ it("retains the later treatment Site when transfer selects a governed anatomical
     const member = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations[0];
     expect(member.syntax?.site?.text).toBe("arm");
     expect(member.schedule?.recurrence?.frequency).toBe(2);
-    expect(member.amounts[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(member.amounts![0].quantity).toMatchObject({ value: 2, unit: "mL" });
     expect(member.syntax?.instructionGraph?.actions[1].args).toContainEqual(
       expect.objectContaining({ role: "destination", text: "บนฝ่ามือ" }));
   }

@@ -68,7 +68,7 @@ it.each([
     const members = importCanonicalCourse(input).stages[0].administrations;
     expect(members).toHaveLength(1);
     const member = members[0];
-    expect(member.amounts[0].quantity).toMatchObject({ value: 3, unit: "mL" });
+    expect(member.amounts![0].quantity).toMatchObject({ value: 3, unit: "mL" });
     expect(member.schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
     const actions = member.syntax!.instructionGraph!.actions;
     expect(actions).toMatchObject([
@@ -91,7 +91,7 @@ it("retains the measured morning and evening use before a distinct wound applica
   for (const view of views(source)) {
     const course = importCanonicalCourse(JSON.parse(JSON.stringify(view)));
     const member = course.stages[0].administrations[0];
-    expect(member.amounts[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(member.amounts![0].quantity).toMatchObject({ value: 2, unit: "mL" });
     expect(member.schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
     expect(member.syntax?.instructionGraph?.actions[1].args[0]).toMatchObject({ role: "destination", text: "ฝ่ามือ" });
   }
@@ -134,14 +134,15 @@ it.each([
     durationValue: 7, durationUnit: FhirPeriodUnit.Day };
   for (const view of views(source)) {
     const dosage = JSON.parse(JSON.stringify(view));
-    const members = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    const members = [];
+    for (const stage of importCanonicalCourse(dosage).stages) members.push(...stage.administrations);
     expect(members).toHaveLength(2);
     expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
     expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
     expect(() => calculateTotalUnits({ ...week, dosage }))
       .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
     for (const [index, member] of members.entries()) {
-      expect(member.amounts[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+      expect(member.amounts![0].quantity).toMatchObject({ value: 2, unit: "mL" });
       expect(member.schedule?.recurrence).toMatchObject({ anchors: [events[index]], dayOfWeek: weekdays });
       const actions = member.syntax!.instructionGraph!.actions;
       expect(actions.map(a => a.predicate.lemma)).toEqual(["shake", "pour", "rub", "apply"]);
@@ -153,6 +154,120 @@ it.each([
       const day = weekdays[0] === "wed" ? "06" : "05";
       const time = events[index] === "MORN" ? "08:00" : "22:00";
       expect(nextDueDoses(dosage, { ...query, limit: 1 })).toEqual([`2027-01-${day}T${time}:00+00:00`]);
+    }
+  }
+});
+
+it.each([
+  ["arm", "in the morning on Monday and at bedtime on Friday", ["04T08:00", "08T22:00"], false],
+  ["wound", "at 08:00 on Monday and at 20:00 on Friday", ["04T08:00", "08T20:00"], false],
+  ["wound", "in the morning on Monday or at bedtime on Friday", ["04T08:00", "08T22:00"], true],
+  ["wound", "in the morning on Monday and at bedtime on Friday and in the evening on Sunday",
+    ["04T08:00", "08T22:00", "10T18:00"], false]
+] as const)("projects a shared preparation to the %s for %s", (site, tail, due, exclusive) => {
+  const source = "Shake well. Pour 2 mL into the palm. Rub hands together, then apply to the " + site + " " + tail + ".";
+  const from = "2027-01-04T00:00:00Z";
+  const week = { from, orderedAt: from, timeZone: "UTC", eventClock: { MORN: "08:00", HS: "22:00", EVE: "18:00" },
+    durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  const times = due.map(t => "2027-01-" + t + ":00+00:00");
+  for (const view of views(source)) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const members = [];
+    for (const stage of importCanonicalCourse(dosage).stages) members.push(...stage.administrations);
+    expect(members).toHaveLength(due.length);
+    if (exclusive) {
+      expect(() => calculateTotalUnits({ ...week, dosage }))
+        .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+      expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+      expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+    } else {
+      expect(nextDueDoses(dosage, { ...week, limit: times.length })).toEqual(times);
+      expect(calculateTotalUnits({ ...week, dosage })).toMatchObject({ totalUnits: times.length * 2, unit: "mL" });
+    }
+    for (const [index, member] of members.entries()) {
+      expect(member.amounts![0].quantity).toMatchObject({ value: 2, unit: "mL" });
+      expect(member.syntax?.site?.text).toBe(site);
+      const actions = member.syntax!.instructionGraph!.actions;
+      expect(actions.map(a => a.predicate.lemma)).toEqual(["shake", "pour", "rub", "apply"]);
+      expect(actions[1].args[0]).toMatchObject({ role: "destination", text: "the palm" });
+      expect(actions[2].args[0]).toMatchObject({ role: "site", text: "hands" });
+      expect(actions[3].args[0]).toMatchObject({ role: "site", text: "the " + site });
+      if (!exclusive) continue;
+      const choice = member.choice!;
+      const query = { ...week, alternativeChoices: { [choice.groupId]: choice.branchId } };
+      expect(nextDueDoses(dosage, { ...query, limit: 1 })).toEqual([times[index]]);
+      expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 2, unit: "mL" });
+    }
+  }
+});
+
+it.each(["2 g to the arm", "to the arm 2 g"])("keeps a final cadence with its own application amount in %s", phrase => {
+  const source = "Pour 1 mL into the palm, rub hands together, then apply " + phrase + " twice daily.";
+  const from = "2027-01-04T00:00:00Z";
+  const query = { from, orderedAt: from, timeZone: "UTC", durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  for (const view of views(source)) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const members = [];
+    for (const stage of importCanonicalCourse(dosage).stages) members.push(...stage.administrations);
+    expect(members).toHaveLength(1);
+    const member = members[0];
+    expect(member.amounts![0].quantity).toMatchObject({ value: 2, unit: "g" });
+    expect(member.syntax?.site?.text).toBe("arm");
+    const actions = member.syntax!.instructionGraph!.actions;
+    expect(actions.map(a => a.predicate.lemma)).toEqual(["pour", "rub"]);
+    const transfer = actions[0].args.find(a => a.role === "amount")!;
+    expect(source.slice(transfer.span!.start, transfer.span!.end)).toBe("1 mL");
+    expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: 28, unit: "g" });
+    expect(nextDueDoses(dosage, { ...query, limit: 2 })).toEqual([
+      "2027-01-04T08:00:00+00:00", "2027-01-04T20:00:00+00:00"
+    ]);
+  }
+});
+
+it.each([
+  ["Dissolve 1 tablet in water, then drink twice daily.", 14, "tab"],
+  ["เขย่าขวด แล้วกิน 1 เม็ดวันละ 2 ครั้ง", 14, "tab"],
+  ["Shake well. Pour 2 mL into the palm. Rub hands together, then apply to the wound every 8 hours.", 42, "mL"]
+] as const)("retains the authored recurrence in %s", (source, totalUnits, unit) => {
+  const from = "2027-01-04T00:00:00Z";
+  for (const view of views(source)) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    expect(calculateTotalUnits({ dosage, from, orderedAt: from, timeZone: "UTC",
+      durationValue: 7, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits, unit });
+  }
+});
+
+it.each([
+  ["in the morning or at bedtime, hold the morning dose on Tuesday", [12, 14],
+    [["04T08:00", "06T08:00"], ["04T22:00", "05T22:00"]]],
+  ["in the morning or at bedtime on Tuesdays and Thursdays, hold the morning dose on Tuesday", [2, 4],
+    [["07T08:00", "14T08:00"], ["05T22:00", "07T22:00"]]],
+  ["at bedtime or in the morning, hold the morning dose on Friday", [14, 12],
+    [["04T22:00", "05T22:00"], ["04T08:00", "05T08:00"]]]
+] as const)("keeps the prepared amount and withholds only the selected alternative for %s", (tail, totals, due) => {
+  const source = "Shake well. Pour 2 mL into the palm. Rub hands together, then apply to the wound " + tail + ".";
+  const from = "2027-01-04T00:00:00Z";
+  const week = { from, orderedAt: from, timeZone: "UTC", eventClock: { MORN: "08:00", HS: "22:00" },
+    durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  for (const view of views(source)) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const members = [];
+    for (const stage of importCanonicalCourse(dosage).stages) members.push(...stage.administrations);
+    expect(members).toHaveLength(2);
+    expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+    expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+    expect(() => calculateTotalUnits({ ...week, dosage }))
+      .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    for (const [index, member] of members.entries()) {
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+      const actions = member.syntax!.instructionGraph!.actions;
+      expect(actions.slice(0, 4).map(a => a.predicate.lemma)).toEqual(["shake", "pour", "rub", "apply"]);
+      expect(actions[1].args.some(a => a.text === "the palm")).toBe(true);
+      expect(actions[3].args.some(a => a.text === "the wound")).toBe(true);
+      const choice = member.choice!;
+      const query = { ...week, alternativeChoices: { [choice.groupId]: choice.branchId } };
+      expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: totals[index], unit: "mL" });
+      expect(nextDueDoses(dosage, { ...query, limit: 2 })).toEqual(due[index].map(t => "2027-01-" + t + ":00+00:00"));
     }
   }
 });

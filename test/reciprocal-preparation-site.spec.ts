@@ -51,3 +51,17 @@ it("keeps explicit application doses at the same site and a distinct treatment r
     }
   }
 });
+
+it.each(["arm", "left arm", "face"])("uses the explicitly governed %s as the distinct application Site", target => {
+  const parsed = parseSig(beginning + "to the " + target + " twice daily.");
+  for (const input of inputs(parsed)) {
+    const members = [];
+    for (const stage of importCanonicalCourse(input).stages) members.push(...stage.administrations);
+    expect(members).toHaveLength(1);
+    expect(members[0].syntax?.site?.text).toBe(target);
+    expect(members[0].syntax?.instructionGraph?.actions.map(a => a.predicate.lemma)).toEqual(["pour", "rub", "apply"]);
+    expect(members[0].syntax?.instructionGraph?.actions[1].args[0]).toMatchObject({ role: "site", text: "hands" });
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 14, unit: "mL", quantityKind: "scheduled" });
+  }
+});

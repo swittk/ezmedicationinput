@@ -20,7 +20,7 @@ it.each([
     const members = importCanonicalCourse(input).stages[0].administrations;
     expect(members).toHaveLength(1);
     const member = members[0];
-    expect(member.amounts[0]).toMatchObject(quantityKind === "scheduled" ? { quantity: { value: 2, unit: "mL" } }
+    expect(member.amounts![0]).toMatchObject(quantityKind === "scheduled" ? { quantity: { value: 2, unit: "mL" } }
       : { range: { low: { value: 1, unit: "mL" }, high: { value: 2, unit: "mL" } } });
     expect(member.schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
     const actions = member.syntax!.instructionGraph!.actions;
@@ -38,15 +38,17 @@ it.each([
 
 it("preserves a separately measured application with its own timing", () => {
   for (const input of views("Use 2 mL each morning. Apply 3 mL to the wound every evening.")) {
-    const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
-    expect(members.map(m => [m.amounts[0].quantity?.value, m.schedule?.recurrence?.anchors]))
+    const members = [];
+    for (const stage of importCanonicalCourse(input).stages) members.push(...stage.administrations);
+    expect(members.map(m => [m.amounts![0].quantity?.value, m.schedule?.recurrence?.anchors]))
       .toEqual([[2, ["MORN"]], [3, ["EVE"]]]);
   }
 });
 
 it("keeps a later frequency off the earlier timed amount", () => {
   for (const input of views("ใช้ 2 มล. เช้าเย็น เขย่าขวดก่อนใช้ ทาที่แขนวันละ 3 ครั้ง")) {
-    const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+    const members = [];
+    for (const stage of importCanonicalCourse(input).stages) members.push(...stage.administrations);
     const repeated = members.find(m => m.schedule?.recurrence?.frequency === 3);
     expect(repeated).toBeDefined();
     expect(repeated?.amounts?.[0]?.quantity?.value).not.toBe(2);
@@ -68,9 +70,10 @@ it.each([
     durationValue: 7, durationUnit: FhirPeriodUnit.Day };
   for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
     const input = JSON.parse(JSON.stringify(view));
-    const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+    const members = [];
+    for (const stage of importCanonicalCourse(input).stages) members.push(...stage.administrations);
     expect(members).toHaveLength(1);
-    expect(members[0].amounts[0].quantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(members[0].amounts![0].quantity).toMatchObject({ value: 2, unit: "mL" });
     const actions = members[0].syntax!.instructionGraph!.actions;
     const transfer = actions[actions.length - 2], application = actions[actions.length - 1];
     expect(transfer.predicate.lemma).toBe("pour");
@@ -90,7 +93,8 @@ it.each([
 
 it("preserves an application frequency following a transfer", () => {
   for (const view of views("ใช้ 2 มล. เช้าเย็น เทลงบนฝ่ามือ แล้วทาที่แผลวันละ 3 ครั้ง")) {
-    const members = importCanonicalCourse(view).stages.flatMap(s => s.administrations);
+    const members = [];
+    for (const stage of importCanonicalCourse(view).stages) members.push(...stage.administrations);
     expect(members).toHaveLength(2);
     expect(members[0].schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
     expect(members[1].schedule?.recurrence?.frequency).toBe(3);
