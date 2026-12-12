@@ -4644,15 +4644,49 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     }
     return port?.span ? port : undefined;
   };
-  for (let i = 1; i < inventory.length; i++) {
-    const a = selectedActionOrigin(inventory[i - 1].frame), b = selectedActionOrigin(inventory[i].frame);
-    const first = nominal(a), second = nominal(b);
+  let precedingNominal = -1;
+  for (let i = 0; i < inventory.length; i++) {
+    const b = selectedActionOrigin(inventory[i].frame), second = nominal(b);
+    if (!second) continue;
+    const leftIndex = precedingNominal;
+    precedingNominal = i;
+    if (leftIndex < 0) continue;
+    const a = selectedActionOrigin(inventory[leftIndex].frame), first = nominal(a);
     if (a === b || !first?.span || !second?.span || first.role !== second.role ||
         first.relation !== second.relation || a.span.end >= b.span.start ||
         equalStructuredValues(first.coding, second.coding) && first.conceptId === second.conceptId) continue;
     const left = tokenSpanForSource(context, a.span), right = tokenSpanForSource(context, b.span);
     if (!left || !right || !left.start || right.start >= limit || left.end >= right.start) continue;
-    const marker = starts[left.end]?.find(({ sign }) => sign?.type === "connector-sign" &&
+    const terminals: HpsgSign[] = [];
+    let boundary = left.end;
+    // Follow the actual local Event daughters to the coordinating
+    // source boundary; do not equate a matched word with an owned scope.
+    if (boundary < right.start - 1) {
+      for (const { sign } of starts[boundary] ?? []) {
+        if (sign?.synsem.cont.eventSyntax?.kind === "phrase" && sign.span.end === right.start - 1)
+          terminals.push(sign);
+      }
+      if (terminals.length) boundary = right.start - 1;
+    }
+    if (leftIndex !== i - 1) {
+      if (!terminals.length) continue;
+      const start = tokens[left.end].sourceStart, end = tokens[boundary - 1].sourceEnd;
+      let observed = true;
+      // An event's nominal can also be a bare directive lexical view.
+      // Keep it as an observable alternative, but the selected local
+      // bridge may carry that source without a separate directive.
+      for (let skipped = leftIndex + 1; skipped < i; skipped++) {
+        const frame = inventory[skipped].frame, span = tokenSpanForSource(context, frame.span);
+        if (!span || frame.span.start < start || frame.span.end > end || frame.args.length ||
+            frame.polarity || frame.modality || !starts[span.start]?.some(({sign}) =>
+              sign?.span.end === span.end && sign.synsem.cont.eventSyntax?.kind === "nominal")) {
+          observed = false;
+          break;
+        }
+      }
+      if (!observed) continue;
+    }
+    const marker = starts[boundary]?.find(({ sign }) => sign?.type === "connector-sign" &&
       sign.span.end === right.start &&
       (sign.synsem.cont.coordinationMarker?.coordination === "conjunction" ||
        sign.synsem.cont.coordinationMarker?.coordination === "disjunction") &&
@@ -4663,7 +4697,20 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     let crossing = false;
     for (let start = left.start; start < marker.span.start && !crossing; start++) {
       for (const { sign } of starts[start] ?? []) {
-        if (sign?.span.end && sign.span.end > marker.span.start) { crossing = true; break; }
+        if (!sign || sign.span.end <= marker.span.start) continue;
+        const {head, valence, cont, nonlocal} = sign.synsem;
+        // A raw source fallback for the exact Event+link does not by
+        // itself provide a grammatical scope port. Retain it in the
+        // ordinary chart; this proof still requires the typed Event
+        // and the original coordinated owners in the selected root.
+        if (terminals.length && start === left.end && sign.span.end === marker.span.end &&
+            sign.type === "instruction-sign" && valence.patientInstruction?.text &&
+            Object.keys(valence).every(k => k === "patientInstruction") &&
+            Object.keys(valence.patientInstruction).every(k => k === "text") &&
+            Object.keys(head).length === 0 && Object.keys(cont).every(k => k === "clauseKind") &&
+            !nonlocal?.scopeRequirements?.length && !sign.warnings?.length) continue;
+        crossing = true;
+        break;
       }
     }
     if (crossing) continue;
@@ -4676,7 +4723,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     const priorLink = starts[left.start - 1]?.find(({ sign }) => sign?.type === "connector-sign" &&
       sign.span.end === left.start && sign.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
       !sign.synsem.cont.coordinationMarker.implicit)?.sign;
-    if (priorLink) for (let j = i - 2; j >= 0; j--) {
+    if (priorLink) for (let j = leftIndex - 1; j >= 0; j--) {
       const owner = selectedActionOrigin(inventory[j].frame);
       if (owner.force !== AdviceForce.Sequence || owner.polarity || owner.modality) break;
       if (!owner.args.length || !owner.args.some(arg => arg.span)) continue;
@@ -4716,7 +4763,21 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
           if (frames?.some(frame => matches(frame, a, first))) aMember = j;
           if (frames?.some(frame => matches(frame, b, second))) bMember = j;
         }
-        if (aMember < 0 || bMember <= aMember || !value.links.some(l => l.from === aMember && l.to === bMember &&
+        if (aMember < 0 || bMember <= aMember) return false;
+        if (terminals.length) {
+          const selected = value.members[aMember].synsem;
+          const sourceStart = tokens[left.end].sourceStart, sourceEnd = tokens[boundary - 1].sourceEnd;
+          // This dependent alternative remains observable: the native
+          // action must own its Event, rather than borrowing a different
+          // member's qualifying cadence, condition or schedule.
+          if (!selected.cont.eventSelections?.some(event => event.owner &&
+              selectedActionOrigin(event.owner) === a && event.source.start >= sourceStart &&
+              event.source.end === sourceEnd) &&
+              !selected.valence.instructionActions?.some(action => selectedActionOrigin(action) === a &&
+                action.args.some(arg => (arg.role === AdviceArgumentRole.Time || arg.role === AdviceArgumentRole.Activity) &&
+                  !!arg.span && arg.span.start >= sourceStart && arg.span.end === sourceEnd))) return false;
+        }
+        if (!value.links.some(l => l.from === aMember && l.to === bMember &&
           l.kind === (alternative ? "alternative" : "coordination") && !l.implicit && !l.condition &&
           l.sourceRange.start === tokens[cut].sourceStart && l.sourceRange.end === tokens[body - 1].sourceEnd)) return false;
         if (!alternative) return true;
@@ -4725,7 +4786,22 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
             firstChoice.branchId === secondChoice.branchId) return false;
         // The two linked native choices are separate. A third or correlated
         // branch is still an outside observer and needs the complete chart.
-        return value.members.every((member, index) => !member.choice || index === aMember || index === bMember);
+        for (let index = 0; index < value.members.length; index++) {
+          const member = value.members[index], choice = member.choice;
+          if (!choice || index === aMember || index === bMember) continue;
+          // The actual preceding conjunct can observe the first OR
+          // branch without forming a third branch. Require the original
+          // source link, occupied native Action and shared branch identity.
+          if (!priorLink || index !== aMember - 1 || choice.groupId !== firstChoice.groupId ||
+              choice.branchId !== firstChoice.branchId || member.phase !== value.members[aMember].phase ||
+              !member.synsem.valence.instructionActions?.some(frame =>
+                frame.span.start < tokens[priorLink.span.start].sourceStart) ||
+              !value.links.some(link => link.kind === "coordination" && !link.implicit && !link.condition &&
+                link.from === index && link.to === aMember &&
+                link.sourceRange.start === tokens[priorLink.span.start].sourceStart &&
+                link.sourceRange.end === tokens[priorLink.span.end - 1].sourceEnd)) return false;
+        }
+        return true;
       }
     };
     return withEarlierNativeSequencePrefix(context, starts, closureStart + 1, native);
