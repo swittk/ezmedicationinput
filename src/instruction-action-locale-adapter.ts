@@ -512,6 +512,15 @@ function siteRelationObject(input: InstructionActionRealizationInput): string | 
   if (site && (input.theme || container && !selectedContainer?.relation &&
       input.definition?.realizer === "object-duration"))
     return joinLocalizedTokens(input.locale, [input.theme ?? container, instructionSiteRelation(input), site]);
+  // A second, unclassified place qualifies the direct object. It has
+  // no registered Site label. Keep its own governor and authored text.
+  if (!site && !container && input.theme && input.frame.args.length > 1) {
+    const first = input.frame.args[0], place = input.frame.args[1];
+    if (!first.relation && (first.role === AdviceArgumentRole.Object || first.role === AdviceArgumentRole.Theme) &&
+        place.role === AdviceArgumentRole.Object && relationHasSemanticClass(place.relation, "locative") &&
+        !place.coding && !place.codings?.length && !place.quantity && !place.conceptId && !place.i18n && place.text)
+      return joinLocalizedTokens(input.locale, [input.theme, instructionSiteRelation(input, place), place.text]);
+  }
   const object = site ?? input.theme ?? container;
   const target = site === undefined && input.theme === undefined ? selectedContainer : undefined;
   return object ? joinLocalizedTokens(input.locale, [instructionSiteRelation(input, target), object]) : undefined;

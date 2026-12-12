@@ -4262,9 +4262,15 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   else if (c.accompaniment) pushArgument(args, c.accompaniment);
   else if (c.relationTimes) for (const time of c.relationTimes) pushArgument(args, time);
   else if (relIndex >= 0 && relIndex < semanticEnd) {
+    // The actual Time daughters were selected above. With a direct
+    // Object, a locative can introduce a second opaque noun. Its
+    // preposition alone cannot supply a Time or a coded anatomy.
+    const object = args[0]?.role === AdviceArgumentRole.Object || args[0]?.role === AdviceArgumentRole.Theme;
     const role = relationHasGrammarFeature(relation, "activityFallback") &&
       resolveMedicationInstructionAction(key(parts[relIndex + 1]), options)
-        ? AdviceArgumentRole.Activity : preferredRinseRole(relation);
+        ? AdviceArgumentRole.Activity
+        : object && !c.duration && relationHasSemanticClass(relation, "locative")
+          ? AdviceArgumentRole.Object : preferredRinseRole(relation);
     const target = argumentFromParts(parts, relIndex + 1, Math.min(c.relationTargetEnd, semanticEnd),
       input, role, options);
     pushArgument(args, governedActionComplement(target, relation,
@@ -5246,6 +5252,24 @@ const ACTION_MODAL_DIRECTIVE_LEADS = new Set(
   ACTION_DIRECTIVE_PREFIXES.filter(prefix => prefix.modality).map(prefix => prefix.parts[0])
 );
 
+// Lexical admission consults only declarations. Construct the argument
+// once in its governor, after the full extent has been selected.
+// A registered site or advice term blocks an opaque reading but cannot
+// substitute for a medication concept's declared participant role.
+function declaredNominalRole(
+  parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions
+): AdviceArgumentRole | null | undefined {
+  const text = sourceFor(parts, start, end, input);
+  const canonical = canonicalTokenRange(parts, start, end);
+  const head = resolveMedicationInstructionConcept(text, options) ??
+    (text !== canonical ? resolveMedicationInstructionConcept(canonical, options) : undefined);
+  if (head) return head.role;
+  const site = normalizeBodySiteKey(text);
+  if (lookupBodySiteDefinition(options?.siteCodeMap, site) || DEFAULT_BODY_SITE_SNOMED[site] ||
+      resolveAdviceNominalArgument(canonical, text)) return null;
+  return undefined;
+}
+
 /** A nominal governor does not turn an objectless relational complement
  * into a separate imperative merely because its noun also names an action. */
 function actionCandidateIsNominalComplement(
@@ -5256,8 +5280,39 @@ function actionCandidateIsNominalComplement(
   argumentStart = index,
   input?: string,
   end = parts.length,
-  actionStart?: number
+  actionStart?: number,
+  candidateEnd?: number
 ): boolean {
+  // A procedural Object can carry a compound location whose internal
+  // word also names an Action. Preserve the whole argument at this head.
+  // An independent measured command, a known Site or an explicit link
+  // retains its own boundary. The other lexical head remains available.
+  if (input !== undefined && candidateEnd !== undefined && governor?.procedural &&
+      index >= argumentStart + 3 && parts[index - 1].sourceEnd === parts[index].sourceStart) {
+    for (let i = index - 1; i > argumentStart; i--) {
+      const token = key(parts[i]);
+      const relation = resolveActionRelationSurface(token);
+      if (relation) {
+        if (i + 1 === index || !relationHasSemanticClass(relation, "locative") ||
+            actionDirectiveLicenseAt(parts, index) ||
+            explicitDoseLexicalEnd(parts, candidateEnd, options, end) !== undefined) break;
+        if (declaredNominalRole(parts, i + 1, index, input, options) !== undefined) break;
+        const object = declaredNominalRole(parts, argumentStart, i, input, options);
+        if (object !== undefined) {
+          if (object === AdviceArgumentRole.Object || object === AdviceArgumentRole.Theme) return true;
+          break;
+        }
+        for (let k = argumentStart; k < i; k++) {
+          if (parts[k].kind !== LexKind.Word || getPrimarySiteMeaningCandidate(parts[k]) ||
+              hasEventTimingMeaning(parts[k]) || ACTION_COORDINATION_CONNECTORS.has(key(parts[k]))) return false;
+        }
+        return true;
+      }
+      if (parts[i].kind !== LexKind.Word || parts[i].sourceEnd !== parts[i + 1].sourceStart ||
+          getPrimarySiteMeaningCandidate(parts[i]) || hasEventTimingMeaning(parts[i]) ||
+          ACTION_SEQUENCE_MARKERS.has(token) || coordinationConnectorKind(token) !== "unknown") break;
+    }
+  }
   // The direct nominal's article needs a head. A word that also names
   // a procedure can fill this slot before a boundary or a governed
   // relation. A fresh directive or a head taking its own amount cannot.
@@ -6700,19 +6755,12 @@ function measuredMediumChoice(
     const member = members[i], start = i ? member.start : noun;
     if (start >= member.end || i && coordinationConnectorKind(member.connector) !== "disjunction") return false;
     if (hasEventTimingMeaning(parts[start]) || eventTimingExpressionAt(parts, start)) return false;
-    // Admission consults declarations and lexical features only. Construct
-    // the full argument once, in the governor's ordinary valence parser.
-    const text = sourceFor(parts, start, member.end, input);
-    const canonical = canonicalTokenRange(parts, start, member.end);
-    const head = resolveMedicationInstructionConcept(text, options) ??
-      (text !== canonical ? resolveMedicationInstructionConcept(canonical, options) : undefined);
-    if (head?.role === AdviceArgumentRole.Substance || head?.role === AdviceArgumentRole.Material) {
+    const role = declaredNominalRole(parts, start, member.end, input, options);
+    if (role === AdviceArgumentRole.Substance || role === AdviceArgumentRole.Material) {
       licensed = true;
       continue;
     }
-    const site = normalizeBodySiteKey(text);
-    if (head || lookupBodySiteDefinition(options?.siteCodeMap, site) || DEFAULT_BODY_SITE_SNOMED[site] ||
-        resolveAdviceNominalArgument(canonical, text)) return false;
+    if (role !== undefined) return false;
     for (let p = start; p < member.end; p++)
       if (parts[p].kind !== LexKind.Word || hasEventTimingMeaning(parts[p]) ||
           getPrimarySiteMeaningCandidate(parts[p]) ||
@@ -7195,7 +7243,7 @@ export function instructionActionLexicalCandidates(
       const amountUnit = competingHead && !nextHead.prefix && primaryAmount?.unit &&
         index > doseStart && nextHead.argumentStart === primaryAmount.end;
       const nominalHead = amountUnit || repeatedTask || directActivity || materialModifier || competingHead && actionCandidateIsNominalComplement(parts, index, definition,
-        options, argumentStart, nextHead.prefix ? undefined : sourceText, end, actionStart);
+        options, argumentStart, nextHead.prefix ? undefined : sourceText, end, actionStart, nextHead.argumentStart);
       if (nominalHead && index > argumentStart && ACTION_COORDINATION_CONNECTORS.has(key(parts[index - 1]))) {
         (coordinatedNominalStarts ??= []).push(index);
       }
