@@ -192,6 +192,24 @@ export function selectedActionOwnsMethod(frame: AdviceFrame, method: HpsgMethodF
   return originOwnsMethod(selectedActionOrigin(frame), method);
 }
 
+/** A transfer ends inside one alternative when both applications
+ * select their own measured arguments on opposite sides of the link. */
+export function independentApplicationChoice(left: HpsgSynsem, right: HpsgSynsem, link: TextRange): boolean {
+  const a = left.head.dose?.actionBinding, b = right.head.dose?.actionBinding;
+  const first = a?.administration, second = b?.frame;
+  if (!a?.preparation || !first || !b || b.preparation || b.administration || !second ||
+      !a.argument.quantity || !b.argument.quantity || a.argument === b.argument ||
+      !a.argument.span || !b.argument.span || a.argument.span.end > first.span.start ||
+      first.span.end > link.start || second.span.start < link.end || b.argument.span.start < second.span.start ||
+      a.frame.args.indexOf(a.argument) < 0 || second.args.indexOf(b.argument) < 0 ||
+      first.polarity || second.polarity || first.modality || second.modality) return false;
+  const x = left.valence.site, y = right.valence.site;
+  return !!(x?.range && y?.range && x.actionOwner === first && y.actionOwner === second &&
+    x.range.end <= link.start && link.end <= y.range.start &&
+    left.head.method?.applicationVerb && selectedActionOwnsMethod(first, left.head.method) &&
+    right.head.method?.applicationVerb && selectedActionOwnsMethod(second, right.head.method));
+}
+
 /** An ordered native factor has two parallel terminals per position, the
  * current Action and its original lexical Action. Both spans are positive
  * and disjoint in their respective columns. Index only the original

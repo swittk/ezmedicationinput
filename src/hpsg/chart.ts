@@ -8,7 +8,7 @@ import { AdviceArgumentRole, AdviceForce, AdviceRelation, type CanonicalInstruct
 import { hasAdviceArgumentFacts } from "../advice";
 import type { HpsgEventComplement, HpsgEventSelection } from "./event-constituents";
 import { hasOpenInstructionDirective } from "./action-directives";
-import { hasOpenActionDose, provisionalAmountObject, selectedSpatialApplication } from "./action-binding";
+import { hasOpenActionDose, independentApplicationChoice, provisionalAmountObject, selectedSpatialApplication } from "./action-binding";
 import { hasOpenInstructionRelation } from "./instruction-relations";
 import { equalStructuredValues } from "../stable-structure";
 import { equalEventComplement, equalNativeRelationMeaning, equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
@@ -317,6 +317,9 @@ export function ownedClinicalSourceRanges(
           const choice = link.kind === "alternative" && member.choice && other.choice &&
             member.choice.groupId === other.choice.groupId && member.choice.branchId !== other.choice.branchId;
           const amount = recipient.head.dose?.actionBinding, site = recipient.valence.site;
+          if (choice && amount && independentApplicationChoice(synsem, recipient, link.sourceRange) &&
+              terminalApplication(synsem, binding.administration!) && terminalApplication(recipient, amount.frame))
+            return true;
           return !!(grouped || choice) &&
             amount?.argument === binding.argument && amount.preparation && amount.administration &&
             terminalApplication(synsem, binding.administration!, recipient) &&
