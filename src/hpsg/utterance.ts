@@ -161,6 +161,24 @@ function postposedRepeatGuard(s: HpsgSynsem, frame: AdviceFrame) {
       selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(frame)) return guard;
 }
 
+/** The local indication may already be on Repeat or still modify
+ * its nominal. A separate administration binding keeps its own Dose. */
+function indicatedRepeatOperand(s: HpsgSynsem, action: AdviceFrame, end: number): boolean {
+  if (action.predicate.semanticClass !== "repeat" || action.polarity === AdvicePolarity.Negate ||
+      action.modality || action.span.end > end || measuredRepeatBinding(s)) return false;
+  if (action.args.some(isCadenceArgument)) return !!(selectedPrnRepeatTime(action) || postposedRepeatGuard(s, action));
+  const scope = s.cont.scopedAdministrations?.length === 1 && s.cont.scopedAdministrations[0];
+  if (scope && scope.condition.sourceEnd <= end && scope.head.schedule?.period &&
+      scope.condition.targetStart < scope.condition.sourceStart &&
+      scope.condition.frames.length === 1 && selectedActionOrigin(scope.condition.frames[0]) === selectedActionOrigin(action))
+    return true;
+  if (!s.valence.temporal?.independentCadence) return false;
+  const indication = s.valence.prn?.sourceRange;
+  return repeatIndicationWithCadence(s, action) || !!(indication && action.span.end <= indication.start &&
+    indication.end <= end && s.valence.temporal.recurrenceRanges?.some(range =>
+      action.span.end <= range.start && range.end <= end));
+}
+
 /** A complete PRN Repeat can supply a choice branch with an open
  * reference. Its own Time and optional occurrence maximum are not
  * an invitation to inherit an alternative's Dose or calendar. */
@@ -7340,13 +7358,21 @@ function composeUtteranceDaughters(
       const prior = value.members[link.from];
       // A procedure with its own direct object but no administration
       // cannot turn the antecedent of a local Repeat into an alternative.
-      if (link.kind === "alternative" && !link.condition && prior.synsem.head.dose?.unit &&
-          closedDirectProcedure(successor.synsem, true)) {
+      if (link.kind === "alternative" && !link.condition && closedDirectProcedure(successor.synsem, true)) {
         const steps = prior.synsem.valence.instructionActions;
         const last = steps?.[steps.length - 1];
+        const indicated = last && indicatedRepeatOperand(prior.synsem, last, link.sourceRange.start);
         const recurring = last && (pendingRepeatCadence(prior.synsem, last, link.sourceRange.start) ||
           measuredPrnRepeatCadence(prior.synsem, last, link.sourceRange.start));
-        if (last && steps && (recurring || elapsedRepeatHead(last))) {
+        // The initial dose can be a separate member of this same
+        // branch. Its indication can also be provisionally shared.
+        if ((indicated || recurring) && value.links.some(edge => {
+          if (edge.to !== link.from || edge.condition || edge.kind !== "coordination" && edge.kind !== "sequence") return false;
+          const initial = value.members[edge.from].synsem;
+          return indicated ? initial.head.schedule?.when?.[0] === EventTiming.Immediate && !!initial.head.dose?.unit
+            : immediateMeasuredAntecedent(initial);
+        })) return undefined;
+        if (last && steps && prior.synsem.head.dose?.unit && (indicated || recurring || elapsedRepeatHead(last))) {
           const owner = prior.synsem.head.dose.actionBinding;
           const amount = !owner && !prior.synsem.head.method && prior.synsem.valence.temporal?.doseRanges?.[0];
           if (prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
@@ -7354,11 +7380,6 @@ function composeUtteranceDaughters(
                owner && selectedActionLink(prior.synsem, owner.administration ?? owner.frame, last)?.coordination === "conjunction" ||
                prior.synsem.cont.instructionRelations?.some(edge => edge.to.action &&
                  selectedActionOrigin(edge.to.action) === selectedActionOrigin(last)))) return undefined;
-          // An intervening Repeat with a local recurrence cannot be
-          // grouped with the Immediate as one side of the disjunction.
-          if (recurring && value.links.some(edge => edge.to === link.from && !edge.condition &&
-              (edge.kind === "coordination" || edge.kind === "sequence") &&
-              immediateMeasuredAntecedent(value.members[edge.from].synsem))) return undefined;
           // An independently dose-licensing Repeat can have a bound
           // Amount even after its Duration has been discharged locally.
           if (owner && !owner.administration && isDirectElapsedRepeat(last) &&
@@ -7402,10 +7423,17 @@ function composeUtteranceDaughters(
         // The same two actions can join before their antecedent. A
         // provisional nominal still cannot take the first action's Time.
         if (action && !prior.choice && !successor.choice && local.valence.instructionActions?.length === 2 &&
-            (link.implicit || link.kind === "sequence" || conjoinedImmediate) && immediateMeasuredAntecedent(prior.synsem)) {
+            (link.implicit || link.kind === "sequence" || conjoinedImmediate) &&
+            prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate && prior.synsem.head.dose?.unit) {
           const other = local.valence.instructionActions[1], edge = selectedActionLink(local, action, other);
           if (edge?.coordination === "disjunction" && !edge.implicit &&
-              pendingRepeatCadence(local, action, edge.sourceRange.start) && procedureOperand(local, other)) return undefined;
+              immediateMeasuredAntecedent(prior.synsem) && pendingRepeatCadence(local, action, edge.sourceRange.start) &&
+              procedureOperand(local, other)) return undefined;
+          const site = local.valence.site?.actionOwner;
+          if (site && selectedActionOrigin(site) === selectedActionOrigin(other) &&
+              indicatedRepeatOperand(local, action, other.span.start) &&
+              (directProcedureSite(local, true) || edge?.coordination === "disjunction" &&
+                !other.args.some(arg => arg.role === AdviceArgumentRole.Amount))) return undefined;
         }
         // A postposed condition on the Repeat cannot be shared back
         // onto the earlier administration, even if a separate measure

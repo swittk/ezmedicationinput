@@ -1969,7 +1969,9 @@ export function selectedInstructionCondition(
           last.sourceEnd <= daughter.sourceStart && daughter.prnReading &&
           conditionMarker.coordination === "disjunction" &&
           (targetSign.synsem.valence.instructionActions?.some(isDirectElapsedRepeat) ||
-            targetSign.synsem.valence.temporal?.independentCadence && measuredRepeatBinding(targetSign.synsem)))))
+            targetSign.synsem.valence.instructionActions?.some(action =>
+              action.predicate.semanticClass === "repeat" && action.polarity !== AdvicePolarity.Negate &&
+              (action.args.some(isCadenceArgument) || targetSign.synsem.valence.temporal?.independentCadence))))))
     return undefined;
   const marker = targetSign.synsem.cont.coordinationMarker;
   // A postposed indication can conjoin with a schedule or alternate
@@ -2200,6 +2202,19 @@ export function selectedInstructionCondition(
   if (measurementPeriod && !(administration && targetSign.synsem.head.dose ||
       !administration && !opaqueTarget && frames.length === 1 && directives?.length)) return undefined;
   if (administration && !daughter.clinicalGuard && !daughter.prnReading) return undefined;
+  // A bare lexical indication and a complete following cadence
+  // occupy separate slots on Repeat. Never split a longer proposition,
+  // an observation with its own count or a registered predicate.
+  const atom = daughter.predicate;
+  const repeat = frames.length === 1 && frames[0].predicate.semanticClass === "repeat" &&
+    frames[0].force === AdviceForce.Sequence && frames[0].polarity !== AdvicePolarity.Negate;
+  const opaque = repeat && !administration && !daughter.predicateTiming && last.sourceEnd <= daughter.sourceStart &&
+    atom && !("operator" in atom) && !atom.aspect && !atom.measurement && !hasAdviceArgumentFacts(atom) && atom.span;
+  const lexical = opaque && conditionSign.tokens.find(t => t.sourceStart === opaque.start);
+  if (lexical && opaque && lexical.sourceEnd < opaque.end && sourceTokens) {
+    const end = closedCadenceNominalEnd({ tokens: sourceTokens, options }, lexical.index + 1);
+    if (end && sourceTokens[end - 1].sourceEnd === opaque.end) return undefined;
+  }
   // A PRN nominal reading closes only an administration target. The complete
   // procedural predicate daughter retains an instruction condition's own
   // complements, including a duration after a recognized symptom or aspect.
@@ -2214,12 +2229,16 @@ export function selectedInstructionCondition(
     const frame = frames.length === 1 ? frames[0] : undefined;
     if (!frame || last.sourceEnd > daughter.sourceStart ||
         frame.predicate.semanticClass !== "repeat" && frame.polarity !== AdvicePolarity.Negate ||
-        !daughter.predicate || "operator" in daughter.predicate || !daughter.predicate.coding?.code ||
-        !sourceTokens) return undefined;
+        !daughter.predicate || "operator" in daughter.predicate || !sourceTokens) return undefined;
     const start = conditionSign.span.end, next = sourceTokens[start];
     if (!next) return undefined;
     const context = { tokens: sourceTokens, options };
-    if (closedCadenceNominalEnd(context, start) === undefined) {
+    // An unregistered indication can delimit the same recurring
+    // Repeat. Keep the actual predicate and require a closed cadence.
+    const recurring = closedCadenceNominalEnd(context, start) !== undefined;
+    if (!daughter.predicate.coding?.code && !(recurring && lexical && opaque && lexical.sourceEnd === opaque.end))
+      return undefined;
+    if (!recurring) {
       const relation = resolveActionRelationSurface(normalizeTokenLower(next), ["temporal"]);
       if (relation !== AdviceRelation.After && relation !== AdviceRelation.In) return undefined;
       const duration = clinicalDurationAt(context, start + 1, true);
