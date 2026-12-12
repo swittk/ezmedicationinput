@@ -97,3 +97,24 @@ it("preserves a timed motion and separately measured applications", () => {
     ]);
   }
 });
+
+it.each([["your palm", " and "], ["the palm", "; "]])("links the amount in %s to its application", (vessel, link) => {
+  const source = "Pour 2 mL into " + vessel + link + "rub it into your scalp before bed.";
+  for (const { input, course, en, th } of views(source)) {
+    const rows = course.stages.flatMap(stage => stage.administrations);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].target?.text).toBe("scalp");
+    expect(rows[0].amounts).toMatchObject([{ quantity: { value: 2, unit: "mL" } }]);
+    const graph = rows[0].syntax!.instructionGraph!;
+    expect(graph.actions[0].args).toContainEqual(expect.objectContaining({ role: "destination", text: vessel }));
+    expect(graph.actions[1].args).toMatchObject([
+      { role: "object", text: "it" }, { role: "site", text: "your scalp" }, { role: "time", normalized: "HS" }
+    ]);
+    expect(en).toMatch(/rub it into (the )?scalp before sleep/);
+    expect(th).toContain("ถูยานี้เข้าไปในหนังศีรษะก่อนนอน");
+    expect(nextDueDoses(input, { ...query, eventClock: { HS: "22:15" }, limit: 1 }))
+      .toEqual(["2027-01-04T22:15:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
+      .toMatchObject({ totalUnits: 8, unit: "mL" });
+  }
+});
