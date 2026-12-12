@@ -7667,9 +7667,15 @@ function completeSelectedProcedureCoordination(
   // A local PRN Manner and its own Time can select that same
   // antecedent without introducing a separate condition scope.
   const coordinated = local || !marker!.implicit && !scopes?.length && timedRepeatWithProcedure(b, true);
+  // A complete predicate can license the same measured dependency
+  // without an interval. Use its actual selected action, also when
+  // the right side coordinates a distinct procedure with the Repeat.
+  const guardedNominal = first && scopes?.length === 1 && predicateSelectsRepeat(first, scopes[0].condition) &&
+    first.args.length === 1 && (first.args[0].role === AdviceArgumentRole.Amount && first.args[0].quantity?.unit ||
+      repeatMedicationReference(first.args[0]) || selectedRepeatObjectMeasure(first)) && first;
   const timed = coordinated || scopes?.length === 1 && guardedRepeatTime(scopes[0]) ||
     first && selectedPrnRepeatTime(first) && first;
-  const frame = timed || (actions?.length === 1 ? first : undefined);
+  const frame = timed || guardedNominal || (actions?.length === 1 ? first : undefined);
   const site = frame?.args.length === 1 ? frame.args[0] : undefined;
   const binding = dose.actionBinding, owner = binding && (binding.administration ?? binding.frame);
   const anonymous = !binding && !a.head.method && !a.valence.instructionActions?.length &&
@@ -7680,14 +7686,13 @@ function completeSelectedProcedureCoordination(
   // An omitted head still supplies the selected administration endpoint.
   // Its implicit Then can bind a measured Repeat, an ingestion Method
   // or a finite Pause. Only the ingestion can give the Dose a Method.
-  const current = (timed || synsem.valence.instructionActions?.length === 1)
+  const current = (timed || guardedNominal || synsem.valence.instructionActions?.length === 1)
     ? synsem.valence.instructionActions?.[0] : undefined;
   const repeat = frame && current && frame.predicate.semanticClass === "repeat" &&
     a.head.schedule?.when?.[0] === EventTiming.Immediate &&
     selectedActionOrigin(current) === selectedActionOrigin(frame) &&
     (timed || !marker!.implicit && modalRepeatCadence(frame) ||
-     scopes?.length === 1 && predicateSelectsRepeat(frame, scopes[0].condition) &&
-       frame.args.length === 1 && selectedRepeatObjectMeasure(frame) ||
+     guardedNominal ||
      frame.args.length === 1 && isElapsedRepeatReference(frame.args[0]) ||
      frame.args.length === 2 && isElapsedRepeatReference(frame.args[1]) &&
     (current.args[0]?.role === AdviceArgumentRole.Amount && !!current.args[0].quantity ||

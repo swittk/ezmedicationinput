@@ -7558,7 +7558,10 @@ function composeUtteranceDaughters(
         // boundary alone supplies no conjunction between those actions.
         const owner = prior.synsem.head.dose?.actionBinding;
         const governed = last && owner && selectedActionLink(prior.synsem, owner.administration ?? owner.frame, last);
-        const guarded = last && governed?.coordination === "conjunction" && postposedRepeatGuard(prior.synsem, last);
+        const implicit = last && !owner && !prior.synsem.head.method &&
+          prior.synsem.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then &&
+            edge.from.administration && edge.to.action && selectedActionOrigin(edge.to.action) === selectedActionOrigin(last));
+        const guarded = last && (implicit || governed?.coordination === "conjunction") && postposedRepeatGuard(prior.synsem, last);
         if (last && steps && prior.synsem.head.dose?.unit &&
             (indicated || recurring || elapsedRepeatHead(last) || guarded && guarded.sourceEnd <= link.sourceRange.start)) {
           const amount = !owner && !prior.synsem.head.method && prior.synsem.valence.temporal?.doseRanges?.[0];
@@ -7617,8 +7620,11 @@ function composeUtteranceDaughters(
               pendingRepeatCadence(local, action, edge.sourceRange.start) && procedureOperand(local, other) &&
               immediateBeforeRepeat(prior.synsem, local, action, edge.sourceRange.start)) return undefined;
           const site = local.valence.site?.actionOwner;
+          const guarded = link.kind === "coordination" && link.implicit && !prior.synsem.head.method &&
+            !prior.synsem.head.dose.actionBinding &&
+            postposedRepeatGuard(local, action);
           if (site && selectedActionOrigin(site) === selectedActionOrigin(other) &&
-              indicatedRepeatOperand(local, action, other.span.start) &&
+              (indicatedRepeatOperand(local, action, other.span.start) || guarded && guarded.sourceEnd <= other.span.start) &&
               (directProcedureSite(local, true) || edge?.coordination === "disjunction" &&
                 !other.args.some(arg => arg.role === AdviceArgumentRole.Amount))) return undefined;
         }
@@ -7626,7 +7632,7 @@ function composeUtteranceDaughters(
         // onto the earlier administration, even if a separate measure
         // inside the condition was selected as a possible Dose.
         if (prior.synsem.head.dose?.unit && (!prior.choice && !successor.choice ||
-            prior.synsem.head.dose.actionBinding && link.kind === "coordination" && link.implicit &&
+            link.kind === "coordination" && link.implicit &&
             action?.predicate.semanticClass === "repeat") &&
             (link.implicit || link.kind === "sequence" || conjoinedImmediate) && action) {
           if ((action.predicate.semanticClass === "repeat" || action.polarity === AdvicePolarity.Negate) &&
@@ -7663,7 +7669,7 @@ function composeUtteranceDaughters(
         // the immediate dose's Method. Its own verbal reading takes scope.
         if (action?.predicate.semanticClass === "repeat" && !localDose && local.head.dose &&
             action.force === AdviceForce.Sequence && action.polarity !== AdvicePolarity.Negate &&
-            prior.synsem.head.dose?.actionBinding && link.kind === "coordination" && !link.condition &&
+            link.kind === "coordination" && !link.condition &&
             immediateMeasuredAntecedent(prior.synsem) &&
             (!local.head.method || local.head.method.procedureHead ||
              local.head.method.sourceRange && local.head.method.sourceRange.end <= action.span.start)) {
