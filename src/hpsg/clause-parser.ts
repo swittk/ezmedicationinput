@@ -25,7 +25,7 @@ import { inferMedicationLocale } from "../locale-detection";
 import { completesProceduralIndication, parseHpsgChart, type HpsgLexicalClosure } from "./chart";
 import { canPlanNativeUnification, isNativeUnificationContext, nativeDependencyOptions } from "./native-unification-context";
 import { frameActionDefinition } from "../instruction-graph-ownership";
-import { admittedActivity, needsLeftEventGovernor, eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
+import { admittedActivity, isCalendarGovernor, needsLeftEventGovernor, eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
 import { projectHpsgSignToState } from "./projection";
 import { selectClauseDurationValence } from "./duration-valence";
 import { eventTimingExpressionAt } from "../event-timing-expression";
@@ -2763,6 +2763,22 @@ function measuredWeekdayComplement(starts: LexicalBoundaries, start: number, end
   }
 }
 
+/** A bare connector at the same lexical extent cannot contribute
+ * the On relation to a Calendar. Preserve every marked reading. */
+function emptyCalendarMarker(entries: LexicalBoundaries[number], end: number): HpsgSign | undefined {
+  let marker: HpsgSign | undefined, governed = false;
+  for (const { sign } of entries ?? []) {
+    if (!sign || sign.span.end !== end || sign.warnings?.length) return;
+    const { head, valence, cont, nonlocal } = sign.synsem;
+    if (sign.type === "event-head-sign") {
+      if (isCalendarGovernor(cont.eventSyntax)) governed = true;
+    } else if (sign.type === "connector-sign" && !marker && !Object.keys(head).length &&
+        !Object.keys(valence).length && !Object.keys(cont).length && !Object.keys(nonlocal ?? {}).length) marker = sign;
+    else return;
+  }
+  return governed ? marker : undefined;
+}
+
 /** An independent Method and its own Amount form a source boundary.
  * Keep both marker transports and the local argument alternatives.
  * The selected root must re-establish the actual lexical ownership. */
@@ -2858,10 +2874,31 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     !day.warnings?.length && day.tokens.length > 0 &&
     time.span?.start === day.tokens[0].sourceStart && time.span.end === following.span.end &&
     time.span.end === day.tokens[day.tokens.length - 1].sourceEnd && held?.length === 1 &&
-    days.indexOf(held[0]) >= 0 ? { day: held[0], days, ...partial } : undefined;
+    (route || days.indexOf(held[0]) >= 0)
+    ? { day: held[0], days, covered: days.indexOf(held[0]) >= 0, ...partial } : undefined;
   if (route && !restriction) return;
+  // Each governor has an independently selected Calendar. In a
+  // partial partition the first belongs to the measured positions,
+  // the second to the withholding Action. Neither is a loose link.
+  const native = restriction && canPlanNativeUnification(context.deps);
+  const sharedOn = native && calendar && emptyCalendarMarker(starts[calendar.end], calendar.end + 1);
+  const heldOn = native && day && emptyCalendarMarker(starts[day.span.start - 1], day.span.start);
+  function acceptsCalendar(left: HpsgSign, right: HpsgSign): boolean {
+    if (sharedOn && (left === sharedOn || right === sharedOn)) return false;
+    // The Hold locally asks for its entire Time. Let all of its
+    // daughters compete. Only when it leaves that local interval
+    // does the measured recipient require the selected On relation.
+    if (heldOn && restriction && left.span.start <= boundary && right.span.end === ending &&
+        (right.span.start === boundary || right.span.start === restriction.end)) {
+      for (const c of right.synsem.valence.temporal?.constraints ?? []) {
+        if (c.owner && selectedActionOrigin(c.owner) === following &&
+            c.value.dayOfWeek?.[0] === restriction.day && c.sourceRange.start === time?.span?.start) return false;
+      }
+    }
+    return true;
+  }
   function local(start: number, stop: number) {
-    if (restriction && start < boundary && stop === restriction.end) return false;
+    if (restriction?.covered && start < boundary && stop === restriction.end) return false;
     // The measured head can take the whole ordered Event, including
     // its nominal projection. A partial weekday list cannot feed back
     // into that Event before the last coordinated weekday is present.
@@ -3042,14 +3079,18 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     return !held;
   }
   // Revalidate the actual weekday and both sides of the partition.
-  // Empty intersections, unresolved targets and separate courses
-  // require the unrestricted bracketings.
+  // A Hold outside the authored weekdays remains an explicit
+  // exclusion. Neither side loses an original day, and both
+  // transports of the Hold delimiter are still admitted.
   function assignedHold(rows: readonly HpsgUtteranceMember[]): boolean {
     if (!restriction) return true;
     let selected = 0, other = false;
     for (const row of rows) {
       const b = row.synsem;
       if (b.head.dose?.actionBinding?.argument !== argument) continue;
+      const constraints = b.valence.temporal?.constraints;
+      if (sharedOn && !constraints?.some(c => !c.owner && c.value.dayOfWeek?.length &&
+          c.sourceRange.start === sharedOn.tokens[0].sourceStart)) return false;
       if (route && b.head.route?.code !== route.synsem.head.route?.code) return false;
       if (explicit && !b.head.route?.sourceRanges?.some(range =>
           equalStructuredValues(range, explicit.synsem.head.route?.sourceRange))) return false;
@@ -3059,9 +3100,12 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       for (const day of days) if (restriction.days.indexOf(day) < 0) return false;
       for (const position of when) {
         if (restriction.target.indexOf(position) < 0) {
-          if (days.indexOf(restriction.day) < 0) return false;
+          if (restriction.covered && days.indexOf(restriction.day) < 0) return false;
           other = true;
         } else {
+          if (heldOn && !constraints?.some(c => c.owner && selectedActionOrigin(c.owner) === following &&
+              c.value.dayOfWeek?.[0] === restriction.day && c.sourceRange.start === heldOn.tokens[0].sourceStart &&
+              c.sourceRange.end === following.span.end)) return false;
           const excluded = b.cont.clinicalAdjunct?.excludedWeekdays;
           if (days.indexOf(restriction.day) >= 0 || excluded?.length !== 1 || excluded[0] !== restriction.day ||
               !b.valence.instructionWithholding?.some(h => selectedActionOrigin(h.frame) === following &&
@@ -3135,10 +3179,15 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       }
       return false;
     },
-    admitsDaughters: transfer ? (left: HpsgSign, right: HpsgSign) =>
-      left.span.start !== 0 || (left.span.end < end ? transfer.accepts(left, right) : transfer.provides(left)) :
-      coordinated ? admitsProcedureJoin : undefined,
+    admitsDaughters: transfer || coordinated || sharedOn || heldOn ? (left: HpsgSign, right: HpsgSign) => {
+      if (!acceptsCalendar(left, right)) return false;
+      if (transfer) return left.span.start !== 0 ||
+        (left.span.end < end ? transfer.accepts(left, right) : transfer.provides(left));
+      return !coordinated || admitsProcedureJoin(left, right);
+    } : undefined,
     unrestricted(start: number, stop: number): boolean {
+      if (sharedOn && start <= sharedOn.span.start && sharedOn.span.end <= stop ||
+          heldOn && start <= boundary && stop >= ending) return false;
       return stop <= end && (!prefix || prefix.unrestricted(start, stop)) && (!transfer || transfer.local(start, stop)) || start >= next && local(start, stop);
     },
     admits(start: number, stop: number): boolean {
