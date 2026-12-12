@@ -1,0 +1,103 @@
+import { expect, it } from "vitest";
+import { AdviceArgumentRole, calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+
+const week = {
+  orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2,
+  durationValue: 7, durationUnit: "d" as const,
+  frequencyDefaults: { byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] } }
+};
+
+function views(result: ReturnType<typeof parseSig>) {
+  const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+  return [fresh(result.meta.canonical.course!), fresh(result.fhir), fresh(result.fhirNext),
+    fresh(toFhirR5Dosages(result.fhir, result.course))];
+}
+
+function checkAlternative(source: string, amount: number, unit: string, time: string, route?: string, coded = false) {
+  for (const input of views(parseSig(source))) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(2);
+    const [prep, dose] = members;
+    expect(prep.amounts).toBeUndefined();
+    expect(prep.schedule).toBeUndefined();
+    expect(prep.route).toBeUndefined();
+    expect(prep.syntax!.instructionGraph!.actions[0].args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "time", text: time })
+    ]));
+    expect(dose.amounts).toMatchObject([{ quantity: { value: amount, unit } }]);
+    expect(dose.schedule!.recurrence).toMatchObject({ frequency: 1 });
+    if (route) expect(dose.route!.coding).toEqual(expect.arrayContaining([expect.objectContaining({ code: route })]));
+    const p = prep.choice!, q = dose.choice!;
+    expect(p.groupId).toBe(q.groupId);
+    expect(p.branchId).not.toBe(q.branchId);
+    const unresolved = expect.objectContaining({ code: "alternative-choice-required" });
+    expect(() => calculateTotalUnits({ dosage: input, ...week })).toThrowError(unresolved);
+    expect(() => nextDueDoses(input, week)).toThrowError(unresolved);
+    const first = { ...week, alternativeChoices: { [p.groupId]: p.branchId } };
+    expect(nextDueDoses(input, first)).toEqual([]);
+    expect(() => calculateTotalUnits({ dosage: input, ...first })).toThrowError(
+      expect.objectContaining({ code: "timing-required" }));
+    const selected = { ...week, alternativeChoices: { [q.groupId]: q.branchId } };
+    expect(calculateTotalUnits({ dosage: input, ...selected })).toMatchObject({ totalUnits: 7 * amount, unit });
+    // A coded QD uses the clinic's code table before the frequency fallback.
+    if (coded) expect(nextDueDoses(input, selected)).toEqual(
+      ["2027-01-04T09:00:00+00:00", "2027-01-05T09:00:00+00:00"]);
+    const clinic = coded ?
+      { ...selected, frequencyDefaults: { ...week.frequencyDefaults, byCode: { QD: ["08:00"] } } } : selected;
+    expect(nextDueDoses(input, clinic)).toEqual(["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"]);
+  }
+}
+
+it("keeps an oral alternative to twice daily mixing conditional on the chosen branch", () => {
+  checkAlternative("Mix 1 sachet twice daily in 30 mL water or take 5 mL by mouth once daily", 5, "mL", "twice daily", "26643006", true);
+});
+
+it("leaves an explicit nasal spray on its own branch after a measured vehicle", () => {
+  checkAlternative("Mix 1 sachet twice daily in 30 mL water or 1 spray IN daily", 1, "spray", "twice daily", "46713006");
+});
+
+it("preserves a Thai postnominal vehicle amount and independently scheduled alternative", () => {
+  checkAlternative("ผสมยา 1 ซอง วันละ 2 ครั้ง ในน้ำ 30 มิลลิลิตร หรือ 5 มิลลิลิตร วันละครั้ง", 5, "mL", "วันละ 2 ครั้ง");
+});
+
+it("recognizes a selected medication marker on a measured Thai tablet alternative", () => {
+  checkAlternative("ผสมยา 1 ซอง วันละ 2 ครั้ง ในน้ำ 30 มิลลิลิตร หรือยา 1 เม็ด วันละครั้ง", 1, "tab", "วันละ 2 ครั้ง");
+});
+
+it("keeps both repeated governed media with the sachet without creating a nasal dose", () => {
+  for (const input of views(parseSig("Mix 1 sachet twice daily in 30 mL water or in 30 mL milk then drink"))) {
+    expect(calculateTotalUnits({ dosage: input, ...week })).toMatchObject({ totalUnits: 14, unit: "sachet" });
+    const [dose] = importCanonicalCourse(input).stages[0].administrations;
+    expect(dose.syntax!.instructionGraph!.actions[0].args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "substance", text: "30 mL water or in 30 mL milk" })
+    ]));
+  }
+});
+
+it("keeps the registered multiword medium before a separate drink instruction", () => {
+  const result = parseSig("Mix 1 sachet twice daily in 30 mL water or sports drink then drink", {
+    instructionConceptMap: { "sports drink": {
+      role: AdviceArgumentRole.Substance, display: "Registered sports drink", code: "mfr-1", i18n: { th: "ระบุ 1" }
+    } }
+  });
+  for (const input of views(result)) {
+    expect(calculateTotalUnits({ dosage: input, ...week })).toMatchObject({ totalUnits: 14, unit: "sachet" });
+    const [dose] = importCanonicalCourse(input).stages[0].administrations;
+    const actions = dose.syntax!.instructionGraph!.actions;
+    expect(actions.map(action => action.predicate.lemma)).toEqual(["mix", "drink"]);
+    expect(actions[0].args).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "substance", text: "30 mL water or sports drink" })
+    ]));
+  }
+});
+
+it("does not supply an unselected nasal administration for an unresolved second noun", () => {
+  for (const input of views(parseSig("Mix 1 sachet twice daily in 30 mL water and sports drink"))) {
+    const [prep] = importCanonicalCourse(input).stages[0].administrations;
+    expect(prep.route).toBeUndefined();
+    expect(prep.amounts).toBeUndefined();
+    expect(nextDueDoses(input, week)).toEqual([]);
+    expect(() => calculateTotalUnits({ dosage: input, ...week })).toThrowError(
+      expect.objectContaining({ code: "missing-dose" }));
+  }
+});
