@@ -17,11 +17,10 @@ import { getDoseQuantityUnit } from "./maps";
 /** Replacement wording replays alone only while its clinical projection agrees.
  * Structured edits own current directions; explicitly replaced prose can be
  * shown separately in roundtrip mode without certifying its clinical meaning. */
-function sourceDisplayEdit(dosage: FhirDosage): boolean | string | { authored: string } {
+function sourceDisplayEdit(dosage: FhirDosage, originalText?: string): boolean | string | { authored: string } {
   // Parser rows are immutable by caller contract. Fresh external submissions
   // have no identity marker and verify their supplied fields below.
   if (getFreshDoseSource(dosage)) return false;
-  const originalText = getDosageSourceTextFingerprint(dosage);
   const textChanged = originalText !== undefined && originalText !== dosageTextFingerprint(dosage);
   const matches = dosageMatchesSavedProjection(dosage);
   if (textChanged) return dosage.text?.trim()
@@ -144,9 +143,9 @@ import {
   assertCurrentR6DosageInstruction,
   withDosageEditProvenance, isRenderedInstructionMarker,
   dosageMatchesSavedProjection, markFreshDoseSource, getFreshDoseSource,
-  getDosageSourceTextAgreement,
+  dosageNarrativeEvidence,
   getDosageSourceOwnership,
-  getDosageSourceTextFingerprint, dosageTextFingerprint,
+  dosageTextFingerprint,
   DOSAGE_DETAILS_R5_URL, DOSAGE_CONDITION_R5_URL, PARALLEL_COMPONENT_PHASE_ORIGIN_URL, R5_EXPRESSION_SLOT_SOURCE_URL,
   DOSAGE_EXCLUDED_DATES_R5_URL, DOSAGE_EXCLUDED_WEEKDAYS_R5_URL,
   getDosageAlternativeChoice,
@@ -1349,9 +1348,9 @@ export function formatSig(
     return formatCanonicalCourse(courseFromR6(oneOrCourse, true), style, options);
   }
   const dosage = oneOrCourse as EzDosage;
-  const edit = sourceDisplayEdit(dosage);
+  const { text: originalText, agreement } = dosageNarrativeEvidence(dosage);
+  const edit = sourceDisplayEdit(dosage, originalText);
   if (typeof edit === "string" && options?.realizationMode === "roundtrip") return edit;
-  const agreement = getDosageSourceTextAgreement(dosage, false);
   if (agreement === false || edit !== false) {
     const course = courseFromR5([dosage], undefined, undefined, undefined, true);
     // Source agreement or the submitted fields rejected retained wording.
@@ -1699,10 +1698,11 @@ function fromFhirDosageInternal(
   options: FormatOptions | undefined
 ): ParseResult {
   options = defaultFormatOptions(options);
-  const edit = sourceDisplayEdit(dosage);
+  const { text: originalText, agreement } = dosageNarrativeEvidence(dosage);
+  const edit = sourceDisplayEdit(dosage, originalText);
   const replacementText = typeof edit === "string" && options?.realizationMode === "roundtrip" ? edit : undefined;
   const unverified = replacementText === undefined &&
-    (getDosageSourceTextAgreement(dosage, false) === false || edit !== false);
+    (agreement === false || edit !== false);
   const nativeCourse = unverified || needsNativeR5Preview(dosage, options)
     ? courseFromR5([dosage], undefined, undefined, undefined, true)
     : undefined;

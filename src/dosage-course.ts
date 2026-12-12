@@ -1747,14 +1747,49 @@ function dosageProjectionHash(dosage: FhirDosage | EzDosage | FhirR6Dosage, clin
 
 /** Source text can be retained without claiming it agrees with current
  * external clinical fields. The compact annotation is local to every row. */
-export function getDosageSourceTextFingerprint(dosage: Pick<FhirR6Dosage, "extension">): string | undefined {
-  for (const marker of dosage.extension ?? []) {
-    if (marker.url !== DOSAGE_RENDERED_INSTRUCTION_R5_URL) continue;
-    const text = marker.extension?.find(field => field.url === "textFingerprint")?.valueString ??
-      marker.extension?.find(field => field.url === "row")?.extension?.find(field => field.url === "textFingerprint")?.valueString;
-    if (text !== undefined) return text;
+export function dosageNarrativeEvidence(dosage: Pick<FhirR6Dosage, "extension">): {
+  text?: string; agreement?: boolean; coverageOnly: boolean
+} {
+  let text: string | undefined, agreement: boolean | undefined, coverageOnly = false;
+  const markers = dosage.extension;
+  if (markers) for (let i = 0; i < markers.length; i++) {
+    const marker = markers[i];
+    if (marker.url !== DOSAGE_RENDERED_INSTRUCTION_R5_URL || !marker.extension) continue;
+    let top: FhirR6Extension | undefined, topAgreement: FhirR6Extension | undefined;
+    let row: FhirR6Extension | undefined, covered = false;
+    const fields = marker.extension;
+    for (let j = 0; j < fields.length; j++) {
+      const field = fields[j];
+      if (field.url === "textFingerprint") top ??= field;
+      else if (field.url === "sourceAgreement") topAgreement ??= field;
+      else if (field.url === "row") row ??= field;
+      else if (field.url === "sourceTextAgreed" && typeof field.valueBoolean === "boolean") covered = true;
+    }
+    // Narrative fingerprints prefer the header. Replay permission prefers
+    // the first member. Coverage alone does not license clinical replay.
+    let member: FhirR6Extension | undefined, memberAgreement: FhirR6Extension | undefined;
+    const parts = row?.extension;
+    if (parts) for (let j = 0; j < parts.length; j++) {
+      const field = parts[j];
+      if (field.url === "textFingerprint") member ??= field;
+      else if (field.url === "sourceAgreement") memberAgreement ??= field;
+      else if (field.url === "sourceTextAgreed" && typeof field.valueBoolean === "boolean") covered = true;
+    }
+    text ??= top?.valueString ?? member?.valueString;
+    if (agreement === undefined) {
+      agreement = memberAgreement?.valueBoolean ?? topAgreement?.valueBoolean;
+      if (agreement === undefined && covered) {
+        agreement = false;
+        coverageOnly = true;
+      }
+    }
+    if (text !== undefined && agreement !== undefined) break;
   }
-  return undefined;
+  return { text, agreement, coverageOnly };
+}
+
+export function getDosageSourceTextFingerprint(dosage: Pick<FhirR6Dosage, "extension">): string | undefined {
+  return dosageNarrativeEvidence(dosage).text;
 }
 /** The original clinical baseline stays bound to its original narrative across saves. */
 export function getDosageSourceProjectionFingerprint(dosage: Pick<FhirR6Dosage, "extension">): string | undefined {
@@ -1815,24 +1850,9 @@ export function dosageHasAgreedSourceText(
 export function getDosageSourceTextAgreement(
   dosage: Pick<FhirR6Dosage, "extension" | "text">, acceptTextEdits = true
 ): boolean | undefined {
-  for (const marker of dosage.extension ?? []) {
-    if (marker.url !== DOSAGE_RENDERED_INSTRUCTION_R5_URL) continue;
-    const row = marker.extension?.find(field => field.url === "row");
-    const agreement = row?.extension?.find(field => field.url === "sourceAgreement")?.valueBoolean ??
-      marker.extension?.find(field => field.url === "sourceAgreement")?.valueBoolean;
-    if (agreement === undefined) {
-      // Coverage alone never licenses clinical source replay.
-      if (row?.extension?.some(field => field.url === "sourceTextAgreed" && typeof field.valueBoolean === "boolean") ||
-          marker.extension?.some(field => field.url === "sourceTextAgreed" && typeof field.valueBoolean === "boolean")) return false;
-      continue;
-    }
-    if (agreement || !acceptTextEdits) return agreement;
-    const text = getDosageSourceTextFingerprint(dosage);
-    // Current text can own its explicit replacement without certifying the
-    // original serialized instruction graph. Replay callers reject edits.
-    return text !== undefined && text !== dosageTextFingerprint(dosage) ? true : false;
-  }
-  return undefined;
+  const { agreement, text, coverageOnly } = dosageNarrativeEvidence(dosage);
+  if (agreement !== false || coverageOnly || !acceptTextEdits) return agreement;
+  return text !== undefined && text !== dosageTextFingerprint(dosage);
 }
 /** Source ownership of an immutable parser row. These flags identify the
  * original HPSG projection; no clinical values are copied or watched. */
