@@ -18,7 +18,7 @@ import { hasAdviceArgumentFacts, findAdditionalInstructionDefinitionByCoding, is
 
 import { getMedicationInstructionAction, normalizeActionSurface, resolveMedicationInstructionActionByMethod, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
 import { localizedValue, quantityComparatorText } from "./localization";
-import { getMedicationInstructionConcept } from "./instruction-concept-terminology";
+import { getMedicationInstructionConcept, instructionConceptDefinitionForWording } from "./instruction-concept-terminology";
 import { canonicalSiteOwnsPrimaryPhrase, realizeClauseInstructions, type InstructionGraphPrimaryCondition } from "./instruction-graph";
 import { instructionGraphPreparationOwnsDose, primaryDoseAmountOwner, quantityCoveredByDose, siteArgumentCoveredByClause } from "./instruction-graph-ownership";
 
@@ -913,10 +913,19 @@ export function selectedCycleDayOneWording(
   cycle: NonNullable<CanonicalScheduleExpr["cycleDayConstraint"]>, locale: string, words: CourseLanguage
 ): { text?: string; sourceText?: string; retainedText?: string } {
   const event = cycle.dayOneEvent;
-  const definition = event?.code && getMedicationInstructionConcept(event.code, event.system);
-  const translated = localizedValue(event?.i18n, locale) ?? getPrimitiveTranslation(event?._display, locale) ??
-    (definition ? localizedValue(definition.i18n, locale) : undefined);
-  const label = translated ?? (definition ? definition.display : event?.display?.trim() || firstTranslationContent(event?._display));
+  const suppliedTranslation = localizedValue(event?.i18n, locale) ?? getPrimitiveTranslation(event?._display, locale);
+  // A stock onset display cannot discharge a more specific definition
+  // retained on its primitive. A supplied complete local label still wins.
+  const baseDisplay = event?.display?.trim();
+  const display = baseDisplay && !instructionConceptDefinitionForWording(baseDisplay, event)
+    ? baseDisplay : firstTranslationContent(event?._display,
+      text => !instructionConceptDefinitionForWording(text, event)) ?? baseDisplay;
+  const displayDefinition = instructionConceptDefinitionForWording(display, event);
+  const onlyOnset = display && !displayDefinition && suppliedTranslation &&
+    instructionConceptDefinitionForWording(suppliedTranslation, event);
+  const translated = onlyOnset ? undefined
+    : suppliedTranslation ?? (displayDefinition ? localizedValue(displayDefinition.i18n, locale) : undefined);
+  const label = translated ?? (displayDefinition ? displayDefinition.display : display);
   const sourceText = cycle.dayOneSourceText?.trim();
   const definitionText = label && words.cycleDayOneDefinition?.(label);
   return { text: definitionText || sourceText, sourceText,

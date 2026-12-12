@@ -3355,6 +3355,31 @@ interface InlineInstructionConditionGroup {
   authoredBody?: string;
 }
 
+/** Only suppress the copy on an unlabelled edge when its selected
+ * operands exhaust the authored group in order. The tree supplies the
+ * operator. Source spans only verify that no extra wording is lost. */
+function selectedInlineOperandsCoverSource(
+  condition: CanonicalInstructionCondition | undefined, group: readonly AdviceArgument[],
+  kind: AdviceRelation, body: string
+): boolean {
+  if (!condition || !("operator" in condition) || condition.operator === "not" ||
+      condition.operands.length !== group.length || !group[0].span) return false;
+  const offset = group[0].span.start;
+  const connector = condition.operator === "any" ? "disjunction" : "conjunction";
+  let end = 0;
+  for (let i = 0; i < group.length; i++) {
+    const leaf = condition.operands[i], argument = group[i], span = argument.span;
+    if (!span || "operator" in leaf || leaf.aspect || leaf.measurement ||
+        leaf.relation !== undefined && leaf.relation !== kind ||
+        leaf.span && (leaf.span.start !== span.start || leaf.span.end !== span.end) ||
+        !sameAdviceArgumentMeaning(argument, { ...leaf, relation: argument.relation,
+          sourceRelationCoding: argument.sourceRelationCoding })) return false;
+    if (i && coordinationConnectorKind(body.slice(end, span.start - offset)) !== connector) return false;
+    end = span.end - offset;
+  }
+  return end === body.length;
+}
+
 /** The selected inline occurrence groups are shared by realization and audit. */
 function inlineInstructionConditionGroups(
   frame: AdviceFrame, relations?: readonly CanonicalInstructionRelation[],
@@ -3383,8 +3408,10 @@ function inlineInstructionConditionGroups(
         relation.fromActionIndex === undefined && relation.toActionIndex === actionIndex &&
         (group.length === 1 ? inlineConditionRelationCoversArgument(relation, group[0], kind)
           : authoredBody !== undefined && relation.kind === kind &&
-            normalizedInstructionSurface(conditionRelationBody(relation.text ?? "", kind) ?? "") ===
-              normalizedInstructionSurface(authoredBody)))) continue;
+            (relation.text?.trim()
+              ? normalizedInstructionSurface(conditionRelationBody(relation.text, kind) ?? "") ===
+                normalizedInstructionSurface(authoredBody)
+              : selectedInlineOperandsCoverSource(relation.condition, group, kind, authoredBody))))) continue;
     groups.push({ kind, arguments: group, ...(authoredBody === undefined ? {} : { authoredBody }) });
   }
   return groups.length ? groups : undefined;

@@ -1288,21 +1288,34 @@ function formatCanonicalBaseNative(
   const env = environment ?? courseEnvironment(options),
     words = env.words;
   const component = componentTranslation(a, env.locale);
-  const selectedText = component ?? a.text;
+  const selectedText = component ?? (a.text?.trim() ? a.text :
+    firstTranslationContent(a.provenance?.data._text as FhirR6PrimitiveElement | undefined));
+  // Directions and independent patient advice each have a primitive.
+  // Preserve the authored fallback when no local translation exists.
+  const patientElement = a.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined;
+  const patient = patientElement
+    ? getPrimitiveTranslation(patientElement, env.locale) ?? (a.patientInstruction?.trim()
+      ? a.patientInstruction : firstTranslationContent(patientElement))
+    : a.patientInstruction;
   // A translated header covers its own base when no separate component label
   // was supplied. Independent labels must agree in the requested locale.
-  const headerOwnsDirections = authored?.headerRendered && (component === undefined
+  const independentLabel = !a.text?.trim() && !!selectedText?.trim();
+  const headerOwnsDirections = authored?.headerRendered && (independentLabel
+    ? (authored.displayText ?? authored.text) === selectedText : component === undefined
     ? authored.text === a.text : (authored.displayText ?? authored.text) === component);
-  const authoredDirectionsOnly = !headerOwnsDirections && selectedText?.trim() && sourceOnlyAdministrationText(source) &&
+  const authoredDirectionsOnly = !headerOwnsDirections && selectedText?.trim() &&
+    (independentLabel ? !administrationHasClinicalFacts(source, false, false, false) : sourceOnlyAdministrationText(source)) &&
     !administrationOwnsSourceDirections(source, source.syntax?.instructionGraph, a.text);
   if (authoredDirectionsOnly && authored && authored.text === a.text) authored.rendered = true;
   const authoredText = authoredDirectionsOnly ? selectedText : undefined;
   if (authoredDirectionsOnly && !a.limits?.length && !a.safety?.ifExceeded &&
-      !a.additionalInstructions?.length && !a.patientInstruction) return authoredText!;
+      !a.additionalInstructions?.length && !patient) return authoredText!;
   // This one compiled view carries native and imported source-agreement proof.
-  const clause = compiled ?? clauseForAdministration(a, options);
+  const base = compiled ?? clauseForAdministration(a, options);
+  const clause = patient && patient !== base.patientInstruction && patientElement
+    ? Object.assign({}, base, { patientInstruction: patient }) : base;
   if (authoredDirectionsOnly) {
-    const advice = a.additionalInstructions?.length || a.patientInstruction
+    const advice = a.additionalInstructions?.length || patient
       ? formatNativeCanonicalClause(clause, style, env.localization, options) : "";
     return appendDoseLimits(joinGeneratedClauses([authoredText!, advice].filter(Boolean)), a.limits, style, env, undefined, safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, env.locale, a.limits));
   }
@@ -1344,7 +1357,7 @@ function formatCanonicalBaseNative(
   const graphOwnsDirections = clause.instructionGraph?.coverage?.complete &&
     clause.instructionGraph.sourceText === a.text;
   const partialAuthoredDirections = !headerOwnsDirections && !authoredQualifiers && selectedText?.trim() &&
-    (sourceOwnsPrimary || source.provenance?.sourceTextVerified === false &&
+    (independentLabel || sourceOwnsPrimary || source.provenance?.sourceTextVerified === false &&
       source.provenance.sourceTextAgreed !== true && !graphOwnsDirections);
   if ((authoredQualifiers || partialAuthoredDirections) && authored && authored.text === a.text) authored.rendered = true;
   let displayClause = authoredQualifiers
@@ -1467,7 +1480,7 @@ function formatCanonicalBaseNative(
     if (authoredDelay !== undefined && Number.isFinite(authoredDelay))
       directions = directions.replace(/[.。]$/u, "") + " (" +
         resolveNativeClauseRendering(env.localization).timing.offset(authoredDelay) + ").";
-    rendered = a.additionalInstructions?.length || a.patientInstruction
+    rendered = a.additionalInstructions?.length || patient
       ? directions + " " + rendered : directions;
   }
   if (style !== "long" && !authoredQualifiers)

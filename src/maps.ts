@@ -180,7 +180,7 @@ export function routeDisplayForFormat(
   }
   const text = route.text !== undefined && route.text !== coding?.display ? route.text
     : routeCodingTranslation(coding, locale) ?? route.text ?? coding?.display;
-  return text;
+  return text?.trim() ? text : firstTranslationContent(route._text);
 }
 
 export interface RouteSynonym {
@@ -2056,6 +2056,20 @@ const METRIC_UNIT_BASES: readonly UnitBaseDefinition[] = [
     ],
   },
 ];
+
+/** The registered English metric names are distinct from their symbols
+ * and from non-English aliases with the same UCUM code. */
+export function isEnglishMetricUnitName(unit: string): boolean {
+  const word = unit.toLowerCase();
+  for (const prefix of UNIT_PREFIXES) for (const name of prefix.names) {
+    if (!word.startsWith(name.singular)) continue;
+    const start = name.singular.length;
+    const stem = word.slice(start && word[start] === "-" ? start + 1 : start);
+    for (const base of METRIC_UNIT_BASES) for (const form of base.names)
+      if (stem === form.singular || stem === form.plural) return true;
+  }
+  return false;
+}
 
 function assignUnitSynonym(map: UnitSynonymMap, key: string, canonical: string) {
   const normalized = key.trim().toLowerCase();

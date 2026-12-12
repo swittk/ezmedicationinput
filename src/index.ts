@@ -1,5 +1,5 @@
 import { selectedUtteranceClauseSigns, selectedUtteranceSourceMembers, memberSigns } from "./hpsg/utterance-model";
-import { getPrimitiveTranslation } from "./fhir-translations";
+import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import { bindAuthoredInstructionOccurrences } from "./instruction-occurrence";
 import type { FhirR6PrimitiveElement } from "./types";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
@@ -1072,6 +1072,9 @@ function appendSourceLessRateRanges(
 
 /** Compact clauses cannot carry independent phase origins, references or qualified ranges. */
 function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolean {
+  // A compact R5 clause cannot carry directions supplied solely in
+  // the primitive companion. Keep these with the native administration.
+  if (dosage._text && !dosage.text?.trim() && firstTranslationContent(dosage._text)) return true;
   // Primitive companions can declare unknown counts/cadence. The native
   // importer owns that distinction; compact clauses cannot retain it.
   const repeat = dosage.timing?.repeat;

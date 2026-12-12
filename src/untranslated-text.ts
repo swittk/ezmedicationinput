@@ -16,7 +16,7 @@ import { findAdditionalInstructionDefinitionByCoding, selectAdditionalInstructio
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
 import { baseLanguageTag, localizedValue, normalizeLocaleTag } from "./localization";
-import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeCodingForDisplay, routeDisplayForFormat, selectedRouteQualification, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS } from "./maps";
+import { DEFAULT_BODY_SITE_SNOMED, DEFAULT_ROUTE_SYNONYMS, normalizeBodySiteKey, routeCodeFromCodings, routeCodingForDisplay, routeDisplayForFormat, selectedRouteQualification, ROUTE_SNOMED, ROUTE_TEXT, getStandardDoseUnitCoding, HOUSEHOLD_VOLUME_UNITS, isEnglishMetricUnitName } from "./maps";
 import { getBodySiteText } from "./body-site-lookup";
 import { realizeBodySiteRestriction } from "./body-site-grammar";
 import { getMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
@@ -167,7 +167,8 @@ function untranslatedUnit(unit: string | undefined, locale: string,
     // translation cannot cover a different authored word inside that label.
     if (authoredLabel !== text && authoredLabel !== factorLabel?.long &&
         authoredLabel !== factorLabel?.short && authoredLabel !== code &&
-        authoredLabel.toLowerCase() !== canonical.toLowerCase()) return false;
+        authoredLabel.toLowerCase() !== canonical.toLowerCase())
+      return baseLanguageTag(locale) === "en" && isEnglishMetricUnitName(authoredLabel);
     if (factorLabel?.long.trim() || factorLabel?.short.trim() || baseLanguageTag(locale) === "en") return true;
     const kind = getDoseUnitKind(canonical);
     return canonical === code || (kind === "metric" || kind === "biologic_unit") &&
