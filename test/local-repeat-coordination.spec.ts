@@ -506,3 +506,65 @@ it("keeps an explicit choice before a separately dose-defining recurring action"
     expect(() => calculateTotalUnits({ dosage: input, ...duration })).toThrowError(blocked);
   }
 });
+
+it.each([
+  { source: "1 tablet now then repeat 2 tablets every 8 hours for 3 days or wash hands", amount: true },
+  { source: "1 tablet now then repeat 2 tablets twice daily for 3 days or wash hands", amount: true, twice: true },
+  { source: "1 tablet now then repeat for 3 days every 8 hours or call the clinic" },
+  { source: "1 tablet now and repeat 2 tablets for 3 days every 8 hours or call the clinic", amount: true },
+  { source: "Take 1 tablet now, repeat the dose for 3 days every 8 hours or wash hands", object: "the dose" },
+  { source: "1 tablet now then repeat blood test for 3 days every 8 hours or call the clinic", object: "blood test", procedure: true },
+  { source: "1 tablet now then retake 2 tablets every 8 hours for 3 days or wash hands", object: "2 tablets", procedure: true, registeredObject: true },
+  { source: "1 เม็ดทันที แล้วกินซ้ำ 2 เม็ดทุก 8 ชั่วโมง นาน 3 วัน หรือล้างมือ", amount: true },
+  { source: "กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ดนาน 3 วัน ทุก 8 ชั่วโมง หรือโทรติดต่อคลินิก", amount: true }
+])("keeps the course and cadence together on the Repeat operand in $source",
+  ({ source, amount, twice, object, procedure, registeredObject }) => {
+    const options = registeredObject ? { instructionActionMap: { retake: {
+      ...registered.instructionActionMap.retake, acceptsAmount: false, definesDose: false
+    } } } : undefined;
+    for (const input of views(source, options)) {
+      const before = JSON.stringify(input), stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(1);
+      expect(stages[0].administrations).toHaveLength(1);
+      const m = stages[0].administrations[0], graph = m.syntax!.instructionGraph!;
+      expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(m.delayMinutes).toBeUndefined();
+      expect(graph.actions).toHaveLength(2);
+      const repeat = graph.actions[0];
+      expect(repeat.predicate.lemma).toBe(registeredObject ? "retry" : "repeat");
+      expect(repeat.args).toHaveLength(object || amount ? 3 : 2);
+      if (amount) expect(repeat.args[0]).toMatchObject({ role: "amount", quantity: { value: 2, unit: "tab" } });
+      if (object) expect(repeat.args[0]).toMatchObject({ role: "object", text: object });
+      expect(repeat.args.find(a => a.role === "time")).toMatchObject({ coding: { code: twice ? "BID" : "Q8H" } });
+      expect(repeat.args.find(a => a.role === "duration")).toMatchObject({
+        relation: "for", quantity: { value: 3, unit: "d" }
+      });
+      expect(graph.connectorSpans).toContainEqual(expect.objectContaining({
+        coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+      }));
+      for (const [locale, cadence, course, connector] of [
+        ["en", twice ? "twice daily" : "every 8 hours", "for 3 days", " or "],
+        ["th", twice ? "วันละ 2 ครั้ง" : "ทุก 8 ชั่วโมง", "เป็นเวลา 3 วัน", " หรือ "]
+      ]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.split(course)).toHaveLength(2);
+        expect(text.split(cadence)).toHaveLength(2);
+        expect(text.indexOf(cadence)).toBeLessThan(text.indexOf(course));
+        expect(text.indexOf(course)).toBeLessThan(text.indexOf(connector));
+        if (locale === "th" && object === "blood test") {
+          expect(text).toContain("ทำซ้ำ blood test ทุก 8 ชั่วโมง");
+          expect(hasUntranslatedText(input, locale)).toBe(true);
+        }
+      }
+      expect(nextDueDoses(input, query)).toEqual([immediate]);
+      const total = () => calculateTotalUnits({ dosage: input, ...duration });
+      if (procedure) {
+        expect(m.unresolvedFollowUpDose).not.toBe(true);
+        expect(total()).toMatchObject({ totalUnits: 1, unit: "tab" });
+      } else {
+        expect(m.unresolvedFollowUpDose).toBe(true);
+        expect(total).toThrowError(expect.objectContaining({ code: "timing-required" }));
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
