@@ -2697,14 +2697,7 @@ function selectedConditionCoversBody(
       }
       return !normalizedInstructionSurface(body.slice(end));
     }
-    // Spanless imports still have the ordered operands and registered
-    // connective lexemes. These check coverage only, never the choice of tree.
-    const terms = conditionSourceLexemes(body, 0, body.length, medicationConditionLexicalFeatures(sourceLocale));
-    return terms.length === operands.length * 2 - 1 && operands.every((child, index) => {
-      const term = terms[2 * index];
-      return !term.operator && (!index || terms[2 * index - 1].operator === operator) &&
-        selectedConditionCoversBody(child, body.slice(term.start, term.end), sourceLocale);
-    });
+    return conditionOperandsCoverBody(condition, body, sourceLocale);
   }
   if (normalizedInstructionSurface(body) === selected) return true;
   if (!condition.aspect || !sourceLocale) return false;
@@ -2712,6 +2705,36 @@ function selectedConditionCoversBody(
   const predicate = condition.aspect === "persists" ? adapter.parseConditionPersistence(body).body
     : adapter.parseConditionWorsening?.(body);
   return predicate !== undefined && normalizedInstructionSurface(predicate) === selected;
+}
+
+/** Check wording against the already selected ordered operands and connective.
+ * A measured leaf's descriptive label alone cannot cover its comparison. */
+function conditionOperandsCoverBody(
+  condition: Extract<CanonicalInstructionCondition, { operator: string }>, body: string,
+  sourceLocale?: string, requireComparisons = false
+): boolean {
+  const { operator, operands } = condition;
+  if (operator === "not") return false;
+  const terms = conditionSourceLexemes(body, 0, body.length, medicationConditionLexicalFeatures(sourceLocale));
+  return terms.length === operands.length * 2 - 1 && operands.every((child, index) => {
+    const term = terms[2 * index];
+    if (term.operator || index && terms[2 * index - 1].operator !== operator) return false;
+    const part = body.slice(term.start, term.end);
+    if (requireComparisons) {
+      if ("operator" in child) return false;
+      if (child.measurement) return measurementWordingExtent(child, sourceLocale!, part) === "complete";
+    }
+    return selectedConditionCoversBody(child, part, sourceLocale);
+  });
+}
+
+/** A compound can own wording that belongs to neither selected operand. */
+export function retainedCompoundWording(
+  condition: CanonicalInstructionCondition | undefined, locale?: string
+): string | undefined {
+  if (!condition || !("operator" in condition) || condition.operator === "not") return undefined;
+  const text = condition.text?.trim();
+  return text && !selectedConditionCoversBody(condition, text, locale ?? inferMedicationLocale(text)) ? text : undefined;
 }
 
 function selectedConditionCoversRelationSource(
@@ -3088,6 +3111,7 @@ export function instructionConditionRetainsAuthoredQualifier(
   relation: SelectedInstructionCondition, sourceLocale: string, targetLocale: string
 ): boolean {
   const condition = relation.condition;
+  if (retainedCompoundWording(condition, sourceLocale)) return true;
   if (!relation.text || !condition) return false;
   // A bound alternative names its earlier predicate without repeating it.
   // Only the selected cue itself may yield to the complete translated guard.
@@ -3167,6 +3191,7 @@ function missingGuardMeasurement(
   const condition = relation.condition;
   if (!condition || !instructionConditionHasMeasurement(condition)) return undefined;
   if ("operator" in condition) {
+    if (body && conditionOperandsCoverBody(condition, body, wordingLocale, true)) return undefined;
     const measured = realizeCodedCondition(condition, targetLocale);
     return measured !== body ? measured : undefined;
   }
@@ -3220,8 +3245,23 @@ function localizeConditionRelationText(
   selectedInlineBody?: string
 ): string | { authored: string } | undefined {
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
-  const text = selectedInlineBody === undefined ? trimSemanticText(relation.text ?? "")
+  const node = selectedInlineBody === undefined && retainedCompoundWording(relation.condition, sourceLocale);
+  let text = selectedInlineBody === undefined ? trimSemanticText(relation.text ?? "")
     : targetAdapter.joinConditionLead(localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind, selectedInlineBody);
+  if (node) {
+    const edge = text && conditionRelationBody(text, relation.kind);
+    if (!text) {
+      const lead = relation.restrictive && relation.kind === AdviceRelation.If
+        ? resolveCourseLanguage(targetLocale).onlyIf : localizeAdviceRelation(relation.kind, targetLocale) ?? relation.kind;
+      text = targetAdapter.joinConditionLead(lead, node);
+    } else if (edge && node !== edge && node.startsWith(edge) && text.endsWith(edge)) {
+      // Keep the exact lead, including any explicit restriction.
+      text += node.slice(edge.length);
+    } else if (!edge || !edge.includes(node)) {
+      // Separate edge and node qualifications may both be clinically relevant.
+      text = joinLocalizedTokens(targetLocale, [text, "(" + node + ")"]);
+    }
+  }
   if (!text && !relation.condition) return undefined;
   if (relation.alternativeCue && relation.kind === AdviceRelation.Unless && !relation.condition &&
       !relation.conditionTiming && selectedInlineBody === undefined) {
@@ -3527,8 +3567,13 @@ function directFindingSupplement(
     const body = conditionRelationBody(actual, relation.kind);
     const alias = body && body !== actual && readDefaultSymptomDefinition(body);
     const coding = condition.coding ?? condition.codings?.[0];
-    // A registered alias cannot attest to a supplied, possibly narrower display.
-    if (alias && coding && !coding.display?.trim() && codingEquivalent(alias.coding, coding)) return undefined;
+    // Two different registered findings can share a code. A narrower
+    // display needs the same named finding as the direct guard.
+    if (alias && coding && codingEquivalent(alias.coding, coding)) {
+      const display = coding.display?.trim();
+      const named = display && readDefaultSymptomDefinition(display);
+      if (!display || named && named.text === alias.text && codingEquivalent(named.coding, coding)) return undefined;
+    }
   }
   return "(" + selected + ")";
 }

@@ -28,6 +28,7 @@ import {
   preservesAdviceCoding
 } from "../advice";
 import { FHIR_LANGUAGE_EXTENSION_URL, FHIR_TRANSLATION_EXTENSION_URL, getPrimitiveTranslation } from "../fhir-translations";
+import { retainedCompoundWording } from "../instruction-graph";
 import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph-fhir";
 import { getBodySiteText } from "../body-site-lookup";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteTextConflictsWithCoding } from "../body-site-target";
@@ -751,7 +752,8 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
   state?: ComparisonState, path = "condition"): boolean {
   if ("operator" in left || "operator" in right) {
     if (!("operator" in left) || !("operator" in right) || left.operator !== right.operator ||
-        left.operands.length !== right.operands.length) return false;
+        left.operands.length !== right.operands.length ||
+        left.text !== right.text && retainedCompoundWording(left) !== retainedCompoundWording(right)) return false;
     for (let index = 0; index < left.operands.length; index++)
       if (!sameInstructionCondition(left.operands[index], right.operands[index], state, comparisonPath(state, path, "operands", index))) return false;
     return true;
