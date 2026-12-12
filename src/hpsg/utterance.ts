@@ -39,8 +39,8 @@ import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bind
 import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
-import { targetSelectsClock } from "../timing-summary";
-import { coordinationConnectorKind, clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES } from "./lexical-classes";
+import { singleClockTargetDomain, targetSelectsClock } from "../timing-summary";
+import { coordinationConnectorKind, clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
 // Meaning stays in the typed link. This map retains its actual lexical daughter
@@ -5457,20 +5457,6 @@ function closeIncompatibleEventTargets(value: HpsgUtterance): HpsgUtterance {
     }
   }
   return members ? { ...value, members } : value;
-}
-
-/** The Event names on a broad daypart are its declared Clock-domain family.
- * An additional Event qualifier or another range is a different target. */
-function singleClockTargetDomain(target: SelectedCalendarTarget): boolean {
-  if (target.clockRanges?.length !== 1) return false;
-  if (!target.when?.length) return true;
-  for (const [event, range] of DOSE_TARGET_DAYPART_CLOCK_RANGES) {
-    if (!equalStructuredValues(range, target.clockRanges[0])) continue;
-    const family = DOSE_TARGET_EVENT_MEMBERS.get(event);
-    if (family ? equalStructuredValues(family, target.when)
-      : target.when.length === 1 && target.when[0] === event) return true;
-  }
-  return false;
 }
 
 /** A singular daypart reference needs one compatible actual Clock recipient.

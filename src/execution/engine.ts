@@ -1,4 +1,4 @@
-import { targetSelectsClock, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor, timingCodeFrequency,
+import { singleClockTargetDomain, targetSelectsClock, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor, timingCodeFrequency,
   isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset } from "../timing-summary";
 /** Version-neutral medication execution kernel. All interchange decoding
  * happens in adapters/canonical-course. Calendar, count, phase and supply
@@ -7582,6 +7582,25 @@ function requireResolvedOccurrenceCount(dosage: CanonicalAdministration): void {
       "The authored occurrence count is unknown. Resolve that count before scheduling or calculating supply; " +
       "the recurrence and original count annotation remain retained.");
 }
+/** One named event can already be the complete selected weekday position.
+ * It owns the dose irrespective of the clinic's time for that event. */
+function weekdayAnchorRecipient(one: CanonicalAdministration) {
+  const target = one.conditionTarget, timing = one.schedule, repeat = timing?.recurrence;
+  if (!target?.condition || !target.excludedWeekdays?.length || !target.when?.length ||
+      target.timeOfDay?.length || target.quantifier || !singleClockTargetDomain(target) ||
+      repeat?.anchors?.length !== 1 || target.when.indexOf(repeat.anchors[0]) < 0 ||
+      !repeat.dayOfWeek?.some(day => target.excludedWeekdays!.indexOf(day) >= 0) ||
+      repeat.clocks?.length || timing?.explicitEvents?.length || repeat.activityTiming?.length ||
+      repeat.clockWindow || repeat.eventWindow || repeat.offset !== undefined ||
+      repeat.offsetMin !== undefined || repeat.offsetMax !== undefined ||
+      repeat.frequencyUnresolved || repeat.frequency !== undefined && repeat.frequency !== 1 ||
+      repeat.frequencyMax !== undefined && repeat.frequencyMax !== 1 ||
+      repeat.period !== undefined && (repeat.period !== 1 || repeat.periodUnit !== "d") ||
+      repeat.periodMax !== undefined && repeat.periodMax !== 1 ||
+      getAdministrationOffsetMinutes(one) !== undefined || one.targetCount || one.doseAllocation || one.siteReference) return;
+  return target;
+}
+
 /** A whole weekday applies to every actual occurrence on that day.
  * A named position needs a unique clinic clock supplied by the caller. */
 type TargetPosition = string | { readonly wholeWeekday: true };
@@ -7598,6 +7617,7 @@ function weekdayTargetClock(
         repeat.frequencyMax === undefined && repeat.period === 1 && repeat.periodMax === undefined &&
         repeat.periodUnit === "d" && !timing?.explicitEvents?.length && !(one.targetCount && one.targetCount > 1)))
     return WHOLE_WEEKDAY;
+  if (weekdayAnchorRecipient(one)) return WHOLE_WEEKDAY;
   if (target.quantifier || !(target.clockRanges?.length === 1 || target.timeOfDay?.length === 1)) return;
   const zone = options.timeZone ?? options.config?.timeZone;
   if (!zone || !timing || !repeat?.frequency || repeat.period !== 1 || repeat.periodUnit !== "d" ||
@@ -9524,6 +9544,19 @@ function requireExecutableCourseContext(
         // never occurred. Aggregate stage totals have no such local proof.
         if (operation === "calculating" && member !== scalarSupply) unresolvedFollowUpSupply();
         incompletePredecessor = true;
+      }
+      // A second compatible position in the same selected stage leaves
+      // a singular nominal unresolved. Do not choose by member order.
+      if (member.conditionAllocationUnresolved && stage.administrations.length > 1) {
+        const target = weekdayAnchorRecipient(member);
+        if (target && stage.administrations.some(other => {
+          if (other === member) return false;
+          const repeat = other.schedule?.recurrence;
+          if (repeat?.dayOfWeek?.length && !repeat.dayOfWeek.some(day => target.excludedWeekdays!.indexOf(day) >= 0))
+            return false;
+          return repeat?.anchors?.some(event => target.when!.indexOf(event) >= 0) ||
+            repeat?.clocks?.some(clock => targetSelectsClock(target, clock));
+        })) unresolvedConditionAllocation(member);
       }
       if (operation === "calculating") requireResolvedConditionAllocation(member, options);
       checkBoundary(member.phaseStart);

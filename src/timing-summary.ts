@@ -7,9 +7,24 @@ import { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM, SIG_TIMING_SHORTHAND_SYS
 export { FHIR_GTS_TIMING_CODES, FHIR_GTS_TIMING_SYSTEM, SIG_TIMING_SHORTHAND_SYSTEM,
   hasStandardTimingSystem, isStandardTimingCoding } from "./timing-coding";
 import { FIXED_TIMING_PERIOD_SECONDS, compactIntervalParts, INTERVAL_UNIT_TOKENS_DATA,
-  DOSE_TARGET_DAYPART_CLOCK_RANGES, clockHourInRange } from "./hpsg/lexical-classes";
+  DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, clockHourInRange } from "./hpsg/lexical-classes";
+import { equalStructuredValues } from "./stable-structure";
 import { normalizeClock } from "./execution/calendar";
 import { timingCodeForDailyFrequency, mapIntervalUnit, normalizePeriodValue, normalizePeriodRange } from "./hpsg/timing-lexicon";
+
+/** The Event names on a broad daypart are its declared Clock-domain family.
+ * An additional Event qualifier or another range is a different target. */
+export function singleClockTargetDomain(target: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]>): boolean {
+  if (target.clockRanges?.length !== 1) return false;
+  if (!target.when?.length) return true;
+  for (const [event, range] of DOSE_TARGET_DAYPART_CLOCK_RANGES) {
+    if (!equalStructuredValues(range, target.clockRanges[0])) continue;
+    const family = DOSE_TARGET_EVENT_MEMBERS.get(event);
+    if (family ? equalStructuredValues(family, target.when)
+      : target.when.length === 1 && target.when[0] === event) return true;
+  }
+  return false;
+}
 
 /** The selected nominal can restrict existing clocks without creating a Time. */
 export function targetSelectsClock(
