@@ -4330,6 +4330,17 @@ function clippedAdmissionEnd(
   return clipped ? closed : undefined;
 }
 
+/** An eligible visit can be offered after an admission cutoff without
+ * proving the completion of the previous treatment stage. */
+function admittedAppointmentOpening(
+  member: CanonicalAdministration, zone: string, closed: Date, options?: NextDueDoseOptions
+): Date | null {
+  const opening = independentAppointmentOpening(member, zone, "visit", closed, options);
+  if (!opening || opening.getTime() + Math.max(0, getAdministrationOffsetMinutes(member) ?? 0) * 60000 <
+      closed.getTime()) return null;
+  return opening;
+}
+
 function* independentAppointments(
   course: CanonicalCourse, step: PlannedTreatmentStep, anchor: Date, timeZone: string,
   sourceClock: TreatmentWallClock | undefined, options: NextDueDoseOptions | undefined,
@@ -4348,9 +4359,8 @@ function* independentAppointments(
     if (nextStageIndex < firstStage || next.start || next.end || next.countUnresolved || (next.count ?? 1) !== 1) continue;
     for (let sourceIndex = 0; sourceIndex < next.administrations.length; sourceIndex++) {
       const member = next.administrations[sourceIndex];
-      const opening = independentAppointmentOpening(member, timeZone, "visit", closed, options);
-      if (!opening || opening.getTime() + Math.max(0, getAdministrationOffsetMinutes(member) ?? 0) * 60000 <
-          closed.getTime()) continue;
+      const opening = admittedAppointmentOpening(member, timeZone, closed, options);
+      if (!opening) continue;
       // An isolated visit can use the eligibility floor to read exact events.
       // Neither the floor nor the visit proves a predecessor's endpoint.
       const dated = resolveAdministrationWindow(member, next, nextStageIndex, anchor, opening, undefined,
@@ -4844,11 +4854,13 @@ function outsideExplicitClocks(
  * the next independently anchored restart. Never invent a visit date. */
 function needsClippedCompletion(
   window: TreatmentStepWindow, course: CanonicalCourse, index: number,
-  queryStart: Date, queryEnd: Date, zone: string
+  queryStart: Date, queryEnd: Date, zone: string, options: NextDueDoseOptions
 ): boolean {
   if (queryStart >= queryEnd ||
       !window.administrations.every(member => member.endExclusive && member.endExclusive < queryEnd) ||
       !window.administrations.some(member => canStartBeforeClip(member, zone))) return false;
+  const closed = clippedAdmissionEnd(window);
+  let predecessorPossible = true;
   for (let nextIndex = index + 1; nextIndex < course.stages.length; nextIndex++) {
     const next = course.stages[nextIndex];
     if (next.start && !isPreviousPhaseAnchor(next.start.anchor)) break;
@@ -4858,14 +4870,26 @@ function needsClippedCompletion(
     if (next.start?.anchor === "previous-phase-next-day" && !next.start.displacement &&
         !next.start.displacementRange && queryEnd <= addLocalDays(startOfLocalDay(window.start, zone), 1, zone) &&
         next.administrations.every(member => (getAdministrationOffsetMinutes(member) ?? 0) >= 0)) break;
+    let possible = false;
     for (const member of next.administrations) {
       const dependent = next.start || isPreviousPhaseAnchor(member.phaseEnd?.anchor) ||
         (member.phaseStart ? isPreviousPhaseAnchor(member.phaseStart.anchor) :
           !member.phaseOrigin && !member.schedule?.recurrence?.calendarWindow?.start &&
             !member.schedule?.explicitEvents?.length);
-      if (dependent && (nextIndex === index + 1 || !outsideExplicitClocks(member, queryStart, queryEnd, zone)))
-        return true;
+      if (dependent) {
+        if (!predecessorPossible) continue;
+        if (nextIndex === index + 1 || !outsideExplicitClocks(member, queryStart, queryEnd, zone)) return true;
+        possible = true;
+      } else if (!possible && nextIndex + 1 < course.stages.length) {
+        // A later independent appointment can restart this chain. Use
+        // the admission floor, since a visit before the supply query can
+        // still enable a dose inside it. A date with no usable clock
+        // cannot by itself make a dependent phase reachable.
+        possible = !closed || !member.schedule?.explicitEvents?.length ||
+          !!admittedAppointmentOpening(member, zone, closed, options);
+      }
     }
+    predecessorPossible = possible;
   }
   return false;
 }
@@ -4971,7 +4995,7 @@ function scheduleTreatmentRelativeCourse(
       const suspended = canComplete && pending > 0;
       if (!appointment && clippedSupply && !window.end && eventQueryEnd && index + 1 < course.stages.length &&
           window.administrations.some(member => member.endExclusive && !member.completionEnd) &&
-          needsClippedCompletion(window, course, index, eventQueryFrom ?? from, eventQueryEnd, timeZone)) {
+          needsClippedCompletion(window, course, index, eventQueryFrom ?? from, eventQueryEnd, timeZone, options)) {
         clippedSupply.unresolved++;
         awaitingCompletion = true;
       }
@@ -12144,7 +12168,7 @@ function calculateCourseTotalUnits(
       // Even a zero subtotal has an entry when the query overlaps the earlier
       // window. It proves nothing about a dependent stage beyond the clip.
       dependentInQuery ||= !capacityOnly && !proveSuccessor && queryStart < queryEnd &&
-        needsClippedCompletion(window, course, index, queryStart, queryEnd, zone);
+        needsClippedCompletion(window, course, index, queryStart, queryEnd, zone, options);
       unresolvedClippedTransition = true;
     }
     if (successor?.capacity) invariantCapacity = { index: index + 1,
