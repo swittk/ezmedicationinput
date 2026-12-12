@@ -1981,6 +1981,19 @@ function realizeAction(
         continue;
       }
     }
+    // A local elapsed duration and a separate course bound both belong
+    // to this action. Keep the latter's own relation after the action
+    // renderer has consumed the first duration.
+    if (arg.role === AdviceArgumentRole.Duration) {
+      const first = firstArguments[AdviceArgumentRole.Duration];
+      if (first?.span && arg.span && first.span.end <= arg.span.start && arg.span.end <= frame.span.end &&
+          arg.quantity && getQuantityDurationUnit(arg.quantity) && !arg.authoredPhrase &&
+          relationHasGrammarFeature(arg.relation, "includeDuration") && !registeredWording &&
+          !hasRegisteredInstructionActionWording(locale, frame.polarity === AdvicePolarity.Negate)) {
+        (temporalAdjuncts ??= []).push(arg);
+        continue;
+      }
+    }
     // A temporal Result is an adjunct even when its governor also owns the
     // frame. Physical formation Results remain with their selected valence.
     const temporalResult = arg.role === AdviceArgumentRole.Result &&
@@ -2212,12 +2225,15 @@ function realizeAction(
     for (const adjunct of temporalAdjuncts) {
       if (entailed?.has(adjunct.role + "\0" + adjunct.conceptId + "\0" + adjunct.relation)) continue;
       const value = argumentText(adjunct);
-      const temporalPhrase = selectedActivitySourcePhrase(frame, adjunct, value, locale, clause) ??
-        ((adjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
-          locale, time: value, selectedTime: adjunct, timeRelation: adjunct.relation, frame
-        })) || joinLocalizedTokens(locale, [
-          localizeAdviceRelation(adjunct.relation!, locale) ?? adjunct.relation, value
-        ]));
+      const temporalPhrase = adjunct.role === AdviceArgumentRole.Duration
+        ? [localizeAdviceRelation(adjunct.relation, locale, "duration") ?? adjunct.relation, value]
+          .join(localeRealizationProfile(locale).quantitySeparator)
+        : selectedActivitySourcePhrase(frame, adjunct, value, locale, clause) ??
+          ((adjunct.role === AdviceArgumentRole.Time && realizeTimeArgument({
+            locale, time: value, selectedTime: adjunct, timeRelation: adjunct.relation, frame
+          })) || joinLocalizedTokens(locale, [
+            localizeAdviceRelation(adjunct.relation!, locale) ?? adjunct.relation, value
+          ]));
       if (!temporalPhrase) continue;
       // A primary administration's regimen and site must precede a separate
       // preparation, so its cadence cannot appear to modify that preparation.
@@ -2253,12 +2269,13 @@ function realizeAction(
       }
       let phrase: string | undefined;
       const criterion = temporalAdjuncts[0], event = temporalAdjuncts[1];
-      // A result and the event qualifying the same action are successive
+      // A bound and an event qualifying the same action are successive
       // adjuncts. Preserve an authored coordinator when the graph has one.
       if (!registeredWording && temporalPhrases.length === 2 && temporalAdjuncts.length === 2 &&
-          criterion.role === AdviceArgumentRole.Result && criterion.relation === AdviceRelation.Until &&
-          (event.role === AdviceArgumentRole.Activity || event.role === AdviceArgumentRole.Time && !event.quantity) &&
-          (event.relation === AdviceRelation.Before || event.relation === AdviceRelation.After) &&
+          (criterion.role === AdviceArgumentRole.Duration || event.role === AdviceArgumentRole.Duration ||
+           criterion.role === AdviceArgumentRole.Result && criterion.relation === AdviceRelation.Until &&
+           (event.role === AdviceArgumentRole.Activity || event.role === AdviceArgumentRole.Time && !event.quantity) &&
+           (event.relation === AdviceRelation.Before || event.relation === AdviceRelation.After)) &&
           criterion.span && event.span &&
           frame.span.start <= criterion.span.start && criterion.span.end <= event.span.start &&
           event.span.end <= frame.span.end && selectedGraph &&
@@ -2271,9 +2288,9 @@ function realizeAction(
           : advice.joinArguments(temporalPhrases.slice(firstClock));
         phrase = joinLocalizedTokens(locale, [event, clocks?.trim()]);
       } else phrase = temporalPhrases.length === 1 ? temporalPhrases[0] : advice.joinArguments(temporalPhrases);
-      // Separate independent Time adjuncts from an already measured anchor.
-      complete = complete && timeArg?.quantity && temporalAdjuncts.some(arg =>
-        arg.role === AdviceArgumentRole.Time && !arg.relation)
+      // Keep a separate measured phrase at the action boundary.
+      complete = complete && (criterion.role === AdviceArgumentRole.Duration ||
+        timeArg?.quantity && temporalAdjuncts.some(arg => arg.role === AdviceArgumentRole.Time && !arg.relation))
         ? complete + localeRealizationProfile(locale).quantitySeparator + phrase
         : joinLocalizedTokens(adjunctLocale, [complete, phrase]);
     }
