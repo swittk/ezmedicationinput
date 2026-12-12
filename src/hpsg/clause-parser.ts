@@ -2706,7 +2706,8 @@ function scheduledPreparationRun(context: HpsgClauseContext, starts: LexicalBoun
     links.push(link);
   }
   const outgoing = soleSequenceLink(starts[last]);
-  if (!outgoing || outgoing.span.end >= target || outgoing.synsem.cont.instructionRelationMarkers![0].implicit) return;
+  if (!outgoing || outgoing.span.end >= target) return;
+  const implicit = !!outgoing.synsem.cont.instructionRelationMarkers![0].implicit;
   if (!direct && !links.length) return;
   const head = outgoing.span.end;
   let procedure: AdviceFrame | undefined, end = head;
@@ -2749,7 +2750,7 @@ function scheduledPreparationRun(context: HpsgClauseContext, starts: LexicalBoun
         (v.instructionActions || h.method) && !context.clinicalCache.supportActivities?.get(sign)) return;
   }
   return {
-    head, last, end, procedure, links, connector,
+    head, last, end, procedure, links, connector, implicit,
     admits(low: number, high: number): boolean {
       // A fragment strictly inside the procedure cannot take the
       // next external argument away from its own head.
@@ -2970,6 +2971,11 @@ function scheduledProcedurePeer(context: HpsgClauseContext, starts: LexicalBound
   const following = tail && tail.event.source;
   return {
     admits,
+    // With an implicit link the measured prefix can select the
+    // marker on its right before taking the complete Activity.
+    acceptsPrefix(low: number, high: number): boolean {
+      return high === run.head || !low && (high === cut || high === peer.start);
+    },
     witnessed(root: HpsgSign): boolean {
       const s = root.synsem.cont.utterance?.members[0]?.synsem ?? root.synsem;
       const events = s.cont.eventSelections;
@@ -3139,19 +3145,23 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     }
     if (!located) return;
   }
-  // If the measured transfer itself opens the source, the marked
-  // support can still travel with its direct application to the
-  // transfer. It can only enter across a selected procedure link.
-  const initialTransfer = !!context.clinicalCache.preparationDestinations && !bound.start && !!recipient && !coordinated &&
+  // A measured initial transfer can only enter the continuation
+  // across a selected procedure link.
+  const initialTransfer = !!context.clinicalCache.preparationDestinations && !bound.start && !coordinated &&
     preparer.span.start === tokens[0].sourceStart;
-  const run = (incoming || initialTransfer) && scheduledPreparationRun(context, starts, preparer, bound.end, target,
-    !!recipient && !coordinated, !!alternatives && !!recipient);
+  const direct = !!recipient && !coordinated;
+  const sequence = (incoming || initialTransfer) && scheduledPreparationRun(context, starts, preparer, bound.end, target,
+    direct, !!alternatives && !!recipient);
+  const peer = sequence && !coordinated && sequence.end < seam &&
+    scheduledProcedurePeer(context, starts, sequence, bound.end, seam, recipient, choice);
+  // A bare sequence marker needs a direct recipient or two linked
+  // predicates with their own selected arguments. A separate choice
+  // retains its independent scope.
+  const run = sequence && (direct || peer || !sequence.implicit && !initialTransfer) ? sequence : undefined;
   // Procedures internal to a closed sequence can still share one
   // neutral support. A free-standing group retains its own choices.
   const separate = alternatives && (!!recipient || !run && !choice.lexicalProcedure);
-  const peer = run && !coordinated && run.end < seam &&
-    scheduledProcedurePeer(context, starts, run, bound.end, seam, recipient, choice);
-  const entrances = initialTransfer && run ? new Set<number>() : undefined;
+  const entrances = initialTransfer && recipient && run ? new Set<number>() : undefined;
   const bare = patientEnd === tokens[seam - 1].sourceEnd;
   if (entrances && run) for (const edge of run.links) {
     if (bare) entrances.add(edge.span.start);
@@ -3285,7 +3295,12 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
       // A complete left prefix may carry a selected link. Its right
       // daughter can then reach the recipient with either transport
       // of the connector, or carry the complete marked support.
+      if (run?.implicit && peer && !recipient && peer.acceptsPrefix(low, high)) return true;
       if (entrances && run) {
+        // The initial procedure and its Activity can take the
+        // conjunction before the right peer joins its own schedule.
+        if (peer && run.implicit && !bare && run.last === bound.end &&
+            (!low && high === target || low === target && high === limit)) return true;
         if (!low && entrances.has(high)) return true;
         if (bare && high === start && (!low || low >= run.connector || entrances.has(low))) return true;
         if (entrances.has(low) && high > run.last && !(low >= run.last && high <= run.end))
