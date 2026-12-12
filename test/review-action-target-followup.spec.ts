@@ -1376,6 +1376,7 @@ describe("FULL626347 elapsed procedure clock ownership", () => {
   it.each([
     ["before 8 am", ["06:00", "07:30"], ["09:00", "21:00"]],
     ["before 8 am and before 8 pm", ["07:30", "19:30"], ["09:00", "21:00"]],
+    ["before 8 am and before 8 pm", ["07:30", "19:30"], ["07:30", "21:00"]],
     ["after 9 am", ["09:30", "21:00"], ["09:00", "21:00"]]
   ] as const)("checks daily rounds against the primary action's limits %s", (constraint, valid, invalid) => {
     const parsed = parseSig("Rinse 10 mL for 30 seconds twice daily " + constraint);

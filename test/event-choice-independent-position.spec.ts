@@ -794,8 +794,7 @@ describe("selected conditional hold dependency", () => {
       expect(graph.relations?.some(relation => relation.kind === "if" && relation.toActionIndex === swallow)).toBe(false);
       const single = { kind: "course" as const, stages: [{ administrations: [after] }] };
       const en = formatSig(single, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
-      expect(en).toContain("if dizzy, call your doctor");
-      expect(en).toContain("swallow whole");
+      expect(en).toMatch(/if dizzy,\s*call your doctor[.;]\s*(?:then\s+)?swallow whole\b/u);
       expect(en).not.toContain("hold the before-breakfast");
       expect(JSON.stringify(input)).toBe(saved);
     });

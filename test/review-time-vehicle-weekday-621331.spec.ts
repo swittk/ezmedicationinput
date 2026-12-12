@@ -288,8 +288,9 @@ describe("FULL623425 selected timing ownership", () => {
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(en).toContain("after breakfast"); expect(en.match(/breakfast/gu)).toHaveLength(1);
       if (kind === "text-separate") {
-        expect(th).toContain("หลังอาหารเช้า"); expect(th.match(/อาหารเช้า/gu)).toHaveLength(1);
-        expect(th).toContain("เวียนศีรษะ");
+        expect(en).toMatch(/if dizziness after breakfast,\s*call the clinic/iu);
+        expect(th).toMatch(/ถ้าเวียนศีรษะ\s*หลังอาหารเช้า\s*ให้โทรติดต่อคลินิก/u);
+        expect(th.match(/อาหารเช้า/gu)).toHaveLength(1);
       } else {
         expect(th).toContain("If dizziness after breakfast"); expect(th.match(/breakfast/gu)).toHaveLength(1);
       }

@@ -937,6 +937,8 @@ describe("FULL622901 complete timing and successor owners", () => {
             .map(clause => clause.trim().replace(/^\(\s*/u, ""))
             .filter(clause => locale === "en" ? /\bInstill\b/iu.test(clause) : clause.includes("หยอด"));
           if (directions.length === 1) {
+            // A joint direction cannot put an unqualified exception on both eyes.
+            expect(directions[0]).not.toMatch(locale === "en" ? /\bunless\b/iu : /เว้นแต่/u);
             expect(directions[0]).toMatch(locale === "en"
               ? /\bleft eye and (?:the )?right eye\b/iu : /ตาซ้าย\s*ครั้งละ\s*1\s*หยด[^.;,\n]*และ\s*ตาขวา/u);
           } else {

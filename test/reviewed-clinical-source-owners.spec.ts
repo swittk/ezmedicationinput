@@ -1208,7 +1208,7 @@ describe("FULL6271593562 complete minor clinical owners", () => {
       expect(review627159BApi.evaluateMedicationCondition(predicate!, { temperature: 39 })).toBe(true);
       expect(review627159BApi.evaluateMedicationCondition(predicate!, { temperature: 38 })).toBe(false);
       const text = review627159BApi.formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
-      expect(text).toContain("38 " + fixture.expected.unit);
+      expect(text.toLowerCase()).toContain("temperature > 38 " + fixture.expected.unit.toLowerCase());
       expect(review627159BApi.hasUntranslatedText(input, "en")).toBe(fixture.expected.unitNeedsTranslation);
     });
   });
@@ -2527,9 +2527,9 @@ describe("FULL6282200340 measured wording and selected clinical arguments", () =
           { role: A.Condition, text: "dizziness", aspect: "persists", i18n: { en: "dizziness", th: "เวียนศีรษะ" } },
           { role: A.Condition, text: "nausea", i18n: { en: "nausea", th: "คลื่นไส้" } }
         ] } }] }, (_, render) => {
-        expect(render("en")).toContain("Do not drive if dizziness persists or nausea");
+        expect(render("en")).toMatch(/Do not drive if dizziness persists or nausea[.]?$/u);
         const warning = render("th");
-        expect(warning).toMatch(/ห้ามขับรถถ้ายังเวียนศีรษะ(?:อยู่)?\s*หรือ\s*คลื่นไส้/u);
+        expect(warning).toMatch(/ห้ามขับรถถ้ายังเวียนศีรษะ(?:อยู่)?\s*หรือ\s*คลื่นไส้[.]?$/u);
         expect(warning.match(/เวียนศีรษะ/gu)).toHaveLength(1);
         if (th === complete) expect(warning).toContain(complete);
       });

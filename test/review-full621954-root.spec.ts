@@ -1445,6 +1445,18 @@ describe("FULL622901 root complete withholding and suffix-clock siblings", () =>
       const th = Q901.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       const query = packet.queries[fixture.family];
       if (fixture.family === "weekday") {
+        if (fixture.metadataOnly) {
+          const expected = { url: "sourceText", _valueString: { id: "withholding-source-value",
+            extension: [{ url: "urn:clinic:source-note", valueString: "retain source metadata" }] } };
+          const action = members[0].syntax!.instructionGraph!.actions[0];
+          expect(action.sourceExtensions?.find(item => item.url === "sourceText")).toStrictEqual(expected);
+          const { fhir, fhirNext } = Q901.projectCanonicalCourse(course);
+          for (const row of [fresh(fhir[0]), fresh(fhirNext.step![0].component![0])]) {
+            const graph = row.extension?.find(item => item.url.endsWith(":medication-instruction-graph"));
+            const frame = graph?.extension?.find(item => item.url === "action");
+            expect(frame?.extension?.find(item => item.url === "sourceText")).toStrictEqual(expected);
+          }
+        }
         expect.soft(members[0].excludedWeekdays, fixture.id + index).toEqual([Q901.FhirDayOfWeek.Monday]);
         if (fixture.qualified) {
           expect.soft(en.toLowerCase(), fixture.id + index).toContain(fixture.source.toLowerCase());
