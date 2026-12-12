@@ -2720,8 +2720,14 @@ function dependentRepeatAmount(
       // beyond a second nominal. The Repeat must first discharge
       // its local cadence, even across an explicit sequence edge.
       if (synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
-          synsem.valence.temporal?.recurrenceRanges?.some(time => action.span.end <= time.start) &&
-          repeatCadenceNominal(action)) return undefined;
+          synsem.valence.temporal?.recurrenceRanges?.length) {
+        const nominal = repeatCadenceNominal(action)?.span;
+        // A marked occurrence count can itself spell a recurrence.
+        // The same count already modifies the selected local Event.
+        if (nominal && synsem.valence.temporal.recurrenceRanges.some(time =>
+            action.span.end <= time.start || time.start === nominal.start &&
+            time.end === nominal.end && action.args.some(isLocalRepeatEvent))) return undefined;
+      }
       // The PRN interpretation of a measured Repeat is a standalone
       // administration only. Its own predicate cannot license the earlier Dose.
       const indication = synsem.valence.prn?.sourceRange;

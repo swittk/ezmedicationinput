@@ -1963,7 +1963,8 @@ function dependentRepeatPosition(
   definition: ActionDefinition, parts: Lexeme[], start: number, end: number, options?: ParseOptions
 ): boolean {
   return definition.semanticClass === "repeat" &&
-    (!definition.definesDose || countedProcedureObject(parts, start, end, options));
+    (!definition.definesDose || countedProcedureObject(parts, start, end, options) ||
+      start < end && FREQUENCY_SIMPLE_WORDS[key(parts[start])] !== undefined);
 }
 
 /** A unit-bearing amount can modify an unknown nominal on either
@@ -1986,6 +1987,13 @@ function possibleMeasuredRepeatObject(
       const number = repeatNumeral(parts, start, stop, options);
       if (number) return { role: AdviceArgumentRole.Amount, text: count.text,
         span: count.span, quantity: { value: number.value } };
+      // A marked occurrence count measures repetitions, never
+      // medication units. Its exact Time still leaves the amount
+      // needed for those repetitions unresolved.
+      const occurrence = countFrequencyNominalAt({ tokens: parts, options, limit: stop }, start);
+      if (occurrence?.end === stop && occurrence.schedule.count) return {
+        role: AdviceArgumentRole.Time, text: count.text, span: count.span, quantity: { value: occurrence.schedule.count }
+      };
     }
     // An unresolved continuation of that same Event cannot make
     // supply definite. An exact provider nominal still owns its count.
@@ -2767,7 +2775,8 @@ function resolveDefaultDirectObjectTimeOrSlot(
     // A direct count of an unmeasured procedural Object cannot
     // supply a Dose. Its quantified Event stays a complete Time
     // even in the absence of an explicit indication.
-    const counted = repeat && countedProcedureObject(parts, argumentStart, quantifier, options);
+    const counted = repeat && (countedProcedureObject(parts, argumentStart, quantifier, options) ||
+      quantifier === argumentStart + 1 && FREQUENCY_SIMPLE_WORDS[key(parts[argumentStart])] !== undefined);
     if (counted || repeat && repeatNumeral(parts, argumentStart, quantifier, options) ||
         measured && boundary > argumentStart && measured.end === offset + parts[boundary - 1].sourceEnd ||
         repeat && end <= c.segmentEnd &&
@@ -8648,12 +8657,17 @@ export function instructionActionLexicalCandidates(
       // a registered direct Object. Neither licenses taking that
       // same numeral as the frequency of a shorter nominal.
       if (index === argumentStart && dependentRepeat && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
-          cadenceEnd > index + 1 && repeatNumeral(parts, index, index + 1, options) &&
-          (nominal.eventStart !== undefined && EVERY_INTERVAL_TOKENS.has(key(parts[index + 1])) ||
-           closedCadenceNominalEnd({ tokens: parts, options, limit: end }, index + 1) === cadenceEnd ||
-           options?.instructionConceptMap &&
-             registeredArgumentEnd(parts, index + 1, end, sourceText, options, AdviceArgumentRole.Object) > index + 1))
-        continue;
+          cadenceEnd > index + 1) {
+        // A marked occurrence count can select the same independently
+        // quantified Event as an unmarked numeral. Keep both daughters.
+        if (nominal.eventStart !== undefined && nominal.eventStart > index + 1 &&
+            EVERY_INTERVAL_TOKENS.has(key(parts[nominal.eventStart - 1])) && nominal.schedule.frequency) continue;
+        if (repeatNumeral(parts, index, index + 1, options) &&
+            (closedCadenceNominalEnd({ tokens: parts, options, limit: end }, index + 1) === cadenceEnd ||
+             options?.instructionConceptMap &&
+               registeredArgumentEnd(parts, index + 1, end, sourceText, options, AdviceArgumentRole.Object) > index + 1))
+          continue;
+      }
       // A quantified Event can itself be a frequency. A shorter
       // calendar reading must not split off the rest of the direct
       // nominal or a governed adjunct of that same Repeat. A separate
