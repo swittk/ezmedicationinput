@@ -345,14 +345,16 @@ function completeThaiOrEnglishPrn(
 ): string[] | undefined {
   const english = englishPrnLead(input);
   const markerIndex = activeThaiPrnMarker(input, english);
+  let thaiReasons: string[] | undefined;
   if (english) {
     const locale = english[2] ? THAI_SCRIPT.test(english[2]) ? "th" : "en" : undefined;
-    const vocabulary = reasons(locale);
+    const vocabulary = locale === "th" && markerIndex >= 0 ? reasons(locale, true) : reasons(locale);
     const completed = completeEnglishPrn(english, vocabulary, limit);
     if (completed?.length) return completed;
+    if (locale === "th") thaiReasons = vocabulary;
   }
   return markerIndex < 0 ? undefined :
-    completeThaiPrn(input, markerIndex, reasons("th", true), limit);
+    completeThaiPrn(input, markerIndex, thaiReasons ?? reasons("th", true), limit);
 }
 
 const TH_ADAPTER: SuggestLocaleAdapter = {

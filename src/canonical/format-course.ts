@@ -996,10 +996,16 @@ export function formatDoseLimits(
   return rendered;
 }
 /** Explicit primitive wording belongs to the retained safety action. */
-function safetyActionText(safety: CanonicalSafety | undefined, raw: unknown, locale?: string): string | undefined {
+function safetyActionText(
+  safety: CanonicalSafety | undefined, raw: unknown, locale?: string, limits = safety?.limits
+): string | undefined {
   const source = raw as { _ifExceeded?: FhirR6PrimitiveElement } | undefined;
-  return getPrimitiveTranslation(source?._ifExceeded, locale) ??
-    (safety?.ifExceeded?.trim() ? safety.ifExceeded : firstTranslationContent(source?._ifExceeded));
+  const selected = getPrimitiveTranslation(source?._ifExceeded, locale);
+  if (selected) return selected;
+  if (safety?.ifExceeded?.trim()) return safety.ifExceeded;
+  // Preserve the only response to an actual limit. A multilingual header
+  // without a limit does not select another locale's optional annotation.
+  return limits?.length ? firstTranslationContent(source?._ifExceeded) : undefined;
 }
 
 function appendDoseLimits(
@@ -1446,7 +1452,7 @@ function formatCanonicalBaseNative(
   const authoredDirectionsOnly = !headerOwnsDirections && sourceOnlyAdministrationText(source, selectedText);
   if (authoredDirectionsOnly && authored && authored.text === a.text) authored.rendered = true;
   const authoredText = authoredDirectionsOnly ? selectedText : undefined;
-  const ifExceeded = safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, env.locale);
+  const ifExceeded = safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, env.locale, a.limits);
   if (authoredDirectionsOnly && !a.limits?.length && !ifExceeded &&
       !a.additionalInstructions?.length && !a.patientInstruction) return authoredText!;
   // This one compiled view carries native and imported source-agreement proof.
@@ -1623,7 +1629,7 @@ export function formatCanonicalAdministration(
     a.provenance?.format !== "r6" && a.provenance?.sourceTextVerified !== false &&
     options?.realizationMode !== "normalized" && !a.predicate && !stageSafety &&
     !safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety,
-      resolveSigWordingLocale(options?.locale, options?.i18n)) && a.text?.trim() &&
+      resolveSigWordingLocale(options?.locale, options?.i18n), a.limits) && a.text?.trim() &&
     (a.schedule?.recurrence?.startOffset ||
       a.schedule?.recurrence?.endOffset ||
       a.amounts?.some(
