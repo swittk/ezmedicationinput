@@ -5633,8 +5633,10 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries) 
     const connector = starts[end]?.find(({ sign }) => sign?.type === "connector-sign" &&
       (sign.synsem.cont.coordinationMarker || sign.synsem.cont.instructionRelationMarkers?.some(
         marker => marker.kind === AdviceRelation.Then)))?.sign;
-    if (!connector) continue;
-    const next = independentSuccessor(starts, connector, true, true);
+    // A fully selected Event can immediately precede another command.
+    // Use its real end for lexical lookup. Only a signed marker can
+    // introduce a relation between the two heads.
+    const next = independentSuccessor(starts, connector ?? activity.phrase, true, true);
     if (!next || next.modality || next.polarity || !next.args.some(arg => arg.span &&
         arg.role !== AdviceArgumentRole.Manner && (arg.role !== AdviceArgumentRole.Time || next.args.length === 1))) continue;
     // The last selecting head can project several lexical views. A
