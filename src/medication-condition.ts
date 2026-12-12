@@ -28,6 +28,8 @@ export interface MedicationConditionLexicalFeatures {
   stateLeads: readonly RegExp[];
   /** Additional morphology only for a completely resolved registered finding. */
   registeredStateLeads?: readonly RegExp[];
+  /** Inflect a selected predicate ending for an individual state key. */
+  sharedAspectName?(subject: string, suffix: string): string;
   /** A predicate-initial qualifier that selects a registered nonfinite activity. */
   activityConcernLead?: RegExp;
   /** A predicate-final qualifier that selects an administration activity. */

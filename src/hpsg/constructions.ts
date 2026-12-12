@@ -1333,9 +1333,13 @@ function guardPredicateConstituent(
     if (!last) return atom(start, end);
     clauses.push(last);
     while (clauseJoins.length) if (!reduce(clauses, clauseJoins)) return atom(start, end);
-    return clauses[0];
   }
-  return nodes.length === 1 ? nodes[0] : atom(start, end);
+  const result = clauses?.[0] ?? (nodes.length === 1 ? nodes[0] : atom(start, end));
+  const guard = result?.synsem.cont.guard;
+  if (!result || !guard?.expression) return result;
+  const expression = shareGuardClosingAspect(guard.expression, context.lexicon);
+  return expression === guard.expression ? result : { ...result,
+    synsem: { ...result.synsem, cont: { ...result.synsem.cont, guard: { ...guard, expression } } } };
 }
 
 type InstructionConditionLeaf = Extract<CanonicalInstructionCondition, { text: string }>;
@@ -1425,8 +1429,10 @@ function instructionConditionAtom(body: string, options?: ParseOptions, normaliz
     if (selectedAspect && body.length > selectedNominal.length && body.startsWith(selectedNominal) &&
         (completeFinding
           ? normalizeMedicationConditionStateText(selectedNominal, lexicon, true) === selectedNominal
-          : authoredSurface === surface))
+          : authoredSurface === surface)) {
       selection.closingAspect = selectedAspect;
+      selection.closingAspectSuffix = body.slice(selectedNominal.length);
+    }
   }
   return aspect ? withInstructionConditionAspect(leaf, aspect) : leaf;
 }
@@ -1438,7 +1444,55 @@ function selectInstructionCondition(body: string, options?: ParseOptions,
   return condition ? { condition, ...selection } : undefined;
 }
 
-interface InstructionConditionProjection extends InstructionConditionSelection {
+/** Resolve coordinated observations once on the guard sign. Both the
+ * instruction predicate and schedule eligibility consume this expression. */
+function shareGuardClosingAspect(expression: HpsgGuardExpression, lexicon: MedicationConditionLexicalFeatures): HpsgGuardExpression {
+  if (expression.kind === "negation") {
+    const operand = shareGuardClosingAspect(expression.operand, lexicon);
+    return operand === expression.operand ? expression : { ...expression, operand };
+  }
+  if (expression.kind !== "coordination") return expression;
+  const parts = expression.parts.map(part => shareGuardClosingAspect(part, lexicon));
+  let changed = parts.some((part, index) => part !== expression.parts[index]);
+  let trailingNominalStart = 0;
+  for (let index = 0; index < parts.length; index++) {
+    const member = parts[index];
+    const selection = member.kind === "predicate" &&
+      !(member.value.kind === "state" && !member.value.expected) ? member.instruction : undefined;
+    if (index === parts.length - 1 && selection?.closingAspect && selection.closingAspectSuffix) {
+      // Each observation has its own subject. A shared plural verb can
+      // also need singular agreement on the closing daughter itself.
+      const suffix = selection.closingAspectSuffix.replace(/\s+/gu, " ");
+      const stateSuffix = suffix.toLowerCase();
+      if (trailingNominalStart < index && lexicon.sharedAspectName && selection.condition.aspect &&
+          member.kind === "predicate" && member.value.kind === "state" && member.value.name.endsWith(stateSuffix)) {
+        const subject = member.value.name.slice(0, -stateSuffix.length);
+        const name = lexicon.sharedAspectName(subject, suffix).toLowerCase();
+        if (name !== member.value.name) {
+          parts[index] = { ...member, value: { ...member.value, name } };
+          changed = true;
+        }
+      }
+      for (let prior = trailingNominalStart; prior < index; prior++) {
+        const nominal = parts[prior];
+        if (nominal.kind !== "predicate" || !nominal.instruction) continue;
+        // The same selected suffix qualifies the observation operand as well
+        // as its wording. Raw predicate text and source extents stay authored.
+        parts[prior] = { ...nominal,
+          value: nominal.value.kind === "state" ? { ...nominal.value,
+            name: (lexicon.sharedAspectName?.(nominal.value.name, suffix) ??
+              nominal.value.name + suffix).toLowerCase() } : nominal.value,
+          instruction: { ...nominal.instruction,
+            condition: withInstructionConditionAspect(nominal.instruction.condition, selection.closingAspect) } };
+        changed = true;
+      }
+    }
+    if (!selection?.bareNominal) trailingNominalStart = index + 1;
+  }
+  return changed ? { ...expression, parts } : expression;
+}
+
+interface InstructionConditionProjection {
   condition: CanonicalInstructionCondition;
 }
 
@@ -1448,20 +1502,9 @@ function instructionConditionValue(expression: HpsgGuardExpression,
   evidence: { source: string; cursor: number; end: number }): InstructionConditionProjection | undefined {
   if (expression.kind === "coordination") {
     const operands: CanonicalInstructionCondition[] = [];
-    let trailingNominalStart = 0;
-    for (let index = 0; index < expression.parts.length; index++) {
-      const member = instructionConditionValue(expression.parts[index], evidence);
+    for (const part of expression.parts) {
+      const member = instructionConditionValue(part, evidence);
       if (!member) return undefined;
-      if (index === expression.parts.length - 1 && member.closingAspect) {
-        for (let prior = trailingNominalStart; prior < operands.length; prior++) {
-          const nominal = operands[prior];
-          if (!("operator" in nominal))
-            operands[prior] = withInstructionConditionAspect(nominal, member.closingAspect);
-        }
-      }
-      // A complete predicate ends the preceding nominal group; a closing
-      // aspect can still govern the bare nominal daughters that follow it.
-      if (!member.bareNominal) trailingNominalStart = operands.length + 1;
       operands.push(member.condition);
     }
     return operands.length ? { condition: {operator: expression.operator, operands} } : undefined;
@@ -1485,7 +1528,7 @@ function instructionConditionValue(expression: HpsgGuardExpression,
   }
   return predicate.kind === "state" && !predicate.expected
     ? { condition: {operator: "not", operands: [leaf]} }
-    : { ...selection, condition: leaf };
+    : { condition: leaf };
 }
 
 /** Keep source evidence on the selected predicate, including compound joins. */

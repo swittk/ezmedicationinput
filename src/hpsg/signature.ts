@@ -561,6 +561,8 @@ export interface HpsgInstructionPredicateSelection {
   /** A bare nominal may share the following source-final aspect. */
   bareNominal?: boolean;
   closingAspect?: Extract<CanonicalInstructionCondition, { text: string }>["aspect"];
+  /** Authored suffix licensed by a complete predicate-final aspect. */
+  closingAspectSuffix?: string;
 }
 
 /** A predicate daughter can require a measurement head from an adjacent

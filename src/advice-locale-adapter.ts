@@ -338,6 +338,11 @@ const CIRCUMSTANTIAL_GUARD_LEAD = new RegExp(
     comparisonOperator: new RegExp(OPERATOR, "giu"),
     stateLeads: STATE_LEADS,
     registeredStateLeads: REGISTERED_STATE_LEADS,
+    sharedAspectName(subject, suffix) {
+      const plural = /\b(?:[a-z]*aches|pains|cramps|chills|spasms|palpitations|stools|eyes|breasts|symptoms|pimples|breakouts|hives|sores|blisters|ulcers|ha?emorrhoids|piles)$/iu.test(subject);
+      return subject + suffix.replace(/^ (persist|continue|remain|worsen|get)s?\b/iu,
+        (_, verb) => " " + verb + (plural ? "" : "s"));
+    },
     measurementCopula: MEASUREMENT_COPULA,
     stateNoise: STATE_NOISE,
     approvalPredicate: APPROVAL_PREDICATE,
