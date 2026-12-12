@@ -608,12 +608,32 @@ function positiveInteger(value: number | undefined): number | undefined {
 function positiveNumber(value: number | undefined): number | undefined {
   return value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
 }
-/** A known Timing code completes missing cadence fields when the authored
+/** Resolve the allowance for bare daily positions before selecting a range
+ * endpoint. A known Timing code completes missing cadence fields when the authored
  * fields agree. Preserve independent constraints, such as count or bounds,
  * on the execution copy; explicit positions and complete cadence still own it. */
-function prepareTimingCodeCadence(dosage: CanonicalAdministration): CanonicalAdministration {
+function prepareExecutionCadence(dosage: CanonicalAdministration): CanonicalAdministration {
   const timing = dosage.schedule;
   const repeat = timing?.recurrence;
+  // With no separate count, the daily period distributes over the
+  // named positions. A qualifying clock refines one Event. Generic
+  // meals supply opportunities under the original allowance instead.
+  if (dosage.asNeeded && repeat?.frequency === 1 && repeat.period === 1 &&
+      repeat.periodUnit === DurationUnit.Day && repeat.frequencyMax === undefined &&
+      repeat.periodMax === undefined && !repeat.frequencyUnresolved && !repeat.frequencyWithinDay && !repeat.clockQualifier &&
+      !timing?.code && !timing?.explicitEvents?.length && repeat.anchors?.length &&
+      !repeat.activityTiming?.length && !repeat.clockWindow && !repeat.eventWindow) {
+    const events = namedDailyEventCount(repeat.anchors);
+    if (events && (events > 1 || repeat.clocks?.length && !singleDailyEventClock(repeat, repeat.anchors[0]))) {
+      let clocks = repeat.clocks?.length ?? 0;
+      if (repeat.clocks && clocks > 1) {
+        const distinct = new Set<string>();
+        for (const clock of repeat.clocks) distinct.add(normalizeClock(clock));
+        clocks = distinct.size;
+      }
+      return { ...dosage, schedule: { ...timing, recurrence: { ...repeat, frequency: events + clocks } } };
+    }
+  }
   if (!timing?.code || timing.explicitEvents?.length || repeat && (
       repeat.frequencyMax !== undefined ||
       repeat.periodMax !== undefined && (repeat.period !== undefined || repeat.periodUnit === undefined) ||
@@ -694,7 +714,7 @@ function prepareTimingCodeCadence(dosage: CanonicalAdministration): CanonicalAdm
  * period. Explicit clocks/event anchors are kept and remain authoritative.
  */
 function prepareBestEffortTiming(dosage: CanonicalAdministration): CanonicalAdministration {
-  const coded = prepareTimingCodeCadence(dosage);
+  const coded = prepareExecutionCadence(dosage);
   if (coded !== dosage) return coded;
   const timing = dosage.schedule;
   const repeat = timing?.recurrence;
@@ -7125,7 +7145,7 @@ function scheduleDue(
     return scheduleDue(courseFromCanonicalRows([one]), options, detail);
   // The same known-code cadence must own both count eligibility and clock
   // generation. A coded daily count is not a one-time count-only order.
-  one = prepareTimingCodeCadence(one);
+  one = prepareExecutionCadence(one);
   // The successor's cadence can be anchored to its predecessor's last
   // administration, even though that point belongs to the PREVIOUS phase.
   // Enumerate the first N actual eligible administrations once with the count
@@ -9764,7 +9784,7 @@ function prepareMaximumSupplyTiming(dosage: CanonicalAdministration, preserveCad
   infusionDurationMaximum: boolean;
 } {
   const authoredMinimumPeriod = dosage.schedule?.recurrence?.period;
-  dosage = prepareTimingCodeCadence(dosage);
+  dosage = prepareExecutionCadence(dosage);
   const repeat = dosage.schedule?.recurrence;
   if (!repeat)
     return {
@@ -9825,7 +9845,7 @@ function prepareMaximumSupplyTiming(dosage: CanonicalAdministration, preserveCad
     // declared timing code can independently supply that exact cadence; an
     // upper-only constraint remains preserved without selecting its endpoint.
     const coded = !period && dosage.schedule?.code
-      ? prepareTimingCodeCadence({ ...dosage, schedule: { ...dosage.schedule,
+      ? prepareExecutionCadence({ ...dosage, schedule: { ...dosage.schedule,
         recurrence: { ...nextRepeat, periodMax: undefined } } }).schedule?.recurrence : undefined;
     const minimum = period ?? positiveNumber(coded?.period);
     if (!minimum) throw new MedicationQuantityCalculationError("timing-required",
