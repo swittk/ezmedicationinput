@@ -1279,8 +1279,30 @@ function retainedTimeWording(
 function clockChoiceWording(arg: AdviceArgument, locale: string): string {
   const supplied = localizedValue(arg.i18n, locale);
   if (supplied) return supplied;
-  const language = baseLanguageTag(locale);
-  if (!arg.clockAlternatives || !language || language === inferMedicationLocale(arg.text)) return arg.text;
+  if (!arg.clockAlternatives?.length) return arg.text;
+  if (arg.text?.trim() && (baseLanguageTag(locale) === inferMedicationLocale(arg.text) ||
+      !clockChoicesCoverWording(arg.clockAlternatives, arg.text))) return arg.text;
+  return clockChoiceWords(arg.clockAlternatives, locale);
+}
+
+/** A label containing independent qualifications does not become redundant
+ * because the typed limits agree. Compare complete registered realizations,
+ * without parsing a supplied narrative into a second set of clinical limits. */
+export function clockChoicesCoverWording(
+  options: NonNullable<AdviceArgument["clockAlternatives"]>, label: string | undefined
+): boolean {
+  // Adjacent clock and relation labels may be joined or separated by
+  // whitespace. Keep every lexical, numeric and punctuation character.
+  const compact = (value: string) => value.replace(/\s+/gu, "").toLowerCase();
+  const text = label && compact(label);
+  if (!text) return true;
+  for (const language of NATIVE_ADAPTERS.keys()) {
+    if (compact(clockChoiceWords(options, language)) === text) return true;
+  }
+  return false;
+}
+
+function clockChoiceWords(options: NonNullable<AdviceArgument["clockAlternatives"]>, locale: string): string {
   const and = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.and, locale) ?? "and";
   const or = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.or, locale) ?? "or";
   const words: string[] = [];
@@ -1289,7 +1311,7 @@ function clockChoiceWording(arg: AdviceArgument, locale: string): string {
     if (bound.quantity) words.push(translatedQuantity(bound.quantity, locale));
     words.push(localizeAdviceRelation(bound.relation, locale, "temporal") ?? bound.relation, time);
   };
-  for (const option of arg.clockAlternatives) {
+  for (const option of options) {
     if (words.length) words.push(or);
     addBound(option);
     if (option.and) for (const limit of option.and) {

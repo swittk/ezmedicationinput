@@ -142,7 +142,7 @@ type CompleteAdviceArgumentFields = AssertNoMissingFields<
 >;
 type CompleteAdviceArgQuantityFields = AssertNoMissingFields<
   Exclude<keyof NonNullable<AdviceArgument["quantity"]>,
-    "value" | "range" | "unit" | "comparator" | "comparatorElement" | "comparatorExtensions" | "fieldMetadata">
+    "id" | "value" | "range" | "unit" | "comparator" | "comparatorElement" | "comparatorExtensions" | "fieldMetadata">
 >;
 type CompleteDoseRangeFields = AssertNoMissingFields<Exclude<keyof CanonicalDoseRange, "low" | "high">>;
 type CompleteSourceSpanFields = AssertNoMissingFields<
@@ -546,7 +546,7 @@ function equalAdvicePredicate(a: AdviceFrame["predicate"], b: AdviceFrame["predi
 function equalAdviceArgQuantity(a: AdviceArgument["quantity"], b: AdviceArgument["quantity"]): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  if (a.value !== b.value || a.unit !== b.unit || a.comparator !== b.comparator) return false;
+  if (a.id !== b.id || a.value !== b.value || a.unit !== b.unit || a.comparator !== b.comparator) return false;
   if (!equalDoseRange(a.range, b.range)) return false;
   return (a.comparatorElement === b.comparatorElement || equalStructuredValues(a.comparatorElement, b.comparatorElement)) &&
     (a.comparatorExtensions === b.comparatorExtensions || equalStructuredValues(a.comparatorExtensions, b.comparatorExtensions)) &&
@@ -1478,6 +1478,7 @@ export class NativeRelationAdmissionHash {
     if (q.comparator !== undefined) { hash = (hash + Math.imul(K_COMPARATOR ^ hashStr(q.comparator), 0x01000193)) >>> 0; count++; }
     if (q.comparatorElement !== undefined) { hash = (hash + Math.imul(K_COMP_EL ^ hashStructuredValue(q.comparatorElement, this.values), 0x01000193)) >>> 0; count++; }
     if (q.comparatorExtensions !== undefined) { hash = (hash + Math.imul(K_COMP_EXT ^ hashStructuredValue(q.comparatorExtensions, this.values), 0x01000193)) >>> 0; count++; }
+    if (q.id !== undefined) { hash = (hash + Math.imul(K_ID ^ hashStr(q.id), 0x01000193)) >>> 0; count++; }
     if (q.fieldMetadata !== undefined) { hash = (hash + Math.imul(K_FIELD_META ^ hashStructuredValue(q.fieldMetadata, this.values), 0x01000193)) >>> 0; count++; }
     return Math.imul(hash ^ count, 0x01000193) >>> 0;
   }

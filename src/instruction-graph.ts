@@ -1458,6 +1458,8 @@ function argumentTextFallback(arg: AdviceArgument): string {
 }
 
 export function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
+  if (arg.role === AdviceArgumentRole.Time && arg.clockAlternatives?.length && !arg.text?.trim())
+    return realizeTimeArgument({ locale, selectedTime: arg, timeRelation }) ?? arg.text;
   if (arg.authoredPhrase) return arg.role === AdviceArgumentRole.Time && arg.normalized
     ? localizedValue(arg.i18n, locale) ?? arg.text : arg.text;
   // A comparator alone does not identify a numeric administration amount.
@@ -1957,7 +1959,8 @@ function realizeAction(
     // When the entire frame is untranslated, compose it in the declared
     // source locale. A supplied target label still belongs to its argument.
     if (graph?.sourceLocale && !localizedValue(frame.predicate.i18n, locale) &&
-        !frame.args.some(arg => localizedValue(arg.i18n, locale))) locale = graph.sourceLocale;
+        !frame.args.some(arg => localizedValue(arg.i18n, locale) ||
+          arg.clockAlternatives?.length && !arg.text?.trim())) locale = graph.sourceLocale;
   }
   const registeredWording = useAdviceWording && hasRegisteredAdviceWording(locale);
   const advice = useAdviceWording ? getAdviceLocaleAdapter(locale) : getDefaultAdviceLocaleAdapter(locale);

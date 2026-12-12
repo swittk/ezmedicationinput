@@ -32,7 +32,7 @@ import { MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "../instruction-graph
 import { getBodySiteText } from "../body-site-lookup";
 import { BODY_SITE_ADMINISTRATION_TARGET_COUNT_EXTENSION_URL, bodySiteTextConflictsWithCoding } from "../body-site-target";
 import { resolveMedicationInstructionActionForMethod } from "../instruction-action-terminology";
-import { realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "../instruction-action-locale-adapter";
+import { clockChoicesCoverWording, realizeMedicationMeasurement, retainedMedicationMeasurementWording } from "../instruction-action-locale-adapter";
 import { getStandardDoseUnitCoding, routeCodeFromCodings } from "../maps";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { equalStructuredValues } from "../stable-structure";
@@ -552,7 +552,14 @@ function sameClockAlternatives(
   const limits: NonNullable<typeof left> = [];
   const key = (limit: NonNullable<typeof left>[number]) => {
     const index = limits.findIndex(other => other.relation === limit.relation && other.time === limit.time &&
-      other.quantity?.comparator === limit.quantity?.comparator && sameArgumentQuantity(other.quantity, limit.quantity));
+      other.quantity?.comparator === limit.quantity?.comparator && sameArgumentQuantity(other.quantity, limit.quantity) &&
+      (state?.policy.unknownContent !== "exact" || equalStructuredValues(other.source, limit.source) &&
+        equalStructuredValues(other.windowExtensions, limit.windowExtensions) &&
+        equalStructuredValues(other.quantity?.fieldMetadata, limit.quantity?.fieldMetadata) &&
+        equalStructuredValues(other.quantity?.comparatorElement, limit.quantity?.comparatorElement) &&
+        equalStructuredValues(other.quantity?.comparatorExtensions, limit.quantity?.comparatorExtensions)) &&
+      (state?.policy.generatedIds !== "preserve" || other.windowId === limit.windowId &&
+        other.source?.id === limit.source?.id && other.quantity?.id === limit.quantity?.id));
     return String(index < 0 ? limits.push(limit) - 1 : index);
   };
   const window = (option: NonNullable<typeof left>[number]) => {
@@ -570,6 +577,11 @@ function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?
     preservesAdviceCoding(left.coding, right.coding) && preservesAdviceCoding(right.coding, left.coding) &&
     equalStructuredValues(left.components, right.components) &&
     sameClockAlternatives(left.clockAlternatives, right.clockAlternatives, state) &&
+    (!left.clockAlternatives?.length || !right.clockAlternatives?.length ||
+      (left.text === right.text || clockChoicesCoverWording(left.clockAlternatives, left.text) &&
+        clockChoicesCoverWording(right.clockAlternatives, right.text)) &&
+      (left.normalized === right.normalized || clockChoicesCoverWording(left.clockAlternatives, left.normalized) &&
+        clockChoicesCoverWording(right.clockAlternatives, right.normalized))) &&
     sameArgumentQuantity(left.quantity, right.quantity, state, comparisonPath(state, path, "quantity")) &&
     (left.conceptId || left.coding?.code || left.quantity || left.clockAlternatives?.length ? true : (left.normalized ?? left.text) === (right.normalized ?? right.text));
 }
