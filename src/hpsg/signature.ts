@@ -938,6 +938,9 @@ export interface HpsgSign {
   construction?: HpsgConstruction;
   /** Clause-local start of an exact schedule daughter selected by this sign. */
   ownedScheduleDaughterStart?: number;
+  /** Lexically governed disjunct inside a complete opaque prohibition.
+   * Its own positive lexical form cannot stand alone as a fragment. */
+  prohibitedAlternative?: AdviceFrame;
   selectedScheduleDaughters?: readonly HpsgSelectedScheduleDaughter[];
   consumedTokenIndices: number[];
   siteTokenIndices?: number[];

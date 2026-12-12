@@ -884,13 +884,19 @@ function measuredConsequentBoundary(context: HpsgClauseContext, starts: LexicalB
   return context.limit;
 }
 
-/** A partial clause cannot detach a measured Action from its explicit
+/** A partial clause cannot detach a governed Action from its explicit
  * prohibition. The signed lexical daughter and every complete reading
  * remain available. A later independent command lies outside this span. */
-function measuredProhibitionBoundary(context: HpsgClauseContext, starts: LexicalBoundaries): number {
+function prohibitionBoundary(context: HpsgClauseContext, starts: LexicalBoundaries): number {
   let end = 0;
   for (const { sign } of starts[0] ?? []) {
     if (sign?.type !== "instruction-sign") continue;
+    const alternative = sign.prohibitedAlternative;
+    if (alternative && alternative.span.start >= sign.tokens[0].sourceStart &&
+        alternative.span.end <= sign.tokens[sign.tokens.length - 1].sourceEnd) {
+      end = Math.max(end, sign.span.end);
+      continue;
+    }
     const { instructionActions: actions, instructionDirectives: directives } = sign.synsem.valence;
     if (actions?.length !== 1 || directives?.length !== 1) continue;
     const action = actions[0], directive = directives[0];
@@ -5734,7 +5740,7 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries) 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   fragmentDomain(context, starts) {
     const guardEnd = frontedGuardEnd(starts);
-    const limit = Math.max(measuredConsequentBoundary(context, starts, guardEnd), measuredProhibitionBoundary(context, starts));
+    const limit = Math.max(measuredConsequentBoundary(context, starts, guardEnd), prohibitionBoundary(context, starts));
     return sign => {
       // A governed head or its arguments cannot start inside their directive.
       if (sign.span.start > 0 && sign.span.start < limit) return false;

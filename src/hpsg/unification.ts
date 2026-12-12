@@ -16,7 +16,7 @@ import { getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
-import { guardedFollowUp, guardedPrnConjunct, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
+import { guardedFollowUp, guardedPrnConjunct, isFollowUpAction, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
 import { bareEventTime, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, bindSelectedRelativeClockDaughters, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
@@ -8375,6 +8375,17 @@ function completeSelectedProcedureCoordination(
 ): HpsgSynsem {
   const marker = synsem.cont.coordinationMarker, boundary = marker?.sourceRange;
   if (!boundary || marker!.coordination !== "conjunction") return synsem;
+  // A complete signed list and an independent follow-up are separate
+  // operands. Neither requires an implicit medication recipient.
+  if (left.prohibitedAlternative && !marker!.implicit &&
+      left.tokens[left.tokens.length - 1].sourceEnd <= boundary.start &&
+      right.synsem.valence.instructionActions?.length === 1) {
+    const followUp = right.synsem.valence.instructionActions[0];
+    const directive = intrinsicActionDirective(followUp);
+    if (directive && !directive.dependent && !directive.activityForm && !directive.complementRelation &&
+        boundary.end <= followUp.span.start && isFollowUpAction(followUp))
+      return { ...synsem, cont: { ...synsem.cont, coordinationMarker: undefined } };
+  }
   // The local calendar can close on selection of the antecedent.
   // Its new occurrence and both endpoints are then on the mother.
   const local = right.synsem.valence.temporal?.independentCadence && left.synsem.head.dose &&

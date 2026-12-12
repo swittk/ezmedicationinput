@@ -2674,11 +2674,24 @@ function opaqueDirectiveCourseTail(
   return false;
 }
 
+function completeMeasuredMember(frame: AdviceFrame, headEnd: number): boolean {
+  let amount: AdviceArgument | undefined, end = headEnd;
+  for (const argument of frame.args) {
+    if (!argument.span || argument.span.start < headEnd || argument.span.end > frame.span.end) return false;
+    if (argument.role === AdviceArgumentRole.Amount) {
+      if (amount || !argument.quantity) return false;
+      amount = argument;
+    } else if (argument.role !== AdviceArgumentRole.Time && argument.role !== AdviceArgumentRole.Duration) return false;
+    end = Math.max(end, argument.span.end);
+  }
+  return !!amount && end === frame.span.end;
+}
+
 /** A complete bare head can remain inside an unresolved prohibition.
- * Filled and explicitly directed Actions retain their own boundaries. */
+ * Explicitly directed Actions retain their own boundaries. */
 function opaqueDirectiveMember(
-  context: HpsgClauseContext, start: number, activityOnly = false
-): Token[] | undefined {
+  context: HpsgClauseContext, start: number, activityOnly = false, disjunct = false
+): { tokens: Token[]; frame: AdviceFrame } | undefined {
   const token = context.tokens[start];
   if (!token || start >= context.limit) return undefined;
   for (const frame of getProceduralFrames(context)) {
@@ -2688,24 +2701,26 @@ function opaqueDirectiveMember(
     if (!directive || directive.explicit || directive.dependent ||
         directive.head.start !== frame.span.start) continue;
     const members = frameTokens(context, frame);
-    if (activityOnly) {
-      // The negative prefix requires an Activity, not a second command.
-      // Keep its own Amount and closed cadence inside the unresolved list.
-      if (directive.activityForm !== "nonfinite" || directive.complementRelation ||
+    // An unresolved negative list keeps the whole measured disjunct.
+    // Its local cadence cannot supply a separate positive administration.
+    if (activityOnly && directive.activityForm === "nonfinite" ||
+        disjunct && completeMeasuredMember(frame, directive.head.end)) {
+      if (directive.complementRelation ||
           members[0]?.index !== start || members[members.length - 1].sourceEnd !== frame.span.end ||
           members.some(value => context.state.consumed.has(value.index))) continue;
       const edge = members[members.length - 1].index + 1;
       const end = closedCadenceNominalEnd(context, edge) ?? edge;
       const duration = durationNominalAt(context.tokens, end, context.limit);
-      return members.concat(context.tokens.slice(edge, end), duration?.tokens ?? []);
+      return { frame, tokens: members.concat(context.tokens.slice(edge, end), duration?.tokens ?? []) };
     }
+    if (activityOnly) continue;
     const headTokens = members.filter(value => value.sourceEnd <= directive.head.end);
     if (!headTokens.length || headTokens[0].index !== start ||
         headTokens[headTokens.length - 1].sourceEnd !== directive.head.end ||
         headTokens.some(value => context.state.consumed.has(value.index))) continue;
     if (frame.args.length ? !opaqueDirectiveCourseTail(context, frame, headTokens) :
         directive.head.end !== frame.span.end) continue;
-    return headTokens;
+    return { frame, tokens: headTokens };
   }
 }
 
@@ -2713,20 +2728,22 @@ function opaqueDirectiveMember(
  * of an unresolved negative list. No juxtaposition alone extends its scope. */
 function opaqueDirectiveListTail(
   context: HpsgClauseContext, start: number, allowAdjacent = false, activityOnly = false
-): Token[] | undefined {
+): { tokens: Token[]; disjunct?: AdviceFrame } | undefined {
   const adjacent: Token[] = [];
   while (start < context.limit) {
     for (const marker of OPAQUE_COORDINATION_RULE.match(context, start)) {
       const link = marker.synsem.cont.coordinationMarker;
       if (!link || (activityOnly || adjacent.length) && link.implicit) continue;
-      const member = opaqueDirectiveMember(context, marker.span.end, activityOnly);
-      if (member) return adjacent.concat(marker.tokens, member);
+      const disjunct = !link.implicit && link.coordination === "disjunction";
+      const member = opaqueDirectiveMember(context, marker.span.end, activityOnly, disjunct);
+      if (member) return { tokens: adjacent.concat(marker.tokens, member.tokens),
+        ...(disjunct ? { disjunct: member.frame } : {}) };
     }
     if (!allowAdjacent) break;
     const member = opaqueDirectiveMember(context, start);
     if (!member) break;
-    adjacent.push(...member);
-    start = member[member.length - 1].index + 1;
+    adjacent.push(...member.tokens);
+    start = member.tokens[member.tokens.length - 1].index + 1;
   }
 }
 
@@ -2742,9 +2759,7 @@ function negativeCoordinateTail(context: HpsgClauseContext, first: AdviceFrame,
   const directive = intrinsicActionDirective(next);
   if (!directive || directive.explicit || directive.dependent || directive.complementRelation ||
       directive.head.start !== next.span.start) return undefined;
-  const amount = next.args[0];
-  if (next.args.length ? next.args.length !== 1 || amount.role !== AdviceArgumentRole.Amount ||
-      !amount.quantity || !amount.span || amount.span.start < directive.head.end || amount.span.end !== next.span.end :
+  if (next.args.length ? next.args.length !== 1 || !completeMeasuredMember(next, directive.head.end) :
       directive.head.end !== next.span.end) return undefined;
   const tail = frameTokens(context, next);
   if (!tail.length || tail[0].index !== link.index + 1 || tail[tail.length - 1].sourceEnd !== next.span.end ||
@@ -2787,33 +2802,47 @@ function opaqueNegativeDirective(
     let end = unknown + 1, tail = opaqueDirectiveListTail(context, end, !activity, activity);
     if (!tail) continue;
     const tokens = head.slice();
+    let disjunct: AdviceFrame | undefined;
     do {
-      tokens.push(...tail);
-      end = tail[tail.length - 1].index + 1;
+      if (tail.disjunct) disjunct = tail.disjunct;
+      tokens.push(...tail.tokens);
+      end = tail.tokens[tail.tokens.length - 1].index + 1;
       tail = opaqueDirectiveListTail(context, end, false, activity);
     } while (tail);
     const range = rangeFromTokens(tokens)!;
     const nominal = context.state.input.slice(token.sourceStart, range.end);
     if (resolveMedicationInstructionConcept(nominal, context.options) ||
         resolveMedicationInstructionConcept(context.tokens.slice(unknown, end).map(normalizeTokenLower).join(" "), context.options)) continue;
-    if (activity) {
-      // A closed postmodifier belongs to this activity list. Let a following
-      // directive keep its own amount rather than lending it this condition.
-      if (intrinsicConditionMarkerAt(context, end)) {
-        for (const sign of intrinsicConditionCandidatesAt(context, end)) {
-          const guard = sign.synsem.valence.instructionCondition;
-          if (!guard?.predicate || sign.span.start !== end ||
-              guard.sourceStart !== context.tokens[end].sourceStart ||
-              guard.sourceEnd !== context.tokens[sign.span.end - 1].sourceEnd ||
-              sign.span.end < context.limit && !isPunctuation(normalizeTokenLower(context.tokens[sign.span.end]))) continue;
-          return opaqueSourceInstruction(context, tokens.concat(sign.tokens), separators);
-        }
+    const instruction = (members: Token[], pendingEvent = false) => {
+      const sign = opaqueSourceInstruction(context, members, separators, pendingEvent);
+      if (disjunct) sign.prohibitedAlternative = disjunct;
+      return sign;
+    };
+    // A closed postmodifier belongs to the complete unresolved list.
+    // A following directive keeps its own amount and independent schedule.
+    if (intrinsicConditionMarkerAt(context, end)) {
+      for (const sign of intrinsicConditionCandidatesAt(context, end)) {
+        const guard = sign.synsem.valence.instructionCondition;
+        if (!guard?.predicate || sign.span.start !== end ||
+            guard.sourceStart !== context.tokens[end].sourceStart ||
+            guard.sourceEnd !== context.tokens[sign.span.end - 1].sourceEnd ||
+            sign.span.end < context.limit && !isPunctuation(normalizeTokenLower(context.tokens[sign.span.end]))) continue;
+        return instruction(tokens.concat(sign.tokens));
       }
+    }
+    if (isExplicitPrnClauseLead(context.tokens, end, context.state.consumed)) {
+      for (const sign of prnAt(context, end)) {
+        if (sign.span.start === end && sign.synsem.valence.prn?.enabled &&
+            (sign.span.end === context.limit || isPunctuation(normalizeTokenLower(context.tokens[sign.span.end]))))
+          return instruction(tokens.concat(sign.tokens));
+      }
+    }
+    if (activity) {
       const governor = context.tokens[end];
       if (governor && relationHasSemanticClass(resolveAdviceRelationSurface(normalizeTokenLower(governor)), "temporal"))
-        return opaqueSourceInstruction(context, tokens, separators, true);
+        return instruction(tokens, true);
     }
-    return opaqueSourceInstruction(context, tokens, separators);
+    return instruction(tokens);
   }
   return undefined;
 }
@@ -3149,8 +3178,8 @@ function matchLicensedInstructionBody(
       const opaqueListTail = opaqueNegative && bodyTokens.length
         ? opaqueDirectiveListTail(context, cursor) : undefined;
       if (opaqueListTail) {
-        bodyTokens.push(...opaqueListTail);
-        cursor = opaqueListTail[opaqueListTail.length - 1].index;
+        bodyTokens.push(...opaqueListTail.tokens);
+        cursor = opaqueListTail.tokens[opaqueListTail.tokens.length - 1].index;
         continue;
       }
       // The selected action already owns a complete argument boundary.
