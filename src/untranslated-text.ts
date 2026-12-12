@@ -1,6 +1,7 @@
 import { measurementTextTranslation } from "./instruction-graph-fhir";
 import { getInstructionActionLocaleAdapter, realizeMedicationMeasurement, retainedMedicationMeasurementWording, usesNativeMeasurementComparison } from "./instruction-action-locale-adapter";
-import { inheritedFrameTimeRelation, translatedProductMethod } from "./instruction-graph-ownership";
+import { inferMedicationLocale } from "./locale-detection";
+import { inheritedFrameTimeRelation, instructionSourceRange, translatedProductMethod } from "./instruction-graph-ownership";
 import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
@@ -448,8 +449,13 @@ function untranslatedSpatialTarget(
 function untranslatedAdministration(a: CanonicalAdministration, locale: string): boolean {
   const syntax = a.syntax, graph = syntax?.instructionGraph;
   const sourceLocale = graph?.sourceLocale;
+  // The graph's locale covers authored instructions. A separately supplied
+  // method can have its own wording and its own language metadata.
+  const methodLocale = graph && a.method?.text && compatibleLocale(sourceLocale, locale) &&
+      !instructionSourceRange(graph, a.method.text)
+    ? inferMedicationLocale(a.method.text) : sourceLocale;
   if (untranslatedWording(a.route, locale, "route", undefined, sourceLocale) ||
-      untranslatedWording(a.method, locale, "method", undefined, sourceLocale) ||
+      untranslatedWording(a.method, locale, "method", undefined, methodLocale) ||
       untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, sourceLocale) ||
       syntax?.site?.restrictions?.some(restriction => !realizeBodySiteRestriction(restriction, locale)) ||
       a.siteSpatialRelation && untranslatedSpatialTarget(a.siteSpatialRelation, locale, sourceLocale) ||
