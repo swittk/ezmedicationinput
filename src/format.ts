@@ -143,6 +143,15 @@ export function timingPreviewCadenceCode(code: string, schedule: CanonicalSchedu
     ? descriptor?.code ?? code : code;
 }
 
+/** The weekly default admits one of these weekdays. It does not add
+ * a frequency to the authored recurrence. */
+export function defaultWeeklyDayChoice(schedule: CanonicalScheduleExpr): boolean {
+  return schedule.period === 1 && schedule.periodUnit === FhirPeriodUnit.Week &&
+    schedule.frequency === undefined && schedule.frequencyMax === undefined &&
+    (schedule.periodMax === undefined || schedule.periodMax === 1) && (schedule.dayOfWeek?.length ?? 0) > 1 &&
+    (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) <= 1;
+}
+
 /** Select clinical display meaning once; each locale retains its wording. */
 export function frequencyDisplay(
   schedule: CanonicalScheduleExpr | undefined, uppercaseTimingCode = false
@@ -205,11 +214,8 @@ export function frequencyDisplay(
         mode = "calendar-range";
       else if (frequency === undefined && ((schedule?.timeOfDay?.length ?? 0) + (schedule?.when?.length ?? 0) > 1 ||
           periodUnit === FhirPeriodUnit.Month && (schedule?.dayOfWeek?.length ?? 0) > 1)) mode = "period";
-      else if (frequency === undefined && (
-        periodUnit === FhirPeriodUnit.Week && (schedule?.dayOfWeek?.length ?? 0) > 1 &&
-          !schedule?.timeOfDay?.length && !schedule?.when?.length ||
-        periodUnit === FhirPeriodUnit.Month && (schedule?.dayOfMonth?.length ?? 0) > 1
-      )) return undefined;
+      else if (frequency === undefined && periodUnit === FhirPeriodUnit.Month &&
+          (schedule?.dayOfMonth?.length ?? 0) > 1) return undefined;
       else mode = "calendar-count";
     } else {
       mode = "period";

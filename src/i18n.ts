@@ -25,7 +25,7 @@ import {
   instructionGraphCanStandAlone,
   isEmptyStomachInstruction,
   stripTrailingZero,
-  frequencyDisplay, registeredMethodManner, methodDisplayWording, calendarExclusionOwnsWeekdayDisplay
+  defaultWeeklyDayChoice, frequencyDisplay, registeredMethodManner, methodDisplayWording, calendarExclusionOwnsWeekdayDisplay
 } from "./format";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording, parseAdditionalInstructions, realizeAdviceFramesText } from "./advice";
 import { selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, selectedInstructionTranslation, retainedInstructionWording, registerInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
@@ -2093,6 +2093,7 @@ function describeDayOfWeekThai(
     return schedule.weekdayOrdinal === -1 ? `ใน${joinWithAndThai(days)}สุดท้าย${monthly ? "ของทุกเดือน" : ""}` :
       `ใน${joinWithAndThai(days)}ครั้งที่ ${schedule.weekdayOrdinal}${monthly ? " ของแต่ละเดือน" : ""}`;
   }
+  if (days.length && defaultWeeklyDayChoice(schedule)) return "ใน" + joinLocalizedList(days, "หรือ");
   return days.length ? `ใน${joinWithAndThai(days)}` : undefined;
 }
 

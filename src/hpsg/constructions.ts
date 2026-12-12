@@ -1152,7 +1152,7 @@ function guardPredicateConstituent(
   const result = clauses?.[0] ?? (nodes.length === 1 ? nodes[0] : atom(start, end));
   const guard = result?.synsem.cont.guard;
   if (!result || !guard?.expression) return result;
-  const expression = shareGuardClosingAspect(guard.expression);
+  const expression = shareGuardClosingAspect(guard.expression, context.lexicon);
   return expression === guard.expression ? result : { ...result,
     synsem: { ...result.synsem, cont: { ...result.synsem.cont, guard: { ...guard, expression } } } };
 }
@@ -1270,13 +1270,13 @@ interface InstructionConditionProjection extends InstructionConditionSelection {
 
 /** A closing qualifier scopes over the trailing bare nominal daughters of a
  * complete Boolean constituent, before medication and procedure projections. */
-function shareGuardClosingAspect(expression: HpsgGuardExpression): HpsgGuardExpression {
+function shareGuardClosingAspect(expression: HpsgGuardExpression, lexicon: MedicationConditionLexicalFeatures): HpsgGuardExpression {
   if (expression.kind === "negation") {
-    const operand = shareGuardClosingAspect(expression.operand);
+    const operand = shareGuardClosingAspect(expression.operand, lexicon);
     return operand === expression.operand ? expression : { ...expression, operand };
   }
   if (expression.kind !== "coordination") return expression;
-  const parts = expression.parts.map(shareGuardClosingAspect);
+  const parts = expression.parts.map(part => shareGuardClosingAspect(part, lexicon));
   let changed = parts.some((part, index) => part !== expression.parts[index]);
   let trailingNominalStart = 0;
   for (let index = 0; index < parts.length; index++) {
@@ -1293,7 +1293,8 @@ function shareGuardClosingAspect(expression: HpsgGuardExpression): HpsgGuardExpr
         // as its wording. Raw predicate text and source extents stay authored.
         parts[prior] = { ...nominal,
           value: nominal.value.kind === "state" ? { ...nominal.value,
-            name: (nominal.value.name + suffix).toLowerCase() } : nominal.value,
+            name: (lexicon.sharedAspectName?.(nominal.value.name, suffix) ??
+              nominal.value.name + suffix).toLowerCase() } : nominal.value,
           instruction: { ...nominal.instruction,
             condition: withInstructionConditionAspect(nominal.instruction.condition, selection.closingAspect) } };
         changed = true;

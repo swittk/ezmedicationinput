@@ -5418,6 +5418,14 @@ describe("calendar frequency across eligible weekdays", () => {
       const before = JSON.stringify(input), recurrence = importCanonicalCourse(input).stages[0].administrations[0].schedule!.recurrence!;
       expect(recurrence.frequency).toBe(fixture.frequency);
       expect(recurrence).toMatchObject({ period: 1, periodUnit: fixture.unit, dayOfWeek: fixture.days ?? days });
+      if (fixture.unit === FhirPeriodUnit.Week && fixture.frequency === undefined) {
+        const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(english).toContain("once weekly");
+        expect(english).toContain("Monday or Thursday");
+        const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(thai).toContain("สัปดาห์ละครั้ง");
+        expect(thai).toMatch(/วันจันทร์\s*หรือ\s*วันพฤหัส/u);
+      }
       const due = nextDueDoses(input, query);
       expect(due.map(at => at.slice(0, 10))).toEqual(fixture.due);
       if (fixture.clock) expect(due.every(at => at.slice(11, 19) === fixture.clock)).toBe(true);

@@ -29,7 +29,7 @@ import { bodySiteTextWithInheritedLaterality, bodySiteTargetScope, bodySiteWordi
 import { getUniqueAdviceRelationByGrammarFeature, getBodySiteRelationRealization, getAdviceRelationDefinition, resolveActionRelationSurface, localizeAdviceRelation, relationHasSemanticClass } from "../../relation-terminology";
 import { type CanonicalAdditionalInstructionExpr, BodySiteSpatialRelation, CanonicalDoseExpr, CanonicalPrnReasonExpr, CanonicalScheduleExpr, CanonicalSigClause, FhirCoding, EventTiming, FhirPeriodUnit, RouteCode, AdviceRelation } from "../../types";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation, isCompactIntervalTimingCode, inferDailyOccurrenceCount, type MealTimingGroup, type TimingSummaryOptions } from "../../timing-summary";
-import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, registeredMethodManner, methodDisplayWording, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
+import { scheduleOf, calendarExclusionOwnsWeekdayDisplay, registeredMethodManner, methodDisplayWording, alternateDayEvent, hasDailyRecurrenceAcrossClocks, timingPreviewCadenceCode, defaultWeeklyDayChoice, frequencyDisplay, standaloneOccurrenceCount, doseUnitUsesTargetScope, dayOfMonthUsesSingleMonth, formatDurationShort, DurationWording, describeDuration, describeAdministrationDuration, frequencyBesideTimingLabel, independentTimingText, timingCodeMatchesRecurrence, timingEventPreviewSchedule, LongAdministrationTimingParts, describeClockWindow, appendLongAdministrationTiming, richGraphAdministrationTail, instructionGraphMatchesDose, instructionGraphActionHasSequenceSuccessor, hasExplicitAdministrationMethod, instructionGraphCanStandAlone, composeNativePrimaryDirections, isEmptyStomachInstruction, stripTrailingZero } from "../../format";
 import { injectionSiteConveysRoute, primaryDoseAmountOwner } from "../../instruction-graph-ownership";
 
 const ROUTE_SHORT: Partial<Record<RouteCode, string>> = {
@@ -1056,6 +1056,7 @@ function describeDayOfWeek(
     const period = dayOfMonthUsesSingleMonth(schedule) ? " of each month" : "";
     return `on the ${names[schedule.weekdayOrdinal]} ${joinWithAnd(days)}${period}`;
   }
+  if (defaultWeeklyDayChoice(schedule)) return "on " + joinLocalizedList(days, "or");
   return days.length ? `on ${joinWithAnd(days)}` : undefined;
 }
 

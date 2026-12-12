@@ -371,6 +371,13 @@ const EN_ADAPTER: AdviceLocaleAdapter = {
   locale: "en",
   medicationConditions: {
     ...STOCK_MEDICATION_CONDITIONS,
+    // Inflect the licensed verb for this daughter. Keep the selected
+    // verb family (persist, continue, remain, worsen, get worse).
+    sharedAspectName(subject, suffix) {
+      const plural = /\b(?:aches|pains|cramps|spasms|stools|eyes|symptoms|pimples|breakouts|hives|sores|blisters|ulcers|ha?emorrhoids|piles)$/iu.test(subject);
+      return subject + suffix.replace(/^ (persist|continue|remain|worsen|get)s?\b/iu,
+        (_, verb) => " " + verb + (plural ? "" : "s"));
+    },
     medicationTargetReferences: new Map([["it", { en: "it", th: "ยานี้" }]]),
     activityConcernLead: /^(?:(?:you\s+)?have\s+|having\s+)?(?:trouble|difficulty)\s+(?:with\s+)?/iu
   },

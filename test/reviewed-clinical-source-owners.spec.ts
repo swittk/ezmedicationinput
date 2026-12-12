@@ -1447,6 +1447,19 @@ describe("FULL6274849664 Review clinical owners", () => {
     each("B03", checkPairedSites);
   });
 
+  it("inflects a shared persistence observation for each selected nominal", () => {
+    for (const text of ["nausea and cramps persist", "cramps and nausea persists",
+      "nausea persists and cramps persist"]) {
+      const parsed = parseSig("Take 1 tablet daily only when " + text);
+      for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+        const guard = importCanonicalCourse(input).stages[0].administrations[0].predicate!;
+        expect(evaluateMedicationCondition(guard, { "nausea persists": false, "cramps persist": true })).toBe(false);
+        expect(evaluateMedicationCondition(guard, { "nausea persists": true, "cramps persist": true })).toBe(true);
+        expect(evaluateMedicationCondition(guard, { nausea: true, "cramps persist": true })).toBeUndefined();
+      }
+    }
+  });
+
   it("B04 keeps the inherited observation key stable across repeated spaces", () => {
     each("B04", (fixture, _input, members) => {
       const expected = fixture.expected;
@@ -1456,8 +1469,9 @@ describe("FULL6274849664 Review clinical owners", () => {
       expect(members[0].schedule?.recurrence).toMatchObject(daily);
       expect(predicate).toMatchObject({ kind: expected.kind, conditions: [
         { ...expected.inherited, wording: { aspect: expected.selectedAspect } },
-        { kind: "state", wording: { aspect: expected.selectedAspect } }
+        { kind: "state", name: "itching persists", wording: { aspect: expected.selectedAspect } }
       ] });
+      expect(evaluateMedicationCondition(predicate, { "rash persists": false, "itching persists": true })).toBe(true);
       expect(review627484Api.evaluateMedicationCondition(predicate, expected.observed)).toBe(expected.result);
       expect(review627484Api.evaluateMedicationCondition(predicate, expected.bareObserved)).toBeUndefined();
     });

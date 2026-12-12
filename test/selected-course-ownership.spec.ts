@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { formatSig, nextDueDoses, parseSig, projectCanonicalCourse, type CanonicalCourse } from "../src";
+import { AdviceArgumentRole, formatSig, nextDueDoses, parseSig, projectCanonicalCourse, type CanonicalCourse } from "../src";
 
 const orderedAt = "2027-01-02T00:00:00Z";
 const appointment = (date: number): CanonicalCourse["stages"][number]["administrations"][number] => ({
@@ -37,7 +37,9 @@ it("locates both inherited preparation spans on the one authored action", () => 
   for (const clause of clauses) {
     const action = clause.instructionGraph!.actions[0];
     expect(source.slice(action.span.start, action.span.end)).toBe("Dissolve 1 tablet in water");
-    expect(action.args.some(arg => arg.span && source.slice(arg.span.start, arg.span.end) === "1 tablet")).toBe(true);
+    const amount = action.args.find(arg => arg.role === AdviceArgumentRole.Amount)!;
+    expect(amount.quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(source.slice(amount.span!.start, amount.span!.end)).toBe("1 tablet");
   }
   expect(formatSig(result.meta.canonical.course!, "long", { locale: "en", realizationMode: "normalized" })
     .match(/Dissolve/gu)).toHaveLength(2);
@@ -50,6 +52,8 @@ it("distinguishes a route-neutral medication event from taking medication", () =
       administrations: [appointment(3)]
     }] };
     const text = formatSig(course, "long", { locale: "th", realizationMode: "normalized" });
-    expect(text).toContain(display === "taking medication" ? "การรับประทานยา" : "การให้ยา");
+    const oral = display === "taking medication";
+    expect(text).toContain(oral ? "การรับประทานยา" : "การให้ยา");
+    expect(text).not.toContain(oral ? "การให้ยา" : "การรับประทานยา");
   }
 });

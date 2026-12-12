@@ -1528,7 +1528,7 @@ describe("FULL6293349824 administration and observation boundaries", () => {
         } else expect(schedule?.courseLength).toBeUndefined();
         expect(member.predicate).toMatchObject({ kind: "any", conditions: [
           { kind: "measurement", name: "pulse", operation: "gt", value: 100, unit: "bpm" },
-          { text: "temperature is over 38 C for 2 hours" }
+          { kind: "text", text: "temperature is over 38 C for 2 hours" }
         ] });
         for (const locale of ["en", "th"]) {
           const text = formatSig(input, "long", { locale, realizationMode: "normalized" });

@@ -21,6 +21,7 @@ export interface CountedAdviceSituation {
 export interface MedicationConditionLexicalFeatures {
   /** Complete object references; medication meaning still requires a selected action and dose target. */
   medicationTargetReferences?: ReadonlyMap<string, Readonly<Record<string, string>>>;
+  sharedAspectName?(subject: string, suffix: string): string;
   countedAdviceSituation?(source: string): CountedAdviceSituation | undefined;
   operators: ReadonlyArray<{ operation: "ge" | "le" | "gt" | "lt"; pattern: RegExp }>;
   stateLeads: readonly RegExp[];
@@ -221,7 +222,7 @@ export function medicationConditionAtomLexeme(input: string, lexicon = medicatio
   const state = normalizeMedicationConditionStateText(text, lexicon);
   const predicate: MedicationCondition = state && !lexicon.stateNoise.test(state) &&
       !lexicon.approvalPredicate.test(state)
-    ? { kind: "state", name: state.toLowerCase(), expected: true, text }
+    ? { kind: "state", name: state.replace(/\s+/gu, " ").toLowerCase(), expected: true, text }
     : { kind: "text", text };
   return { expression: { kind: "predicate", value: predicate } };
 }

@@ -25,7 +25,7 @@
     "cycles",
     "รอบ"
   ],
-  "measurementUnitAliases": { "มม.ปรอท": "mmHg" },
+  "measurementUnitAliases": { "มม.ปรอท": "mmHg", "mm[Hg]": "mmHg", "mmhg": "mmHg" },
   "measurementNameAliases": {
     "systolic blood pressure": "sbp",
     "systolic bp": "sbp",

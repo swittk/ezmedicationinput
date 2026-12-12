@@ -1267,7 +1267,8 @@ describe("Guarded action choices and bounded treatment courses", () => {
         const args = dose.syntax!.instructionGraph!.actions[0].args;
         expect(args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity?.value).toBe(30);
         const times = args.filter(arg => arg.role === AdviceArgumentRole.Time);
-        if (link === ", and") expect(times.map(arg => arg.relation)).toEqual(["before", "after"]);
+        if (link === ", and") expect(times.map(arg => [arg.relation, arg.normalized]))
+          .toEqual([["before", "08:00:00"], ["after", "20:00:00"]]);
         else {
           expect(times.map(arg => arg.text)).toEqual([limits]);
           expect(times[0].relation).toBeUndefined();
