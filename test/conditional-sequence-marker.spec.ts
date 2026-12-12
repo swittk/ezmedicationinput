@@ -63,3 +63,22 @@ it("keeps the unregistered qualification and an unrelated imperative sequence in
     expect(formatSig(input, "long", th)).toBe("โทรติดต่อแพทย์ของคุณ จากนั้นล้างมือ.");
   }
 });
+
+it("keeps no driving under its condition and the duration on a separate bedtime warning", () => {
+  for (const input of views("If rash then no driving.")) {
+    const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph;
+    expect(graph?.actions).toMatchObject([{ predicate: { lemma: "drive" }, polarity: "negate" }]);
+    expect(graph?.relations).toMatchObject([{ kind: "if", toActionIndex: 0, condition: { text: "rash" } }]);
+    expect(formatSig(input, "long", en)).toBe("If rash, no driving.");
+    expect(formatSig(input, "long", th)).toBe("ถ้ามีผื่นห้ามขับรถ.");
+  }
+
+  for (const input of views("Take 1 tablet at bedtime. No driving for 8 hours.")) {
+    const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax?.instructionGraph;
+    expect(graph?.actions).toMatchObject([{ predicate: { lemma: "drive" }, polarity: "negate",
+      args: [{ role: "duration", quantity: { value: 8, unit: "h" } }] }]);
+    expect(formatSig(input, "long", th)).toContain("ห้ามขับรถเป็นเวลา 8 ชั่วโมง");
+    expect(nextDueDoses(input, { from, orderedAt: from, timeZone: "UTC", eventClock: { HS: "22:00" }, limit: 2 }))
+      .toEqual(["2027-01-01T22:00:00+00:00", "2027-01-02T22:00:00+00:00"]);
+  }
+});
