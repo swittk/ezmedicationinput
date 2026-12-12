@@ -2427,10 +2427,14 @@ function dependentRepeatAmount(
   // The earlier administration supplies the dose. A direct nominal
   // inside a guarded Repeat cannot supply it again, even if a further
   // action closes the Repeat before the administration combines.
+  // A following coordinated action can close after the Repeat.
+  // Its local indication still selects the earlier conjunct.
+  const indicated = synsem.valence.instructionConditionAntecedents?.length ||
+    synsem.valence.prn?.enabled && synsem.valence.temporal?.independentCadence;
   if (last && actions && dose?.unit && !dose.defaulted && dose.attachmentClass !== "procedure" &&
-      (last.predicate.semanticClass === "repeat" || synsem.valence.instructionConditionAntecedents?.length)) {
+      (last.predicate.semanticClass === "repeat" || indicated)) {
     const range = primaryBinding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
-    const start = synsem.valence.instructionConditionAntecedents?.length ? 0 : actions.length - 1;
+    const start = indicated ? 0 : actions.length - 1;
     if (range) for (let i = start; i < actions.length; i++) {
       const action = actions[i];
       if (action.predicate.semanticClass !== "repeat" || range.end > action.span.start ||
@@ -7303,9 +7307,13 @@ function completeSelectedProcedureCoordination(
   const ranges = a.valence.temporal?.doseRanges;
   // The same timed reference that licenses the implicit Then
   // discharges its comma, including before a coordinated procedure.
-  const scopes = b.cont.scopedAdministrations;
-  const timed = scopes?.length === 1 && guardedRepeatCadence(scopes[0]);
-  const frame = timed || (b.valence.instructionActions?.length === 1 ? b.valence.instructionActions[0] : undefined);
+  const scopes = b.cont.scopedAdministrations, actions = b.valence.instructionActions;
+  const first = actions?.[0];
+  // A local PRN Manner and its own Time can select that same
+  // antecedent without introducing a separate condition scope.
+  const timed = scopes?.length === 1 && guardedRepeatCadence(scopes[0]) ||
+    first && selectedPrnRepeatTime(first) && first;
+  const frame = timed || (actions?.length === 1 ? first : undefined);
   const site = frame?.args.length === 1 ? frame.args[0] : undefined;
   const binding = dose.actionBinding, owner = binding && (binding.administration ?? binding.frame);
   const anonymous = !binding && !a.head.method && !a.valence.instructionActions?.length &&
