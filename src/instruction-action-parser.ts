@@ -27,7 +27,7 @@ import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount } from "./hpsg/quantity-lexicon";
 import { cadenceTimeArgument, isIndicatedRepeatEvent, isLocalRepeatEvent } from "./hpsg/cadence-argument";
-import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
+import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { eventTimingExpressionAt, qualifiedMealStateNominalEnd, isExplicitPrnClauseLead, isMedicationDoseSlotNominal, medicationDoseSlotNominalEnd, resolveEventTimingExpression, MAX_EVENT_TIMING_EXPRESSION_PARTS, type MedicationDoseSlotEventSelection } from "./event-timing-expression";
 import {
@@ -50,7 +50,7 @@ import { resolveCompoundMedicationMethod } from "./hpsg/method-lexicon";
 import { baseLanguageTag, composeLocalizedRecords, localizedValue } from "./localization";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens, withMedicationSourceI18n } from "./locale-detection";
 import { getInstructionActionLocaleAdapter, registeredInstructionActionLocaleAdapters, quantityOnlyInstructionArgument, weekdayListLabels } from "./instruction-action-locale-adapter";
-import { clockDoseSlotLabels, joinLocalizedTokens, medicationDoseSlotNominalLabels, recurringEventLabels } from "./locale-realization";
+import { clockDoseSlotLabels, joinLocalizedTokens, medicationDoseSlotNominalLabels, recurringEventLabels, registeredTimeArgument } from "./locale-realization";
 import {
   BODY_SITE_LOCATIVE_RELATION_ALIASES,
   BODY_SITE_LOCATIVE_RELATION_TOKEN_PARTS,
@@ -2135,6 +2135,63 @@ function recurringEventTime(
   return selected?.end === end ? selected.args : undefined;
 }
 
+/** A distributive weekday selects a calendar argument of Repeat.
+ * Its complete span includes the quantifier just as a daypart does. */
+function recurringWeekdayAt(
+  parts: Lexeme[], start: number, end: number, input: string, offset: number, options?: ParseOptions
+): { end: number; args: AdviceArgument[] } | undefined {
+  const days = weekdayNominalAt({ tokens: parts, options, limit: end }, start);
+  if (!days) return;
+  const boundary = days.end;
+  const clocks = boundary < end && CLOCK_LEAD_TOKENS.has(key(parts[boundary]))
+    ? referenceClocksAt(parts, boundary, input, offset, options) : undefined;
+  if (clocks && (clocks.extent > end || clocks.alternative || clocks.args.some(value => !value.normalized))) return;
+  const extent = clocks?.extent ?? boundary;
+  if (options?.instructionConceptMap) {
+    if (resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, extent), options) ||
+        resolveMedicationInstructionConcept(sourceFor(parts, start, boundary, input), options) ||
+        start + 1 < boundary && resolveMedicationInstructionConcept(canonicalTokenRange(parts, start + 1, boundary), options)) return;
+    for (let i = start; i < boundary; i++) {
+      const word = key(parts[i]);
+      if (resolveMedicationInstructionConcept(word, options) !== resolveMedicationInstructionConcept(word)) return;
+    }
+  }
+  let names: Record<string, string>;
+  let components: AdviceArgument["components"];
+  if (days.alternative) {
+    const members = argumentCoordinationMembers(parts, start, boundary);
+    if (members.length !== days.dayOfWeek.length) return;
+    components = [];
+    const records: Record<string, string>[] = [];
+    for (let i = 0; i < members.length; i++) {
+      const member = members[i];
+      // One selected weekday per alternative. A mixed range or a
+      // deduplicated list cannot stand in for the actual operands.
+      const day = weekdayNominalAt({ tokens: parts, options, limit: member.end }, member.start);
+      if (day?.end !== member.end || day.dayOfWeek.length !== 1 || day.dayOfWeek[0] !== days.dayOfWeek[i]) return;
+      if (i) {
+        if (coordinationConnectorKind(member.connector) !== "disjunction") return;
+        records.push({ en: member.connector, ...ACTION_COORDINATION_CONNECTOR_I18N[member.connector] });
+        components.push({ role: "qualifier", text: member.connector });
+      }
+      records.push(weekdayListLabels([days.dayOfWeek[i]]));
+      components.push({ role: "head", text: days.dayOfWeek[i] });
+    }
+    const choice = composeLocalizedRecords(records, (values, locale) => joinLocalizedTokens(locale, values));
+    if (!choice) return;
+    names = choice;
+  } else names = weekdayListLabels(days.dayOfWeek);
+  const labels = composeLocalizedRecords([names], ([name], locale) => {
+    const every = registeredTimeArgument("recurrence-interval", locale);
+    return every && joinLocalizedTokens(locale, [every, name]);
+  });
+  const text = trimSemanticText(sourceFor(parts, start, boundary, input));
+  const time: AdviceArgument = { role: AdviceArgumentRole.Time, text, relation: AdviceRelation.On,
+    span: rangeFor(parts, start, boundary, offset), normalized: days.dayOfWeek.length === 1 ? days.dayOfWeek[0] : labels?.en,
+    authoredPhrase: true, ...(labels ? { i18n: labels } : {}), ...(components ? { components } : {}) };
+  return { end: extent, args: clocks ? [time, ...clocks.args] : [time] };
+}
+
 /** A local Repeat can govern a homogeneous coordination under one
  * quantifier. Retain the actual connective on that single Time, since
  * promoting its daughters would license independent administrations. */
@@ -2142,8 +2199,10 @@ function recurringEventAt(
   parts: Lexeme[], start: number, end: number, input: string, offset: number, options?: ParseOptions,
   repeat = false
 ): { end: number; args: AdviceArgument[] } | undefined {
+  if (repeat && weeklyWeekdayFromSurface(key(parts[start]))) return recurringWeekdayAt(parts, start, end, input, offset, options);
   if (!EVERY_INTERVAL_TOKENS.has(key(parts[start])) || start + 1 >= end) return;
   const event = eventTimingExpressionAt(parts, start + 1);
+  if (!event && repeat) return recurringWeekdayAt(parts, start, end, input, offset, options);
   if (!event || event.timing === EventTiming.Immediate) return;
   let boundary = start + 1 + event.length;
   let labels = recurringEventLabels(event.timing);
@@ -2593,10 +2652,12 @@ function resolveDefaultDirectObjectTimeOrSlot(
   // A measured administration can select a complete recurring Event.
   // Keep its quantifier with Time, outside the direct nominal and Amount.
   // Whole registered Objects and dose slots have already closed above.
-  if (!referenceTime && index >= argumentStart + 2 && EVERY_INTERVAL_TOKENS.has(key(parts[index - 1]))) {
+  const repeat = c.definition.semanticClass === "repeat" && !c.definition.definesDose;
+  const quantifier = repeat && weeklyWeekdayFromSurface(key(parts[index])) ? index : index - 1;
+  if ((!referenceTime || quantifier === index) && quantifier > argumentStart &&
+      (quantifier === index || EVERY_INTERVAL_TOKENS.has(key(parts[quantifier])))) {
     // A clock governor can terminate the direct object search.
     // Its entire selected clock still qualifies the preceding Event.
-    const repeat = c.definition.semanticClass === "repeat" && !c.definition.definesDose;
     const clocks = repeat && timeEnd === c.relIndex && CLOCK_LEAD_TOKENS.has(key(parts[timeEnd]))
       ? referenceClocksAt(parts, timeEnd, input, offset, options) : undefined;
     const end = clocks?.extent ?? timeEnd;
@@ -2604,13 +2665,13 @@ function resolveDefaultDirectObjectTimeOrSlot(
     // All three daughters keep their own spans. An unrecognized interval
     // between them is still part of the open nominal.
     const measured = definitionCanRepresentPrimaryAdministration(c.definition) ? amountSpan : undefined;
-    const manner = measured && measured.end < offset + parts[index - 2].sourceEnd
-      ? terminalMannerArgument(parts, argumentStart, index - 1, input, offset, options) : undefined;
-    const boundary = manner?.start ?? index - 1;
+    const manner = measured && measured.end < offset + parts[quantifier - 1].sourceEnd
+      ? terminalMannerArgument(parts, argumentStart, quantifier, input, offset, options) : undefined;
+    const boundary = manner?.start ?? quantifier;
     if (measured && boundary > argumentStart && measured.end === offset + parts[boundary - 1].sourceEnd ||
         repeat && end <= c.segmentEnd &&
           (isExplicitPrnClauseLead(parts, end) || indicatedRepeatTimeEnd(parts, end))) {
-      const recurring = recurringEventTime(parts, index - 1, end, input, offset, options, repeat);
+      const recurring = recurringEventTime(parts, quantifier, end, input, offset, options, repeat);
       if (recurring) return { matched: true, objectEnd: boundary, measuredManner: manner?.argument,
         selectedMeasuredDoseSlot: false, typedLocalTimes: recurring };
     }
@@ -7399,8 +7460,8 @@ export function instructionActionLexicalCandidates(
         // A complete quantified Event selects its own time nominal.
         // An explicit indication follows that constituent, outside the
         // direct Object. An unregistered suffix still belongs to the Object.
-        if (index > argumentStart && EVERY_INTERVAL_TOKENS.has(lower) && !definition.definesDose &&
-            !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+        if (index > argumentStart && !definition.definesDose && !prefix?.modality &&
+            prefix?.polarity !== AdvicePolarity.Negate && (EVERY_INTERVAL_TOKENS.has(lower) || weeklyWeekdayFromSurface(lower))) {
           const time = recurringEventAt(parts, index, end, sourceText, 0, options, true);
           const extent = time && time.end < end && indicatedRepeatTimeEnd(parts, time.end);
           if (extent && extent < end) {

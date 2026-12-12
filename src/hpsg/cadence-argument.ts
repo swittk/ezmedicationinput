@@ -93,7 +93,8 @@ const eventTimings = new Set<string>(objectValues(EventTiming));
  * supplies its recurrence, but remains a single local Time on Repeat. */
 export function isLocalRepeatEvent(arg: AdviceArgument): boolean {
   if (arg.role !== AdviceArgumentRole.Time) return false;
-  if (arg.relation) return !isCadenceArgument(arg);
+  if (arg.relation) return !isCadenceArgument(arg) ||
+    arg.relation === AdviceRelation.On && !!arg.authoredPhrase && !arg.quantity && !!arg.normalized;
   if (!arg.authoredPhrase || !arg.normalized || arg.quantity) return false;
   if (eventTimings.has(arg.normalized)) return true;
   const parts = arg.components;

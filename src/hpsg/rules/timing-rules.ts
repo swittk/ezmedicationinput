@@ -1684,7 +1684,7 @@ const DAY_ORDER = [
   "sun"
 ] as const;
 
-function weeklyWeekdayFromSurface(surface: string): FhirDayOfWeek | undefined {
+export function weeklyWeekdayFromSurface(surface: string): FhirDayOfWeek | undefined {
   return surface.match(/^weekly-(mon|tue|wed|thu|fri|sat|sun)$/u)?.[1] as FhirDayOfWeek | undefined;
 }
 
