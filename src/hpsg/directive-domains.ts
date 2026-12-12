@@ -4,7 +4,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { relationHasGrammarFeature } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
 import { selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
-import { completeIndication } from "./utterance";
+import { completeIndication, dailyEventDomain } from "./utterance";
 import { calendarPositions } from "./calendar-position-domains";
 import { isCalendarGovernor } from "./event-constituents";
 import type { HpsgClauseContext } from "./rule-context";
@@ -914,6 +914,13 @@ function cadenceExtension(context: HpsgClauseContext, starts: Daughters, from: n
   const terminal = (end: number) => end === limit || starts[end]?.some(({ sign }) =>
     sign?.span.end === limit && sign.synsem.cont.instructionRelationMarkers?.[0]?.implicit);
   if (terminal(from)) return from;
+  // An explicit inter-directive boundary keeps the recurrence
+  // inside its preceding head. The following head may discharge
+  // a prepared Amount or introduce another administration.
+  if (starts[from]?.some(({ sign }) => sign?.type === "connector-sign" &&
+      sign.span.end < limit && sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+      !sign.synsem.cont.instructionRelationMarkers[0].implicit &&
+      sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then)) return from;
   let end: number | undefined;
   for (const { sign } of starts[from] ?? []) {
     if (!sign || !terminal(sign.span.end) || end && end !== sign.span.end ||
@@ -936,7 +943,7 @@ function cadenceExtension(context: HpsgClauseContext, starts: Daughters, from: n
 /** An independent recurrence is a daughter of the complete
  * administration. Admit all internal readings, including shorter
  * cadence signs, and require the same full recurrence at its owner. */
-function terminalCadence(context: HpsgClauseContext, starts: Daughters, from: number) {
+function independentCadence(context: HpsgClauseContext, starts: Daughters, from: number) {
   const { tokens } = context;
   let point: HpsgSign | undefined, through: number | undefined;
   for (const { sign } of starts[from] ?? []) {
@@ -956,6 +963,10 @@ function terminalCadence(context: HpsgClauseContext, starts: Daughters, from: nu
     const { head, valence, cont, nonlocal } = sign.synsem;
     if (sign.span.end > point.span.end || head.method || head.route || head.dose || sign.warnings?.length ||
         nonlocal?.scopeRequirements?.length || sign.selectedScheduleDaughters?.length) return;
+    if (i === from && sign.type === "event-head-sign" && sign.span.end < point.span.end &&
+        cont.eventSyntax?.kind === "head" && cont.eventSyntax.heads.length === 1 &&
+        cont.eventSyntax.heads[0].recurring && !cont.eventSyntax.heads[0].relation &&
+        !cont.eventSyntax.heads[0].quantity) continue;
     if (sign.type === "event-modifier-sign" && cont.eventSyntax?.kind === "modifier") continue;
     if (sign.type === "connector-sign" && !Object.keys(cont).length && !Object.keys(valence).length) continue;
     if (sign.type !== "schedule-sign" || !valence.temporal?.independentCadence ||
@@ -966,14 +977,32 @@ function terminalCadence(context: HpsgClauseContext, starts: Daughters, from: nu
   return { point, through };
 }
 
-function retainsCadence(s: HpsgSynsem, point: HpsgSign): boolean {
+function retainsCadence(s: HpsgSynsem, point: HpsgSign, root: HpsgSign): boolean {
   const expected = point.synsem.head.schedule!, actual = s.head.schedule;
   if (actual === expected) return true;
   const range = expected.sourceRanges![0];
-  return !!actual && actual.attachmentClass !== "procedure" && actual.frequency === expected.frequency &&
-    actual.frequencyMax === expected.frequencyMax && actual.period === expected.period &&
-    actual.periodUnit === expected.periodUnit && actual.timingCode === expected.timingCode &&
-    !!s.valence.temporal?.recurrenceRanges?.some(r => r.start === range.start && r.end === range.end);
+  if (!actual || actual.attachmentClass === "procedure" || actual.frequencyMax !== expected.frequencyMax ||
+      actual.period !== expected.period || actual.periodUnit !== expected.periodUnit ||
+      !s.valence.temporal?.recurrenceRanges?.some(r => r.start === range.start && r.end === range.end)) return false;
+  if (actual.frequency === expected.frequency && actual.timingCode === expected.timingCode) return true;
+  // A selective exclusion can partition the original recurrence among
+  // Event positions. Require the complete selected conjunction and each
+  // share of that same prepared dose, with its own recurrence source.
+  const course = root.synsem.cont.utterance, binding = s.head.dose?.actionBinding;
+  if (!course || !binding?.preparation || !binding.administration || actual.timingCode || !dailyEventDomain(s)) return false;
+  const event = s.cont.eventSelections?.find(e => e.kind === "coordination" && e.coordination === "conjunction" &&
+    e.representation === "schedule" && e.owner === binding.administration);
+  const all = event?.timing?.schedule.when;
+  if (!event || !all || all.length !== course.members.length ||
+      !point.synsem.valence.temporal?.dailyFrequencyDefault && expected.frequency !== all.length) return false;
+  for (let i = 0; i < all.length; i++) {
+    const member = course.members[i], local = member.synsem;
+    const selected = local.head.dose?.actionBinding, anchor = local.head.schedule?.when;
+    if (member.choice || selected?.argument !== binding.argument || selected.administration !== binding.administration ||
+        anchor?.length !== 1 || anchor[0] !== all[i] || !dailyEventDomain(local) ||
+        !local.valence.temporal?.recurrenceRanges?.some(r => r.start === range.start && r.end === range.end)) return false;
+  }
+  return true;
 }
 
 /** A finite directive can already select the complete source of its
@@ -984,10 +1013,9 @@ function retainsCadence(s: HpsgSynsem, point: HpsgSign): boolean {
 export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Daughters) {
   const { tokens, limit } = context;
   const selected: { start: number; end: number; origin: AdviceFrame; timed?: HpsgSign[];
-    choice?: ReturnType<typeof selectedEventCoordination>; conjunction?: HpsgSign }[] = [];
+    choice?: ReturnType<typeof selectedEventCoordination>; conjunction?: HpsgSign; cadence?: HpsgSign }[] = [];
   let conjunction: HpsgSign | undefined;
   let terminal = false, explicit = false;
-  let cadence: HpsgSign | undefined;
   let calendar: ReturnType<typeof directivePositions>;
   for (let start = 0; start < limit;) {
     const origin = directiveOrigin(starts[start], tokens[start].sourceStart, true, undefined, explicit);
@@ -1010,15 +1038,16 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       }
       for (const action of valence.instructionActions ?? []) if (selectedActionOrigin(action) !== origin) return;
     }
-    if (!calendar && selected.length && end < limit) {
-      const recurrence = terminalCadence(context, starts, end);
+    let cadence: HpsgSign | undefined;
+    if (!calendar && end < limit) {
+      const recurrence = independentCadence(context, starts, end);
       if (recurrence) {
         cadence = recurrence.point;
         end = recurrence.through;
       }
     }
     if (conjunction && !origin.args.some(arg => arg.role === AdviceArgumentRole.Time)) return;
-    selected.push({ start, end: calendar?.members[0].end ?? cadence?.span.end ?? end, origin, choice, conjunction });
+    selected.push({ start, end: calendar?.members[0].end ?? cadence?.span.end ?? end, origin, choice, conjunction, cadence });
     conjunction = undefined;
     if (end === limit) break;
     let next = 0;
@@ -1154,7 +1183,8 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
           while (j <= cursor && j < selected.length && selected[j].origin !== origin) j++;
           if (j > cursor || j >= selected.length || action.span.start !== origin.span.start ||
               action.span.end !== origin.span.end) return false;
-          if (cadence && j === selected.length - 1 && !retainsCadence(s, cadence)) return false;
+          const cadence = selected[j].cadence;
+          if (cadence && !retainsCadence(s, cadence, root)) return false;
           const local = calendar && j === selected.length - 1 ? calendar.members[i] : undefined;
           for (const arg of origin.args) {
             const span = arg.span;

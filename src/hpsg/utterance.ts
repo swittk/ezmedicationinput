@@ -8513,7 +8513,7 @@ function selectRetainedEventArguments(
 
 /** A one-per-position daily cadence is partitioned with its actual Event
  * positions. An independent local recurrence does not enter this projection. */
-function dailyEventDomain(donor: HpsgSynsem, includeDirect = false): boolean {
+export function dailyEventDomain(donor: HpsgSynsem, includeDirect = false): boolean {
   const before = donor.head.schedule, all = before?.when;
   if (!before || !all?.length || before.timeOfDay?.length || before.frequency !== all.length ||
       before.frequencyMax !== undefined || before.period !== 1 || before.periodMax !== undefined ||
