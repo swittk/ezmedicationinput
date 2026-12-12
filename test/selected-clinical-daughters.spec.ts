@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseSig } from "../src";
+import { AdviceArgumentRole } from "../src/types";
 import { parseClauseSign } from "../src/parser";
 
 describe("source ownership within a measured administration", () => {
@@ -15,6 +16,27 @@ describe("source ownership within a measured administration", () => {
     expect(event?.daughters.map(d => d.nominal.kind)).toEqual(["event", "substance"]);
     expect(event?.daughters.map(d => sign!.tokens.slice(d.nominal.start, d.nominal.end)
       .map(token => token.original).join(""))).toEqual(locale === "en" ? ["food", "milk"] : ["อาหาร", "นม"]);
+  });
+
+  it.each([
+    ["en", "Take 1 tablet with food or milk every morning"],
+    ["th", "กินยา 1 เม็ด พร้อมอาหารหรือนม ทุกเช้า"]
+  ] as const)("keeps the independent morning cadence beside the %s substance choice", (locale, text) => {
+    const result = parseSig(text, { locale });
+    expect(result.fhir[0].timing?.repeat).toMatchObject({ period: 1, periodUnit: "d", when: ["MORN"] });
+    expect(result.fhirNext.step?.[0].component?.[0].timing?.repeat).toMatchObject({ when: ["MORN"] });
+    expect(result.fhir[0].additionalInstruction?.map(a => a.text)).toEqual(["Take with food or milk"]);
+    expect(parseClauseSign(text, { locale })?.synsem.cont.eventSelections?.map(e => e.representation))
+      .toEqual(["instruction", "schedule"]);
+  });
+
+  it("retains a complete provider material over an overlapping stock timing", () => {
+    const text = "Take 1 tablet with food or milk every morning";
+    const result = parseSig(text, { locale: "en", instructionConceptMap: {
+      "food or milk every morning": { code: "registered-blend", display: "Eight Hour Blend", role: AdviceArgumentRole.Substance }
+    } });
+    expect(result.fhir[0].timing?.repeat?.when).toBeUndefined();
+    expect(result.fhir[0].additionalInstruction?.map(a => a.text)).toEqual(["Take with Eight Hour Blend"]);
   });
 
   it("keeps the measured offset on breakfast and water on its own instruction", () => {
