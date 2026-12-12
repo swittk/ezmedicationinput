@@ -208,3 +208,82 @@ it.each([
     expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(required);
   }
 });
+
+it("keeps the two after-use dependencies and the alternative between wash and rinse", () => {
+  const source = longPreparation +
+    "wash the face or rinse the wound after use; use in the morning in the evening. Do not douche the vagina";
+  const parsed = parseSig(source, { locale: "en" });
+  expect(parsed.warnings).toEqual([]);
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext)), toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const course = importCanonicalCourse(input);
+    const members = course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    const graph = members[0].syntax!.instructionGraph!;
+    expect(graph.primaryOwnership?.dose).toMatchObject({ actionIndex: 1, preparation: "amount" });
+    expect(graph.actions.map(action => action.predicate.lemma)).toEqual([
+      "shake", "pour", "mix", "rub", "clean", "rinse", "wash", "rinse", "douche"
+    ]);
+    expect(graph.actions[5].args).toContainEqual(expect.objectContaining({ role: "activity", relation: "after" }));
+    expect(graph.actions[6].args).toMatchObject([{ role: "site", text: "the face" }]);
+    expect(graph.actions[7].args).toMatchObject([
+      { role: "site", text: "the wound" }, { role: "activity", relation: "after", text: "use" }
+    ]);
+    expect(graph.actions[8].polarity).toBe(AdvicePolarity.Negate);
+    expect(graph.connectorSpans?.filter(link => link.actionEndpoints)).toMatchObject([
+      { coordination: "conjunction", actionEndpoints: { leftActionIndex: 5, rightActionIndex: 6 } },
+      { coordination: "disjunction", actionEndpoints: { leftActionIndex: 6, rightActionIndex: 7 } }
+    ]);
+    const [row] = projectCanonicalCourse(course).fhir;
+    expect(row.site).toBeUndefined();
+    expect(row.doseAndRate?.[0].doseRange).toMatchObject({ low: { value: 1 }, high: { value: 2 } });
+    expect(row.timing?.repeat?.when).toEqual(["MORN", "EVE"]);
+  }
+});
+
+it("keeps the face application and wound procedure as distinct choices with one neutral support", () => {
+  const source = "Pour 2 mL into the palm; apply to the face or wash the wound; use in the morning.";
+  const parsed = parseSig(source, { locale: "en" });
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext)), toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const course = importCanonicalCourse(input);
+    const members = course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(4);
+    const [prep, left, right, support] = members;
+    expect(prep.choice).toBeUndefined();
+    expect(support.choice).toBeUndefined();
+    expect(left.choice?.groupId).toBeTruthy();
+    expect(right.choice?.groupId).toBe(left.choice?.groupId);
+    expect(right.choice?.branchId).not.toBe(left.choice?.branchId);
+    const rows = projectCanonicalCourse(course).fhir;
+    expect(rows.map(row => row.site?.text)).toEqual([undefined, "face", "wound", undefined]);
+    expect(rows[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(rows.slice(1).some(row => row.doseAndRate?.length)).toBe(false);
+    expect(rows[3].timing?.repeat?.when).toEqual(["MORN"]);
+  }
+});
+
+it.each([
+  ["wash", "rinse"],
+  ["rinse", "wash"]
+])("keeps both objects and the shared measured support for %s or %s", (first, second) => {
+  const source = "Pour 2 mL into the palm; " + first + " the face or " + second + " the wound; use in the morning.";
+  const parsed = parseSig(source, { locale: "en" });
+  for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+    JSON.parse(JSON.stringify(parsed.fhirNext)), toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const course = importCanonicalCourse(input);
+    const members = course.stages.flatMap(stage => stage.administrations);
+    expect(members).toHaveLength(1);
+    const graph = members[0].syntax!.instructionGraph!;
+    expect(graph.actions.map(a => a.predicate.lemma)).toEqual(["pour", first, second]);
+    expect(graph.actions[1].args[0]).toMatchObject({ role: "site", text: "the face" });
+    expect(graph.actions[2].args[0]).toMatchObject({ role: "site", text: "the wound" });
+    expect(graph.connectorSpans?.filter(e => e.actionEndpoints)).toMatchObject([
+      { coordination: "disjunction", actionEndpoints: { leftActionIndex: 1, rightActionIndex: 2 } }
+    ]);
+    const [row] = projectCanonicalCourse(course).fhir;
+    expect(row.site).toBeUndefined();
+    expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 2, unit: "mL" });
+    expect(row.timing?.repeat?.when).toEqual(["MORN"]);
+  }
+});
