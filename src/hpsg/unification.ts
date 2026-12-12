@@ -5602,7 +5602,7 @@ export function statedWindowClocks(
  * target for review without creating a recurrent or permanent omission. */
 function conflictingStandingClock(
   owner: HpsgSynsem, warning: HpsgSynsem
-): HpsgClinicalAdjunctFeature["conditionTarget"] {
+): { target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>; frame: AdviceFrame } | undefined {
   const selected = warning.valence.instructionWithholding;
   const clinical = warning.cont.clinicalAdjunct;
   if (!selected || warning.head.dose || warning.valence.instructionCondition ||
@@ -5623,7 +5623,7 @@ function conflictingStandingClock(
     const times = statedWindowClocks(target, owner);
     if (!times?.length) continue;
     const { clockWindow, ...facts } = target;
-    return { ...facts, timeOfDay: times, sourceActionRanges: [frame.span], allocationUnresolved: true };
+    return { frame, target: { ...facts, timeOfDay: times, sourceActionRanges: [frame.span], allocationUnresolved: true } };
   }
 }
 
@@ -5744,16 +5744,30 @@ function unifyClinicalAdjunctsAndCoordination(
     clinicalAdjunct = mergeClinicalAdjunct(clinicalAdjunct, calendarWithholding.adjunct);
     if (!clinicalAdjunct) return undefined;
   }
+  let conflictFrame: AdviceFrame | undefined;
   if (dose && schedule?.timeOfDay?.length && !clinicalAdjunct?.conditionTarget &&
       !clinicalAdjunct?.condition && !condition && !prn && !calendarWithholding) {
     const conflict = conflictingStandingClock(left, right);
-    if (conflict) clinicalAdjunct = { localRanges: [], evidence: [], ...clinicalAdjunct, conditionTarget: conflict };
+    if (conflict) {
+      clinicalAdjunct = { localRanges: [], evidence: [], ...clinicalAdjunct, conditionTarget: conflict.target };
+      // The same binding proves the omitted medication in an otherwise
+      // physical HOLD. Use its selected frame without re-reading the text.
+      const owner = instructionActions?.find(action =>
+        selectedActionOrigin(action) === selectedActionOrigin(conflict.frame));
+      if (owner?.predicate.semanticClass === "retain" &&
+          conflict.frame.predicate.semanticClass === "withhold-administration" &&
+          owner.args.length === conflict.frame.args.length &&
+          owner.args.every((arg, i) => arg === conflict.frame.args[i] && arg.role === AdviceArgumentRole.Time)) {
+        conflictFrame = preserveSelectedActionOrigin(owner, { ...owner, predicate: conflict.frame.predicate });
+      }
+    }
   }
   schedule = selectCalendarRestriction(schedule, clinicalAdjunct, constraints);
   const scopedWithholding = calendarWithholding?.frames ?? clinicalAdjunct?.withholding?.frames;
   const adviceWithholding = selectedUnresolvedWithholdingAdvice(left, right, dose, instructionWithholding, instructionActions);
-  const selectedWithholding = adviceWithholding
-    ? [...scopedWithholding ?? [], ...adviceWithholding] : scopedWithholding;
+  const selectedWithholding = conflictFrame || adviceWithholding
+    ? [...scopedWithholding ?? [], ...conflictFrame ? [conflictFrame] : [], ...adviceWithholding ?? []]
+    : scopedWithholding;
   if (selectedWithholding?.length) {
     const updated = applySelectedWithholdingUpdate(selectedWithholding, instructionActions, instructions);
     instructionActions = updated.actions;

@@ -3554,7 +3554,7 @@ function boundedClockDoseNominal(
 ): { end: number; object: AdviceArgument; site?: AdviceArgument; time?: AdviceArgument } | undefined {
   if (start >= limit) return;
   const first = start + (DOSE_INTERVAL_DETERMINERS.has(key(parts[start])) ? 1 : 0);
-  if (first + 3 >= limit) return;
+  if (first + 2 >= limit) return;
   const clockArgument = (interval: NonNullable<ReturnType<typeof framedClockRangeAt>>, at: number): AdviceArgument => {
     const label = (clock: typeof interval.left) => clock.secondsSpecified ? clock.value : clock.value.slice(0, 5);
     const low = label(interval.left), high = label(interval.right);
@@ -3562,6 +3562,19 @@ function boundedClockDoseNominal(
       normalized: low + "–" + high, text: sourceFor(parts, at, interval.end, input),
       i18n: clockIntervalLabels(low, high), span: rangeFor(parts, at, interval.end, offset) };
   };
+  // A complete Time can itself fill the direct complement of the
+  // withholding head. Do not split its connector into a destination,
+  // or consume an interval modifying a following dose noun.
+  const direct = first === start
+    ? framedClockRangeAt(parts, start, limit) ?? clockRangeAt(parts, start, limit) : undefined;
+  if (direct && (direct.end === limit || actionArgumentRelation(key(parts[direct.end])) ||
+      weekdayNominalAt({ tokens: parts, options, limit }, direct.end)?.end === limit)) {
+    if (options?.instructionConceptMap &&
+        (resolveMedicationInstructionConcept(sourceFor(parts, start, direct.end, input), options) ||
+         resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, direct.end), options))) return;
+    return { end: direct.end, object: clockArgument(direct, start) };
+  }
+  if (first + 3 >= limit) return;
   // A complete measured medication nominal may take its own interval.
   // The measurement and bounded Time are distinct immediate complements.
   const measured = medicationAmountAt({ tokens: parts, options, limit }, start);
@@ -3636,8 +3649,8 @@ function boundedClockDoseNominal(
     }
     if (!position) {
       if (parts[first].kind !== LexKind.Word || actionArgumentRelation(key(parts[first]))) return;
-      for (let at = first + 1; at + 3 < limit; at++) {
-        const interval = framedClockRangeAt(parts, at, limit);
+      for (let at = first + 1; at + 2 < limit; at++) {
+        const interval = framedClockRangeAt(parts, at, limit) ?? clockRangeAt(parts, at, limit);
         if (interval) {
           if (options?.instructionConceptMap &&
               resolveMedicationInstructionConcept(sourceFor(parts, start, interval.end, input), options)) return;
@@ -3830,7 +3843,7 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   if (localTime) localTime.relation = c.relation;
   let localTimes: AdviceArgument[] | undefined;
   let selectedDoseSlot: MedicationDoseSlotEventSelection | undefined;
-  const boundedDose = c.boundedDose?.end === objectEnd ? c.boundedDose.object : undefined;
+  let boundedDose = c.boundedDose?.end === objectEnd ? c.boundedDose.object : undefined;
   if (!boundedDose && !localTime && c.definition.argumentParserConfig?.medicationConditionEffect) {
     selectedDoseSlot = {};
     const words = parts.slice(argumentStart, objectEnd).map(key);
@@ -3845,13 +3858,13 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     let timeStart = argumentStart + (nominalEnd ?? 0);
     if (nominalEnd === undefined && !physicalMeal && c.polarity !== AdvicePolarity.Negate) {
       const context = { tokens: parts, limit: objectEnd, options };
-      const dose = medicationAmountAt(context, argumentStart);
-      if (dose?.unit && !dose.range && dose.end < objectEnd) {
-        const next = dose.end + (dottedDoseUnitAt(parts, dose.end - 1) ? 1 : 0);
-        if (next < objectEnd && weekdayNominalAt(context, next)?.end === objectEnd &&
-            !resolveMedicationInstructionConcept(sourceFor(parts, argumentStart, objectEnd, input), options) &&
-            !resolveMedicationInstructionConcept(words.join(" "), options)) timeStart = next;
-      }
+      const scope = c.boundedDose?.object.role === AdviceArgumentRole.Time ? c.boundedDose : undefined;
+      const dose = scope ? undefined : medicationAmountAt(context, argumentStart);
+      const next = scope?.end ?? (dose?.unit && !dose.range && dose.end < objectEnd
+        ? dose.end + (dottedDoseUnitAt(parts, dose.end - 1) ? 1 : 0) : undefined);
+      if (next !== undefined && next < objectEnd && weekdayNominalAt(context, next)?.end === objectEnd &&
+          !resolveMedicationInstructionConcept(sourceFor(parts, argumentStart, objectEnd, input), options) &&
+          !resolveMedicationInstructionConcept(words.join(" "), options)) timeStart = next;
     }
     const whole = !physicalMeal && timeArgumentFromParts(parts, timeStart, objectEnd, input, true, options, true);
     const times = physicalMeal ? undefined : whole ? [{ ...whole, span: rangeFor(parts, timeStart, objectEnd, offset) }]
@@ -3862,6 +3875,7 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     if (times?.length && times.every(argument => argument.role === AdviceArgumentRole.Time)) {
       localTimes = times;
       objectEnd = timeStart;
+      if (c.boundedDose?.end === objectEnd) boundedDose = c.boundedDose.object;
     }
   }
   // A procedure with a direct Object can take a quantified Event
@@ -5623,7 +5637,7 @@ function buildActionFrame(
   }
   // Unit meaning can depend on the full typed action context (a measured
   // topical line and its destination), while its numeric head stays local.
-  const amount = definition.acceptsAmount && !boundedDose?.time
+  const amount = definition.acceptsAmount && !boundedDose?.time && boundedDose?.object.role !== AdviceArgumentRole.Time
     ? parseQuantityArgument(parts, argumentStart, semanticEnd, input, offset, options, amountEnd)
     : undefined;
 

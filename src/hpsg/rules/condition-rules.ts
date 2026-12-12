@@ -723,7 +723,7 @@ function withholdingDoseTarget(
     let end = start;
     while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
     if (span.permitsClockWindow && !span.allowsSite && !target.clockWindow && !target.timeOfDay && !selectors.length) {
-      const interval = framedClockRangeAt(context.tokens, start, end);
+      const interval = framedClockRangeAt(context.tokens, start, end) ?? clockRangeAt(context.tokens, start, end);
       if (interval?.end === end) {
         selection.clockWindowRange = { start: span.start, end: span.end };
         target.clockWindow = { start: interval.left.value, end: interval.right.value, endInclusive: true };

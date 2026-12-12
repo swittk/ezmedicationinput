@@ -42,7 +42,7 @@ import { LexKind, LexToken } from "../token-types";
 import { hasRegisteredMedicationSurfaceCallbacks, intlMedicationWordSegmenter, registerNativeMedicationSurfaceSegmenter, type MedicationSurfaceSegment } from "../surface-segmenter";
 import { declaredDoseUnitAt, DOSE_FRACTION_WORDS, DOSE_NUMBER_WORDS, doseComparatorNumberAt, parseClockAt,
   ACTION_SEQUENCE_MARKERS, ACTION_COORDINATION_CONNECTORS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA,
-  RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS } from "../../hpsg/lexical-classes";
+  RANGE_CONNECTORS, INSTRUCTION_DURATION_UNITS, CLOCK_LEAD_TOKENS } from "../../hpsg/lexical-classes";
 
 
 /**
@@ -238,15 +238,47 @@ const THAI_UNTIL_RELATION_SUFFIXES = Object.keys(THAI_LEXEME_ALIASES)
   .filter(surface => resolveActionRelationSurface(THAI_LEXEME_ALIASES[surface]) === "until")
   .sort((left, right) => right.length - left.length);
 
+/** A word breaker can place one boundary inside a declared Action
+ * and the next inside its clock governor. Replace the intervening
+ * unknown token only when both whole lexemes and a Clock are present. */
+function clockGovernorBoundary(tokens: readonly LexToken[], index: number, input: string): LexToken[] | undefined {
+  const token = tokens[index], next = tokens[index + 1];
+  if (!index || !next || next.kind !== LexKind.Word || next.sourceStart !== token.sourceEnd ||
+      tokens[index - 1].sourceEnd !== token.sourceStart) return;
+  for (const [lead] of lexicalSource.clockWindowFrames) {
+    if (!lead.endsWith(next.lower) || lead.length <= next.lower.length) continue;
+    const split = next.sourceEnd - lead.length;
+    if (split <= token.sourceStart || input.slice(split, next.sourceEnd) !== lead) continue;
+    const cue = tokens[index + 2];
+    const start = index + 2 + (cue && CLOCK_LEAD_TOKENS.has(cue.canonical ?? canonicalLocaleLexeme(cue.lower) ?? cue.lower) ? 1 : 0);
+    if (!parseClockAt(tokens, start)) return;
+    for (let i = index - 1; i >= 0 && tokens[i].kind === LexKind.Word &&
+        tokens[i].sourceEnd === tokens[i + 1].sourceStart; i--) {
+      const head = canonicalLocaleLexeme(input.slice(tokens[i].sourceStart, split));
+      if (!head || !getMedicationInstructionAction(head)) continue;
+      const left = fragmentToken(token, input, token.sourceStart, split);
+      const right = fragmentToken(token, input, split, token.sourceEnd);
+      return [left, mergeSourceSpan([right, next], 0, 1, input, canonicalLocaleLexeme(lead))];
+    }
+  }
+}
+
 /** Intermediate locale passes reuse unchanged readonly lexical objects.
  * Only final normalization emits independently owned tokens before reindexing;
  * avoiding repeated spreads is safe because no intermediate pass mutates them.
  */
-function splitThaiGrammarPrefixTokens(tokens: readonly LexToken[]): LexToken[] {
+function splitThaiGrammarPrefixTokens(tokens: readonly LexToken[], input: string): LexToken[] {
   const result: LexToken[] = [];
-  for (const token of tokens) {
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
     if (token.kind !== LexKind.Word || isKnownThaiDomainTerm(token.lower)) {
       result.push(token);
+      continue;
+    }
+    const boundary = clockGovernorBoundary(tokens, i, input);
+    if (boundary) {
+      result.push(...boundary);
+      i++;
       continue;
     }
     let prefix = THAI_GRAMMAR_PREFIXES.find((candidate) =>
@@ -1119,7 +1151,7 @@ export function applyThaiLocaleLexicon(tokens: readonly LexToken[], input: strin
     ? splitTokensAtRecognizedThaiDateBoundaries(tokens, input, { locale: "th" })
     : tokens;
   const quantities = splitThaiQuantityTokens(dateBounded, input, options);
-  const prepared = splitThaiGrammarPrefixTokens(splitClockLinks(quantities, input));
+  const prepared = splitThaiGrammarPrefixTokens(splitClockLinks(quantities, input), input);
   const normalized: LexToken[] = [];
   let cursor = 0;
 
