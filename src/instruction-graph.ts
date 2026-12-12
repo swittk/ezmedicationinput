@@ -3096,6 +3096,12 @@ function selectedConditionCoversRelationSource(
     return false;
   const body = conditionRelationBody(relation.text ?? "", relation.kind);
   if (!body) return false;
+  // A copied parent label is not proof that its children cover the
+  // qualifier attached to each symptom in the authored relation.
+  if ("operator" in selected && selected.operator !== "not" && !relation.conditionTiming) {
+    const coverage = compoundGuardCoverage(selected, body, sourceLocale ?? inferMedicationLocale(body, "en"));
+    return coverage.wording && coverage.aspects;
+  }
   if (selectedConditionCoversBody(selected, body, sourceLocale)) return true;
   const timing = relation.conditionTiming, span = relation.span, text = relation.text!;
   if (!selected.span || !timing?.text || !timing.span || !span || selected.span.end > timing.span.start ||
@@ -3778,9 +3784,9 @@ function selectedConditionCoversInlineGroup(
   };
   if (!covers(condition) || matched.size !== group.length) return false;
   if (authoredBody === undefined) return true;
-  const source = realizeCodedCondition(condition, sourceLocale ?? inferMedicationLocale(authoredBody, "en"));
-  return source !== undefined &&
-    normalizedInstructionSurface(source) === normalizedInstructionSurface(authoredBody);
+  const coverage = compoundGuardCoverage(condition, authoredBody,
+    sourceLocale ?? inferMedicationLocale(authoredBody, "en"));
+  return coverage.wording && coverage.aspects;
 }
 
 /** The selected inline occurrence groups are shared by realization and audit. */

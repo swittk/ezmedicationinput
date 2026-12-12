@@ -801,10 +801,12 @@ export function selectedCycleDayOneWording(
   const event = cycle.dayOneEvent;
   const definition = event?.code && getMedicationInstructionConcept(event.code, event.system);
   const suppliedTranslation = localizedValue(event?.i18n, locale) ?? getPrimitiveTranslation(event?._display, locale);
-  // A display-less Coding may carry the only full definition on its
-  // primitive. The standard onset code alone cannot cover that qualification.
-  const display = event?.display?.trim() || firstTranslationContent(event?._display,
-    text => !instructionConceptDefinitionForWording(text, event));
+  // A stock onset display cannot discharge a more specific definition
+  // retained on its primitive. A supplied complete local label still wins.
+  const baseDisplay = event?.display?.trim();
+  const display = baseDisplay && !instructionConceptDefinitionForWording(baseDisplay, event)
+    ? baseDisplay : firstTranslationContent(event?._display,
+      text => !instructionConceptDefinitionForWording(text, event)) ?? baseDisplay;
   const displayDefinition = instructionConceptDefinitionForWording(display, event);
   const onlyOnset = display && !displayDefinition && suppliedTranslation &&
     instructionConceptDefinitionForWording(suppliedTranslation, event);
@@ -850,10 +852,13 @@ function uncoveredNamedCycleSource(
   while (rest) {
     let consumed = 0;
     if (!dayOne && definition) {
-      // Only the final sentence loses its terminal stop. Internal definitions
-      // still have to match literally before we inspect the rest of the source.
-      if (rest.startsWith(definition)) consumed = definition.length;
-      else if (rest === definition.replace(/[.。]$/u, "").trim()) consumed = rest.length;
+      // Consume one sentence terminator with the selected definition.
+      // The boundary check below still rejects a partial word or decimal.
+      const phrase = definition.replace(/[.。]$/u, "").trim();
+      if (phrase && rest.startsWith(phrase)) {
+        consumed = phrase.length;
+        if (rest[consumed] === "." || rest[consumed] === "。") consumed++;
+      }
       dayOne = consumed > 0;
     }
     if (!consumed && !cap && cycle.maxTreatmentDays !== undefined) {

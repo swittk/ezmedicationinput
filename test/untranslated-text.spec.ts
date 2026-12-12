@@ -293,6 +293,70 @@ describe("hasUntranslatedText", () => {
     }
   });
 
+  it("checks a matching inline disjunction without calling presentation providers", () => {
+    const sourceText = "Do not take if rash or swelling";
+    const parsed = parseSig("Take 1 tablet twice daily. " + sourceText + ".");
+    const selected = parsed.meta.canonical.course!.stages[0].administrations[0].syntax!.instructionGraph!;
+    const condition = selected.relations![0].condition!;
+    if (!("operator" in condition)) throw new Error("Expected a typed rash or swelling group");
+    const operands = condition.operands.map((leaf, i) => {
+      if ("operator" in leaf) throw new Error("Expected a single symptom");
+      const start = sourceText.indexOf(leaf.text);
+      expect(start).toBe(i ? 23 : 15);
+      return { ...leaf, relation: AdviceRelation.If, span: { start, end: start + leaf.text.length } };
+    });
+    const graph: CanonicalInstructionGraph = {
+      sourceText, sourceLocale: "en",
+      actions: [{ ...selected.actions[0], args: operands, sourceText, span: { start: 0, end: sourceText.length } }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, condition: { operator: "any", operands } }]
+    };
+    const row = { ...tablet(), extension: [buildInstructionGraphExtension(graph)!] };
+    const adapter = getInstructionActionLocaleAdapter("en");
+    const calls: string[] = [];
+    try {
+      registerInstructionActionLocaleAdapter({ ...adapter,
+        renderConditionBody(...args) { calls.push("body"); return adapter.renderConditionBody(...args); },
+        joinConditionOperands(...args) { calls.push("join"); return adapter.joinConditionOperands!(...args); }
+      });
+      for (const input of wireInputs(row)) {
+        calls.length = 0;
+        const missing = hasUntranslatedText(input, "th");
+        expect(calls).toEqual([]);
+        expect(missing).toBe(false);
+      }
+    } finally { registerInstructionActionLocaleAdapter(adapter); }
+  });
+
+  it("preserves posture supplied only on an imported Boolean withholding group", () => {
+    const base = parseSig("Take 1 tablet twice daily. If dizziness or nausea, skip.");
+    const member = base.meta.canonical.course!.stages[0].administrations[0];
+    const selected = member.syntax!.instructionGraph!;
+    const tree = selected.relations![0].condition!;
+    if (!("operator" in tree)) throw new Error("Expected a disjunction");
+    const body = "dizziness while standing or nausea";
+    const sourceText = "If " + body + ", skip";
+    const operands = tree.operands.map(leaf => {
+      if ("operator" in leaf) throw new Error("Expected an observation");
+      const start = sourceText.indexOf(leaf.text);
+      return { ...leaf, span: { start, end: start + leaf.text.length } };
+    });
+    const graph: CanonicalInstructionGraph = { sourceText, sourceLocale: "en",
+      actions: [{ ...selected.actions[0], span: { start: sourceText.indexOf("skip"), end: sourceText.length },
+        sourceText: "skip" }],
+      relations: [{ kind: AdviceRelation.If, toActionIndex: 0, text: "If " + body + ",",
+        span: { start: 0, end: body.length + 4 },
+        condition: { operator: "any", operands, text: body, span: { start: 3, end: body.length + 3 } } }]
+    };
+    const row: FhirDosage = { ...tablet(), extension: [buildInstructionGraphExtension(graph)!] };
+    setDosageCondition(row, fresh(member.predicate!));
+    for (const input of wireInputs(row)) {
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(preview).toContain(body);
+      expect(preview.match(/while standing/g)).toHaveLength(1);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+    }
+  });
+
   it("checks genuine patient instructions and their primitive translations", () => {
     const dosage = { ...tablet(), patientInstruction: "Use the blue cup" };
     for (const input of wireInputs(dosage)) expect(hasUntranslatedText(input, "th")).toBe(true);
@@ -1916,16 +1980,16 @@ describe("FULL6288888445 supplied clinical language", () => {
 
   it("B04 states the menstrual day-one definition once without hiding an independent restriction", () => {
     const definition = "Count the first day of menstruation as day 1";
-    for (const suffix of ["", ".", ". Only while bleeding."]) {
+    for (const dayOneSourceText of [definition + ".", definition]) for (const suffix of ["", ".", ". Only while bleeding."]) {
       const sourceText = definition + suffix;
       const modifier = q628888Cycle({ days: [2, 3, 4],
         cycleConcept: { system: "https://www.nlm.nih.gov/mesh", code: "D008597" },
         dayOneEvent: { system: SNOMED, code: "769564007", display: "Onset of menstrual cycle (qualifier value)" },
-        dayOneSourceText: definition + ".", sourceText, reason: "missing-or-unresolved-cycle-anchor" });
+        dayOneSourceText, sourceText, reason: "missing-or-unresolved-cycle-anchor" });
       const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [{ ...daily(), modifierExtension: [modifier] }] }] });
       const native = importCanonicalCourse(wire);
       expect(native.stages[0].administrations[0].cycleDays).toMatchObject({
-        days: [2, 3, 4], dayOneSourceText: definition + ".", sourceText });
+        days: [2, 3, 4], dayOneSourceText, sourceText });
       for (const input of [wire, native]) {
         const before = structuredClone(input);
         const text = formatSig(input, "long", en);
@@ -2535,7 +2599,8 @@ describe("FULL6292439675 selected clinical wording", () => {
   it("I09 retains the clinic day-one rule when only its English companion is available", () => {
     const english = "First day of full menstrual flow (not spotting).";
     const thai = "วันแรกที่ประจำเดือนมาเต็มที่ (ไม่นับเลือดกะปริดกะปรอย)";
-    for (const event of [{ system: "urn:clinic:cycle", code: "full-flow" }, { system: SNOMED, code: "769564007" }])
+    for (const event of [{ system: "urn:clinic:cycle", code: "full-flow" }, { system: SNOMED, code: "769564007" },
+      { system: SNOMED, code: "769564007", display: "วันแรกที่ประจำเดือนมา" }])
     for (const translated of [false, true]) {
       const dayOneEvent = { ...event, _display: labels(english, translated ? thai : undefined) };
       const modifier = q628888Cycle({ days: [1, 2, 3, 4, 5],
