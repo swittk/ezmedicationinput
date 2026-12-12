@@ -2924,8 +2924,6 @@ function trailingTimeArgument(
     if (governor !== undefined && relationHasGrammarFeature(governor, "timeComplement") &&
         canonical.some(word => isClockListSeparator(word) || coordinationConnectorKind(word) === "disjunction")) {
       const clocks = referenceClocksAt(parts, index, input, offset, options, false, end);
-      if (clocks?.extent === end && clocks.args.length === 1)
-        return { start: index, argument: clocks.args[0] };
       // Relative limits can each supply a governor. A complete conjunction
       // keeps each typed limit, a disjunction keeps its single choice.
       if (index === governorIndex + 1 && (governor === AdviceRelation.Before || governor === AdviceRelation.After)) {
@@ -2934,6 +2932,8 @@ function trailingTimeArgument(
           return { start: governorIndex, argument: choice.args[0], ownsGovernors: true,
             otherLimits: choice.args.length > 1 ? choice.args.slice(1) : undefined };
       }
+      if (clocks?.extent === end && clocks.args.length === 1)
+        return { start: index, argument: clocks.args[0] };
     }
     const time = timeArgumentFromParts(parts, index, end, input, true, options, true, governor);
     if (time) return { start: index, argument: time.quantity
@@ -5128,7 +5128,7 @@ function elapsedArgumentEndsAt(parts: Lexeme[], index: number, options?: ParseOp
 /** Bounded clock limits keep their own governors on the elapsed action. */
 function elapsedClockAt(
   parts: Lexeme[], relationIndex: number, relation: AdviceRelation | undefined, input: string, offset: number,
-  options?: ParseOptions
+  options?: ParseOptions, adjacent?: number
 ): { temporalAdjuncts: AdviceArgument[]; clockAlternatives?: AdviceArgument[]; end: number } | undefined {
   // An elapsed procedure already has its Duration. A second bare
   // measure directly governing a clock belongs to that limit alone.
@@ -5140,7 +5140,8 @@ function elapsedClockAt(
   }
   if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
   const clocks = referenceClocksAt(parts, relationIndex, input, offset, options, true);
-  if (!clocks || !elapsedArgumentEndsAt(parts, clocks.end, options)) return undefined;
+  if (!clocks || clocks.end !== adjacent && !elapsedArgumentEndsAt(parts, clocks.end, options) &&
+      cadenceNominalEnd({ tokens: parts, options }, clocks.end) === undefined) return undefined;
   if (lead) {
     const time = clocks.args[0], quantity = lead.duration.quantity;
     if (!quantity || !lead.duration.span || !time.span) return undefined;
@@ -5154,6 +5155,64 @@ function elapsedClockAt(
     else time.quantity = quantity;
   }
   return { temporalAdjuncts: clocks.args, clockAlternatives: clocks.clockAlternatives, end: clocks.end };
+}
+
+/** A quantified action can own an adjoining clock limit independently of
+ * cadence. The action keeps the governors, the chart covers the same clocks
+ * as procedural daughters so their numerals cannot introduce a dose. */
+function selectRelativeClock(
+  frame: AdviceFrame, parts: Lexeme[], input: string, offset: number, options?: ParseOptions
+): (TextRange & { times: string[] }) | undefined {
+  const first = frame.args.findIndex(arg => arg.role === AdviceArgumentRole.Time &&
+    (arg.relation === AdviceRelation.Before || arg.relation === AdviceRelation.After));
+  const time = frame.args[first];
+  let start = 0;
+  let adjacent: number | undefined;
+  if (time?.span) {
+    const position = partIndexForAbsoluteSourceStart(parts, time.span.start, offset);
+    if (!position || actionArgumentRelation(key(parts[position - 1])) !== time.relation) return undefined;
+    start = position - 1;
+    if (frame.span.start === offset + parts[start].sourceStart)
+      adjacent = partIndexAfterAbsoluteSourceEnd(parts, time.span.end, offset, position);
+    // An already selected procedure Duration stays with the procedure.
+    // Only a separate, bare measure may modify the clock.
+    if (start >= 2 && parts[start - 2].kind === LexKind.Number &&
+        !frame.args.some(arg => arg.role === AdviceArgumentRole.Duration &&
+          arg.span?.end === offset + parts[start - 1].sourceEnd)) {
+      const lead = shortProcedureDurationAt(parts, start - 2, input, offset);
+      if (lead?.end === start && !lead.duration.relation) start -= 2;
+    }
+  } else if (frame.span.start > offset + parts[0].sourceStart) {
+    adjacent = partIndexForAbsoluteSourceStart(parts, frame.span.start, offset);
+    if (adjacent === undefined) return undefined;
+  } else {
+    const end = partIndexAfterAbsoluteSourceEnd(parts, frame.span.end, offset, 0);
+    if (end === undefined || end >= parts.length || /^[,;.!?]$/u.test(parts[end].original)) return undefined;
+    const cadence = cadenceNominalEnd({ tokens: parts, options }, end);
+    if (cadence === undefined || cadence >= parts.length) return undefined;
+    start = cadence;
+  }
+  const relation = actionArgumentRelation(key(parts[start]));
+  const limit = elapsedClockAt(parts, start, relation, input, offset, options, adjacent);
+  if (!limit) return undefined;
+  const end = limit.end;
+  if (!time && adjacent !== undefined && end !== adjacent &&
+      !(end + 1 === adjacent && parts[end].original === ",")) return undefined;
+  const daughters = limit.clockAlternatives ?? limit.temporalAdjuncts;
+  const times: string[] = [];
+  for (const daughter of daughters) {
+    if (!daughter.normalized) return undefined;
+    times.push(daughter.normalized);
+  }
+  if (time?.span) {
+    const last = daughters[daughters.length - 1].span?.end;
+    let after = first + 1;
+    while (after < frame.args.length && frame.args[after].role === AdviceArgumentRole.Time &&
+        last !== undefined && (frame.args[after].span?.end ?? Infinity) <= last) after++;
+    if (frame.args[after - 1].span?.end !== last) return undefined;
+    frame.args.splice(first, after - first, ...limit.temporalAdjuncts);
+  } else frame.args.push(...limit.temporalAdjuncts);
+  return { ...rangeFor(parts, start, time ? end : adjacent ?? end, offset), times };
 }
 
 /** Use the selected clock-list construction to establish complete wording
@@ -5521,6 +5580,7 @@ export interface InstructionActionProgram {
   frames: AdviceFrame[];
   opaqueSpans?: CanonicalSourceSpan[];
   interleavedCadences?: Map<AdviceFrame, InterleavedCadence>;
+  relativeClocks?: Map<AdviceFrame, TextRange & { times: string[] }>;
 }
 
 function isUnregisteredGovernedActivity(
@@ -6421,11 +6481,21 @@ export function parseInstructionActionProgram(
   // All source ownership and opaque boundaries have been selected. Retain a
   // proved registered reference's wording without changing its authored object
   // or the output frame identity used by interleaved cadence evidence.
+  let relativeClocks: InstructionActionProgram["relativeClocks"];
+  const hasRelativeLead = frames.length && parts.some(part => {
+    const relation = actionArgumentRelation(key(part));
+    return relation === AdviceRelation.Before || relation === AdviceRelation.After;
+  });
   for (const frame of frames) {
+    if (hasRelativeLead && !interleavedCadences?.has(frame) && frame.args.some(arg =>
+        arg.role === AdviceArgumentRole.Amount && arg.quantity)) {
+      const clock = selectRelativeClock(frame, parts, sourceText, baseOffset, options);
+      if (clock) (relativeClocks ??= new Map()).set(frame, clock);
+    }
     const args = boundAdviceMaterialReferenceArguments(frame, frames, options?.locale);
     if (args) frame.args = args;
   }
-  return { frames, opaqueSpans, interleavedCadences };
+  return { frames, opaqueSpans, interleavedCadences, relativeClocks };
 }
 
 export function parseInstructionActions(

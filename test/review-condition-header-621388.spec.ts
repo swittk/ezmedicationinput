@@ -387,7 +387,23 @@ describe("complete typed conditions across fresh projections", () => {
     const operands = [{ role, text: name, coding: dizziness, i18n: { th: "เวียนศีรษะ" } },
       { role, text: "nausea", coding: nausea, i18n: { th: "คลื่นไส้" } }];
     const body = "dizziness or nausea", text = body + " after dialysis";
+    const daily = {
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay: ["08:00:00"] } }
+    };
+    const rows = [text, body, undefined].map(qualifier => {
+      const graph: CanonicalInstructionGraph = { sourceLocale: "en", sourceText: "", actions: [{
+        force: AdviceForce.Instruction, predicate: { lemma: "call", semanticClass: "communication", display: "Call" },
+        sourceText: "", args: [], span: { start: 0, end: 0 }
+      }], relations: [{ kind: AdviceRelation.If, toActionIndex: 0,
+        condition: { operator: "any", operands, text: qualifier } }] };
+      return [{ ...daily, extension: [buildInstructionGraphExtension(graph)!] }];
+    });
+    expect(compareDosages(rows[0], rows[1]).status).toBe("different");
+    expect(compareDosages(rows[1], rows[2]).status).toBe("equivalent");
     for (const label of [undefined, "If " + body, "if " + text]) for (const input of call({ operator: "any", operands, text }, label)) {
+      expect(preview(input, "en")).toMatch(/dizziness or nausea after dialysis/i);
+      expect(preview(input, "th")).toMatch(/เวียนศีรษะ หรือ คลื่นไส้|dizziness or nausea/i);
       expect(preview(input, "en").match(/after dialysis/g)).toHaveLength(1);
       expect(preview(input, "th").match(/after dialysis/g)).toHaveLength(1);
       expect(hasUntranslatedText(input, "th")).toBe(true);

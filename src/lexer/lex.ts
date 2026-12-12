@@ -996,7 +996,9 @@ function tryNumericSlashToken(
       }
       const isDose = quantity || localizedDose || followingFraction;
       const clockToken = isDose ? undefined : rawClock ? token : localized?.[0];
-      let clock = rawClock ?? parseClockToken(clockToken);
+      const attached = !isDose && localized && localized.length > 1 ? parseClockAt(localized, 0) : undefined;
+      let clock = attached && attached.tokens.length === localized?.length
+        ? attached : rawClock ?? parseClockToken(clockToken);
       if (!isDose && !clock) {
         followingSuffix = clockWithFollowingSuffix(clockToken, token.sourceStart, surfaces, index + 2, input, locale);
         clock = followingSuffix;
@@ -1075,8 +1077,11 @@ function tryNumericSlashToken(
         }
       }
       const clockToken = quantity ? undefined : rawClock ? token : localized?.[0];
-      let clock = rawClock ?? parseClockToken(clockToken);
-      let adjacentMeridiem = false;
+      // A single surface may already contain the complete suffix. Admit
+      // that reading only if it exhausts the operand and no dose owns it.
+      const attached = !quantity && localized && localized.length > 1 ? parseClockAt(localized, 0) : undefined;
+      let adjacentMeridiem = Boolean(attached && attached.tokens.length === localized?.length);
+      let clock = adjacentMeridiem ? attached : rawClock ?? parseClockToken(clockToken);
       if (!quantity && !clock) {
         // A slash may touch the meridiem of the preceding clock or the hour
         // of the following one. Read those existing neighbors without folding

@@ -45,7 +45,7 @@ import {
 } from "../timing-summary";
 import { AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
 import { inferMedicationLocale } from "../locale-detection";
-import { measurementConditionWordingCovered } from "../instruction-graph";
+import { measurementConditionWordingCovered, retainedCompoundWording } from "../instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, BodySiteSpatialRelation, CanonicalAdditionalInstructionExpr, CanonicalInstructionCondition, FhirCodeableConcept, FhirCoding, MedicationCondition
 } from "../types";
@@ -662,7 +662,7 @@ function sameClockAlternatives(
       const item = limits[i];
       if (item.relation === limit.relation && item.time === limit.time &&
           item.quantity?.comparator === limit.quantity?.comparator &&
-          sameArgumentQuantity(item.quantity, limit.quantity) &&
+          sameArgumentQuantity(item.quantity, limit.quantity, state) &&
           (state?.policy.unknownContent !== "exact" || equalStructuredValues(item.source, limit.source) &&
             equalStructuredValues(item.windowExtensions, limit.windowExtensions) &&
             equalStructuredValues(item.quantity, limit.quantity)) &&
@@ -881,7 +881,8 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
   state?: ComparisonState, path = "condition"): boolean {
   if ("operator" in left || "operator" in right) {
     if (!("operator" in left) || !("operator" in right) || left.operator !== right.operator ||
-        left.operands.length !== right.operands.length) return false;
+        left.operands.length !== right.operands.length ||
+        left.text !== right.text && retainedCompoundWording(left) !== retainedCompoundWording(right)) return false;
     for (let index = 0; index < left.operands.length; index++)
       if (!sameInstructionCondition(left.operands[index], right.operands[index], state, comparisonPath(state, path, "operands", index))) return false;
     return true;

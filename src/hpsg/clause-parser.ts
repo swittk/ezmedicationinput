@@ -2,7 +2,7 @@ import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { inferMedicationLocale } from "../locale-detection";
 import { parseHpsgChart } from "./chart";
 import { projectHpsgSignToState } from "./projection";
-import { HpsgGrammar, HpsgLexicalRule, HpsgPhraseRule, HpsgSign } from "./signature";
+import { HpsgGrammar, HpsgLexicalRule, HpsgPhraseRule, HpsgSign, lexicalSign } from "./signature";
 import { combineSignFeatureStructures, signFeatureStructure } from "./feature-structure";
 import { combineSigns } from "./unification";
 import {
@@ -270,11 +270,30 @@ function buildGrammar(context: HpsgClauseContext): HpsgGrammar<HpsgClauseContext
   const hasCalendarExclusion = containsCalendarExclusionSourceCue(source, locale);
   const hasWeekdayComplement = context.tokens.some(token =>
     CALENDAR_COMPLEMENT_DAY_MODIFIERS.has(token.canonical ?? token.lower));
-  const opaqueSpans = resolveOpaquePrnNominals(context).frontedConditionSpans;
+  const program = resolveOpaquePrnNominals(context);
+  const limits = program.relativeClocks && Array.from(program.relativeClocks.values());
+  const opaqueSpans = limits && program.frontedConditionSpans ? [...limits, ...program.frontedConditionSpans] : limits ?? program.frontedConditionSpans;
   if (!hasMedicationGuardLead && !hasCalendarExclusion && !hasWeekdayComplement && !opaqueSpans?.length)
     return context.options?.routeMap ? withConfiguredRouteOwnership(BASE_GRAMMAR) : BASE_GRAMMAR;
 
   const lexicalRules = [CONDITION_RULE];
+  if (limits) lexicalRules.push({
+    id: "hpsg.lex.action.relativeClock", type: "word-sign",
+    match(context, start) {
+      const range = limits.find(limit => context.tokens[start].sourceStart === limit.start);
+      if (!range) return [];
+      let end = start;
+      while (end < context.limit && context.tokens[end].sourceEnd <= range.end) end++;
+      if (end === start || context.tokens[end - 1].sourceEnd !== range.end) return [];
+      return [lexicalSign({ type: "schedule-sign", rule: "hpsg.lex.action.relativeClock",
+        tokens: context.tokens.slice(start, end), score: 11,
+        synsem: {
+          head: { schedule: { timeOfDay: range.times, attachmentClass: "procedure" } },
+          valence: {}, cont: { clauseKind: "administration" }
+        }
+      })];
+    }
+  });
   if (hasMedicationGuardLead) lexicalRules.push(MEDICATION_GUARD_RULE);
   if (hasCalendarExclusion) lexicalRules.push(CALENDAR_EXCLUSION_RULE);
   if (hasWeekdayComplement) lexicalRules.push(opaqueSpans?.length

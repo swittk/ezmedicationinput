@@ -368,7 +368,7 @@ function localProcedureDurationSpan(
 export function localAdministrationDurationSpan(
   frame: AdviceFrame, definition: ReturnType<typeof frameActionDefinition>, program: InstructionActionProgram
 ) {
-  if (!program.interleavedCadences?.has(frame)) return undefined;
+  if (!program.interleavedCadences?.has(frame) && !program.relativeClocks?.has(frame)) return undefined;
   if (!definition?.primaryAdministrationHead || !definition.administrationMethod?.code) return undefined;
   return localProcedureDurationSpan(frame, definition);
 }

@@ -33,7 +33,7 @@ import { ACTION_DISCOURSE_CONNECTORS, ACTION_COORDINATION_CONNECTORS, ACTION_SEQ
   TREATMENT_PERIOD_START_LEADS, RELATIVE_INTERVAL_TRAILING_RELATIONS,
   LATERAL_MODIFIER_WORDS, SITE_ANCHORS, SITE_MULTIPLICITY_WORDS,
   coordinationConnectorKind } from '../hpsg/lexical-classes';
-import { AdviceArgumentRole, AdviceForce, AdvicePolarity, EventTiming, type ParseOptions, type CanonicalSiteExpr, type AdviceFrame, type MedicationCondition } from '../types';
+import { AdviceArgumentRole, AdviceRelation, AdviceForce, AdvicePolarity, EventTiming, type ParseOptions, type CanonicalSiteExpr, type AdviceFrame, type MedicationCondition } from '../types';
 import type { ParserState, Token } from '../parser-state';
 import { buildCustomSiteHints, parseClauseState, findUnparsedTokenGroups } from '../parser';
 import type { HpsgSigSegment } from '../hpsg/segmenter';
@@ -1220,7 +1220,20 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       phaseAdjustmentAt(tokens, nextBoundary.rightIndex);
     if (nextBoundary.kind !== 'comma' && !adjustmentBoundary) return end;
     const prefix = evidence.probe(rightStart, end);
-    if (prefix.hasHead || prefix.hasDose) return end;
+    if (prefix.hasHead || prefix.hasDose) {
+      if (clockEnds && nextBoundary.kind === "comma" && (!requireContinuation || allowEventTimingEllipsis)) {
+        for (const clockEnd of clockEnds.values()) if (clockEnd === nextBoundary.tokenIndex) {
+          const administration = evidence.probe(rightStart, probeEnd(nextBoundary.rightIndex));
+          if (administration.complete && administration.hasDose &&
+              administration.clause.instructionGraph?.actions.some(action => action.args.some(arg =>
+                arg.role === AdviceArgumentRole.Time && arg.span && administration.start + arg.span.end === prefix.end &&
+                (arg.clockAlternatives?.length || arg.relation === AdviceRelation.Before ||
+                  arg.relation === AdviceRelation.After)))) return administration.end;
+          break;
+        }
+      }
+      return end;
+    }
     const guardLead = allowEventTimingEllipsis && !prefix.prn && !prefix.hasSchedule &&
       hasFrontedGuardLead(rightStart, end);
     if (!(prefix.prn || prefix.hasSchedule || guardLead ||
@@ -1573,10 +1586,11 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
               left.clause.schedule?.when?.length === 1 && left.clause.schedule.when[0] === EventTiming.Immediate &&
               right.hasRecurringCadence && recipient && recipient.sourceStart < end &&
               action?.predicate.semanticClass === "repeat" && action.polarity !== AdvicePolarity.Negate &&
-              action.args.every(arg => arg.role === AdviceArgumentRole.Amount)) {
+              action.args.every(arg => arg.role === AdviceArgumentRole.Amount || arg.role === AdviceArgumentRole.Site)) {
             const continuation = evidence.probe(recipient.sourceStart, end);
             if (continuation.complete && continuation.hasRecurringCadence &&
-                (continuation.hasDose || !action.args.length)) {
+                (continuation.hasDose || !action.args.some(arg => arg.role === AdviceArgumentRole.Amount)) &&
+                (continuation.clause.site || !action.args.some(arg => arg.role === AdviceArgumentRole.Site))) {
               const repeatEnd = tokens[site.rightIndex].sourceEnd;
               proposals.push({ action: "split", rule: "regimen.recurring-repeat", priority: 910, repeatHeadEnd: repeatEnd,
                 relation: "sequence", semanticLicense: "dose-continuation",
@@ -1772,6 +1786,13 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       if (site.kind === 'comma' && !procedural) {
         const right = tokens[site.rightIndex];
         const following = tokens[site.rightIndex + 1];
+        let clockStart: number | undefined;
+        if (clockEnds) for (const [index, end] of clockEnds) {
+          if (end === site.tokenIndex) {
+            clockStart = tokens[index].sourceStart;
+            break;
+          }
+        }
         if (clockEnds?.get(site.rightIndex) !== undefined) {
           proposals.push(keep('structure.clock-continuation', 500, 'right.type', 'clock'));
         } else if (right?.kind === LexKind.Number || right?.kind === LexKind.NumberRange) {
@@ -1825,7 +1846,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           }
         } else if (LATERAL_MODIFIER_WORDS.has(lexeme(right)) && following?.kind !== LexKind.Number) {
           proposals.push(keep('structure.site-continuation', 500, 'right.type', 'lateral-modifier'));
-        } else if (right && CLAUSE_LEAD_WORDS.has(lexeme(right))) {
+        } else if (right && (CLAUSE_LEAD_WORDS.has(lexeme(right)) || clockStart !== undefined && quantifiedAdministrationHead(site.rightIndex))) {
           const broadEnd = probeEnd(site.rightIndex, true);
           if (evidence.instructionContinuation(site.rightIndex, broadEnd)) {
             proposals.push(keep('regimen.instruction-continuation', 500, 'right.type', 'instruction'));
@@ -1835,7 +1856,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
               prefix.clause.schedule?.treatmentStartOffsetDays !== undefined || prefix.clause.schedule?.phaseStartReference);
             // A fronted adjunct belongs to its complete administration, even
             // when a later phase makes the broad one-clause probe incomplete.
-            const bounded = fronted ? evidence.probe(start, probeEnd(site.rightIndex)) : undefined;
+            const bareClock = clockStart === prefix.start;
+            const endsWithClock = clockStart !== undefined;
+            const bounded = fronted || endsWithClock ? evidence.probe(start, probeEnd(site.rightIndex)) : undefined;
             let full = bounded?.complete && bounded.hasHead ? bounded : evidence.probe(start, broadEnd);
             if (fronted && !full.complete) {
               // A registered procedural alternative can leave the broad chart
@@ -1856,8 +1879,13 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
               prefix.clause.additionalInstructions[0].frames?.length === 0 &&
               schedule?.evidence?.some(item => item.scheduleFields && item.scheduleFields.indexOf('eventAlternatives') >= 0 &&
                 item.spans.some(span => full.start + span.start === prefix.start && full.start + span.end === prefix.end));
+            const relativeClock = endsWithClock && full.hasDose && full.clause.instructionGraph?.actions.some(action =>
+              action.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span &&
+                (arg.clockAlternatives?.length || arg.relation === AdviceRelation.Before ||
+                  arg.relation === AdviceRelation.After) && full.start + arg.span.end === prefix.end));
             if (full.complete && full.hasHead &&
-                (fronted || frontedChoice || full.conditionStarts.some(offset => offset < site.start))) {
+                (fronted || relativeClock || bareClock && full.hasClocks && full.hasDose ||
+                  frontedChoice || full.conditionStarts.some(offset => offset < site.start))) {
               proposals.push(keep('regimen.fronted-adjunct', 850, 'whole.completeWithFrontedAdjunct', true));
             } else proposals.push({ action: 'split', rule: 'regimen.comma-administration-head', priority: 250, relation: 'independent',
               evidence: [{ feature: 'right.headLexeme', value: lexeme(right) }] });

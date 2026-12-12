@@ -409,7 +409,7 @@ export function boundaryEventWording(boundary: CanonicalBoundary, selectedCoding
   // displacement. Only an event label may fill the event argument.
   const whole = boundary.anchor === "coded-event" || boundary.anchor === "resource-reference" ||
     boundary.anchor === "definition" || boundary.anchor === "path"
-    ? getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale)
+    ? boundaryDescriptionText(boundary, locale)
     : undefined;
   if (!context && !whole) for (const coding of boundary.contextCode?.coding ?? []) {
     const code = coding.code?.trim();

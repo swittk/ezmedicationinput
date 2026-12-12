@@ -73,6 +73,8 @@ describe("selected temporal boundaries and independent clock ownership", () => {
         const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
         expect(en.match(/after 06:00/g)).toHaveLength(1);
         expect(en.match(/before 08:00/g)).toHaveLength(1);
+        if (phrase.endsWith("weeks")) expect(en).toMatch(/reinsert the ring for 3 weeks/i);
+        else expect(en).not.toMatch(/weeks?/i);
       }
     }
   });
@@ -3469,9 +3471,10 @@ describe("FULL6282200340 selected clinical wording and eligible phase coverage",
     const complete = "Two hours after the second dialysis session.";
     const end = { contextReference: { reference: "Appointment/dialysis", display: "Dialysis session" },
       offsetDuration: { value: 2, unit: "h", code: "h", system: "http://unitsofmeasure.org" } };
-    for (const include of [true, false]) {
+    for (const include of ["translated", "scalar", undefined]) {
       const wire: Wire = fresh({ step: [{ component: [tablet()],
-        end: include ? { ...end, _text: translation("en", complete) } : end }] });
+        end: include === "translated" ? { ...end, _text: translation("en", complete) } :
+          include === "scalar" ? { ...end, text: complete } : end }] });
       const native = importCanonicalCourse(wire);
       expect(native.stages[0].end).toMatchObject({ anchor: "resource-reference", displacement: { value: 2, unit: "h" } });
       for (const input of [wire, native]) {
@@ -4617,6 +4620,13 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
       timing: { repeat: { ...daily, frequency: 2 } },
       extension: [buildInstructionGraphExtension(graph)!]
     };
+    if (!annotated) {
+      const hours: CanonicalInstructionGraph = fresh(graph);
+      hours.actions[0].args[0].clockAlternatives![0].quantity = { value: 0.25, unit: "h" };
+      const alternate = { ...row, extension: [buildInstructionGraphExtension(hours)!] };
+      expect(compareDosages([row], [alternate], { mode: "custom", policy: { units: "exact" } }).status)
+        .toBe("different");
+    }
     const extra = { url: "urn:clinic:round-note", valueString: "First window" };
     if (annotated) {
       const action = row.extension![0].extension!.find(part => part.url === "action")!;
@@ -5436,4 +5446,167 @@ it("does not spend the delayed count when the rolling limit still allows one tab
     expect(nextDueDoses(input, options)).toEqual(expected);
     expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(expected);
   }
+});
+
+describe("Relative clock limits on an explicitly quantified action", () => {
+  it.each([
+    ["Before 8 am or 8 pm, gargle 5 mL for 30 seconds.", "mL", 5, 2],
+    ["Before 8 am or before 8 pm, gargle 5 mL for 30 seconds.", "mL", 5, 2],
+    ["Before 8 am, gargle 5 mL for 30 seconds.", "mL", 5, 1],
+    ["30 minutes before 8 am, gargle 5 mL for 30 seconds.", "mL", 5, 1],
+    ["Before 8 am or 8 pm, take 1 tablet.", "tab", 1, 2],
+    ["Gargle 5 mL for 30 seconds before 8 am or 8 pm.", "mL", 5, 2],
+    ["Before 8 am or 8 pm, rinse 5 mL for 30 seconds.", "mL", 5, 2],
+    ["Gargle 5 mL for 30 seconds before 8 am.", "mL", 5, 1],
+    ["Take 1 tablet before 8 am.", "tab", 1, 1],
+    ["Before 08:00, rinse 5 mL for 30 seconds.", "mL", 5, 1],
+    ["ก่อน 8 น. หรือ 20 น. บ้วนปาก 5 มล. นาน 30 วินาที", "mL", 5, 2],
+    ["บ้วนปาก 5 มล. นาน 30 วินาที ก่อน 8 น. หรือ 20 น.", "mL", 5, 2],
+    ["Gargle 5 mL for 30 seconds 15 minutes before 8 am.", "mL", 5, 1]
+  ] as const)("keeps the clock with its governor in %s", (source, unit, value, count) => {
+    for (const input of views(parseSig(source))) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(1);
+      expect(course.stages[0].administrations).toHaveLength(1);
+      const member = course.stages[0].administrations[0];
+      expect(member.amounts).toMatchObject([{ quantity: { value, unit } }]);
+      expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+      const action = member.syntax?.instructionGraph?.actions[0];
+      const arg = action?.args.find(item => item.role === AdviceArgumentRole.Time);
+      if (count === 2) expect(arg?.clockAlternatives).toMatchObject([
+        { relation: AdviceRelation.Before, time: "08:00:00" },
+        { relation: AdviceRelation.Before, time: "20:00:00" }
+      ]);
+      else expect(arg).toMatchObject({ relation: AdviceRelation.Before, normalized: "08:00:00" });
+      expect(nextDueDoses(input, query)).toEqual([]);
+      if (source.indexOf("15 minutes") >= 0) expect(arg?.quantity).toMatchObject({ value: 15, unit: "min" });
+      if (source.startsWith("30 minutes")) expect(arg?.quantity).toMatchObject({ value: 30, unit: "min" });
+      if (unit === "mL") expect(action?.args.find(item => item.role === AdviceArgumentRole.Duration)?.quantity)
+        .toMatchObject({ value: 30, unit: "s" });
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toMatch(/before (?:0?8:00|8 am)/i);
+      expect(text).not.toMatch(/use 8\b|8 mL|8 tablets/i);
+    }
+  });
+});
+
+describe("Clinical clock, guard and laterality ownership", () => {
+  it.each([
+    ["รับประทาน 1 เม็ด เวลา 08:00/20นาฬิกา", ["08:00:00", "20:00:00"]],
+    ["รับประทาน 1 เม็ด เวลา ๒๐นาฬิกา", ["20:00:00"]],
+    ["รับประทาน 1 เม็ด เวลา 08:00/๒๐นาฬิกา", ["08:00:00", "20:00:00"]]
+  ] as const)("reads complete clock operands in %s", (source, clocks) => {
+    const parsed = parseSig(source);
+    expect(parsed.meta.canonical.clauses[0].site).toBeUndefined();
+    for (const input of views(parsed)) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.amounts).toMatchObject([{ quantity: { value: 1, unit: "tab" } }]);
+      expect(member.schedule?.recurrence?.clocks).toEqual(clocks);
+      expect(nextDueDoses(input, { ...query, limit: clocks.length })).toEqual(
+        clocks.map(clock => "2027-01-01T" + clock + "+00:00"));
+    }
+  });
+
+  it("uses the effective coding system of the configured eye to inherit the anatomical head", () => {
+    for (const coding of [{ code: "local-left" }, { code: "local-left", system: "http://snomed.info/sct" }]) {
+      const parsed = parseSig("Instill 1 drop in left eye and right 2 drops daily", {
+        siteCodeMap: { "left eye": { text: "left eye", coding } }
+      });
+      const [left, right] = parsed.meta.canonical.clauses;
+      expect(left.dose).toMatchObject({ value: 1, unit: "drop" });
+      expect(left.site?.coding?.code).toBe("local-left");
+      expect(right.dose).toMatchObject({ value: 2, unit: "drop" });
+      expect(right.site?.coding?.code).toBe("1290032005");
+    }
+  });
+
+  it.each(["If rash then call your doctor", "If rash, then call your doctor"])(
+    "keeps the link separate from the registered condition in %s", source => {
+      for (const input of views(parseSig(source))) {
+        const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+        expect(graph.actions[0].predicate.lemma).toBe("call");
+        expect(graph.relations).toMatchObject([{ kind: "if", toActionIndex: 0,
+          condition: { text: "rash", coding: { code: "271807003" } } }]);
+      }
+    });
+
+  it.each(["before 08:00 or 17:00", "before 08:00 or before 17:00"])(
+    "keeps the two reinsert limits as alternatives in %s", phrase => {
+      for (const input of views(parseSig("Reinsert the ring " + phrase))) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.schedule).toBeUndefined();
+        const action = member.syntax!.instructionGraph!.actions[0];
+        expect(action.predicate.lemma).toBe("reinsert");
+        expect(action.args.find(arg => arg.role === AdviceArgumentRole.Object)?.text).toBe("the ring");
+        expect(action.args.find(arg => arg.role === AdviceArgumentRole.Time)?.clockAlternatives).toEqual([
+          { relation: "before", time: "08:00:00" }, { relation: "before", time: "17:00:00" }
+        ]);
+      }
+    });
+});
+
+describe("Selected clock and repeat boundaries", () => {
+  it.each([
+    ["Instill 1 drop into the right eye now, then repeat 2 drops every 8 hours", "right eye"],
+    ["Instill 1 drop into the right eye now, then repeat 2 drops in the left eye every 8 hours", "left eye"]
+  ])("keeps an independent repeated dose in %s", (source, site) => {
+    for (const input of views(parseSig(source))) {
+      const course = importCanonicalCourse(input);
+      expect(course.stages).toHaveLength(2);
+      const [now, repeat] = course.stages.map(s => s.administrations[0]);
+      expect(now.amounts).toMatchObject([{ quantity: { value: 1, unit: "drop" } }]);
+      expect(repeat.amounts).toMatchObject([{ quantity: { value: 2, unit: "drop" } }]);
+      expect(repeat.schedule?.recurrence).toMatchObject({ period: 8, periodUnit: "h" });
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(en).toMatch(/1 drop[^.]*right eye/i);
+      expect(en.slice(en.indexOf("2 drops"))).toContain(site);
+    }
+  });
+
+  it.each(["take 1 tablet", "gargle 5 mL for 30 seconds"])(
+    "never turns a prohibition into a positive dose of eight for %s", directive => {
+      for (const input of views(parseSig("Before 8 am or 8 pm, do not " + directive + "."))) {
+        const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+        expect(members).toHaveLength(1);
+        expect(members[0].amounts?.length ?? 0).toBe(0);
+        const [action] = members[0].syntax!.instructionGraph!.actions;
+        expect(action.polarity).toBe("negate");
+        expect(action.args.find(arg => arg.role === AdviceArgumentRole.Amount)?.quantity?.value)
+          .toBe(directive.startsWith("take") ? 1 : 5);
+        expect(action.args.find(arg => arg.role === AdviceArgumentRole.Time)?.clockAlternatives)
+          .toMatchObject([{ relation: "before", time: "08:00:00" }, { relation: "before", time: "20:00:00" }]);
+        expect(nextDueDosesDetailed(input, query)).toEqual([]);
+      }
+    });
+
+  it.each(["Before 8 am, take 1 tablet and after 9 pm, take 2 tablets.",
+    "Before 8 am, take 1 tablet and after 9 pm take 2 tablets."])(
+    "binds each separate relative clock to its own amount in %s", source => {
+      for (const input of views(parseSig(source))) {
+        const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+        expect(members.map(m => m.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+        expect(members.map(m => m.syntax?.instructionGraph?.actions[0]?.args.find(arg =>
+          arg.role === AdviceArgumentRole.Time))).toMatchObject([
+          { relation: "before", normalized: "08:00:00" }, { relation: "after", normalized: "21:00:00" }
+        ]);
+        for (const member of members) expect(member.schedule?.recurrence?.clocks).toBeUndefined();
+      }
+    });
+
+  it("keeps the early clock exact only when no relative governor was supplied", () => {
+    for (const input of views(parseSig("8 am, take 1 tablet."))) {
+      const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+      expect(members.map(m => m.amounts?.[0].quantity?.value)).toEqual([1]);
+      expect(nextDueDoses(input, { ...query, limit: 1 })).toEqual(["2027-01-01T08:00:00+00:00"]);
+    }
+    for (const input of views(parseSig("Before 10 am, give 0.5 mL every day."))) {
+      const members = importCanonicalCourse(input).stages.flatMap(s => s.administrations);
+      expect(members.map(m => m.amounts?.[0].quantity?.value)).toEqual([0.5]);
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+      expect(members[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(members[0].syntax?.instructionGraph?.actions[0].args).toContainEqual(
+        expect.objectContaining({ role: "time", relation: "before", normalized: "10:00:00" }));
+    }
+  });
 });

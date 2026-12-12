@@ -279,7 +279,7 @@ export function lateralBodySiteDefinition(
     const key = normalizeBodySiteKey(site.text);
     const local = lookupBodySiteDefinition(configured, key)?.coding;
     const stock = DEFAULT_BODY_SITE_SNOMED[key];
-    if (stock && local?.code === site.coding.code && local.system === site.coding.system)
+    if (stock && local?.code === site.coding.code && codingSystemWithSnomedDefault(local) === codingSystemWithSnomedDefault(site.coding))
       identity = bodySiteSelectionIdentity(stock);
   }
   if (!identity) {

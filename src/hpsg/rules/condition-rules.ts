@@ -1463,10 +1463,11 @@ export function conditionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       const conditionEnd = Math.max(...tokens.map((token) => token.sourceEnd));
       // The comma and selected sequence marker belong to the consequent link.
       // Keep their authored relation extent while bounding only its predicate.
+      const marker = tokens[tokens.length - 1];
       const beforeSequence = tokens[tokens.length - 2];
-      const predicateEnd = beforeSequence?.original === "," &&
-        ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(tokens[tokens.length - 1]))
-        ? beforeSequence.sourceStart : conditionEnd;
+      const predicateEnd = ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(marker))
+        ? beforeSequence?.original === "," ? beforeSequence.sourceStart : marker.sourceStart
+        : conditionEnd;
       const text = context.state.input.slice(lead.sourceStart, conditionEnd).trim();
       const fullText = context.state.input.slice(lead.sourceStart, targetEnd).trim();
       const safety = program.some((frame) => frame.polarity === AdvicePolarity.Negate ||

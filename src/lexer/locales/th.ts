@@ -605,7 +605,7 @@ function clockSuffixMatches(
 
 function attachedClockParts(tokens: readonly LexToken[], index: number, input: string): LexToken[] | undefined {
   const token = tokens[index];
-  if (token.kind !== LexKind.Word || token.canonical || !/^[0-9]/u.test(token.original)) return undefined;
+  if (token.kind !== LexKind.Word || token.canonical || !/^[0-9๐-๙]/u.test(token.original)) return undefined;
   for (const suffix of lexicalSource.clockSuffixSequences) {
     if (!token.lower.endsWith(suffix[0])) continue;
     const boundary = token.sourceEnd - suffix[0].length;

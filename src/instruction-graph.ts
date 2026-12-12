@@ -1609,6 +1609,9 @@ export function buildInstructionGraph(
     (procedureSequences ??= []).push({ procedure, connector: continuation.span, lemma: continuation.lemma });
   }
   const temporalEndpoints = new Set<AdviceFrame>();
+  // An action with its own relative clock retains a temporal edge even
+  // when the other endpoint is a clock instead of another action.
+  if (program.relativeClocks) for (const frame of program.relativeClocks.keys()) temporalEndpoints.add(frame);
   for (const relation of buildInstructionRelations(
     input, fullInputFrames, [], primaryAdministrationSpan, selectedSourceOwners
   )) {
@@ -3545,11 +3548,12 @@ function compoundGuardCoverage(
   return { wording, aspects };
 }
 
-function retainedCompoundWording(relation: CanonicalInstructionRelation, locale: string): string | undefined {
-  const condition = relation.condition;
+export function retainedCompoundWording(
+  condition: CanonicalInstructionCondition | undefined, locale?: string
+): string | undefined {
   if (!condition || !("operator" in condition) || condition.operator === "not") return undefined;
   const text = condition.text?.trim();
-  if (!text || compoundGuardCoverage(condition, text, locale).wording) return undefined;
+  if (!text || compoundGuardCoverage(condition, text, locale ?? inferMedicationLocale(text)).wording) return undefined;
   return text;
 }
 
@@ -3560,7 +3564,7 @@ export function instructionConditionRetainsAuthoredQualifier(
 ): boolean {
   const condition = relation.condition;
   if (!condition) return false;
-  if (retainedCompoundWording(relation, sourceLocale)) return true;
+  if (retainedCompoundWording(relation.condition, sourceLocale)) return true;
   if (!relation.text) return false;
   if (!relation.conditionTiming && !("operator" in condition)) {
     const body = conditionRelationBody(relation.text, relation.kind);
@@ -3612,7 +3616,7 @@ function localizeConditionRelationText(
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   // Prefer the complete node wording when the edge names just its prefix.
   // Independently qualified edge text remains authoritative.
-  const node = selectedInlineBody === undefined && retainedCompoundWording(relation, sourceLocale);
+  const node = selectedInlineBody === undefined && retainedCompoundWording(relation.condition, sourceLocale);
   const compound = node && (!relation.text ||
     extendsInstructionWording(node, conditionRelationBody(relation.text, relation.kind) ?? "")) ? node : undefined;
   const text = compound ? targetAdapter.joinConditionLead(
