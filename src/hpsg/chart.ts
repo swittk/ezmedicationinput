@@ -2355,8 +2355,14 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   else if (!stagedArguments) incident = lexicalClosure?.incidentDomains?.(context, byStart);
   const goal = nativeScope && argumentsToBind
     ? lexicalClosure?.rankGoal?.(argumentsToBind, byStart, byEnd, limit, context) : undefined;
-  const observed = !nativeScope && !lexicalDomains && argumentsToBind && options.bestOnly && projectRootRanks && resolve
-    ? lexicalClosure?.observedGoal?.(context, grammar, argumentsToBind, byStart, byEnd) : undefined;
+  // An open modifier cannot certify coverage alone, but may still
+  // occur on a complete lexical path. Keep the partial rules and their
+  // original gap indices. Only a fully consumed, owned root can close
+  // the observed agenda without reopening those deductions.
+  const observed = !nativeScope && !lexicalDomains && argumentsToBind && options.bestOnly && projectRootRanks &&
+    !recordingOrder && lexicalClosure?.resolve && (resolve || completeSpanPaths(limit, byStart, byEnd, ({ sign }) =>
+      sign && sign.consumedTokenIndices.length === sign.span.end - sign.span.start ? sign.span : undefined
+    ).prefix[limit]) ? lexicalClosure.observedGoal?.(context, grammar, argumentsToBind, byStart, byEnd) : undefined;
   // A completed provider call belongs to the original rule and its actual
   // daughters. On reopening, keep the signed result, including rejection.
   // Retain the producing ancestry so replay reaches those same objects.
