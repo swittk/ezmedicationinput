@@ -1,7 +1,7 @@
-import { AdviceRelation, type AdviceFrame } from "../types";
+import { AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
 import { selectedActionOrigin } from "./action-binding";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgSign } from "./signature";
+import type { HpsgSign, HpsgSynsem } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 interface Port { start: number; end: number; origin: AdviceFrame; quantity?: { value: number; unit: string } }
@@ -330,4 +330,101 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
     }
   };
   return domain;
+}
+
+/** A separate conditional action takes its own selector and guard.
+ * Keep all readings on either side of the delimiter. Only the
+ * complete governed action can attach across the delimiter, and
+ * the final chart has to prove the selected predicate and owner. */
+export function postposedConditionDomains(context: HpsgClauseContext, starts: Daughters) {
+  const { limit, tokens } = context;
+  const marker = (i: number) => {
+    const cell = starts[i], sign = cell?.[0]?.sign;
+    const links = sign?.synsem.cont.instructionRelationMarkers;
+    return cell?.length === 1 && sign?.type === "connector-sign" && sign.span.end === i + 1 &&
+      !sign.synsem.cont.coordinationMarker && links?.length === 1 && links[0].kind === AdviceRelation.Then &&
+      links[0].implicit;
+  };
+  const end = marker(limit - 1) ? limit - 1 : limit;
+  let condition: HpsgSign | undefined, action: AdviceFrame | undefined, pivot = -1;
+  for (let i = end - 1; i > 0; i--) {
+    const entries = starts[i];
+    if (!entries) continue;
+    for (const { sign } of entries) {
+      if (!sign) continue;
+      const guard = sign.synsem.valence.instructionCondition;
+      if (guard) {
+        if (condition || sign.type !== "medication-guard-phrase" || !guard.clinicalGuard ||
+            !guard.clinicalCondition || !guard.predicate || guard.alternative || guard.restrictive ||
+            sign.span.end !== end || guard.sourceStart !== tokens[i].sourceStart ||
+            guard.sourceEnd !== tokens[end - 1].sourceEnd) return;
+        condition = sign;
+      }
+      if (!sign.synsem.valence.instructionActions?.length) continue;
+      const selected = sign.synsem.valence.instructionWithholding;
+      if (!condition || selected?.length !== 1 || selected[0].requiresNegation ||
+          selected[0].adviceOnly || selected[0].calendarAdviceOnly) return;
+      const frame = selected[0].frame;
+      if (frame.span.start !== tokens[i].sourceStart || frame.span.end !== tokens[condition.span.start - 1].sourceEnd ||
+          action && selectedActionOrigin(action) !== selectedActionOrigin(frame)) return;
+      action = frame;
+    }
+    if (action) {
+      if (i < 2 || !marker(i - 1)) return;
+      pivot = i - 1;
+      break;
+    }
+  }
+  if (!action || !condition || pivot < 1) return;
+  const owner = selectedActionOrigin(action), guard = condition.synsem.valence.instructionCondition!;
+  // Prove the link with both the argument's source and the selected
+  // weekday. A target absent from the regimen cannot discharge it.
+  const time = action.args[0], range = time?.span;
+  if (action.args.length !== 1 || time.role !== AdviceArgumentRole.Time || !range) return;
+  let point: HpsgSign | undefined;
+  for (let i = pivot + 2; i < condition.span.start; ++i) {
+    if (tokens[i].sourceStart !== range.start) continue;
+    for (const { sign } of starts[i] ?? []) {
+      if (sign?.type !== "schedule-sign" || tokens[sign.span.end - 1].sourceEnd !== range.end ||
+          sign.synsem.head.schedule?.dayOfWeek?.length !== 1 || sign.synsem.valence.temporal?.constraints?.length !== 1) continue;
+      if (point) return;
+      point = sign;
+    }
+  }
+  if (!point) return;
+  const day = point.synsem.head.schedule!.dayOfWeek![0];
+  let support = false;
+  for (let i = 0; i < pivot; ++i) for (const { sign } of starts[i] ?? []) {
+    if (!sign) continue;
+    if (sign.span.end > pivot || sign.synsem.valence.instructionCondition ||
+        sign.synsem.valence.instructionWithholding?.length || sign.synsem.nonlocal?.scopeRequirements?.length ||
+        sign.synsem.cont.coordinationMarker?.coordination === "disjunction") return;
+    const days = sign.synsem.head.schedule?.dayOfWeek;
+    if (days?.length === 1 && days[0] === day) support = true;
+  }
+  if (!support) return;
+  function admits(start: number, through: number) {
+    return start >= pivot || through <= pivot || start === 0 && through >= end;
+  }
+  function owns(s: HpsgSynsem): boolean {
+    if (!s.cont.scopeClosed || !s.head.dose || !s.cont.clinicalAdjunct?.condition ||
+        s.cont.clinicalAdjunct.conditionTarget || s.cont.clinicalAdjunct.unresolved) return false;
+    const scopes = s.cont.scopedAdministrations;
+    if (scopes?.length !== 1) return false;
+    const scope = scopes[0].condition, bound = scope.boundWithholdingActions;
+    const days = s.head.schedule?.dayOfWeek;
+    return days?.length === 1 && days[0] === day &&
+      scope.targetStart === owner.span.start && scope.targetEnd === owner.span.end &&
+      scope.predicateDaughter === guard && bound?.length === 1 &&
+      selectedActionOrigin(bound[0]) === owner && (s.valence.instructionActions?.indexOf(bound[0]) ?? -1) >= 0;
+  }
+  return {
+    admits,
+    admitsStaged: admits,
+    unrestricted: (start: number, through: number) => start >= pivot || through <= pivot,
+    owns(root: HpsgSign) {
+      const members = root.synsem.cont.utterance?.members;
+      return members ? members.some(member => owns(member.synsem)) : owns(root.synsem);
+    }
+  };
 }
