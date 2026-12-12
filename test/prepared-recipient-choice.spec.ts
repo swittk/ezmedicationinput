@@ -115,3 +115,17 @@ it("keeps the preparation within the alternative that uses it", () => {
     [false, "rash", "2027-01-04T19:00:00+00:00", 14, "mL"]
   ]);
 });
+
+it("executes the last timed Site in a shared application choice", () => {
+  const parsed = parseSig("Pour 3 mL into a cup and apply to the wound at 08:00 or to the rash at 12:00 or to the scalp at 19:00.");
+  const dosage = JSON.parse(JSON.stringify(toFhirR5Dosages(parsed.fhirNext)));
+  const rows = importCanonicalCourse(dosage).stages[0].administrations;
+  expect(rows.map(row => row.target?.text)).toEqual(["wound", "rash", "scalp"]);
+  const { groupId, branchId } = rows[2].choice!;
+  const from = "2027-01-04T00:00:00Z";
+  const selected = { from, orderedAt: from, timeZone: "UTC", alternativeChoices: { [groupId]: branchId } };
+  const [due] = nextDueDosesDetailed(dosage, { ...selected, limit: 1 });
+  expect([due.time, due.administration.target?.text]).toEqual(["2027-01-04T19:00:00+00:00", "scalp"]);
+  expect(calculateTotalUnits({ ...selected, dosage, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+    .toMatchObject({ totalUnits: 21, unit: "mL" });
+});
