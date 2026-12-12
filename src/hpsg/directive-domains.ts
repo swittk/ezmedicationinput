@@ -967,6 +967,21 @@ function independentCadence(context: HpsgClauseContext, starts: Daughters, from:
         cont.eventSyntax?.kind === "head" && cont.eventSyntax.heads.length === 1 &&
         cont.eventSyntax.heads[0].recurring && !cont.eventSyntax.heads[0].relation &&
         !cont.eventSyntax.heads[0].quantity) continue;
+    // Interior lexical readings remain available inside the recurrence.
+    // A dependent Measure must supply this exact period. A provisional
+    // nominal or instruction has no independent head or selected frame.
+    if (i > from && sign.span.end === point.span.end && sign.type === "event-measure-sign" &&
+        cont.eventSyntax?.kind === "measure" &&
+        cont.eventSyntax.quantity.value === point.synsem.head.schedule!.period &&
+        cont.eventSyntax.quantity.unit === point.synsem.head.schedule!.periodUnit) continue;
+    if (i > from && sign.type === "event-nominal-sign" && cont.eventSyntax?.kind === "nominal" &&
+        cont.eventSyntax.nominal.kind === "opaque" && !cont.eventSyntax.nominal.specificity &&
+        !cont.eventSyntax.nominal.argument && !cont.eventSyntax.nominal.action &&
+        !cont.eventSyntax.nominal.actionSynsem) continue;
+    if (i > from && sign.span.end < point.span.end && sign.type === "instruction-sign" &&
+        valence.instructions?.length === 1 && !valence.instructions[0].frames?.length &&
+        Object.keys(valence).length === 1 && Object.keys(head).length === 0 &&
+        Object.keys(cont).every(key => key === "clauseKind")) continue;
     if (sign.type === "event-modifier-sign" && cont.eventSyntax?.kind === "modifier") continue;
     if (sign.type === "connector-sign" && !Object.keys(cont).length && !Object.keys(valence).length) continue;
     if (sign.type !== "schedule-sign" || !valence.temporal?.independentCadence ||
