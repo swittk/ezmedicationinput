@@ -100,7 +100,7 @@ function inheritedLateralSite(context: HpsgClauseContext, token: Token) {
   const lower = normalizeTokenLower(token);
   const laterality = BODY_SITE_LATERALITIES.find(value =>
     value.textPrefix === lower && value.textPrefix !== "both");
-  return laterality && lateralBodySiteDefinition(context.inheritedSite, laterality.code);
+  return laterality && lateralBodySiteDefinition(context.inheritedSite, laterality.code, context.options?.siteCodeMap);
 }
 
 /** Shared lexical boundaries for site attachment and site coordination. */
@@ -923,7 +923,7 @@ export function siteLexicalRule(governorStart?: number): HpsgLexicalRule<HpsgCla
                 range,
                 spatialRelation: resolved?.spatialRelation
               },
-              administrationTargetCount: resolved?.definition?.administrationTargetCount,
+              administrationTargetCount: inherited?.administrationTargetCount ?? resolved?.definition?.administrationTargetCount,
               range
             }
           },
@@ -1004,6 +1004,7 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
             head: { route: definition.routeHint ? { code: definition.routeHint } : undefined },
             valence: { site: {
               text: definition.text, i18n: definition.i18n, coding: definition.coding,
+              administrationTargetCount: definition.administrationTargetCount,
               source: "text", range,
               lookupRequest: {
                 originalText: sourceText, text: sourceText, normalized: sourceText.toLowerCase(),

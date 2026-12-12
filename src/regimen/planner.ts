@@ -1074,6 +1074,15 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       candidate.start < site.start && candidate.end > site.end
     );
     if (!coordination || coordination.start >= site.start || coordination.end <= site.end) continue;
+    // Two complete site-specific doses own their own targets. A Site list
+    // composed across them would apply the last amount to both recipients.
+    if (summary.hasDose && coordination.end < windowEnd && coordination.start > windowStart) {
+      const right = evidence.probe(site.end, windowEnd);
+      if (right.complete && right.hasDose && right.hasTargets) {
+        const left = evidence.probe(windowStart, site.start);
+        if (left.complete && left.hasDose && left.hasTargets) continue;
+      }
+    }
     const key = `${coordination.start}:${coordination.end}`;
     if (claims.some(claim => claim.kind === 'target-list' &&
         claim.start === coordination.start && claim.end === coordination.end)) continue;

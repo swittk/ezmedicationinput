@@ -199,6 +199,32 @@ describe("coordinated lateral-site ellipsis", () => {
     expect(JSON.stringify(parsed)).toBe(saved);
   });
 
+  it("separates full and abbreviated targets with distinct doses and local site codes", () => {
+    for (const right of ["right", "right eye"]) for (const both of [false, true]) {
+      const siteCodeMap = {
+        ...(both ? { "left eye": { text: "left eye", coding: { system: "urn:clinic", code: "OS" } } } : {}),
+        "right eye": { text: "right eye", coding: { system: "urn:clinic", code: "OD" },
+          i18n: { en: "right eye (clinic)", th: "ตาขวาของคลินิก" } }
+      };
+      const saved = structuredClone(siteCodeMap);
+      const parsed = parseSig("Instill 1 drop in the left eye and " + right + " 2 drops daily, at 8 am", { siteCodeMap });
+      for (const input of [parsed.meta.canonical.course!, fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+        const before = structuredClone(input);
+        const due = nextDueDosesDetailed(input, { ...query, limit: 2 });
+        expect(due.map(item => [item.time, item.administration.target?.coding?.[0].code,
+          item.administration.amounts?.[0].quantity?.value])).toEqual([
+          ["2026-01-05T08:00:00+00:00", both ? "OS" : "1290031003", 1],
+          ["2026-01-05T08:00:00+00:00", "OD", 2]
+        ]);
+        expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 1, durationUnit: "d" }))
+          .toMatchObject({ totalUnits: 3, unit: "drop" });
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ตาขวาของคลินิก");
+        expect(input).toStrictEqual(before);
+      }
+      expect(siteCodeMap).toStrictEqual(saved);
+    }
+  });
+
   it("keeps the selected anatomy through a second lateral conjunction", () => {
     const source = "Instill 1 drop in the left eye each morning and right 2 drops each morning and left 1 drop at bedtime";
     const parsed = parseSig(source), saved = JSON.stringify(parsed);

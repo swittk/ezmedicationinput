@@ -268,10 +268,19 @@ export function uncodedLateralSiteHead(
  * Prefer the registered unilateral code, then the same postcoordination as
  * the bilateral splitter. The inherited anatomy must resolve; source stays local. */
 export function lateralBodySiteDefinition(
-  site: CanonicalSiteExpr, lateralityCode: string
+  site: CanonicalSiteExpr, lateralityCode: string, configured?: Record<string, BodySiteDefinition>
 ): BodySiteDefinition | undefined {
   if ((site.coding && site.spatialRelation) || site.restrictions?.length) return undefined;
-  const identity = bodySiteSelectionIdentity(site);
+  let identity = bodySiteSelectionIdentity(site);
+  // An exact local Coding of a registered unilateral nominal still
+  // establishes its anatomical head. Opaque provider labels do not.
+  if (!identity && site.coding?.code && site.text && configured && !site.administrationTargetCount) {
+    const key = normalizeBodySiteKey(site.text);
+    const local = lookupBodySiteDefinition(configured, key)?.coding;
+    const stock = DEFAULT_BODY_SITE_SNOMED[key];
+    if (stock && local?.code === site.coding.code && local.system === site.coding.system)
+      identity = bodySiteSelectionIdentity(stock);
+  }
   if (!identity) {
     const head = uncodedLateralSiteHead(site);
     if (!head || lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE) return undefined;
@@ -287,7 +296,10 @@ export function lateralBodySiteDefinition(
   const coding = { system: SNOMED_SYSTEM, code };
   const text = getBodySiteText(coding);
   if (!text) return undefined;
-  const definition = DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)];
+  const key = normalizeBodySiteKey(text);
+  const local = lookupBodySiteDefinition(configured, key);
+  if (local) return local;
+  const definition = DEFAULT_BODY_SITE_SNOMED[key];
   return { ...definition, text, coding: { ...definition?.coding, ...coding } };
 }
 
