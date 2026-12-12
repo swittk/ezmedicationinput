@@ -6438,6 +6438,7 @@ function hasClinicalOrder(options?: PhaseCountOptions): boolean {
 /** Internal phase execution must distinguish recurrence origin from first
  * eligible administration. This never becomes public options or FHIR state. */
 type PhaseCountOptions = NextDueDoseOptions & {
+  clockReview?: { coincident?: true };
   /** Internal orderedAt can denote only a query-derived recurrence origin. */
   clinicalOpeningKnown?: false;
   /** Dated rolling sources whose key belongs to just one course member. */
@@ -7837,7 +7838,8 @@ function nextDueDosesSingle(
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
     const expanded = resolveExplicitClockEntries(repeat, config, enforceDayFilter,
-      requiresCompleteSupplyTiming(options) ? "supply" : "query", !!detail, clockOrigins?.derived);
+      requiresCompleteSupplyTiming(options) ? "supply" : "query", !!detail, clockOrigins?.derived,
+      dosage.asNeeded ? undefined : (options as PhaseCountOptions).clockReview);
     const includesImmediate = arrayIncludes(whenCodes, TimingEvent.Immediate);
     if (includesImmediate) {
       const immediateOrder = orderedAt ? effectiveOrderedAt : null;
@@ -9083,7 +9085,8 @@ function countScheduleEvents(
   derivePriorCount = true,
   eligibleFrom?: Date,
   clockOrigin?: Date,
-  countedActualTimes?: ReadonlySet<number>
+  countedActualTimes?: ReadonlySet<number>,
+  clockReview?: PhaseCountOptions["clockReview"]
 ): number {
   const timing = dosage.schedule;
   const repeat = executionRecurrence(timing, config);
@@ -9155,7 +9158,8 @@ function countScheduleEvents(
   const timeOfDayEntries = repeat.clocks ?? [];
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
-    const expanded = resolveExplicitClockEntries(repeat, config, enforceDayFilter, "supply");
+    const expanded = resolveExplicitClockEntries(repeat, config, enforceDayFilter, "supply",
+      false, undefined, dosage.asNeeded ? undefined : clockReview);
     if (arrayIncludes(whenCodes, TimingEvent.Immediate)) {
       const immediateSource = orderedAt ?? from;
       if (!orderedAt || orderedAt >= from) {
@@ -10495,7 +10499,8 @@ function calculateTotalUnitsSingle(
             (options as PhaseCountOptions).clockOrigin,
             (options as PhaseCountOptions).countedActualTimes ??
               (dosage.asNeeded && options.priorDoseTimes?.length ? new Set(options.priorDoseTimes.map(
-                value => coerceDate(value, "priorDoseTimes").getTime())) : undefined)
+                value => coerceDate(value, "priorDoseTimes").getTime())) : undefined),
+            (options as PhaseCountOptions).clockReview
           );
   }
   if (countOnlyRange) {
@@ -11702,6 +11707,17 @@ function requireCourseSupplyTimeZone(options: Pick<CanonicalSupplyOptions, "time
   return zone;
 }
 export function calculateTotalUnits(options: CanonicalSupplyOptions): TotalUnitsResult {
+  const clockReview: NonNullable<PhaseCountOptions["clockReview"]> = {};
+  const result = calculateSupply({ ...options, clockReview } as CanonicalSupplyOptions);
+  if (clockReview.coincident) {
+    result.quantityKind ??= "scheduled";
+    result.explanation = (result.explanation ? result.explanation + " " : "") +
+      "Two prescribed daily positions resolve to the same time and were counted once. Review the clocks before using this total.";
+  }
+  return result;
+}
+
+function calculateSupply(options: CanonicalSupplyOptions): TotalUnitsResult {
   if (!options || !options.dosage)
     throw new MedicationQuantityCalculationError(
       "missing-regimen",
@@ -11755,7 +11771,7 @@ export function calculateTotalUnits(options: CanonicalSupplyOptions): TotalUnits
         explanation: "This is an unselected alternative; it contributes no administrations or supply.",
       };
     }
-    return calculateTotalUnits({
+    return calculateSupply({
       ...options,
       dosage: {
         ...one,
@@ -11765,7 +11781,7 @@ export function calculateTotalUnits(options: CanonicalSupplyOptions): TotalUnits
     });
   }
   if (administrationRequiresCourseContext(one))
-    return calculateTotalUnits({ ...options, dosage: courseFromCanonicalRows([one]) });
+    return calculateSupply({ ...options, dosage: courseFromCanonicalRows([one]) });
   return calculateTotalUnitsSingle(
     options as Omit<CanonicalSupplyOptions, "dosage"> & {
       dosage: CanonicalAdministration;
@@ -11845,11 +11861,12 @@ function expandRecurrenceClocks(
 }
 /** Occurrence enumeration, historical caps and totals use exactly the same clock defaults. */
 function resolveExplicitClockEntries(
-  repeat: CanonicalRecurrence,
+  repeat: SupplyRecurrence,
   config: NextDueDoseConfig,
   dayFiltered: boolean,
   purpose: "query" | "history" | "supply" = "history",
-  capture = false, derived?: ClockOrigins
+  capture = false, derived?: ClockOrigins,
+  clockReview?: PhaseCountOptions["clockReview"]
 ): ClockEntry[] {
   const when = repeat.anchors ?? [],
     clocks = repeat.clocks ?? [];
@@ -11864,6 +11881,20 @@ function resolveExplicitClockEntries(
     resolvedEventOffsetMinutes(repeat) !== undefined || when.some(isSpecificMealTimingEvent));
   const entries = expandRecurrenceClocks(repeat, config, allowFallback, capture, derived, purpose === "supply");
   if (clocks.length) entries.sort((a, b) => a.dayShift - b.dayShift || a.time.localeCompare(b.time));
+  // The visitor merges coincident times. An exact independent daily
+  // count makes this loss of a distinct position relevant to supply.
+  if (clockReview && purpose === "supply" && !derived && !repeat.clockQualifier &&
+      !repeat[upperFrequencyPlan] && clocks.length && when.length && repeat.period === 1 &&
+      repeat.periodUnit === DurationUnit.Day && repeat.frequency === entries.length &&
+      repeat.frequency >= when.length + clocks.length && !repeat.frequencyMax && !repeat.periodMax &&
+      repeatOccurrenceCap(repeat) !== 1) {
+    for (let i = 1; i < entries.length; i++) {
+      if (entries[i].dayShift === entries[i - 1].dayShift && entries[i].time === entries[i - 1].time) {
+        clockReview.coincident = true;
+        break;
+      }
+    }
+  }
   if (capture && clocks.length) {
     const byClock = new Map<string, DueDoseOrigin[]>();
     for (const entry of entries) {

@@ -596,6 +596,8 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
     return {
       end: start + 3,
       schedule: buildPeriodScheduleFeature(cardinal, unit, when),
+      // The numeral measures the interval. It does not prescribe a dose count.
+      dailyFrequencyDefault: cardinal === 1 && unit === FhirPeriodUnit.Day ? true : undefined,
       rule: "hpsg.lex.schedule.separatedInterval",
       score: 10
     };
