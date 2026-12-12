@@ -1,0 +1,161 @@
+import { expect, it } from "vitest";
+import { calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+
+const timing = { from: "2027-01-04T00:00:00Z", orderedAt: "2027-01-04T00:00:00Z", timeZone: "UTC", limit: 2 };
+
+function views(p: ReturnType<typeof parseSig>) {
+  return [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course)];
+}
+
+const query = { ...timing, frequencyDefaults: {
+  byCode: { QD: ["08:00"], BID: ["08:00", "20:00"] },
+  byFrequency: { "freq:1/d": ["08:00"], "freq:2/d": ["08:00", "20:00"] }
+} };
+const week = { durationUnit: "d" as const, durationValue: 7 };
+const daily = ["2027-01-04T08:00:00+00:00", "2027-01-05T08:00:00+00:00"];
+
+type Input = ReturnType<typeof views>[number];
+
+function onlyWarnings(input: Input) {
+  const members = importCanonicalCourse(input).stages[0].administrations;
+  expect(members).toHaveLength(1);
+  expect(members[0].schedule).toBeUndefined();
+  expect(nextDueDoses(input, query)).toEqual([]);
+  expect(() => calculateTotalUnits({ dosage: input, ...query, ...week }))
+    .toThrow(expect.objectContaining({ code: "missing-dose" }));
+  return members[0].syntax!.instructionGraph!;
+}
+
+it("keeps the weekday on the prohibition carrying its own frequency", () => {
+  for (const source of [
+    "Do not take 1 tablet daily on Mondays.",
+    "Do not crush or take 1 tablet daily on Mondays.",
+    "Do not press patch on skin 10 seconds twice daily or take 1 tablet daily on Mondays."
+  ]) for (const input of views(parseSig(source))) {
+    const original = structuredClone(input);
+    const actions = onlyWarnings(input).actions;
+    const target = actions[actions.length - 1];
+    expect(target).toMatchObject({
+      predicate: { lemma: "take" }, polarity: "negate", args: [
+        { role: "amount", quantity: { value: 1, unit: "tab" } },
+        { role: "time", coding: { code: "QD" } },
+        { role: "time", relation: "on", text: "Mondays" }
+      ]
+    });
+    expect(input).toEqual(original);
+  }
+});
+
+it("keeps a selected course boundary inside the timed warning", () => {
+  for (const source of [
+    "Do not take 1 tablet daily starting 2027-01-05.",
+    "Do not crush or take 1 tablet daily starting 2027-01-05."
+  ]) for (const input of views(parseSig(source))) {
+    const actions = onlyWarnings(input).actions;
+    expect(actions[actions.length - 1]).toMatchObject({
+      predicate: { lemma: "take" }, polarity: "negate", args: [
+        { role: "amount", quantity: { value: 1, unit: "tab" } },
+        { role: "time", coding: { code: "QD" } },
+        { role: "time", text: "starting 2027-01-05" }
+      ]
+    });
+  }
+});
+
+it("retains all seven earlier daily tablets despite a separately timed prohibition", () => {
+  for (const [source, restriction] of [
+    ["Take 1 tablet daily. Do not crush or take 2 tablets twice daily on Mondays.", "Mondays"],
+    ["Take 1 tablet daily. Do not crush or take 2 tablets twice daily starting 2027-01-05.", "starting 2027-01-05"]
+  ]) for (const input of views(parseSig(source))) {
+    const actions = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions;
+    expect(actions[actions.length - 1]).toMatchObject({
+      predicate: { lemma: "take" }, polarity: "negate", args: [
+        { role: "amount", quantity: { value: 2, unit: "tab" } },
+        { role: "time", coding: { code: "BID" } },
+        { role: "time", text: restriction }
+      ]
+    });
+    expect(nextDueDoses(input, query)).toEqual(daily);
+    expect(calculateTotalUnits({ dosage: input, ...query, ...week }))
+      .toMatchObject({ totalUnits: 7, unit: "tab", quantityKind: "scheduled" });
+  }
+});
+
+it("leaves a genuine positive medication calendar on the measured order", () => {
+  for (const [source, totalUnits] of [
+    ["Do not crush. Take 1 tablet daily on Mondays.", 1],
+    ["Do not crush. Take 1 tablet daily starting 2027-01-05.", 6],
+    ["Do not crush or take 1 tablet daily. Take 2 tablets once daily on Mondays.", 2]
+  ] as const) for (const input of views(parseSig(source))) {
+    expect(calculateTotalUnits({ dosage: input, ...query, ...week }))
+      .toMatchObject({ totalUnits, unit: "tab", quantityKind: "scheduled" });
+  }
+});
+
+it("keeps the entire dated course on a prohibition in place of a positive supply", () => {
+  for (const source of [
+    "Do not take 1 tablet twice daily starting 2027-01-05 for 3 days.",
+    "Do not take 1 tablet twice daily starting 2027-01-05 for 3 days if dizzy."
+  ]) for (const input of views(parseSig(source))) {
+    const actions = onlyWarnings(input).actions;
+    expect(actions).toMatchObject([{ predicate: { lemma: "take" }, polarity: "negate", args: [
+      { role: "amount", quantity: { value: 1, unit: "tab" } },
+      { role: "time", coding: { code: "BID" } },
+      { role: "time", text: "starting 2027-01-05" },
+      { role: "duration", quantity: { value: 3, unit: "d" } }
+    ] }]);
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/do not take/i);
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ห้าม");
+  }
+  for (const input of views(parseSig("Take 1 tablet twice daily starting 2027-01-05 for 3 days."))) {
+    expect(calculateTotalUnits({ dosage: input, ...query, ...week })).toMatchObject({ totalUnits: 6, unit: "tab" });
+  }
+});
+
+it("excludes only the matching measured dose and cadence on the selected weekday", () => {
+  for (const [source, totalUnits] of [
+    ["Take 1 tablet daily. Do not take 1 tablet on Mondays.", 6],
+    ["Take 1 tablet daily. Do not take 1 tablet daily on Mondays.", 6],
+    ["Take 1 tablet daily. Do not crush or take 1 tablet daily on Mondays.", 6],
+    ["Take 1 tablet twice daily. Do not take 1 tablet twice daily on Mondays.", 12],
+    ["Take 1 tablet twice daily. Do not crush or take 1 tablet twice daily on Mondays.", 12],
+    ["Take 1 tablet daily. Do not take 2 tablets daily on Mondays.", 7],
+    ["Take 1 tablet daily. Do not crush or take 1 tablet twice daily on Mondays.", 7]
+  ] as const) for (const input of views(parseSig(source))) {
+    const original = structuredClone(input);
+    expect(calculateTotalUnits({ dosage: input, ...query, ...week }))
+      .toMatchObject({ totalUnits, unit: "tab", quantityKind: "scheduled" });
+    expect(nextDueDoses(input, query)[0]).toBe(totalUnits === 7 ? daily[0] : daily[1]);
+    expect(input).toEqual(original);
+  }
+});
+
+it("binds the actual clock with the weekday and leaves a different dosing clock alone", () => {
+  for (const input of views(parseSig("Do not take 1 tablet twice daily on Mondays at 08:00 and 20:00."))) {
+    const graph = onlyWarnings(input);
+    expect(graph.actions[0].args.map(argument => argument.text)).toEqual([
+      "1 tablet", "twice daily", "Mondays", "08:00", "20:00"
+    ]);
+  }
+  for (const [source, totalUnits, first] of [
+    ["Take 1 tablet at 08:00 daily. Do not take 1 tablet daily on Mondays at 08:00.", 6, daily[1]],
+    ["Take 1 tablet at 20:00 daily. Do not take 1 tablet daily on Mondays at 08:00.", 7, "2027-01-04T20:00:00+00:00"]
+  ] as const) for (const input of views(parseSig(source))) {
+    expect(calculateTotalUnits({ dosage: input, ...query, ...week })).toMatchObject({ totalUnits, unit: "tab" });
+    expect(nextDueDoses(input, query)[0]).toBe(first);
+  }
+});
+
+it("retains the weekday and both actual condition endpoints on the guarded warnings", () => {
+  for (const source of [
+    "If dizzy, do not crush or take 1 tablet daily on Mondays.",
+    "Do not crush or take 1 tablet daily on Mondays if dizzy."
+  ]) for (const input of views(parseSig(source))) {
+    const graph = onlyWarnings(input);
+    expect(graph.relations).toMatchObject([{ kind: "if", toActionIndex: 0 }, { kind: "if", toActionIndex: 1 }]);
+    for (const action of graph.actions) {
+      expect(action.polarity).toBe("negate");
+      expect(action.args.some(arg => arg.role === "time" && arg.text === "Mondays")).toBe(true);
+    }
+  }
+});
