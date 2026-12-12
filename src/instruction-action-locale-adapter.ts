@@ -566,6 +566,10 @@ function durationObject(c: InstructionActionRealizationInput): string | undefine
       c.frame.args.find(arg => arg.role === AdviceArgumentRole.Object);
     if (relationHasSemanticClass(object?.relation, "accompaniment")) return;
   }
+  // A measured direct complement can fill the nominal slot by itself.
+  // The Amount does not need a second, coextensive Object to be visible.
+  if (!c.theme && c.amount && c.frame.args.some(arg =>
+      arg.role === AdviceArgumentRole.Amount && !arg.relation)) return c.amount;
   return c.theme;
 }
 
