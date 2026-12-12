@@ -3864,13 +3864,44 @@ function independentProcedureSite(sign: HpsgSign): AdviceFrame | undefined {
   }
 }
 
+/** Admit a native sequence of two locally closed Sites. Each selected
+ * Site is a typed argument of its own Action, not a global recipient. */
+function closedSequenceSites(a: HpsgSynsem, b: HpsgSynsem,
+  left: HpsgSynsem["valence"]["site"], right: HpsgSynsem["valence"]["site"]): boolean {
+  const x = left?.actionOwner, y = right?.actionOwner;
+  const aActions = a.valence.instructionActions, bActions = b.valence.instructionActions;
+  if (!x || !y || x.span.end > y.span.start || !aActions || !bActions || aActions.indexOf(x) < 0 || bActions.indexOf(y) < 0 ||
+      a.head.dose || b.head.dose || a.head.method || b.head.method || a.head.schedule || b.head.schedule ||
+      a.valence.prn || b.valence.prn || a.valence.instructionCondition || b.valence.instructionCondition ||
+      a.valence.instructionReferences?.length || b.valence.instructionReferences?.length ||
+      a.cont.eventSelections?.length || b.cont.eventSelections?.length ||
+      a.cont.scopedAdministrations?.length || b.cont.scopedAdministrations?.length ||
+      a.nonlocal?.scopeRequirements?.length || b.nonlocal?.scopeRequirements?.length) return false;
+  const markers = a.cont.instructionRelationMarkers ?? b.cont.instructionRelationMarkers;
+  if (markers?.length !== 1 || markers[0].kind !== AdviceRelation.Then ||
+      markers[0].sourceRange.start < aActions[aActions.length-1].span.end ||
+      markers[0].sourceRange.end > bActions[0].span.start) return false;
+  function owned(site: NonNullable<typeof left>, frame: AdviceFrame): boolean {
+    const range = site.range;
+    if (site.attachmentClass !== "procedure" || !range || site.treatmentLocus || site.restrictions?.length ||
+        site.administrationOwner || site.destination || site.coordination || site.distributive ||
+        site.administrationTargetCount || site.lateralComplement || site.lateralComplementRequired ||
+        frame.force !== AdviceForce.Sequence || frame.polarity || frame.modality) return false;
+    for (const arg of frame.args) if (arg.role === AdviceArgumentRole.Site && arg.span &&
+      arg.span.start === range.start && arg.span.end === range.end && sameCoding(arg.coding, site.coding)) return true;
+    return false;
+  }
+  return owned(left!, x) && owned(right!, y);
+}
+
 /** With two distinct actual owners, unifySelectedSite needs a Method
  * governed by one of them. Only exclude disjoint closed projections. */
 export function incompatibleProcedureSites(left: HpsgSign, right: HpsgSign): boolean {
   const a = independentProcedureSite(left);
   if (!a) return false;
   const b = independentProcedureSite(right);
-  return !!b && a.span.end <= b.span.start && selectedActionOrigin(a) !== selectedActionOrigin(b) &&
+  return !!b && !closedSequenceSites(left.synsem, right.synsem, left.synsem.valence.site, right.synsem.valence.site) &&
+    a.span.end <= b.span.start && selectedActionOrigin(a) !== selectedActionOrigin(b) &&
     !siteOwnsMethod(left.synsem.valence.site, right.synsem.head.method) &&
     !siteOwnsMethod(right.synsem.valence.site, left.synsem.head.method);
 }
@@ -4704,7 +4735,7 @@ function unifySelectedSite(
   }
   // A prepared support head can cover steps with distinct procedural Sites.
   // Their actual Actions retain the Sites without selecting a recipient for use.
-  if (site === undefined && leftSite && rightSite &&
+  if (site === undefined && leftSite && rightSite && !closedSequenceSites(left, right, leftSite, rightSite) &&
       !(distinctSiteHeads && leftSite.attachmentClass === "procedure" &&
         rightSite.attachmentClass === "procedure" && method?.supportVerb &&
         dose?.actionBinding?.preparation && dose.actionBinding.administration &&

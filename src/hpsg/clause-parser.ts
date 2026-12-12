@@ -1,3 +1,4 @@
+import { procedureSequenceDomains } from "./procedure-sequence-domains";
 import { guardedDirectiveDomains } from "./guarded-directive-domains";
 import { directiveDomains } from "./directive-domains";
 import { calendarPositionDomains } from "./calendar-position-domains";
@@ -3111,6 +3112,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)) {
       const calendar = calendarPositionDomains(context, starts, UTTERANCE_RULE);
       if (calendar) return calendar;
+      const sequence = procedureSequenceDomains(context, starts, UNIFY_ADJACENT);
+      if (sequence) return sequence;
     }
     if (starts[0]?.[0].sign?.type === "medication-guard-phrase" && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context))
       return guardedMemberDomains(context, starts, UTTERANCE_RULE) ?? conditionalDirectives(context, starts);
