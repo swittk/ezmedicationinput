@@ -1,3 +1,4 @@
+import { nativeGrammarCallbacks } from "../native-unification-context";
 import { parseClockAt, EVERY_INTERVAL_TOKENS_DATA } from "../lexical-classes";
 import { selectedRegimenEventNominal } from "../event-constituents";
 import { equalStructuredValues } from "../../stable-structure";
@@ -701,7 +702,7 @@ function routeTokenIsSitePrepositionBeforeResolvableSite(
     if (!siteText) continue;
     const resolved = resolveBodySiteLexeme(siteText, context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
-    });
+    }, nativeGrammarCallbacks());
     if (resolved?.coding || resolved?.definition) return true;
   }
   return false;
@@ -1528,7 +1529,7 @@ export function perTargetCountDoseRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (!siteToken) return [];
     const site = resolveBodySiteLexeme(siteToken.original, context.options?.siteCodeMap, {
       bodySiteContext: context.options?.context?.bodySiteContext
-    });
+    }, nativeGrammarCallbacks());
     const definition = site?.definition;
     if (!definition?.perTargetText && !definition?.perTargetI18n) return [];
     const unit = definition.routeHint ? DEFAULT_UNIT_BY_ROUTE[definition.routeHint] : undefined;
@@ -2014,7 +2015,7 @@ function matchDoseRangeOrWordForm(
           if (!siteTokens) break;
           const site = resolveBodySiteLexeme(joinTokenText(siteTokens), context.options?.siteCodeMap, {
             bodySiteContext: context.options?.context?.bodySiteContext
-          });
+          }, nativeGrammarCallbacks());
           if (!site?.coding && !site?.definition) continue;
           return [lexicalSign({
             type: "dose-sign", rule: "hpsg.lex.dose.cardinalSiteEllipsis",

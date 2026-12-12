@@ -1172,12 +1172,23 @@ export function resolveBodySitePhrase(
  * @param context Contextual anatomy/terminal-modifier lookup options.
  */
 export function resolveBodySiteLexeme(
-  text: string, customSiteMap?: Record<string, BodySiteDefinition>, context?: BodySitePhraseContext
+  text: string, customSiteMap?: Record<string, BodySiteDefinition>, context?: BodySitePhraseContext,
+  requireDefinition = false
 ): ResolvedBodySitePhrase | undefined {
   const trimmed = text.trim().replace(/\s+/g, " ");
   if (!trimmed) return undefined;
   const lookupCanonical = normalizeBodySiteKey(trimmed);
   const contextualCanonical = resolveContextualBodySiteAlias(lookupCanonical, context);
+  // A single atom cannot inherit an anatomical head from a second
+  // constituent. A contextual alias or authored focus substitution can
+  // still expand the display, so keep those in the ordinary resolution.
+  if (requireDefinition && !customSiteMap && !contextualCanonical &&
+      !trimmed.includes(" ") && !lookupCanonical.includes(" ") &&
+      !lookupDefinitionForCanonical(lookupCanonical)) {
+    const tokens = context?.nominalTokens;
+    if (!tokens?.length || !BODY_SITE_POSTPOSITIVE_MODIFIERS.has(normalizeTokenLower(tokens[tokens.length - 1])))
+      return undefined;
+  }
   const displaySourceText = contextualCanonical ?? trimmed;
   const displayText = normalizeSiteDisplayText(displaySourceText, customSiteMap);
   const canonical = normalizeBodySiteKey(displayText);
@@ -1217,6 +1228,7 @@ export function resolveBodySiteLexeme(
     }
   }
   const definition = baseDefinition ?? inheritedDefinition;
+  if (requireDefinition && !customSiteMap && !definition) return undefined;
   if (terminal?.modifiers.length && definition?.i18n) {
     for (const adapter of registeredInstructionActionLocaleAdapters()) {
       if (!adapter.bodySiteNominalModifiers || siteI18n?.[adapter.locale] !== undefined) continue;
