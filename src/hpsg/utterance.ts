@@ -3815,11 +3815,16 @@ function completeWeekdayPositions(
   const coversDay = (value: HpsgSynsem, span: TextRange): boolean =>
     Boolean(value.valence.temporal?.constraints?.some(c => c.selectedScope !== "procedure" &&
       c.value.dayOfWeek?.length && c.sourceRange.start <= span.start && span.end <= c.sourceRange.end));
+  const localSite = method.applicationVerb && source.valence.site?.actionOwner === action && next.valence.site &&
+    !next.valence.site.actionOwner && next.valence.site.locativeGovernor && timedApplicationSite(source.valence.site) && timedApplicationSite(next.valence.site)
+      ? source.valence.site.range : undefined;
   const local = (receiver: HpsgSynsem, sibling: HpsgSynsem): HpsgSynsem => {
     const remove: AdviceArgument[] = [];
     for (const arg of action.args) {
       const span = arg.span;
       if (!span) continue;
+      if (localSite && receiver === next && arg.role === AdviceArgumentRole.Site &&
+          span.start <= localSite.start && span.end >= localSite.end) remove.push(arg);
       if (arg.role === AdviceArgumentRole.Time && !coversTime(receiver, span) &&
           (coversTime(sibling, span) || coversDay(receiver, span) || coversDay(sibling, span))) remove.push(arg);
       // A bare activity can span the Event nominal and its entire
@@ -3831,7 +3836,22 @@ function completeWeekdayPositions(
           next.valence.temporal?.constraints?.some(c => c.value.dayOfWeek?.length && c.sourceRange.end === span.end))
         remove.push(arg);
     }
-    const base = selectActionArguments(action, remove);
+    let base = selectActionArguments(action, remove);
+    const site = receiver === next && localSite ? receiver.valence.site : undefined;
+    if (site?.range && site.text && site.locativeGovernor) {
+      const span = site.nominalRange ?? site.range;
+      const argument: AdviceArgument = { role: AdviceArgumentRole.Site, span,
+        text: context.state.input.slice(span.start, span.end), normalized: site.text,
+        relation: site.locativeGovernor, i18n: site.i18n, administrationTargetCount: site.administrationTargetCount,
+        ...(site.coding ? { coding: site.coding, codings: [site.coding] } : {}) };
+      const selected = [argument];
+      for (const clock of receiver.valence.temporal?.clocks ?? []) if (clock.selectedScope !== "procedure")
+        for (const time of clock.arguments ?? []) if (time.role === AdviceArgumentRole.Time && time.span &&
+            !base.args.some(arg => arg.role === time.role && arg.span?.start === time.span!.start &&
+              arg.span.end === time.span!.end)) selected.push(time);
+      const end = selected.reduce((end, arg) => Math.max(end, arg.span?.end ?? end), base.span.end);
+      base = selectLocalActionAdjuncts(base, selected, end, (a, b) => context.state.input.slice(a, b), undefined);
+    }
     const args = base.args.slice();
     for (const event of receiver.cont.eventSelections ?? []) {
       if (event.representation !== "schedule" || !event.timing) continue;
@@ -3853,7 +3873,8 @@ function completeWeekdayPositions(
   // Each weekday position owns its schedule and local adjuncts. A shared
   // calendar is licensed separately by the coordination, never by the head.
   const donor: HpsgSynsem = { ...second, head: { ...second.head, schedule: undefined },
-    valence: { ...second.valence, temporal: { ...second.valence.temporal,
+    valence: { ...second.valence, site: localSite ? undefined : second.valence.site,
+      temporal: { ...second.valence.temporal,
       // The Action and Amount are shared. A recurrence belongs to its
       // actual temporal daughter. The coordination shares its cadence
       // once, without manufacturing a second overt frequency.
@@ -11147,6 +11168,29 @@ function selectedDoseAccompaniment(prior: HpsgSynsem, nextAmount: TextRange): Hp
   return undefined;
 }
 
+/** A recipient can be an anatomical code (including a lateral
+ * selection) or a registered clinical nominal with its own route. */
+function timedApplicationSite(site: NonNullable<HpsgSynsem["valence"]["site"]>): boolean {
+  return !!site.range && !site.destination && !site.coordination && !site.restrictions?.length &&
+    !site.spatialRelation && !site.lateralComplementRequired && (hasSiteCode(site) || !!timedSiteNominal(site));
+}
+
+/** A measured application can select two timed locatives. The Method
+ * and its Amount are shared, including any selected preparation. */
+function measuredSiteChoice(first: HpsgUtteranceMember, second: HpsgUtteranceMember): boolean {
+  const a = first.synsem, b = second.synsem, left = a.valence.site, right = b.valence.site;
+  const binding = a.head.dose?.actionBinding, method = a.head.method;
+  if (!method?.applicationVerb || !binding?.argument.quantity || !left?.actionOwner ||
+      left.actionOwner !== (binding.administration ?? binding.frame) || !measuredAdministrationOwner(a) ||
+      !hasRecurringTiming(a.head.schedule) || !right?.locativeGovernor || !left.locativeGovernor ||
+      !timedApplicationSite(left) || !timedApplicationSite(right) || !right.routeHint ||
+      !binding.preparation && hasSiteCode(left) && hasSiteCode(right) ||
+      right.routeHint !== (a.head.route?.code ?? left.routeHint ?? method.defaultRoute) ||
+      b.valence.instructionActions?.length || b.valence.instructionReferences?.length) return false;
+  const sign = memberSigns.get(second);
+  return !!sign && administrationHeadCompatible(b, a) && timedRecipientFragment(sign);
+}
+
 function join(
   left: HpsgSign, right: HpsgSign, connective: NonNullable<HpsgUtterance["pending"]>,
   context: HpsgClauseContext
@@ -11442,7 +11486,13 @@ function join(
     }
   }
   const b = connective.condition || continued ? scopedDoseDaughters(rightValue) : rightValue;
-  if (a.pending || connective.kind === "alternative" && !connective.condition && a.kind === "independent") return undefined;
+  if (a.pending) return undefined;
+  // A separator within a single completed preparation has no
+  // independent administration to exclude from a following choice.
+  const siteChoice = connective.kind === "alternative" && !connective.condition && !connective.implicit &&
+    a.members.length === 1 && !a.links.length && b.members.length === 1 &&
+    measuredSiteChoice(a.members[0], b.members[0]);
+  if (connective.kind === "alternative" && !connective.condition && a.kind === "independent" && !siteChoice) return undefined;
   let candidates: NonNullable<HpsgSynsem["valence"]["instructionConditionAntecedents"]>[number][] | undefined;
   if (connective.condition) {
     candidates = [];
@@ -11669,11 +11719,12 @@ function join(
   // measured preparation and selected consumer. Keep the alternative
   // marker and its branch-local time, as for an excluded weekday.
   const calendarBinding = predecessor.synsem.head.dose?.actionBinding;
-  const weekdayPair = eventEllipsis && (connective.kind === "coordination" ||
+  const weekdayPair = eventEllipsis && (siteChoice && predecessor === a.members[0] && successor === b.members[0] ||
+    (connective.kind === "coordination" ||
     timeAlternative && (predecessor.synsem.cont.clinicalAdjunct?.excludedWeekdays?.length ||
       calendarBinding?.preparation && calendarBinding.administration && successor.synsem.head.schedule?.dayOfWeek?.length &&
       predecessor.synsem.head.schedule?.dayOfWeek?.length)) &&
-    pairedWeekdayPositions(predecessor.synsem, successor.synsem);
+    pairedWeekdayPositions(predecessor.synsem, successor.synsem));
   // A second bare weekday can select the same measured administration
   // and its Time. Both actual day daughters must flank the overt choice.
   const weekday = timeAlternative && eventEllipsis && !connective.implicit &&
@@ -12264,6 +12315,12 @@ function postposedAdjunctHasLocalTiming(
   // after the choice rather than inside its administration daughter.
   if (prior.choice && prior.choice.groupId === adjacent.choice?.groupId &&
       prior.choice.branchId !== adjacent.choice.branchId && measuredAdministrationOwner(adjacent.synsem)) {
+    // Two positions of the same measured head can share an exclusion.
+    // A positive Day governing that exclusion belongs to the adjacent
+    // position if the preceding one already has its own local Day.
+    if (adjunct.synsem.head.schedule?.dayOfWeek?.length && prior.synsem.head.schedule?.dayOfWeek?.length &&
+        prior.synsem.head.dose?.actionBinding?.argument === adjacent.synsem.head.dose?.actionBinding?.argument &&
+        hasAnchors(prior.synsem.head.schedule) && hasAnchors(adjacent.synsem.head.schedule)) return true;
     if (adjunct.synsem.head.schedule && (durationProcedure(prior.synsem) ||
         prior.synsem.valence.instructionActions?.length === 1 &&
         elapsedRepeatHead(prior.synsem.valence.instructionActions[0]))) return true;
