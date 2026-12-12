@@ -2718,7 +2718,9 @@ const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   if (localTime) localTime.relation = c.relation;
   let localTimes: AdviceArgument[] | undefined;
   let selectedDoseSlot: MedicationDoseSlotEventSelection | undefined;
-  if (!localTime && c.definition.argumentParserConfig?.medicationConditionEffect) {
+  if (!localTime && c.definition.argumentParserConfig?.medicationConditionEffect &&
+      !(c.definition.semanticClass === "avoidance" && objectEnd === argumentStart + 1 &&
+        resolveMedicationInstructionConcept(key(parts[argumentStart]), options)?.role === AdviceArgumentRole.Substance)) {
     selectedDoseSlot = {};
     const nominalEnd = medicationDoseSlotNominalEnd(parts.slice(argumentStart, objectEnd).map(key), options, false, selectedDoseSlot);
     const timeStart = argumentStart + (nominalEnd ?? 0);
@@ -4269,6 +4271,23 @@ function prefixedActionAt(
           parts[actionIndex].sourceText ?? parts[actionIndex].original) };
         actionIndex++;
         match = modified;
+      }
+    }
+    if (prefix.complement === "activity" && prefix.polarity === AdvicePolarity.Negate &&
+        directivePrefixIsLicensed(parts, prefixStart, prefix) &&
+        resolveMedicationInstructionConcept(key(parts[complementStart]), options)?.role === AdviceArgumentRole.Substance) {
+      const next = key(parts[complementStart + 1]);
+      // A food noun can also license a meal event. Bind its complete
+      // nominal here, just as for a measured or coordinated restriction.
+      // Leave ordinary self-contained warnings to their registered codes.
+      const event = EVENT_TIMING_TOKENS[key(parts[complementStart])];
+      const boundary = !next || isPunctuation(next) || ACTION_SEQUENCE_MARKERS.has(next);
+      if ((event && boundary) || next === "," || ACTION_COORDINATION_CONNECTORS.has(next) || actionArgumentRelation(next)) {
+        const definition = getMedicationInstructionAction("avoid", options);
+        if (definition)
+          return { actionIndex: prefixStart, match: { definition, length: prefix.parts.length }, explicitDirective: true };
+      } else if (event && retainUnknown && !boundary) {
+        return { actionIndex: complementStart, explicitDirective: true, polarity: prefix.polarity };
       }
     }
     if (prefix.complement === "activity" && (!directivePrefixIsLicensed(parts, prefixStart, prefix) ||

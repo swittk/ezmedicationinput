@@ -4195,6 +4195,45 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
     }
   });
 
+  it("keeps the gargle duration separate from the duration of its food restriction", () => {
+    for (const [noun, label] of [["food", "อาหาร"], ["water", "น้ำ"], ["milk", "นม"],
+      ["food or drink", "อาหารหรือเครื่องดื่ม"]]) {
+      for (const input of views(parseSig("gargle 15 mL for 30 seconds then spit; no " + noun + " for 30 min"))) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+        expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+        const actions = member.syntax!.instructionGraph!.actions;
+        expect(actions.map(action => action.predicate.lemma)).toEqual(["gargle", "spit", "avoid"]);
+        expect(actions[0].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Duration,
+          quantity: { value: 30, unit: "s" } }));
+        expect(actions[2].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Substance, text: noun }));
+        expect(actions[2].args).toContainEqual(expect.objectContaining({ role: AdviceArgumentRole.Duration,
+          quantity: { value: 30, unit: "min" } }));
+        expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Avoid " + noun + " for 30 minutes");
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("งด" + label);
+      }
+    }
+  });
+
+  it("keeps a negative activity, a meal warning and an unclassified statement distinct", () => {
+    for (const tail of ["no driving for 2 hours", "no food for 30 min", "no food allergy"]) {
+      for (const input of views(parseSig("Take 1 tablet daily; " + tail))) {
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.schedule?.recurrence?.anchors).toBeUndefined();
+        expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+        expect(calculateTotalUnits({ ...query, dosage: input, durationUnit: day, durationValue: 2 }).totalUnits).toBe(2);
+        const actions = member.syntax?.instructionGraph?.actions ?? [];
+        if (tail.includes("driving")) {
+          expect(actions.find(action => action.predicate.lemma === "drive")).toMatchObject({ polarity: "negate" });
+          expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ห้ามขับรถ");
+        } else if (tail.includes("allergy")) {
+          expect(actions.some(action => action.predicate.lemma === "avoid")).toBe(false);
+          expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/no food allergy/i);
+        } else expect(actions.find(action => action.predicate.lemma === "avoid")).toBeDefined();
+      }
+    }
+  });
+
   it("allows a complete PRN modifier before the schedule without taking timing as its reason", () => {
     for (const lead of ["PRN", "as needed", "when needed"]) {
       for (const [tail, first] of [
