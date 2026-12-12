@@ -2538,8 +2538,13 @@ function conjunctionEnd(starts: LexicalBoundaries, start: number): number | unde
  * governor may also select the whole coordination from the nominal
  * edge. A directional head still needs its own local complement. */
 function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBoundaries,
-  owner: AdviceFrame, first: number, boundary: number) {
+  owner: AdviceFrame, first: number, boundary: number, following: AdviceFrame) {
+  const marker = following.predicate.semanticClass === "withhold-administration"
+    ? starts[boundary]?.find(d => d.sign?.type === "connector-sign")?.sign : undefined;
+  const held = marker && starts[marker.span.end]?.[0].sign?.synsem.valence.instructionWithholding;
+  let target = held?.length === 1 && selectedActionOrigin(held[0].frame) === following ? held[0].target.when : undefined;
   let next = first, entrance = first;
+  let prefix = 0, selected = 0, uncovered = false, rejoin = false;
   const inside = new Map<number, number>();
   for (const arg of owner.args) {
     if (arg.role !== AdviceArgumentRole.Time) continue;
@@ -2558,6 +2563,22 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
     const events = phrase?.synsem.cont.eventSelections;
     if (!head || !phrase || phrase.span.end > boundary || events?.length !== 1 || events[0].owner ||
         events[0].representation !== "schedule" || events[0].daughters.length !== 1) return;
+    // The complete predicate can select every position. A separate
+    // position after an unaffected conjunction can instead permit
+    // that conjunction to rejoin. Both dependencies still require a
+    // signed root. Neither changes the available local Event readings.
+    if (target?.length) {
+      const when = events[0].timing?.schedule.when;
+      if (when?.length !== 1) target = undefined;
+      else {
+        if (prefix > 1) rejoin = true;
+        if (target.indexOf(when[0]) >= 0) selected++;
+        else {
+          uncovered = true;
+          if (!selected) prefix++;
+        }
+      }
+    }
     const nominal = events[0].daughters[0].nominal;
     if (nominal.start !== head.span.end || nominal.end !== phrase.span.end ||
         context.tokens[nominal.start].sourceStart !== arg.span.start ||
@@ -2577,7 +2598,8 @@ function measuredEventComplements(context: HpsgClauseContext, starts: LexicalBou
     next = nominal.end;
   }
   if (next === first) return;
-  return { inside, entrance, end: next };
+  return { inside, entrance, end: next, rejoin: !!target && rejoin,
+    whole: !!target && selected > 1 && !uncovered };
 }
 
 /** A complete weekday coordination modifies the same measured
@@ -2669,7 +2691,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   const following = boundary > first ? outside : undefined;
   if (!procedure && !following) return;
   const times = following && canPlanNativeUnification(context.deps) &&
-    measuredEventComplements(context, starts, owner, first, boundary);
+    measuredEventComplements(context, starts, owner, first, boundary, following);
   const calendar = times && times.end < boundary && measuredWeekdayComplement(starts, times.end, boundary) ? times : undefined;
   const terminal = calendar && soleSequenceLink(starts[context.limit - 1]);
   const final = terminal && terminal.synsem.cont.instructionRelationMarkers?.[0].implicit &&
@@ -2727,6 +2749,28 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     for (; cursor < args.length; cursor++) if (args[cursor].role === AdviceArgumentRole.Time) return false;
     return true;
   }
+  // A restriction can also cover the entire coordinated Event.
+  // Its projections then rejoin as a single measured member. Even
+  // after a bare procedure, a proved common exclusion leaves no
+  // remaining position on which the procedure could be shared.
+  function allPositionsHeld(row: HpsgUtteranceMember): boolean {
+    const daughters = row.daughters, b = row.synsem;
+    const excluded = b.cont.clinicalAdjunct?.excludedWeekdays;
+    const events = b.cont.eventSelections, event = events?.[0];
+    if (!calendar || !following || following.predicate.semanticClass !== "withhold-administration" ||
+        !excluded?.length || !daughters || daughters.length < 2 || !event ||
+        events?.length !== daughters.length || event.daughters.length !== daughters.length ||
+        b.head.schedule?.when?.length !== daughters.length) return false;
+    for (let i = 0; i < daughters.length; i++) {
+      const part = daughters[i].synsem, when = part.head.schedule?.when;
+      if (events[i] !== event || part.cont.eventSelections?.[0] !== event ||
+          part.head.dose?.actionBinding?.argument !== argument || when?.length !== 1 ||
+          !equalStructuredValues(part.cont.clinicalAdjunct?.excludedWeekdays, excluded) ||
+          !part.valence.instructionWithholding?.some(hold => selectedActionOrigin(hold.frame) === following &&
+            (hold.target.when?.indexOf(when[0]) ?? -1) >= 0)) return false;
+    }
+    return ownsTimes(row, b);
+  }
   // A direct procedure can be realized as a directive on the
   // measured member itself. It must close its own selected Site and
   // indication before the actual implicit link. No medication row
@@ -2766,21 +2810,27 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     return found;
   }
   // A bare procedure can accompany every position of a rejoined
-  // Event. Only reopen the selected procedural Site and the complete
-  // measured calendar when independent ownership actually failed.
+  // Event. Open its Site with the measured calendar on an overt
+  // shared dependency. Other readings can still reopen on failure.
   const prior = starts[0]?.[0].sign;
-  let shared: AdviceFrame | undefined;
+  const step = prior?.synsem.valence.instructionActions?.[0], nominal = step?.args[0];
+  const bare = times && end && !indicated && following && prior?.synsem.head.method?.procedureHead &&
+    step && step.force === AdviceForce.Sequence && !step.polarity && !step.modality &&
+    step.args.length === 1 && nominal?.role === AdviceArgumentRole.Site && !nominal.relation &&
+    nominal.span?.start === context.tokens[prior.span.end]?.sourceStart &&
+    nominal.span?.end === step.span.end && step.span.end === context.tokens[end - 1].sourceEnd &&
+    selectedActionOwnsMethod(step, prior.synsem.head.method) ? selectedActionOrigin(step) : undefined;
+  // The early independent sequence also needs a direct, complete
+  // Site daughter and an unambiguous delimiter. A coordinated link
+  // still admits a shared directive or an independent reading.
+  const complete = bare && prior && calendar?.whole && soleSequenceLink(starts[end]) === link &&
+    starts[prior.span.end]?.some(({ sign }) => sign?.type === "site-sign" && sign.span.end === end);
+  let shared = calendar?.rejoin ? bare : undefined;
   const transfer = procedure && indicatedTransfer(context, starts, procedure);
   return {
     broaden(rejected: HpsgSign): boolean {
-      const group = rejected.synsem.cont.utterance, step = prior?.synsem.valence.instructionActions?.[0];
-      const nominal = step?.args[0];
-      if (!times || !end || indicated || !following || !prior?.synsem.head.method?.procedureHead ||
-          !step || step.force !== AdviceForce.Sequence || step.polarity || step.modality ||
-          step.args.length !== 1 || nominal?.role !== AdviceArgumentRole.Site || nominal.relation ||
-          nominal.span?.start !== context.tokens[prior.span.end]?.sourceStart ||
-          nominal.span?.end !== step.span.end || step.span.end !== context.tokens[end - 1].sourceEnd ||
-          !selectedActionOwnsMethod(step, prior.synsem.head.method) || !group) return false;
+      const group = rejected.synsem.cont.utterance;
+      if (shared || !bare || !group) return false;
       // The split has both a rejoined Event and a distinct remaining
       // position governed by this same Amount. One unsplit row cannot
       // establish a shared dependency across measured positions.
@@ -2791,7 +2841,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
         if (!row.daughters?.length || row.sourceRange.start !== source || other.sourceRange.start !== source ||
             row.synsem.head.dose?.actionBinding?.argument !== argument ||
             other.synsem.head.dose?.actionBinding?.argument !== argument || !ownsTimes(row, row.synsem)) continue;
-        shared = selectedActionOrigin(step);
+        shared = bare;
         return true;
       }
       return false;
@@ -2803,6 +2853,9 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     },
     admits(start: number, stop: number): boolean {
       if (start >= next) return start === next && !calendar || local(start, stop);
+      if (complete && calendar && following && (start === end && stop === first || !start &&
+          (stop === first || stop === calendar.end || stop === boundary ||
+            context.tokens[stop - 1].sourceEnd === following.span.end))) return true;
       if (shared && prior && following && (start === prior.span.end && stop === next ||
           !start && (stop === boundary || context.tokens[stop - 1].sourceEnd === following.span.end))) return true;
       return stop <= end && (!transfer || transfer.admits(start, stop)) || start === 0 && stop === next ||
@@ -2830,7 +2883,9 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
           if (row.sourceRange.start !== source || row.phase !== after.phase || row.choice || row.allowance ||
               !binding || binding.preparation || selectedActionOrigin(binding.administration ?? binding.frame) !== owner ||
               binding.argument !== argument || b.valence.prn || !b.head.method ||
-              !selectedActionOwnsMethod(owner, b.head.method) || !ownsTimes(row, before.synsem)) return false;
+              !selectedActionOwnsMethod(owner, b.head.method)) return false;
+          if (!ownsTimes(row, before.synsem) &&
+              !(complete && index === join.to && index === u.members.length - 1 && allPositionsHeld(row))) return false;
           if (!following || b.valence.instructionActions?.some(action => selectedActionOrigin(action) === following)) break;
           if (index + 1 >= u.members.length || !u.links.some(link =>
               link.from === index && link.to === index + 1 && link.kind === "coordination" && link.implicit &&
