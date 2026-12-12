@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { eventAlternativeScheduleProjections } from "../src/regimen/coordination-scope";
 import type { CanonicalScheduleExpr } from "../src/types";
 import {
-  parseSig, importCanonicalCourse, nextDueDosesDetailed, calculateTotalUnits,
+  EventTiming, FhirPeriodUnit, parseSig, importCanonicalCourse, nextDueDosesDetailed, calculateTotalUnits,
   toFhirR5Dosages, formatSig, projectCanonicalCourse, evaluateMedicationCondition
 } from "../src";
 
@@ -32,7 +32,7 @@ describe("independent positions beside a measured event choice", () => {
       expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual([
         "2027-01-01T" + time + ":00+00:00", "2027-01-01T22:00:00+00:00"
       ]);
-      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+      expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 2, unit: "tab" });
     }
     expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("bedtime");
@@ -68,7 +68,7 @@ describe("finite allowances beside an event choice", () => {
           site: dose.administration.target?.coding?.find(code => code.system === "http://snomed.info/sct")?.code,
           amounts: dose.administration.amounts?.map(amount => ({ value: amount.quantity?.value, unit: amount.quantity?.unit }))
         }))).toEqual(expected);
-        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: "d" }))
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: total, unit });
       }
       expect(JSON.stringify(input)).toBe(saved);
@@ -115,7 +115,7 @@ describe("independent advice around a selected conditional hold", () => {
             evaluateMedicationCondition(condition, { sbp })
         };
         const allowed = index === 1 || sbp === 100;
-        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: allowed ? 1 : 0, unit: "tab" });
         if (allowed) expect(nextDueDosesDetailed(input, options).map(dose => dose.time))
           .toEqual([1, 2].map(day => "2027-01-0" + day + "T" + (index ? "09:00" : "07:30") + ":00+00:00"));
@@ -139,7 +139,7 @@ describe("a timing reference after a finite phase", () => {
       const saved = JSON.stringify(input), course = importCanonicalCourse(input);
       expect(course.stages.map(stage => stage.administrations.length)).toEqual([alternatives, alternatives]);
       const first = course.stages[0].administrations, second = course.stages[1].administrations;
-      expect(second.every(member => member.amounts[0].quantity?.value === 2)).toBe(true);
+      expect(second.every(member => member.amounts?.[0].quantity?.value === 2)).toBe(true);
       expect(second.every(member => !member.schedule?.recurrence?.courseLength)).toBe(true);
       expect(course.stages[1].end).toBeUndefined();
       for (const [index, member] of first.entries()) {
@@ -153,12 +153,12 @@ describe("a timing reference after a finite phase", () => {
           ...(choice ? { alternativeChoices: { [choice.groupId]: choice.branchId } } : {})
         };
         const due = nextDueDosesDetailed(input, options);
-        expect(due.map(dose => ({ time: dose.time, quantity: dose.administration.amounts[0].quantity?.value })))
+        expect(due.map(dose => ({ time: dose.time, quantity: dose.administration.amounts?.[0].quantity?.value })))
           .toEqual(Array.from({ length: 10 }, (_, day) => ({
             time: "2027-01-" + String(day + 1).padStart(2, "0") + "T" + clock + ":00+00:00",
             quantity: day < 7 ? 1 : 2
           })));
-        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 10, durationUnit: "d" }))
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 10, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: 13, unit: "tab" });
       }
       expect(JSON.stringify(input)).toBe(saved);
@@ -175,7 +175,7 @@ it.each([{ words: "daily", frequency: 1 }, { words: "twice daily", frequency: 2 
       const first = course.stages[0].administrations, second = course.stages[1].administrations;
       expect(second).toHaveLength(frequency === 1 ? 2 : 1);
       expect(second.every(member => member.schedule?.recurrence?.frequency === frequency)).toBe(true);
-      expect(second.every(member => member.amounts[0].quantity?.value === 2)).toBe(true);
+      expect(second.every(member => member.amounts?.[0].quantity?.value === 2)).toBe(true);
       for (const [index, member] of first.entries()) {
         const choice = member.choice!, clock = index ? "09:00" : "07:30";
         if (frequency === 1) expect(second[index].choice).toEqual(choice);
@@ -213,7 +213,7 @@ describe("ordinary phase ellipsis shares the eligible predecessor anchor transfe
       expect(course.stages).toHaveLength(2);
       const first = course.stages[0].administrations, second = course.stages[1].administrations;
       expect(second).toHaveLength(choices);
-      expect(second.every(member => member.amounts[0].quantity?.value === 2 && member.amounts[0].quantity?.unit === "tab")).toBe(true);
+      expect(second.every(member => member.amounts?.[0].quantity?.value === 2 && member.amounts?.[0].quantity?.unit === "tab")).toBe(true);
       expect(second.every(member => !member.schedule?.recurrence?.courseLength)).toBe(true);
       expect(course.stages[1].end).toBeUndefined();
       if (tail === "daily") {
@@ -240,8 +240,8 @@ describe("ordinary phase ellipsis shares the eligible predecessor anchor transfe
         const selectedClocks = tail === "daily" ? [clocks[index]] : clocks;
         const due = nextDueDosesDetailed(input, { ...options, limit: selectedClocks.length });
         expect(due.map(dose => dose.time)).toEqual(selectedClocks.map(clock => "2027-01-08T" + clock + ":00+00:00"));
-        expect(due.every(dose => dose.administration.amounts[0].quantity?.value === 2)).toBe(true);
-        expect(calculateTotalUnits({ dosage: input, ...options, from: "2027-01-01T00:00:00Z", durationValue: 10, durationUnit: "d" }))
+        expect(due.every(dose => dose.administration.amounts?.[0].quantity?.value === 2)).toBe(true);
+        expect(calculateTotalUnits({ dosage: input, ...options, from: "2027-01-01T00:00:00Z", durationValue: 10, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: supply, unit: "tab" });
       }
       expect(course.instruction).toBe(source);
@@ -272,8 +272,8 @@ describe("FULL6206779878 ADD continuation retains one event choice", () => {
     const added = next.find(member => !member.choice)!;
     expect(added.schedule?.recurrence?.anchors).toEqual(["HS"]);
     expect(added.schedule?.recurrence?.offset).toBeUndefined();
-    expect([...first, ...next].every(member => member.amounts[0].quantity?.value === 1 &&
-      member.amounts[0].quantity?.unit === "tab")).toBe(true);
+    expect([...first, ...next].every(member => member.amounts?.[0].quantity?.value === 1 &&
+      member.amounts?.[0].quantity?.unit === "tab")).toBe(true);
     for (const [index, clock] of ["07:30", "09:00"].entries()) {
       const choice = first[index].choice!;
       const options = {
@@ -285,7 +285,7 @@ describe("FULL6206779878 ADD continuation retains one event choice", () => {
         "2027-01-08T" + clock + ":00+00:00", "2027-01-08T22:00:00+00:00"
       ]);
       expect(calculateTotalUnits({ dosage: input, ...options, from: "2027-01-01T00:00:00Z",
-        durationValue: 14, durationUnit: "d" })).toMatchObject({ totalUnits: 21, unit: "tab" });
+        durationValue: 14, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 21, unit: "tab" });
     }
     for (const locale of ["en", "th"]) {
       const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
@@ -330,8 +330,8 @@ describe("withholding actions retain their selected administration owners", () =
         const holds = graph?.actions.filter(action => action.predicate.semanticClass === "withhold-administration") ?? [];
         expect(holds).toHaveLength(selected ? 1 : 0);
         if (selected) {
-          const expected = anchors.includes("ACM") ? "before-breakfast"
-            : anchors.includes("ACV") ? "before-dinner" : "after-dinner";
+          const expected = anchors.includes(EventTiming["Before Breakfast"]) ? "before-breakfast"
+            : anchors.includes(EventTiming["Before Dinner"]) ? "before-dinner" : "after-dinner";
           expect(holds[0].args.map(arg => arg.text).join(" ")).toContain(expected);
         }
         const single = { kind: "course" as const, stages: [{ administrations: [member] }] };
@@ -356,7 +356,7 @@ describe("withholding actions retain their selected administration owners", () =
               evaluateMedicationCondition(condition, { sbp })
           };
           const allowed = expectedPositions.filter(position => sbp === 100 || !held.includes(position.anchor));
-          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+          expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
             .toMatchObject({ totalUnits: allowed.length, unit: "tab" });
           const expectedTimes = [1, 2, 3, 4].flatMap(day => allowed.map(position =>
             "2027-01-0" + day + "T" + position.time + ":00+00:00")).slice(0, 4);
@@ -388,13 +388,23 @@ describe("withholding actions retain their selected administration owners", () =
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toMatch(/for 2 days/);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/2\s*วัน/);
       expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ยานี้");
-      let evaluated = false;
-      const due = nextDueDosesDetailed(input, {
+      expect(member.conditionTarget).toMatchObject({ durationBounded: true,
+        condition: { kind: "not", condition: { kind: "state", name: "dizzy" } }
+      });
+      // Ordering the drug on Jan 1 does not date the onset of dizziness.
+      // No standing exclusion applies, but an active hold still needs review.
+      const options = {
         orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
-        eventClock: { EVE: "18:00" }, limit: 2, evaluateCondition: () => { evaluated = true; return false; }
+        eventClock: { EVE: "18:00" }, limit: 2
+      };
+      expect(() => nextDueDosesDetailed(input, options)).toThrow(/hold interval/);
+      expect(() => nextDueDosesDetailed(input, {
+        ...options, evaluateCondition: condition => evaluateMedicationCondition(condition, { dizzy: true })
+      })).toThrow(/hold interval/);
+      const due = nextDueDosesDetailed(input, {
+        ...options, evaluateCondition: condition => evaluateMedicationCondition(condition, { dizzy: false })
       });
       expect(due.map(dose => dose.time)).toEqual(["2027-01-04T18:00:00+00:00", "2027-01-05T18:00:00+00:00"]);
-      expect(evaluated).toBe(false);
       expect(JSON.stringify(input)).toBe(saved);
     }
     const unbounded = parseSig("Take 1 tablet every evening. If dizzy, do not take it in the evening");
@@ -410,8 +420,8 @@ describe("withholding actions retain their selected administration owners", () =
       const saved = JSON.stringify(input), course = importCanonicalCourse(input);
       const members = course.stages[0].administrations;
       expect(members).toHaveLength(2);
-      const before = members.find(member => member.schedule?.recurrence?.anchors?.includes("ACM"))!;
-      const after = members.find(member => member.schedule?.recurrence?.anchors?.includes("PCM"))!;
+      const before = members.find(member => member.schedule?.recurrence?.anchors?.includes(EventTiming["Before Breakfast"]))!;
+      const after = members.find(member => member.schedule?.recurrence?.anchors?.includes(EventTiming["After Breakfast"]))!;
       expect(before.predicate).toBeUndefined();
       expect(after.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "dizzy" } });
       expect(before.syntax?.instructionGraph?.actions.some(action => action.args.some(argument =>
@@ -429,7 +439,7 @@ describe("next-day selected event option counts", () => {
   it.each([
     { name: "three configured meals", eventClock: { CM: "08:00", CD: "12:00", CV: "18:00" },
       branches: [["07:30", "11:30", "17:30"], ["07:00", "11:00", "17:00"]], total: 3 },
-    { name: "two configured meals", eventClock: { CM: "08:00", CV: "18:00" },
+    { name: "two configured meals", eventClock: { CM: "08:00", CV: "18:00" } as Record<string, string>,
       branches: [["07:30", "17:30"], ["07:00", "17:00"]], total: 2 }
   ])("keeps generic meal choices on the selected next day for $name", fixture => {
     const source = "Take 1 tablet the next day 30 minutes or 1 hour before meals";
@@ -446,14 +456,14 @@ describe("next-day selected event option counts", () => {
       const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z",
         timeZone: "UTC", eventClock: fixture.eventClock, limit: 8 };
       expect(() => nextDueDosesDetailed(input, query)).toThrow(/Choose one branch/);
-      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: "d" }))
+      expect(() => calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
         .toThrow(/Choose one branch/);
       for (const [index, member] of members.entries()) {
         const choice = member.choice!;
         const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
         expect(nextDueDosesDetailed(input, selected).map(dose => dose.time)).toEqual(
           fixture.branches[index].map(clock => "2027-01-02T" + clock + ":00+00:00"));
-        expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 3, durationUnit: "d" }))
+        expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: fixture.total, unit: "tab" });
         expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
       }
@@ -498,7 +508,7 @@ describe("next-day selected event option counts", () => {
         };
         expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(
           expected.map(clock => "2027-01-02T" + clock + ":00+00:00"));
-        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: "d" }))
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: fixture.total, unit: "tab" });
       }
       expect(course.instruction).toBe(fixture.source);
@@ -542,15 +552,15 @@ describe("initial clock before selected event alternatives", () => {
         ]);
         expect(nextDueDosesDetailed(input, options).map(dose => ({
           time: dose.time,
-          quantity: dose.administration.amounts?.[0].quantity.value,
-          unit: dose.administration.amounts?.[0].quantity.unit
+          quantity: dose.administration.amounts?.[0].quantity?.value,
+          unit: dose.administration.amounts?.[0].quantity?.unit
         }))).toEqual([
           { time: "2027-01-01T06:00:00+00:00", quantity: 1, unit: "tab" },
           ...["2027-01-01", "2027-01-02", "2027-01-03"].map(day => ({
             time: day + "T" + clock + ":00+00:00", quantity: 2, unit: "tab"
           }))
         ]);
-        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: "d" }))
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: 7, unit: "tab" });
       }
       expect(course.instruction).toBe(fixture.source);
@@ -580,7 +590,7 @@ describe("FULL6207856110 suffix clock coordination", () => {
             const selected = { ...query, alternativeChoices: { [choice.groupId]: choice.branchId } };
             expect(nextDueDosesDetailed(input, selected).map(dose => dose.time)).toEqual(
               ["01", "02"].map(day => "2027-01-" + day + "T" + (index ? "20" : "08") + ":00:00+00:00"));
-            expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 4, durationUnit: "d" }))
+            expect(calculateTotalUnits({ dosage: input, ...selected, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
               .toMatchObject({ totalUnits: 4, unit: "tab" });
           }
         } else {
@@ -588,7 +598,7 @@ describe("FULL6207856110 suffix clock coordination", () => {
           expect(members[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "20:00:00"]);
           expect(nextDueDosesDetailed(input, query).map(dose => dose.time))
             .toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"]);
-          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: "d" }))
+          expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }))
             .toMatchObject({ totalUnits: 8, unit: "tab" });
         }
         for (const member of members) expect(member.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
@@ -627,7 +637,7 @@ describe("inherited event choices retain local finite allowances", () => {
         };
         expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(
           days.map(day => "2027-01-" + String(day).padStart(2, "0") + "T" + clock + ":00+00:00"));
-        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 5, durationUnit: "d" }))
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 5, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: 7, unit: "tab" });
       }
       expect(JSON.stringify(input)).toBe(before);
@@ -635,8 +645,8 @@ describe("inherited event choices retain local finite allowances", () => {
   });
 
   it.each([false, true])("keeps a counted option's allowance independent of its order: %s", countedFirst => {
-    const counted: NonNullable<CanonicalScheduleExpr["eventAlternatives"]>[number] = { when: ["PCM"], offset: 60, count: 1 };
-    const uncounted: NonNullable<CanonicalScheduleExpr["eventAlternatives"]>[number] = { when: ["ACM"], offset: 30 };
+    const counted: NonNullable<CanonicalScheduleExpr["eventAlternatives"]>[number] = { when: [EventTiming["After Breakfast"]], offset: 60, count: 1 };
+    const uncounted: NonNullable<CanonicalScheduleExpr["eventAlternatives"]>[number] = { when: [EventTiming["Before Breakfast"]], offset: 30 };
     const schedule: CanonicalScheduleExpr = {
       timeOfDay: ["22:00"], count: 3,
       eventAlternatives: countedFirst ? [counted, uncounted] : [uncounted, counted]
@@ -685,7 +695,7 @@ describe("bare pair targets over mutually exclusive event positions", () => {
         const expected = dizzy ? [] : [1, 2].flatMap(day => times.map(time =>
           "2027-01-0" + day + "T" + time + ":00+00:00"));
         expect(nextDueDosesDetailed(input, options).map(dose => dose.time)).toEqual(expected);
-        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: "d" }))
+        expect(calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: dizzy ? 0 : 2, unit: "tab" });
       }
     }
@@ -750,7 +760,7 @@ describe("FULL621116 projected pair opportunity ownership", () => {
           (index === 1 && day === 4 ? ["22:00"] : [time, "22:00"]).map(clock =>
             "2027-01-0" + day + "T" + clock + ":00+00:00"));
         expect(nextDueDosesDetailed(input, query).map(dose => dose.time)).toEqual(expected);
-        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: total, unit: "tab" });
       }
       expect(course.instruction).toBe(source);
