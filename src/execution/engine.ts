@@ -3221,8 +3221,6 @@ interface ResolvedAdministrationWindow {
   explicitThrough?: Date;
   /** Only dependency-bearing stages can resolve members out of source order. */
   sourceIndex?: number;
-  /** Already enqueued independently before an accepted predecessor resumed. */
-  appointmentOffered?: true;
 }
 interface PendingPhaseAdministration {
   administration: CanonicalAdministration;
@@ -3612,23 +3610,23 @@ function independentAppointmentOpening(
   // Resolve complete dates with their event clock alongside any timestamps.
   // An uncounted visit can use the admission floor without claiming that
   // a partial calendar date or an offset range located its first dose.
-  if (visitFloor && (repeat?.anchors?.length || repeat?.clocks?.length) && !repeat.calendarWindow &&
+  if (clippedAt && (repeat?.anchors?.length || repeat?.clocks?.length) && !repeat.calendarWindow &&
       !member.asNeeded && !member.predicate && !member.choice && !member.choiceIssue &&
       !repeat.activityTiming?.length &&
       events.some(event => event.length <= 10) && events.some(event => event.length >= 10)) {
     // Leave possible date/clock intersections to the dated reader with
     // the actual query bounds, including any shifts across midnight.
     if (resolvedEventOffsetMinutes(repeat) === null || events.some(event => event.length < 10))
-      return { instant: visitFloor, clinicalOpeningKnown: false };
+      return visitFloor ? { instant: visitFloor, clinicalOpeningKnown: false } : null;
     // Match the scalar event reader in nominal time. A positive delay is
     // applied by the member window, while an advance can open it earlier.
-    const floor = displacement ? new Date(visitFloor.getTime() - displacement) : visitFloor;
+    const floor = displacement ? new Date(clippedAt.getTime() - displacement) : clippedAt;
     const first = exactTimingEventOccurrences(member, member.schedule!, repeat,
       resolveExecutionConfig(options ?? {}, zone), floor, null, null, zone, 1, 0, false, false,
       { possible: false, requireClock: true })?.[0];
     if (!first) return null;
     const opening = new Date(occurrenceTime(first)).getTime() + Math.min(0, displacement);
-    return { instant: new Date(Math.max(visitFloor.getTime(), opening)), clinicalOpeningKnown: true };
+    return { instant: new Date(Math.max(clippedAt.getTime(), opening)), clinicalOpeningKnown: true };
   }
   // Advances already move the opening. Positive delays are applied by the
   // member window, so test each nominal instant against the shifted floor.
@@ -3783,8 +3781,7 @@ function treatmentStepWindow(
   detail?: DetailedExecution,
   retainedCompletion?: (sourceIndex: number, origin: Date, countEligibilityStart: Date | undefined) => AcceptedStageCompletion | undefined,
   retainedDatedAdmissions?: ReadonlyArray<DatedPhaseAdmission> | null,
-  capturePreludeCompletions = false,
-  offered?: readonly ResolvedAdministrationWindow[]
+  capturePreludeCompletions = false
 ): TreatmentStepWindow {
   const stage = course.stages[index];
   // These are the actual dated clinical admissions of this one phase traversal.
@@ -3892,7 +3889,7 @@ function treatmentStepWindow(
       }
       if (pending.remaining) { dependencies!.pending++; continue; }
     }
-    const window = offered?.[sourceIndex] ?? resolveAdministrationWindow(administration, stage, index, anchor, start, previousEnd ?? anchor,
+    const window = resolveAdministrationWindow(administration, stage, index, anchor, start, previousEnd ?? anchor,
       timeZone, sourceClock, capClock, completionOptions, predecessorPoint, successorFloor,
       deferFiniteCompletion, capContext, ownPredecessor, cycleEnd,
       sourceMember === undefined ? undefined : replacementEnds?.get(sourceMember), detail,
@@ -3955,12 +3952,18 @@ function treatmentStepWindow(
     let opening = administrations[0]?.eligibleFrom ?? start;
     for (let member = 1; member < administrations.length; member++)
       if (administrations[member].eligibleFrom < opening) opening = administrations[member].eligibleFrom;
+    const visitFloor = !end && independentVisitFloor({ administrations, dependencies }, nextStage);
     let replacement: Date | undefined, successorIndex = -1;
     for (const successor of nextStage.administrations) {
       successorIndex++;
       // Undated concurrent members inherit the phase opening, not an invented
       // calendar start. An authored clock refines its date's opening.
       if (!successor.schedule?.recurrence?.calendarWindow?.start && !successor.schedule?.explicitEvents?.length) continue;
+      // A clock on an independent appointment still belongs to its date.
+      // A clipped predecessor must not transfer that opening to undated
+      // siblings. Resolve this list with the other independent visits below.
+      if (visitFloor && !successor.phasePredecessors?.length && successor.schedule?.explicitEvents?.length &&
+          !successor.schedule.recurrence?.calendarWindow?.start) continue;
       const boundary = datedSuccessorBoundary(successor, opening, timeZone, options, false,
         retainedDatedAdmissions === undefined ? undefined
           : retainedDatedAdmissions?.find(item => item.edge === "next" && item.sourceIndex === successorIndex)?.admission ?? null,
@@ -4119,8 +4122,6 @@ interface PlannedTreatmentStep {
   window: TreatmentStepWindow;
   repetition: number;
   nextStageIndex: number;
-  /** Original source indices in the next mixed stage, if it opens later. */
-  offered?: ResolvedAdministrationWindow[];
 }
 interface AcceptedStageCompletion {
   end: Date;
@@ -4223,7 +4224,6 @@ function* independentAppointments(
   const closed = independentVisitFloor(window, next);
   if (!closed) return;
   for (let sourceIndex = 0; sourceIndex < next.administrations.length; sourceIndex++) {
-    if (nextStageIndex === step.nextStageIndex && step.offered?.[sourceIndex]) continue;
     const member = next.administrations[sourceIndex];
     const eligible = independentAppointmentOpening(member, timeZone, closed, options);
     if (!eligible) continue;
@@ -4263,7 +4263,6 @@ function* treatmentStepWindows(
   let previousEnd: Date | undefined = initial?.end ?? (options?.orderedAt !== undefined ? anchor : undefined);
   let predecessorPoint = initial?.point, predecessorClock = predecessorPoint
     ? getTimeParts(predecessorPoint, timeZone) : (options as PhaseCountOptions | undefined)?.initialStageClock ?? sourceClock;
-  let offered: ResolvedAdministrationWindow[] | undefined;
   let forwardCompletionDependencies: boolean | undefined;
   for (let index = resume?.index ?? 0; index < stopBeforeStage; index++) {
     const stage = course.stages[index];
@@ -4285,10 +4284,9 @@ function* treatmentStepWindows(
       const window = treatmentStepWindow(repetitionContext.course, index, repetitionContext.anchor, previousEnd,
         timeZone, repetitionContext.clock, predecessorClock, options, predecessorPoint,
         deferFiniteCompletion, capContext, repetitionContext.window, cycleEnd, nextStageIndex, boundFiniteCompletion, detail,
-        undefined, undefined, capturePreludeCompletions, offered);
+        undefined, undefined, capturePreludeCompletions);
       const step: PlannedTreatmentStep = { index, stage, window, repetition, nextStageIndex };
       const accepted = yield step;
-      offered = step.offered;
       if (accepted) {
         window.end = accepted.end;
         window.completionPoint = accepted.point;
@@ -4314,7 +4312,6 @@ function* treatmentStepWindows(
               isPreviousPhaseAnchor(member.phaseStart?.anchor) || isPreviousPhaseAnchor(member.phaseEnd?.anchor))) return;
         previousEnd = predecessorPoint = undefined;
         predecessorClock = undefined;
-        offered = undefined;
         break;
       }
       previousEnd = window.end;
@@ -4738,10 +4735,10 @@ function scheduleTreatmentRelativeCourse(
       const step = planned.value;
       const { index, stage, window } = step;
       if (collect && !appointment && window.independentVisit) {
-        if (!window.administrations[0].completionPending) {
-          consume(planned, true);
-          if (clippedSupply) clippedSupply.independentVisits = true;
-        }
+        // Even a counted visit is an independent admission here. Its quota
+        // still applies, but it cannot signal completion of the clipped phase.
+        consume(planned, true);
+        if (clippedSupply) clippedSupply.independentVisits = true;
         planned = planner.next();
         continue;
       }
@@ -5044,23 +5041,14 @@ function scheduleTreatmentRelativeCourse(
       };
       const admitted = window.administrations.length;
       for (let memberIndex = 0; memberIndex < admitted; memberIndex++) {
-        const member = window.administrations[memberIndex];
-        if (!member.appointmentOffered) scheduleMember(member, memberIndex);
+        scheduleMember(window.administrations[memberIndex], memberIndex);
       }
       if (appointment) return;
       if (suspended && !window.end && step.repetition + 1 === (stage.count ?? 1) &&
           step.nextStageIndex < course.stages.length) {
-        // Queue independent visits without resuming the suspended generator.
-        // An actual completion can still open the dependent members later.
-        for (const visit of independentAppointments(course, step, step.nextStageIndex, anchor, timeZone, sourceClock,
-            options, true, capContext, eventCycleEnd)) {
-          const member = visit.window.administrations[0];
-          if (member.completionPending) continue;
-          consume({ done: false, value: visit }, true);
-          member.appointmentOffered = true;
-          (step.offered ??= [])[member.sourceIndex!] = member;
-          if (clippedSupply) clippedSupply.independentVisits = true;
-        }
+        // An independent visit cannot precede this cutoff unless accepted
+        // completion opens the stage earlier. Resolve its window only once,
+        // on actual completion or when this admission cutoff is reached.
         const closed = clippedAdmissionEnd(window);
         if (closed && atAdmissionEnd) {
           // Earlier accepted doses may still exhaust a shared allowance.

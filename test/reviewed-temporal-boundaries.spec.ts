@@ -3923,6 +3923,47 @@ describe("FULL6302684421 appointment, restart and clock ownership", () => {
     expect({ input, options }).toStrictEqual(before);
   }
 
+  it("admits a counted breakfast appointment without opening its undated sibling", () => {
+    const appointment: Member = { ...tablet(2), schedule: { explicitEvents: ["2027-01-04"],
+      recurrence: { count: 1, anchors: [Q628Event["After Breakfast"]] } } };
+    const sibling: Member = { ...tablet(4), schedule: { recurrence: { ...daily, clocks: ["10:00:00"], count: 1 } } };
+    const options = { ...utc, from: "2027-01-04T00:00:00Z", eventClock: { CM: "08:00" }, mealOffsets: { PCM: 30 } };
+    for (const first of [induction(false), induction(true)]) {
+      for (const administrations of [[appointment], [appointment, sibling]]) {
+        for (const input of forms({ kind: "course", stages: [{ administrations: [first] }, { administrations }] }))
+          verify(input, options, [["2027-01-04T08:30:00+00:00", 2]], 1, 2);
+      }
+    }
+  });
+
+  it("uses accepted completion or the unresolved cutoff once for a straddling visit list", () => {
+    const sibling: Member = { ...tablet(4), schedule: { recurrence: { ...daily, clocks: ["10:00:00"], count: 1 } } };
+    const dates = ["2027-01-02T09:00:00Z", "2027-01-03T09:00:00Z"];
+    for (const count of [2, 3]) {
+      const prior = ["06:00:00", "08:00:00"].map(clock => ({ ...tablet(1), schedule: { recurrence: {
+        ...daily, clocks: [clock], sharedCount: { groupId: "induction", count },
+        courseLength: { value: 1, unit: "d", comparator: "~" as const } } } }));
+      for (const schedule of [{ explicitEvents: dates }, { explicitEvents: dates.slice().reverse() },
+        { explicitEvents: dates.map(t => t.slice(0, 10)), recurrence: { clocks: ["09:00:00"] } }]) {
+        const visits = { ...tablet(2), schedule };
+        const expected: [string, number][] = [["2027-01-02T06:00:00+00:00", 1], ["2027-01-02T08:00:00+00:00", 1]];
+        if (count === 2) expected.push(["2027-01-02T09:00:00+00:00", 2], ["2027-01-02T10:00:00+00:00", 4]);
+        expected.push(["2027-01-03T09:00:00+00:00", 2]);
+        for (const input of forms({ kind: "course", stages: [{ administrations: prior }, { administrations: [sibling, visits] }] })) {
+          verify(input, utc, expected, 2, count === 2 ? 10 : 4);
+          // The next-day 09:00 visit is due beyond this 24-hour supply window.
+          // With no admitted dose inside the window, a still-dependent
+          // sibling requires review rather than an estimate of zero.
+          verify(input, { ...utc, from: "2027-01-02T08:30:00Z" }, expected.slice(2), 1,
+            count === 2 ? 6 : "course-duration-unresolved");
+          const supply = calculateTotalUnits({ dosage: input, ...utc, durationValue: 2, durationUnit: day });
+          if (count === 3) expect(supply.explanation).toContain("independently dated appointments");
+          else expect(supply.explanation ?? "").not.toContain("were not counted");
+        }
+      }
+    }
+  });
+
   it("locates an independently dated meal before applying the administration delay", () => {
     for (const delayMinutes of [-30, 30]) {
       const visit: Member = { ...tablet(2), delayMinutes, schedule: {
