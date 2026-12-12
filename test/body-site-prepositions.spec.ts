@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSig, toDosageDetails, toFhirR5Dosages } from "../src";
+import { AdviceArgumentRole, formatSig, toDosageDetails, toFhirR5Dosages } from "../src";
 import { parseSig } from "./helpers/r5-parser";
 
 const SNOMED = "http://snomed.info/sct";
@@ -261,14 +261,22 @@ describe("known anatomy before separately governed unknown temporal content", ()
       targetCoding: { system: SNOMED, code: "181262009" }
     });
     expect(clause.site?.text).not.toContain("procedure");
-    expect(clause.additionalInstructions?.some(row => row.text === relation + " the clinic procedure")).toBe(true);
+    // The registered relation scopes the opaque Activity directly. Its
+    // original noun phrase must survive on the selected administration.
+    const activity = clause.instructionGraph!.actions[0].args.find(arg => arg.role === AdviceArgumentRole.Activity);
+    expect(activity).toMatchObject({ relation, text: "the clinic procedure",
+      span: { start: source.indexOf("the clinic"), end: source.indexOf(" BID") } });
+    expect(activity?.coding).toBeUndefined();
     expect(clause.schedule).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
     expect(clause.schedule?.when).toBeUndefined();
     expect(parsed.fhir.doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "mL" });
     const freshR6 = toDosageDetails(JSON.parse(JSON.stringify([parsed.fhir])));
     for (const dosage of [parsed.fhir, toFhirR5Dosages(JSON.parse(JSON.stringify(freshR6)))[0]]) {
       expect(formatSig(dosage, "long", { locale: "en" }).toLowerCase()).toContain(relation + " the clinic procedure");
-      expect(formatSig(dosage, "long", { locale: "th" })).toContain(relation + " the clinic procedure");
+      const thai = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai).toContain(relation === "before" ? "ก่อน" : "หลัง");
+      expect(thai.match(/the clinic procedure/gu)).toHaveLength(1);
+      expect(thai.match(/anus|ทวารหนัก/giu)).toHaveLength(1);
     }
   });
 
