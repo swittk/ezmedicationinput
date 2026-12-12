@@ -4350,14 +4350,14 @@ function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
  * The second Method then has the same selected antecedent, although
  * its own source begins after the disjunction. A following fronted
  * measurement closes that shared scope at the second Amount's Time. */
-function frontedMeasuredChoice(value: HpsgUtterance): boolean {
-  const first = value.members[0], second = value.members[1], link = value.links[0];
+function frontedMeasuredChoice(value: HpsgUtterance, firstIndex = 0): boolean {
+  const first = value.members[firstIndex], second = value.members[firstIndex + 1], link = value.links[firstIndex];
   if (!first?.choice || !second?.choice || first.choice.groupId !== second.choice.groupId ||
       first.choice.branchId === second.choice.branchId || first.phase !== second.phase ||
       !link || link.kind !== "alternative" || link.condition || link.implicit ||
       value.pending || value.adjuncts?.length !== 1) return false;
   const scope = value.adjuncts[0];
-  if (scope.from !== 0 || scope.to !== 1 || !frontedConditionScope(scope, first) ||
+  if (scope.from !== firstIndex || scope.to !== firstIndex + 1 || !frontedConditionScope(scope, first) ||
       !frontedConditionScope(scope, second)) return false;
   const a = memberSigns.get(first), b = memberSigns.get(second);
   if (!a || !b || a.synsem !== first.synsem || b.synsem !== second.synsem) return false;
@@ -4437,22 +4437,24 @@ export function parallelGuardOwnership(local: HpsgSign, other: HpsgSign): boolea
   if (!a || !b || a.pending || b.pending || a.members.length < 2 ||
       a.members.length !== b.members.length ||
       !a.members[0].synsem.valence.instructionConditionAntecedents?.length) return false;
-  const choice = !!a.members[0].choice;
-  if (choice ? a.members.length < 3 || !frontedMeasuredChoice(a) : !!a.adjuncts?.length) return false;
+  const choice = a.adjuncts?.[0]?.from ?? -1;
+  if (choice >= 0 && (a.members.length < 3 || !frontedMeasuredChoice(a, choice))) return false;
   let displaced = false;
   for (let i = 0; i < a.members.length; i++) {
     const item = a.members[i], rival = b.members[i];
     if (item.daughters || rival.daughters || item.allowance || rival.allowance) return false;
-    if (choice && i < 2) {
+    const branchMember = choice >= 0 && (i === choice || i === choice + 1);
+    if (branchMember) {
       // A guard delimiter may belong to either daughter, changing the
       // branch's left edge. Compare the overt connector and both Amounts.
-      const link = b.links[0], branch = b.members[0].choice;
+      const link = b.links[choice], branch = b.members[choice].choice;
       if (!item.choice || !rival.choice || !branch || branch.groupId !== rival.choice.groupId ||
-          i === 1 && branch.branchId === rival.choice.branchId || link?.kind !== "alternative" ||
-          link.condition || link.implicit || link.sourceRange.start !== a.links[0].sourceRange.start ||
-          link.sourceRange.end !== a.links[0].sourceRange.end) return false;
-    } else if (item.choice || rival.choice) return false;
-    if (i && (!choice || i !== 1)) {
+          i === choice + 1 && branch.branchId === rival.choice.branchId || link?.kind !== "alternative" ||
+          link.condition || link.implicit || link.sourceRange.start !== a.links[choice].sourceRange.start ||
+          link.sourceRange.end !== a.links[choice].sourceRange.end) return false;
+    } else if (item.choice || rival.choice &&
+        (i >= choice || rival.choice.groupId !== b.members[choice].choice?.groupId)) return false;
+    if (i && i !== choice + 1) {
       const l = a.links[i - 1], r = b.links[i - 1];
       if (!l?.implicit || !r?.implicit || l.kind !== r.kind || l.condition || r.condition ||
           l.kind !== "coordination" && l.kind !== "independent") return false;
@@ -4461,12 +4463,15 @@ export function parallelGuardOwnership(local: HpsgSign, other: HpsgSign): boolea
     if (!command || command.synsem !== item.synsem || !competing) return false;
     const amount = doseSource(command), reference = doseSource(competing);
     if (!amount || !reference || reference.start !== amount.start || reference.end !== amount.end ||
-        (!(choice && i < 2) && !frontedMeasuredCommand(command, amount))) return false;
+        (!branchMember && !frontedMeasuredCommand(command, amount))) return false;
     const guard = item.synsem.valence.instructionConditionAntecedents![0];
     const matches = (g: HpsgClosedInstructionCondition) =>
       g.sourceStart === guard.sourceStart && g.predicate === guard.predicate;
     if (rival.synsem.valence.instructionConditionAntecedents?.some(matches)) continue;
-    if (!i || !b.members[i - 1].synsem.valence.instructionConditionAntecedents?.some(g =>
+    // Both branches select the same comparison. Moving it backwards
+    // onto the preceding command displaces it from the whole choice.
+    const start = branchMember ? choice : i;
+    if (!start || !b.members[start - 1].synsem.valence.instructionConditionAntecedents?.some(g =>
         matches(g) && g.targetEnd <= g.sourceStart)) return false;
     displaced = true;
   }
@@ -16995,6 +17000,10 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   const limit = fragmentEnd ?? context.limit;
   const members: { start: number; end: number; head: HpsgSign; amount: HpsgSign; guards: HpsgSign[];
     priorEnd: number; choice?: HpsgSign; otherHead?: HpsgSign; elapsed?: HpsgSign; bound?: HpsgSign }[] = [];
+  function measuredEvent(head: HpsgSign, amount: HpsgSign, end: number) {
+    const event = scalarEventAt(starts, amount.span.end, true, true);
+    return event?.span.end === end && scalarMeasuredHead(head, amount, sourceRange(event));
+  }
   let choices = 0, overlapping = false, measuredDirectives = 0, coordinated = false;
   let priorEnd = -1;
   let start = 0;
@@ -17306,7 +17315,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
           row.sign.synsem.valence.instructionActions?.[0] === wider))) return;
     if (furthest > tokens[end - 1].sourceEnd) return;
     if (alternative) {
-      if ((!bound && !elapsed) || guards.some(g =>
+      if ((!bound && !elapsed && !measuredEvent(head, amount, end)) || guards.some(g =>
           g.synsem.valence.instructionCondition?.clinicalCondition?.kind !== "measurement")) return;
       choice = alternative.link;
       end = alternative.end;
@@ -17325,14 +17334,13 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
   const singleChoice = members.length === 1 && !!members[0].otherHead;
   if (!singleChoice && members.length < 2 || overlapping && !choices && measuredDirectives !== members.length) return;
   if (coordinated || fragmentEnd) {
-    if (choices && (fragmentEnd || choices !== 1 || !members[0].otherHead ||
-        members[1]?.start !== members[0].end && members[1]?.start !== members[0].end + 1)) return;
+    if (choices && (fragmentEnd || choices !== 1 || !members.some(m => m.otherHead))) return;
     for (const arm of members) {
       const action = arm.head.synsem.valence.instructionActions![0];
       // For a choice the first Method closes before the marker.
       // measuredGuardAlternative proved the second Method and Time.
       const edge = arm.otherHead ? arm.choice!.span.start : arm.end;
-      if (!arm.bound && !arm.elapsed || action.span.end !== tokens[edge - 1].sourceEnd ||
+      if (!arm.bound && !arm.elapsed && !measuredEvent(arm.head, arm.amount, edge) || action.span.end !== tokens[edge - 1].sourceEnd ||
           arm.guards.some(g => g.synsem.valence.instructionCondition?.clinicalCondition?.kind !== "measurement")) return;
     }
   }
@@ -17355,10 +17363,10 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
       if (arm.bound) selectedOperand[arm.amount.span.start] = arm.amount.span.end;
       guardedBody[arm.choice!.span.start] = arm.otherHead.span.start;
     }
-    // The duration belongs to the selected Action. Its predicate
-    // cannot close on a shorter consequent while that argument is
-    // pending. The nominal and schedule readings still compete.
-    if (arm.elapsed && !indications && (!arm.choice || arm.otherHead)) {
+    // A measured predicate cannot close on a shorter consequent
+    // while its Event or duration is pending. The nominal and
+    // schedule readings still compete.
+    if ((arm.elapsed || choices && !arm.bound) && !indications && (!arm.choice || arm.otherHead)) {
       guardedBody[arm.start] = arm.head.span.start;
       selectedOperand[arm.amount.span.start] = arm.amount.span.end;
       if (arm.guards[0].span.end < arm.head.span.start && !overlapping)
@@ -17579,7 +17587,7 @@ export function guardedMemberDomains(context: HpsgClauseContext, starts: GuardLe
           u.members.length !== members.length + choices || u.links.length !== u.members.length - 1) return false;
       // A predicate can appear as a shared adjunct of the very same
       // alternatives. Its scope must stop at the local phase boundary.
-      if (choices && coordinated && !frontedMeasuredChoice(u)) return false;
+      if (choices && coordinated && !frontedMeasuredChoice(u, members.findIndex(m => !!m.otherHead))) return false;
       if (choices) for (const adjunct of u.adjuncts ?? []) {
         const first = u.members[adjunct.from], last = u.members[adjunct.to];
         if (!first || !last || first.phase !== last.phase || first.sourceRange.start !== adjunct.sourceRange.start ||
