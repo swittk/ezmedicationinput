@@ -763,9 +763,16 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
               continue;
             }
           }
-          const limit = selected = parseClockLimit(part);
-          if (!limit) (sources ??= []).push(part);
-          else if (!option) option = limit;
+          // A clinic annotation does not close the current limit's quantity slot.
+          // A new clock owns its own slot even if its value cannot be decoded.
+          const limit = parseClockLimit(part);
+          if (!limit) {
+            if (part.url === "beforeClockOption" || part.url === "afterClockOption") selected = undefined;
+            (sources ??= []).push(part);
+            continue;
+          }
+          selected = limit;
+          if (!option) option = limit;
           else (option.and ??= []).push(limit);
         }
         if (option && entry.id) option.windowId = entry.id;
