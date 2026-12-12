@@ -549,6 +549,36 @@ export function prefersSourceInstruction(course: CanonicalCourse): boolean {
 export function formatCourseChoices<T>(
   members: readonly T[],
   render: (member: T, sharedCountAlreadyDisplayed?: boolean) => string,
+  choiceOf: ((member: T) => CanonicalAdministration["choice"]) | undefined,
+  words: CourseLanguage,
+  separator = "; ",
+  courseLabels?: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  sharedCountOf?: (member: T) => CanonicalScheduleExpr["sharedCount"],
+  memberFormatOverride = false,
+  localization?: SigLocalization
+): string {
+  // The existing course scan already knows whether membership can affect
+  // grouping. Do not build choice or allowance slots for independent rows.
+  if (members.length === 1 && !choiceOf?.(members[0])) {
+    const text = render(members[0]);
+    return memberFormatOverride ? text : text.trim();
+  }
+  if (!choiceOf && !sharedCountOf) {
+    const texts: string[] = [];
+    for (let i = 0; i < members.length; i++) {
+      const value = render(members[i], false);
+      const text = memberFormatOverride ? value : value.trim();
+      if (text) texts.push(text);
+    }
+    return memberFormatOverride ? texts.join(separator) : joinGeneratedClauses(texts, separator);
+  }
+  return formatGroupedMembers(members, render, choiceOf ?? (() => undefined), words,
+    separator, courseLabels, sharedCountOf, memberFormatOverride, localization);
+}
+
+function formatGroupedMembers<T>(
+  members: readonly T[],
+  render: (member: T, sharedCountAlreadyDisplayed?: boolean) => string,
   choiceOf: (member: T) => CanonicalAdministration["choice"],
   words: CourseLanguage,
   separator = "; ",
@@ -561,7 +591,6 @@ export function formatCourseChoices<T>(
   const memberText = (text: string): string => memberFormatOverride ? text : text.trim();
   const joinMembers = (texts: readonly string[]): string => memberFormatOverride
     ? texts.join(separator) : joinGeneratedClauses(texts, separator);
-  if (members.length === 1 && !choiceOf(members[0])) return memberText(render(members[0]));
   type RenderedMember = { text: string; sharedGroup?: string; choice?: CanonicalAdministration["choice"] };
   let sharedCounts: Map<string, NonNullable<CanonicalScheduleExpr["sharedCount"]>> | undefined;
   const groupMembers = (items: readonly RenderedMember[], suppressedGroups?: ReadonlySet<string>): string[] => {
@@ -1879,29 +1908,13 @@ export function formatCanonicalCourse(
     environment, customFormatter, words, cycleStart, headerDirections);
 }
 
-// Only courses that reach stage composition need the group, window and pause
-// rendering body. Keep every resolved value and the original ownership state.
-function formatCourseStages(
-  oneOrCourse: CanonicalCourse,
-  style: "short" | "long",
-  options: FormatBatchOptions | undefined,
-  compiled: ReadonlyMap<CanonicalAdministration, CanonicalSigClause> | undefined,
-  authored: AuthoredDirectionsState | undefined,
-  courseAction: string | undefined,
-  environment: CourseFormatEnvironment,
-  customFormatter: boolean,
-  words: CourseLanguage,
-  cycleStart: string | undefined,
-  headerDirections: string | undefined
-): string {
-  // Rendering needs each component's projection, not a persisted copy of
-  // the whole course plus edit markers on every component.
-  const sharedGroups: PreviewSharedGroups | undefined = !customFormatter ? new Map() : undefined;
-  const repeatedShared = sharedGroups && oneOrCourse.stages.some(stageRepeatsSharedAllowance)
-    ? new Map<number, PreviewSharedGroups>() : undefined;
-  const groups = previewChoiceGroups(oneOrCourse, sharedGroups, repeatedShared);
+/** Only cross-stage or multiply nested alternatives need numbered
+ * prompts. The same counter then numbers any shared allowances. */
+function courseChoiceLabels(
+  oneOrCourse: CanonicalCourse, groups: PreviewChoiceGroups,
+  words: CourseLanguage, stages: string[]
+) {
   const labels = new Map<string, Map<string, string>>();
-  const stages: string[] = [];
   let labelIndex = 1;
   // A course-wide choice needs visible labels for every enclosing branch,
   // including parents confined to one stage. Follow the indexed parent links
@@ -1952,6 +1965,34 @@ function formatCourseStages(
       if (joint) stages.push(words.choicePrefix + joint.join(words.anySeparator) + ".");
     }
   }
+  return { labels, labelIndex };
+}
+
+// Only courses that reach stage composition need the group, window and pause
+// rendering body. Keep every resolved value and the original ownership state.
+function formatCourseStages(
+  oneOrCourse: CanonicalCourse,
+  style: "short" | "long",
+  options: FormatBatchOptions | undefined,
+  compiled: ReadonlyMap<CanonicalAdministration, CanonicalSigClause> | undefined,
+  authored: AuthoredDirectionsState | undefined,
+  courseAction: string | undefined,
+  environment: CourseFormatEnvironment,
+  customFormatter: boolean,
+  words: CourseLanguage,
+  cycleStart: string | undefined,
+  headerDirections: string | undefined
+): string {
+  // Rendering needs each component's projection, not a persisted copy of
+  // the whole course plus edit markers on every component.
+  const sharedGroups: PreviewSharedGroups | undefined = !customFormatter ? new Map() : undefined;
+  const repeatedShared = sharedGroups && oneOrCourse.stages.some(stageRepeatsSharedAllowance)
+    ? new Map<number, PreviewSharedGroups>() : undefined;
+  const groups = previewChoiceGroups(oneOrCourse, sharedGroups, repeatedShared);
+  const stages: string[] = [];
+  const choices = groups.size ? courseChoiceLabels(oneOrCourse, groups, words, stages) : undefined;
+  const labels = choices?.labels;
+  let labelIndex = choices?.labelIndex ?? 1;
   const allowanceLabels = (allowanceGroups: PreviewSharedGroups | undefined) => {
     let sharedLabels: Map<string | number, string> | undefined;
     const sharedPreambles: string[] = [];
@@ -2004,11 +2045,11 @@ function formatCourseStages(
     // display shares only the same selected warning occurrence across its members.
     return { sharedLabels, sharedPreambles };
   };
-  const { sharedLabels, sharedPreambles } = allowanceLabels(sharedGroups);
+  const allowance = sharedGroups?.size ? allowanceLabels(sharedGroups) : undefined;
 
   const sharedInstructions = style === "long" && !customFormatter && oneOrCourse.instruction &&
     (oneOrCourse.stages.length > 1 || oneOrCourse.stages.some(stage => stage.administrations.length > 1)) &&
-    !oneOrCourse.stages.some(stage => stage.administrations.some(member => member.choice))
+    !groups.size
     ? [] as Array<NonNullable<ReturnType<typeof sharedInstructionDisplayView>>> : undefined;
   const { windows, activeWindows, hasTimedStages, gapAnchor, mixedGapOrigins } = previewCourseWindows(oneOrCourse, groups);
   // In an ordinary sequence the transition already states phase order.
@@ -2021,8 +2062,8 @@ function formatCourseStages(
     const step = oneOrCourse.stages[index];
     let generatedPrimary = step.administrations.length === 1 && step.count === undefined && !step.countUnresolved;
     const localGroups = repeatedShared?.get(index);
-    const localAllowance = localGroups && allowanceLabels(localGroups);
-    const stageSharedLabels = localAllowance ? localAllowance.sharedLabels : sharedLabels;
+    const localAllowance = localGroups?.size ? allowanceLabels(localGroups) : undefined;
+    const stageSharedLabels = localGroups ? localAllowance?.sharedLabels : allowance?.sharedLabels;
     const { start: startDays, end: endDays, startAnchor, endAnchor, choiceDependentStart, datedStart, datedEnd } = windows[index];
     const displayEnd = datedEnd ? undefined : step.end;
     let rendered = formatCourseChoices(
@@ -2322,11 +2363,11 @@ function formatCourseStages(
         const rendered = formatCanonicalClause(clause, style, environment.localization, options, nativeDefault);
         return sharedLabel === undefined ? rendered : "(" + sharedLabel + ") " + rendered;
       },
-      (member) => member.choice,
+      groups.size ? member => member.choice : undefined,
       words,
       options?.separator,
       labels,
-      (member) => {
+      sharedGroups && !(localGroups ?? sharedGroups).size ? undefined : member => {
         const shared = member.schedule?.recurrence?.sharedCount;
         return shared && stageSharedLabels?.has(shared.groupId) ? undefined : shared;
       },
@@ -2350,7 +2391,7 @@ function formatCourseStages(
   const pauses = hasTimedStages && !mixedGapOrigins
     ? medicationFreeCourseWindows(activeWindows, oneOrCourse.cycleInterval) : [];
   for (const pause of pauses) stages.push(pauseText(pause, gapAnchor));
-  for (const [groupId, branches] of labels) {
+  if (labels) for (const [groupId, branches] of labels) {
     // Local ancestor labels qualify prompts only. They have no separate
     // course-wide medication-free window.
     if (groups.get(groupId)!.stages.size < 2 || branches.size < 2) continue;
@@ -2365,9 +2406,11 @@ function formatCourseStages(
   }
   const repetition = formatCourseRepetition(oneOrCourse, words);
   if (repetition) stages.push(repetition);
-  const rendered = [...sharedPreambles, stages.join(contextualSequence ? "" : options?.separator ??
+  const body = stages.join(contextualSequence ? "" : options?.separator ??
     (hasTimedStages || oneOrCourse.cycleInterval || oneOrCourse.cycleCount !== undefined || oneOrCourse.cycleCountUnresolved
-      ? " " : words.stageSeparator))].join(" ");
+      ? " " : words.stageSeparator));
+  const rendered = allowance?.sharedPreambles.length
+    ? allowance.sharedPreambles.join(" ") + " " + body : body;
   const current = oneOrCourse.safety
     ? appendDoseLimits(rendered, oneOrCourse.safety.limits, style, environment, "course", courseAction, customFormatter)
     : rendered;
