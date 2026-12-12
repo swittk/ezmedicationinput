@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import {
+  AdviceArgumentRole, AdviceForce, AdviceRelation, FhirPeriodUnit, buildInstructionGraphExtension,
+  compareDosages, formatSig, importCanonicalCourse, parseInstructionGraphExtension, projectCanonicalCourse,
+  type AdviceArgument, type CanonicalInstructionGraph, type FhirExtension
+} from "../src";
+
+describe("supplied clock alternatives on a procedure", () => {
+  const first = { relation: AdviceRelation.Before as const, time: "08:00:00" };
+  const last = { relation: AdviceRelation.After as const, time: "17:00:00" };
+  const wire = (text: string, options: NonNullable<AdviceArgument["clockAlternatives"]>) => {
+    const sourceText = "Reinsert the ring";
+    const graph: CanonicalInstructionGraph = { sourceText, sourceLocale: "en", actions: [{
+      force: AdviceForce.Sequence, predicate: { lemma: "reinsert", display: "Reinsert" },
+      sourceText, span: { start: 0, end: sourceText.length },
+      args: [{ role: AdviceArgumentRole.Object, text: "the ring" },
+        { role: AdviceArgumentRole.Time, text, clockAlternatives: options }]
+    }] };
+    return [{ extension: [buildInstructionGraphExtension(graph)!] }];
+  };
+  const daily = (text: string, options: NonNullable<AdviceArgument["clockAlternatives"]>) =>
+    [{ ...wire(text, options)[0], doseAndRate: [{ doseQuantity: { value: 1, unit: "ring" } }],
+      timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } }];
+  it("retains restrictions beyond matching time windows but allows harmless reordering", () => {
+    const times = "before 08:00 or after 17:00";
+    const dialysis = daily(times + " on dialysis days", [first, last]);
+    const other = daily(times + " on non-dialysis days", [first, last]);
+    expect(compareDosages(dialysis, other).status).not.toBe("equivalent");
+    expect(compareDosages(daily(times, [first, last]), daily("after 17:00 or before 08:00", [last, first])).status)
+      .toBe("equivalent");
+    expect(compareDosages(dialysis, structuredClone(dialysis)).status).toBe("equivalent");
+  });
+  it("distinguishes independently supplied clock annotations only under exact content", () => {
+    const tagged = (valueString: string) => daily("before 08:00 or after 17:00",
+      [{ ...first, windowExtensions: [{ url: "urn:clinic:shift", valueString }] }, last]);
+    const a = tagged("early"), b = tagged("morning");
+    expect(compareDosages(a, b, { mode: "custom", policy: { unknownContent: "exact" } }).status).toBe("different");
+    expect(compareDosages(a, b, { mode: "custom", policy: { unknownContent: "ignore" } }).status).toBe("equivalent");
+  });
+  it("renders all the typed bounds of a textless Time without sharing a lead", () => {
+    const row = wire("", [{ ...first, quantity: { value: 15, unit: "min" } },
+      { ...last, and: [{ relation: AdviceRelation.Before, time: "21:00:00" }] }]);
+    const native = importCanonicalCourse(row);
+    for (const input of [row, native, structuredClone(projectCanonicalCourse(native).fhirNext)]) {
+      const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toMatch(/Reinsert.*ring.*15 minutes before 0?8:00.* or .*after 17:00.* and .*before 21:00/i);
+      expect(text.match(/15 minutes/g)).toHaveLength(1);
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th).toMatch(/15 นาที.*ก่อน.*08:00.*หรือ.*หลัง.*17:00.*และ.*ก่อน.*21:00/);
+    }
+  });
+
+  it("retains the quantity element ID on a fresh measured clock option", () => {
+    const sourceText = "Reinsert the ring";
+    const quantity: FhirExtension = { url: "quantity", id: "lead", extension: [
+      { url: "value", valueDecimal: 15 }, { url: "unit", valueString: "min" }
+    ] };
+    const supplied: FhirExtension[] = [{
+      url: "urn:ezmedicationinput:StructureDefinition:medication-instruction-graph", extension: [
+        { url: "sourceText", valueString: sourceText }, { url: "sourceLocale", valueCode: "en" },
+        { url: "action", extension: [
+          { url: "force", valueCode: "sequence" }, { url: "predicateLemma", valueString: "reinsert" },
+          { url: "predicateDisplay", valueString: "Reinsert" }, { url: "sourceText", valueString: sourceText },
+          { url: "spanStart", valueInteger: 0 }, { url: "spanEnd", valueInteger: sourceText.length },
+          { url: "argument", extension: [
+            { url: "role", valueCode: "object" }, { url: "text", valueString: "the ring" }
+          ] },
+          { url: "argument", extension: [
+            { url: "role", valueCode: "time" },
+            { url: "clockWindowOption", extension: [{ url: "beforeClockOption", valueTime: first.time }, quantity] },
+            { url: "afterClockOption", valueTime: last.time }
+          ] }
+        ] }
+      ]
+    }];
+    const pristine = structuredClone(supplied);
+    const decoded = parseInstructionGraphExtension(supplied)!;
+    expect(decoded.actions[0].args[1].clockAlternatives?.[0].quantity)
+      .toMatchObject({ id: "lead", value: 15, unit: "min" });
+    const nested = (items: FhirExtension[]): FhirExtension | undefined => {
+      for (const item of items) {
+        if (item.url === "quantity") return item;
+        const child = item.extension && nested(item.extension);
+        if (child) return child;
+      }
+    };
+    expect(nested([buildInstructionGraphExtension(decoded)!])).toStrictEqual(quantity);
+    expect(supplied).toStrictEqual(pristine);
+  });
+
+  it("respects measured reordered windows and separately declared element identity", () => {
+    const lead = (id: string) => ({ ...first, quantity: { id, value: 15, unit: "min" } });
+    const early = daily("15 minutes before 08:00 or after 17:00", [lead("a"), last]);
+    const late = daily("after 17:00 or 15 minutes before 08:00", [last, lead("b")]);
+    expect(compareDosages(early, late).status).toBe("equivalent");
+    expect(compareDosages(early, late, { mode: "custom", policy: { generatedIds: "preserve" } }).status)
+      .toBe("different");
+  });
+});
