@@ -1809,6 +1809,7 @@ interface ActionArgumentParseContext {
   amount?: AdviceArgument;
   duration?: AdviceArgument;
   interleavedCadence?: TextRange;
+  measuredCompanions?: AdviceArgument;
   firstAdministrationTime?: AdviceArgument;
   separableParticleIndex?: number;
 }
@@ -3861,7 +3862,7 @@ function mixSubstanceArguments(c: ActionArgumentParseContext): ParsedActionArgum
         // Material without replacing its role; registered instruments stay typed.
         const role = nominal?.conceptId && nominal.role !== AdviceArgumentRole.Substance
           ? nominal.role : AdviceArgumentRole.Material;
-        const companion = quantifiedEntityArgument(
+        const companion = c.measuredCompanions ?? quantifiedEntityArgument(
           parts, relIndex + 1, materialEnd, input, offset, role, options);
         if (companion) companion.relation = c.relation;
         pushArgument(args, companion);
@@ -3940,7 +3941,7 @@ function mixSubstanceArguments(c: ActionArgumentParseContext): ParsedActionArgum
   const completeSuffix = secondary?.role === AdviceArgumentRole.Amount && secondaryIndex > absolutePrimary &&
     secondaryIndex + 1 === semanticArgumentBounds(parts, originalSubstanceStart, materialEnd).endExclusive;
   let substanceEnd = completeSuffix ? secondaryIndex : materialEnd;
-  let substance = quantifiedEntityArgument(
+  let substance = c.measuredCompanions ?? quantifiedEntityArgument(
     parts, originalSubstanceStart, substanceEnd, input, offset, AdviceArgumentRole.Substance, options);
   // Keep the registered vehicle intact. Only a complete nominal followed
   // by its own lexical Manner licenses distinct, non-overlapping spans.
@@ -4849,7 +4850,8 @@ function buildActionFrame(
   selectedElapsed?: SelectedElapsedArguments,
   intrinsicMatch?: ActionMatch,
   routeEndAt?: RouteEndAt,
-  interleavedCadence = selectedElapsed?.cadence
+  interleavedCadence = selectedElapsed?.cadence,
+  measuredCompanions?: AdviceArgument
 ): { frame: AdviceFrame; accompanimentAmounts?: HpsgInstructionDirective["accompanimentAmounts"];
   possibleRepeatAmount?: AdviceArgument } | undefined {
   let actionIndex = segmentStart;
@@ -4948,7 +4950,7 @@ function buildActionFrame(
     segmentEnd: semanticEnd,
     input, offset, options, polarity,
     relation, relIndex, relationTargetEnd, conditionalTail, relationTimes, accompaniment, amount, duration,
-    interleavedCadence,
+    interleavedCadence, measuredCompanions,
     firstAdministrationTime: firstAdministrationTime?.span && semanticEnd > argumentStart &&
       firstAdministrationTime.span.end <= offset + parts[semanticEnd - 1].sourceEnd ? firstAdministrationTime : undefined,
     separableParticleIndex: actionMatch.separableParticleIndex
@@ -5257,14 +5259,19 @@ const ACTION_MODAL_DIRECTIVE_LEADS = new Set(
 // A registered site or advice term blocks an opaque reading but cannot
 // substitute for a medication concept's declared participant role.
 function declaredNominalRole(
-  parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions
+  parts: Lexeme[], start: number, end: number, input: string, options?: ParseOptions,
+  medium?: NonNullable<AdviceArgument["components"]>[number]
 ): AdviceArgumentRole | null | undefined {
-  const text = sourceFor(parts, start, end, input);
+  const text = medium?.text ?? sourceFor(parts, start, end, input);
   const canonical = canonicalTokenRange(parts, start, end);
   const head = resolveMedicationInstructionConcept(text, options) ??
     (text !== canonical ? resolveMedicationInstructionConcept(canonical, options) : undefined);
-  if (head) return head.role;
-  const site = normalizeBodySiteKey(text);
+  if (head) {
+    if (medium && (head.role === AdviceArgumentRole.Substance || head.role === AdviceArgumentRole.Material))
+      medium.coding = argumentFromConceptDefinition(head, text).coding;
+    return head.role;
+  }
+  const site = normalizeBodySiteKey(medium ? withoutBodySiteNominalArticles(text) : text);
   if (lookupBodySiteDefinition(options?.siteCodeMap, site) || DEFAULT_BODY_SITE_SNOMED[site] ||
       resolveAdviceNominalArgument(canonical, text)) return null;
   return undefined;
@@ -6740,33 +6747,62 @@ function governedResultOwnsHead(
   return false;
 }
 
-/** A single leading measurement can govern a choice of material
- * nouns. Keep the undivided argument, including an unfamiliar product
- * beside a declared material. A second quantity needs its own owner. */
+/** A leading quantity can scope over a choice of material nouns. A
+ * separate measured operand keeps its own amount and its own noun.
+ * Conjoined nouns retain the location of the first amount without
+ * assuming a total or copying it to each conjunct. */
 function measuredMediumChoice(
   parts: Lexeme[], members: readonly { start: number; end: number; connector: string }[],
-  amountEnd: number, input: string, options?: ParseOptions
-): boolean {
-  const end = partIndexAfterAbsoluteSourceEnd(parts, amountEnd, 0);
-  if (end === undefined || end >= members[0].end) return false;
-  const noun = instructionQuantityNominalStart(parts, end, members[0].end);
-  let licensed = false;
+  first: AdviceArgument, input: string, options?: ParseOptions
+): true | AdviceArgument | undefined {
+  const type = coordinationConnectorKind(members[1].connector);
+  if (type !== "disjunction" && type !== "conjunction") return undefined;
+  const components: NonNullable<AdviceArgument["components"]> = [];
+  let licensed = false, separate = false;
   for (let i = 0; i < members.length; i++) {
-    const member = members[i], start = i ? member.start : noun;
-    if (start >= member.end || i && coordinationConnectorKind(member.connector) !== "disjunction") return false;
-    if (hasEventTimingMeaning(parts[start]) || eventTimingExpressionAt(parts, start)) return false;
-    const role = declaredNominalRole(parts, start, member.end, input, options);
+    const member = members[i];
+    let start = member.start;
+    if (i) {
+      if (coordinationConnectorKind(member.connector) !== type) return undefined;
+      components.push({ role: "qualifier", text: sourceFor(parts, member.start - 1, member.start, input) });
+    }
+    const amount = i ? parseQuantityArgument(parts, start, member.end, input, 0, options) : first;
+    if (amount) {
+      if (!amount.quantity?.unit || !amount.span || amount.span.start !== parts[start].sourceStart) return undefined;
+      const end = partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, 0);
+      if (end === undefined || end >= member.end) return undefined;
+      start = instructionQuantityNominalStart(parts, end, member.end);
+      if (i) separate = true;
+      components.push({ role: "amount", text: amount.text });
+    }
+    if (start >= member.end || hasEventTimingMeaning(parts[start]) || eventTimingExpressionAt(parts, start))
+      return undefined;
+    const medium: typeof components[number] = { role: "head", text: sourceFor(parts, start, member.end, input) };
+    const role = declaredNominalRole(parts, start, member.end, input, options, medium);
     if (role === AdviceArgumentRole.Substance || role === AdviceArgumentRole.Material) {
       licensed = true;
+      components.push(medium);
       continue;
     }
-    if (role !== undefined) return false;
+    // A fresh quantity starts an independent candidate. An unclassified
+    // compound following it may contain an administration complement.
+    // Only a single opaque noun can fill that position without a declaration.
+    if (i && amount && start + 1 !== member.end) return undefined;
+    if (role !== undefined) return undefined;
     for (let p = start; p < member.end; p++)
       if (parts[p].kind !== LexKind.Word || hasEventTimingMeaning(parts[p]) ||
+          hasRouteMeaning(parts[p]) ||
+          isBodySiteNominalModifier(key(parts[p])) ||
           getPrimarySiteMeaningCandidate(parts[p]) ||
-          cadenceBoundaryNominalAt({ tokens: parts, options }, p)) return false;
+          cadenceBoundaryNominalAt({ tokens: parts, options }, p)) return undefined;
+    components.push(medium);
   }
-  return licensed;
+  if (!licensed) return undefined;
+  if (!separate && type === "disjunction") return true;
+  const start = members[0].start, end = members[members.length - 1].end;
+  const text = sourceFor(parts, start, end, input);
+  return { role: AdviceArgumentRole.Substance, text, normalized: text,
+    components, span: rangeFor(parts, start, end, 0) };
 }
 
 // A registered medium can include the apparent adjunct. Its authored
@@ -7607,14 +7643,16 @@ export function instructionActionLexicalCandidates(
           const measure = parseQuantityArgument(parts, target, members[0]?.end ?? stop, sourceText, 0, options);
           const shared = members.length > 1 && measure?.quantity?.unit && measure.span?.start === parts[target].sourceStart &&
             !heads.some(other => other && other.start >= target && other.start < stop) &&
-            measuredMediumChoice(parts, members, measure.span.end, sourceText, options);
+            measuredMediumChoice(parts, members, measure, sourceText, options);
           const simple = members.length === 1;
           const declared = measure && measure.quantity?.unit ? undefined :
             resolveMedicationInstructionConcept(canonicalTokenRange(parts, target, stop), options);
-          const licensed = measure && measure.quantity?.unit && (simple || shared) ||
+          const licensed = measure && measure.quantity?.unit && (simple || shared === true ||
+            definition.argumentParser === "mix-substance" && shared) ||
             declared?.role === AdviceArgumentRole.Substance || declared?.role === AdviceArgumentRole.Material;
           const complete = licensed ? buildActionFrame(parts, start, stop, first, sourceText, 0, 0, options, prefix,
-            undefined, undefined, undefined, match, routeEndAt, cadence) : undefined;
+            undefined, undefined, undefined, match, routeEndAt, cadence,
+            shared && shared !== true ? shared : undefined) : undefined;
           const ownsTheme = first === relationStart || complete?.frame.args.some(argument =>
             (argument.role === AdviceArgumentRole.Theme || argument.role === AdviceArgumentRole.Amount) &&
             argument.quantity?.unit && argument.span?.end === parts[(first === argumentStart ? index : relationStart) - 1].sourceEnd);

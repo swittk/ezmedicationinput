@@ -7165,7 +7165,8 @@ function localPreparationSchedule(
   const recurrence = procedureRecurrence(value, duration?.sourceRange);
   if (!recurrence || owner.span.start >= recurrence.start || recurrence.end >= owner.span.end ||
       !owner.args.some(arg => arg.relation && arg.span && recurrence.end <= arg.span.start &&
-        arg.quantity?.unit && (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material ||
+        (arg.quantity?.unit || arg.components?.some(part => part.role === "amount")) &&
+        (arg.role === AdviceArgumentRole.Substance || arg.role === AdviceArgumentRole.Material ||
           arg.role === AdviceArgumentRole.Destination)) ||
       owner.args.some(arg => arg.span && arg.span.start < recurrence.end && recurrence.start < arg.span.end))
     return value;
