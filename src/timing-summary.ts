@@ -548,6 +548,17 @@ export function getMealTimingGroup(
   };
 }
 
+/** Count distinct named positions only. A generic meal has no fixed
+ * number of occurrences and cannot supply a daily frequency. */
+export function namedDailyEventCount(events: readonly EventTiming[]): number | undefined {
+  const unique = new Set<EventTiming>();
+  for (const event of events) {
+    if (!INFERABLE_DAILY_EVENT_TIMINGS.has(event)) return undefined;
+    unique.add(event);
+  }
+  return unique.size;
+}
+
 export function inferDailyOccurrenceCount(
   input: TimingSummaryInput,
   options?: TimingSummaryOptions
@@ -566,15 +577,10 @@ export function inferDailyOccurrenceCount(
     return undefined;
   }
 
-  const uniqueWhen = uniqueValues(input.when ?? []);
-  for (let i = 0; i < uniqueWhen.length; i += 1) {
-    if (!INFERABLE_DAILY_EVENT_TIMINGS.has(uniqueWhen[i])) {
-      return undefined;
-    }
-  }
-
+  const named = input.when ? namedDailyEventCount(input.when) : 0;
+  if (named === undefined) return undefined;
   const uniqueTimes = uniqueValues(input.timeOfDay ?? []);
-  const occurrences = uniqueWhen.length + uniqueTimes.length;
+  const occurrences = named + uniqueTimes.length;
   if (occurrences === 0) {
     return undefined;
   }

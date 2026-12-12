@@ -28,7 +28,7 @@ import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction, realizeBodySiteRestriction } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
-import { conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence } from "../timing-summary";
+import { conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
 import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
@@ -5133,13 +5133,29 @@ function selectedDailyCadence(
       !(temporal.dailyFrequencyDefault || temporal.countCadences?.length && !schedule.timingCode) ||
       schedule.frequencyMax !== undefined || schedule.periodMax !== undefined ||
       schedule.eventAlternatives?.length || schedule.activityTiming?.length || schedule.clockWindow ||
-      schedule.eventWindow || schedule.offset !== undefined || schedule.offsetMin !== undefined ||
-      schedule.offsetMax !== undefined) return schedule;
-  const clocks = schedule.timeOfDay!;
+      schedule.eventWindow) return schedule;
+  const clocks = schedule.timeOfDay, events = schedule.when;
+  if (!clocks?.length) {
+    // A single coordinated Event phrase supplies its own positions. Its
+    // shared offset belongs to all of them. A separate daypart qualifier
+    // or a procedure elsewhere in the clause supplies no extra position.
+    // Another recurrence can supply an explicit count alongside the period.
+    if (!events || events.length < 2 || schedule.frequency === events.length ||
+        temporal.recurrenceRanges?.length !== 1) return schedule;
+    for (const selection of selections ?? []) {
+      const anchors = selection.timing?.anchors;
+      if (selection.representation !== "schedule" || selection.coordination !== "conjunction" ||
+          anchors?.length !== events.length ||
+          !anchors.every(anchor => anchor.selectedScope !== "procedure" && events.indexOf(anchor.event) >= 0)) continue;
+      const count = namedDailyEventCount(events);
+      if (count && count > 1 && count !== schedule.frequency) return dividedFrequency(schedule, count);
+    }
+    return schedule;
+  }
+  if (schedule.offset !== undefined || schedule.offsetMin !== undefined || schedule.offsetMax !== undefined) return schedule;
   // A bare daily cadence distributes over distinct selected Clock
   // positions. The same daughter may carry several coordinated times.
   // An explicitly counted cadence or local procedural limit stays intact.
-  const events = schedule.when;
   if (!events?.length) {
     if (clocks.length < 2 || clocks.length === schedule.frequency ||
         !temporal.clocks?.length || temporal.clocks.some(clock =>
@@ -5197,8 +5213,9 @@ function buildUnifiedSynsem(
     const link = { ...marker.sourceRange, coordination: marker.coordination, ...(marker.implicit ? { implicit: true as const } : {}) };
     temporal = { ...temporal, coordinationRanges: appendSourceRanges(temporal.coordinationRanges, [link]) };
   }
-  if (schedule?.frequency !== undefined && temporal && schedule.timeOfDay?.length &&
-      (schedule.timeOfDay.length > 1 || schedule.when?.length))
+  if (schedule?.frequency !== undefined && temporal &&
+      (schedule.timeOfDay?.length ? schedule.timeOfDay.length > 1 || schedule.when?.length :
+        schedule.when && schedule.when.length > 1))
     schedule = selectedDailyCadence(schedule, temporal, eventSelections);
   const instructionSupports = adjunct?.instructionSupports;
   const instructionDirectives = mergeInstructionDirectives(left.valence.instructionDirectives, right.valence.instructionDirectives);
