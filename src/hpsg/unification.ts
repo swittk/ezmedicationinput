@@ -2260,6 +2260,35 @@ function mergeConditionAntecedents(
   return result;
 }
 
+function afterSentenceBoundary(sign: HpsgSign, context: HpsgUnificationContext): boolean {
+  const before = context.sourceTokens?.[sign.span.start - 1];
+  return before?.kind === LexKind.Separator && /^[;.!?]$/u.test(before.original);
+}
+
+/** A sentence-initial Manner can select a measured administration
+ * across the same consequent marker as a conditional indication. */
+function indicatedAdministrationContent(
+  left: HpsgSign, right: HpsgSign, mother: HpsgSynsem, context: HpsgUnificationContext,
+  content: ReturnType<typeof mergeInstructionRelationContent> | undefined
+): ReturnType<typeof mergeInstructionRelationContent> | undefined {
+  const prn = left.synsem.valence.prn, range = prn?.sourceRange;
+  const dose = right.synsem.head.dose, binding = dose?.actionBinding;
+  if (!range || prn?.conditional || left.synsem.head.dose || !binding || !dose?.unit ||
+      !afterSentenceBoundary(left, context) || range.start !== left.tokens[0]?.sourceStart ||
+      mother.valence.prn?.sourceRange?.start !== range.start || mother.valence.prn.sourceRange.end !== range.end) return content;
+  const owner = binding.administration ?? binding.frame;
+  if (owner.predicate.semanticClass !== "administration" || owner.polarity === AdvicePolarity.Negate ||
+      owner.span.start < range.end) return content;
+  const inherited = content ?? mergeInstructionRelationContent(left.synsem, right.synsem);
+  const markers = inherited.instructionRelationMarkers;
+  const then = markers?.find(m => !m.implicit && m.kind === AdviceRelation.Then &&
+    range.end <= m.sourceRange.start && m.sourceRange.end <= owner.span.start);
+  if (!then || !markers) return content;
+  const remaining = markers.filter(m => m !== then);
+  return { instructionRelations: inherited.instructionRelations,
+    instructionRelationMarkers: remaining.length ? remaining : undefined };
+}
+
 /** A closed predicate owns its local delimiter. A fronted predicate may
  * additionally select an explicit Then on its actual consequent. */
 function conditionRelationContent(
@@ -2288,11 +2317,9 @@ function conditionRelationContent(
   // A PRN at the start of a new sentence selects its own consequent.
   // Inside one sentence a postposed indication can still attach to
   // the preceding directive before the explicit sequence marker.
-  const before = fronted && predicate.prnReading?.conditional
-    ? context.sourceTokens?.[conditionSign.span.start - 1] : undefined;
   const consequent = fronted ? mother.valence.instructionConditionAntecedents?.find(daughter =>
     daughter.consequentMarker && (daughter.clinicalGuard ||
-      before?.kind === LexKind.Separator && /^[;.!?]$/u.test(before.original) &&
+      afterSentenceBoundary(conditionSign, context) &&
       daughter.prnReading?.conditional && daughter.prnReading === predicate.prnReading &&
       mother.head.dose?.unit && daughter.frames.length === 1 &&
       daughter.frames[0].predicate.semanticClass === "administration") &&
@@ -9407,6 +9434,9 @@ function finalizeCombinedSynsem(
     selectedLeft.cont.instructionRelationMarkers === left.synsem.cont.instructionRelationMarkers &&
     selectedRight.cont.instructionRelationMarkers === right.synsem.cont.instructionRelationMarkers
     ? synsem.cont : undefined;
+  if (operation === "unify" && selectedLeft.valence.prn && selectedRight.head.dose &&
+      synsem.cont.instructionRelationMarkers?.length)
+    inheritedRelations = indicatedAdministrationContent(left, right, synsem, context, inheritedRelations);
   if (synsem.valence.instructionActions?.length &&
       (synsem.valence.instructionDirectives?.length || synsem.valence.instructions?.length)) {
     synsem = completeDirectiveArguments(left, right, synsem, context.sourceText, context.sourceLocale);
