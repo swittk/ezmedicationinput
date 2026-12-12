@@ -1,7 +1,7 @@
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { localAsNeededLabels } from "../locale-realization";
 import { defaultSymptomTextTranslations } from "../symptom-terminology";
-import { isCadenceArgument, selectedCadenceTimeArgument } from "./cadence-argument";
+import { isCadenceArgument, isLocalRepeatEvent, selectedCadenceTimeArgument } from "./cadence-argument";
 import { equalStructuredValues } from "../stable-structure";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
@@ -407,6 +407,8 @@ export function selectedPrnRepeatTime(action: AdviceFrame): AdviceArgument | und
   const index = action.args.indexOf(indication);
   if (index < 0) return;
   const time = action.args[index + 1];
+  if (index >= 2 && isLocalRepeatEvent(action.args[index - 1]) && isCadenceArgument(action.args[index - 2]))
+    return action.args[index - 2];
   if (index === 1 || index === 2) {
     const prior = action.args[index - 1];
     if (isElapsedRepeatReference(prior) || isCadenceArgument(prior)) return prior;
@@ -492,12 +494,20 @@ export function selectedActionAdjunctDaughters(
       ? target.valence.temporal.constraints[0] : undefined;
     const procedure = courseClaim?.owner;
     const indication = procedure && bindings.get(procedure)?.localPrn;
+    // A recurrence and its restricting Event can already be the
+    // selected arguments of Repeat, outside the medication schedule.
+    const timed = duration && !prn && !references?.length && !cadences && !clocks && !constraints?.length &&
+      !target.head.schedule && target.valence.instructionActions?.length === 1 &&
+      !adjunct.valence.instructionActions?.length ? target.valence.instructionActions[0] : undefined;
+    const eventCourse = timed?.predicate.semanticClass === "repeat" && timed.force === AdviceForce.Sequence &&
+      !timed.modality && !timed.polarity && timed.args.some(isCadenceArgument) &&
+      timed.args.some(isLocalRepeatEvent) ? timed : undefined;
     const localCourse = courseClaim && procedure && indication?.span &&
       procedure.args.indexOf(indication) >= 0 && courseClaim.selectedScope === "procedure" &&
       courseClaim.argument && procedure.args.indexOf(courseClaim.argument) >= 0 &&
       (indication.span.end === procedure.span.end && courseClaim.sourceRange.end <= indication.span.start ||
        courseClaim.sourceRange.end === procedure.span.end && indication.span.end <= courseClaim.sourceRange.start) &&
-      courseClaim.value.period !== undefined && courseClaim.value.periodUnit !== undefined ? procedure : undefined;
+      courseClaim.value.period !== undefined && courseClaim.value.periodUnit !== undefined ? procedure : eventCourse;
     const bound = (references?.length || localCourse) && duration?.kind === "duration" && !duration.selectedScope && !duration.followsCourse &&
       !duration.phaseOrigin && !duration.treatmentOrigin && duration.relation === AdviceRelation.For &&
       schedule?.duration !== undefined && schedule.durationUnit !== undefined &&
@@ -592,7 +602,7 @@ export function selectedActionAdjunctDaughters(
       if (bound && owner.args.some(argument => argument.role === AdviceArgumentRole.Duration)) return undefined;
       const boundary = bound?.sourceRange ?? clocks!.sourceRange;
       const origin = selectedActionOrigin(owner);
-      const ownsCadence = cadences?.some(range => range.end <= boundary.start) ||
+      const ownsCadence = owner === eventCourse || cadences?.some(range => range.end <= boundary.start) ||
         target.valence.temporal?.constraints?.some(value => value.owner &&
           selectedActionOrigin(value.owner) === origin && value.selectedScope === "procedure" &&
           value.sourceRange.end === owner.span.end && value.value.period !== undefined &&
@@ -4310,7 +4320,14 @@ export function bindSelectedActionEvents(
     }
     // Completion can remove a provisional Material row from the Event. The
     // selected reading still supplies the ownership proof for removing that row.
-    if (boundMaterialComplement(bound, reading)) {
+    // The selected local indication and cadence belong to this
+    // Repeat. Its exact Event argument already fills the Time slot
+    // on the action and cannot also instruct the administration.
+    const localTime = bound.predicate.semanticClass === "repeat" && event.instruction?.attachment === "administration" &&
+      !event.instruction.coding && !event.instruction.i18n && boundReading.arguments?.length === 1 &&
+      isLocalRepeatEvent(boundReading.arguments[0]) && bound.args.indexOf(boundReading.arguments[0]) >= 0 &&
+      selectedPrnRepeatTime(bound);
+    if (localTime || boundMaterialComplement(bound, reading)) {
       if (event.instruction) rows = removeSelectedInstruction(rows, event.instruction);
       const completed = completeBoundEvent(bound, boundReading, false);
       if (completed !== reading) selectedEvents = replaceSelectedEvent(selectedEvents, reading, completed, changes);

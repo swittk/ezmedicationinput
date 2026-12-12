@@ -3617,6 +3617,9 @@ function selectedActionCalendarDaughters(
       schedule.sourceRanges[0].start === anchor.sourceRange.start && schedule.sourceRanges[0].end === anchor.sourceRange.end &&
       Object.keys(schedule).every(key => key === "when" || key === "sourceRanges" || key === "attachmentClass") &&
       context.sourceText ? bareEventTime(anchor, context.sourceText) : undefined;
+    // A local predicate can be the last constituent of the very
+    // action whose cadence is about to select a point restriction.
+    const pointGuard = temporal?.clocks?.length || eventPoint ? postposedActionCondition(target) : undefined;
     const edge = schedule && Boolean(weekdays || schedule.boundsStart || schedule.boundsEnd ||
       schedule.calendarEvents?.length || temporal?.clocks?.length || eventPoint) ? target.valence.instructionActions?.find(frame =>
       frame.polarity === AdvicePolarity.Negate
@@ -3624,7 +3627,9 @@ function selectedActionCalendarDaughters(
           frame.span.end === targetSign.tokens[targetSign.tokens.length - 2]?.sourceEnd) &&
           frame.args.some(isCadenceArgument) && target.valence.instructionDirectives?.some(d =>
             d.frame === frame && !d.dependent && d.activityForm !== "nonfinite")
-        : (temporal?.clocks?.length || eventPoint) && frame.span.end === last.sourceEnd && timedNominalRepeat(frame)) : undefined;
+        : (temporal?.clocks?.length || eventPoint) && (frame.span.end === last.sourceEnd ||
+          pointGuard?.sourceEnd === last.sourceEnd) && (timedNominalRepeat(frame) ||
+          pointGuard && frame.predicate.semanticClass === "repeat" && frame.args.some(isCadenceArgument))) : undefined;
     // A calendar and its own exact clock restrict the same occurrences.
     // Their calendar must close before either is made a dose selector.
     const clock = edge && temporal?.clocks?.length === 1 ? temporal.clocks[0] : undefined;
@@ -3685,7 +3690,7 @@ function selectedActionCalendarDaughters(
     // The selected event marker belongs with its weekday nominal.
     // A separate medication may receive the closed restriction but
     // cannot collect the marker or compose through the open calendar.
-    if (restricted && (restricted.span.end < last.sourceEnd ||
+    if (restricted && (restricted.span.end < last.sourceEnd && pointGuard?.sourceEnd !== last.sourceEnd ||
         target.head.dose && target.head.dose.attachmentClass !== "procedure")) return null;
     const members = target.valence.instructionWithholding?.map(member =>
       selectWithholdingTarget(member, target.valence.instructionActions, true))
@@ -3696,7 +3701,7 @@ function selectedActionCalendarDaughters(
     const occurrences = selectedActionOccurrences(actions);
     let action: AdviceFrame | undefined;
     const nominal = recurrence && !member && nominalRepeatTarget(target);
-    const localObject = elapsed && timedObject || point && restricted && timedNominalRepeat(restricted) && restricted ||
+    const localObject = elapsed && timedObject || point && restricted && restricted.predicate.semanticClass === "repeat" && restricted ||
       nominal && localRepeatNominal(nominal, targetSign, context) && nominal;
     const independent = timeRange && !member && (localObject || independentNominalDirective(target, context.options));
     const guard = timeRange ? postposedActionCondition(target, !!elapsed) : undefined;
@@ -3996,6 +4001,9 @@ function selectedActionCalendarDaughters(
               lexicalCategory: "instruction" as const,
               spans: [{ ...frame.span, text: frame.sourceText }]
             }] };
+          // The lexical Event row is shared with its own selected
+          // daughter. Preserve that identity when its frame stays local.
+          if (frames.length === 1 && frames[0] === value.frames[0]) return value;
           return { ...value, frames };
         }) } },
       calendar: timeRange || restricted && !measured
@@ -6777,9 +6785,8 @@ function sharedDirectiveConditionSynsem(
   return result;
 }
 
-/** A fronted condition selects an occurrence, not the width of its
- * lexical head. When that same occurrence closes its own trailing
- * Activity, advance both scope carriers to the completed argument. */
+/** The selected occurrence can close its own trailing Activity or
+ * a guarded Repeat's Event. Both scope carriers follow the argument. */
 function extendGuardedEvent(synsem: HpsgSynsem, context: HpsgUnificationContext): HpsgSynsem {
   const actions = synsem.valence.instructionActions;
   const scopes = synsem.cont.scopedAdministrations;
@@ -6789,8 +6796,12 @@ function extendGuardedEvent(synsem: HpsgSynsem, context: HpsgUnificationContext)
   let result = synsem;
   for (const scope of scopes) {
     const condition = scope.condition;
-    if (scope.head.dose || condition.targetRanges || condition.frames.length !== 1 ||
-        condition.sourceEnd > condition.targetStart || condition.boundWithholdingActions?.length) continue;
+    if (condition.targetRanges || condition.frames.length !== 1 || condition.boundWithholdingActions?.length) continue;
+    const postposed = condition.sourceEnd > condition.targetStart;
+    // A local Repeat can retain the measure from its selected nominal.
+    // The guarded action already owns a cadence, even in that reading.
+    if (postposed ? !predicateSelectsRepeat(condition.frames[0], condition) ||
+        !condition.frames[0].args.some(isCadenceArgument) : scope.head.dose) continue;
     const frame = occurrences.current(condition.frames[0]);
     if (!frame || frame.span.start < condition.targetStart || frame.span.start >= condition.targetEnd ||
         frame.span.end <= condition.targetEnd) continue;
@@ -6798,12 +6809,14 @@ function extendGuardedEvent(synsem: HpsgSynsem, context: HpsgUnificationContext)
     for (const event of events) {
       let local = event.owner === frame && Boolean(event.arguments?.length);
       if (local) for (const arg of event.arguments!) {
-        if (arg.role !== AdviceArgumentRole.Activity || frame.args.indexOf(arg) < 0) {
+        if ((postposed ? !isLocalRepeatEvent(arg) : arg.role !== AdviceArgumentRole.Activity) ||
+            frame.args.indexOf(arg) < 0) {
           local = false;
           break;
         }
       }
-      if (local && event.source.start >= condition.targetEnd && event.source.end === frame.span.end)
+      if (local && event.source.start >= condition.targetEnd && event.source.end === frame.span.end &&
+          (!postposed || condition.sourceEnd <= event.source.start))
         completes = true;
       if (event.timing) {
         if (!local || event.representation !== "instruction") separateTiming = true;
@@ -6815,9 +6828,9 @@ function extendGuardedEvent(synsem: HpsgSynsem, context: HpsgUnificationContext)
       !value.alternative && !value.clinicalGuard && value.predicate === condition.predicate &&
       value.sourceStart === condition.sourceStart && value.sourceEnd === condition.sourceEnd &&
       value.targetStart === condition.targetStart && value.targetEnd === condition.targetEnd);
-    if (!antecedent) continue;
+    if (!antecedent || postposed && !antecedent.prnReading) continue;
     const targetEnd = frame.span.end, frames = [frame];
-    const fullText = context.sourceText(condition.sourceStart, targetEnd);
+    const fullText = context.sourceText(postposed ? condition.targetStart : condition.sourceStart, targetEnd);
     const expanded = { ...condition, frames, targetEnd, fullText };
     const closed = { ...antecedent, frames, targetEnd };
     const predicate = CONDITION_PREDICATE_SIGNS.get(antecedent);
@@ -8251,7 +8264,9 @@ function procedureCalendarOperands(left: HpsgSynsem, right: HpsgSynsem): boolean
   const restriction = clock || schedule?.boundsStart || schedule?.boundsEnd || schedule?.calendarEvents?.length;
   const point = clock || right.valence.temporal?.eventAnchors?.[0]?.bare;
   return Boolean((restriction || point) && left.valence.instructionActions?.some(frame =>
-    restriction && frame.polarity === AdvicePolarity.Negate || point && timedNominalRepeat(frame)));
+    restriction && frame.polarity === AdvicePolarity.Negate || point &&
+      (timedNominalRepeat(frame) || frame.predicate.semanticClass === "repeat" && frame.args.some(isCadenceArgument) &&
+        postposedActionCondition(left))));
 }
 
 /** Required typed operand classes of the existing schedule refinement constructors. */
@@ -8269,7 +8284,8 @@ function hasScheduleRefinementOperands(left: HpsgSynsem, right: HpsgSynsem): boo
 function hasActionAdjunctOperands(left: HpsgSynsem, right: HpsgSynsem): boolean {
   const a = left.valence, b = right.valence;
   return Boolean(a.prn || b.prn || a.temporal?.constraints?.length || b.temporal?.constraints?.length ||
-    a.instructionActions?.length && b.temporal?.independentCadence ||
+    a.instructionActions?.length && (b.temporal?.independentCadence || b.temporal?.durations?.length &&
+      a.instructionActions[0].predicate.semanticClass === "repeat") ||
     a.instructionReferences?.length && (b.temporal?.recurrenceRanges?.length || b.temporal?.durations?.length || b.temporal?.clocks?.length) ||
     b.instructionReferences?.length && (a.temporal?.recurrenceRanges?.length || a.temporal?.durations?.length || a.temporal?.clocks?.length));
 }
@@ -9565,15 +9581,33 @@ function finalizeCombinedSynsem(
     const guardedCadence = guardedRepeat && owner.args.some(isCadenceArgument);
     const nominalCadence = timedNominalRepeat(owner);
     const nominalTime = nominalCadence || temporal?.recurrenceRanges?.length && ownsObjectCadence(owner, left, right, context);
-    // An Event following the direct nominal cannot pass the recurrence
-    // between them to another administration.
-    if (nominalTime && temporal?.recurrenceRanges?.length &&
-        temporal.recurrenceRanges.some(range => directRepeatNominal(owner)!.span!.end <= range.start &&
-          range.end <= owner.span.end && !owner.args.some(arg => arg.span &&
-            arg.span.start <= range.start && range.end <= arg.span.end))) return undefined;
-    if (nominalCadence && temporal?.clocks?.some(clock => !clock.owner && !clock.relation &&
-        owner.span.end <= clock.sourceRange.start && context.sourceText?.(owner.span.end, clock.sourceRange.start).trim() === ""))
-      return undefined;
+    // A recurrence between the selected nominal or indication and
+    // its own Event cannot also schedule an earlier medication.
+    if (temporal?.recurrenceRanges?.length) {
+      const complement = nominalTime ? directRepeatNominal(owner) : modalRepeat(owner) &&
+        owner.args.find(arg => arg.role === AdviceArgumentRole.Manner);
+      if (complement && complement.span && temporal.recurrenceRanges.some(range =>
+          complement.span!.end <= range.start && range.end <= owner.span.end &&
+          !owner.args.some(arg => arg.span && arg.span.start <= range.start && range.end <= arg.span.end)))
+        return undefined;
+    }
+    if ((nominalCadence || guardedCadence) && temporal?.clocks?.length) {
+      const guard = synsem.cont.scopedAdministrations?.find(scope =>
+        predicateSelectsRepeat(owner, scope.condition))?.condition;
+      const end = guard?.sourceEnd ?? owner.span.end;
+      if (temporal.clocks.some(clock => !clock.owner && !clock.relation && end <= clock.sourceRange.start &&
+          context.sourceText?.(end, clock.sourceRange.start).trim() === "")) return undefined;
+    }
+    // A selected local indication cannot pass the next Event out
+    // to the prescription, nor can an adjacent PRN qualify that
+    // prescription after the Repeat has selected both its Times.
+    if ((nominalCadence || indicatedTime && isCadenceArgument(indicatedTime)) && synsem.cont.eventSelections?.some(event =>
+        !event.owner && event.representation === "schedule" && owner.span.end <= event.source.start &&
+        context.sourceText?.(owner.span.end, event.source.start).trim() === "")) return undefined;
+    const adjacentPrn = synsem.valence.prn;
+    if (nominalCadence && adjacentPrn?.instructionArguments?.length && adjacentPrn.sourceRange &&
+        owner.args.some(isLocalRepeatEvent) && owner.span.end <= adjacentPrn.sourceRange.start &&
+        context.sourceText?.(owner.span.end, adjacentPrn.sourceRange.start).trim() === "") return undefined;
     const dependentRepeat = nominalTime || indicatedTime || guardedCadence || owner.predicate.semanticClass === "repeat" &&
       (!owner.args.length || owner.args.length === 1 && isCadenceArgument(owner.args[0]) ||
         repeatObject(owner.args[0]) || owner.args[0].role === AdviceArgumentRole.Amount) &&
