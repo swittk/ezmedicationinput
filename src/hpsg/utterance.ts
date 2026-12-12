@@ -8276,7 +8276,9 @@ function measuredManipulationTarget(
   let recipient: number | undefined;
   for (let i = from; i <= to; i++) {
     const dose = members[i].synsem.head.dose;
-    if (!dose || dose.attachmentClass === "procedure" || members[i].phase !== members[from].phase) return undefined;
+    // The measured nominal identifies a recipient across a change of
+    // schedule. A different phase cannot license a mismatched Amount.
+    if (!dose || dose.attachmentClass === "procedure") return undefined;
     const match = sameScalarTargetDose(argument.quantity, dose);
     if (match === undefined || match && recipient !== undefined) return undefined;
     if (match) recipient = i;
