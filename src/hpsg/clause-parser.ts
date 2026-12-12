@@ -1,3 +1,4 @@
+import { measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalDaughterDomains } from "./clinical-daughter-domains";
 import { procedureSequenceDomains } from "./procedure-sequence-domains";
 import { guardedDirectiveDomains } from "./guarded-directive-domains";
@@ -3434,6 +3435,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (measured) return measured;
     }
     if (canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)) {
+      const phases = measuredPhaseDomains(context, starts, UTTERANCE_RULE);
+      if (phases) return phases;
       const calendar = calendarPositionDomains(context, starts, UTTERANCE_RULE);
       if (calendar) return calendar;
       const sequence = procedureSequenceDomains(context, starts, UNIFY_ADJACENT);
@@ -3451,6 +3454,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   stagedDirectiveDomains(context, starts) {
     // closedCoverage already proved the selected native source membership.
+    if (context.clinicalCache.explicitPhaseSequence && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)) {
+      const phases = measuredPhaseDomains(context, starts);
+      if (phases) return phases;
+    }
     const certificate = experimentalCoordinationCuts.get(context);
     const membership = certificate?.membership;
     if (!membership) {

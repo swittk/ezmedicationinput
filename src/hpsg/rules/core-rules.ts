@@ -2515,6 +2515,7 @@ export function connectorLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       score: 0
     })] : [];
     const sequenceRelation = sequenceTokens && getUniqueAdviceRelationByGrammarFeature("defaultSequenceRelation");
+    if (sequence || sequenceRelation) context.clinicalCache.explicitPhaseSequence = true;
     if (sequenceTokens && sequenceRelation) {
       const selected = emptySynsem();
       selected.cont.instructionRelationMarkers = [{
