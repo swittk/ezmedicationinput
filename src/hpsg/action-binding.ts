@@ -8,7 +8,7 @@ import { scopeOpaqueDirectiveInstruction } from "./action-directives";
 import { defaultAccompanimentWording, realizeSelectedInstructionAction } from "../instruction-graph";
 import { getInstructionActionLocaleAdapter, hasRegisteredInstructionActionWording } from "../instruction-action-locale-adapter";
 import { hasRegisteredAdviceWording } from "../advice-locale-adapter";
-import { getMedicationInstructionConcept, isReciprocalManner, isElapsedRepeatReference, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
+import { getMedicationInstructionConcept, isReciprocalManner, repeatObject, isElapsedRepeatReference, isMedicationDosageFormConcept } from "../instruction-concept-terminology";
 import { composedAdviceCodingDefinition, composedCodedAdviceActions, hasAdviceArgumentFacts,
   isStockAdditionalInstructionWording, registeredMedicationMaterialReference, selectAdditionalInstructionFromFrames } from "../advice";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventTiming } from "../types";
@@ -296,7 +296,8 @@ export function repeatIndicationBeforeCadence(target: HpsgSynsem, action: Advice
   const local = bindings.get(action)?.localPrn;
   if (local?.span && action.args.indexOf(local) >= 0) {
     const end = local.span.end;
-    return !!(temporal?.independentCadence && temporal.recurrenceRanges?.some(time => end <= time.start));
+    return !!(target.valence.relativeInterval && end <= target.valence.relativeInterval.sourceRange.start ||
+      temporal?.independentCadence && temporal.recurrenceRanges?.some(time => end <= time.start));
   }
   // An unframed predicate can select the direct nominal before
   // Repeat takes it as Object. The same range cannot license a
@@ -313,9 +314,22 @@ export function repeatIndicationBeforeCadence(target: HpsgSynsem, action: Advice
   return !!(span && prn.enabled && !prn.conditional && (action.args[0]?.span?.end ?? action.span.end) <= span.start &&
     prn.instructionArguments?.some(argument => argument.role === AdviceArgumentRole.Manner &&
       argument.span?.start === span.start && argument.span.end === span.end) &&
-    (temporal?.independentCadence && temporal.recurrenceRanges?.some(time => span.end <= time.start) ||
+    (interval && (span.end <= interval.sourceRange.start || interval.sourceRange.end <= span.start) ||
+      action.args.some(arg => isElapsedRepeatReference(arg) && arg.span?.end === action.span.end &&
+        action.span.end <= span.start) ||
+      temporal?.independentCadence && temporal.recurrenceRanges?.some(time => span.end <= time.start) ||
       action.args.some(argument => argument.role === AdviceArgumentRole.Time &&
         argument.span && span.end <= argument.span.start)));
+}
+
+/** The actual indication closes this Repeat before its elapsed
+ * complement. A generic Manner cannot license that complement. */
+export function indicatedRepeatHead(frame?: AdviceFrame): AdviceFrame | undefined {
+  if (frame?.predicate.semanticClass !== "repeat") return;
+  const indication = bindings.get(frame)?.localPrn;
+  if (indication?.span?.end === frame.span.end && frame.args[frame.args.length - 1] === indication &&
+      (frame.args.length === 1 || frame.args.length === 2 &&
+        (repeatObject(frame.args[0]) || frame.args[0].role === AdviceArgumentRole.Amount))) return frame;
 }
 
 /** A local indication and a cadence selected by the very same Repeat.
@@ -324,9 +338,14 @@ export function selectedPrnRepeatTime(action: AdviceFrame): AdviceArgument | und
   if (action.predicate.semanticClass !== "repeat") return;
   const indication = bindings.get(action)?.localPrn;
   if (!indication) return;
-  const first = action.args[0] === indication ? 0 : 1;
-  const time = action.args[first + 1];
-  if (action.args[first] === indication && time && isCadenceArgument(time)) return time;
+  const index = action.args.indexOf(indication);
+  if (index < 0) return;
+  const time = action.args[index + 1];
+  if (index === 1 || index === 2) {
+    const prior = action.args[index - 1];
+    if (isElapsedRepeatReference(prior)) return prior;
+  }
+  if (index <= 1 && time && (isCadenceArgument(time) || isElapsedRepeatReference(time))) return time;
 }
 
 /** Two explicitly disjoined Repeat predicates can contrast intervals.
@@ -421,10 +440,10 @@ export function selectedActionAdjunctDaughters(
     }
     if (!owner || selectedActionAttachment(owner, target.head.dose, target.head.method) !== "procedure")
       return undefined;
-    // A positive procedure or permissive Repeat can localize a complete
-    // indication. Preserve the authored manner on warnings.
-    const localNeed = references?.length || owner.polarity !== AdvicePolarity.Negate &&
-      (!owner.modality || owner.predicate.semanticClass === "repeat");
+    // A Repeat can retain a lexical PRN even under negation. This
+    // selects its local adjunct without authorizing a medication dose.
+    const localNeed = references?.length || owner.predicate.semanticClass === "repeat" ||
+      owner.polarity !== AdvicePolarity.Negate && !owner.modality;
     if (localNeed && prn?.enabled && !prn.conditional) for (let i = 0; i < arguments_.length; i++) {
       const argument = arguments_[i];
       // A PRN can be localized only when its entire reason is known.
@@ -444,12 +463,13 @@ export function selectedActionAdjunctDaughters(
     // the administered dose. It cannot be a second Time on the procedure.
     if (owner.predicate.semanticClass === "repeat" && owner.polarity !== AdvicePolarity.Negate &&
         owner.args.length && constraints?.some(value => !value.owner &&
-          (value.value.countMax !== undefined && owner.args.length === 1 || value.occurrenceScope === "medication" ||
+          (value.value.countMax !== undefined && (owner.args.length === 1 || selectedPrnRepeatTime(owner)) ||
+           value.occurrenceScope === "medication" ||
            value.occurrenceScope === "generic" && owner.args.length === 2 &&
            owner.span.end <= value.sourceRange.start &&
            (owner.args[0].role === AdviceArgumentRole.Amount && owner.args[0].quantity?.unit ||
             owner.args[0].role === AdviceArgumentRole.Object && !hasAdviceArgumentFacts(owner.args[0]))))) {
-      const time = owner.args[owner.args.length - 1];
+      const time = selectedPrnRepeatTime(owner) ?? owner.args[owner.args.length - 1];
       if (isElapsedRepeatReference(time) || isCadenceArgument(time)) return undefined;
     }
     // A reference makes this measured Action dependent on another actual

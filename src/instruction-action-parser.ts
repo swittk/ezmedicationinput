@@ -6757,7 +6757,34 @@ export function instructionActionLexicalCandidates(
       ? medicationConditionLexicalFeatures(options?.locale).calendar.startCue : undefined;
     let courseDurationEnd = argumentStart;
     let cadenceBoundary: number | undefined;
+    let repeatNeed: number | undefined, repeatIntervalEnd: number | undefined;
     if (!wholeNominal) for (let index = argumentStart; index < end; index++) {
+      // An explicit PRN and an elapsed complement select distinct
+      // arguments of Repeat, in either order. The full registered
+      // nominal retains lexical priority over an internal lead.
+      if (definition.semanticClass === "repeat") {
+        const lower = key(parts[index]);
+        if (!PRN_STANDALONE_REASON_LEADS.has(lower) && isExplicitPrnClauseLead(parts, index)) {
+          if (repeatIntervalEnd === index) {
+            end = index;
+            break;
+          }
+          repeatNeed = index;
+        }
+        const relation = resolveActionRelationSurface(lower, ["temporal"]);
+        if (relation === AdviceRelation.After || relation === AdviceRelation.In) {
+          const duration = clinicalDurationAt({ tokens: parts, options, limit: end }, index + 1, true);
+          if (duration && duration.maximum === undefined && !duration.comparator) {
+            if (repeatNeed !== undefined && repeatNeed < index &&
+                !(options?.instructionConceptMap && resolveMedicationInstructionConcept(
+                  canonicalTokenRange(parts, argumentStart, index), options))) {
+              end = repeatNeed;
+              break;
+            }
+            repeatIntervalEnd = duration.end;
+          }
+        }
+      }
       if (definition.argumentParser === "container-activity" && index > argumentStart &&
           key(parts[index]) === "," && index + 1 < end && !actionArgumentRelation(key(parts[index + 1]))) {
         const next = relationIndex(parts, index + 1, end, options);

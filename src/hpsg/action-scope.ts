@@ -356,7 +356,8 @@ export function selectedReviewOnlyFollowUp(
     const modal = modalRepeat(action);
     if (!modal && action.force !== AdviceForce.Sequence) continue;
     const prnTime = selectedPrnRepeatTime(action);
-    if (prnTime && (action.args[1] === prnTime || action.args[0].role === AdviceArgumentRole.Amount ||
+    if (prnTime && (action.args[0] === prnTime || action.args[1] === prnTime && action.args[0].role === AdviceArgumentRole.Manner ||
+        action.args[0].role === AdviceArgumentRole.Amount ||
         repeatMedicationReference(action.args[0]))) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
       if (prior && prior.end <= action.span.start) return true;

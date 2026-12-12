@@ -283,6 +283,11 @@ function startsDosageSiteComplement(context: HpsgClauseContext, start: number): 
 /** A timed adjunct need not be preceded by an indication. Its complete
  * temporal complement keeps the governor with the Event or Clock. */
 function prnTimeAt(context: HpsgClauseContext, cursor: number, lower: string, hasReason: boolean): boolean {
+  // A measured relative interval keeps its governor. Neither the
+  // governor nor its number can be part of an open indication.
+  const relation = resolveActionRelationSurface(lower, ["temporal"]);
+  if ((relation === AdviceRelation.In || relation === AdviceRelation.After) &&
+      clinicalDurationAt(context, cursor + 1, true)) return true;
   if ((hasReason || CLOCK_LEAD_TOKENS.has(lower) || MEAL_RELATION_BY_TOKEN.has(lower) ||
       context.tokens[cursor].kind === LexKind.Number) && isScheduleLead(context, cursor)) return true;
   if (MEAL_RELATION_BY_TOKEN.has(lower) &&

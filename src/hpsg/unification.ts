@@ -19,7 +19,7 @@ import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, complet
 import { selectedActionLink, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { endsInImmediateDoseGuard, ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
-import { detachedVerbalTreatmentSite, prnRepeatChoice, repeatIndicationBeforeCadence, selectedPrnRepeatTime, intrinsicActionDirective, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
+import { detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationBeforeCadence, selectedPrnRepeatTime, intrinsicActionDirective, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
 import { sameBodySiteSpatialRelation as sameSpatialRelation } from "../body-site-spatial";
 import { registeredMedicationMaterialReference, hasAdviceArgumentFacts, preservesAdviceFrameFacts, boundAdviceMaterialReferenceArguments, repeatedMedicationMaterial, matchComposedAdviceCodings, composedCodedAdviceActions, realizeAdviceFramesText } from "../advice";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -3247,11 +3247,16 @@ function postposedActionCondition(target: HpsgSynsem): HpsgClosedInstructionCond
  * cannot also discharge it as an administration offset. */
 function guardedActionOwnsInterval(synsem: HpsgSynsem, context: HpsgUnificationContext): boolean {
   const { instructionActions: actions, instructionConditionAntecedents: guards, temporal } = synsem.valence;
-  if (!actions?.length || !guards?.length || !temporal?.durations?.length || !context.sourceText) return false;
+  if (!actions?.length || !temporal?.durations?.length || !context.sourceText) return false;
   for (const duration of temporal.durations) {
     if (duration.kind !== "relative-interval" || duration.treatmentOrigin || duration.phaseOrigin ||
         duration.relation !== AdviceRelation.After && duration.relation !== AdviceRelation.In) continue;
     const { start, end } = duration.sourceRange;
+    for (const action of actions) {
+      if (indicatedRepeatHead(action) && action.span.end <= start &&
+          !context.sourceText(action.span.end, start).trim()) return true;
+    }
+    if (!guards) continue;
     for (const guard of guards) {
       if (!guard.prnReading || guard.alternative || guard.frames.length > 1 ||
           guard.sourceEnd > start || context.sourceText(guard.sourceEnd, start).trim()) continue;
@@ -3341,8 +3346,10 @@ function selectedActionCalendarDaughters(
     // consume an anchored course or a composite medication schedule.
     const interval = calendar.valence.relativeInterval;
     const measure = schedule?.relativeAdministrationInterval;
+    const indicated = interval && target.valence.instructionActions?.length === 1
+      ? indicatedRepeatHead(target.valence.instructionActions[0]) : undefined;
     const elapsed = interval && measure && !recurrence && !constraints?.length && !adjunct &&
-      targetSign.span.end === calendarSign.span.start && postposedActionCondition(target) &&
+      targetSign.span.end === calendarSign.span.start && (indicated || postposedActionCondition(target)) &&
       (interval.relation === AdviceRelation.After || interval.relation === AdviceRelation.In) &&
       temporal?.durations?.length === 1 && temporal.durations[0].kind === "relative-interval" &&
       !temporal.durations[0].treatmentOrigin && !temporal.durations[0].phaseOrigin &&
@@ -3377,6 +3384,8 @@ function selectedActionCalendarDaughters(
         : occurrences.current(member.frame) ?? (predecessor && occurrences.current(predecessor));
     } else if (independent) {
       action = independent;
+    } else if (elapsed && indicated) {
+      action = indicated;
     } else if (guard && actions[0].polarity !== AdvicePolarity.Negate || timeRange && modalRepeat(actions[actions.length - 1])) {
       action = actions[actions.length - 1];
       // The direct nominal and a following recurrence fill different
@@ -3429,7 +3438,7 @@ function selectedActionCalendarDaughters(
       action.span.start <= token.sourceStart && token.sourceEnd <= action.span.end ||
       guard && guard.sourceStart <= token.sourceStart && token.sourceEnd <= guard.sourceEnd);
     if (timeRange) {
-      if (!guard && !independent && (!member || member.requiresNegation) && action.polarity !== AdvicePolarity.Negate && !modalRepeat(action) ||
+      if (!guard && !indicated && !independent && (!member || member.requiresNegation) && action.polarity !== AdvicePolarity.Negate && !modalRepeat(action) ||
           (guard?.sourceEnd ?? action.span.end) !== targetSign.tokens[targetSign.tokens.length - 1]?.sourceEnd ||
           !tokens.every(token => timeRange.start <= token.sourceStart && token.sourceEnd <= timeRange.end ||
             duration && duration.start <= token.sourceStart && token.sourceEnd <= duration.end)) return undefined;
@@ -3560,7 +3569,7 @@ function selectedActionCalendarDaughters(
       ...(elapsed ? { relation: elapsed.relation } : {}), args, span: source,
       sourceText: selectedSourceText });
     const modal = timeRange && modalRepeat(frame);
-    if ((modal || guard) && action.args.length)
+    if ((modal || guard || indicated) && action.args.length)
       frame = selectedRepeatAmount(frame, targetSign, context, argument) ?? frame;
     if (guard) target = extendActionCondition(target, guard, frame);
     const replace = (value: AdviceFrame) => occurrences.current(value) === action ? frame : value;
@@ -7902,7 +7911,7 @@ function prepareComplexCombineDaughters(
   const wcLeft = recurringProcedure?.left ?? recLeft;
   const wcRight = recurringProcedure?.right ?? recRight;
   const withholdingCalendar = operation === "unify" &&
-      (wcRight.valence.relativeInterval && postposedActionCondition(wcLeft) ||
+      (wcRight.valence.relativeInterval && (postposedActionCondition(wcLeft) || indicatedRepeatHead(wcLeft.valence.instructionActions?.[0])) ||
        wcRight.valence.temporal?.independentCadence && selectsActionCadence(wcLeft, context.options) ||
        wcLeft.valence.temporal?.constraints?.length || wcRight.valence.temporal?.constraints?.length ||
        wcLeft.cont.clinicalAdjunct?.calendarDayCondition || wcRight.cont.clinicalAdjunct?.calendarDayCondition)
@@ -7957,7 +7966,7 @@ function prepareCombineDaughters(
       ls.valence.instructionCoordinations?.length || rs.valence.instructionCoordinations?.length ||
       ls.valence.instructionActions?.length && rs.valence.instructionActions?.length ||
       hasActionAdjunctOperands(ls, rs) ||
-      rs.valence.relativeInterval && postposedActionCondition(ls) ||
+      rs.valence.relativeInterval && (postposedActionCondition(ls) || indicatedRepeatHead(ls.valence.instructionActions?.[0])) ||
       rs.valence.temporal?.independentCadence && selectsActionCadence(ls, context.options) ||
       ls.valence.instructionActions?.length && rs.cont.clinicalAdjunct?.calendarDayCondition ||
       rs.valence.instructionActions?.length && ls.cont.clinicalAdjunct?.calendarDayCondition ||
@@ -8352,6 +8361,21 @@ function finalizeCombinedSynsem(
   if (synsem.cont.scopedAdministrations?.length && synsem.cont.eventSelections?.length)
     synsem = extendGuardedEvent(synsem, context);
   const retained = synsem.valence.instructionActions;
+  // An explicit indication attached immediately before or after
+  // the Repeat's interval cannot also qualify another administration.
+  const source = context.sourceText;
+  if (retained?.length && synsem.valence.prn?.instructionArguments?.length &&
+      synsem.valence.prn.sourceRange && source) {
+    const span = synsem.valence.prn.sourceRange;
+    for (const action of retained) {
+      if (action.predicate.semanticClass !== "repeat" || action.span.end > span.start ||
+          source(action.span.end, span.start).trim()) continue;
+      if (action.args.some(arg => isElapsedRepeatReference(arg) && arg.span?.end === action.span.end) ||
+          synsem.valence.temporal?.durations?.some(duration => duration.kind === "relative-interval" &&
+            !duration.treatmentOrigin && !duration.phaseOrigin && span.end <= duration.sourceRange.start &&
+            source(span.end, duration.sourceRange.start).trim() === "")) return undefined;
+    }
+  }
   if (synsem.head.schedule?.relativeAdministrationInterval && guardedActionOwnsInterval(synsem, context))
     return undefined;
   if (retained?.length === 1 && !synsem.head.method && synsem.head.dose &&
