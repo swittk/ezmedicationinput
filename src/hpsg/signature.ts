@@ -500,6 +500,9 @@ export interface HpsgInstructionConditionDaughter {
   symptomOnset?: true;
   /** Intrinsic PRN lookup reading; the actual target mother licenses execution. */
   prnReading?: HpsgPrnFeature;
+  /** An unresolved atom can also contain a need and a complete
+   * Duration. A timed Repeat before a procedural consequent selects it. */
+  needCourseCandidate?: TextRange;
   /** A complete duration outside this need predicate, pending an actual course owner. */
   followingCourse?: TextRange;
   /** Lexical form of the selected indication, including coordinated nominal ellipsis. */

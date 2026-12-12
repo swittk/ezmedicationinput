@@ -8485,8 +8485,8 @@ function blockedByPreposedGuardBoundary(left: HpsgSign, right: HpsgSign, synsem:
     // qualifies the Repeat. Its own following course may intervene.
     // A new sentence or another action can introduce a fresh condition.
     if (antecedent.consequentMarker && !antecedent.alternative && antecedent.sourceEnd <= antecedent.targetStart &&
-        antecedent.frames.length === 1 && antecedent.predicate && "conceptId" in antecedent.predicate &&
-        antecedent.predicate.conceptId === "needed") {
+        antecedent.frames.length === 1 && (antecedent.needCourseCandidate ||
+          antecedent.predicate && "conceptId" in antecedent.predicate && antecedent.predicate.conceptId === "needed")) {
       occurrences ??= selectedActionOccurrences(actions);
       const index = occurrences.get(antecedent.frames[0]);
       if (index !== undefined && index > 0 && procedureOperand(synsem, actions[index])) {

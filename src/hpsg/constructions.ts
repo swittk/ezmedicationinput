@@ -1151,11 +1151,6 @@ function guardPredicateConstituent(
         resolveMedicationInstructionConcept(members[0].original, context.options)?.code === "needed") {
       const head = actionMatchAt(members, 1, context.options);
       if (head?.definition.semanticClass === "repeat" && head.length + 1 === members.length) return undefined;
-      // The complete course is an independent temporal daughter.
-      // Its measure cannot extend the need into an unknown state.
-      const duration = durationNominalAt(members, 1);
-      if (duration?.synsem.head.schedule?.duration &&
-          duration.tokens[duration.tokens.length - 1].sourceEnd === to) return undefined;
     }
     // An opaque predicate is one lexical atom. A clause delimiter or an
     // actual sequence marker and action head belongs to a selected mother,
@@ -1568,7 +1563,7 @@ export function selectedGuardInstructionPredicate(
 export function instructionConditionDaughter(
   source: string, tokens: Token[], start: number, end: number,
   lexicon: MedicationConditionLexicalFeatures, options?: ParseOptions, marker?: HpsgSign
-): Pick<import("./signature").HpsgConditionFeature, "predicate" | "predicateTiming"> & { sign?: HpsgSign; clinicalCondition?: MedicationCondition; calendarDayCondition?: MedicationCondition; clinicalGuard?: true } {
+): Pick<HpsgInstructionConditionDaughter, "predicate" | "predicateTiming" | "needCourseCandidate"> & { sign?: HpsgSign; clinicalCondition?: MedicationCondition; calendarDayCondition?: MedicationCondition; clinicalGuard?: true } {
   // A terminal, explicitly governed registered activity is the event
   // adjunct of the entire closed predicate. Reuse the action valence's
   // exact lexical resolver; do not infer a time from an unknown phrase.
@@ -1595,7 +1590,20 @@ export function instructionConditionDaughter(
   const sign = guardPredicateConstituent(context, tokens, start, predicateEnd);
   const expression = sign?.synsem.cont.guard?.nominalComplements?.length ? undefined : sign?.synsem.cont.guard?.expression;
   const clinicalCondition = expression && guardPredicateValue(expression, context);
+  // A state can contain a complete need predicate followed by a
+  // Duration. Preserve both readings until the selected consequent
+  // and its preceding action can establish their respective scopes.
+  let needCourseCandidate: TextRange | undefined;
+  if (sign && sign.tokens.length > 1 && expression?.kind === "predicate" &&
+      expression.value.kind === "state" && guardFinalPredicateScope(expression, lexicon, options) === "unresolved" &&
+      resolveMedicationInstructionConcept(sign.tokens[0].original, options)?.code === "needed") {
+    const duration = durationNominalAt(sign.tokens, 1);
+    if (duration?.synsem.head.schedule?.duration &&
+        duration.tokens[duration.tokens.length - 1].sourceEnd === predicateEnd)
+      needCourseCandidate = duration.synsem.valence.temporal?.durations?.[0]?.sourceRange;
+  }
   return expression && clinicalCondition ? { sign,
+    ...(needCourseCandidate ? { needCourseCandidate } : {}),
     predicate: instructionConditionFromSign(source, sign!, start, predicateEnd),
     clinicalCondition,
     ...(guardExpressionHasDayDomain(expression) ? { calendarDayCondition: clinicalCondition } : {}),
@@ -1721,6 +1729,7 @@ function intrinsicConditionSign(
     relation, text: context.state.input.slice(first.sourceStart, sourceEnd),
     sourceStart: first.sourceStart, sourceEnd,
     predicate: selected.predicate,
+    ...(selected.needCourseCandidate ? { needCourseCandidate: selected.needCourseCandidate } : {}),
     ...(lead?.marker === "only-if" && !lead.intervalEligibility ? { restrictive: true as const } : {}),
     ...("predicateTiming" in selected && selected.predicateTiming ? { predicateTiming: selected.predicateTiming } : {}),
     ...(clinicalCondition ? { clinicalCondition } : {}),
