@@ -5312,6 +5312,21 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
           // The actual preceding conjunct can observe the first OR
           // branch without forming a third branch. Require the original
           // source link, occupied native Action and shared branch identity.
+          // The first and last alternatives may be extended by their own
+          // signed sequences or coordination. Verify each incident link and
+          // both endpoints. A third branch or a shared guard stays open.
+          const from = index < aMember ? index : index - 1, to = from + 1;
+          const prior = value.members[from], next = value.members[to];
+          if ((index < aMember || index > bMember) && prior?.choice && next?.choice &&
+              prior.choice.groupId === firstChoice.groupId && next.choice.groupId === firstChoice.groupId &&
+              prior.choice.branchId === next.choice.branchId &&
+              prior.choice.branchId === (index < aMember ? firstChoice : secondChoice).branchId &&
+              value.links.some(link => link.from === from && link.to === to && !link.condition &&
+                (link.kind === "sequence" && !link.implicit || link.kind === "coordination") &&
+                prior.sourceRange.end <= link.sourceRange.start && link.sourceRange.end <= next.sourceRange.start &&
+                prior.synsem.valence.instructionActions?.some(action => action.span.end <= link.sourceRange.start) &&
+                next.synsem.valence.instructionActions?.some(action =>
+                  action.span.start >= link.sourceRange.end && action.span.end <= next.sourceRange.end))) continue;
           if (!priorLink || index !== aMember - 1 || choice.groupId !== firstChoice.groupId ||
               choice.branchId !== firstChoice.branchId || member.phase !== value.members[aMember].phase ||
               !member.synsem.valence.instructionActions?.some(frame =>
@@ -5595,6 +5610,93 @@ function nativePhraseGrammar(context: HpsgClauseContext, grammar: HpsgGrammar<Hp
     canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
 }
 
+/** Project the incident Action required by each temporal Activity.
+ * The complete Event and its selected owner remain distinct daughters.
+ * A connector can mark that owner before its arguments have closed.
+ * A free Event, an unfilled peer or a shared Site leaves both attachments
+ * in competition. Nothing here produces or ranks a new sign. */
+function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const { tokens, limit } = context;
+  type Edge = { head: number; end: number; event: HpsgSign; owner: AdviceFrame; next: AdviceFrame };
+  let edges: Edge[] | undefined;
+  for (let start = 1; start < limit; start++) {
+    const readings = starts[start];
+    if (!readings || readings.length < 2) continue;
+    const head = readings.find(({ sign }) => sign?.type === "event-head-sign")?.sign;
+    if (!head) continue;
+    const phrase = readings.find(({ sign }) => sign?.type === "event-complement-phrase")?.sign;
+    const activity = selectedActivity(head, phrase);
+    if (!activity?.nominal.temporalActivity || !activity.event.timing || activity.event.owner ||
+        readings.some(({ sign }) => sign !== head && sign !== phrase &&
+          (sign?.synsem.cont.eventSyntax || sign?.synsem.cont.eventSelections))) continue;
+    const end = activity.phrase.span.end;
+    const connector = starts[end]?.find(({ sign }) => sign?.type === "connector-sign" &&
+      (sign.synsem.cont.coordinationMarker || sign.synsem.cont.instructionRelationMarkers?.some(
+        marker => marker.kind === AdviceRelation.Then)))?.sign;
+    if (!connector) continue;
+    const next = independentSuccessor(starts, connector, true, true);
+    if (!next || next.modality || next.polarity || !next.args.some(arg => arg.span &&
+        arg.role !== AdviceArgumentRole.Manner && (arg.role !== AdviceArgumentRole.Time || next.args.length === 1))) continue;
+    // The last selecting head can project several lexical views. A
+    // competing origin, a reference or a dependent head keeps the Event open.
+    let owner: AdviceFrame | undefined;
+    let competing = false;
+    for (let at = start - 1; at >= 0; at--) {
+      const row = starts[at];
+      if (!row) continue;
+      for (const { sign } of row) {
+        if (!sign || sign.span.end > start) continue;
+        for (const frame of sign.synsem.valence.instructionActions ?? []) {
+          if (frame.span.start !== tokens[at].sourceStart) continue;
+          const origin = selectedActionOrigin(frame);
+          if (frame.span.end > tokens[start - 1].sourceEnd || frame.modality || frame.polarity ||
+              sign.synsem.valence.instructionReferences?.length || owner && owner !== origin) competing = true;
+          owner = origin;
+        }
+      }
+      if (competing) break;
+      if (!owner) {
+        if (row.some(({ sign }) => sign?.synsem.cont.coordinationMarker)) break;
+        continue;
+      }
+      if (!owner.args.some(arg => arg.span && arg.role !== AdviceArgumentRole.Manner) ||
+          owner.args.some(arg => arg.role === AdviceArgumentRole.Site && next.args.some(other =>
+            other.role === arg.role && (arg.conceptId && arg.conceptId === other.conceptId ||
+              codingEquivalent(arg.coding, other.coding))))) break;
+      (edges ??= []).push({ head: at, end, event: activity.phrase, owner, next: selectedActionOrigin(next) });
+      break;
+    }
+  }
+  if (!edges) return;
+  const required = edges;
+  return {
+    admits(start: number, stop: number) {
+      for (const edge of required) {
+        if (start > edge.head && start < edge.end && stop > edge.end) return false;
+        if (start < edge.head && stop > edge.head && stop < edge.end &&
+            !starts[start]?.some(({ sign }) => sign?.type === "connector-sign" && sign.span.end === edge.head))
+          return false;
+      }
+      return true;
+    },
+    unrestricted(start: number, stop: number) {
+      return !required.some(edge => start < edge.end && stop > edge.end || start < edge.head && stop > edge.head);
+    },
+    owns(root: HpsgSign) {
+      const members = root.synsem.cont.utterance?.members ?? [root];
+      for (const edge of required) {
+        const source = edge.event.synsem.cont.eventSelections![0].source;
+        if (!members.some(({ synsem }) => synsem.cont.eventSelections?.some(event =>
+            event.source.start === source.start && event.source.end === source.end &&
+            event.owner && selectedActionOrigin(event.owner) === edge.owner)) ||
+            !members.some(({ synsem }) => synsem.valence.instructionActions?.some(action =>
+              selectedActionOrigin(action) === edge.next))) return false;
+      }
+      return true;
+    }
+  };
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   fragmentDomain(context, starts) {
     const guardEnd = frontedGuardEnd(starts);
@@ -5692,6 +5794,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       calendarPositionRoot(context, starts, UNIFY_ADJACENT, EVENT_CONSTITUENT_PHRASE_RULE, UTTERANCE_RULE) ??
       guardedCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ?? scheduledProcedureRoot(context, starts, UNIFY_ADJACENT);
   },
+  incidentDomains: activityDomains,
   independentMembers(context, starts) {
     const indicated = context.clinicalCache.indicationSuccessor;
     if (indicated?.procedure || context.clinicalCache.measuredEntrance && canPlanNativeUnification(context.deps)) {

@@ -80,6 +80,8 @@ export interface HpsgLexicalClosure<TContext> {
   /** Complete local readings of independently governed source members. */
   directiveDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]):
     LocalChartDomains | undefined;
+  /** Independent lexical dependencies that must also hold across a member boundary. */
+  incidentDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): LocalChartDomains | undefined;
   /** Closed members whose native competition can finish before the utterance joins. */
   independentMembers?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): LocalChartDomains | undefined;
   /** Whether a lexical ending supports speculative whole-root constraints. */
@@ -2317,6 +2319,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const lexicalDomains: LocalChartDomains | undefined = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size
     ? resolve ? independent ?? argumentsBound?.domains ?? lexicalClosure?.directiveDomains?.(context, byStart)
       : lexicalClosure?.stagedDirectiveDomains?.(context, byStart) : undefined;
+  let incident = options.bestOnly && projectRootRanks && resolve && !lexicalDomains?.provisional &&
+    !lexicalDomains?.completeProduct && !lexicalDomains?.broaden && !lexicalDomains?.fragmentEnd &&
+    lexicalClosure?.retainsDeductions?.(context, grammar) ? lexicalClosure.incidentDomains?.(context, byStart) : undefined;
   let provisionalFloor = lexicalDomains?.provisional ? agenda.length : undefined;
   if (lexicalDomains?.provisional) for (const sign of lexicalDomains.provisional.signs) enqueue(sign);
   const makeAcceptance = (): HpsgMotherAcceptance => {
@@ -2466,6 +2471,21 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // Lexical requests run in their original order. Only ordinary agenda
   // turns have a reversible suffix from which to retry the full chart.
   domains = lexicalDomains;
+  if (incident) {
+    if (domains) {
+      const outer = incident;
+      const inner = domains;
+      domains = {
+        ...inner,
+        admits: (a, b) => outer.admits(a, b) && inner.admits(a, b),
+        owns: root => inner.owns(root) && outer.owns(root),
+        unrestricted: (a, b) => !!outer.unrestricted?.(a, b) && !!inner.unrestricted?.(a, b)
+      };
+    } else {
+      domains = incident;
+      incident = undefined;
+    }
+  }
 
   // Adjacent mothers concatenate lexical paths, so both exterior
   // boundaries must connect even before the first feature equation.
@@ -2612,6 +2632,15 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           releasedProduct = true;
           domains = sections;
           paths = staged;
+        }
+        if (!domains && incident) {
+          // A failure to establish local ownership says nothing about the
+          // enclosing production. Retain its original argument competition.
+          if (external || !winner || !incident.owns(winner)) {
+            domains = lexicalDomains;
+            paths = staged;
+          } else domains = incident;
+          incident = undefined;
         }
         if (recordingOrder) lastOrder = orders.get(agenda[agenda.length - 1].sign!)!.created;
         agendaCursor = undo.turn;
