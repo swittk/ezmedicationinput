@@ -96,3 +96,63 @@ it("does not infer medication supply when the provider disallows an amount", () 
     expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
   }
 });
+
+it.each([
+  [lead + "repeat ", "2", "every 6 hours", " PRN"],
+  [lead + "repeat ", "2", "every 6 hours", ""],
+  [lead + "repeat ", "two", "every 6 hours", " PRN"],
+  [lead + "repeat ", "2", "every 4-6 hours", " PRN"],
+  [lead + "repeat ", "2", "every 6 hours", " for 3 days PRN"],
+  [lead + "repeat ", "2", "daily", " PRN"],
+  [lead + "repeat ", "2", "q6h", " PRN"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "2", "ทุก 6 ชั่วโมง", " PRN"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "2", "วันละครั้ง", " PRN"]
+])("keeps %s%s separate from a complete cadence in %s%s", (start, count, time, tail) => {
+  for (const dosage of views(start + count + " " + time + tail)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    const args = row.syntax!.instructionGraph!.actions[0].args;
+    expect(args[0]).toMatchObject({ role: "object", text: count });
+    expect(args[0].quantity).toBeUndefined();
+    expect(args[1]).toMatchObject({ role: "time", text: time });
+    if (tail.includes("3 days")) expect(args[2]).toMatchObject({ role: "duration", text: "for 3 days" });
+    if (tail) expect(args[args.length - 1]).toMatchObject({ role: "manner", text: "PRN" });
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    for (const locale of ["en", "th"]) {
+      const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+      expect(label).not.toMatch(/(?:two|2)\s*(?:tablet|เม็ด)/iu);
+    }
+  }
+});
+
+it.each([[true, true], [true, false], [false, false]])(
+  "keeps the provider's interval off the first dose with acceptsAmount=%s and definesDose=%s", (acceptsAmount, definesDose) => {
+    const options = { instructionActionMap: { retake: { ...retake, acceptsAmount, definesDose } } };
+    for (const dosage of views(lead + "retake 2 every 6 hours PRN", options)) {
+      const stages = importCanonicalCourse(dosage).stages;
+      expect(stages.map(s => s.administrations.length)).toEqual([1]);
+      const row = stages[0].administrations[0];
+      expect(row.asNeeded).toBeFalsy();
+      expect(row.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+        { role: "object", text: "2" }, { role: "time", text: "every 6 hours" }, { role: "manner", text: "PRN" }
+      ]);
+      expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+      if (!acceptsAmount) expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+      else expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+
+it.each(["twice daily", "2 times daily"])("retains the complete marked frequency %s", text => {
+  for (const dosage of views(lead + "repeat " + text + " PRN")) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.syntax?.instructionGraph?.actions[0].args).toMatchObject([
+      { role: "time", text }, { role: "manner", text: "PRN" }
+    ]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+  }
+});
