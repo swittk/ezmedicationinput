@@ -1109,6 +1109,57 @@ function closesCalendarTarget(s: HpsgSynsem, other: HpsgSynsem): boolean {
   return equalStructuredValues(rest, before);
 }
 
+/** A shared course can leave an earlier, separately measured Site with a
+ * duration but no position in that course. Only the original Event daughter
+ * can close that dependency on the common administration head. */
+function partialRecipientTime(s: HpsgSynsem): boolean {
+  const group = s.cont.utterance;
+  if (!group || group.members.length !== 2 || group.links.length !== 1) return false;
+  const first = group.members[0].synsem, second = group.members[1].synsem;
+  return !!first.valence.site && !!second.valence.site && !!first.head.schedule &&
+    !first.head.schedule.when?.length && !first.head.schedule.timeOfDay?.length &&
+    !first.cont.eventSelections?.length && !!second.head.schedule?.when?.length;
+}
+
+function completesRecipientTime(s: HpsgSynsem, other: HpsgSynsem): boolean {
+  if (!partialRecipientTime(other)) return false;
+  const group = s.cont.utterance, prior = other.cont.utterance!;
+  if (!group || group.members.length !== 2 || group.links.length !== 1) return false;
+  const link = group.links[0], [left, right] = group.members;
+  if (link.kind !== "coordination" || link.implicit || link.condition || link.phaseBoundary ||
+      link.from !== 0 || link.to !== 1 || link.sourceRange !== prior.links[0].sourceRange ||
+      prior.links[0].kind !== link.kind || left.choice || right.choice || left.phase !== right.phase) return false;
+  const a = left.synsem, b = right.synsem, x = prior.members[0].synsem, y = prior.members[1].synsem;
+  const method = a.head.method, binding = a.head.dose?.actionBinding;
+  if (!method || method.headClass !== "administration" || method !== b.head.method || method !== x.head.method ||
+      method !== y.head.method || !binding || binding.preparation || !b.head.dose || b.head.dose.actionBinding ||
+      b.head.dose.defaulted || a.head.dose !== x.head.dose || b.head.dose !== y.head.dose ||
+      a.valence.site !== x.valence.site || !equalStructuredValues(b.valence.site, y.valence.site)) return false;
+  const owner = binding.administration ?? binding.frame;
+  if (!a.valence.instructionActions || a.valence.instructionActions.indexOf(owner) < 0 ||
+      owner.args.indexOf(binding.argument) < 0 ||
+      !selectedActionOwnsMethod(owner, method) || b.valence.instructionActions?.length ||
+      a.valence.prn || b.valence.prn || a.cont.condition || b.cont.condition || a.cont.guard || b.cont.guard ||
+      a.cont.clinicalAdjunct || b.cont.clinicalAdjunct ||
+      a.cont.scopedAdministrations?.length || b.cont.scopedAdministrations?.length) return false;
+  const time = a.cont.eventSelections?.[0], schedule = a.head.schedule, tail = b.head.schedule;
+  const site = b.valence.site?.range, amount = b.valence.temporal?.doseRanges;
+  // Selecting the event on the overt Method may add its Action owner.
+  // The complement daughters and timing must still be the very same ones.
+  const event = b.cont.eventSelections?.[0];
+  if (!time || !event || !event.timing || time.representation !== "schedule" || event.representation !== "schedule" ||
+      event !== y.cont.eventSelections?.[0] || event.owner || time.owner && time.owner !== owner ||
+      time.timing !== event.timing || time.daughters !== event.daughters || time.source !== event.source ||
+      !site || amount?.length !== 1 ||
+      time.source.start < site.end || time.source.start < amount[0].end ||
+      !schedule?.when?.length || schedule.when !== tail?.when ||
+      !equalStructuredValues(tail, y.head.schedule) || !equalStructuredValues(schedule, tail)) return false;
+  const { when, sourceRanges, attachmentClass, ...shared } = schedule;
+  const { sourceRanges: priorRanges, attachmentClass: priorClass, ...partial } = x.head.schedule!;
+  return !!priorRanges?.length && priorRanges.every(range => sourceRanges?.some(source =>
+    source.start === range.start && source.end === range.end)) && equalStructuredValues(shared, partial);
+}
+
 function isBetterSign(
   candidate: HpsgSign, best: HpsgSign | undefined, ownedSource: (sign: HpsgSign) => number,
   preferWholeActionProgram = false
@@ -1206,7 +1257,8 @@ function isBetterSign(
   if (candidate.score !== best.score) {
     return candidate.score > best.score;
   }
-  return candidate.evidence.length < best.evidence.length;
+  if (candidate.evidence.length !== best.evidence.length) return candidate.evidence.length < best.evidence.length;
+  return completesRecipientTime(candidate.synsem, best.synsem);
 }
 
 function typeMatches(actual: HpsgType, expected: HpsgType | undefined): boolean {
@@ -1692,6 +1744,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
     if (features !== upper.features) return features > upper.features;
     if (best.score !== upper.score) return best.score > upper.score;
     if (best.evidence.length !== upper.evidence) return best.evidence.length < upper.evidence;
+    if (partialRecipientTime(best.synsem)) return false;
     return compareAgendaOrder(orders.get(best)!.first, upper.first) <= 0;
   }, unseenOwnedSource => {
     if (unseenOwnedSource === undefined) return false;

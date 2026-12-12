@@ -264,7 +264,10 @@ export function registeredBilateralBodySiteDefinition(
 }
 
 type LateralSiteSource = Pick<CanonicalSiteExpr,
-  "source" | "text" | "spatialRelation" | "restrictions" | "administrationTargetCount"> & { coding?: FhirCoding };
+  "source" | "text" | "spatialRelation" | "restrictions" | "administrationTargetCount"> & {
+    coding?: FhirCoding;
+    lookupRequest?: import("./types").SiteCodeLookupRequest;
+  };
 
 /** Only a complete registered unilateral nominal establishes an uncoded head.
  * An opaque custom definition or a differently scoped site stays independent. */
@@ -287,9 +290,19 @@ function uncodedLateralSiteHead(
         spatial.targetTextSource || spatial.sourceTextSource || spatial.retainedExtension) return undefined;
   }
   const selected = DEFAULT_BODY_SITE_SNOMED[key], head = DEFAULT_BODY_SITE_SNOMED[side.baseText];
-  return selected?.text === key && !selected.coding && head?.text === side.baseText &&
-    !lookupBodySiteDefinition(configured, key) && !lookupBodySiteDefinition(configured, side.baseText)
-    ? side.baseText : undefined;
+  if (selected?.text !== key || selected.coding || head?.text !== side.baseText) return undefined;
+  const label = lookupBodySiteDefinition(configured, key);
+  if (label) {
+    // A local translation of the same selected nominal preserves its head.
+    // A display string alone cannot establish the anatomical identity.
+    const request = site.lookupRequest;
+    if (!request || request.isProbe || request.nominalModifiers?.length ||
+        request.canonical !== key || normalizeBodySiteKey(request.text) !== key ||
+        label.text !== site.text || label.routeHint && label.routeHint !== selected.routeHint ||
+        Object.keys(label).some(k => k !== "text" && k !== "i18n" && k !== "routeHint" && k !== "aliases"))
+      return undefined;
+  }
+  return lookupBodySiteDefinition(configured, side.baseText) ? undefined : side.baseText;
 }
 
 /** A coordinated lateral daughter inherits the already selected anatomical head.
