@@ -22,6 +22,19 @@ const UNITS: Readonly<Record<string, string>> = {
   mo: "เดือน",
   a: "ปี",
 };
+// Thai words need no separator. Match the complete, longest unit first
+// because the word for second ends in the word for minute.
+const TIME_UNITS = Object.keys(UNITS).sort((a, b) => UNITS[b].length - UNITS[a].length);
+export function hasConflictingThaiTimeUnit(label: string, unit: string): boolean {
+  for (let i = 0; i < label.length; i++) {
+    const key = TIME_UNITS.find(code => label.startsWith(UNITS[code], i));
+    if (!key) continue;
+    if (key !== unit) return true;
+    i += UNITS[key].length - 1;
+  }
+  return false;
+}
+
 const MEASUREMENT_NAMES: Readonly<Record<string, string>> = {
   bp: "BP", sbp: "SBP", dbp: "DBP", hr: "HR", spo2: "SpO2",
   pulse: "ชีพจร", ชีพจร: "ชีพจร",

@@ -37,6 +37,7 @@ import {
   resolveNativeClauseRendering,
   resolveSigDoseFormatter,
   stockTimingLabel,
+  conflictsWithDurationUnit,
   hasClauseFormatOverride,
   resolveCourseLanguage,
   appendClinicalConditionText,
@@ -189,10 +190,7 @@ function formatCourseTimeQuantity(
   const unit = getQuantityDurationUnit(quantity);
   const selected = locale ? measureUnitTranslation(quantity, locale) : undefined;
   const stock = unit ? words.timeUnit(unit, quantity.value) : undefined;
-  // A qualified translation may name the same unit (e.g. elapsed hours).
-  // An unrelated duration label cannot redefine a known period unit.
-  const label = selected && (!stock || selected === stock ||
-    selected.split(/\s+/u).some(word => word === stock || getQuantityDurationUnit({ unit: word }) === unit))
+  const label = selected && (!unit || !conflictsWithDurationUnit(selected, unit))
     ? selected : stock ?? quantity.unit ?? quantity.code ?? "";
   return `${comparator ?? ""}${quantity.value ?? ""} ${label}`.trim();
 }
@@ -996,12 +994,16 @@ export function formatDoseLimits(
   return rendered;
 }
 /** Explicit primitive wording belongs to the retained safety action. */
-function safetyActionText(safety: CanonicalSafety | undefined, raw: unknown, locale?: string): string | undefined {
-  if (!safety) return undefined;
+function safetyActionText(
+  safety: CanonicalSafety | undefined, raw: unknown, locale?: string, limits = safety?.limits
+): string | undefined {
   const source = raw as { _ifExceeded?: FhirR6PrimitiveElement } | undefined;
-  // A FHIR primitive can have translations without a scalar value.
-  return getPrimitiveTranslation(source?._ifExceeded, locale) ??
-    (safety.ifExceeded?.trim() ? safety.ifExceeded : firstTranslationContent(source?._ifExceeded));
+  const selected = getPrimitiveTranslation(source?._ifExceeded, locale);
+  if (selected) return selected;
+  if (safety?.ifExceeded?.trim()) return safety.ifExceeded;
+  // Preserve the only response to an actual limit. A multilingual header
+  // without a limit does not select another locale's optional annotation.
+  return limits?.length ? firstTranslationContent(source?._ifExceeded) : undefined;
 }
 
 function appendDoseLimits(
@@ -1302,7 +1304,7 @@ function formatCanonicalBaseNative(
   if (authoredDirectionsOnly) {
     const advice = a.additionalInstructions?.length || a.patientInstruction
       ? formatNativeCanonicalClause(clause, style, env.localization, options) : "";
-    return appendDoseLimits(joinGeneratedClauses([authoredText!, advice].filter(Boolean)), a.limits, style, env, undefined, safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, env.locale));
+    return appendDoseLimits(joinGeneratedClauses([authoredText!, advice].filter(Boolean)), a.limits, style, env, undefined, safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, env.locale, a.limits));
   }
   const primary = a.amounts?.[0];
   const maxima = Boolean(a.limits?.length);
@@ -1483,7 +1485,7 @@ function formatCanonicalBaseNative(
     if (remaining.length) rendered = joinGeneratedClauses([rendered, words.calendarEvents(remaining)]);
   }
   if (a.limits?.length || a.safety?.ifExceeded)
-    rendered = appendDoseLimits(rendered, a.limits, style, env, undefined, safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, env.locale));
+    rendered = appendDoseLimits(rendered, a.limits, style, env, undefined, safetyActionText(a.safety, a.provenance?.data.safety ?? a.provenance?.retained?.safety, env.locale, a.limits));
   // Partial method, route, timing or guard facts cannot replace source-only
   // dose directions. A typed amount or graph retains its established owner;
   // do not infer missing semantics by comparing localized renderings.
@@ -1687,18 +1689,24 @@ export function formatCanonicalCourse(
   authored?: AuthoredDirectionsState
 ): string {
   const headerInstruction = authored?.displayText ?? oneOrCourse.instruction;
+  // With no members, the translated course header and a matching safety
+  // action may be the only authored directions. Resolve both before replay.
+  const headerEnvironment = oneOrCourse.stages.length === 0 && oneOrCourse.safety
+    ? courseEnvironment(options) : undefined;
+  const headerAction = headerEnvironment && safetyActionText(oneOrCourse.safety,
+    oneOrCourse.provenance?.data.safety, headerEnvironment.locale);
   // R6 imports preserve original text for interchange. Without an agreement
   // proof it cannot override independently editable structured dose/timing.
   // Parser-owned native courses and reconciled R5 imports retain source mode.
   const sourceReplayAllowed = oneOrCourse.provenance?.format !== "r6" &&
     oneOrCourse.provenance?.sourceTextVerified !== false;
   if (!sourceReplayAllowed && oneOrCourse.instruction && oneOrCourse.stages.length === 0 &&
-      !courseHasClinicalFacts(oneOrCourse)) {
+      !courseHasClinicalFacts(oneOrCourse) && !headerAction) {
     if (authored && authored.text === oneOrCourse.instruction) authored.rendered = true;
     return headerInstruction!;
   }
   if (
-    sourceReplayAllowed && oneOrCourse.instruction &&
+    sourceReplayAllowed && oneOrCourse.instruction && !headerAction &&
     (options === undefined ||
       options.realizationMode === "roundtrip" ||
       (oneOrCourse.stages.length === 0 && !courseHasClinicalFacts(oneOrCourse)) ||
@@ -1708,9 +1716,9 @@ export function formatCanonicalCourse(
     return headerInstruction!;
   }
   if (oneOrCourse.stages.length === 0 && !oneOrCourse.safety?.limits?.length &&
-      !oneOrCourse.safety?.ifExceeded && !oneOrCourse.cycleInterval &&
+      !headerAction && !oneOrCourse.cycleInterval &&
       oneOrCourse.cycleCount === undefined && !oneOrCourse.cycleCountUnresolved) return headerInstruction ?? "";
-  const environment = courseEnvironment(options);
+  const environment = headerEnvironment ?? courseEnvironment(options);
   const customFormatter = hasClauseFormatOverride(environment.localization, style);
   // Treatment-start offsets restart with the repeating course. Use that
   // same origin for active windows and their medication-free intervals.
@@ -1745,7 +1753,7 @@ export function formatCanonicalCourse(
     // With no administrations, source may be the only dose/manner directions,
     // but can also contain an older cap. Label it beside current structured
     // facts using the same source/current distinction as timing-only members.
-    const rendered = appendDoseLimits(repetition, oneOrCourse.safety?.limits, style, environment, "course", safetyActionText(oneOrCourse.safety, oneOrCourse.provenance?.data.safety, environment.locale));
+    const rendered = appendDoseLimits(repetition, oneOrCourse.safety?.limits, style, environment, "course", headerAction);
     if (oneOrCourse.instruction && authored && authored.text === oneOrCourse.instruction) authored.rendered = true;
     return headerInstruction ? words.withAuthoredDirections(rendered, headerInstruction) : rendered;
   }

@@ -9,7 +9,7 @@ import { joinLocalizedList } from "./utils/text";
 import { signedTimingEventOffset, timingEventHasDirectionalRelation } from "./timing-summary";
 import type { CourseLanguage } from "./localization";
 import { ENGLISH_COURSE, ENGLISH_CLAUSE_TIMING, matchRouteDisplay, type RetainedRouteDisplay } from "./locales/course/en";
-import { THAI_COURSE, THAI_CLAUSE_TIMING, THAI_DAY_NAMES } from "./locales/course/th";
+import { THAI_COURSE, THAI_CLAUSE_TIMING, THAI_DAY_NAMES, hasConflictingThaiTimeUnit } from "./locales/course/th";
 export type { CourseLanguage } from "./localization";
 import { localizedValue, quantityComparatorText } from "./localization";
 import {
@@ -32,7 +32,7 @@ import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructi
 import { applyBodySiteNominalModifiersThai, selectThaiApplyLabel, TH_POSITIVE_MODALITY_PREFIX, getInstructionActionLocaleAdapter, retainedInstructionWording, registerNativeInstructionActionLocaleAdapter, realizeMedicationMeasurement, localizedTemporalInstruction } from "./instruction-action-locale-adapter";
 import { resolveBodySitePhrase, realizeBodySiteRestriction, type BodySiteQualifierFeatures } from "./body-site-grammar";
 import { getPrimitiveTranslation } from "./fhir-translations";
-import { normalizeUnit } from "./unit-lexicon";
+import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import {
   getUniqueAdviceRelationByGrammarFeature,
   getBodySiteRelationRealization,
@@ -404,6 +404,18 @@ registerSigLocalization({
 });
 REGISTERED_LOCALIZATIONS.get("en")!.native = ENGLISH_NATIVE_RENDERING;
 (REGISTERED_LOCALIZATIONS.get("en")!.localization as NativeLocalization)[NATIVE_CLAUSE_RENDERING] = ENGLISH_NATIVE_RENDERING;
+
+/** A localized label need not contain an English alias. Reject an explicit
+ * contradictory time or dose unit anywhere in the wording, even if another
+ * token agrees. Do not call a registered renderer to infer equivalence. */
+export function conflictsWithDurationUnit(label: string, unit: FhirPeriodUnit): boolean {
+  if (hasConflictingThaiTimeUnit(label, unit)) return true;
+  return label.split(/[\s,.;:()[\]{}|/+&=×·–—-]+/u).some(word => {
+    if (!word) return false;
+    const clock = getQuantityDurationUnit({ unit: word });
+    return clock ? clock !== unit : getDoseUnitKind(word) !== undefined;
+  });
+}
 
 /** Resolve the course facet once at a public formatting boundary. Reuse the
  * existing registry and inheritance contract; no new pack registry or parser. */
