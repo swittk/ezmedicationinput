@@ -34,12 +34,12 @@ export function nativeGrammarCallbacks(): boolean {
     !hasRegisteredMedicationSurfaceCallbacks();
 }
 
-/** Declarative dictionaries supply vocabulary to the lexical rules.
- * The actual daughters still determine construction, scope and ownership.
- * Other options may run resolvers or change interpretation outside those
- * daughters. Keep their unrestricted evaluation, including lookup order. */
+/** Vocabulary and medication context supply the actual lexical daughters.
+ * Schedule defaults and display preferences do not introduce callbacks.
+ * Reserve unrestricted evaluation for providers, policies and unknown
+ * options, including future extensions that may perform lookups. */
 export function nativeDependencyOptions(context: HpsgClauseContext): boolean {
-  let vocabulary = false;
+  let configured = false;
   for (const key in context.options) {
     switch (key) {
       case "locale": break;
@@ -47,10 +47,15 @@ export function nativeDependencyOptions(context: HpsgClauseContext): boolean {
       case "siteCodeMap": case "routeMap": case "unitMap":
       case "symptomMap": case "prnReasonMap":
       case "freqMap": case "whenMap":
-        vocabulary = true;
+      case "context": case "eventClock": case "allowDiscouraged":
+      case "assumeSingleDiscreteDose": case "allowHouseholdVolumeUnits":
+      case "smartMealExpansion": case "smartMealExpansionScope": case "twoPerDayPair":
+      case "realizationMode": case "groupMealTimingsByRelation":
+      case "includeTimesPerDaySummary": case "sitePlacement": case "pairedSiteWording":
+        configured = true;
         break;
       default: return false;
     }
   }
-  return !vocabulary || canPlanNativeUnification(context.deps);
+  return !configured || canPlanNativeUnification(context.deps);
 }
