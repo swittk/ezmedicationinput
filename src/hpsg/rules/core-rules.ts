@@ -1,6 +1,6 @@
 import { countedStrengthPresentation, presentationWithStrength } from "./product-strength";
 import { nativeGrammarCallbacks } from "../native-unification-context";
-import { parseClockAt, clockOperandEndsAt, EVERY_INTERVAL_TOKENS_DATA } from "../lexical-classes";
+import { parseClockAt, clockOperandEndsAt, clockOperandStartBefore, clockRangeAt, EVERY_INTERVAL_TOKENS_DATA } from "../lexical-classes";
 import { selectedRegimenEventNominal } from "../event-constituents";
 import { equalStructuredValues } from "../../stable-structure";
 import { mealPatternValues, mealPatternSign } from "../meal-pattern";
@@ -2344,12 +2344,30 @@ function isClockDoseContext(
   if (comparator && (isClockLikeLower(lower) ||
       meridiem && isAmPmLower(normalizeTokenLower(meridiem))) &&
       !unitAfter(context, start + 1) && parseClockToken(context.tokens[start], meridiem)) return true;
-  // A whole relative Clock owns the hour and its meridiem or unit.
-  // Do not release the numeral as an elliptical medication endpoint.
-  if (lead && meridiem && (meridiem.clockSuffixLength || isAmPmLower(normalizeTokenLower(meridiem)))) {
-    const relation = resolveActionRelationSurface(leadLower);
-    if ((relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
-        !unitAfter(context, start + 1) && parseClockAt(context.tokens, start, context.limit, context.state.consumed)) return true;
+  // A complete relative Clock, or either complete operand of an
+  // absolute interval, owns its hour. An explicit dose unit remains
+  // independent. A relative governor has its own clock construction.
+  if (meridiem && (meridiem.clockSuffixLength || isAmPmLower(normalizeTokenLower(meridiem)))) {
+    const { tokens, limit, state } = context;
+    const point = parseClockAt(tokens, start, limit, state.consumed);
+    if (point) {
+      const relation = lead && resolveActionRelationSurface(leadLower);
+      if (relation === AdviceRelation.Before || relation === AdviceRelation.After)
+        return !unitAfter(context, start + 1);
+      const interval = clockRangeAt(tokens, start, limit, state.consumed, point);
+      if (interval && interval.right.tokens.every(part =>
+          !context.clinicalCache.quantityTokenIndices?.has(part.index) &&
+          !context.clinicalCache.unlicensedRateTokenIndices?.has(part.index) &&
+          !state.consumed.has(part.index)) && !unitAfter(context, start + 1)) return true;
+      if (lead && RANGE_CONNECTORS.has(leadLower) && !state.consumed.has(lead.index)) {
+        const left = clockOperandStartBefore(tokens, start - 1, state.consumed);
+        if (left !== undefined) {
+          const governor = left && resolveActionRelationSurface(normalizeTokenLower(tokens[left - 1]));
+          if (governor !== AdviceRelation.Before && governor !== AdviceRelation.After &&
+              !unitAfter(context, start + 1)) return true;
+        }
+      }
+    }
   }
   if (!isClockLikeLower(lower)) return false;
   if (CLOCK_LEAD_TOKENS.has(leadLower)) {

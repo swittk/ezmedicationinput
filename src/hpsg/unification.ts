@@ -5773,6 +5773,21 @@ function unifyClinicalAdjunctsAndCoordination(
     instructionActions = updated.actions;
     instructions = updated.instructions;
   }
+  // A head and its local interval can compose separately. Retain
+  // the same complete instruction as the lexical directive supplies,
+  // including a physical HOLD that has no medication target.
+  if (constraints && instructionWithholding && instructionActions) for (const constraint of constraints) {
+    const owner = constraint.owner;
+    if (!owner || constraint.selectedScope !== "procedure" || !constraint.value.clockWindow) continue;
+    const frame = instructionActions.find(value => selectedActionOrigin(value) === selectedActionOrigin(owner));
+    if (!frame || !instructionWithholding.some(value =>
+        selectedActionOrigin(value.frame) === selectedActionOrigin(frame)) ||
+        !frame.args.some(arg => arg.role === AdviceArgumentRole.Time &&
+          arg.span?.start === constraint.sourceRange.start && arg.span.end === constraint.sourceRange.end) ||
+        instructions?.some(row => row.frames?.some(value =>
+          selectedActionOrigin(value) === selectedActionOrigin(frame)))) continue;
+    instructions = mergeInstructions(instructions, [{ text: frame.sourceText, frames: [frame] }]);
+  }
   let coordinationMarker = mergeCoordinationMarker(
     left.cont.coordinationMarker,
     right.cont.coordinationMarker

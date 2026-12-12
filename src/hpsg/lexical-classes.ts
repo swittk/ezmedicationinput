@@ -1414,14 +1414,18 @@ export function parseClockAt<T extends LexToken>(
 // The head and optional meridiem can precede any declared clock suffix.
 // Bound the lexical search by the actual grammar, then require exact extent.
 const maximumClockWidth = 2 + Math.max(0, ...source.clockSuffixSequences.map(parts => parts.length));
-export function clockOperandEndsAt(tokens: readonly LexToken[], end: number, consumed: ReadonlySet<number>): boolean {
+export function clockOperandStartBefore(tokens: readonly LexToken[], end: number, consumed: ReadonlySet<number>): number | undefined {
   const first = Math.max(0, end - maximumClockWidth);
   for (let start = end - 1; start >= first; start--) {
     const clock = parseClockAt(tokens, start, end, consumed);
     if (clock && start + clock.tokens.length === end &&
-        clock.tokens.every(token => !consumed.has(token.index))) return true;
+        clock.tokens.every(token => !consumed.has(token.index))) return start;
   }
-  return false;
+  return undefined;
+}
+
+export function clockOperandEndsAt(tokens: readonly LexToken[], end: number, consumed: ReadonlySet<number>): boolean {
+  return clockOperandStartBefore(tokens, end, consumed) !== undefined;
 }
 
 /** The same two complete clock nominals bound a regimen interval or

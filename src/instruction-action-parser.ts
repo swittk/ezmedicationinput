@@ -3550,11 +3550,12 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
 /** A complete clock interval can restrict an explicit dose noun on
  * either side. Its internal link does not govern another argument. */
 function boundedClockDoseNominal(
-  parts: Lexeme[], start: number, limit: number, input: string, offset: number, options?: ParseOptions
+  parts: Lexeme[], start: number, limit: number, input: string, offset: number, options?: ParseOptions,
+  procedure?: "recipient" | "bare"
 ): { end: number; object: AdviceArgument; site?: AdviceArgument; time?: AdviceArgument } | undefined {
   if (start >= limit) return;
   const first = start + (DOSE_INTERVAL_DETERMINERS.has(key(parts[start])) ? 1 : 0);
-  if (first + 2 >= limit) return;
+  if (start + 2 >= limit) return;
   const clockArgument = (interval: NonNullable<ReturnType<typeof framedClockRangeAt>>, at: number): AdviceArgument => {
     const label = (clock: typeof interval.left) => clock.secondsSpecified ? clock.value : clock.value.slice(0, 5);
     const low = label(interval.left), high = label(interval.right);
@@ -3562,6 +3563,34 @@ function boundedClockDoseNominal(
       normalized: low + "–" + high, text: sourceFor(parts, at, interval.end, input),
       i18n: clockIntervalLabels(low, high), span: rangeFor(parts, at, interval.end, offset) };
   };
+  // A procedure may own a complete Time even without a medication
+  // argument. A recipient valence can precede the same interval; leave
+  // independent objects, measures and other governors to their parsers.
+  if (procedure) {
+    for (let at = start; at + 2 < limit; at++) {
+      const word = key(parts[at]);
+      const firstClock = at + (CLOCK_LEAD_TOKENS.has(word) ? 1 : 0);
+      const interval = framedClockRangeAt(parts, at, limit) ?? clockRangeAt(parts, firstClock, limit);
+      if (interval) {
+        if (interval.end < limit && !actionArgumentRelation(key(parts[interval.end]))) return;
+        const supplied = options?.instructionConceptMap &&
+          (resolveMedicationInstructionConcept(sourceFor(parts, start, interval.end, input), options) ??
+           resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, interval.end), options));
+        if (supplied) return { end: interval.end, object: {
+          ...argumentFromConceptDefinition(supplied, sourceFor(parts, start, interval.end, input)),
+          span: rangeFor(parts, start, interval.end, offset) } };
+        const time = clockArgument(interval, at);
+        if (at === start) return { end: interval.end, object: time };
+        const object = argumentFromParts(parts, start, at, input, AdviceArgumentRole.Object, options);
+        if (object?.role !== AdviceArgumentRole.Object) return;
+        return { end: interval.end, object: { ...object, span: rangeFor(parts, start, at, offset) }, time };
+      }
+      if (procedure !== "recipient" || parts[at].kind !== LexKind.Word ||
+          actionArgumentRelation(word) || ACTION_SEQUENCE_MARKERS.has(word) ||
+          ACTION_COORDINATION_CONNECTORS.has(word)) return;
+    }
+    return;
+  }
   // A complete Time can itself fill the direct complement of the
   // withholding head. Do not split its connector into a destination,
   // or consume an interval modifying a following dose noun.
@@ -5557,7 +5586,14 @@ function buildActionFrame(
   const boundedDose = definition.argumentParserConfig?.medicationConditionEffect ||
     polarity === AdvicePolarity.Negate && selectedDoseSlot && definition.semanticClass === "administration" &&
       (!definition.argumentParser || definition.argumentParser === "default")
-    ? boundedClockDoseNominal(parts, argumentStart, argumentLimit, input, offset, options) : undefined;
+    ? boundedClockDoseNominal(parts, argumentStart, argumentLimit, input, offset, options)
+    : definition.procedural && definition.argumentParser === "object-duration" &&
+      definition.argumentParserConfig?.directObjectCategory === "recipient"
+      ? boundedClockDoseNominal(parts, argumentStart, argumentLimit, input, offset, options, "recipient")
+    : definition.procedural && (definition.argumentParser === "site-relation" ||
+      definition.argumentParser === "amount-duration")
+      ? boundedClockDoseNominal(parts, argumentStart, argumentLimit, input, offset, options, "bare")
+      : undefined;
   const relationStart = definition.semanticClass === "repeat"
     ? registeredArgumentEnd(parts, argumentStart, argumentLimit, input, options, AdviceArgumentRole.Object)
     : boundedDose?.end ?? argumentStart;
@@ -5643,7 +5679,10 @@ function buildActionFrame(
 
   const argumentParser = ACTION_ARGUMENT_PARSERS[definition.argumentParser ?? "default"] ??
     DEFAULT_ACTION_ARGUMENT_PARSER;
-  const parsed = argumentParser({
+  const parsed: ParsedActionArguments = boundedDose?.object.role === AdviceArgumentRole.Time &&
+      definition.procedural && boundedDose.end === semanticEnd && !definition.argumentParserConfig?.medicationConditionEffect
+    ? { args: [boundedDose.object] }
+    : argumentParser({
     routeEndAt, definition, parts, actionIndex, argumentStart, boundedDose,
     segmentEnd: semanticEnd,
     input, offset, options, polarity,

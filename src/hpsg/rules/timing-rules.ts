@@ -3075,9 +3075,10 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
         }
         break;
       }
-      // Keep the independent point daughter live alongside a complete
-      // governed interval. Neither endpoint can come from another dose.
-      if (cursor === start + 1 && CLOCK_LEAD_TOKENS.has(leadLower)) {
+      // Two complete clock daughters and a range connector license the
+      // interval with or without AT. Keep the independent point daughter
+      // live as well. Neither endpoint can come from another dose.
+      if (cursor === start || cursor === start + 1 && CLOCK_LEAD_TOKENS.has(leadLower)) {
         const range = clockRangeAt(context.tokens, cursor, context.limit, context.state.consumed, parsed);
         if (range && range.right.tokens.every(part => !context.clinicalCache.quantityTokenIndices?.has(part.index) &&
             !context.clinicalCache.unlicensedRateTokenIndices?.has(part.index) && !context.state.consumed.has(part.index)))
