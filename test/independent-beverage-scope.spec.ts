@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getTimingClocks } from "../src/fhir";
 import {
-  AdviceArgumentRole, calculateTotalUnits, formatSig, importCanonicalCourse,
+  AdviceArgumentRole, FhirPeriodUnit, calculateTotalUnits, formatSig, importCanonicalCourse,
   nextDueDoses, parseSig, projectCanonicalCourse
 } from "../src/index";
 
@@ -357,6 +357,23 @@ describe("independent unmeasured ingestion timing ownership", () => {
       expect(row.timing?.repeat?.when).toEqual(["HS"]);
       expect(row.doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
       expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(2);
+    }
+  });
+
+  it("keeps a manner between a measured dose and a recurring morning event", () => {
+    const parsed = parseSig("Measure 5 mL of water; then drink 5 mL slowly every morning.");
+    for (const input of freshViews(parsed)) {
+      const dose = importCanonicalCourse(input).stages[0].administrations[0];
+      expect(dose.amounts).toMatchObject([{ quantity: { value: 5, unit: "mL" } }]);
+      expect(dose.additionalInstructions?.some(row => row.coding?.some(c => c.code === "419443000"))).toBe(true);
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/drink 5 mL.*morning/i);
+      expect(en.match(/\bslowly\b/gi)).toHaveLength(1);
+      expect(th).toContain("ตอนเช้า");
+      expect(th).toContain("ช้าๆ");
+      expect(nextDueDoses(input, { ...timing, limit: 2 })).toEqual(morningDue);
+      expect(calculateTotalUnits({ dosage: input, ...timing, durationValue: 2, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(10);
     }
   });
 });
