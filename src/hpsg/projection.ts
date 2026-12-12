@@ -1,5 +1,5 @@
 import { timingCodeForDailyFrequency } from "./timing-lexicon";
-import { dailyClockCountConflict, conflictingDailyCadence } from "../timing-summary";
+import { dailyClockCountConflict, dailyEventCountConflict, conflictingDailyCadence } from "../timing-summary";
 import { getAdviceRelationRealizations } from "../relation-terminology";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
@@ -798,17 +798,21 @@ export function projectHpsgSignToState(
       state.primaryClause.schedule!.timingText = state.input.slice(start.start, end.end);
       state.warnings.push("Unresolved schedule: conflicting administration frequencies. Confirm the intended frequency.");
     }
-    if (schedule.timeOfDay && temporal?.independentFrequency && !temporal.dailyFrequencyDefault &&
+    const events = schedule.when && schedule.when.length > 1 && !prn?.enabled;
+    if ((schedule.timeOfDay || events) && temporal?.independentFrequency && !temporal.dailyFrequencyDefault &&
         !schedule.calendarEvents?.length && !schedule.eventAlternatives?.length) {
       // A counted word can carry its frequency directly, without a shorthand.
       // A bare count-selecting cadence or a weekday default cannot furnish it.
       const code = schedule.timingCode ?? (temporal.independentCadence && schedule.frequency !== undefined &&
         temporal.recurrenceRanges?.length === 1 && !temporal.weeklySelectorFrequency && !temporal.countCadences?.length &&
-        temporal.clocks?.every(clock => !clock.relation && clock.selectedScope === "administration")
+        (events || temporal.clocks?.every(clock => !clock.relation && clock.selectedScope === "administration"))
         ? timingCodeForDailyFrequency(schedule.frequency) : undefined);
-      if (dailyClockCountConflict(schedule, code, schedule.timeOfDay, schedule.when, schedule.dayOfMonth)) {
+      const excessEvents = events && dailyEventCountConflict(schedule, code, schedule.when);
+      if (excessEvents || dailyClockCountConflict(schedule, code, schedule.timeOfDay, schedule.when, schedule.dayOfMonth)) {
         if (!schedule.timingCode) state.timingCode = code;
-        state.warnings.push("frequency-clock-count-conflict: more distinct clock times than the stated daily dose count.");
+        state.warnings.push(excessEvents
+          ? "Unresolved schedule (frequency-clock-count-conflict). The named events exceed the stated daily dose count. Confirm the events or daily count."
+          : "frequency-clock-count-conflict: more distinct clock times than the stated daily dose count.");
       }
     }
     if (schedule.eventAlternatives) {

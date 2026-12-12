@@ -95,7 +95,7 @@ import {
   TIMING_CODE_DAILY_FREQUENCIES,
   TIMING_CODE_HOURLY_PERIODS,
   FIXED_TIMING_PERIOD_SECONDS as INFUSION_TIME_SECONDS,
-  dailyClockCountConflict, matchesDailyCodeCadence,
+  dailyClockCountConflict, dailyEventCountConflict, matchesDailyCodeCadence,
   dailyCodeFitsRecurrenceRange,
   isExactTreatmentDayCadence,
   canQualifyDailyClock, singleDailyEventClock, isSpecificMealTimingEvent,
@@ -1720,18 +1720,22 @@ function licensedDailyRangeRecurrence(
 }
 /** Standard codes must agree with one another and overlap a complete repeat.
  * A disjoint frequency/period range cannot make contradictory facts executable. */
-function requireConsistentTimingCode(timing: CanonicalTiming | undefined): void {
+function requireConsistentTimingCode({ schedule: timing, asNeeded }: CanonicalAdministration): void {
   const repeat = timing?.recurrence;
   const codings = timing?.code?.coding;
   if (!codings?.length) return;
   let cadence: number | undefined;
   for (const coding of codings) {
     if (!coding.code) continue;
-    if (repeat?.clocks && !timing?.explicitEvents?.length &&
-        (isStandardTimingCoding(coding) || coding.system === SIG_TIMING_SHORTHAND_SYSTEM) &&
-        dailyClockCountConflict(repeat, coding.code, repeat.clocks, repeat.anchors, repeat.monthDays))
-      throw new MedicationQuantityCalculationError("frequency-clock-count-conflict",
-        "The explicit clock times exceed the stated daily dose count. Resolve the conflicting schedule before scheduling or calculating supply.");
+    if (repeat && (repeat.clocks || repeat.anchors && repeat.anchors.length > 1) && !timing?.explicitEvents?.length &&
+        (isStandardTimingCoding(coding) || coding.system === SIG_TIMING_SHORTHAND_SYSTEM)) {
+      if (repeat.clocks && dailyClockCountConflict(repeat, coding.code, repeat.clocks, repeat.anchors, repeat.monthDays))
+        throw new MedicationQuantityCalculationError("frequency-clock-count-conflict",
+          "The explicit clock times exceed the stated daily dose count. Resolve the conflicting schedule before scheduling or calculating supply.");
+      if (!asNeeded && dailyEventCountConflict(repeat, coding.code, repeat.anchors))
+        throw new MedicationQuantityCalculationError("frequency-clock-count-conflict",
+          "The named events exceed the stated daily dose count. Confirm the events or daily count before execution.");
+    }
     const daily = standardTimingCodeFrequency(coding, true);
     if (daily === undefined) continue;
     if (cadence !== undefined && cadence !== daily)
@@ -6978,7 +6982,7 @@ function scheduleDue(
     if (detail) detail.owners.set(execution, dueOwner(detail, one));
     return scheduleDue(execution, options, detail, initial);
   }
-  requireConsistentTimingCode(one.schedule);
+  requireConsistentTimingCode(one);
   if (administrationRequiresCourseContext(one))
     return scheduleDue(courseFromCanonicalRows([one]), options, detail);
   // The same known-code cadence must own both count eligibility and clock
@@ -10198,7 +10202,7 @@ function calculateTotalUnitsSingle(
   unitResult?: SupplyUnitResult
 ): TotalUnitsResult {
   const { dosage: sourceDosage, roundToMultiple, context } = options;
-  requireConsistentTimingCode(sourceDosage.schedule);
+  requireConsistentTimingCode(sourceDosage);
   requireResolvedOccurrenceCount(sourceDosage);
   const followUp = sourceDosage.unresolvedFollowUpDose;
   if (followUp && (!sourceDosage.predicate || options.priorCount ||
@@ -12032,7 +12036,7 @@ function successorIntervalStart(
       !getDosageExcludedDates(dosage).length && !getDosageExcludedWeekdays(dosage).length &&
         !getTimingOccurrenceCap(repeat) && !isWakingHoursInterval(repeat) &&
         !clockAnchoredElapsedOrigin(repeat, nominalPredecessor, zone)) {
-      requireConsistentTimingCode(dosage.schedule);
+      requireConsistentTimingCode(dosage);
       const dayFilter = eventDays ?? new Set((repeat.dayOfWeek ?? []).map(day => day.toLowerCase()));
       const enforceDayFilter = dayFilter.size > 0;
       const config = eventConfig ?? resolveExecutionConfig(options ?? {}, zone);

@@ -123,6 +123,28 @@ export function dailyClockCountConflict(
     excessDailyClockPositions(repeat, clocks, events, monthDays);
 }
 
+/** A daily period can apply independently at each named event. Only a
+ * separately stated count can disagree with those positions. Count the
+ * actual selected daily anchors, never expand a generic meal or add a
+ * clock qualifying an event. A shared offset does not merge two meals. */
+export function dailyEventCountConflict(
+  repeat: DailyClockCadence, code: string | undefined, events: readonly EventTiming[] | undefined
+): boolean {
+  const count = repeat.frequency;
+  if (!events || !count || events.length <= count || !code ||
+      repeat.period !== 1 || repeat.periodUnit !== FhirPeriodUnit.Day ||
+      repeat.frequencyMax !== undefined || repeat.periodMax !== undefined ||
+      repeat.clockWindow || repeat.eventWindow || repeat.activityTiming?.length ||
+      timingCodeForDailyFrequency(count) !== code.toUpperCase()) return false;
+  const positions = new Set<EventTiming>();
+  for (const event of events) {
+    if (!INFERABLE_DAILY_EVENT_TIMINGS.has(event)) continue;
+    positions.add(event);
+    if (positions.size > count) return true;
+  }
+  return false;
+}
+
 /** A text-only abbreviation or a local default-clock key cannot assert
  * a second frequency. Preserve the explicit repeat and independent wording
  * on this display clause, leaving the supplied Timing intact. */
