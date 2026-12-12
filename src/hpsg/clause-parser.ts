@@ -1,4 +1,5 @@
 import { signedLocalIndicationAlternative } from "../instruction-action-parser";
+import { equalSynsemMeaning } from "./native-relation-admission";
 import { signedDependencyPrefixDomain } from "./signed-dependency-domain";
 import { selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
 import { measuredPhaseDomains } from "./measured-phase-sequence";
@@ -24,7 +25,7 @@ import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { inferMedicationLocale } from "../locale-detection";
-import { completesProceduralIndication, parseHpsgChart, type HpsgLexicalClosure } from "./chart";
+import { completesProceduralIndication, parseHpsgChart, requestsLexicalBinding, type HpsgLexicalClosure } from "./chart";
 import { canPlanNativeUnification, isNativeUnificationContext, nativeDependencyOptions } from "./native-unification-context";
 import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
 import { admittedActivity, isCalendarGovernor, needsLeftEventGovernor, eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
@@ -5180,6 +5181,32 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (!domains) return;
     const product = domains.lexicalProduct?.(UNIFY_ADJACENT, PROCEDURE_DURATION_RULE);
     return product && domains.owns(product) ? product : domains;
+  },
+  orderedRoot(context, read) {
+    if (!context.clinicalCache.eventDaughters || !context.limit) return;
+    const starts = [read(0)];
+    const first = starts[0][0]?.sign;
+    if (!first || first.type !== "dose-sign" &&
+        !(first.type === "method-sign" && first.synsem.head.method?.headClass === "administration")) return;
+    const firstEnding: (HpsgSign["type"] | undefined)[] = [];
+    for (let index = 0; index < context.limit; index++) {
+      const row = index ? read(index) : starts[0];
+      starts[index] = row;
+      for (let i = 0; i < row.length; i++) {
+        const sign = row[i].sign!;
+        // An outstanding local binding, a lookbehind terminal or a packing
+        // collision needs the chart's lexical receipt and selection machinery.
+        if (sign.span.start !== index || sign.span.end <= index || sign.span.end > context.limit ||
+            requestsLexicalBinding(sign, firstEnding[index]) || sign.selectedScheduleDaughters?.length) return;
+        firstEnding[sign.span.end] ??= sign.type;
+        for (let j = 0; j < i; j++) {
+          const earlier = row[j].sign!;
+          if (earlier.span.end === sign.span.end && equalSynsemMeaning(earlier.synsem, sign.synsem)) return;
+        }
+      }
+    }
+    return scalarCourseRoot(context, starts, UNIFY_ADJACENT, UTTERANCE_RULE) ??
+      clinicalDaughterDomains(context, starts)?.complete(UNIFY_ADJACENT);
   },
   lexicalRoot(context, starts) {
     if (!canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;

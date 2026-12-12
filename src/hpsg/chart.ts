@@ -67,6 +67,9 @@ export interface HpsgLexicalClosure<TContext> {
    * The grammar must certify every requested argument and the whole cover. */
   connectedLexicon?(context: TContext, first: HpsgSign,
     rows: () => { starts: LexicalCover; complete: LexicalCover } | undefined): HpsgSign | LocalChartDomains | undefined;
+  /** An ordered native lexicon can close before any phrase index is needed.
+   * Unused and rejected receipts enter the ordinary chart in their original order. */
+  orderedRoot?(context: TContext, rows: (start: number) => readonly LiveDaughter[]): HpsgSign | undefined;
   /** Best-only normal form over the admitted lexical daughters. */
   lexicalRoot?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): HpsgSign | undefined;
   /** Complete local readings of independently governed source members. */
@@ -1204,6 +1207,15 @@ interface ChartAdmission {
   replacement: number;
 }
 
+/** Lexical owners need binding before the root proof precisely when this
+ * receipt enters the grammar's deferred argument list. */
+export function requestsLexicalBinding(sign: HpsgSign, priorType: HpsgType | undefined): boolean {
+  return sign.type === "site-sign" && (priorType === "instruction-sign" || priorType === "dose-sign") ||
+    sign.type === "event-nominal-sign" && sign.synsem.cont.eventSyntax?.kind === "nominal" &&
+      sign.synsem.cont.eventSyntax.nominal.siteValence === "action" ||
+    sign.type === "instruction-sign" && sign.tokens.length > 1 && sign.synsem.valence.instructionActions?.length === 1;
+}
+
 function closedRoot(sign: HpsgSign, limit: number): boolean {
   return sign.span.start === 0 && sign.span.end === limit && sign.consumedTokenIndices.length === limit &&
     !openSelection(sign) && !hasOpenActionDose(sign.synsem) && !sign.synsem.nonlocal?.scopeRequirements?.length;
@@ -1547,6 +1559,26 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   // Only for grammar-owned immutable leaf scores, proof lengths and
   // additive increments. Preserve eager reads on arbitrary callers.
   projectRootRanks = false
+): Pick<HpsgChartParseResult, "best"> | HpsgChartParseResult {
+  let receipts: LiveDaughter[][] | undefined;
+  if (projectRootRanks && options.bestOnly && !grammar.observedFeatureStructure && lexicalClosure?.orderedRoot) {
+    let ordinal = 0;
+    const root = lexicalClosure.orderedRoot(context, start => {
+      const row: LiveDaughter[] = [];
+      (receipts ??= []).push(row);
+      for (const rule of grammar.lexicalRules) for (const sign of rule.match(context, start))
+        row.push({ sign, agendaIndex: ordinal++ });
+      return row;
+    });
+    if (root && closedRoot(root, options.limit ?? context.tokens.length)) return { best: root };
+  }
+  return runChartAgenda(context, grammar, options, lexicalClosure, projectRootRanks, receipts);
+}
+
+function runChartAgenda<TContext extends HpsgChartContext>(
+  context: TContext, grammar: HpsgGrammar<TContext>, options: HpsgChartOptions & { bestOnly?: boolean },
+  lexicalClosure: HpsgLexicalClosure<TContext> | undefined, projectRootRanks: boolean,
+  receipts: readonly (readonly LiveDaughter[])[] | undefined
 ): Pick<HpsgChartParseResult, "best"> | HpsgChartParseResult {
   const observe = grammar.observedFeatureStructure;
   let projectedFeatures: ((sign: HpsgSign) => HpsgFeatureValue | undefined) | undefined;
@@ -1904,13 +1936,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   };
   const admitLexeme = (sign: HpsgSign): void => {
     enqueue(sign);
-    if (lexicalClosure?.bindArguments && (sign.type === "site-sign" &&
-        (byEnd[sign.span.start]?.[0].sign?.type === "instruction-sign" ||
-         byEnd[sign.span.start]?.[0].sign?.type === "dose-sign") ||
-        sign.type === "event-nominal-sign" && sign.synsem.cont.eventSyntax?.kind === "nominal" &&
-        sign.synsem.cont.eventSyntax.nominal.siteValence === "action" ||
-        sign.type === "instruction-sign" && sign.tokens.length > 1 &&
-        sign.synsem.valence.instructionActions?.length === 1) &&
+    if (lexicalClosure?.bindArguments && requestsLexicalBinding(sign, byEnd[sign.span.start]?.[0].sign?.type) &&
         agenda[agenda.length - 1]?.sign === sign)
       (argumentsToBind ??= []).push(agenda[agenda.length - 1]);
     const syntax = sign.synsem.cont.eventSyntax;
@@ -1986,9 +2012,9 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
   for (let index = 0; index < limit; index++) {
     // Reuse already requested terminals in grammar order even when a
     // complete cover could not be certified. Never rerun their matchers.
-    const existing = requested?.[index];
+    const existing = requested?.[index] ?? receipts?.[index];
     if (existing) {
-      for (const entry of existing) admitLexeme(entry.sign);
+      for (const entry of existing) admitLexeme(entry.sign!);
     } else if (!connected) {
       for (const rule of lexicalRules)
         for (const sign of rule.match(context, index)) admitLexeme(sign);
