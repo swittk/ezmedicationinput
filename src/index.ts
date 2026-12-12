@@ -1248,7 +1248,7 @@ function needsNativeR5Preview(dosage: EzDosage, options?: FormatOptions): boolea
   // bedtime advice and this clock refer to the same daily administration.
   if (repeat?.timeOfDay?.length === 1 && dosage.additionalInstruction?.length &&
       bareBedtimeTiming(dosage.timing?.code)) return true;
-  if (dosage.timing?.code?.coding?.length &&
+  if ((dosage.timing?.code?.coding?.length || dosage.timing?.code?._text) &&
       independentTimingDisplay(preferredTimingCoding(dosage.timing, true),
         resolveSigWordingLocale(options?.locale, options?.i18n), dosage.timing.code)) return true;
   if (timingLabel && independentTimingText(timingLabel, dosage.timing?.repeat) &&

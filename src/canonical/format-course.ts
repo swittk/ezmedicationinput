@@ -1287,6 +1287,18 @@ export function independentTimingDisplay(
   coding: FhirCoding | undefined, locale: string,
   concept: { text?: string; _text?: FhirR6PrimitiveElement; coding?: readonly FhirCoding[] }
 ): { text: string; retained?: boolean; scalarDisplay?: boolean; scalarText?: boolean } | undefined {
+  // Whole-concept translations do not require a Coding. A repeat still
+  // supplies cadence, the literal wording can restrict it independently.
+  if (!coding?.code && concept._text?.extension?.length) {
+    const shorthand = concept.text?.trim() ? { code: concept.text.trim() } : undefined;
+    if (shorthand && isPreviewTimingCoding(shorthand)) coding = shorthand;
+    else {
+      const selected = getPrimitiveTranslation(concept._text, locale);
+      if (selected) return { text: selected };
+      const retained = !shorthand && firstTranslationContent(concept._text);
+      return retained ? { text: retained, retained: true } : undefined;
+    }
+  }
   if (!coding?.code || !(coding.display || coding._display || coding.i18n || concept._text || (concept.coding?.length ?? 0) > 1) ||
       !isPreviewTimingCoding(coding)) return undefined;
   // A spelled-out stock cadence, like an abbreviation, cannot cover
@@ -1481,7 +1493,8 @@ function formatCanonicalBaseNative(
     : clause;
   // An offset display copy omits the Coding to suppress its unrestricted
   // cadence. Only the original component can supply its independent wording.
-  if (displayClause.schedule && source.schedule?.code?.coding?.length) {
+  if (displayClause.schedule && source.schedule?.code &&
+      (source.schedule.code.coding?.length || "_text" in source.schedule.code)) {
     const coding = preferredTimingCoding(source.schedule) as FhirCoding | undefined;
     const label = independentTimingDisplay(coding, env.locale ?? env.localization?.locale ?? "en", source.schedule.code);
     if (label)

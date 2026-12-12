@@ -3368,6 +3368,66 @@ describe("FULL6282200340 selected clinical wording and eligible phase coverage",
     }] }]
   }] }] });
 
+  it("requires agreement on the selected condition wording when the observation keys match", () => {
+    const input = (text: string, i18n?: Record<string, string>) => fresh(projectCanonicalCourse({
+      kind: "course", stages: [{ administrations: [{ kind: "administration",
+        amounts: [{ quantity: { value: 1, unit: "tab" } }],
+        predicate: { kind: "state", name: "knee swelling", text: "knee swelling", expected: true,
+          wording: { role: AdviceArgumentRole.Condition, text, i18n } }
+      }] }]
+    }).fhirNext);
+    const left = input("left knee swelling"), right = input("right knee swelling");
+    const translated = input("left knee swelling", { th: "เข่าซ้ายบวม" });
+    const thai = input("เข่าซ้ายบวม");
+    for (const [a, b, ok] of [[left, right, false], [left, left, true], [translated, thai, true]] as const) {
+      const before = structuredClone([a, b]);
+      expect(q628220.combineMultilingualDosages({ en: a, th: b }).ok).toBe(ok);
+      expect(q628220.combineMultilingualDosages({ th: b, en: a }).ok).toBe(ok);
+      expect([a, b]).toStrictEqual(before);
+    }
+    expect(compareDosages(left, right).status).toBe("indeterminate");
+  });
+
+  it("retains waking hours supplied on Timing.code without a Coding", () => {
+    const label = "Twice daily during waking hours";
+    for (const text of [undefined, "BID"]) {
+      const code = { text, _text: translation("en-GB", label) };
+      const timing = { code, repeat: { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day } };
+      const wire: Wire = fresh({ step: [{ component: [{ ...tablet(), timing }] }] });
+      const native = importCanonicalCourse(wire);
+      for (const input of [wire, native, fresh(toFhirR5Dosages(wire))]) {
+        const before = structuredClone(input);
+        const member = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        for (const style of styles) {
+          const preview = formatSig(input, style, { ...en, locale: "en-GB" });
+          expect(preview.split(label)).toHaveLength(2);
+          expect(formatSig(input, style, th)).toContain("during waking hours");
+        }
+        expect(q628220.hasUntranslatedText(input, "en-GB")).toBe(false);
+        expect(q628220.hasUntranslatedText(input, "th")).toBe(true);
+        expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
+          "2027-01-01T08:00:00+00:00", "2027-01-01T20:00:00+00:00"
+        ]);
+        expect(input).toStrictEqual(before);
+      }
+    }
+  });
+
+  it("credits the whole translated boundary display while preserving independently qualified text", () => {
+    for (const extra of ["", " at home"]) {
+      const contextCode = { text: "First dressing change" + extra, coding: [{
+        system: "urn:clinic", code: "dressing", display: "First Dressing Change",
+        _display: translation("th", "เปลี่ยนแผลครั้งแรก")
+      }] };
+      const wire: Wire = fresh({ step: [{ start: { contextCode }, component: [tablet()] }] });
+      for (const input of [wire, importCanonicalCourse(wire)]) {
+        expect(formatSig(input, "long", th)).toContain(extra ? contextCode.text : "เปลี่ยนแผลครั้งแรก");
+        expect(q628220.hasUntranslatedText(input, "th")).toBe(Boolean(extra));
+      }
+    }
+  });
+
   it("I01 compares independent state text when exact policy sees no separate wording", () => {
     for (const [side, other] of [["left", "right"], ["right", "left"]]) {
       const text = side + " knee swelling";

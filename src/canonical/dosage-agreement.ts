@@ -362,7 +362,9 @@ function sameSelectedStateWording(
   // selected wording. Compare that wording itself, not duplicate storage.
   if (state?.policy.unknownContent === "exact")
     return a.name === b.name && a.text === b.text && equalStructuredValues(a.wording, b.wording);
-  if (state?.policy.unknownContent !== "indeterminate") return true;
+  // Joining has no indeterminate result. An independent wording must be
+  // identical, explicitly translated, or a proved whole registered label.
+  if (state?.policy.unknownContent === "ignore" || !state && !a.wording && !b.wording) return true;
   // A generic display need not repeat a qualifier from the observation.
   // Require agreement on that independent text as well as the selected label.
   if (a.text !== b.text && (a.wording && a.text && a.text !== a.name && a.text !== a.wording.text ||
@@ -372,7 +374,7 @@ function sameSelectedStateWording(
       const labels = x.wording?.i18n;
       return labels && Object.keys(labels).some(key => labels[key] === value);
     };
-    if (!names(a, b.text) || !names(b, a.text)) return uncertain(state, path, a, b, "uncompared-modifier");
+    if (!names(a, b.text) || !names(b, a.text)) return !!state && uncertain(state, path, a, b, "uncompared-modifier");
   }
   const left = a.wording?.text ?? a.text ?? a.name;
   const right = b.wording?.text ?? b.text ?? b.name;
@@ -394,7 +396,7 @@ function sameSelectedStateWording(
         bare.coding?.code && codedIdentity(bare.coding) === codedIdentity(a.wording.coding) &&
         codedIdentity(a.wording.coding) === codedIdentity(b.wording.coding)) return true;
   }
-  return uncertain(state, path, a, b, "uncompared-modifier");
+  return !!state && uncertain(state, path, a, b, "uncompared-modifier");
 }
 
 function sameCondition(left: MedicationCondition | undefined, right: MedicationCondition | undefined,

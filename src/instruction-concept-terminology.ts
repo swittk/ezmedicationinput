@@ -339,6 +339,12 @@ export function instructionConceptDefinitionForWording(
   return undefined;
 }
 
+/** A translated Coding display covers only its complete label. */
+export function codingDisplayCoversWording(text: string | undefined, coding: FhirCoding | undefined): boolean {
+  return !text || coding?.display !== undefined &&
+    normalizeConceptSurface(text) === normalizeConceptSurface(coding.display);
+}
+
 /** Keep a selected qualifier while translating only registered whole-concept labels. */
 export function localizedInstructionConceptText(
   value: { text?: string; coding?: FhirCoding; i18n?: Record<string, string> },
@@ -347,8 +353,7 @@ export function localizedInstructionConceptText(
   const translated = localizedValue(value.i18n, locale);
   if (translated !== undefined) return translated;
   const text = value.text?.trim();
-  if (!text || value.coding?.display !== undefined &&
-      normalizeConceptSurface(text) === normalizeConceptSurface(value.coding.display)) {
+  if (codingDisplayCoversWording(text, value.coding)) {
     const codingTranslation = localizedValue(value.coding?.i18n, locale) ??
       getPrimitiveTranslation(value.coding?._display, locale);
     if (codingTranslation !== undefined) return codingTranslation;
