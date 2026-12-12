@@ -4675,6 +4675,15 @@ function selectCalendarTargets(
 ): HpsgSign | undefined {
   if (!selected || !targets?.length) return selected;
   const clinical = selected.synsem.cont.clinicalAdjunct!;
+  if (targets.length === 1 && targets[0].allocationUnresolved) {
+    // Recipient fixed, weekday position still open. The same clinical
+    // reference is required for native and independent wire execution.
+    const synsem = { ...selected.synsem, cont: { ...selected.synsem.cont, clinicalAdjunct: {
+      ...clinical, conditionTarget: targets[0]
+    } } };
+    return { ...selected, synsem,
+      fs: { ...selected.fs, features: { ...selected.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
+  }
   let excludedWeekdays = clinical.excludedWeekdays, excludedDates = clinical.excludedDates;
   for (const target of targets) {
     if (target.excludedWeekdays?.length)
@@ -5762,7 +5771,9 @@ function closeIncompatibleNominalTargets(value: HpsgUtterance): HpsgUtterance {
   return members ? { ...value, members } : value;
 }
 
-function deferredWeekdayTarget(item: HpsgUtteranceMember, target: SelectedCalendarTarget): boolean {
+function deferredWeekdayTarget(
+  item: HpsgUtteranceMember, target: SelectedCalendarTarget, measuredRecipient = false
+): boolean {
   const s = item.synsem.head.schedule;
   const days = target.excludedWeekdays;
   if (!item.synsem.head.dose || !s?.frequency || s.period !== 1 || s.periodUnit !== "d" || !days?.length ||
@@ -5772,8 +5783,18 @@ function deferredWeekdayTarget(item: HpsgUtteranceMember, target: SelectedCalend
   // an actual shared weekday between this member and the selected hold.
   if (s.dayOfWeek?.length ? !s.dayOfWeek.some(day => days.indexOf(day) >= 0) : item.choice) return false;
   if (s.timeOfDay?.length || s.when?.length || s.eventAlternatives?.length ||
-      s.activityTiming?.length || target.dose || target.site || target.hasUnconsumedSource ||
+      s.activityTiming?.length || target.hasUnconsumedSource ||
       target.durationBounded || target.members || target.condition || target.allocationUnresolved) return false;
+  // An actual matching measured recipient may still owe a single
+  // weekday position. Keep its entire reference for the clinic timetable.
+  if (target.dose || target.site) {
+    if (!measuredRecipient || !target.dose || target.dose.allocation || item.choice || target.quantifier ||
+        !target.when?.length || target.clockRanges?.length !== 1 || target.timeOfDay?.length ||
+        target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined ||
+        target.excludedDates?.length || sameScalarTargetDose(target.dose, item.synsem.head.dose) !== true) return false;
+    const site = item.synsem.valence.site;
+    if (target.site && (!site || !selectsAnatomicalSite(target.site, site))) return false;
+  }
   if (target.quantifier) return target.quantifier === "both" && countedDailyPositions(s, 2) &&
     !s.clockWindow && !s.eventWindow && !s.calendarEvents?.length && !item.synsem.valence.prn &&
     calendarTargetCount(item) === 1 &&
@@ -5826,7 +5847,11 @@ function eventCalendarTargetMatches(
         value.target.dose === target.dose && !value.adviceOnly)?.frame ??
         clinical?.withholding?.frames.find(frame => target.sourceActionRanges?.some(range =>
           range.start === frame.span.start && range.end === frame.span.end));
-      const cadence = owner?.args.find(isCadenceArgument);
+      // A complete recurring Event selected the position below. The
+      // same Time argument does not also require an independent GTS code.
+      const cadence = owner?.args.find(arg => isCadenceArgument(arg) &&
+        !(arg.authoredPhrase && !arg.coding && !arg.quantity && arg.normalized &&
+          target.when && target.when.some(event => event === arg.normalized)));
       if (cadence) {
         if (!cadence.coding || !cadence.span || !schedule) return false;
         const actual = cadenceTimeArgument(schedule, cadence.span, cadence.text).coding;
@@ -12290,6 +12315,14 @@ function extend(
     let selectedTargets = anatomical
       ? filterMatchingAnatomicalTargets(anatomical, members[index].synsem)
       : filterMatchingEventTargets(targets, members[index], hasPair, adjunct.synsem);
+    // A per-Site partition can settle the recipient before an actual
+    // timetable settles its position. Keep each view of the selected
+    // Amount in scope, even when a different view owns the words.
+    if (!selectedTargets?.length && selectedDay && singleAction && selectedDay.dose && !conditionalTargets &&
+        (value.members.length === 1 || selectedDay.site && members[index].administrationGroup &&
+          members[index].synsem.head.dose === value.members[edge].synsem.head.dose) &&
+        deferredWeekdayTarget(members[index], selectedDay, true))
+      selectedTargets = [{ ...selectedDay, allocationUnresolved: true }];
     // The adjacent recipient owns the complete calendar warning even when its
     // selected Amount/Time does not match. Only matching recipients inherit the
     // executable restriction; an unmatched target must not erase this source.

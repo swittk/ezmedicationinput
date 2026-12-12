@@ -768,6 +768,19 @@ function timeArgumentFromParts(
     if (candidate && (!complete || index + candidate.length === canonicalParts.length)) {
       // A contained generic event cannot replace the complete declared nominal.
       if (index > first) {
+        // A locative can already govern a complete Site. A recurring
+        // Event following it then owns only its own suffix.
+        if (index > first + 1 && relationHasSemanticClass(governingRelation, "locative") &&
+            EVERY_INTERVAL_TOKENS.has(canonicalParts[index - 1])) {
+          if (declared) return undefined;
+          if (recurringEventTime(parts, start + index - 1, endExclusive, input, 0, options)) {
+            const site = canonicalParts.slice(first, index - 1).join(" ");
+            const registered = resolveMedicationInstructionConcept(site, options);
+            const key = normalizeBodySiteKey(site);
+            if (registered ? registered.role === AdviceArgumentRole.Site :
+                lookupBodySiteDefinition(options?.siteCodeMap, key) || DEFAULT_BODY_SITE_SNOMED[key]) return undefined;
+          }
+        }
         const nominal = resolveCompoundAdviceNominalEndingAt(parts, endExclusive);
         if (nominal?.argument.role === AdviceArgumentRole.MealState) {
           let nominalStart = start;
@@ -2387,6 +2400,11 @@ function siteWithTerminalAdjuncts(
     if (site) return [site, manner.argument];
   }
   for (let index = start + 1; index < endExclusive; index += 1) {
+    const recurring = recurringEventTime(parts, index, endExclusive, input, offset, options);
+    if (recurring) {
+      const site = siteEndingAt(index);
+      if (site) return [site, ...recurring];
+    }
     const candidate = internalArgument(key(parts[index]), parts[index].sourceText ?? parts[index].original, options) ??
       timeArgumentFromParts(parts, index, index + 1, input, true, options, true) ??
       resolveCompoundAdviceNominalAt(parts, index)?.argument;

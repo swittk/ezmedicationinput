@@ -900,6 +900,31 @@ function measuredProhibitionBoundary(context: HpsgClauseContext, starts: Lexical
   return end;
 }
 
+/** A terminal Action of a partial clause may already have a complete
+ * scoped reading in this chart. Do not take the same consequent alone,
+ * leaving its actually attached predicate outside the selected fragment. */
+function detachedPostposedCondition(
+  context: HpsgClauseContext, starts: LexicalBoundaries, end: number, synsem: HpsgSynsem
+): boolean {
+  const actions = synsem.valence.instructionActions;
+  if (!actions?.length || end >= context.limit) return false;
+  const last = actions[actions.length - 1];
+  if (last.span.end !== context.tokens[end - 1].sourceEnd) return false;
+  const target = tokenSpanForSource(context, last.span);
+  if (!target) return false;
+  for (const { sign } of starts[target.start] ?? []) {
+    if (sign?.span.end !== context.limit || !sign.synsem.cont.scopeClosed ||
+        sign.consumedTokenIndices.length !== context.limit - target.start) continue;
+    for (const { condition } of sign.synsem.cont.scopedAdministrations ?? []) {
+      if (condition.targetStart === last.span.start && condition.targetEnd === last.span.end &&
+          condition.sourceStart >= last.span.end && condition.sourceEnd > condition.sourceStart &&
+          condition.predicate && condition.frames.length === 1 &&
+          selectedActionOrigin(condition.frames[0]) === selectedActionOrigin(last)) return true;
+    }
+  }
+  return false;
+}
+
 /** An incomplete administration cannot introduce an unbound scalar Dose
  * by cutting the value out of a signed predicate or a quantity with a
  * time unit. Check the actual number occurrence, never just its value.
@@ -5316,6 +5341,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       // A governed head or its arguments cannot start inside their directive.
       if (sign.span.start > 0 && sign.span.start < limit) return false;
       const members = sign.synsem.cont.utterance?.members;
+      if (limit > 0 && detachedPostposedCondition(context, starts, sign.span.end,
+          members?.[members.length - 1]?.synsem ?? sign.synsem)) return false;
       if (!members) return !borrowedMeasure(context, sign.synsem, starts);
       for (const member of members) if (borrowedMeasure(context, member.synsem, starts)) return false;
       return true;

@@ -7378,6 +7378,14 @@ function pendingMedicationCalendarTarget(sign: HpsgSign, following?: HpsgSign): 
       target.allocationUnresolved || target.condition ||
       !(target.excludedWeekdays?.length || target.excludedDates?.length) ||
       clinical.condition || clinical.calendarDayCondition || clinical.unresolved) return false;
+  // A measured weekday target with its own selected position still
+  // requires a matching administration. Its time is not a dose modifier.
+  if (target.dose && target.when?.length && !target.quantifier && target.offset === undefined &&
+      target.offsetMin === undefined && target.offsetMax === undefined &&
+      withholding?.some(w => !w.adviceOnly && w.target.dose === target.dose &&
+        w.target.when === target.when && w.frame.polarity === AdvicePolarity.Negate &&
+        synsem.valence.instructionActions?.length === 1 && synsem.valence.instructionActions[0] === w.frame &&
+        target.sourceActionRanges?.some(r => r.start === w.frame.span.start && r.end === w.frame.span.end))) return true;
   return selectedMedicationCalendarTarget(target, synsem);
 }
 

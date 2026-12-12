@@ -91,7 +91,7 @@ import { arrayIncludes } from "../utils/array";
 import { convertValue, convertQuantityValue, sameConvertedQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
 import { getDoseQuantityUnit } from "../maps";
-import { doseUnitUsesTargetScope } from "../body-site-target";
+import { bodySiteSelectionIncludes, doseUnitUsesTargetScope } from "../body-site-target";
 import { getDoseUnitSemantics, getQuantityDurationUnit } from "../unit-lexicon";
 import {
   TIMING_CODE_DAILY_FREQUENCIES,
@@ -7629,6 +7629,24 @@ function weekdayAnchorRecipient(one: CanonicalAdministration) {
   return target;
 }
 
+/** A position can remove only a whole measured occurrence. Recheck
+ * both native and independently supplied references using coded quantities. */
+function matchesMeasuredTarget(one: CanonicalAdministration): boolean {
+  const dose = one.conditionTarget?.dose;
+  if (!dose?.unit || dose.value === undefined || dose.range || dose.comparator || dose.defaulted || dose.allocation ||
+      one.amounts?.length !== 1 || one.targetCount || one.siteReference ||
+      one.doseAllocation && !(one.doseAllocation === "per-target" && one.conditionTarget?.site)) return false;
+  const amount = one.amounts[0], quantity = amount.quantity;
+  if (!quantity || quantity.comparator || quantity.value === undefined ||
+      amount.rate || amount.range || amount.expression || amount.rateRange || amount.rateRatio || amount.rateExpression)
+    return false;
+  // Compare the complete dose using its clinical identity. An imported
+  // quantity can have a display label that disagrees with its coded unit.
+  const measure = dose.unitIdentity ? { unit: dose.unitIdentity } : dose;
+  const converted = convertQuantityValue(dose.value, measure, quantity);
+  return sameConvertedQuantityValue(converted, quantity.value, measure, quantity);
+}
+
 /** A whole weekday applies to every actual occurrence on that day.
  * A named position needs a unique clinic clock supplied by the caller. */
 type TargetPosition = string | { readonly wholeWeekday: true };
@@ -7637,9 +7655,18 @@ function weekdayTargetClock(
   one: CanonicalAdministration, options: Pick<NextDueDoseOptions, "timeZone" | "config" | "frequencyDefaults">
 ): TargetPosition | undefined {
   const target = one.conditionTarget, timing = one.schedule, repeat = timing?.recurrence;
-  if (!target?.excludedWeekdays?.length || target.members || target.dose || target.site ||
+  if (!target?.excludedWeekdays?.length || target.members ||
       target.durationBounded || target.hasUnconsumedSource || target.excludedDates?.length ||
       target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined) return;
+  if (target.dose || target.site) {
+    if (target.condition || target.quantifier || !target.when?.length || target.clockRanges?.length !== 1 ||
+        target.timeOfDay?.length || !matchesMeasuredTarget(one)) return;
+    if (target.site) {
+      const coding = one.target?.coding?.length === 1 && one.target.coding[0];
+      if (!coding || !coding.code || !bodySiteSelectionIncludes(target.site,
+          { coding: { code: coding.code, system: coding.system } })) return;
+    }
+  }
   if (target.condition && !target.clockRanges?.length && !target.timeOfDay?.length && !target.when?.length &&
       (!target.quantifier || target.quantifier === "both" && repeat?.frequency === 2 &&
         repeat.frequencyMax === undefined && repeat.period === 1 && repeat.periodMax === undefined &&
@@ -7669,25 +7696,15 @@ function weekdayTargetClock(
  * scheduled occurrence, never create a new opportunity. A partial amount
  * or a second selector still needs the original allocation decision. */
 function measuredTargetClock(one: CanonicalAdministration, options: NextDueDoseOptions): TargetPosition | undefined {
-  const target = one.conditionTarget, dose = target?.dose, repeat = one.schedule?.recurrence;
+  const target = one.conditionTarget, repeat = one.schedule?.recurrence;
   if (target?.excludedWeekdays?.length) return weekdayTargetClock(one, options);
   if (!options.evaluateCondition || !target?.condition || target.when?.length !== 1 ||
       target.site || target.quantifier || target.members || target.timeOfDay || target.clockRanges ||
       target.durationBounded || target.hasUnconsumedSource || target.excludedDates || target.excludedWeekdays ||
       target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined ||
-      !dose?.unit || dose.value === undefined || dose.range || dose.comparator || dose.defaulted || dose.allocation ||
-      one.amounts?.length !== 1 || one.targetCount || one.doseAllocation || one.siteReference ||
       !repeat || !repeat.clocks?.length && !repeat.anchors?.length || one.schedule?.explicitEvents?.length ||
       getAdministrationOffsetMinutes(one) !== undefined) return;
-  const amount = one.amounts[0], quantity = amount.quantity;
-  if (!quantity || quantity.comparator || quantity.value === undefined ||
-      amount.rate || amount.range || amount.expression || amount.rateRange || amount.rateRatio || amount.rateExpression)
-    return;
-  // Compare the complete dose using its clinical identity. An imported
-  // quantity can have a display label that disagrees with its coded unit.
-  const measure = dose.unitIdentity ? { unit: dose.unitIdentity } : dose;
-  const converted = convertQuantityValue(dose.value, measure, quantity);
-  if (!sameConvertedQuantityValue(converted, quantity.value, measure, quantity)) return;
+  if (!matchesMeasuredTarget(one)) return;
   const code = target.when[0];
   const clock = options.eventClock?.[code] ?? options.config?.eventClock?.[code];
   return clock ? normalizeClock(clock) : undefined;
