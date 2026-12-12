@@ -37,3 +37,24 @@ it.each([
       .toMatchObject({ totalUnits: 7, unit: "tab" });
   }
 });
+
+it.each([
+  { source: "Instill 1 drop into the right eye and 2 drops into the left eye at bedtime",
+    locale: "en", first: "21:00", second: "21:00" },
+  { source: "หยอดตาขวา 1 หยด ทุกเช้า และ ตาซ้าย 2 หยด ก่อนนอน",
+    locale: "th", first: "08:00", second: "21:00" }
+])("keeps separately measured eye doses and the scope of their timing · $source", c => {
+  const r = parseSig(c.source, { locale: c.locale });
+  for (const form of [r.meta.canonical.course!, JSON.parse(JSON.stringify(r.fhir)), JSON.parse(JSON.stringify(r.fhirNext))]) {
+    const course = importCanonicalCourse(form);
+    expect(course.stages).toHaveLength(1);
+    expect(course.stages[0].administrations.map(m => [m.amounts?.[0].quantity?.value, m.target?.text]))
+      .toEqual([[1, "right eye"], [2, "left eye"]]);
+    expect(nextDueDoses(form, { ...query, limit: 4 })).toEqual([
+      `2026-12-01T${c.first}:00+00:00`, `2026-12-01T${c.second}:00+00:00`,
+      `2026-12-02T${c.first}:00+00:00`, `2026-12-02T${c.second}:00+00:00`
+    ]);
+    expect(calculateTotalUnits({ ...query, dosage: form, durationValue: 2, durationUnit: "d" }))
+      .toMatchObject({ totalUnits: 6, unit: "drop" });
+  }
+});
