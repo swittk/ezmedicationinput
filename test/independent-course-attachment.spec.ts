@@ -73,3 +73,33 @@ it("leaves the next measured phase outside the initial alternatives", () => {
     expect(stages[1].administrations[0].schedule?.recurrence?.frequency).toBe(1);
   }
 });
+
+it("keeps the weekday list on the measured alternative selected by the hold", () => {
+  const source = "Take 2 tablets in the morning on Monday and Friday or 1 tablet at noon on Wednesday " +
+    "or 1 tablet at bedtime on Saturday for 2 weeks. Hold the morning dose if dizzy.";
+  const parsed = parseSig(source, { locale: "en" });
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const input of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext]) {
+    const dosage = JSON.parse(JSON.stringify(input));
+    const { stages } = importCanonicalCourse(dosage);
+    expect(stages).toHaveLength(1);
+    const members = stages[0].administrations;
+    expect(members.map(m => [m.amounts?.[0].quantity?.value, m.schedule?.recurrence?.anchors,
+      m.schedule?.recurrence?.dayOfWeek])).toEqual([
+      [2, ["MORN"], ["mon", "fri"]], [1, ["NOON"], ["wed"]], [1, ["HS"], ["sat"]]
+    ]);
+    expect(new Set(members.map(m => m.choice!.groupId)).size).toBe(1);
+    expect(new Set(members.map(m => m.choice!.branchId)).size).toBe(3);
+    for (const [i, m] of members.entries()) for (const dizzy of [false, true]) {
+      const query = {
+        orderedAt: start, from: start, timeZone: "UTC", limit: 16,
+        eventClock: { MORN: "08:00", NOON: "12:00", HS: "21:00" },
+        alternativeChoices: { [m.choice!.groupId]: m.choice!.branchId },
+        evaluateCondition: (c: Parameters<typeof evaluateMedicationCondition>[0]) => evaluateMedicationCondition(c, { dizzy })
+      };
+      expect(nextDueDoses(dosage, query)).toHaveLength(i ? 2 : dizzy ? 0 : 4);
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 14, durationUnit: FhirPeriodUnit.Day }).totalUnits)
+        .toBe(i ? 2 : dizzy ? 0 : 8);
+    }
+  }
+});
