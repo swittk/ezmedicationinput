@@ -22,6 +22,16 @@ it.each([
   { source: "1 tablet now, repeat 2 tablets after 6 hours or call the clinic" },
   { source: "Take 1 tablet now, repeat 2 tablets after 6 hours or wash hands", wash: true },
   { source: "1 tablet now then repeat 2 tablets after 6 hours or call the clinic" },
+  { source: "1 tablet now and repeat 2 tablets after 6 hours or call the clinic" },
+  { source: "1 tablet now and repeat 2 tablets after 6 hours or wash hands", wash: true },
+  { source: "Take 1 tablet now and repeat 2 tablets after 6 hours or wash hands", wash: true },
+  { source: "1 เม็ดทันที และกินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง หรือโทรติดต่อคลินิก" },
+  { source: "1 tablet now and retake 2 tablets after 6 hours or call the clinic", provider: true },
+  { source: "1 tablet now and retake 2 tablets after 6 hours or wash hands", provider: true, wash: true },
+  { source: "1 tablet now then retake 2 tablets after 6 hours or wash hands", provider: true, wash: true },
+  { source: "1 tablet now and retake 2 tablets after 6 hours if needed or call the clinic", provider: true, guard: "if" },
+  { source: "1 tablet now and retake 2 tablets if needed after 6 hours or call the clinic", provider: true, guard: "if" },
+  { source: "1 tablet now and retake 2 tablets after 6 hours when needed or call the clinic", provider: true, guard: "when" },
   { source: "Take 1 tablet now then repeat 2 tablets after 6 hours or wash hands", wash: true },
   { source: "If pain take 1 tablet now, repeat 2 tablets after 6 hours or call the clinic", reason: "pain" },
   { source: "1 เม็ดทันที, กินซ้ำ 2 เม็ดหลัง 6 ชั่วโมง หรือโทรหาแพทย์" },
@@ -29,7 +39,7 @@ it.each([
   { source: "1 tablet now, retake 2 tablets after 6 hours or call the clinic", provider: true },
   { source: "1 tablet now, may retake 2 tablets after 6 hours and call the clinic", provider: true, modal: true },
   { source: "1 tablet now then repeat 1 to 2 tablets after 6 hours or wash hands", range: true, wash: true }
-])("keeps the selected procedure next to its own Repeat in $source", ({ source, wash, provider, modal, reason, range }) => {
+])("keeps the selected procedure next to its own Repeat in $source", ({ source, wash, provider, modal, reason, range, guard }) => {
   for (const input of views(source, provider ? registered : undefined)) {
     const before = JSON.stringify(input);
     const course = importCanonicalCourse(input);
@@ -48,6 +58,11 @@ it.each([
       { predicate: { lemma: wash ? "wash" : "call" } }
     ]);
     expect(graph?.actions[0].modality).toBe(modal ? "may" : undefined);
+    expect(m.delayMinutes).toBeUndefined();
+    if (guard) {
+      expect(m.asNeeded).not.toBe(true);
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: guard, toActionIndex: 0 }));
+    }
     expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
       coordination: modal ? "conjunction" : "disjunction",
       actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
@@ -164,6 +179,64 @@ it.each([
     const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
     expect(en.split("6 hours")).toHaveLength(2);
     expect(th.split("6 ชั่วโมง")).toHaveLength(2);
+    expect(nextDueDoses(input, query)).toEqual([immediate]);
+    const total = () => calculateTotalUnits({ dosage: input, ...duration });
+    if (procedure) {
+      expect(m.unresolvedFollowUpDose).not.toBe(true);
+      expect(total()).toMatchObject({ totalUnits: 1, unit: "tab" });
+    } else {
+      expect(m.unresolvedFollowUpDose).toBe(true);
+      expect(total).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+    expect(JSON.stringify(input)).toBe(before);
+  }
+});
+
+it.each([
+  { source: "1 tablet now then repeat after 6 hours or call the clinic", then: true },
+  { source: "1 tablet now then repeat after 6 hours or wash hands", then: true, wash: true },
+  { source: "1 tablet now and repeat after 6 hours or call the clinic" },
+  { source: "1 เม็ดทันที และกินซ้ำหลัง 6 ชั่วโมง หรือโทรติดต่อคลินิก" },
+  { source: "1 tablet now and repeat the dose after 6 hours or call the clinic", object: "the dose" },
+  { source: "1 tablet now and repeat blood test after 6 hours or call the clinic", object: "blood test", procedure: true },
+  { source: "Take 1 tablet now and repeat blood test after 6 hours or wash hands", object: "blood test", procedure: true, wash: true },
+  { source: "1 tablet now and retake 2 tablets after 6 hours or call the clinic", object: "2 tablets", procedure: true, custom: true },
+  { source: "1 tablet now and may repeat 2 tablets after 6 hours or call the clinic", modal: true }
+])("keeps the first dose outside both elapsed alternatives in $source", ({ source, then, wash, object, procedure, custom, modal }) => {
+  const options = custom ? { instructionActionMap: { retake: {
+    ...registered.instructionActionMap.retake, acceptsAmount: false, definesDose: false
+  } } } : undefined;
+  for (const input of views(source, options)) {
+    const before = JSON.stringify(input), stages = importCanonicalCourse(input).stages;
+    expect(stages).toHaveLength(1);
+    expect(stages[0].administrations).toHaveLength(1);
+    const m = stages[0].administrations[0], graph = m.syntax?.instructionGraph;
+    expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(m.delayMinutes).toBeUndefined();
+    expect(m.asNeeded).not.toBe(true);
+    expect(graph?.actions).toHaveLength(2);
+    const [repeat, other] = graph!.actions;
+    expect(repeat.predicate.lemma).toBe(custom ? "retry" : "repeat");
+    expect(other.predicate.lemma).toBe(wash ? "wash" : "call");
+    expect(repeat.args).toHaveLength(object || modal ? 2 : 1);
+    if (object) expect(repeat.args[0]).toMatchObject({ role: "object", text: object });
+    if (modal) {
+      expect(repeat.modality).toBe("may");
+      expect(repeat.args[0]).toMatchObject({ role: "amount", quantity: { value: 2, unit: "tab" } });
+    }
+    expect(repeat.args[repeat.args.length - 1]).toMatchObject({
+      role: "duration", relation: "after", quantity: { value: 6, unit: "h" }
+    });
+    expect(graph?.connectorSpans).toContainEqual(expect.objectContaining(then ? { text: "then" } : { coordination: "conjunction" }));
+    expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    }));
+    const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en.split("6 hours")).toHaveLength(2);
+    expect(th.split("6 ชั่วโมง")).toHaveLength(2);
+    expect(en).toContain(" or ");
+    expect(th).toContain(" หรือ ");
     expect(nextDueDoses(input, query)).toEqual([immediate]);
     const total = () => calculateTotalUnits({ dosage: input, ...duration });
     if (procedure) {
