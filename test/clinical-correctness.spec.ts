@@ -11768,6 +11768,36 @@ describe("registered administration predicates and nominal prohibitions", () => 
     }
   });
   it.each([
+    ["gargle 15 mL for 30 seconds then spit; no food for 30 min", "food", 30],
+    ["Use 1 spray twice daily; no water for 15 minutes", "water", 15]
+  ] as const)("keeps the elapsed time on the named substance prohibition: %s", (source, substance, minutes) => {
+    const parsed = parseBatch(source);
+    for (const input of [parsed.meta.canonical.course!, JSON.parse(JSON.stringify(parsed.fhir)),
+      JSON.parse(JSON.stringify(parsed.fhirNext))]) {
+      const members = importCanonicalCourse(input).stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      const member = members[0], actions = member.syntax?.instructionGraph?.actions ?? [];
+      const warning = actions.find(action => action.predicate.lemma === "avoid");
+      expect(warning?.sourceText).toBe(source.slice(source.indexOf("no ")));
+      expect(warning?.args).toMatchObject([
+        { role: AdviceArgumentRole.Substance, text: substance },
+        { role: AdviceArgumentRole.Duration, quantity: { value: minutes, unit: "min" } }
+      ]);
+      if (substance === "food") {
+        expect(member.amounts[0].quantity).toMatchObject({ value: 15, unit: "mL" });
+        expect(member.schedule?.recurrence).toBeUndefined();
+        expect(actions.map(action => action.predicate.lemma)).toEqual(["gargle", "spit", "avoid"]);
+        expect(actions[0].args.find(arg => arg.role === AdviceArgumentRole.Duration)?.quantity)
+          .toMatchObject({ value: 30, unit: "s" });
+      } else {
+        expect(member.amounts[0].quantity).toMatchObject({ value: 1, unit: "spray" });
+        expect(member.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+        expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+        expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }).totalUnits).toBe(4);
+      }
+    }
+  });
+  it.each([
     "Take 1 tablet daily; no eating for 30 minutes.",
     "Take 1 tablet daily; no eating or drinking for 30 minutes.",
     "Take 1 tablet daily; no eating for 30 minutes; call your doctor if nauseated."
