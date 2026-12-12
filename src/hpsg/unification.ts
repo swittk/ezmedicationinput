@@ -8236,27 +8236,43 @@ function completeGuardedAdministrationTarget(left: HpsgSign, right: HpsgSign, sy
   return { ...synsem, valence: { ...synsem.valence, instructionConditionAntecedents: [complete] } };
 }
 
-/** A cleanser may take a measured dose or its own cadence. Only an
- * independent measured conjunct resolves the latter dependency here. */
-function coordinatedCleanserCadence(
-  prior: HpsgSynsem, next: HpsgSynsem, mother: HpsgSynsem, context: HpsgUnificationContext
+/** A local Event is another view of the selected procedure's arguments.
+ * Require the actual argument identities, including every part of a
+ * compound complement, before closing the procedure's temporal valence. */
+function selectedProcedureHead(prior: HpsgSynsem, frame: AdviceFrame): TextRange | undefined {
+  const args = frame.args;
+  const directive = prior.valence.instructionDirectives?.find(d => !d.dependent && !d.activityForm && d.frame === frame);
+  if (!directive || unmeasuredRepeat(frame) || prior.valence.instructionReferences?.length ||
+      !(directive.head.end === frame.span.end || args.some(arg => arg.span?.end === frame.span.end)) ||
+      args.some(arg => !arg.span || frame.span.start > arg.span.start || frame.span.end < arg.span.end ||
+        arg.role === AdviceArgumentRole.Amount || isCadenceArgument(arg) ||
+        arg.role === AdviceArgumentRole.Duration && selectedActionLocalDuration(frame) !== arg &&
+          !(arg.quantity && arg.relation)) ||
+      prior.cont.eventSelections?.some(event => event.representation !== "instruction" || event.owner !== frame ||
+        !selectedLocalEventInstruction(event) || !event.arguments?.every(arg => args.indexOf(arg) >= 0))) return;
+  return directive.head;
+}
+
+/** Until an independent measured conjunct is selected a procedure can
+ * still be the medication head, for example when a dose is supplied later. */
+function coordinatedProcedureCadence(
+  left: HpsgSign, right: HpsgSign, prior: HpsgSynsem, next: HpsgSynsem, mother: HpsgSynsem, context: HpsgUnificationContext
 ): HpsgSynsem | undefined {
   const actions = mother.valence.instructionActions;
-  if (actions?.[0]?.predicate.semanticClass !== "cleanse" || !boundProcedureConjunction(mother, actions) ||
+  if (!actions || !boundProcedureConjunction(mother, actions) ||
       prior.head.dose || prior.head.method || prior.valence.prn || prior.cont.clinicalAdjunct ||
-      prior.valence.instructionConditionAntecedents?.length || prior.cont.eventSelections?.length ||
+      prior.valence.instructionConditionAntecedents?.length ||
       !next.head.dose?.actionBinding || !context.sourceText) return mother;
   const frame = actions[0], edge = mother.valence.instructionCoordinations![0];
-  if (frame.args.some(arg => arg.role !== AdviceArgumentRole.Substance || !arg.span || arg.quantity || !arg.conceptId) ||
-      !prior.valence.instructionDirectives?.some(d => !d.dependent && !d.activityForm &&
-        d.frame === frame && (frame.args.length ? frame.args[frame.args.length - 1].span!.end : d.head.end) === frame.span.end))
-    return mother;
+  const head = selectedProcedureHead(prior, frame);
+  if (!head || selectedActionAttachment(frame, mother.head.dose, mother.head.method) !== "procedure") return mother;
   const definition = frameActionDefinition(frame, context.options);
   if (!definition?.procedural || definition.primaryAdministrationHead || definition.administrationMethod) return mother;
 
   // The same Time cannot be donated to the dose by first combining
   // the coordinator with the suffix from the preceding procedure.
-  const local = (range: TextRange) => frame.span.end <= range.start && range.end <= edge.sourceRange.start;
+  const local = (range: TextRange) => head.end <= range.start && range.end <= edge.sourceRange.start &&
+    !frame.args.some(arg => arg.span!.start < range.end && range.start < arg.span!.end);
   const schedule = prior.head.schedule, temporal = prior.valence.temporal;
   const duration = temporal?.durations?.length === 1 && temporal.durations[0].kind === "duration" &&
     !temporal.durations[0].selectedScope && schedule?.duration && schedule.durationUnit ? temporal.durations[0] : undefined;
@@ -8265,14 +8281,25 @@ function coordinatedCleanserCadence(
       next.valence.temporal?.durations?.some(d => d.kind === "duration" && !d.selectedScope && local(d.sourceRange)))
     return undefined;
   if (!schedule || !recurrence || !local(recurrence) || duration && !local(duration.sourceRange)) return mother;
-  const end = duration?.sourceRange.end ?? recurrence.end;
+  // An independent complement between the cadence and the coordinator
+  // must have joined its own head. A partial reading cannot skip that duty.
+  const unbound = (t: HpsgSign["tokens"][number]) => frame.span.end <= t.sourceStart &&
+    t.sourceEnd <= edge.sourceRange.start && !(recurrence.start <= t.sourceStart && t.sourceEnd <= recurrence.end) &&
+    !(duration && duration.sourceRange.start <= t.sourceStart && t.sourceEnd <= duration.sourceRange.end);
+  if (left.tokens.some(unbound) || right.tokens.some(unbound)) return mother;
   const time = selectedCadenceTimeArgument(prior, recurrence, frame.args,
     context.sourceText(recurrence.start, recurrence.end));
-  const args: AdviceArgument[] = [...frame.args, time];
-  if (duration) args.push(procedureDuration(schedule, duration.sourceRange,
-    context.sourceText(duration.sourceRange.start, end), duration.relation));
-  const completed = preserveSelectedActionOrigin(frame, { ...frame, args,
-    span: { start: frame.span.start, end }, sourceText: context.sourceText(frame.span.start, end) });
+  const args = frame.args.slice();
+  const insert = (selected: AdviceArgument, span: TextRange) => {
+    const suffix = args.findIndex(argument => span.end <= argument.span!.start);
+    args.splice(suffix < 0 ? args.length : suffix, 0, selected);
+  };
+  insert(time, recurrence);
+  if (duration) insert(procedureDuration(schedule, duration.sourceRange,
+    context.sourceText(duration.sourceRange.start, duration.sourceRange.end), duration.relation), duration.sourceRange);
+  const end = Math.max(frame.span.end, duration?.sourceRange.end ?? recurrence.end);
+  const completed = selectActionArgument(preserveSelectedActionOrigin(frame, { ...frame, args,
+    span: { start: frame.span.start, end }, sourceText: context.sourceText(frame.span.start, end) }), time);
   const selected = publishSelectedActionOccurrences(mother, mother.head.method, [completed, actions[1]]);
   return { ...selected, head: { ...selected.head, schedule: next.head.schedule },
     valence: { ...selected.valence, temporal: next.valence.temporal } };
@@ -8515,7 +8542,7 @@ function finalizeCombinedSynsem(
   synsem = completeSelectedProcedureCoordination(left, right, synsem, relationView);
   if (operation === "coordinate-actions" && synsem.valence.temporal?.independentCadence &&
       selectedRight.head.dose?.actionBinding) {
-    const selected = coordinatedCleanserCadence(selectedLeft, selectedRight, synsem, context);
+    const selected = coordinatedProcedureCadence(left, right, selectedLeft, selectedRight, synsem, context);
     if (!selected) return undefined;
     synsem = selected;
   }

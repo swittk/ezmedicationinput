@@ -1682,7 +1682,8 @@ export function procedureAdministrationConjunction(target: HpsgSynsem, frames: r
   if (!boundProcedureConjunction(target, frames)) return false;
   const procedure = frames[0];
   return procedure.predicate.semanticClass === "prepare" && !procedure.args.some(argument => argument.quantity) ||
-    procedure.predicate.semanticClass === "cleanse" && procedure.args.some(isCadenceArgument) &&
+    selectedActionAttachment(procedure, target.head.dose, target.head.method) === "procedure" &&
+    procedure.args.some(isCadenceArgument) &&
     !procedure.args.some(argument => argument.role === AdviceArgumentRole.Amount);
 }
 
