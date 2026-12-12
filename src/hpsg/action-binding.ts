@@ -114,6 +114,20 @@ export function registerActionLexicalValence(
   actionLexicalValences.set(frame, { dose, localDuration, nominal, method });
 }
 
+/** A quantified Event can be bounded without a For governor.
+ * The bare duration must follow that actual Event on this Repeat. */
+function eventCourseAt(frame: AdviceFrame, index: number): boolean {
+  const arg = frame.args[index];
+  if (!arg) return false;
+  if (repeatCourse(arg)) return true;
+  if (arg.role !== AdviceArgumentRole.Duration || arg.relation || !arg.quantity?.unit || !arg.span) return false;
+  for (let i = 0; i < index; i++) {
+    const event = frame.args[i];
+    if (event.authoredPhrase && isLocalRepeatEvent(event) && event.span && event.span.end <= arg.span.start) return true;
+  }
+  return false;
+}
+
 /** A procedure may select an Amount without introducing a Dose. Only
  * the very argument licensed by this head carries that distinction. */
 export function selectedProcedureAmount(frame: AdviceFrame): AdviceArgument | undefined {
@@ -123,7 +137,7 @@ export function selectedProcedureAmount(frame: AdviceFrame): AdviceArgument | un
   while (index < frame.args.length && (frame.args[index].role === AdviceArgumentRole.Time ||
       isIndicatedRepeatEvent(frame.args[index]))) index++;
   // The point can already have closed with a local course.
-  if (index && frame.predicate.semanticClass === "repeat" && frame.args[index] && repeatCourse(frame.args[index])) index++;
+  if (index && frame.predicate.semanticClass === "repeat" && eventCourseAt(frame, index)) index++;
   const amount = frame.args[index];
   if (amount?.role !== AdviceArgumentRole.Amount || !amount.quantity?.unit) return;
   const origin = selectedActionOrigin(frame), license = actionLexicalValences.get(origin);
@@ -393,6 +407,10 @@ export function repeatIndicationWithCadence(
     prn.instructionArguments?.some(argument => argument.role === AdviceArgumentRole.Manner &&
       argument.span?.start === span.start && argument.span.end === span.end) &&
     (interval && (span.end <= interval.sourceRange.start || interval.sourceRange.end <= span.start) ||
+      // A local Duration after the Event still leaves the
+      // indication on the same procedure.
+      action.span.end <= span.start && action.args.some(isIndicatedRepeatEvent) &&
+        action.args.some((arg, i) => arg.span?.end === action.span.end && eventCourseAt(action, i)) ||
       action.args.some(arg => (isElapsedRepeatReference(arg) || isIndicatedRepeatEvent(arg)) &&
         arg.span?.end === action.span.end && action.span.end <= span.start) ||
       temporal?.independentCadence && temporal.recurrenceRanges?.some(time =>
@@ -434,7 +452,13 @@ export function selectedPrnRepeatTime(action: AdviceFrame): AdviceArgument | und
   const time = action.args[index + 1];
   // A course bounds the preceding Time without displacing it as
   // the argument selected by a trailing local indication.
-  const end = index > 0 && repeatCourse(action.args[index - 1]) ? index - 1 : index;
+  let end = index;
+  // Provider valence may put the selected procedural Amount last,
+  // even though its source precedes the governed Time and course.
+  if (end > 1 && action.args[end - 1].role === AdviceArgumentRole.Amount &&
+      selectedProcedureAmount(action) === action.args[end - 1]) end--;
+  if (end && eventCourseAt(action, end - 1)) end--;
+  if (end === 1 && end < index && isIndicatedRepeatEvent(action.args[0])) return action.args[0];
   if (end >= 2 && repeatCadenceAdjunct(action.args[end - 1]) && isCadenceArgument(action.args[end - 2]))
     return action.args[end - 2];
   if (end === 1 || end === 2) {

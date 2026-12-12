@@ -2115,6 +2115,17 @@ function directionQualifier(c: ActionArgumentParseContext, text: string) {
 
 /** A quantifier selects a complete Event nominal. A longer, unregistered
  * suffix cannot license splitting a measured reference at a familiar word. */
+/** A following course can close immediately before an explicit
+ * indication. Its duration is part of the timed Repeat, while the
+ * indication remains an independently selected daughter. */
+function indicatedRepeatTimeEnd(parts: Lexeme[], end: number): number | undefined {
+  if (isExplicitPrnClauseLead(parts, end) && !PRN_STANDALONE_REASON_LEADS.has(key(parts[end]))) return end;
+  const duration = durationNominalAt(parts, end);
+  if (!duration?.synsem.head.schedule?.duration) return;
+  const next = duration.span.end;
+  if (isExplicitPrnClauseLead(parts, next) && !PRN_STANDALONE_REASON_LEADS.has(key(parts[next]))) return next;
+}
+
 function recurringEventTime(
   parts: Lexeme[], start: number, end: number, input: string, offset: number, options?: ParseOptions
 ): AdviceArgument[] | undefined {
@@ -2543,14 +2554,21 @@ function resolveDefaultDirectObjectTimeOrSlot(
   // A measured administration can select a complete recurring Event.
   // Keep its quantifier with Time, outside the direct nominal and Amount.
   // Whole registered Objects and dose slots have already closed above.
-  if (!referenceTime && index >= argumentStart + 2 &&
-      (amountSpan?.end === offset + parts[index - 2].sourceEnd &&
+  if (!referenceTime && index >= argumentStart + 2 && EVERY_INTERVAL_TOKENS.has(key(parts[index - 1]))) {
+    // A clock governor can terminate the direct object search.
+    // Its entire selected clock still qualifies the preceding Event.
+    const repeat = c.definition.semanticClass === "repeat" && !c.definition.definesDose;
+    const clocks = repeat && timeEnd === c.relIndex && CLOCK_LEAD_TOKENS.has(key(parts[timeEnd]))
+      ? referenceClocksAt(parts, timeEnd, input, offset, options) : undefined;
+    const end = clocks?.extent ?? timeEnd;
+    if (amountSpan?.end === offset + parts[index - 2].sourceEnd &&
         definitionCanRepresentPrimaryAdministration(c.definition) ||
-        c.definition.semanticClass === "repeat" && !c.definition.definesDose &&
-          isExplicitPrnClauseLead(parts, timeEnd))) {
-    const recurring = recurringEventTime(parts, index - 1, timeEnd, input, offset, options);
-    if (recurring) return { matched: true, objectEnd: index - 1,
-      selectedMeasuredDoseSlot: false, typedLocalTimes: recurring };
+        repeat && end <= c.segmentEnd &&
+          (isExplicitPrnClauseLead(parts, end) || indicatedRepeatTimeEnd(parts, end))) {
+      const recurring = recurringEventTime(parts, index - 1, end, input, offset, options);
+      if (recurring) return { matched: true, objectEnd: index - 1,
+        selectedMeasuredDoseSlot: false, typedLocalTimes: recurring };
+    }
   }
   const times = referenceTime?.role === AdviceArgumentRole.Time
     ? [{ ...referenceTime, span: rangeFor(parts, index, objectEnd, offset) }]
@@ -2970,7 +2988,8 @@ const DEFAULT_ACTION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       !(durationSpan && c.relationTimes?.some(time => time.role === AdviceArgumentRole.Time && time.span &&
         time.span.start <= durationSpan.start && durationSpan.end <= time.span.end))) pushArgument(args, duration);
   else if (relationHasGrammarFeature(relation, "includeDuration") && duration) pushArgument(args, duration);
-  else if (relIndex >= 0 && !conditionalTail) {
+  else if (relIndex >= 0 && !conditionalTail &&
+      !typedLocalTimes?.some(time => time.span && time.span.start >= offset + parts[relIndex].sourceStart)) {
     const early = appendDefaultRelationArguments(c, args, relationTimes, measuredEventOffset, semanticEnd);
     if (early) return early;
   }
@@ -7277,11 +7296,14 @@ export function instructionActionLexicalCandidates(
         if (index > argumentStart && EVERY_INTERVAL_TOKENS.has(lower) && !definition.definesDose &&
             !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
           const event = eventTimingExpressionAt(parts, index + 1);
-          const next = event && index + 1 + event.length;
-          if (next && next < end && isExplicitPrnClauseLead(parts, next) &&
-              !PRN_STANDALONE_REASON_LEADS.has(key(parts[next])) &&
+          const boundary = event && index + 1 + event.length;
+          const clock = boundary && CLOCK_LEAD_TOKENS.has(key(parts[boundary]))
+            ? referenceClocksAt(parts, boundary, sourceText, 0, options) : undefined;
+          const next = clock?.extent ?? boundary;
+          const extent = next && next < end && indicatedRepeatTimeEnd(parts, next);
+          if (next && extent && extent < end &&
               recurringEventTime(parts, index, next, sourceText, 0, options)) {
-            end = next;
+            end = extent;
             break;
           }
         }
