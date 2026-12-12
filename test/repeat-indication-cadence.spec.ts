@@ -17,6 +17,8 @@ function views(source: string, options?: ParseOptions) {
 
 it.each([
   { tail: "1 tablet now, repeat 2 tablets as needed every 6 hours", full: true, measured: true },
+  { tail: "1 tablet now and repeat 2 tablets as needed every 6 hours", full: true, measured: true },
+  { tail: "Take 1 tablet now and repeat 2 tablets as needed every 6 hours", full: true, measured: true },
   { tail: "1 tablet now, repeat 2 tablets as needed every 6 hours up to 3 doses", full: true, measured: true, cap: 3 },
   { tail: "1 tablet now, repeat the dose as needed every 6 hours", full: true },
   { tail: "1 tablet now, may repeat 2 tablets as needed every 6 hours for pain", full: true, measured: true, pain: true },
@@ -165,5 +167,98 @@ it.each([
       expect(m.unresolvedFollowUpDose).toBe(true);
       expect(total).toThrowError(expect.objectContaining({ code: "timing-required" }));
     }
+  }
+});
+
+it.each([
+  { source: "1 tablet now, repeat 2 tablets every 6 hours as needed", amount: true },
+  { source: "1 tablet now and repeat 2 tablets every 6 hours as needed", amount: true },
+  { source: "1 tablet now and retake 2 tablets every 6 hours as needed", amount: true, custom: true },
+  { source: "1 tablet now and retake 2 tablets every 6 hours as needed", procedure: true, custom: true },
+  { source: "1 tablet now and repeat blood test every 6 hours as needed", procedure: true },
+  { source: "1 เม็ดทันที และกินซ้ำ 2 เม็ด ทุก 6 ชั่วโมง PRN", amount: true },
+  { source: "Take 1 tablet now, repeat 2 tablets every 6 hours as needed for pain", amount: true, pain: true },
+  { source: "1 tablet now, repeat 2 tablets every 6 hours as needed up to 3 doses", amount: true, cap: 3 },
+  { source: "1 tablet now then repeat 2 tablets every 6 hours as needed or call the clinic", amount: true, call: true },
+  { source: "1 tablet now, repeat 2 tablets every 6 hours as needed for Koryl", amount: true, unknown: true },
+  { source: "1 เม็ดทันที, กินซ้ำ 2 เม็ด ทุก 6 ชั่วโมง PRN", amount: true },
+  { source: "1 tablet now, repeat every 6 hours PRN" },
+  { source: "1 tablet now, repeat the dose every 6 hours as needed" },
+  { source: "1 tablet now, repeat blood test every 6 hours as needed", procedure: true },
+  { source: "1 tablet now, retake 2 tablets every 6 hours as needed", custom: true, amount: true },
+  { source: "1 tablet now, retake 2 tablets every 6 hours as needed", custom: true, procedure: true }
+])("selects the interval before the indication in $source (procedure $procedure)",
+  ({ source, amount, pain, cap, call, unknown, custom, procedure }) => {
+    const options = custom ? { instructionActionMap: { retake: { ...provider, acceptsAmount: !procedure, definesDose: false } } } : undefined;
+    for (const view of views(source, options)) {
+      const before = JSON.stringify(view);
+      const stages = importCanonicalCourse(view).stages;
+      expect(stages).toHaveLength(1);
+      expect(stages[0].administrations).toHaveLength(1);
+      const m = stages[0].administrations[0];
+      expect(m.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(m.asNeeded).not.toBe(true);
+      expect(m.schedule?.recurrence?.countMax).toBe(cap);
+      const actions = m.syntax?.instructionGraph?.actions;
+      expect(actions).toHaveLength(call ? 2 : 1);
+      const args = actions![0].args;
+      if (amount) expect(args[0]).toMatchObject({ role: "amount", quantity: { value: 2, unit: "tab" } });
+      if (procedure) expect(args[0].role).toBe("object");
+      expect(args[args.length - 2]).toMatchObject({ role: "time", coding: { code: "Q6H" } });
+      expect(args[args.length - 1].role).toBe("manner");
+      const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+      if (call) expect(en).toContain("or call the clinic");
+      if (pain) expect(th).toContain("เมื่อปวด");
+      if (unknown) {
+        expect(th).toContain("Koryl");
+        expect(hasUntranslatedText(view, "th")).toBe(true);
+      }
+      expect(nextDueDoses(view, query)).toEqual(first);
+      const total = () => calculateTotalUnits({ dosage: view, ...query });
+      if (procedure) {
+        expect(m.unresolvedFollowUpDose).not.toBe(true);
+        expect(total()).toMatchObject({ totalUnits: 1, unit: "tab" });
+      } else {
+        expect(m.unresolvedFollowUpDose).toBe(true);
+        expect(total).toThrowError(expect.objectContaining({ code: "timing-required" }));
+      }
+      expect(JSON.stringify(view)).toBe(before);
+    }
+  });
+
+it.each([
+  { tail: "repeat every 6 hours as needed" },
+  { tail: "repeat every 6 hours as needed up to 3 doses", cap: 3 },
+  { tail: "repeat the dose as needed every 6 hours up to 3 doses", cap: 3 }
+])("keeps the reference and its own limit on the right of OR in $tail", ({ tail, cap }) => {
+  for (const view of views("1 tablet now or " + tail)) {
+    const stages = importCanonicalCourse(view).stages;
+    expect(stages).toHaveLength(1);
+    const members = stages[0].administrations;
+    expect(members).toHaveLength(2);
+    expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(members[0].schedule?.recurrence?.countMax).toBeUndefined();
+    expect(members[1].amounts ?? []).toEqual([]);
+    expect(members[1].schedule?.recurrence?.countMax).toBe(cap);
+    expect(members[1].syntax?.instructionGraph?.actions[0].predicate.semanticClass).toBe("repeat");
+    const error = expect.objectContaining({ code: "alternative-choice-required" });
+    expect(() => nextDueDoses(view, query)).toThrowError(error);
+    expect(() => calculateTotalUnits({ dosage: view, ...query })).toThrowError(error);
+  }
+});
+
+it.each([
+  { source: "1 tablet now, retake 2 tablets every 6 hours as needed", custom: true, total: 17 },
+  { source: "1 tablet now and retake 2 tablets every 6 hours as needed", custom: true, total: 17 },
+  { source: "1 tablet daily, repeat 2 tablets every 6 hours as needed", total: 18 }
+])("retains the separately measurable schedule in $source", ({ source, custom, total }) => {
+  for (const view of views(source, custom ? { instructionActionMap: { retake: provider } } : undefined)) {
+    const members = importCanonicalCourse(view).stages[0].administrations;
+    expect(members).toHaveLength(2);
+    expect(members[0].asNeeded).not.toBe(true);
+    expect(members[1].asNeeded).toBe(true);
+    expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(calculateTotalUnits({ dosage: view, ...query })).toMatchObject({ totalUnits: total, unit: "tab", quantityKind: "maximum" });
   }
 });
