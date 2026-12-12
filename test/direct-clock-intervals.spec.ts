@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse,
-  nextDueDoses, parseSig, toFhirR5Dosages
+  nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages
 } from "../src";
+import {
+  buildConditionAllocationUnresolvedExtension, conditionAllocationTargetFromExtension,
+  CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL
+} from "../src/fhir";
 
 function orders(source: string) {
   const p = parseSig(source);
@@ -48,6 +52,8 @@ describe("Direct clock intervals and independent amounts", () => {
   });
 
   it.each([
+    "Take 8 to 10 pm.",
+    "Take 8-10 pm.",
     "Take 8 pm to 10 pm.",
     "8 pm to 10 pm.",
     "Rinse 8 pm to 10 pm.",
@@ -169,5 +175,76 @@ describe("Direct clock intervals and independent amounts", () => {
       expect(due).toContain("2027-01-09T21:00:00+00:00");
       expect(calculateTotalUnits({ ...query, dosage: order })).toMatchObject({ totalUnits: 13, unit: "tab" });
     }
+  });
+
+  it.each([
+    "Take 1 tablet 8 to 10 pm.",
+    "Take 1 tablet 8-10 pm.",
+    "Take 1 tablet 8-10pm.",
+    "Take 1 tablet from 8 to 10 pm.",
+    "Take 1 tablet between 8 and 10 pm.",
+    "Take 1 tablet every 30 minutes 8-10 pm.",
+    "Take 1 tablet every 30 minutes 8 to 10 pm.",
+    "รับประทาน 1 เม็ด 8 ถึง 10 pm",
+    "รับประทาน 1 เม็ด เวลา 8-10 pm",
+  ])("retains the amount without copying an absent meridiem in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(rows[0].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(rows[0].schedule?.recurrence?.clockWindow).toBeUndefined();
+      expect(nextDueDoses(order, query)).toEqual([]);
+      expect(() => calculateTotalUnits({ ...query, dosage: order }))
+        .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    }
+  });
+
+  function pending(order: ReturnType<typeof orders>[number]) {
+    const rows = importCanonicalCourse(order).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.[0]?.quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(rows[0].schedule?.recurrence?.clocks).toEqual(["08:00:00", "21:00:00"]);
+    expect(rows[0].conditionTarget).toMatchObject({ allocationUnresolved: true, incompleteClockWindow: true });
+    expect(rows[0].conditionTarget?.timeOfDay).toBeUndefined();
+    const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+    expect(() => nextDueDoses(order, query)).toThrowError(error);
+    expect(() => nextDueDosesDetailed(order, query)).toThrowError(error);
+    expect(() => calculateTotalUnits({ ...query, dosage: order })).toThrowError(error);
+    return rows[0];
+  }
+
+  it.each([
+    "Take 1 tablet at 8 am and 9 pm. Do not take 8 to 10 pm.",
+    "Take 1 tablet at 8 am and 9 pm. Hold 8 to 10 pm.",
+    "Take 1 tablet at 8 am and 9 pm. Do not take between 8 and 10 pm.",
+    "Take 1 tablet at 8 am and 9 pm. Do not take 8-10 pm.",
+  ])("leaves the unallocated withholding interval unresolved in %s", source => {
+    for (const order of orders(source)) {
+      expect(pending(order).conditionTarget?.excludedWeekdays).toBeUndefined();
+      expect(formatSig(order, "long", { realizationMode: "normalized", locale: "en" })).toContain("10 pm");
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 8 am and 9 pm. Hold 8-10 pm on Friday.",
+    "Take 1 tablet at 8 am and 9 pm. Skip the 8 to 10 pm dose on Friday.",
+  ])("keeps the weekday without converting the whole day to a hold in %s", source => {
+    for (const order of orders(source)) {
+      expect(pending(order).conditionTarget?.excludedWeekdays).toEqual(["fri"]);
+      const friday = { ...query, from: "2027-01-08T00:00:00Z", limit: 1 };
+      expect(() => nextDueDoses(order, friday))
+        .toThrowError(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+    }
+  });
+
+  it("keeps legacy allocation references independent of incomplete clocks", () => {
+    const url = CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL;
+    expect(conditionAllocationTargetFromExtension({ url, valueBoolean: true }))
+      .toEqual({ allocationUnresolved: true });
+    const prior = { allocationUnresolved: true as const, timeOfDay: ["21:00:00"] };
+    const original = buildConditionAllocationUnresolvedExtension(prior);
+    expect(conditionAllocationTargetFromExtension(original)).toEqual(prior);
+    expect(JSON.stringify(original)).not.toContain("incompleteClockWindow");
   });
 });
