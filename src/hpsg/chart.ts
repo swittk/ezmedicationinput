@@ -141,7 +141,8 @@ export function ownedClinicalSourceRanges(
   sign: HpsgSign, includeIntrinsicHeads = true
 ): Array<{ start: number; end: number }> {
   const ranges: Array<{ start: number; end: number }> = [];
-  const collect = (synsem: HpsgSynsem) => {
+  const course = sign.synsem.cont.utterance;
+  const collect = (synsem: HpsgSynsem, index: number) => {
     const scheduleRanges = synsem.head.schedule?.sourceRanges;
     const events = synsem.cont.eventSelections;
     const clinical = synsem.cont.clinicalAdjunct;
@@ -170,14 +171,20 @@ export function ownedClinicalSourceRanges(
       const shared = includeIntrinsicHeads && binding?.preparation && binding.frame === action &&
         binding.administration && valence.site?.actionOwner && valence.site.actionOwner !== action &&
         (binding.administration === valence.site.administrationOwner && valence.site.treatmentLocus ||
-          // A subsequent ordered step at the same coded Site
-          // confirms the patient. A provisional or anaphoric target
-          // alone cannot discharge the transfer's local destination.
+          // The receiving head can close the chain at its own coded
+          // locative. When the chain continues, require the ordered
+          // successor to confirm that same patient Site.
           binding.administration === valence.site.actionOwner && head.method?.applicationVerb &&
-          selectedActionOwnsMethod(binding.administration, head.method) &&
-          synsem.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then && !edge.implicit &&
-            edge.from.action === binding.administration && edge.to.action?.args.some(arg =>
-              arg.role === AdviceArgumentRole.Site && !!arg.span && codingEquivalent(arg.coding, valence.site?.coding))) ||
+          selectedActionOwnsMethod(binding.administration, head.method) && (
+            valence.instructionActions?.[valence.instructionActions.length - 1] === binding.administration &&
+            !course?.links.some(link => link.from === index && link.kind !== "independent") &&
+            valence.site.attachmentClass === "administration" && siteRange && valence.site.locativeGovernor &&
+            binding.administration.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span &&
+              arg.relation === valence.site?.locativeGovernor && arg.span.start <= siteRange.start &&
+              arg.span.end === siteRange.end && !!arg.coding?.code && codingEquivalent(arg.coding, valence.site?.coding)) ||
+            synsem.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then && !edge.implicit &&
+              edge.from.action === binding.administration && edge.to.action?.args.some(arg =>
+                arg.role === AdviceArgumentRole.Site && !!arg.span && codingEquivalent(arg.coding, valence.site?.coding)))) ||
           head.method?.supportVerb && valence.site.attachmentClass === "procedure" &&
           selectedActionOwnsMethod(binding.administration, head.method)) &&
         action.args.indexOf(binding.argument) >= 0;
@@ -238,8 +245,8 @@ export function ownedClinicalSourceRanges(
       else ranges.push({ start: predicate.sourceStart, end: predicate.sourceEnd });
     }
   };
-  if (sign.synsem.cont.utterance) for (const member of sign.synsem.cont.utterance.members) collect(member.synsem);
-  else collect(sign.synsem);
+  if (course) for (let i = 0; i < course.members.length; i++) collect(course.members[i].synsem, i);
+  else collect(sign.synsem, 0);
   return ranges;
 }
 
