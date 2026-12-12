@@ -2799,19 +2799,13 @@ function selectedTargetChoice(context: HpsgClauseContext, starts: LexicalBoundar
   const start = method.span.start, owners: AdviceFrame[] = [];
   const first = markers[0].span.start;
   const operands = new Map<number, { start: number; end: number; owner: AdviceFrame }>();
-  let end = method.span.end, internal = false;
+  let end = method.span.end, internal = false, lexicalProcedure = false;
   for (let i = 0; ; i++) {
     const actions = method.synsem.valence.instructionActions, head = method.synsem.head.method;
     if (!head || !head.procedureHead && !head.applicationVerb || actions?.length !== 1) return;
     const owner = selectedActionOrigin(actions[0]);
     if (owner.polarity || owner.modality || owner.force !== AdviceForce.Sequence || owner.args.length !== 1 ||
         owner.span.start !== method.tokens[0].sourceStart || !selectedActionOwnsMethod(owner, head)) return;
-    for (const { sign } of starts[method.span.start] ?? []) {
-      if (!sign || sign.span.end !== method.span.end) return;
-      if (sign.type === "event-nominal-sign" || sign.type === "event-modifier-sign") continue;
-      const frames = sign.synsem.valence.instructionActions;
-      if (frames?.length !== 1 || selectedActionOrigin(frames[0]) !== owner) return;
-    }
     const arg = owner.args[0], span = arg.span;
     if (arg.role !== AdviceArgumentRole.Site || !span || span.end !== owner.span.end ||
         method.span.end >= limit || span.start < tokens[method.span.end].sourceStart) return;
@@ -2819,6 +2813,22 @@ function selectedTargetChoice(context: HpsgClauseContext, starts: LexicalBoundar
     end = method.span.end;
     while (end < limit && tokens[end].sourceEnd <= span.end) end++;
     if (end === method.span.end || tokens[end - 1].sourceEnd !== span.end) return;
+    // The same selected imperative may also be available as a
+    // complete lexical instruction, already spanning its own Site.
+    // Keep both signs and leave a crossing or competing owner open.
+    for (const { sign } of starts[method.span.start] ?? []) {
+      if (!sign) return;
+      if (sign.span.end === method.span.end &&
+          (sign.type === "event-nominal-sign" || sign.type === "event-modifier-sign")) continue;
+      const frames = sign.synsem.valence.instructionActions;
+      if (frames?.length !== 1 || selectedActionOrigin(frames[0]) !== owner) return;
+      if (sign.span.end !== method.span.end) {
+        if (sign.type !== "instruction-sign" || sign.span.end !== end || frames[0].args.length !== 1 ||
+            frames[0].args[0] !== arg || hasOpenInstructionDirective(sign.synsem) ||
+            sign.synsem.head.dose || sign.synsem.head.schedule || sign.synsem.valence.instructions?.length) return;
+        lexicalProcedure = true;
+      }
+    }
     if (!i) internal = first < end;
     if (internal && (method.span.end >= first || markers[markers.length - 1].span.end >= end)) return;
     const interval = { start: method.span.start, end, owner };
@@ -2834,9 +2844,8 @@ function selectedTargetChoice(context: HpsgClauseContext, starts: LexicalBoundar
       const site = sign.synsem.valence.site;
       if (sign.type !== "site-sign" || !site || site.actionOwner || site.administrationOwner ||
           site.coordination || site.restrictions?.length) return;
-      if (site.treatmentLocus || !site.coding) {
-        if (!head.applicationVerb || !site.range || site.range.start < span.start || site.range.end !== span.end) return;
-      }
+      if ((site.treatmentLocus || !site.coding) &&
+          (!site.range || site.range.start < span.start || site.range.end !== span.end)) return;
     }
     if (internal || i === markers.length) break;
     const link = markers[i];
@@ -2846,7 +2855,7 @@ function selectedTargetChoice(context: HpsgClauseContext, starts: LexicalBoundar
     method = right;
   }
   return {
-    start, internal, owners, markers, operands,
+    start, internal, owners, markers, operands, lexicalProcedure,
     admits(low: number, high: number) {
       // Keep every association of full operands. A cut inside an
       // operand cannot send its head and argument to different peers.
@@ -3023,7 +3032,7 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
     !!recipient && !coordinated, !!alternatives && !!recipient);
   // Procedures internal to a closed sequence can still share one
   // neutral support. A free-standing group retains its own choices.
-  const separate = alternatives && (!!recipient || !run);
+  const separate = alternatives && (!!recipient || !run && !choice.lexicalProcedure);
   function single(sign: HpsgSign) {
     const u = sign.synsem.cont.utterance;
     return !u ? sign.synsem : u.members.length === 1 && !u.members[0].choice && !u.members[0].allowance
@@ -3142,7 +3151,7 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
   return {
     // For a separately headed choice the incoming connector
     // establishes the left boundary even without a longer procedure.
-    restrict: !coordinated || !!run || !!separate && !!opening,
+    restrict: !coordinated || !!run || !!alternatives && !!opening,
     admits(low: number, high: number): boolean {
       if (run && !run.admits(low, high) || choice && !choice.admits(low, high)) return false;
       if (!separate && prior && low > 0 && (low < prior.phrase.span.end && high > prior.phrase.span.end ||
@@ -3159,11 +3168,19 @@ function scheduledSupport(context: HpsgClauseContext, starts: LexicalBoundaries,
         if (low >= choice.start || high <= choice.start) return true;
         return high === seam && (!low || !opening || low === opening.span.start);
       }
-      // The whole coordinated procedure can carry the support link.
-      // Preserve its alternative that has already selected the complete
-      // support phrase, including an attached warning.
-      if (coordinated && run && !recipient && low <= choice.start &&
-          (high === start || low <= run.head && (high === stop || high === limit))) return true;
+      if (coordinated && !recipient) {
+        // A complete instruction can accept the independent support
+        // at its own outer edge. Inside a closed sequence, let the
+        // coordinated operand carry the marker to the preceding head.
+        if (!run) return high <= seam || low >= seam || high === start && low === choice.start ||
+          high === limit && (!low || low === choice.start || low === opening?.span.start);
+        if (low < run.head && high > run.head) return !low && high === limit;
+        if (low > run.head && low < choice.start && high > choice.start) return false;
+        if (low === run.head && high > choice.start && high < start) return false;
+        if (low >= seam || high <= seam) return true;
+        return high === start && (low === choice.start || low === run.head) ||
+          high === limit && low === run.head;
+      }
       return high <= seam || low >= start || !low && high === start ||
         (low === seam || low === 0) && (high === stop || high === limit);
     },
