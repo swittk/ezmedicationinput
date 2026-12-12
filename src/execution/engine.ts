@@ -7606,11 +7606,12 @@ function requireResolvedOccurrenceCount(dosage: CanonicalAdministration): void {
       "The authored occurrence count is unknown. Resolve that count before scheduling or calculating supply; " +
       "the recurrence and original count annotation remain retained.");
 }
-/** A single named event or both of two declared positions can own the
- * complete weekday restriction independently of a clinic's clock choices. */
+/** A selected weekday restriction can name its event, the entire
+ * measurement of a single position, or both of two declared positions.
+ * A caller's clock choices do not decide the target. */
 function weekdayPositionRecipient(one: CanonicalAdministration) {
   const target = one.conditionTarget, timing = one.schedule, repeat = timing?.recurrence;
-  if (!target?.condition || !target.excludedWeekdays?.length || target.timeOfDay?.length ||
+  if (!target?.condition || !target.excludedWeekdays?.length || target.timeOfDay?.length || target.site ||
       !repeat?.dayOfWeek?.some(day => target.excludedWeekdays!.indexOf(day) >= 0) ||
       timing?.explicitEvents?.length || repeat.activityTiming?.length ||
       repeat.clockWindow || repeat.eventWindow || repeat.offset !== undefined ||
@@ -7621,13 +7622,14 @@ function weekdayPositionRecipient(one: CanonicalAdministration) {
   const count = target.quantifier === "both" ? 2 : 1;
   if (repeat.frequency !== undefined && repeat.frequency !== count ||
       repeat.frequencyMax !== undefined && repeat.frequencyMax !== count) return;
-  if (target.quantifier === "both") {
-    if (target.when?.length || target.clockRanges?.length) return;
-    const pair = repeat.clocks?.length
-      ? !repeat.anchors?.length && repeat.clocks.length === 2 &&
-        normalizeClock(repeat.clocks[0]) !== normalizeClock(repeat.clocks[1])
-      : repeat.anchors?.length === 2 && namedDailyEventCount(repeat.anchors) === 2;
-    return pair ? target : undefined;
+  if (target.dose || target.quantifier === "both") {
+    if (target.when?.length || target.clockRanges?.length ||
+        target.dose && (target.quantifier || !matchesMeasuredTarget(one))) return;
+    const complete = repeat.clocks?.length
+      ? !repeat.anchors?.length && repeat.clocks.length === count &&
+        (count === 1 || normalizeClock(repeat.clocks[0]) !== normalizeClock(repeat.clocks[1]))
+      : repeat.anchors?.length === count && namedDailyEventCount(repeat.anchors) === count;
+    return complete ? target : undefined;
   }
   if (target.quantifier || !target.when?.length || repeat.clocks?.length ||
       (target.clockRanges?.length ? !singleClockTargetDomain(target)
@@ -7669,6 +7671,7 @@ function weekdayTargetClock(
   // consulting a clinician on a different occurrence.
   if (target.condition && repeat?.dayOfWeek?.length &&
       !repeat.dayOfWeek.some(day => target.excludedWeekdays!.indexOf(day) >= 0)) unresolvedConditionAllocation(one);
+  if (weekdayPositionRecipient(one)) return WHOLE_WEEKDAY;
   if (target.dose || target.site) {
     if (target.condition || target.quantifier || !target.when?.length || target.clockRanges?.length !== 1 ||
         target.timeOfDay?.length || !matchesMeasuredTarget(one)) return;
@@ -7683,7 +7686,6 @@ function weekdayTargetClock(
         repeat.frequencyMax === undefined && repeat.period === 1 && repeat.periodMax === undefined &&
         repeat.periodUnit === "d" && !timing?.explicitEvents?.length && !(one.targetCount && one.targetCount > 1)))
     return WHOLE_WEEKDAY;
-  if (weekdayPositionRecipient(one)) return WHOLE_WEEKDAY;
   // A named event without a daypart range cannot be assigned by clock.
   // An unmatched weekday target still needs review on a due query.
   if (target.condition && target.when?.length && !target.quantifier &&
@@ -9638,7 +9640,8 @@ function requireExecutableCourseContext(
           const repeat = other.schedule?.recurrence;
           if (repeat?.dayOfWeek?.length && !repeat.dayOfWeek.some(day => target.excludedWeekdays!.indexOf(day) >= 0))
             return false;
-          return target.quantifier === "both" || repeat?.anchors?.some(event => target.when!.indexOf(event) >= 0) ||
+          return !!target.dose || target.quantifier === "both" ||
+            repeat?.anchors?.some(event => target.when!.indexOf(event) >= 0) ||
             repeat?.clocks?.some(clock => targetSelectsClock(target, clock));
         })) unresolvedConditionAllocation(member);
       }
