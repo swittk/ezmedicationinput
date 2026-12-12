@@ -7837,7 +7837,7 @@ function weekdayTargetClock(
   one: CanonicalAdministration, options: Pick<NextDueDoseOptions, "timeZone" | "config" | "frequencyDefaults">
 ): TargetPosition | undefined {
   const target = one.conditionTarget, timing = one.schedule, repeat = timing?.recurrence;
-  if (!target?.excludedWeekdays?.length || target.members ||
+  if (!target?.excludedWeekdays?.length || target.members || target.clockWindow ||
       target.durationBounded || target.incompleteClockWindow || target.hasUnconsumedSource || target.excludedDates?.length ||
       target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined) return;
   // A bare weekday condition covers every occurrence on its own day.
@@ -7911,9 +7911,16 @@ function requiresDueAllocation(one: CanonicalAdministration): boolean {
   // be treated as an unconditional administration or a permanent skip.
   if (target?.timeOfDay?.length && !target.condition &&
       !target.excludedWeekdays?.length && !target.excludedDates?.length) return true;
-  return !!(target?.durationBounded || target?.incompleteClockWindow || target?.condition && (target.excludedWeekdays?.length ||
+  return !!(target?.durationBounded || target?.clockWindow || target?.incompleteClockWindow || target?.condition && (target.excludedWeekdays?.length ||
     target.timeOfDay?.length && target.when?.length &&
       (target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined)));
+}
+
+// The upper-bound estimate for an ordinary guard does not resolve
+// a withheld dose. A measured interval needs an actual clinical decision
+// only when an occurrence lands inside it.
+function supplyConditionEvaluator(one: CanonicalAdministration, options: Pick<NextDueDoseOptions, "evaluateCondition">) {
+  return options.evaluateCondition ?? (one.conditionTarget?.clockWindow ? undefined : () => true);
 }
 
 function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDoseOptions,
@@ -7925,6 +7932,26 @@ function targetAllowsOccurrence(one: CanonicalAdministration, options: NextDueDo
     const local = new Date(at);
     if (typeof clock === "string" && inferredLocalClock(local, zone) !== clock) return true;
     const target = one.conditionTarget!;
+    if (target.clockWindow) {
+      // Neither endpoint introduces a dose. Test only the local time
+      // already chosen by the occurrence scheduler, on the selected days.
+      if (target.excludedWeekdays?.length && (target.excludedWeekdays as readonly string[]).indexOf(getLocalWeekday(local, zone)) < 0)
+        return true;
+      const window = target.clockWindow;
+      const start = normalizeClock(window.start), end = normalizeClock(window.end);
+      if (start === end || target.incompleteClockWindow || target.members || target.hasUnconsumedSource ||
+          target.when || target.timeOfDay || target.clockRanges || target.excludedDates || target.site ||
+          target.quantifier || target.offset !== undefined || target.offsetMin !== undefined ||
+          target.offsetMax !== undefined || !matchesMeasuredTarget(one)) unresolvedConditionAllocation(one);
+      if (!targetSelectsClock(target, inferredLocalClock(local, zone))) return true;
+      if (!target.condition) {
+        if (target.excludedWeekdays?.length) return false;
+        unresolvedConditionAllocation(one);
+      }
+      const allowed = options.evaluateCondition?.(target.condition, at);
+      if (allowed === undefined) unresolvedConditionAllocation(one);
+      return allowed;
+    }
     if (target.excludedWeekdays?.length) {
       const weekday = getLocalWeekday(local, zone);
       if (!target.excludedWeekdays.some(day => day === weekday)) return true;
@@ -7954,6 +7981,8 @@ function requireResolvedConditionAllocation(
   at?: string
 ): void {
   if (!dosage.conditionAllocationUnresolved || weekdayTargetClock(dosage, options)) return;
+  // A window has no determined position before occurrence enumeration.
+  if (at === undefined && dosage.conditionTarget?.clockWindow && !dosage.conditionTarget.durationBounded) return;
   const condition = dosage.conditionTarget?.condition;
   if (!condition || !options.evaluateCondition ||
       at !== undefined && options.evaluateCondition(condition, at) !== true)
@@ -10082,7 +10111,7 @@ function measureRangedSchedule(
     deferredCalendarAllowances: calendarAllowances, countedActualTimes: countedActual,
     explicitEventStatus: eventStatus,
     priorDoseTimes: undefined, limit: 10000, quantityEstimation: true,
-    evaluateCondition: options.evaluateCondition ?? (() => true),
+    evaluateCondition: supplyConditionEvaluator(dosage, options),
   } as PhaseCountOptions);
   if (candidates.length === 10000 && Date.parse(candidates[9999]) < end.getTime())
     throw new MedicationQuantityCalculationError("schedule-horizon-too-dense",
@@ -10934,7 +10963,7 @@ function calculateTotalUnitsSingle(
       from: countFrom,
       limit: maximumCandidates,
       orderedAt: effectiveOrderedAt ?? options.orderedAt,
-      evaluateCondition: options.evaluateCondition ?? (() => true),
+      evaluateCondition: supplyConditionEvaluator(dosage, options),
     } as PhaseCountOptions, undefined, initial) as string[];
     if (
       scheduled.length === maximumCandidates &&
@@ -11032,7 +11061,7 @@ function calculateTotalUnitsSingle(
       quantityEstimation: true,
       from: countFrom,
       orderedAt: effectiveOrderedAt ?? options.orderedAt,
-      evaluateCondition: options.evaluateCondition ?? (() => true),
+      evaluateCondition: supplyConditionEvaluator(dosage, options),
       limit: 10000,
     } as PhaseCountOptions);
     const upperCount = upperBoundTimes.filter((date) => Date.parse(date) < endDay.getTime()).length;

@@ -5,7 +5,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "../advice";
-import { repeatCadenceAdjunct, repeatAccompaniment, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
+import { repeatCadenceAdjunct, repeatAccompaniment, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, cadenceTimeArgument, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
 import { relationHasGrammarFeature } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument, ParseOptions } from "../types";
@@ -30,7 +30,7 @@ import { normalizeLoosePhraseKey } from "../utils/text";
 import { formBodySiteRestriction, realizeBodySiteRestriction } from "../body-site-grammar";
 import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens } from "../locale-realization";
-import { conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
+import { targetSelectsClock, conflictingDailyCadence, TIMING_CODE_DAILY_FREQUENCIES, matchesDailyCodeCadence, namedDailyEventCount } from "../timing-summary";
 import { ACTION_COORDINATION_CONNECTOR_I18N, CLOCK_LEAD_TOKENS, clockHourInRange, DOSE_TARGET_DAYPART_CLOCK_RANGES, DOSE_TARGET_EVENT_MEMBERS, INSTRUCTION_NOMINAL_ARTICLES, EVENT_PREPOSITIONS, FIXED_CLOCK_DAYPART_QUALIFICATION_RULE, MEAL_TIMING_BY_RELATION, mealInstructionWording, coordinationConnectorKind, guardConsequentPrefixAt } from "./lexical-classes";
 import { equalStructuredValues, hashStructuredValue } from "../stable-structure";
 import { getUnitCategory } from "../utils/units";
@@ -5738,6 +5738,42 @@ export function sameScalarTargetDose(
   return dose.comparator ? undefined : false;
 }
 
+/** A complete measured target on a daily recipient can owe positions
+ * supplied only at execution. No clock or target is inferred here. */
+export function deferredMeasuredWindow(
+  target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>, member: HpsgSynsem,
+  frame: AdviceFrame | undefined
+): boolean {
+  const { dose, schedule } = member.head;
+  if (!target.clockWindow || target.clockWindow.start === target.clockWindow.end ||
+      !target.dose || target.dose.allocation || target.site || target.quantifier || target.members ||
+      target.durationBounded || target.incompleteClockWindow || target.hasUnconsumedSource ||
+      target.excludedDates || target.timeOfDay || target.when || target.clockRanges ||
+      target.offset !== undefined || target.offsetMin !== undefined || target.offsetMax !== undefined ||
+      !frame || frame.modality || frame.polarity !== AdvicePolarity.Negate ||
+      !dose?.actionBinding || dose.defaulted || dose.attachmentClass === "procedure" ||
+      !schedule?.frequency || schedule.period !== 1 || schedule.periodUnit !== "d" ||
+      schedule.attachmentClass === "procedure" || schedule.timeOfDay?.length || schedule.when?.length ||
+      schedule.eventAlternatives?.length || schedule.eventWindow || schedule.activityTiming?.length ||
+      schedule.unresolvedClock || member.valence.prn || member.cont.guard || member.cont.condition ||
+      sameScalarTargetDose(target.dose, dose) !== true) return false;
+  // The interval itself occupies one Time argument. A separate
+  // recurrence must match the recipient and extra Events remain local.
+  let interval = false;
+  for (const arg of frame.args) {
+    if (arg.role !== AdviceArgumentRole.Time) continue;
+    if (arg.relation === AdviceRelation.On && target.excludedWeekdays?.length) continue;
+    if (arg.authoredPhrase && !arg.relation && !arg.quantity && !arg.coding && !interval) {
+      interval = true;
+      continue;
+    }
+    if (!isCadenceArgument(arg) || !arg.coding || !arg.span) return false;
+    const supplied = cadenceTimeArgument(schedule, arg.span, arg.text).coding;
+    if (!supplied || supplied.system !== arg.coding.system || supplied.code !== arg.coding.code) return false;
+  }
+  return interval;
+}
+
 /** A window selects existing positions only. Every eligible clock must
  * be witnessed by the selected administration, including the governor. */
 export function statedWindowClocks(
@@ -5761,11 +5797,7 @@ export function statedWindowClocks(
       clock.selectedScope === "administration" && clock.owner && selectedActionOrigin(clock.owner) === owner &&
       clock.values.indexOf(time) >= 0 && clock.arguments?.some(argument =>
         argument.role === AdviceArgumentRole.Time && argument.normalized === time)))) return;
-  return schedule.timeOfDay.filter(time => {
-    if (!window) return target.timeOfDay![0] === time;
-    const after = time >= window.start, before = time < window.end || window.endInclusive && time === window.end;
-    return window.start < window.end ? after && before : after || before;
-  });
+  return schedule.timeOfDay.filter(time => targetSelectsClock(target, time));
 }
 
 /** The complete measured negative or hold selects this unresolved Time.
@@ -5823,7 +5855,6 @@ function conflictingStandingClock(
         (daughter.targetComplete && signedActionAmount(warning, frame) || explicitMeasuredRestriction(warning, frame)) &&
         sameScalarTargetDose(target.dose, owner.head.dose) === true)
       return { frame, target: { ...target, sourceActionRanges: [frame.span], allocationUnresolved: true } };
-    if (!owner.head.schedule?.timeOfDay?.length) continue;
     // The signed daughter can close a pending measured target. As for
     // a calendar restriction, the selected negative occurrence is required.
     if (daughter.requiresNegation && !(target.clockWindow &&
@@ -5834,6 +5865,11 @@ function conflictingStandingClock(
         frame.args.some(argument => argument.role === AdviceArgumentRole.Duration) ||
         !warning.valence.instructionActions?.some(action =>
           selectedActionOrigin(action) === selectedActionOrigin(frame))) continue;
+    if (!owner.head.schedule?.timeOfDay?.length) {
+      if (deferredMeasuredWindow(target, owner, frame))
+        return { frame, target: { ...target, sourceActionRanges: [frame.span], allocationUnresolved: true } };
+      continue;
+    }
     // A selected but incomplete clock interval has no assignable slot.
     // Keep its actual warning on the measured administration without
     // inferring either a meridiem or a recurring omission.
@@ -5973,7 +6009,8 @@ function unifyClinicalAdjunctsAndCoordination(
     clinicalAdjunct = { ...clinicalAdjunct!, conditionTarget: { ...pending, allocationUnresolved: true } };
   let conflictFrame: AdviceFrame | undefined;
   if (dose && (schedule?.timeOfDay?.length ||
-      right.valence.instructionWithholding?.some(w => w.target.incompleteClockWindow || measuredPendingWindow(w))) && !clinicalAdjunct?.conditionTarget &&
+      right.valence.instructionWithholding?.some(w => w.target.incompleteClockWindow || w.target.clockWindow ||
+        measuredPendingWindow(w))) && !clinicalAdjunct?.conditionTarget &&
       !clinicalAdjunct?.condition && !condition && !prn && !calendarWithholding) {
     const conflict = conflictingStandingClock(left, right);
     if (conflict) {

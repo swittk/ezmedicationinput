@@ -31,6 +31,12 @@ export function targetSelectsClock(
   target: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]>, clock: string
 ): boolean {
   const hour = Number(clock.slice(0, 2)) + Number(clock.slice(3, 5)) / 60;
+  const window = target.clockWindow;
+  if (window) {
+    const point = normalizeClock(clock), start = normalizeClock(window.start), end = normalizeClock(window.end);
+    const after = point >= start, before = point < end || window.endInclusive && point === end;
+    if (start === end || !(start < end ? after && before : after || before)) return false;
+  }
   return (!target.timeOfDay?.length || target.timeOfDay.indexOf(clock) >= 0) &&
     (!target.clockRanges?.length || target.clockRanges.some(range => clockHourInRange(hour, range)));
 }

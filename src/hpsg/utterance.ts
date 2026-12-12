@@ -14,7 +14,7 @@ import { prnAt } from "./rules/prn-rules";
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt } from "./constructions";
 import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
-import { sameScalarTargetDose, statedWindowClocks } from "./unification";
+import { deferredMeasuredWindow, sameScalarTargetDose, statedWindowClocks } from "./unification";
 import { repeatAccompaniment, cadenceTimeArgument, isCadenceArgument, modalRepeatCadence } from "./cadence-argument";
 import { measuredModalRepeat, isDirectElapsedRepeat, isElapsedRepeatReference } from "../instruction-concept-terminology";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
@@ -5838,10 +5838,23 @@ function anatomicalCalendarTargetMatches(target: SelectedCalendarTarget, recipie
 
 type SelectedCalendarTarget = NonNullable<NonNullable<HpsgSynsem["cont"]["clinicalAdjunct"]>["conditionTarget"]>;
 
+function selectedWindowRecipient(
+  value: HpsgUtterance, target: SelectedCalendarTarget, adjunct: HpsgSign
+): boolean {
+  if (value.members.length !== 1 || value.members[0].choice ||
+      value.members[0].allowance || value.members[0].daughters?.length ||
+      target.sourceActionRanges?.length !== 1) return false;
+  const source = target.sourceActionRanges[0];
+  return deferredMeasuredWindow(target, value.members[0].synsem,
+    adjunct.synsem.valence.instructionActions?.find(frame =>
+      frame.span.start === source.start && frame.span.end === source.end));
+}
+
 function bindWindowRecipient(value: HpsgUtterance, adjunct: HpsgSign): HpsgSign {
   const clinical = adjunct.synsem.cont.clinicalAdjunct, pending = clinical?.conditionTarget;
   if (!pending?.clockWindow || value.members.length !== 1 || value.members[0].choice ||
       value.members[0].allowance || value.members[0].daughters?.length) return adjunct;
+  if (selectedWindowRecipient(value, pending, adjunct)) return adjunct;
   const times = statedWindowClocks(pending, value.members[0].synsem);
   const { clockWindow, ...target } = pending;
   if (times?.length) target.timeOfDay = times;
@@ -6920,7 +6933,8 @@ function eventCalendarTargetMatches(
 ): boolean {
   if (adjunct?.cont.eventSelections?.some(event => directionalTargetEvent(target, adjunct, event))) return false;
   const dose = member.synsem.head.dose, site = member.synsem.valence.site;
-  if (target.hasUnconsumedSource || target.allocationUnresolved || disjointChoiceWeekdays(target, member)) return false;
+  if (target.clockWindow || target.hasUnconsumedSource || target.allocationUnresolved ||
+      disjointChoiceWeekdays(target, member)) return false;
   if (!dose) {
     // A calendar exclusion can select an actual scheduled administration
     // even when its Amount is absent. Site and Amount references, quantifiers
@@ -14077,6 +14091,9 @@ function extend(
     // A per-Site partition can settle the recipient before an actual
     // timetable settles its position. Keep each view of the selected
     // Amount in scope, even when a different view owns the words.
+    if (!selectedTargets?.length && selectedDay && selectedDay.clockWindow && !conditionalTargets &&
+        selectedWindowRecipient(value, selectedDay, adjunct))
+      selectedTargets = [{ ...selectedDay, allocationUnresolved: true }];
     if (!selectedTargets?.length && selectedDay && singleAction && selectedDay.dose && !conditionalTargets &&
         (value.members.length === 1 || selectedDay.site && members[index].administrationGroup &&
           members[index].synsem.head.dose === value.members[edge].synsem.head.dose) &&

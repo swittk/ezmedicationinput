@@ -2400,6 +2400,9 @@ export interface CanonicalClinicalAdjuncts {
     /** The action owns a local Duration; retain bounded advice rather than an
      * executable predicate with no temporal extent. */
     durationBounded?: true;
+    /** A complete interval on the withholding target, evaluated against
+     * actual dose times when the standing schedule lacks explicit clocks. */
+    clockWindow?: CanonicalScheduleExpr["clockWindow"];
     /** A withholding interval with an incomplete clock. Its authored
      * endpoints stay on the Action, never an inferred daily position. */
     incompleteClockWindow?: true;

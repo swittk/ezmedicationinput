@@ -345,6 +345,7 @@ function writeAllocationTarget(target: AllocationTarget, children: FhirExtension
     if (child) children.push(child);
   }
   if (target.durationBounded) children.push({ url: "durationBounded", valueBoolean: true });
+  if (target.clockWindow) children.push(clockWindowExtension(target.clockWindow));
   if (target.incompleteClockWindow) children.push({ url: "incompleteClockWindow", valueBoolean: true });
   if (target.quantifier) children.push({ url: "quantifier", valueCode: target.quantifier });
   for (const member of target.members ?? []) {
@@ -393,6 +394,8 @@ function readAllocationTarget(marker: FhirR6Extension, target: AllocationTarget)
       (target.when ??= []).push(code as EventTiming);
     } else if (child.url === "targetClock" && child.valueTime) {
       (target.timeOfDay ??= []).push(child.valueTime);
+    } else if (child.url === TIMING_CLOCK_WINDOW_EXTENSION_URL) {
+      target.clockWindow = getTimingClockWindow(marker);
     } else if (child.url === "targetDaypart") {
       const startHour = extensionChild(child, "startHour")?.valueInteger;
       const endHour = extensionChild(child, "endHour")?.valueInteger;
@@ -769,6 +772,14 @@ export function projectTimingClocks<T extends Pick<FhirR6TimingRepeat, "timeOfDa
 
 export const TIMING_CLOCK_WINDOW_EXTENSION_URL =
   "urn:ezmedicationinput:StructureDefinition:medication-timing-clock-window";
+
+function clockWindowExtension(window: NonNullable<CanonicalScheduleExpr["clockWindow"]>): FhirExtension {
+  return { url: TIMING_CLOCK_WINDOW_EXTENSION_URL, extension: [
+    { url: "start", valueTime: window.start },
+    { url: "end", valueTime: window.end },
+    { url: "endInclusive", valueBoolean: window.endInclusive }
+  ] };
+}
 
 /** Read a local-clock recurrence window from structural timing metadata.
  * @param repeat FHIR Timing.repeat containing a typed window extension.
@@ -2195,13 +2206,7 @@ export function serializeCanonicalSchedule(
     hasRepeat = true;
   }
   if (schedule?.clockWindow) {
-    repeat.extension = [...(repeat.extension ?? []), {
-      url: TIMING_CLOCK_WINDOW_EXTENSION_URL, extension: [
-        { url: "start", valueTime: schedule.clockWindow.start },
-        { url: "end", valueTime: schedule.clockWindow.end },
-        { url: "endInclusive", valueBoolean: schedule.clockWindow.endInclusive }
-      ]
-    }];
+    repeat.extension = [...(repeat.extension ?? []), clockWindowExtension(schedule.clockWindow)];
     hasRepeat = true;
   }
   if (schedule?.weekdayOrdinal !== undefined) {
