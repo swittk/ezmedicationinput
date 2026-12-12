@@ -1,0 +1,65 @@
+import { expect, it } from "vitest";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig,
+  toFhirR5Dosages, type ParseOptions } from "../src";
+
+const from = "2027-01-01T00:00:00Z", immediate = "2027-01-01T00:00:00+00:00";
+const query = { from, orderedAt: from, timeZone: "UTC", limit: 6, durationValue: 4, durationUnit: FhirPeriodUnit.Day };
+const lead = "Take 1 tablet now, ";
+function views(source: string, options?: ParseOptions) {
+  const initial = structuredClone(options);
+  const result = parseSig(source, options);
+  expect(options).toEqual(initial);
+  return [result.meta.canonical.course!, structuredClone(toFhirR5Dosages(result.fhir, result.course)),
+    structuredClone(result.fhirNext)];
+}
+
+const retake = { code: "retry", display: "Retake", semanticClass: "repeat", procedural: true,
+  realizer: "relation-duration" as const, acceptsAmount: true, definesDose: false };
+
+it.each([
+  [lead + "repeat 2 tablets every morning at 08:00 with milk PRN", "milk", "substance"],
+  [lead + "repeat 2 tablets every morning at 08:00 with food or milk PRN", "food or milk", "substance"],
+  [lead + "repeat 2 tablets every morning at 08:00 with food PRN", "with food", "time"],
+  [lead + "repeat 2 tablets every morning at 08:00 before meals PRN", "before food", "time"],
+  [lead + "repeat 2 tablets every night at 20:00 with milk PRN", "milk", "substance"],
+  [lead + "repeat 2 tablets at 08:00 with milk PRN", "milk", "substance"],
+  [lead + "retake 2 tablets every morning at 08:00 with water PRN", "water", "substance"],
+  [lead + "retake 2 tablets every night at 20:00 with milk PRN", "milk", "substance"],
+  [lead + "repeat the dose every night at 20:00 with milk PRN", "milk", "substance"],
+  [lead + "repeat 2 blood tests every morning at 08:00 with milk PRN", "milk", "substance"],
+  [lead + "repeat 2 blood tests every night at 20:00 with milk PRN", "milk", "substance"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด ทุกเช้า เวลา 08:00 พร้อมนม PRN", "milk", "substance"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด ทุกเช้า เวลา 08:00 ก่อนอาหาร PRN", "before food", "time"]
+] as const)("keeps the clock and its governed complement on the repeat in %s", (source, phrase, role) => {
+  const clock = source.includes("20:00") ? "20:00" : "08:00";
+  const options = source.includes("retake") ? { instructionActionMap: { retake } } : undefined;
+  for (const dosage of views(source, options)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(row.asNeeded).toBeFalsy();
+    const actions = row.syntax?.instructionGraph?.actions;
+    expect(actions).toHaveLength(1);
+    const args = actions![0].args;
+    const position = args.findIndex(a => a.role === "time" && a.normalized === clock + ":00");
+    expect(position).toBeGreaterThanOrEqual(0);
+    expect(args[position + 1]).toMatchObject({ role, relation: phrase === "before food" ? "before" : "with" });
+    expect(args[args.length - 1]).toMatchObject({ role: "manner", text: "PRN" });
+    if (source.includes("2 tablets") || source.includes("2 เม็ด"))
+      expect(args.find(a => a.role === "amount")?.quantity).toMatchObject({ unit: "tab", value: 2 });
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    if (source.includes("blood")) expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+    else expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    const label = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }).toLowerCase();
+    expect(label.split(phrase)).toHaveLength(2);
+    expect(label.split("as needed")).toHaveLength(2);
+    if (source.includes("every morning")) expect(label.split("every morning")).toHaveLength(2);
+    if (source.includes("every night")) expect(label.split("every night")).toHaveLength(2);
+    if (source.startsWith("กิน")) {
+      const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+      expect(th.split(role === "time" ? "ก่อนอาหาร" : "นม")).toHaveLength(2);
+      expect(th.split("ทุกเช้า")).toHaveLength(2);
+    }
+  }
+});
