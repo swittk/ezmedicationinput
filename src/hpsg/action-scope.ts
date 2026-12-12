@@ -1001,7 +1001,8 @@ export function bindSelectedRelativeClockDaughters(
   clocks: HpsgClockDaughter[] | undefined, actions: AdviceFrame[] | undefined,
   method: HpsgMethodFeature | undefined, sourceText?: (start: number, end: number) => string,
   left?: HpsgSynsem["cont"], right?: HpsgSynsem["cont"],
-  links?: NonNullable<HpsgSynsem["valence"]["temporal"]>["coordinationRanges"]
+  links?: NonNullable<HpsgSynsem["valence"]["temporal"]>["coordinationRanges"],
+  fronted = false
 ): AdviceFrame[] | undefined {
   if (!clocks?.some(clock => clock.relation === "before" || clock.relation === "after") ||
       !actions?.length || method && actions.length !== 1) return actions;
@@ -1019,8 +1020,10 @@ export function bindSelectedRelativeClockDaughters(
       : intrinsicActionDirective(action)?.head);
     const candidates: number[] = [];
     heads.forEach((head, index) => {
-      if (head && head.end <= clock.sourceRange.start &&
-          (method || !separates(head.end, clock.sourceRange.start))) candidates.push(index);
+      if (head && (head.end <= clock.sourceRange.start &&
+          (method || !separates(head.end, clock.sourceRange.start)) ||
+          fronted && clock.sourceRange.end <= head.start && !separates(clock.sourceRange.end, head.start)))
+        candidates.push(index);
     });
     if (candidates.length !== 1) continue;
     const index = candidates[0], owner = selected[index];
@@ -1052,7 +1055,7 @@ export function bindSelectedRelativeClockDaughters(
       end = Math.max(end, clock.sourceRange.end);
     }
     if (args === owner.args) continue;
-    const span = { start: owner.span.start, end };
+    const span = { start: fronted ? Math.min(owner.span.start, clock.sourceRange.start) : owner.span.start, end };
     if (selected === actions) selected = actions.slice();
     selected[index] = preserveSelectedActionOrigin(owner, {
       ...owner, args, span, sourceText: sourceText?.(span.start, span.end) ?? owner.sourceText

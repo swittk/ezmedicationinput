@@ -1009,6 +1009,11 @@ function closesSelectedTemporalCoordination(
   const alternative = marker.coordination === "disjunction";
   if (!range || !alternative && marker.coordination !== "conjunction" ||
       left.cont.coordinationMarker && right.cont.coordinationMarker) return false;
+  if (alternative && a?.clocks?.length && !b?.clocks?.length && !events?.length &&
+      !left.valence.instructionActions?.length && !left.head.dose && !left.head.method &&
+      clocks && clocks.length === a.clocks.length && clocks[0].owner && clocks.every(point =>
+        point.owner === clocks[0].owner && point.selectedScope === "procedure") &&
+      ownsClockAlternative(clocks[0].owner, range, clocks)) return true;
   if (alternative && (!a?.clocks?.length || !b?.clocks?.length || events?.length)) return false;
   // A list of actual administration points and a list of governed
   // clock limits have different valence, even before selecting a head.
@@ -5099,8 +5104,15 @@ function unifySelectedScheduleAndRelative(
   // slots unify. Thus a later independent course bound retains its own slot.
   const clockPoints = !instructionCondition && temporalContext?.clocks?.length
     ? sharedRelativeClockComplements(temporalContext.clocks, left, right) : temporalContext?.clocks;
-  if (!instructionCondition && clockPoints?.length) instructionActions = bindSelectedRelativeClockDaughters(
-    clockPoints, instructionActions, method, context.sourceText, left.cont, right.cont, temporalContext?.coordinationRanges);
+  if (!instructionCondition && clockPoints?.length) {
+    const fronted = !left.head.dose && !left.head.method && !left.valence.instructionActions?.length &&
+      right.valence.instructionActions?.length === 1 && left.valence.temporal?.clocks?.length === clockPoints.length &&
+      !left.valence.temporal.eventAnchors?.length && clockPoints.every(clock =>
+        !clock.owner && (clock.relation === AdviceRelation.Before || clock.relation === AdviceRelation.After));
+    instructionActions = bindSelectedRelativeClockDaughters(
+      clockPoints, instructionActions, method, context.sourceText, left.cont, right.cont,
+      temporalContext?.coordinationRanges, fronted);
+  }
   let constraints = temporalContext?.constraints?.length
     ? selectScheduleConstraintDaughters(temporalContext.constraints, instructionActions, dose, method) : undefined;
   const clocks = clockPoints?.length
@@ -5484,6 +5496,19 @@ function unifyClinicalAdjunctsAndCoordination(
     coordinationMarker = undefined;
   }
   let closedTemporalDelimiter: TextRange | undefined;
+  if (leftTemporal?.clocks?.length && !left.head.method && !left.head.dose &&
+      !left.valence.instructionActions?.length && right.valence.instructionActions?.length === 1 &&
+      clocks?.length === leftTemporal.clocks.length && clocks[0].owner &&
+      clocks.every(point => point.selectedScope === "procedure" && point.owner === clocks[0].owner)) {
+    const edge = left.cont.instructionRelationMarkers?.find(value => value.implicit && value.kind === AdviceRelation.Then &&
+      clocks[clocks.length - 1].sourceRange.end <= value.sourceRange.start &&
+      value.sourceRange.end <= right.valence.instructionActions![0].span.start);
+    if (edge) {
+      closedTemporalDelimiter = edge.sourceRange;
+      if (coordinationMarker?.implicit && coordinationMarker.sourceRange?.start === edge.sourceRange.start &&
+          coordinationMarker.sourceRange.end === edge.sourceRange.end) coordinationMarker = undefined;
+    }
+  }
   if (coordinationMarker && closesInstructionEventCoordination(left, right, coordinationMarker, eventSelections)) {
     if (coordinationMarker.implicit) closedTemporalDelimiter = coordinationMarker.sourceRange;
     coordinationMarker = undefined;
@@ -8860,7 +8885,18 @@ function prepareComplexCombineDaughters(
     : undefined;
   if (directives === null) return undefined;
   const prepLeft = directives?.left ?? refinement.left;
-  const prepRight = directives?.right ?? refinement.right;
+  let prepRight = directives?.right ?? refinement.right;
+  const marker = prepLeft.cont.coordinationMarker, delimiter = prepRight.cont.coordinationMarker;
+  const front = prepLeft.valence.temporal?.clocks;
+  if (right.type === "connector-sign" && delimiter?.implicit && delimiter.sourceRange &&
+      marker?.sourceRange && marker.coordination === "disjunction" && !marker.implicit && front && front.length > 1 &&
+      !prepLeft.head.method && !prepLeft.head.dose && !prepLeft.valence.instructionActions?.length &&
+      front[0].sourceRange.end <= marker.sourceRange.start &&
+      marker.sourceRange.end <= front[front.length - 1].sourceRange.start &&
+      front.every(point => !point.owner && (point.relation === AdviceRelation.Before || point.relation === AdviceRelation.After)) &&
+      prepRight.cont.instructionRelationMarkers?.some(edge => edge.implicit && edge.kind === AdviceRelation.Then &&
+        edge.sourceRange.start === delimiter.sourceRange!.start && edge.sourceRange.end === delimiter.sourceRange!.end))
+    prepRight = { ...prepRight, cont: { ...prepRight.cont, coordinationMarker: undefined } };
   const preparation = requiresPreparationUse || prepLeft.head.dose?.actionBinding?.preparation
     ? preparationUseDaughters(left, right, prepLeft, prepRight) : undefined;
   if (requiresPreparationUse && !preparation) return undefined;
