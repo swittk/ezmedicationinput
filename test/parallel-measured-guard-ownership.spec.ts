@@ -163,3 +163,45 @@ it.each([
     }
   }
 }, 30000);
+
+it.each([
+  ["en", "If SBP < 90, take 1 tablet every morning and 2 tablets every evening If pulse < 60, take 3 tablets at bedtime", "EVE"],
+  ["en", "If SBP < 90, take 1 tablet every morning and take 2 tablets at noon, If pulse < 60, take 3 tablets at bedtime", "NOON"],
+  ["th", "ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ดทุกเช้าและ 2 เม็ดตอนเที่ยง ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 3 เม็ดก่อนนอน", "NOON"]
+])("closes a shared measurement before a new measured command in %s (%s)", (locale, source, time) => {
+  for (const dosage of views(source, locale)) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    expect(rows.map(row => row.predicate)).toMatchObject([
+      { name: "sbp", operation: "lt", value: 90 },
+      { name: "sbp", operation: "lt", value: 90 },
+      { name: locale === "th" ? "ชีพจร" : "pulse", operation: "lt", value: 60 }
+    ]);
+    expect(rows.map(row => row.schedule?.recurrence?.anchors)).toEqual([["MORN"], [time], ["HS"]]);
+    expect(rows.map(row => row.amounts?.[0].quantity?.value)).toEqual([1, 2, 3]);
+    expect(rows.every(row => !row.choice)).toBe(true);
+    for (const [sbp, rate] of [[89, 59], [89, 60], [90, 59], [90, 60]]) {
+      const evaluateCondition = (p: MedicationCondition) => p.kind === "measurement" &&
+        (p.name === "sbp" ? sbp : rate) < p.value;
+      const eventClock = { ...query.eventClock, NOON: "12:00", HS: "22:00" };
+      expect(calculateTotalUnits({ ...query, dosage, evaluateCondition, eventClock }).totalUnits)
+        .toBe((sbp < 90 ? 3 : 0) + (rate < 60 ? 3 : 0));
+    }
+  }
+}, 30000);
+
+it("retains the choice of measured dose when only the first alternative names the Method", () => {
+  const source = "If SBP < 90, take 1 tablet every morning or 2 tablets every evening If pulse < 60, take 3 tablets at bedtime";
+  for (const dosage of views(source, "en")) {
+    const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+    const [a, b, other] = rows.map(r => r.choice);
+    expect(rows.map(row => row.predicate)).toMatchObject([{ name: "sbp" }, { name: "sbp" }, { name: "pulse" }]);
+    expect(a!.groupId).toBe(b!.groupId);
+    expect(a!.branchId).not.toBe(b!.branchId);
+    expect(other).toBeUndefined();
+    for (const [choice, amount] of [[a!, 1], [b!, 2]] as const) {
+      const eventClock = { ...query.eventClock, HS: "22:00" };
+      expect(calculateTotalUnits({ ...query, dosage, eventClock,
+        alternativeChoices: { [choice.groupId]: choice.branchId } }).totalUnits).toBe(amount + 3);
+    }
+  }
+});
