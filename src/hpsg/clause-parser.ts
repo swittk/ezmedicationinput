@@ -6148,13 +6148,14 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const independent = !localProcedureIndicationRanks.has(context) && !terminalQualifierRanks.has(context) &&
       !context.clinicalCache.procedureIndication;
     return {
-      terminal(synsem) {
+      terminalRank(synsem) {
         // The first measured preparation and explicitly chosen recipients
         // exclude the guarded and paired measured-time comparisons. A
         // projected temporal head retains its own ranking competition.
-        return independent && initial === providerRevision && !synsem.head.dose &&
-          !synsem.head.method && !synsem.head.schedule && !synsem.cont.eventSelections &&
-          recipientScope({ synsem });
+        if (!independent || initial !== providerRevision || synsem.head.dose ||
+            synsem.head.method || synsem.head.schedule || synsem.cont.eventSelections ||
+            !recipientScope({ synsem })) return;
+        return context.clinicalCache.explicitConjunction ? coordinatedPreparation({ synsem }, true) : 0;
       },
       admits(rule, left, right) {
         if (!current() || rule === EVENT_CONSTITUENT_PHRASE_RULE) return true;

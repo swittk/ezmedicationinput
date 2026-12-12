@@ -4464,7 +4464,7 @@ function recipientChoice(value: HpsgUtterance | undefined): boolean {
  * explicit coordination must connect it to the preceding member, and
  * the selected owner must actually open that member. Thus a procedural
  * prefix is not transferred to just the first application. */
-export function coordinatedPreparation(sign: HpsgSign, choice = false): number {
+export function coordinatedPreparation(sign: Pick<HpsgSign, "synsem">, choice = false): number {
   const u = sign.synsem.cont.utterance;
   if (!u || u.pending || u.mealPattern || u.members.length < 3 || u.links.length !== u.members.length - 1) return 0;
   const first = u.members[0], last = u.members[u.members.length - 1];
