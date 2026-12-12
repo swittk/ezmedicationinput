@@ -336,3 +336,61 @@ it.each([
     });
   }
 });
+
+it.each([
+  ["2 times daily", "PRN", "BID"],
+  ["twice daily", "for pain", "BID"],
+  ["twice daily", "for Zorbel", "BID"],
+  ["twice a day", "PRN", "BID"],
+  ["every 6 hours", "as needed", "Q6H"],
+  ["วันละ 2 ครั้ง", "PRN", "BID"],
+  ["วันละ 2 ครั้ง", "สำหรับปวด", "BID"],
+  ["ทุก 6 ชั่วโมง", "PRN", "Q6H"]
+])("keeps the calendar and course under the trailing indication in %s for three days %s", (time, reason, code) => {
+  const thai = /[ก-๙]/u.test(time);
+  const tails = time === "2 times daily" ? [undefined, provider, { ...provider, definesDose: false },
+    { ...provider, acceptsAmount: false, definesDose: false }] : [undefined];
+  for (const custom of tails) {
+    const prefix = thai ? "กิน 1 เม็ดทันที, กินซ้ำ " : "Take 1 tablet now, " + (custom ? "retake " : "repeat ");
+    const source = prefix + time + (thai ? " เป็นเวลา 3 วัน " : " for 3 days ") + reason;
+    for (const dosage of views(source, custom ? { instructionActionMap: { retake: custom } } : undefined)) {
+      const stages = importCanonicalCourse(dosage).stages;
+      expect(stages.map(s => s.administrations.length)).toEqual([1]);
+      const initial = stages[0].administrations[0];
+      expect(initial.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect(initial.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(initial.asNeeded).toBeFalsy();
+      expect(initial.unresolvedFollowUpDose).toBe(true);
+      expect(initial.syntax!.instructionGraph!.actions[0].args).toMatchObject([
+        { role: "time", text: time, coding: { code } },
+        { role: "duration", relation: "for", quantity: { value: 3, unit: "d" } },
+        { role: "manner", text: reason }
+      ]);
+      expect(nextDueDoses(dosage, query)).toEqual(first);
+      expect(() => calculateTotalUnits({ ...query, durationValue: 4, dosage })).toThrowError(
+        expect.objectContaining({ code: "timing-required" }));
+    }
+  }
+});
+
+it("retains the planned course when no indication qualifies the repeat", () => {
+  for (const dosage of views("Take 1 tablet now, repeat 2 times daily for 3 days")) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1, 1]);
+    expect(stages[0].administrations[0].schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(nextDueDoses(dosage, { ...query, limit: 8 })).toHaveLength(7);
+    expect(calculateTotalUnits({ ...query, durationValue: 4, dosage }).totalUnits).toBe(7);
+  }
+});
+
+it("keeps the bounded as-needed repeat as an alternative", () => {
+  for (const dosage of views("Take 1 tablet now or repeat twice daily for 3 days PRN")) {
+    const members = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(members).toHaveLength(2);
+    expect(members[0].asNeeded).toBeFalsy();
+    expect(members[0].schedule?.recurrence?.courseLength).toBeUndefined();
+    const error = expect.objectContaining({ code: "alternative-choice-required" });
+    expect(() => nextDueDoses(dosage, query)).toThrowError(error);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(error);
+  }
+});
