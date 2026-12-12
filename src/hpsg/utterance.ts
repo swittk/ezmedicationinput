@@ -151,21 +151,32 @@ function directProcedureSite(synsem: HpsgSynsem, paired: boolean): boolean {
 /** A complete PRN Repeat can supply a choice branch with an open
  * reference. Its own Time and optional occurrence maximum are not
  * an invitation to inherit an alternative's Dose or calendar. */
-function prnRepeatOperand(sign: HpsgSign): boolean {
+function prnRepeatOperand(sign: HpsgSign, allowGuard = true): boolean {
   const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
-  if (actions?.length !== 1 || head.dose || cont.utterance || cont.condition) return false;
+  if (actions?.length !== 1 || head.dose || cont.utterance) return false;
   const frame = actions[0];
-  if (frame.polarity === AdvicePolarity.Negate || !selectedPrnRepeatTime(frame)) return false;
-  const end = sourceRange(sign).end;
-  if (!head.schedule) return frame.span.end === end && closed(sign);
+  if (frame.polarity === AdvicePolarity.Negate || frame.predicate.semanticClass !== "repeat") return false;
+  let end = frame.span.end;
+  if (cont.condition || !selectedPrnRepeatTime(frame)) {
+    const scope = allowGuard && cont.scopedAdministrations?.length === 1 ? cont.scopedAdministrations[0] : undefined;
+    const guard = scope?.condition;
+    if (!guard || guard.frames.length !== 1 || guard.targetStart !== frame.span.start ||
+        guard.targetStart >= guard.sourceStart ||
+        guard.relation !== AdviceRelation.If && guard.relation !== AdviceRelation.When ||
+        !guard.predicate || guard.targetEnd !== frame.span.end ||
+        selectedActionOrigin(guard.frames[0]) !== selectedActionOrigin(frame)) return false;
+    end = Math.max(end, guard.sourceEnd);
+  }
+  const boundary = sourceRange(sign).end;
+  if (!head.schedule) return end === boundary && closed(sign);
   const limit = head.schedule.sourceRanges?.[0];
-  return !!limit && frame.span.end <= limit.start && limit.end === end && selectedOccurrenceCount(sign) &&
+  return !!limit && end <= limit.start && limit.end === boundary && selectedOccurrenceCount(sign) &&
     !hasScheduleKeys(head.schedule, CADENCE) && closed(sign);
 }
 
 function prnRepeatAlternative(sign: HpsgSign, link: HpsgUtterance["pending"]): boolean {
   return link?.kind === "alternative" && !link.condition && !link.implicit && sign.span.start === 0 &&
-    !sign.synsem.head.schedule && prnRepeatOperand(sign);
+    !sign.synsem.head.schedule && prnRepeatOperand(sign, false);
 }
 function administration(sign: HpsgSign): boolean {
   if (!administrationDaughter(sign)) return false;
@@ -9768,7 +9779,9 @@ function join(
     }
     // The selected calendar predicate already closes the preceding day domain;
     // this newly bound Amount and its own Clock keep a later cadence local.
-    if (!condition && !calendarAmountEllipsis && sharedCadenceHead(predecessor, donor) &&
+    // A Repeat alternative can select a following cadence for its
+    // own predicate, even when both branches omit their Method.
+    if (!condition && !calendarAmountEllipsis && !repeatChoice && sharedCadenceHead(predecessor, donor) &&
         !(connective.kind === "alternative" && indicationBetweenAmounts(predecessor, rightMembers[0])))
       cadenceDonor = donorIndex;
     // Only the actual cadence daughter licenses this fronted shared scope.
@@ -10070,9 +10083,9 @@ function clockCrossesWarning(prior: HpsgSynsem, current: HpsgSynsem, clock: Hpsg
 function postposedAdjunctHasLocalTiming(
   prior: HpsgUtteranceMember, adjacent: HpsgUtteranceMember, adjunct: HpsgSign, context: HpsgClauseContext
 ): boolean {
-  // A completed Repeat branch has its own selected Time. Its
-  // trailing occurrence maximum cannot limit the other choice.
-  if (prior.choice && adjacent.choice && selectedOccurrenceCount(adjunct) &&
+  // A trailing delay or occurrence maximum belongs to the
+  // Repeat branch, even if its predicate has already closed.
+  if (prior.choice && adjacent.choice && (selectedOccurrenceCount(adjunct) || adjunct.synsem.valence.relativeInterval) &&
       immediateMeasuredAntecedent(prior.synsem) && prnRepeatOperand(memberSigns.get(adjacent)!)) return true;
   const predicate = adjunct.synsem.valence.instructionCondition;
   // An indication may be selected directly or by a conditional daughter.
