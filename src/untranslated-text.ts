@@ -30,7 +30,7 @@ import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
 import { relationHasGrammarFeature } from "./relation-terminology";
-import { inlineTranslationCoversCondition, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, measurementConditionWordingCovered, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
+import { conditionWordingRelation, inlineTranslationCoversCondition, instructionConditionRetainsAuthoredQualifier, instructionFrameRetainsAuthoredCondition, createInstructionGraphAdviceWordingChecker, codedInstructionConditionDefinition, measurementConditionWordingCovered, selectedConditionCoversMeasurementSource, measuredConditionActivityAnchor, translatedArgumentConcept, translatedArgument } from "./instruction-graph";
 import type {
   AdviceArgument, AdviceFrame, CanonicalSigClause, CanonicalInstructionCondition, CanonicalInstructionGraph,
   FhirCoding, FhirR6PrimitiveElement, MedicationCondition, CanonicalPrnReasonExpr, BodySiteSpatialRelation, SymptomDefinition
@@ -524,7 +524,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       if (relation.text && patientCovers(relation.text)) continue;
       if (inlineTranslationCoversCondition(graph, relation, locale)) continue;
       if (!compatibleLocale(sourceLocale, locale) &&
-          instructionConditionRetainsAuthoredQualifier(relation, sourceLocale ?? "en", locale)) return true;
+          instructionConditionRetainsAuthoredQualifier(conditionWordingRelation(graph, relation), sourceLocale ?? "en", locale)) return true;
       if (relation.condition && untranslatedGraphCondition(relation.condition, locale, sourceLocale)) return true;
       if (!relation.condition && relationHasGrammarFeature(relation.kind, "conditionScope") &&
           untranslatedWording({ text: relation.text }, locale, "concept", undefined, sourceLocale)) return true;

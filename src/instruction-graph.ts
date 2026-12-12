@@ -1,4 +1,5 @@
 import { measurementTextTranslation } from "./instruction-graph-fhir";
+import { objectValues } from "./utils/object";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
 import { STARTS_LETTER_OR_NUMBER, ENDS_LETTER_OR_NUMBER } from "./unicode-patterns";
 import type { HpsgSynsem, HpsgClockDaughter, HpsgDoseFeature, HpsgInstructionRelation, HpsgInstructionRelationEndpoint } from "./hpsg/signature";
@@ -2396,7 +2397,7 @@ export function realizeSelectedInstructionAction(
     // body. Its typed relation is realized with both endpoints by the clause.
     if (relation.fromActionIndex !== undefined || relation.toActionIndex !== actionIndex ||
         relation.administrationTarget || relation.administrationSource) continue;
-    const condition = instructionGraphCondition(relation, frame, sourceLocale, actionLocale);
+    const condition = instructionGraphCondition(conditionWordingRelation(graph!, relation), frame, sourceLocale, actionLocale);
     if (condition) conditions.push(condition);
   }
   // An untranslated condition and its action form one editable source phrase.
@@ -2413,6 +2414,32 @@ export function realizeSelectedInstructionAction(
  * Action for its unknown body. The producer supplies that completed body and
  * its actual current scope owner; the locale receives its whole-body contract. */
 type SelectedInstructionCondition = Omit<CanonicalInstructionRelation, "toActionIndex">;
+
+/** A fronted guard can cover its consequent connector in the source.
+ * Preserve that source extent on the graph. Realization and its audit need
+ * just the predicate and its own timing before the selected connector. */
+export function conditionWordingRelation(
+  graph: CanonicalInstructionGraph, relation: CanonicalInstructionRelation
+): CanonicalInstructionRelation {
+  const { condition, conditionTiming, span } = relation;
+  if (!condition?.span || !span || !relation.text || !graph.connectorSpans ||
+      relation.fromActionIndex !== undefined || relation.alternativeCue ||
+      !relationHasGrammarFeature(relation.kind, "conditionScope")) return relation;
+  const end = conditionTiming ? conditionTiming.span?.end : condition.span.end;
+  const target = graph.actions[relation.toActionIndex];
+  if (!target || end === undefined || end < condition.span.end || condition.span.start < span.start ||
+      end >= span.end || span.end > target.span.start || graph.sourceText.slice(span.end, target.span.start).trim() ||
+      graph.sourceText.slice(span.start, span.end) !== relation.text) return relation;
+  const connector = graph.connectorSpans.find(link =>
+    link.end === span.end && link.start >= end && !link.coordination && !link.actionEndpoints && !link.opaqueEndpoints &&
+    !graph.sourceText.slice(end, link.start).trim() && graph.sourceText.slice(link.start, link.end) === link.text);
+  if (!connector) return relation;
+  const marker = normalizedInstructionSurface(connector.text);
+  const aliases = getAdviceRelationDefinition(AdviceRelation.Then)?.localeLexemes;
+  if (!ACTION_SEQUENCE_MARKERS.has(marker) && !objectValues(aliases ?? {}).some(entries =>
+    entries?.some(entry => entry.surface === marker && ACTION_SEQUENCE_MARKERS.has(entry.canonical)))) return relation;
+  return { ...relation, text: relation.text.slice(0, end - span.start), span: { start: span.start, end } };
+}
 
 export function realizeSelectedOpaqueDirective(
   frame: AdviceFrame, body: string, locale: string,
@@ -5171,7 +5198,7 @@ function realizeInstructionGraphInternal(
     // Its selected external span still supplies the authored guard. Use
     // this wording only when the condition would otherwise disappear.
     const predicate = relation.condition;
-    const condition = instructionGraphCondition(relation, target, sourceLocale, conditionLocale,
+    const condition = instructionGraphCondition(conditionWordingRelation(graph, relation), target, sourceLocale, conditionLocale,
       targetNode?.sourceReplayed) ?? (
         targetLanguage === sourceLanguage && !relation.text?.trim() && predicate &&
         !("operator" in predicate) && predicate.i18n && !predicate.text.trim() &&
