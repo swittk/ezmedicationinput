@@ -262,3 +262,55 @@ it.each([
     expect(calculateTotalUnits({ dosage: view, ...query })).toMatchObject({ totalUnits: total, unit: "tab", quantityKind: "maximum" });
   }
 });
+
+it.each([
+  { lead: "1 tablet now, ", when: "every 6 hours if needed" },
+  { lead: "1 tablet now, ", when: "if needed every 6 hours" },
+  { lead: "Take 1 tablet now, ", when: "every 6 hours if pain persists", pain: true },
+  { lead: "1 tablet now and ", when: "if pain persists every 6 hours", pain: true },
+  { lead: "1 tablet now, ", when: "every 6 hours if Koryl", opaque: true },
+  { lead: "1 tablet now then ", when: "if Koryl every 6 hours", opaque: true, later: true },
+  { lead: "1 tablet now, ", when: "as needed every 6 hours" },
+  { lead: "1 tablet now and ", when: "every 6 hours PRN" }
+])("keeps the dose-defining Repeat's local choice after $lead and $when", ({ lead, when, pain, opaque, later }) => {
+  const options = { instructionActionMap: { retake: provider } };
+  const primary = lead + "retake 2 tablets " + when;
+  const controls = views(primary, options);
+  for (const other of ["call the clinic", "wash hands"]) {
+    const inputs = views(primary + " or " + other, options);
+    for (let i = 0; i < inputs.length; i++) {
+      const input = inputs[i], before = JSON.stringify(input);
+      const stages = importCanonicalCourse(input).stages;
+      expect(stages).toHaveLength(later ? 2 : 1);
+      expect(stages[0].administrations).toHaveLength(later ? 1 : 2);
+      if (later) expect(stages[1].administrations).toHaveLength(1);
+      const initial = stages[0].administrations[0];
+      const repeat = later ? stages[1].administrations[0] : stages[0].administrations[1];
+      expect(initial.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(initial.asNeeded).not.toBe(true);
+      expect(repeat.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(repeat.asNeeded).toBe(true);
+      expect(repeat.syntax?.prn?.reason?.text).toBe(pain ? "pain persists" : opaque ? "Koryl" : undefined);
+      expect(repeat.syntax?.prn?.reason?.coding?.code).toBe(pain ? "22253000" : undefined);
+      const graph = repeat.syntax?.instructionGraph;
+      expect(graph?.actions).toMatchObject([
+        { predicate: { lemma: "retry" } }, { predicate: { lemma: other === "wash hands" ? "wash" : "call" } }
+      ]);
+      expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+        coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+      }));
+      for (const [locale, time, connector] of [["en", "6 hours", " or "], ["th", "6 ชั่วโมง", " หรือ "]]) {
+        const text = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(text.split(time)).toHaveLength(2);
+        expect(text.split(connector)).toHaveLength(2);
+        expect(text.indexOf(time)).toBeLessThan(text.indexOf(connector));
+        if (opaque) expect(text.split("Koryl")).toHaveLength(2);
+      }
+      expect(nextDueDoses(input, query)).toEqual(nextDueDoses(controls[i], query));
+      expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({
+        totalUnits: later ? 15 : 17, unit: "tab", quantityKind: "maximum"
+      });
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  }
+});
