@@ -4559,9 +4559,11 @@ function composeSharedAdjunct(
   // A partial selection, an unresolved copy or a target supplied by another
   // occurrence still depends on that independent value.
   let selection = 0;
-  if (eventTargets || adjunct.synsem.cont.clinicalAdjunct) {
-    const own = eventTargets && pendingConditionalTarget(adjunct.synsem)?.conditionTarget;
-    if (!eventTargets || !own || eventTargets.length &&
+  // Without a target selection even a clinical adjunct is wholly
+  // determined by the two signed daughters and the scope flags.
+  if (eventTargets) {
+    const own = pendingConditionalTarget(adjunct.synsem)?.conditionTarget;
+    if (!own || eventTargets.length &&
         (eventTargets.length !== 1 || eventTargets[0] !== own))
       return composeAdjunct(head, adjunct, context, headSide, eventTargets, unresolved, incompatible,
         linkedCalendar, inherited, requiredHead);
@@ -8775,7 +8777,7 @@ function extendSelectedScope(
     if (pairedSite && !eventCalendarTargetMatches(pairedSite, members[index], false, adjunct.synsem)) continue;
     const selected = targets ? inheritCalendarAdjunct(original, adjunct, targets, context)
       : pairedSite ? composeAdjunct(original, adjunct, context, "left", [pairedSite], false, false, false, true)
-      : composeAdjunct(original, adjunct, context);
+      : composeSharedAdjunct(original, adjunct, context);
     if (!selected || !closed(selected)) return undefined;
     const synsem = selected.synsem.cont.clinicalAdjunct
       ? Object.assign({}, selected.synsem, {
