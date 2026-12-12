@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, FhirPeriodUnit, formatSig, hasUntranslatedText, importCanonicalCourse, nextDueDoses, parseSig,
+  calculateTotalUnits, FhirPeriodUnit, formatSig, hasUntranslatedText, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig,
   toFhirR5Dosages, type ParseOptions
 } from "../src";
 
@@ -312,5 +312,27 @@ it.each([
       });
       expect(JSON.stringify(input)).toBe(before);
     }
+  }
+});
+
+it.each([
+  ["Take 1 tablet now, retake 2 tablets every 6 hours PRN pain or wash hands", false],
+  ["1 tablet now and retake 2 tablets every 6 hours as needed or wash hands", false],
+  ["กิน 1 เม็ดทันที และ retake 2 เม็ดทุก 6 ชั่วโมง PRN หรือล้างมือ", false],
+  ["กิน 1 เม็ดทันที แล้ว retake 2 เม็ดทุก 6 ชั่วโมง PRN หรือล้างมือ", true]
+] as const)("closes the provider's own indication before ordering %s", (source, later) => {
+  for (const dosage of views(source, { instructionActionMap: { retake: provider } })) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual(later ? [1, 1] : [2]);
+    const repeat = later ? stages[1].administrations[0] : stages[0].administrations[1];
+    expect(repeat.asNeeded).toBe(true);
+    expect(repeat.syntax?.instructionGraph?.actions.map(a => a.predicate.lemma)).toEqual(["retry", "wash"]);
+    const due = nextDueDosesDetailed(dosage, query);
+    expect(due.slice(0, 2).map(d => [d.time.slice(11, 16), d.asNeeded])).toEqual([
+      ["00:00", false], [later ? "06:00" : "00:00", true]
+    ]);
+    expect(calculateTotalUnits({ dosage, ...query })).toMatchObject({
+      totalUnits: later ? 15 : 17, quantityKind: "maximum"
+    });
   }
 });
