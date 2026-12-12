@@ -14,6 +14,7 @@
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { additionalInstructionHasAdministrationAmount } from "../advice";
 import { isCadenceArgument } from "../timing-coding";
+import { relationHasSemanticClass } from "../relation-terminology";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation } from "../types";
 import type {
@@ -53,7 +54,8 @@ export function timedRepeatFollowUp(graph: CanonicalSigClause["instructionGraph"
     for (const argument of action.args) {
       // A lone point matters for wording. It does not establish a
       // recurring course on an independent nonmedication procedure.
-      if (includePoint && argument.role === AdviceArgumentRole.Time && argument.relation ||
+      if (includePoint && (argument.role === AdviceArgumentRole.Time && argument.relation ||
+          argument.role === AdviceArgumentRole.Activity && relationHasSemanticClass(argument.relation, "temporal")) ||
           isCadenceArgument(argument) || argument.role === AdviceArgumentRole.Duration &&
           argument.relation === AdviceRelation.For && argument.quantity) return true;
     }
