@@ -104,7 +104,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
+  coordinatedPreparation, recipientScope, recipientScopeGoal, ownsProcedureWeekdays, positionAgreement, linkedMeasuredTime, parallelGuardOwnership, guardedMemberDomains, admittedMeasuredMembers, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -5808,6 +5808,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (!a.span.start && a.span.end === context.limit && a.consumedTokenIndices.length === context.limit) {
       const preferred = Number(recipientScope(a)) - Number(recipientScope(b));
       if (preferred) return preferred;
+      if (context.clinicalCache.explicitConjunction) {
+        const additive = coordinatedPreparation(a) - coordinatedPreparation(b);
+        if (additive) return additive;
+      }
     }
     const indicationRank = localProcedureIndicationRanks.get(context);
     if (indicationRank && a.span.start === 0 && b.span.start === 0 &&
@@ -5881,10 +5885,12 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   },
   incidentDomains: activityDomains,
   rankGoal(candidates, starts, ends, limit, context) {
-    const goal = recipientScopeGoal(candidates, starts, ends, limit);
+    const goal = recipientScopeGoal(candidates, starts, ends, limit, context.clinicalCache.explicitConjunction);
     if (!goal) return;
-    // The ranked reading requires a single preparation outside the
-    // recipient choice. A timing-only sequence has no such requirement.
+    // A disjunction already establishes the preparation outside its
+    // branches. Simple conjuncts can share an Amount directly. Only
+    // project the additive case across a separately signed procedure.
+    const ordinary = goal.additive ? undefined : goal;
     for (const { sign } of candidates) {
       if (!sign?.synsem.head.dose?.actionBinding?.preparation) continue;
       const phase = preparationPhase(context, starts, sign);
@@ -5893,7 +5899,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       // Distinct preparations can introduce competing material owners.
       for (const { sign: other } of candidates) {
         const binding = other?.synsem.head.dose?.actionBinding;
-        if (binding?.preparation && selectedActionOrigin(binding.frame) !== steps[0]) return goal;
+        if (binding?.preparation && selectedActionOrigin(binding.frame) !== steps[0]) return ordinary;
       }
       return {
         supports: goal.supports,
@@ -5915,7 +5921,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         }
       };
     }
-    return goal;
+    return ordinary;
   },
   independentMembers(context, starts) {
     const indicated = context.clinicalCache.indicationSuccessor;

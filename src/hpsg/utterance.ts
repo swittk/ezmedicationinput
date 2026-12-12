@@ -4442,6 +4442,32 @@ function recipientChoice(value: HpsgUtterance | undefined): boolean {
   return false;
 }
 
+/** The preparation already owns its material and destination.
+ * Preserve a separate Method–Site pair per additive recipient. An
+ * explicit coordination must connect it to the preceding member, and
+ * the selected owner must actually open that member. Thus a procedural
+ * prefix is not transferred to just the first application. */
+export function coordinatedPreparation(sign: HpsgSign): number {
+  const u = sign.synsem.cont.utterance;
+  if (!u || u.pending || u.mealPattern || u.members.length < 3 || u.links.length !== u.members.length - 1) return 0;
+  const first = u.members[0], last = u.members[u.members.length - 1];
+  if (first.choice || !preparationSource(first.synsem) || first.synsem.valence.site || last.choice) return 0;
+  const support = last.synsem.head.method?.supportVerb && last.synsem.head.schedule?.sourceRanges?.length &&
+    !last.synsem.head.dose && !last.synsem.valence.site;
+  const end = support ? u.members.length - 1 : u.members.length;
+  if (end < 3) return 0;
+  for (let i = 1; i < end; i++) {
+    const member = u.members[i], edge = u.links[i - 1];
+    if (member.choice || member.allowance || !selectedRecipient(member.synsem) ||
+        member.synsem.valence.site!.actionOwner!.span.start !== member.sourceRange.start ||
+        edge.from !== i - 1 || edge.to !== i || edge.kind !== "coordination" ||
+        edge.implicit || edge.condition || edge.phaseBoundary) return 0;
+  }
+  // A distinct timed support Method remains a single occurrence.
+  // Copying it down the conjuncts loses its own executable schedule.
+  return support ? 2 : 1;
+}
+
 /** An implicit boundary does not by itself narrow the scope of a
  * preparation or the independent support head around coordinated sites. */
 export function recipientScope(sign: HpsgSign): boolean {
@@ -4458,23 +4484,32 @@ export function recipientScope(sign: HpsgSign): boolean {
 }
 
 type LexicalRow = readonly { sign?: HpsgSign }[] | undefined;
-const enum ScopeRole { Preparation = 1, Recipient = 2, Alternative = 4 }
+const enum ScopeRole { Preparation = 1, Recipient = 2, Alternative = 4, Conjunction = 8 }
 
 /** Project only the necessary ordered sources of recipientScope. Additional
  * recipients, independent support, guards and intervening language can use
  * arbitrary lexical paths. A role is a capacity, never a selected reading. */
-const requiredScope = [ScopeRole.Preparation, ScopeRole.Recipient, ScopeRole.Alternative, ScopeRole.Recipient];
+const choiceScope = [ScopeRole.Preparation, ScopeRole.Recipient, ScopeRole.Alternative, ScopeRole.Recipient];
+const additiveScope = [ScopeRole.Preparation, ScopeRole.Conjunction, ScopeRole.Recipient,
+  ScopeRole.Conjunction, ScopeRole.Recipient];
 
 function scopeCapacity(sign: HpsgSign): number {
   const { head, cont } = sign.synsem;
   return (head.dose?.actionBinding?.preparation ? ScopeRole.Preparation : 0) |
     (head.method ? ScopeRole.Recipient : 0) |
-    (cont.coordinationMarker?.coordination === "disjunction" ? ScopeRole.Alternative : 0);
+    (cont.coordinationMarker?.coordination === "disjunction" ? ScopeRole.Alternative :
+      cont.coordinationMarker?.coordination === "conjunction" && !cont.coordinationMarker.implicit
+        ? ScopeRole.Conjunction : 0);
 }
 
 export function recipientScopeGoal(candidates: LexicalRow, starts: readonly LexicalRow[],
-  ends: readonly LexicalRow[], limit: number) {
+  ends: readonly LexicalRow[], limit: number, explicitConjunction?: boolean) {
   if (!candidates?.some(entry => entry.sign?.synsem.head.dose?.actionBinding?.preparation)) return;
+  // A possible disjunction retains first priority. An additive scope
+  // needs both overt links: one from the preparation and one between sites.
+  const additive = explicitConjunction && !starts.some(row => row?.some(({ sign }) =>
+    sign?.synsem.cont.coordinationMarker?.coordination === "disjunction"));
+  const requiredScope = additive ? additiveScope : choiceScope;
   const n = requiredScope.length;
   const prefix = new Uint8Array(limit + 1);
   for (let at = 0; at < limit; at++) {
@@ -4504,13 +4539,20 @@ export function recipientScopeGoal(candidates: LexicalRow, starts: readonly Lexi
       const source = prep?.synsem ?? sign.synsem;
       if (prep?.choice || !source.head.dose?.actionBinding?.preparation || source.valence.site) return false;
     }
+    if (u && additive) {
+      // Links already consumed by a daughter can survive only as
+      // pending or realized coordinations. Count them with its members.
+      let capacity = u.members.length + Number(u.pending?.kind === "coordination");
+      for (const edge of u.links) if (edge.kind === "coordination" && !edge.implicit) capacity++;
+      return capacity >= after - first;
+    }
     if (u) return u.members.length >= after - first ||
       u.members.length + 1 === after - first &&
       (u.pending?.kind === "alternative" || u.links.some(link => link.kind === "alternative"));
     // A clause can supply a single member, or the marker itself.
     return after === first + 1 && !!(scopeCapacity(sign) & requiredScope[first]);
   }
-  return { supports, owns: recipientScope };
+  return { additive, supports, owns: additive ? (root: HpsgSign) => coordinatedPreparation(root) > 0 : recipientScope };
 }
 
 /** The same lexical licenses admit a possible juxtaposition in
@@ -4519,7 +4561,8 @@ function juxtapositionOperand(sign: HpsgSign): boolean {
   return independentlyTimedAmount(sign) || independentlyTargetedCadence(sign) ||
     preparationSource(sign.synsem) || timedSupport(sign.synsem) ||
     qualifiedMeasuredDirective(sign) || !!sign.synsem.valence.site && independentlyTimedRecipient(sign) ||
-    !!sign.synsem.cont.utterance && frontedMeasuredChoice(sign.synsem.cont.utterance);
+    !!sign.synsem.cont.utterance &&
+      (frontedMeasuredChoice(sign.synsem.cont.utterance) || coordinatedPreparation(sign) === 1);
 }
 
 function distinctTimedSites(left: NonNullable<HpsgSynsem["valence"]["site"]>,
@@ -4549,7 +4592,8 @@ function timedMeasuredSite(sign: HpsgSign, amount: TextRange): boolean {
 function juxtaposed(left: HpsgSign, right: HpsgSign): boolean {
   if (!administration(left) || !administration(right)) return false;
   if (preparationSource(left.synsem) && recipientChoice(right.synsem.cont.utterance) ||
-      timedSupport(right.synsem) && recipientChoice(left.synsem.cont.utterance)) return true;
+      timedSupport(right.synsem) && (recipientChoice(left.synsem.cont.utterance) ||
+        coordinatedPreparation(left) === 1)) return true;
   const a = left.synsem.cont.utterance?.members[left.synsem.cont.utterance.members.length - 1], b = right.synsem.cont.utterance?.members[0];
   const first = a ? memberSigns.get(a)! : left, second = b ? memberSigns.get(b)! : right;
   const from = doseSource(first), to = doseSource(second);
