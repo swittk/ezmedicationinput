@@ -2693,6 +2693,13 @@ function scopeSynsem(
       !target.valence.instructionCoordinations?.some(edge => !edge.implicit)) return undefined;
   if (condition.frames.length === 1 && condition.frames[0].predicate.semanticClass === "repeat") {
     const frame = condition.frames[0], temporal = target.valence.temporal;
+    // A disjunction after a postfix condition is still open.
+    // Close the predicate on the elapsed Repeat before the marker
+    // selects its second action, so both endpoints stay available.
+    const marker = conditionSign.synsem.cont.coordinationMarker;
+    if (marker?.coordination === "disjunction" && !marker.implicit && marker.sourceRange &&
+        condition.targetEnd <= condition.sourceStart && condition.sourceEnd <= marker.sourceRange.start &&
+        frame.polarity !== AdvicePolarity.Negate && frame.args.some(isElapsedRepeatReference)) return undefined;
     // An Immediate event before a Repeat supplies its antecedent.
     // A postfix condition cannot bind that earlier event, even
     // when there is no overt verb on the original Dose.

@@ -7349,7 +7349,8 @@ function composeUtteranceDaughters(
         // A direct nominal selected by a conditional Repeat has the
         // same owner whether its indication is a Manner or a predicate.
         const indicatedConjunct = conjoinedImmediate &&
-          (local.valence.prn?.enabled && local.valence.temporal?.independentCadence || selectedPrnRepeatTime(action));
+          (local.valence.prn?.enabled && (local.valence.temporal?.independentCadence || local.valence.relativeInterval) ||
+            selectedPrnRepeatTime(action));
         // A postposed predicate can first attach to the direct nominal
         // of a Repeat. Its provisional Dose cannot replace the action
         // and its own local alternatives in the completed branch.
@@ -7421,10 +7422,10 @@ function composeUtteranceDaughters(
           }
           if (actions.length > 1) {
             const local = selectedActionLink(target, first, actions[1]);
-            if (!local || (local.coordination === "conjunction"
-                ? link.kind === "sequence" && !link.implicit && immediateRepeatSource(prior, value.members)
-                : context.options?.instructionActionMap && frameActionDefinition(first, context.options)?.acceptsAmount === false))
-              continue;
+            // A provider can select the direct nominal as an Object.
+            // That does not make its span a new dose under a disjunction.
+            if (!local || local.coordination === "conjunction" && link.kind === "sequence" &&
+                !link.implicit && immediateRepeatSource(prior, value.members)) continue;
             if (local.coordination === "disjunction" && !target.head.dose && target.head.method &&
                 selectedActionOwnsMethod(actions[1], target.head.method) && directProcedureSite(target, true) &&
                 elapsedDoseOperand(first, memberSigns.get(successor)!, context.deps)) return undefined;

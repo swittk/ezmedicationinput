@@ -319,7 +319,10 @@ export function repeatIndicationWithCadence(
   if (nominal && (temporal?.independentCadence || interval) && target.valence.instructionConditionAntecedents?.some(guard =>
       guard.prnReading && !guard.frames.length && guard.targetStart === nominal.start &&
       nominal.end <= guard.targetEnd && guard.targetEnd <= guard.sourceStart &&
-      (interval && guard.sourceEnd <= interval.sourceRange.start ||
+      (interval && (guard.sourceEnd <= interval.sourceRange.start ||
+        nominal.end <= interval.sourceRange.start && interval.sourceRange.end <= guard.targetEnd &&
+        action.args.some(arg => isElapsedRepeatReference(arg) && arg.relation === interval.relation &&
+          arg.span?.end === interval.sourceRange.end)) ||
         temporal?.recurrenceRanges?.some(time => guard.sourceEnd <= time.start ||
           nominal.end <= time.start && time.end <= guard.targetEnd)))) return true;
   const span = prn?.sourceRange;
