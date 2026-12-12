@@ -207,3 +207,21 @@ it("keeps a separate finite bedtime prescription after a prohibited activity lis
     }
   }
 });
+
+it("keeps a timed prohibition complete beside an independently coded warning", () => {
+  for (const [source, english, thai] of [
+    ["No alcohol or taking 1 tablet every 8 hours.",
+      "do not take 1 tablet every 8 hours", "ห้ามรับประทาน 1 เม็ดทุก 8 ชั่วโมง"],
+    ["No alcohol or using 1 drop twice daily.",
+      "do not use 1 drop twice daily", "ห้ามใช้ 1 หยดวันละ 2 ครั้ง"],
+    ["ห้ามดื่มแอลกอฮอล์หรือรับประทานครั้งละ 1 เม็ด วันละครั้ง",
+      "do not take 1 tablet once daily", "ห้ามรับประทาน 1 เม็ดวันละครั้ง"]
+  ]) {
+    for (const input of views(source)) {
+      expect(formatSig(input, "long", en)).toBe(`Avoid alcoholic drinks; ${english}.`);
+      expect(formatSig(input, "long", th)).toBe(`หลีกเลี่ยงเครื่องดื่มแอลกอฮอล์; ${thai}.`);
+      expect(hasUntranslatedText(input, "th")).toBe(false);
+      expect(nextDueDoses(input, { from, orderedAt: from, timeZone: "UTC", limit: 2 })).toEqual([]);
+    }
+  }
+});
