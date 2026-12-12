@@ -223,6 +223,10 @@ export function timingCodingFromSig(
     const events = TIMING_ABBREVIATIONS[normalized.toLowerCase()]?.when;
     if (events?.length !== 1 || events[0] !== meaning) return undefined;
   }
+  // A separately asserted code must survive on its own when the selected
+  // Time proves a conflict. Restrictions belong to the competing repeat.
+  // A local clock lookup key alone cannot carry that independent assertion.
+  if (schedule?.independentCadenceConflict) return coding;
   // Counts, explicit dates and daily windows restrict the recurrence itself.
   // Ordinary course bounds alone do not change its standard cadence identity.
   if (schedule?.count !== undefined || schedule?.countMax !== undefined || schedule?.occurrenceCap !== undefined ||
