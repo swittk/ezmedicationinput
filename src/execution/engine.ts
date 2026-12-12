@@ -4042,6 +4042,20 @@ function treatmentStepWindow(
   }
   let completionPoint: Date | undefined;
   let emptyAtKnownOrigin = false;
+  // Use the counted member's actual completion, including its opening
+  // and accepted opportunities. Copying its count to a different daily
+  // position would close late when the order starts between positions.
+  if (!end && !allFinite && !dependencies?.pending && administrations.some(member =>
+      (member.administration as SelectedAdministration)[retainedChoice]) &&
+      administrations.every(member => member.completionEnd ||
+        (member.administration as SelectedAdministration)[retainedChoice] ||
+        finiteCompletionCount(member.administration.schedule?.recurrence) !== undefined)) {
+    if (completionPending)
+      throw new MedicationQuantityCalculationError("previous-phase-required",
+        "The retained alternative needs a resolved count boundary before this phase can end.");
+    allFinite = administrations.every(member => member.completionEnd ||
+      (member.administration as SelectedAdministration)[retainedChoice]);
+  }
   if (!end && allFinite && latest) {
     // Independently bounded members can already be complete when another
     // track opens this global slice. Their retained origins prove an empty
@@ -6494,6 +6508,11 @@ function selectedAlternativeMembership(
   }
   return true;
 }
+// Private execution-only identity. A choice carried into a titration
+// keeps its cadence, while the new count determines the phase boundary.
+const retainedChoice = Symbol("retainedChoice");
+type SelectedAdministration = CanonicalAdministration & { [retainedChoice]?: true };
+
 /** Keep exact step timing while choosing one branch in a whole course.
  * @param course Native R6 course whose modifier fields survived R5/R6 lowering.
  * @param options Clinician-selected branch ids.
@@ -6520,7 +6539,7 @@ function selectedAlternativeCourse(
     ...course,
     instruction: undefined,
     stages: course.stages
-      .map((step) => ({
+      .map((step, index) => ({
         ...step,
         administrations: step.administrations
           .filter(component => selected.has(component))
@@ -6532,11 +6551,21 @@ function selectedAlternativeCourse(
             const resolvedChoice = hasAlternativeChoice(component);
             const changedPredecessors = selectedPredecessors?.length !== predecessors?.length;
             if (!resolvedChoice && !changedPredecessors) return component;
-            const resolved = {
+            const resolved: SelectedAdministration = {
               ...component,
               ...(resolvedChoice ? { choice: undefined, choiceIssue: undefined } : {}),
               ...(changedPredecessors ? { phasePredecessors: selectedPredecessors } : {}),
             };
+            const choice = component.choice;
+            if (choice && index > 0 && !step.end && !hasDeclaredAdministrationCompletion(component) &&
+                (!component.phaseStart || component.phaseStart.anchor === "previous-phase-end" &&
+                  !component.phaseStart.displacement && !component.phaseStart.displacementRange) &&
+                !component.phaseOrigin && !component.phasePredecessors?.length &&
+                course.stages[index - 1].administrations.some(previous => selected.has(previous) &&
+                  previous.choice?.groupId === choice.groupId && previous.choice.branchId === choice.branchId) &&
+                step.administrations.some(sibling => selected.has(sibling) &&
+                  finiteCompletionCount(sibling.schedule?.recurrence) !== undefined))
+              resolved[retainedChoice] = true;
             if (detail) detail.owners.set(resolved, dueOwner(detail, component));
             return resolved;
           }),
