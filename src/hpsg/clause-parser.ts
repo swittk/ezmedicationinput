@@ -5244,11 +5244,26 @@ function withEarlierNativeSequencePrefix<T extends {
     // Competing relation scope remains a normal chart result if no
     // proof for the fully composed prefix can be established.
     const first = signedDependencyPrefixDomain(connector, ownFront, ownLink, alternatives);
+    // A marked procedural Site still selects its own Event before the
+    // prefix joins. Retain this attachment on the actual sequence
+    // daughter. The Event cannot start a different member here.
+    function completesStep(left: HpsgSign, right: HpsgSign): boolean {
+      if (left.span.start !== cut && !alternatives?.some(s => s.span.start === left.span.start) ||
+          !right.synsem.cont.eventSelections?.length) return false;
+      const u = left.synsem.cont.utterance;
+      if (u?.pending?.kind !== "sequence" || u.pending.implicit || u.members.length !== 1) return false;
+      const owner = u.members[0].synsem.valence.site?.actionOwner;
+      if (!owner || u.members[0].sourceRange.start !== headStart) return false;
+      const origin = selectedActionOrigin(owner);
+      return origin.span.start === headStart && origin.args.length === 1 &&
+        origin.args[0].role === AdviceArgumentRole.Site;
+    }
     return {
       ...domain,
       admits: (start: number,end: number) => first.admits(start,end) && domain.admits(start,end),
       admitsDaughters: (left: HpsgSign,right: HpsgSign) =>
-        first.admitsDaughters(left,right) && domain.admitsDaughters?.(left,right) !== false,
+        (first.admitsDaughters(left, right) || completesStep(left, right)) &&
+        domain.admitsDaughters?.(left, right) !== false,
       unrestricted: (start: number,end: number) => first.unrestricted(start,end) && (domain.unrestricted?.(start,end) ?? domain.admits(start,end)),
       owns: (prefix: HpsgSign) => ownLink(prefix) && domain.owns(prefix)
     };
@@ -6366,7 +6381,8 @@ function preparationGoal(context: HpsgClauseContext, starts: LexicalBoundaries,
       admits: (low: number, high: number) => low <= start || low >= end || high <= following,
       owns(root: HpsgSign) {
         if (!goal.owns(root)) return false;
-        const preparation = root.synsem.cont.utterance!.members[0].synsem;
+        const u = root.synsem.cont.utterance!;
+        const preparation = u.members[0].synsem;
         const binding = preparation.head.dose?.actionBinding;
         if (!binding || selectedActionOrigin(binding.frame) !== steps[0]) return false;
         let index = 0;
@@ -6375,7 +6391,13 @@ function preparationGoal(context: HpsgClauseContext, starts: LexicalBoundaries,
           if (origin === steps[index]) index++;
           if (origin === next && index === steps.length) return true;
         }
-        return false;
+        // A procedural Method with its own Site can start the next
+        // member instead. Require the selected origin on that Site and
+        // the same transition that delimited the measured preparation.
+        const edge = u.links[0], owner = u.members[1]?.synsem.valence.site?.actionOwner;
+        return !!(index === steps.length && owner && selectedActionOrigin(owner) === next &&
+          edge?.kind === "sequence" && edge.sourceRange.start === context.tokens[end].sourceStart &&
+          edge.sourceRange.end === context.tokens[following - 1].sourceEnd);
       }
     };
   }

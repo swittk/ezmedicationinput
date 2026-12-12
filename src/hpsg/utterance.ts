@@ -2227,7 +2227,7 @@ function closeUtteranceDependencies(
   if (value.adjuncts?.length) value = closeAlternativeCadence(value, context);
   if (completeSource) value = closeAlternativeCalendar(closeProcedureCalendar(value), context);
   value = closeLabelledWeeks(value, context);
-  value = closeRoutineEventTransitions(value);
+  value = closeRoutineEventTransitions(value, completeSource, context);
   value = closeSinglePointNextDay(value);
   let boundary = false, explicit = false;
   for (const link of value.links) {
@@ -4526,11 +4526,13 @@ function recipientChoice(value: HpsgUtterance | undefined): boolean {
 
 /** The preparation already owns its material and destination.
  * Preserve a separate Method–Site pair per additive recipient. An
- * explicit coordination must connect it to the preceding member, and
- * the selected owner must actually open that member. Thus a procedural
+ * explicit sequence may open the group after the preparation. Each
+ * selected owner must open its own member. Thus a procedural
  * prefix is not transferred to just the first application. */
 export function coordinatedPreparation(sign: Pick<HpsgSign, "synsem">, choice = false): number {
-  const u = sign.synsem.cont.utterance;
+  return preparationRecipients(sign.synsem.cont.utterance, choice);
+}
+function preparationRecipients(u: HpsgUtterance | undefined, choice: boolean): number {
   if (!u || u.pending || u.mealPattern || u.members.length < 3 || u.links.length !== u.members.length - 1) return 0;
   const first = u.members[0], last = u.members[u.members.length - 1];
   if (first.choice || !preparationSource(first.synsem) || first.synsem.valence.site || !choice && last.choice) return 0;
@@ -4547,11 +4549,15 @@ export function coordinatedPreparation(sign: Pick<HpsgSign, "synsem">, choice = 
     const current = member.choice;
     if (prior && (!current || prior.groupId !== current.groupId || prior.nested || current.nested)) return 0;
     const link = prior && current && prior.branchId !== current.branchId ? "alternative" : "coordination";
-    if (!!member.choice !== choice || member.allowance || !selectedRecipient(member.synsem) ||
+    // An explicitly sequenced procedure can precede the whole choice.
+    // Neither branch owns its Site or its local Activity.
+    const step = i === 1 && !current && edge.kind === "sequence" &&
+      (!choice || localProcedureEvent(member));
+    if (!step && !!current !== choice || member.allowance || !selectedRecipient(member.synsem) ||
         member.synsem.valence.site!.actionOwner!.span.start !== member.sourceRange.start ||
         edge.from !== i - 1 || edge.to !== i ||
-        edge.kind !== link ||
-        edge.implicit || edge.condition || edge.phaseBoundary) return 0;
+        edge.implicit || edge.condition ||
+        !(step || edge.kind === link && !edge.phaseBoundary)) return 0;
   }
   // A postposed Activity between two separately timed recipients is
   // local to the first. An unowned copy on the earlier preparation
@@ -4581,6 +4587,7 @@ export function coordinatedPreparation(sign: Pick<HpsgSign, "synsem">, choice = 
 export function recipientScope(sign: Pick<HpsgSign, "synsem">): boolean {
   const u = sign.synsem.cont.utterance;
   if (!u || !recipientChoice(u)) return false;
+  if (!u.members[1].choice) return !!preparationRecipients(u, true);
   const first = u.members[0], last = u.members[u.members.length - 1];
   if (first.choice || !preparationSource(first.synsem) || first.synsem.valence.site) return false;
   const end = !last.choice && timedSupport(last.synsem) ? u.members.length - 1 : u.members.length;
@@ -10229,10 +10236,104 @@ function closeLabelledWeeks(value: HpsgUtterance, context: HpsgClauseContext): H
   return { ...value, members, links };
 }
 
+/** A selected Activity on the procedural head belongs to that step.
+ * A local cadence or duration can qualify the procedure but cannot
+ * give its preceding preparation a duration or a completion date. */
+function localProcedureEvent(member: HpsgUtteranceMember): boolean {
+  const s = member.synsem, time = s.head.schedule;
+  if (s.cont.eventSelections?.length !== 1 || !directProcedureSite(s, true) ||
+      s.valence.temporal?.independentPhaseOrigin || hasScheduleKeys(time, NEXT_ORIGIN) ||
+      time?.boundsStart || time?.boundsEnd || time?.administrationOffsetMinutes !== undefined) return false;
+  const event = s.cont.eventSelections[0];
+  return event.representation === "instruction" && !!event.owner && !!event.timing?.schedule.activityTiming?.length &&
+    selectedActionOrigin(event.owner) === selectedActionOrigin(s.valence.site!.actionOwner!) &&
+    event.source.start >= s.valence.site!.range!.end && event.source.end <= member.sourceRange.end &&
+    !time?.sourceRanges?.some(r => r.start < member.sourceRange.start || r.end > member.sourceRange.end);
+}
+
+/** A postposed interval that the procedure already selected as its
+ * own argument is not an elapsed medication dose or a course origin. */
+function localProcedureDelay(member: HpsgUtteranceMember): boolean {
+  const s = member.synsem, time = s.head.schedule, delay = time?.relativeAdministrationInterval;
+  if (!delay || !time || time.administrationOffsetMinutes === undefined || !unboundedPoint(member, 1) ||
+      hasScheduleKeys(time, NEXT_ORIGIN) || hasAnchors(time) || s.cont.eventSelections?.length ||
+      s.valence.temporal?.independentPhaseOrigin || !directProcedureSite(s, true)) return false;
+  const ranges = s.valence.temporal?.durations, owner = s.valence.site!.actionOwner!;
+  if (ranges?.length !== 1 || ranges[0].kind !== "relative-interval" ||
+      ranges[0].relation !== AdviceRelation.After || ranges[0].sourceRange.end !== member.sourceRange.end ||
+      ranges[0].sourceRange.start < s.valence.site!.range!.end ||
+      time.sourceRanges?.length !== 1 || time.sourceRanges[0].start !== ranges[0].sourceRange.start ||
+      time.sourceRanges[0].end !== member.sourceRange.end) return false;
+  return owner.args.some(arg => arg.role === AdviceArgumentRole.Duration && arg.relation === ranges[0].relation &&
+    arg.quantity?.value === delay.value && arg.quantity?.unit === delay.unit &&
+    !!arg.span && arg.span.start >= ranges[0].sourceRange.start && arg.span.end === member.sourceRange.end);
+}
+
+function preparationStep(value: HpsgUtterance): boolean {
+  const link = value.links[0];
+  if (link?.kind !== "sequence" || !link.phaseBoundary || value.members[0].synsem.head.schedule ||
+      value.members[1].choice || !localProcedureEvent(value.members[1]) && !localProcedureDelay(value.members[1])) return false;
+  return !!preparationRecipients(value, recipientChoice(value));
+}
+
+/** A cadence on a preparatory Activity qualifies the procedure.
+ * Binding its actual Time arguments prevents an independent clinic
+ * clock from ordering the procedure after its own use. */
+function procedureActivityCadence(
+  item: HpsgUtteranceMember, context: HpsgClauseContext
+): HpsgSynsem | undefined {
+  const s = item.synsem, schedule = s.head.schedule, temporal = s.valence.temporal;
+  const source = context.deps.sourceText, actions = s.valence.instructionActions;
+  if (!source || !schedule || !temporal || actions?.length !== 1 || s.valence.prn ||
+      s.cont.eventSelections?.[0].owner !== actions[0]) return;
+  const action = actions[0], recurrence = temporal.recurrenceRanges, days = temporal.constraints;
+  const args: AdviceArgument[] = [];
+  if (temporal.independentCadence && recurrence?.length === 1 && !days?.length) {
+    const span = recurrence[0];
+    args.push(selectedCadenceTimeArgument(s, span, action.args, source(span.start, span.end)));
+  } else if (days?.length === 1 && !days[0].owner && days[0].value.dayOfWeek?.length &&
+      !recurrence?.length && !temporal.durations?.length) {
+    const day = days[0], ranges = day.value.sourceRanges;
+    if (ranges?.length !== 1 || day.value.dayOfWeek!.length !== 1 ||
+        ranges[0].start < day.sourceRange.start || ranges[0].end !== day.sourceRange.end) return;
+    // The selected constraint includes its governor. Only the nominal
+    // is the argument of On, as in other procedure calendars.
+    const span = ranges[0];
+    args.push({ role: AdviceArgumentRole.Time, relation: AdviceRelation.On, span, text: source(span.start, span.end) });
+  } else return;
+  if (temporal.durations?.length) {
+    const bound = temporal.durations[0], span = bound.sourceRange;
+    if (temporal.durations.length !== 1 || bound.relation !== AdviceRelation.For ||
+        bound.kind !== "duration" || bound.selectedScope || !schedule.duration || !schedule.durationUnit ||
+        schedule.durationComparator || schedule.durationMax) return;
+    args.push({ role: AdviceArgumentRole.Duration, relation: bound.relation, span,
+      text: source(span.start, span.end), quantity: { value: schedule.duration, unit: schedule.durationUnit } });
+  }
+  let end = action.span.end;
+  for (const arg of args) {
+    const span = days?.[0]?.sourceRange ?? arg.span;
+    if (!span || span.start < end || source(end, span.start).trim()) return;
+    end = span.end;
+  }
+  if (end !== item.sourceRange.end || !schedule.sourceRanges?.length ||
+      !schedule.sourceRanges.every(r => args.some(a => a.span!.start <= r.start && a.span!.end >= r.end))) return;
+  const frame = selectLocalActionAdjuncts(action, args, end, source, undefined);
+  const selected = publishSelectedActionOccurrences(s, s.head.method, [frame]);
+  return { ...selected, head: { ...selected.head, schedule: { ...schedule, attachmentClass: "procedure" } },
+    valence: { ...selected.valence, temporal: { constraints: [
+      { sourceRange: days?.[0]?.sourceRange ?? { start: args[0].span!.start, end }, value: schedule, argument: args[0],
+        owner: frame, selectedScope: "procedure" }
+    ] } } };
+}
+
 /** Close the actual sequence's phase valence after all authored adjuncts are
  * present. The THEN daughter remains selected; no event clock is invented. */
-function closeRoutineEventTransitions(value: HpsgUtterance): HpsgUtterance {
-  if (value.pending || !value.links.some(link => link.kind === "sequence" && link.phaseBoundary &&
+function closeRoutineEventTransitions(
+  value: HpsgUtterance, completeSource: boolean, context: HpsgClauseContext
+): HpsgUtterance {
+  if (value.pending) return value;
+  const step = completeSource && preparationStep(value);
+  if (!step && !value.links.some(link => link.kind === "sequence" && link.phaseBoundary &&
       (routineEventDay(value.members[link.from]) && routineEventDay(value.members[link.to]) ||
        orderedClockAndDaypart(value.members[link.from], value.members[link.to])))) return value;
   const phases = new Map(value.members.map(item => [item.phase, item.phase]));
@@ -10242,7 +10343,7 @@ function closeRoutineEventTransitions(value: HpsgUtterance): HpsgUtterance {
     const from = phases.get(value.members[link.from].phase)!, to = phases.get(value.members[link.to].phase)!;
     if (from === to) continue;
     const mixed = orderedClockAndDaypart(value.members[link.from], value.members[link.to]);
-    if (!value.members.every((item, index) =>
+    if (!(step && link === value.links[0]) && !value.members.every((item, index) =>
       phases.get(item.phase) !== from && phases.get(item.phase) !== to ||
       (mixed ? index === link.from || index === link.to : routineEventDay(item)))) continue;
     for (const [phase, selected] of phases) if (selected === to) phases.set(phase, from);
@@ -10250,8 +10351,25 @@ function closeRoutineEventTransitions(value: HpsgUtterance): HpsgUtterance {
   }
   if (!changed) return value;
   const order = [...new Set(phases.values())].sort((a, b) => a - b);
-  const members = value.members.map(item => {
+  const members = value.members.map((item, index) => {
     const phase = order.indexOf(phases.get(item.phase)!);
+    // An additional schedule or PRN on the procedural step needs its
+    // own overt Method. The Activity remains the argument of that
+    // Method, not a second administration or an independent Time.
+    if (step && index === 1) {
+      const s = item.synsem, method = s.head.method!;
+      if (s.head.schedule?.relativeAdministrationInterval) {
+        const step = scopedProcedureMember(item, { ...s, head: { ...s.head,
+          schedule: { ...s.head.schedule, attachmentClass: "procedure" } } }, true, true);
+        return changedMember(step, step.synsem, undefined, phase);
+      }
+      if (method.headClass === "procedure" && (s.valence.prn ||
+          s.head.schedule && s.head.schedule.attachmentClass !== "procedure")) {
+        const head = { ...method, headClass: "administration" as const };
+        const selected = procedureActivityCadence(item, context) ?? publishSelectedActionOccurrences(s, head);
+        return changedMember(item, selected, undefined, phase);
+      }
+    }
     return phase === item.phase ? item : changedMember(item, item.synsem, undefined, phase);
   });
   const links = value.links.map(link => {
