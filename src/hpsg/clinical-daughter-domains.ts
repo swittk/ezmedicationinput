@@ -913,7 +913,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
    * incidences before asking whether the resulting root is complete. */
   function ownsPartition(root: HpsgSign): boolean {
     const course = root.synsem.cont.utterance;
-    if (!course || !closed || !unify || begin || end >= limit || mixed || phases || partition ||
+    if (!course || !closed || !unify || begin || end >= limit || phases || partition || mixed && !!width ||
         course.members.length <= members.length || course.links.length !== course.members.length - 1) return false;
     // The partition must realize the actual terminal open dependency,
     // not just contain the right number of source-preserving views.
@@ -940,7 +940,10 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       outgoing.set(link.from, link);
     }
     let at = 0, groupId: string | undefined;
-    const branches = relation === "alternative" ? new Set<string>() : undefined;
+    const branches = relation === "alternative" && !mixed ? new Set<string>() : undefined;
+    const originalGroups = mixed ? new Set<string>() : undefined;
+    const overtChoices = mixed ? new Set<string>() : undefined;
+    let previousAliases: Map<string, string> | undefined;
     for (let index = 0; index < members.length; index++) {
       const original = members[index], first = tokens[original.start].sourceStart;
       const last = tokens[original.end - 1].sourceEnd;
@@ -950,10 +953,36 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       const parentDose = original.daughters.find(sign => sign.synsem.head.dose)?.synsem.head.dose?.actionBinding?.argument;
       if (!parentDose) return false;
       let branchId: string | undefined;
+      let memberChoice: typeof course.members[number]["choice"];
       for (let i = 0; i < parts.length; i++, at++) {
         const row = course.members[at], actual = row?.synsem, selected = actual?.valence.site, part = parts[i];
         const choice = row?.choice;
-        if (branches) {
+        if (mixed) {
+          // Keep every lexical split offered to the ordinary mixed chart.
+          // The anatomical view must retain its complete actual alias
+          // path, including the chosen nested branches.
+          if (!i) {
+            memberChoice = choice;
+            const aliases = new Map<string, string>();
+            for (let level = choice; level; level = level.nested) {
+              if (!level.groupId || !level.branchId || aliases.has(level.groupId)) return false;
+              aliases.set(level.groupId, level.branchId);
+              originalGroups!.add(level.groupId);
+            }
+            if (previousAliases) {
+              let divergence: string | undefined;
+              for (const [group, option] of aliases) {
+                const prior = previousAliases.get(group);
+                if (!prior || prior === option) continue;
+                if (divergence) return false;
+                divergence = group;
+              }
+              if ((original.link === "alternative") !== Boolean(divergence)) return false;
+              if (divergence) overtChoices!.add(divergence);
+            }
+            previousAliases = aliases;
+          } else if (!equalStructuredValues(memberChoice, choice)) return false;
+        } else if (branches) {
           // A view retains the authored branch of its actual Amount;
           // it does not introduce a new option, erase a genuine option
           // or flatten a nested scope. Other branch graphs stay open.
@@ -998,6 +1027,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         }
       }
     }
+    if (originalGroups) for (const group of originalGroups) if (!overtChoices!.has(group)) return false;
     return covered > 0 && at === course.members.length;
   }
   const domain = {

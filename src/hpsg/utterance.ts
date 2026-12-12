@@ -7118,11 +7118,23 @@ export function anatomicalRecipientParts(site: HpsgSiteFeature) {
     : site.coordination?.coordination === "conjunction" ? site.coordination.targets : undefined;
 }
 
+type NativeRecipientViews = WeakMap<HpsgSign, { site: HpsgSiteFeature; signs: (HpsgSign | undefined)[] }>;
+const nativeRecipientViewSigns = new WeakMap<HpsgClauseContext, NativeRecipientViews>();
+const nativeRecipientParts = new WeakMap<HpsgSiteFeature, ReturnType<typeof anatomicalRecipientParts>>();
+function cachedAnatomicalParts(site: HpsgSiteFeature) {
+  if (nativeRecipientParts.has(site)) return nativeRecipientParts.get(site);
+  const selected = anatomicalRecipientParts(site);
+  nativeRecipientParts.set(site, selected);
+  return selected;
+}
 function refineAnatomicalMembers(
-  value: HpsgUtterance, adjunct: HpsgSign, eventTargets?: readonly SelectedCalendarTarget[]
+  value: HpsgUtterance, adjunct: HpsgSign, eventTargets: readonly SelectedCalendarTarget[] | undefined, context: HpsgClauseContext
 ): HpsgUtterance {
   const targets = anatomicalCalendarTargets(adjunct) ?? eventTargets?.filter(target => target.site);
   if (!targets?.length) return value;
+  const native = canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
+  let views = native && nativeRecipientViewSigns.get(context) || undefined;
+  if (native && !views) nativeRecipientViewSigns.set(context, views = new WeakMap());
   const members: HpsgUtteranceMember[] = [], first: number[] = [], last: number[] = [];
   const links: HpsgUtteranceLink[] = [];
   let changed = false;
@@ -7132,7 +7144,7 @@ function refineAnatomicalMembers(
     const sites = site && targets.some(target => (!target.dose || target.dose.unit === dose?.unit) &&
       !selectsAnatomicalSite(target.site!, site)) &&
       (!dose || dose.allocation === "per-target" || doseUnitUsesTargetScope(dose.unit, dose.allocation))
-      ? anatomicalRecipientParts(site) : undefined;
+      ? native ? cachedAnatomicalParts(site) : anatomicalRecipientParts(site) : undefined;
     if (sites && sites.some(part => targets.some(target =>
         (!target.dose || target.dose.unit === dose?.unit) && selectsAnatomicalSite(target.site!, part)))) {
       changed = true;
@@ -7142,16 +7154,24 @@ function refineAnatomicalMembers(
         start: Math.min(item.sourceRange.start, sourceRange(adjunct).start),
         end: Math.max(item.sourceRange.end, sourceRange(adjunct).end)
       } };
-      memberSigns.set(source, memberSigns.get(item)!);
+      const original = memberSigns.get(item)!;
+      memberSigns.set(source, original);
+      let row = views && original.synsem === item.synsem ? views.get(original) : undefined;
+      if (!row && views && original.synsem === item.synsem) views.set(original, row = { site: site!, signs: [] });
+      const readings = row?.site === site ? row?.signs : undefined;
       const group = item.administrationGroup ?? item.allowance?.groupId ??
         "administration-" + item.sourceRange.start + "-" + item.sourceRange.end;
       for (let index = 0; index < sites.length; index++) {
         const part = sites[index], groupId = group + ":target:" + index;
-        let selected = changedMember(source, { ...item.synsem, valence: { ...item.synsem.valence,
+        // Shared local view: the actual original sign and the selected
+        // anatomical part own its feature structure. The enclosing choice,
+        // recipient group and extended source range stay on this member.
+        const prior = readings?.[index];
+        const synsem = prior?.synsem ?? { ...item.synsem, valence: { ...item.synsem.valence,
           site: { ...site, ...part, attachmentClass: site!.attachmentClass, coordination: site!.coordination,
-            // Retain the authored conjunction beside its actual selected target.
-            // Replaying the parent lookup would replace that lateral recipient.
-            lookupRequest: undefined, administrationTargetCount: part.administrationTargetCount } } });
+            lookupRequest: undefined, administrationTargetCount: part.administrationTargetCount } } };
+        let selected = changedMember(source, synsem, prior);
+        if (readings && !prior) readings[index] = memberSigns.get(selected)!;
         selected = withGroup(selected, groupId);
         if (item.allowance) selected = selectAllowance(selected, item, { ...item.allowance, groupId });
         if (members.length > first[first.length - 1]) links.push({
@@ -13761,7 +13781,7 @@ function extend(
     for (let i = 0; i < anatomicalTargets.length; i++) if (anatomicalTargets[i].site) { eventTargetHasSite = true; break; }
   }
   if (anatomical || eventTargetHasSite)
-    value = refineAnatomicalMembers(value, adjunct, anatomicalTargets);
+    value = refineAnatomicalMembers(value, adjunct, anatomicalTargets, context);
   let splitDaypart = false;
   if (targets) {
     let refineCal = !conditionalTargets;
