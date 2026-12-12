@@ -16,7 +16,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { guardedFollowUp, guardedPrnConjunct, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { selectedActionLink, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureConjunction, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
+import { selectedActionLink, measuredRepeatBinding, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureConjunction, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { endsInImmediateDoseGuard, ownsAdministrationAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, bindSelectedRelativeClockDaughters, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { detachedVerbalTreatmentSite, prnRepeatChoice, indicatedRepeatHead, repeatIndicationBeforeCadence, selectedPrnRepeatTime, intrinsicActionDirective, directProcedureIndication, selectedVerbalActivitySite, completeSelectedAdministrationNominal, selectedLocalEventInstruction, selectedActionAttachment, selectedActionOccurrences, selectedActionWeekdayTime, publishSelectedActionOccurrences, type SelectedEventChange, measuredAccompanimentDaughters, selectedActionAdjunctDaughters, opaqueInstructionDaughters, eventHeadDaughters, selectedDurationAcceptsDose, composeInstructionManners, composeInstructionSupports, selectedSupportConditionsCompatible, composeRelativeInterval, selectRefiningActionTime, preparationUseDaughters, selectPreparedUseTimeDaughters, selectedEventImmediacyCompatible, selectPreparedDoseAdministration, completePreparedMaterialClock, selectedAmountActionsCompatible, selectedMannerActionsCompatible, bindSelectedDoseArgument, bindSelectedLocativeArgument, bindSelectedRouteArgument, bindReferencedActionDose, doseBindingAcceptsMethod, bindSelectedActionEvents, inheritedOrderedEvents, orderedActionMembers, selectedActionEventsCompatible, selectActionArguments, selectActionArgument, mergeSelectedActionReadings, preserveSelectedActionOrigin, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, selectedActionLocalDuration } from "./action-binding";
@@ -3220,10 +3220,11 @@ function independentNominalDirective(value: HpsgSynsem, options?: ParseOptions):
 function extendActionCondition(
   target: HpsgSynsem, guard: HpsgClosedInstructionCondition, frame: AdviceFrame
 ): HpsgSynsem {
-  const scope = target.cont.scopedAdministrations![0];
+  const scope = target.cont.scopedAdministrations?.[0];
   const complete = { ...guard, targetEnd: frame.span.end, frames: [frame] };
   const predicate = selectedConditionPredicateSign(guard);
   if (predicate) CONDITION_PREDICATE_SIGNS.set(complete, predicate);
+  if (!scope) return { ...target, valence: { ...target.valence, instructionConditionAntecedents: [complete] } };
   const condition = { ...scope.condition, targetEnd: frame.span.end, fullText: frame.sourceText, frames: [frame] };
   return { ...target, valence: { ...target.valence, instructionConditionAntecedents: [complete] },
     cont: { ...target.cont, scopedAdministrations: [{ ...scope, condition }] } };
@@ -3243,10 +3244,19 @@ function selectedGuardedAdjunct(target: HpsgSynsem): HpsgSynsem {
 /** A postposed predicate closes locally on this very directive.
  * Its right edge can then take an independent recurrence without
  * assigning it to the preceding administered dose. */
-function postposedActionCondition(target: HpsgSynsem): HpsgClosedInstructionCondition | undefined {
+function postposedActionCondition(target: HpsgSynsem, elapsed = false): HpsgClosedInstructionCondition | undefined {
   const { instructionConditionAntecedents: guards, instructionActions: actions } = target.valence;
-  if (guards?.length !== 1 || actions?.length !== 1 || target.cont.scopedAdministrations?.length !== 1) return;
+  if (guards?.length !== 1 || actions?.length !== 1) return;
   const guard = guards[0], action = actions[0];
+  if (target.cont.scopedAdministrations?.length !== 1) {
+    // A registered Repeat may supply its own Dose. Its complete local
+    // indication can precede the same elapsed complement as a scoped guard.
+    if (!elapsed || target.cont.scopedAdministrations?.length || action.args.length !== 1) return;
+    const binding = measuredRepeatBinding(target);
+    if (!binding || selectedActionOrigin(binding.frame) !== selectedActionOrigin(action) ||
+        !guard.prnReading || !equalStructuredValues(target.valence.prn, { ...guard.prnReading, conditional: undefined }))
+      return;
+  }
   if (action.predicate.semanticClass !== "repeat" && action.polarity !== AdvicePolarity.Negate ||
       guard.alternative || !guard.prnReading || guard.frames.length !== 1 ||
       guard.targetEnd !== action.span.end || guard.targetEnd > guard.sourceStart ||
@@ -3376,7 +3386,7 @@ function selectedActionCalendarDaughters(
     const indicated = interval && target.valence.instructionActions?.length === 1
       ? indicatedRepeatHead(target.valence.instructionActions[0]) : undefined;
     const elapsed = interval && measure && !recurrence && !constraints?.length && !adjunct &&
-      targetSign.span.end === calendarSign.span.start && (indicated || postposedActionCondition(target)) &&
+      targetSign.span.end === calendarSign.span.start && (indicated || postposedActionCondition(target, true)) &&
       (interval.relation === AdviceRelation.After || interval.relation === AdviceRelation.In) &&
       temporal?.durations?.length === 1 && temporal.durations[0].kind === "relative-interval" &&
       !temporal.durations[0].treatmentOrigin && !temporal.durations[0].phaseOrigin &&
@@ -3402,7 +3412,7 @@ function selectedActionCalendarDaughters(
     const occurrences = selectedActionOccurrences(actions);
     let action: AdviceFrame | undefined;
     const independent = timeRange && !member && independentNominalDirective(target, context.options);
-    const guard = timeRange ? postposedActionCondition(target) : undefined;
+    const guard = timeRange ? postposedActionCondition(target, !!elapsed) : undefined;
     if (member) {
       // A withholding sense view has a recorded constructor input. It is not
       // a license to choose an arbitrary refinement of the same lexical head.
@@ -3625,8 +3635,8 @@ function selectedActionCalendarDaughters(
         instructionManners: manners.length ? manners : undefined,
         instructions: rows.length ? rows : undefined } };
     }
-    const bound = modal && target.head.dose?.actionBinding;
-    // Publish the completed modal to its own dose binding. A provider
+    const bound = (modal || elapsed && guard) && target.head.dose?.actionBinding;
+    // Publish the completed Repeat to its own dose binding. A provider
     // can license an Amount without licensing a second scheduled dose.
     if (bound && occurrences.current(bound.frame) === action)
       target = publishSelectedActionOccurrences(target, target.head.method, actions.map(replace));
@@ -7967,7 +7977,7 @@ function prepareComplexCombineDaughters(
   const wcLeft = recurringProcedure?.left ?? recLeft;
   const wcRight = recurringProcedure?.right ?? recRight;
   const withholdingCalendar = operation === "unify" &&
-      (wcRight.valence.relativeInterval && (postposedActionCondition(wcLeft) || indicatedRepeatHead(wcLeft.valence.instructionActions?.[0])) ||
+      (wcRight.valence.relativeInterval && (postposedActionCondition(wcLeft, true) || indicatedRepeatHead(wcLeft.valence.instructionActions?.[0])) ||
        wcRight.valence.temporal?.independentCadence && selectsActionCadence(wcLeft, context.options) ||
        wcLeft.valence.temporal?.constraints?.length || wcRight.valence.temporal?.constraints?.length ||
        wcLeft.cont.clinicalAdjunct?.calendarDayCondition || wcRight.cont.clinicalAdjunct?.calendarDayCondition)
@@ -8022,7 +8032,7 @@ function prepareCombineDaughters(
       ls.valence.instructionCoordinations?.length || rs.valence.instructionCoordinations?.length ||
       ls.valence.instructionActions?.length && rs.valence.instructionActions?.length ||
       hasActionAdjunctOperands(ls, rs) ||
-      rs.valence.relativeInterval && (postposedActionCondition(ls) || indicatedRepeatHead(ls.valence.instructionActions?.[0])) ||
+      rs.valence.relativeInterval && (postposedActionCondition(ls, true) || indicatedRepeatHead(ls.valence.instructionActions?.[0])) ||
       rs.valence.temporal?.independentCadence && selectsActionCadence(ls, context.options) ||
       ls.valence.instructionActions?.length && rs.cont.clinicalAdjunct?.calendarDayCondition ||
       rs.valence.instructionActions?.length && ls.cont.clinicalAdjunct?.calendarDayCondition ||

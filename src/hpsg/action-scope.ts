@@ -22,6 +22,16 @@ export function selectedActionLink(synsem: HpsgSynsem, left: AdviceFrame, right:
   }
 }
 
+/** A lexical Repeat may bind its own Amount without a separate
+ * administration Method. The same occurrence owns its local modifiers. */
+export function measuredRepeatBinding(target: HpsgSynsem) {
+  const binding = target.head.dose?.actionBinding;
+  if (!binding || binding.administration) return;
+  const action = binding.frame;
+  if (action.force === AdviceForce.Sequence && action.polarity !== AdvicePolarity.Negate &&
+      action.predicate.semanticClass === "repeat" && action.args[0] === binding.argument) return binding;
+}
+
 /** A postposed indication belongs to the measured Repeat selected by
  * its own predicate. A different PRN on the preceding dose stays separate. */
 export function postposedRepeatIndication(
@@ -30,8 +40,15 @@ export function postposedRepeatIndication(
   const guards = target.valence.instructionConditionAntecedents;
   if (!guards?.length || !isDirectElapsedRepeat(action)) return false;
   for (const guard of guards) {
-    if (!guard.prnReading || guard.frames.length !== 1 || guard.targetEnd > guard.sourceStart ||
+    if (!guard.prnReading || guard.frames.length !== 1 ||
         indication && (guard.sourceStart !== indication.start || guard.sourceEnd !== indication.end)) continue;
+    // A Time daughter can extend a Repeat past its local predicate.
+    // The Amount and Duration still delimit the same predicate slot.
+    if (guard.targetEnd > guard.sourceStart) {
+      const [amount, time] = action.args;
+      if (!amount.span || !time.span || amount.span.end > guard.sourceStart ||
+          guard.sourceEnd > time.span.start) continue;
+    }
     if (selectedActionOrigin(guard.frames[0]) === selectedActionOrigin(action)) return true;
   }
   return false;

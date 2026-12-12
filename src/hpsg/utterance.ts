@@ -28,7 +28,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { qualifiesDaypartEvent, applySelectedRuntimeQuantity, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedConditionPredicateSign, selectedDirectiveClosure, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, unifySynsem } from "./unification";
 import { detachedVerbalTreatmentSite, repeatIndicationBeforeCadence, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { selectedActionLink, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { selectedActionLink, measuredRepeatBinding, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
@@ -7335,17 +7335,15 @@ function composeUtteranceDaughters(
           // A following procedure can coordinate with a dependent
           // Repeat. A definite sequence can license a separate point
           // for an additive action but not for one arm of a choice.
+          // A separately qualified PRN administration is not an
+          // unconditional antecedent for this other PRN. A bare Amount
+          // still needs the measured action that consumes it.
+          if (bound && !bound.administration && postposedRepeatIndication(target, first) &&
+              selectedActionOrigin(bound.frame) === selectedActionOrigin(first)) {
+            if (prior.synsem.valence.prn && (actions.length > 1 || measuredAdministrationOwner(prior.synsem))) continue;
+            if (actions.length > 1) return undefined;
+          }
           if (actions.length > 1) {
-            // The first measured Repeat can already be closed by its own
-            // conditional indication. A further action does not reopen
-            // the same elapsed argument as a new administration point.
-            if (bound && !bound.administration && postposedRepeatIndication(target, first) &&
-                selectedActionOrigin(bound.frame) === selectedActionOrigin(first)) {
-              // A separately qualified PRN administration is not an
-              // unconditional antecedent for this other PRN.
-              if (prior.synsem.valence.prn) continue;
-              return undefined;
-            }
             const local = selectedActionLink(target, first, actions[1]);
             if (!local || (local.coordination === "conjunction"
                 ? link.kind === "sequence" && !link.implicit && immediateRepeatSource(prior, value.members)
@@ -10050,6 +10048,13 @@ function postposedAdjunctHasLocalTiming(
   // The first measured point is already immediate. A relative
   // interval following a second explicit dose cannot also delay it.
   const delay = adjunct.synsem.valence.relativeInterval;
+  // A procedure with its own selected Dose need not expose a Method.
+  // The local predicate and the interval still belong to that Repeat.
+  if ((delay || localPrn) && prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate) {
+    const amount = measuredRepeatBinding(adjacent.synsem)?.argument.span;
+    if (amount && (localPrn && amount.end <= localPrn.start ||
+        delay && amount.end <= delay.sourceRange.start)) return true;
+  }
   if (delay && adjunct.synsem.head.schedule?.relativeAdministrationInterval &&
       immediateMeasuredAntecedent(prior.synsem) && measuredAdministrationOwner(adjacent.synsem)) {
     const amount = doseSource(memberSigns.get(adjacent)!);
