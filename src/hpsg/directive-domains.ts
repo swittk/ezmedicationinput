@@ -344,3 +344,96 @@ export function directiveDomains(context: HpsgClauseContext, starts: Daughters, 
     }
   };
 }
+
+/** A finite directive can already select the complete source of its
+ * arguments while its lexical daughters still expose shorter derivations.
+ * Keep every internal analysis and every ordering of complete projections.
+ * In particular the recipient of a preparation and the scope of an adjunct
+ * are still resolved by the native cross-head productions. */
+export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Daughters) {
+  const { tokens, limit } = context;
+  const selected: { start: number; end: number; origin: AdviceFrame }[] = [];
+  let terminal = false;
+  for (let start = 0; start < limit;) {
+    const origin = directiveOrigin(starts[start], tokens[start].sourceStart, true);
+    if (!origin) return;
+    let end = start + 1;
+    while (end < limit && tokens[end - 1].sourceEnd < origin.span.end) end++;
+    if (tokens[end - 1].sourceEnd !== origin.span.end) return;
+    for (let i = start; i < end; i++) for (const { sign } of starts[i] ?? []) {
+      if (!sign) continue;
+      const { cont, valence, nonlocal } = sign.synsem;
+      if (sign.span.end > end || cont.guard || valence.instructionCondition || valence.instructionReferences?.length ||
+          nonlocal?.scopeRequirements?.length || cont.coordinationMarker?.coordination === "disjunction") return;
+      for (const action of valence.instructionActions ?? []) if (selectedActionOrigin(action) !== origin) return;
+    }
+    selected.push({ start, end, origin });
+    if (end === limit) break;
+    let next = 0;
+    for (const { sign } of starts[end] ?? []) {
+      if (!sign || sign.type === "event-coordinator-sign") continue;
+      const links = sign.synsem.cont.instructionRelationMarkers;
+      if (sign.type !== "connector-sign" || links?.length !== 1 || links[0].kind !== AdviceRelation.Then ||
+          next && next !== sign.span.end) return;
+      next = sign.span.end;
+      if (next === limit) {
+        if (!links[0].implicit || sign.synsem.cont.coordinationMarker || starts[end]?.length !== 1) return;
+        terminal = true;
+      }
+    }
+    if (!next) return;
+    for (let i = end; i < next; i++) for (const { sign } of starts[i] ?? []) {
+      if (sign && (sign.span.end > next ||
+          sign.type !== "connector-sign" && sign.type !== "event-coordinator-sign")) return;
+    }
+    start = next;
+  }
+  if (selected.length < 2) return;
+  const lo = new Int32Array(limit + 1), hi = new Int32Array(limit + 1);
+  hi.fill(limit);
+  for (const { start, end } of selected) {
+    lo.fill(start, start + 1, end);
+    hi.fill(end, start + 1, end);
+  }
+  function admits(start: number, end: number): boolean {
+    return start >= lo[end] && end <= hi[start];
+  }
+  return {
+    admits,
+    // The sole implicit terminator closes the final member's source.
+    // Let the utterance construction attach it to the complete body.
+    admitsStaged(start: number, end: number): boolean {
+      return admits(start, end) && (!terminal || end < limit || start === 0);
+    },
+    unrestricted(start: number, end: number): boolean {
+      for (const member of selected) {
+        if (start < member.end && end > member.start && (start < member.start || end > member.end)) return false;
+      }
+      return true;
+    },
+    owns(root: HpsgSign): boolean {
+      // A distributed calendar can repeat a predicate across members.
+      // Each occurrence must retain its own selected origin and source.
+      let cursor = 0;
+      const members = root.synsem.cont.utterance?.members;
+      for (let i = 0; i < (members ? members.length : 1); i++) {
+        const s = members ? members[i].synsem : root.synsem;
+        const actions = s.valence.instructionActions;
+        if (!actions?.length) return false;
+        let prior = -1;
+        for (const action of actions) {
+          const origin = selectedActionOrigin(action);
+          let j = prior + 1;
+          while (j <= cursor && j < selected.length && selected[j].origin !== origin) j++;
+          if (j > cursor || j >= selected.length || action.span.start !== origin.span.start ||
+              action.span.end !== origin.span.end) return false;
+          for (const arg of origin.args) if (arg.span && !action.args.some(a => a === arg ||
+              a.role === arg.role && a.span?.start === arg.span!.start && a.span.end === arg.span!.end)) return false;
+          prior = j;
+          if (j === cursor) cursor++;
+        }
+      }
+      return cursor === selected.length;
+    }
+  };
+}

@@ -80,7 +80,8 @@ export function completeSpanPaths<T>(
  * is dominated; diagnostic forest access resumes this same agenda. */
 export function constraintForest<TContext>(context: TContext, grammar: HpsgGrammar<TContext>,
   stagedRules: ReadonlySet<HpsgPhraseRule<TContext>>, native: HpsgSign[], limit: number,
-  compare: CompareDerivation, orders: WeakMap<HpsgSign, SignAgendaOrder>, projectRootRanks = false) {
+  compare: CompareDerivation, orders: WeakMap<HpsgSign, SignAgendaOrder>, projectRootRanks = false,
+  admits?: (start: number, end: number) => boolean) {
   const stats = { filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, goalNodes: 0, restarts: 0,
@@ -155,6 +156,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     const roles = direct ? production.daughterRoles : undefined;
     const pair = (left: ConstraintNode, right: ConstraintNode) => {
       if (roles && !(left.roles!.left & right.roles!.right)) return;
+      if (admits && !admits(left.start, right.end)) return;
       stats.filteringPairs++;
       const active = production.compose(context, left.active, right.active, left.start, left.end, right.end);
       if (!active) return;
@@ -463,6 +465,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       Object.assign(accept, { sharedDaughterDemand: true as const });
       function offer(left: LiveValue, right: LiveValue) {
         if (!left.live || !right.live) return;
+        if (admits && !admits(left.node.start, right.node.end)) return;
         stats.actualFilteringPairs++;
         const active = production.compose(context, left.node.active, right.node.active,
           left.sign.span.start, left.sign.span.end, right.sign.span.end);

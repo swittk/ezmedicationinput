@@ -35,6 +35,7 @@ interface LocalChartDomains {
   completeProduct?(inventory: readonly (readonly LiveDaughter[] | undefined)[],
     uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined): HpsgSign | undefined;
   admits(start: number, end: number): boolean;
+  admitsStaged?(start: number, end: number): boolean;
   owns(root: HpsgSign): boolean;
   /** Every subspan of this interval retains ordinary local competition. */
   unrestricted?(start: number, end: number): boolean;
@@ -1185,7 +1186,8 @@ function selectStagedBest<TContext extends HpsgChartContext>(
   orders: WeakMap<HpsgSign, SignAgendaOrder>,
   ownedSource: (sign: HpsgSign) => number,
   projectRootRanks: boolean,
-  prefer: (candidate: HpsgSign, incumbent: HpsgSign | undefined) => boolean
+  prefer: (candidate: HpsgSign, incumbent: HpsgSign | undefined) => boolean,
+  admitsStaged?: LocalChartDomains["admitsStaged"]
 ): HpsgChartParseResult {
   let best: HpsgSign | undefined;
   const visited: HpsgSign[] = [];
@@ -1195,7 +1197,7 @@ function selectStagedBest<TContext extends HpsgChartContext>(
         compareAgendaOrder(orders.get(sign)!.first, orders.get(best)!.first) < 0) best = sign;
   };
   for (const sign of signs) visit(sign);
-  const forest = constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders, projectRootRanks);
+  const forest = constraintForest(context, grammar, stagedRules, signs, limit, compareDerivation, orders, projectRootRanks, admitsStaged);
   let sourceUpper: number | undefined;
   forest.selectComplete(visit, upper => {
     if (!best || !closedRoot(best, limit) || !best.synsem.cont.utterance ||
@@ -1718,7 +1720,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       if (staged && (!sections || recordingOrder) && !requestedDaughters.size) {
         // A full closed root outranks every disconnected partial before
         // pair-dependent rank comparisons. It may require staged joins.
-        const result = selectBest();
+        const result = selectBest(sections?.admitsStaged ? sections : undefined);
         if (result.best && closedRoot(result.best, limit) && (!sections || sections.owns(result.best))) return result;
       }
       // A non-adjacent request needs every possible derivation of the
@@ -1740,7 +1742,8 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       const product = !releasedProduct && sections?.completeProduct && !requestedDaughters.size &&
         sections.completeProduct(byStart, uniqueIndependentMaximum);
       if (product && closedRoot(product, limit) && sections.owns(product)) return { best: product };
-      const winner = sections && undo && !external ? selectBest(sections).best : undefined;
+      const selection = sections && undo && !external ? selectBest(sections) : undefined;
+      const winner = selection?.best;
       if (undo && (staged && !sections || external || (sections
           ? !winner || !closedRoot(winner, limit) || !sections.owns(winner)
           : !hasClosedRoot(byStart[0], limit)))) {
@@ -1764,6 +1767,10 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
         acceptMother = makeAcceptance();
         continue;
       }
+      // With no resolver there can be no further agenda insertions. The
+      // closed, owned selection above already ranked the whole live chart,
+      // including any staged production. Do not unpack that forest twice.
+      if (selection && !resolving) return selection;
       if (sections && winner && sections.owns(winner)) verifiedDomains = sections;
       if (!resolving) break;
       const complete = resolving(context, byStart, byEnd, combineRule);
@@ -1857,6 +1864,7 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
       for (const sign of signs) if (prefer(sign, best)) best = sign;
       if (best && closedRoot(best, limit) && closes(best)) return { signs, best };
     }
-    return selectStagedBest(context, grammar, stagedRules, signs, limit, orders, ownedSource, projectRootRanks, prefer);
+    return selectStagedBest(context, grammar, stagedRules, signs, limit, orders, ownedSource, projectRootRanks, prefer,
+      sections?.admitsStaged);
   }
 }

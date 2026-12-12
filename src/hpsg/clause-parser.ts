@@ -1,6 +1,6 @@
 import { procedureSequenceDomains } from "./procedure-sequence-domains";
 import { guardedDirectiveDomains } from "./guarded-directive-domains";
-import { directiveDomains } from "./directive-domains";
+import { directiveDomains, selectedDirectiveDomains } from "./directive-domains";
 import { calendarPositionDomains } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
 import type { PrnReasonLookupRequest } from "../types";
@@ -3277,7 +3277,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const membership = certificate?.membership;
     if (!membership) {
       if (!context.clinicalCache.closedProcedureCover && canPlanNativeUnification(context.deps) &&
-          nativeDependencyOptions(context)) return directiveDomains(context, starts, true) ?? calendarPositionDomains(context, starts);
+          nativeDependencyOptions(context)) return directiveDomains(context, starts, true) ?? calendarPositionDomains(context, starts) ??
+            selectedDirectiveDomains(context, starts);
       return;
     }
     const body = new Int32Array(context.limit);
