@@ -3171,13 +3171,19 @@ function opaqueApplication(frame: AdviceFrame, options?: ParseOptions): boolean 
     !hasAdviceArgumentFacts(object) && !!frameActionDefinition(frame, options)?.applicationVerb;
 }
 
-// A preparation of an unmeasured container owns its actual cadence.
-// There is no administered Amount on this head for the Time to schedule.
-function independentPreparation(frame: AdviceFrame, withTime = false): boolean {
-  return frame.force === AdviceForce.Sequence && !frame.modality && !frame.polarity &&
-    frame.predicate.semanticClass === "prepare" && frame.args.some(arg => arg.role === AdviceArgumentRole.Container) &&
-    frame.args.every(arg => arg.span && (withTime && isCadenceArgument(arg) ||
-      !arg.quantity && (arg.role === AdviceArgumentRole.Container || arg.role === AdviceArgumentRole.Manner)));
+// A container activity does not require the container to be repeated.
+// Preserve separate amount-bearing and administration head licenses.
+function independentPreparation(frame: AdviceFrame, options?: ParseOptions, withTime = false): boolean {
+  if (frame.force !== AdviceForce.Sequence || frame.modality || frame.polarity ||
+      frame.predicate.semanticClass !== "prepare" ||
+      !frame.args.every(arg => arg.span && (withTime && isCadenceArgument(arg) ||
+        !arg.quantity && (arg.role === AdviceArgumentRole.Container || arg.role === AdviceArgumentRole.Manner))))
+    return false;
+  if (frame.args.some(arg => arg.role === AdviceArgumentRole.Container)) return true;
+  const definition = frameActionDefinition(frame, options);
+  return definition?.argumentParser === "container-activity" && !!definition.procedural &&
+    !definition.acceptsAmount && !definition.definesDose && !definition.administrationMethod &&
+    !definition.primaryAdministrationHead;
 }
 
 function independentNominalDirective(value: HpsgSynsem, options?: ParseOptions): AdviceFrame | undefined {
@@ -3185,7 +3191,9 @@ function independentNominalDirective(value: HpsgSynsem, options?: ParseOptions):
   if (value.head.dose || value.head.schedule || value.valence.site || instructionActions?.length !== 1 ||
       value.head.route && value.head.route.attachmentClass !== "procedure") return;
   const frame = instructionActions[0], object = frame.args[0], method = value.head.method;
-  if (!method && independentPreparation(frame) && frame.args[frame.args.length - 1].span?.end === frame.span.end)
+  if (!method && independentPreparation(frame, options) &&
+      value.valence.instructionDirectives?.some(d => d.frame === frame && !d.dependent && !d.activityForm &&
+        (frame.args.length ? frame.args[frame.args.length - 1].span?.end : d.head.end) === frame.span.end))
     return frame;
   const row = instructions?.length === 1 ? instructions[0] : undefined;
   const direct = method ? method.headClass === "procedure" && selectedActionOwnsMethod(frame, method) :
@@ -3569,6 +3577,22 @@ function selectedActionCalendarDaughters(
       instructionRelationMarkers: calendar.cont.instructionRelationMarkers!.filter(value => value !== marker),
       coordinationMarker: coordination?.implicit && coordination.sourceRange?.start === marker.sourceRange.start &&
         coordination.sourceRange.end === marker.sourceRange.end ? undefined : coordination } : calendar.cont;
+    // A generated independent manner row is the projection of its own
+    // nominal daughter. The completed Action now carries that same Manner
+    // and the new Time. Discharge that row by identity, as for a Method.
+    const manner = independent && action.predicate.semanticClass === "prepare" && target.valence.instructionManners?.find(m =>
+      m.frame === action && m.instruction.attachment === "independent" &&
+      (!m.instruction.coding || m.instruction.coding.code === m.argument.coding?.code &&
+        m.instruction.coding.system === m.argument.coding?.system) &&
+      m.instruction.frames?.length === 1 && m.instruction.frames[0] === action &&
+      frame.args.indexOf(m.argument) >= 0 && (target.valence.instructions?.indexOf(m.instruction) ?? -1) >= 0);
+    if (manner) {
+      const manners = target.valence.instructionManners!.filter(m => m !== manner);
+      const rows = target.valence.instructions!.filter(row => row !== manner.instruction);
+      target = { ...target, valence: { ...target.valence,
+        instructionManners: manners.length ? manners : undefined,
+        instructions: rows.length ? rows : undefined } };
+    }
     const bound = modal && target.head.dose?.actionBinding;
     // Publish the completed modal to its own dose binding. A provider
     // can license an Amount without licensing a second scheduled dose.
@@ -8386,7 +8410,7 @@ function finalizeCombinedSynsem(
         synsem.valence.instructionCoordinations?.length) {
       for (const edge of synsem.valence.instructionCoordinations) {
         if (edge.implicit) continue;
-        const preparation = independentPreparation(edge.left, true);
+        const preparation = independentPreparation(edge.left, context.options, true);
         if (!preparation && !modalRepeat(edge.left) && !(edge.left.predicate.semanticClass === "repeat" &&
             synsem.valence.instructionConditionAntecedents?.some(guard => guard.prnReading &&
               guard.sourceEnd <= edge.sourceRange.start && guard.sourceStart >= edge.left.span.start &&
@@ -8445,7 +8469,12 @@ function finalizeCombinedSynsem(
     }
     const localApplication = owner.args.length === 2 && isCadenceArgument(owner.args[1]) &&
       opaqueApplication(owner, context.options);
-    const localPreparation = owner.args.some(isCadenceArgument) && independentPreparation(owner, true);
+    // A lone Manner daughter cannot pass the same preparation's
+    // independent cadence to a schedule with no medication owner.
+    const localPreparation = independentPreparation(owner, context.options, true) &&
+      (owner.args.some(isCadenceArgument) || retained.length === 1 && !synsem.head.dose && !synsem.head.method &&
+        temporal?.independentCadence && synsem.valence.instructionManners?.some(m =>
+          m.frame === owner && owner.args.indexOf(m.argument) >= 0));
     if (withholding || negativeHead || dependentRepeat || localApplication || localPreparation) {
       const local = (range: TextRange) => {
         if (range.start <= owner.span.start || dependentRepeat && range.end <= owner.span.end) return false;
