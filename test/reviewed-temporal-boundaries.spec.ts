@@ -4208,6 +4208,34 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
     }
   });
 
+  it("requires both the finite pause and dialysis when a sibling has an independent date", () => {
+    const prefix = "Take 1 tablet daily at 08:00 for 2 doses, then stop for 2 days, then take 2 tablets daily starting at dialysis";
+    for (const separate of [true, false]) {
+      const parsed = parseSig(prefix + (separate ? " and take 3 tablets on 10 January 2027 at 07:00" : ""));
+      for (const input of views(parsed)) {
+        const saved = structuredClone(input);
+        const step = importCanonicalCourse(input).stages[1];
+        const member = step.administrations[0];
+        expect(member.phaseStart).toMatchObject({ anchor: "coded-event", contextCode: {
+          coding: [expect.objectContaining({ code: "108241001" })] } });
+        if (separate) {
+          expect(step.start).toBeUndefined();
+          expect(member).toMatchObject({ onsetReference: "previous-phase-end", onsetDays: 2 });
+          expect(step.administrations[1].schedule?.explicitEvents).toEqual(["2027-01-10"]);
+          expect(step.administrations[1].onsetReference).toBeUndefined();
+        } else expect(step.start).toMatchObject({ anchor: "previous-phase-end", displacement: { value: 2, unit: "d" } });
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        expect(en).toContain("2 days after the end of the previous phase");
+        expect(en).toMatch(/dialysis/i);
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ฟอกไต");
+        expect(() => nextDueDoses(input, query)).toThrow(/RelativeTime: requires a treatment-start offset/);
+        expect(() => nextDueDosesDetailed(input, query)).toThrow(/RelativeTime: requires a treatment-start offset/);
+        expect(() => calculateTotalUnits({ ...query, dosage: input, durationUnit: day, durationValue: 14 })).toThrow(/RelativeTime: requires a treatment-start offset/);
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  });
+
   it("inherits both breakfast times without transferring the selected first-phase weekday hold", () => {
     for (const side of ["before", "after"]) {
       const parsed = parseSig("Take 1 tablet 30 minutes before or 1 hour after breakfast for 7 days; skip the " +

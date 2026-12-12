@@ -2071,6 +2071,15 @@ function memberBoundaryWording(
         : words.calendarWindow(memberStartPoint)
       : words.reviewTiming(point ?? boundaryDescriptionText(boundary, environment.locale ?? environment.localization?.locale) ?? (knownOrigin ? originText : undefined));
   }
+  if (component.phaseStart?.anchor === "coded-event" && (component.onsetReference || component.onsetDays !== undefined)) {
+    const anchor = component.onsetReference ?? "treatment-start";
+    if (step.start?.anchor !== anchor || step.start.displacement?.value !== component.onsetDays) {
+      const displacement = component.onsetDays === undefined ? undefined : { value: component.onsetDays, unit: "d" };
+      const onset = boundaryEventText({ anchor, displacement }, words, cycleStart, boundaryLocale) ??
+        courseBoundaryPoint(displacement, anchor, words, cycleStart);
+      if (onset) memberTiming = onset + "; " + memberTiming;
+    }
+  }
   if (!memberTiming && origin && origin.value !== undefined && origin.value !== 0) {
     const stageOrigin = treatmentStepOffsetQuantity(step.start);
     let stageCoversOrigin = false;

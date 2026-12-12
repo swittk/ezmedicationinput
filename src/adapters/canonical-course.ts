@@ -685,6 +685,7 @@ function baseAdministration(
     phaseOriginIssue = false,
     seenOrigin = false;
   let sourceMember: number | undefined, phasePredecessors: number[] | undefined;
+  let onsetReference: CanonicalAdministration["onsetReference"], onsetDays: number | undefined;
   let missingContexts: string[] | undefined,
     contextIssue: CanonicalAdministration["contextIssue"];
   let anchored: FhirR6Extension | undefined,
@@ -735,6 +736,14 @@ function baseAdministration(
           const fields = decodeR6SourceMetadata(e, "step");
           phaseStart = boundaryFromR6(fields?.start as FhirR6RelativeTime | undefined);
           phaseEnd = boundaryFromR6(fields?.end as FhirR6RelativeTime | undefined);
+          if (phaseStart?.anchor === "coded-event") {
+            for (const child of e.extension ?? []) {
+              if (child.url === "onsetReference" && (child.valueCode === "previous-phase-end" ||
+                  child.valueCode === "previous-phase-next-day" || child.valueCode === "treatment-day-start"))
+                onsetReference = child.valueCode;
+              if (child.url === "onsetDays" && child.valueDecimal !== undefined) onsetDays = child.valueDecimal;
+            }
+          }
           if (!phaseOrigin && !phaseStart && !phaseEnd && sourceMember === undefined) phaseOriginIssue = true;
         }
         break;
@@ -895,6 +904,8 @@ function baseAdministration(
     (target?.extension?.length ? parseBodySiteSpatialRelationExtension(target) : undefined);
   if (siteSpatialRelation) output.siteSpatialRelation = siteSpatialRelation;
   if (dosageHasAgreedSourceText(raw)) output.provenance!.sourceTextAgreed = true;
+  if (onsetReference !== undefined) output.onsetReference = onsetReference;
+  if (onsetDays !== undefined) output.onsetDays = onsetDays;
   if (phasePredecessors !== undefined) {
     output.sourceMember = sourceMember;
     output.phasePredecessors = phasePredecessors;
@@ -2212,6 +2223,19 @@ function administrationToWire(
     const existing = (output.modifierExtension as FhirDosage["modifierExtension"]) ?? [];
     const phaseOrigin = simpleQuantityForR5(a.phaseOrigin);
     const withPhaseIdentity = (marker: FhirExtension): FhirExtension => {
+      // Only a coded member can carry a second, relative onset. Keep both
+      // in this component's modifier, separate from independent siblings.
+      if (a.phaseStart?.anchor === "coded-event") {
+        const fields = marker.extension ?? [];
+        const reference = fields.find(field => field.url === "onsetReference");
+        const days = fields.find(field => field.url === "onsetDays");
+        if (a.onsetReference !== reference?.valueCode || a.onsetDays !== days?.valueDecimal) {
+          const retained = fields.filter(field => field.url !== "onsetReference" && field.url !== "onsetDays");
+          if (a.onsetReference) retained.push({ ...reference, url: "onsetReference", valueCode: a.onsetReference });
+          if (a.onsetDays !== undefined) retained.push({ ...days, url: "onsetDays", valueDecimal: a.onsetDays });
+          marker = { ...marker, extension: retained };
+        }
+      }
       if (!phaseParticipant) return marker;
       const children = marker.extension ?? [];
       const identity = children.find(child => child.url === "sourceMember");

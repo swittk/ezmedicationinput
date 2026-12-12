@@ -988,11 +988,20 @@ export function courseFromAdministrations(
     else if (administrations.some(a => a.onsetReference || !relative && a.onsetDays !== undefined))
       // A non-shared relation remains a member boundary; do not erase it or
       // silently apply one member's contextual origin to its companions.
-      administrations = administrations.map(a => a.onsetReference
+      // A coded opening and the preceding pause constrain the same member.
+      // Keep the event as its explicit boundary and the offset independently.
+      administrations = administrations.map(a => a.phaseStart?.anchor === "coded-event" ? a : a.onsetReference
         ? { ...a, phaseStart: boundaryForOnset(a) }
         : a.onsetDays !== undefined && a.onsetDays >= 0 && Number.isFinite(a.onsetDays)
           ? { ...a, phaseOrigin: { value: a.onsetDays, unit: "d" } } : a);
-    if (first.phaseStart && administrations.every(a => equalStructuredValues(a.phaseStart, first.phaseStart))) {
+    // A common pause already has a stage owner. Keep a different coded
+    // constraint on the member, without serializing that pause twice.
+    if (start && administrations.some(a => a.phaseStart?.anchor === "coded-event"))
+      administrations = administrations.map(a => a.phaseStart?.anchor === "coded-event"
+        ? { ...a, onsetReference: undefined, onsetDays: undefined } : a);
+    if (first.phaseStart && (first.phaseStart.anchor !== "coded-event" || !start &&
+        !administrations.some(a => a.onsetReference || a.onsetDays !== undefined)) &&
+        administrations.every(a => equalStructuredValues(a.phaseStart, first.phaseStart))) {
       // An agreed selected civil boundary owns the whole phase. Keep mixed
       // member boundaries local instead of borrowing another member's onset.
       start = first.phaseStart;
