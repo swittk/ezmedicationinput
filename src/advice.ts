@@ -107,6 +107,7 @@ export function hasMultipleAdviceArgumentHeads(argument: AdviceArgument): boolea
 export function preservesAdviceArgumentFacts(selected: AdviceArgument, actual: AdviceArgument): boolean {
   if (selected.role !== actual.role ||
       selected.relation !== undefined && selected.relation !== actual.relation ||
+      selected.clockAlternatives !== undefined && !equalStructuredValues(selected.clockAlternatives, actual.clockAlternatives) ||
       selected.relationAlternatives !== undefined &&
         !equalStructuredValues(selected.relationAlternatives, actual.relationAlternatives) ||
       selected.conceptId !== undefined && selected.conceptId !== actual.conceptId ||

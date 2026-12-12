@@ -825,12 +825,62 @@ export function selectTerminalTimeArgument(
     cont: { ...synsem.cont, instructionRelationMarkers: undefined } }, method, [frame]);
 }
 
+/** Only actual relative Clock daughters of one selected Action can form
+ * a choice. Use the current marker and the links discharged in its two
+ * daughters, so conjunctions stay inside their own alternative regardless
+ * of which side of the OR was built first. */
+function relativeClockChoice(
+  clocks: readonly HpsgClockDaughter[], action: AdviceFrame,
+  marker: NonNullable<HpsgSynsem["cont"]["coordinationMarker"]>,
+  links: NonNullable<HpsgSynsem["valence"]["temporal"]>["coordinationRanges"],
+  sourceText: (start: number, end: number) => string
+): AdviceFrame | undefined {
+  if (!marker.sourceRange || marker.implicit || marker.coordination !== "disjunction" &&
+      !links?.some(edge => edge.coordination === "disjunction")) return;
+  const span = { start: clocks[0].sourceRange.start, end: clocks[clocks.length - 1].sourceRange.end };
+  const first = action.args.findIndex(arg => arg === clocks[0].arguments?.[0] ||
+    arg.clockAlternatives && arg.span?.start === span.start);
+  if (first < 0) return;
+  const options: NonNullable<AdviceArgument["clockAlternatives"]> = [];
+  let cursor = first, joined = false;
+  for (let i = 0; i < clocks.length; i++) {
+    const clock = clocks[i], range = clock.sourceRange, part = action.args[cursor];
+    if (!part || clock.arguments?.length !== 1 || clock.values.length !== 1 ||
+        clock.relation !== AdviceRelation.Before && clock.relation !== AdviceRelation.After) return;
+    if (part === clock.arguments[0]) cursor++;
+    else if (part.clockAlternatives && part.span && part.span.start <= range.start && range.end <= part.span.end) {
+      if (range.end === part.span.end) cursor++;
+    } else return;
+    const limit = { relation: clock.relation, time: clock.values[0] } as const;
+    if (i) {
+      const previous = clocks[i - 1].sourceRange;
+      const between = (r: TextRange) => previous.end <= r.start && r.end <= range.start;
+      const current = between(marker.sourceRange);
+      const edge = current ? marker : links?.find(between);
+      if (!edge || edge.implicit) return;
+      if (current) joined = true;
+      if (edge.coordination === "conjunction") {
+        (options[options.length - 1].and ??= []).push(limit);
+        continue;
+      }
+      if (edge.coordination !== "disjunction") return;
+    }
+    options.push(limit);
+  }
+  if (!joined || options.length < 2) return;
+  const args = action.args.slice();
+  args.splice(first, cursor - first, { role: AdviceArgumentRole.Time, span, authoredPhrase: true,
+    clockAlternatives: options, text: sourceText(span.start, span.end) });
+  return preserveSelectedActionOrigin(action, { ...action, args });
+}
+
 /** A relative Clock discharges the unique selected head's Time valence.
  * Its actual argument remains the same across different binary associations. */
 export function bindSelectedRelativeClockDaughters(
   clocks: HpsgClockDaughter[] | undefined, actions: AdviceFrame[] | undefined,
   method: HpsgMethodFeature | undefined, sourceText?: (start: number, end: number) => string,
-  left?: HpsgSynsem["cont"], right?: HpsgSynsem["cont"]
+  left?: HpsgSynsem["cont"], right?: HpsgSynsem["cont"],
+  links?: NonNullable<HpsgSynsem["valence"]["temporal"]>["coordinationRanges"]
 ): AdviceFrame[] | undefined {
   if (!clocks?.some(clock => clock.relation === "before" || clock.relation === "after") ||
       !actions?.length || method && actions.length !== 1) return actions;
@@ -874,28 +924,14 @@ export function bindSelectedRelativeClockDaughters(
       ...owner, args, span, sourceText: sourceText?.(span.start, span.end) ?? owner.sourceText
     });
   }
-  // Only two actual governed limits, selected by the same Action and
-  // separated by the actual OR, may close a disjunctive Time. Keep the
-  // complete wording. Neither governor can be assigned to both limits.
   const marker = left?.coordinationMarker ?? right?.coordinationMarker;
-  if (sourceText && clocks.length === 2 && marker?.coordination === "disjunction" &&
-      !marker.implicit && marker.sourceRange && !(left?.coordinationMarker && right?.coordinationMarker)) {
-    const [a, b] = clocks;
-    if ((a.relation === "before" || a.relation === "after") &&
-        (b.relation === "before" || b.relation === "after") &&
-        a.arguments?.length === 1 && b.arguments?.length === 1 &&
-        a.sourceRange.end <= marker.sourceRange.start && marker.sourceRange.end <= b.sourceRange.start) {
-      for (let index = 0; index < selected.length; index++) {
-        const action = selected[index], from = action.args.indexOf(a.arguments[0]);
-        if (from < 0 || action.args[from + 1] !== b.arguments[0]) continue;
-        const span = { start: a.sourceRange.start, end: b.sourceRange.end };
-        const args = action.args.slice();
-        args.splice(from, 2, { role: AdviceArgumentRole.Time, span, authoredPhrase: true,
-          text: sourceText(span.start, span.end) });
-        if (selected === actions) selected = actions.slice();
-        selected[index] = preserveSelectedActionOrigin(action, { ...action, args });
-        break;
-      }
+  if (sourceText && clocks.length > 1 && marker && !(left?.coordinationMarker && right?.coordinationMarker)) {
+    for (let index = 0; index < selected.length; index++) {
+      const choice = relativeClockChoice(clocks, selected[index], marker, links, sourceText);
+      if (!choice) continue;
+      if (selected === actions) selected = actions.slice();
+      selected[index] = choice;
+      break;
     }
   }
   return selected;
@@ -938,9 +974,9 @@ export function selectClockDaughters(
     const relative = (clock.relation === "before" || clock.relation === "after") &&
       (selected.argument?.role === AdviceArgumentRole.Time &&
         (selected.argument.relation === clock.relation ||
-          selected.argument.authoredPhrase && clocks.length === 2 &&
+          selected.argument.clockAlternatives?.length &&
           selected.argument.span?.start === clocks[0].sourceRange.start &&
-          selected.argument.span.end === clocks[1].sourceRange.end &&
+          selected.argument.span.end === clocks[clocks.length - 1].sourceRange.end &&
           clocks.every(item => item.relation === "before" || item.relation === "after")) ||
        !owner && dose && clock.arguments?.some(value =>
          value.role === AdviceArgumentRole.Time && value.relation === clock.relation));

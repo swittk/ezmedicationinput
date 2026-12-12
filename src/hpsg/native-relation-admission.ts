@@ -136,7 +136,7 @@ type CompleteAdvicePredicateFields = AssertNoMissingFields<
 >;
 type CompleteAdviceArgumentFields = AssertNoMissingFields<
   Exclude<keyof AdviceArgument,
-    "role" | "text" | "authoredPhrase" | "medicationReferenceI18n" | "relation" | "relationAlternatives" |
+    "role" | "text" | "authoredPhrase" | "medicationReferenceI18n" | "relation" | "relationAlternatives" | "clockAlternatives" |
     "sourceRelationCoding" | "normalized" | "conceptId" | "coding" | "codings" | "administrationSiteReference" |
     "administrationTargetCount" | "components" | "i18n" | "sourceId" | "sourceExtensions" | "quantity" | "span">
 >;
@@ -355,6 +355,7 @@ const K_LEMMA = hashKey("lemma"), K_SEMANTIC_CLASS = hashKey("semanticClass");
 const K_REALIZER = hashKey("realizer"), K_REALIZER_CFG = hashKey("realizerConfig"), K_CODINGS = hashKey("codings");
 const K_SEM_COMPS = hashKey("semanticComponents");
 const K_ROLE = hashKey("role"), K_TEXT = hashKey("text"), K_AUTHORED_PHRASE = hashKey("authoredPhrase");
+const K_CLOCK_ALTS = hashKey("clockAlternatives");
 const K_MED_REF_I18N = hashKey("medicationReferenceI18n"), K_REL_ALTS = hashKey("relationAlternatives");
 const K_NORMALIZED = hashKey("normalized"), K_CONCEPT_ID = hashKey("conceptId");
 const K_ADMIN_SITE_REF = hashKey("administrationSiteReference"), K_ADMIN_TARGET_COUNT = hashKey("administrationTargetCount");
@@ -560,7 +561,8 @@ function equalAdviceArgument(a: AdviceArgument | undefined, b: AdviceArgument | 
   if (!equalFhirCoding(a.coding, b.coding) || !equalFhirCodingList(a.codings, b.codings) ||
       !equalFhirCoding(a.sourceRelationCoding, b.sourceRelationCoding)) return false;
   if (!equalStringRecord(a.i18n, b.i18n) || !equalStringRecord(a.medicationReferenceI18n, b.medicationReferenceI18n)) return false;
-  return (a.components === b.components || equalStructuredValues(a.components, b.components)) &&
+  return (a.clockAlternatives === b.clockAlternatives || equalStructuredValues(a.clockAlternatives, b.clockAlternatives)) &&
+    (a.components === b.components || equalStructuredValues(a.components, b.components)) &&
     (a.sourceExtensions === b.sourceExtensions || equalStructuredValues(a.sourceExtensions, b.sourceExtensions));
 }
 
@@ -1479,6 +1481,7 @@ export class NativeRelationAdmissionHash {
     if (a.authoredPhrase !== undefined) { hash = (hash + Math.imul(K_AUTHORED_PHRASE ^ hashBool(a.authoredPhrase), 0x01000193)) >>> 0; count++; }
     if (a.medicationReferenceI18n !== undefined) { hash = (hash + Math.imul(K_MED_REF_I18N ^ hashStringRecord(a.medicationReferenceI18n), 0x01000193)) >>> 0; count++; }
     if (a.relation !== undefined) { hash = (hash + Math.imul(K_RELATION ^ hashStr(a.relation), 0x01000193)) >>> 0; count++; }
+    if (a.clockAlternatives !== undefined) { hash = (hash + Math.imul(K_CLOCK_ALTS ^ hashStructuredValue(a.clockAlternatives, this.values), 0x01000193)) >>> 0; count++; }
     if (a.relationAlternatives !== undefined) { hash = (hash + Math.imul(K_REL_ALTS ^ hashStringList(a.relationAlternatives), 0x01000193)) >>> 0; count++; }
     if (a.sourceRelationCoding !== undefined) { hash = (hash + Math.imul(K_SRC_REL_CODING ^ this.hashFhirCoding(a.sourceRelationCoding), 0x01000193)) >>> 0; count++; }
     if (a.normalized !== undefined) { hash = (hash + Math.imul(K_NORMALIZED ^ hashStr(a.normalized), 0x01000193)) >>> 0; count++; }

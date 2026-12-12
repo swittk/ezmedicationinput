@@ -1263,7 +1263,36 @@ function retainedTimeWording(
   return source;
 }
 
+/** Keep a supplied phrase in its own language. In a different language
+ * realize the selected windows in order, including every conjunct. */
+function clockChoiceWording(arg: AdviceArgument, locale: string): string {
+  const supplied = localizedValue(arg.i18n, locale);
+  if (supplied) return supplied;
+  const language = baseLanguageTag(locale);
+  if (!arg.clockAlternatives || !language || language === inferMedicationLocale(arg.text)) return arg.text;
+  const and = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.and, locale) ?? "and";
+  const or = localizedValue(ACTION_COORDINATION_CONNECTOR_I18N.or, locale) ?? "or";
+  const words: string[] = [];
+  const addBound = (bound: NonNullable<AdviceArgument["clockAlternatives"]>[number]) => {
+    const time = bound.time.length === 8 && bound.time.endsWith(":00") ? bound.time.slice(0, 5) : bound.time;
+    words.push(localizeAdviceRelation(bound.relation, locale, "temporal") ?? bound.relation, time);
+  };
+  for (const option of arg.clockAlternatives) {
+    if (words.length) words.push(or);
+    addBound(option);
+    if (option.and) for (const limit of option.and) {
+      words.push(and);
+      addBound(limit);
+    }
+  }
+  return joinLocalizedTokens(locale, words);
+}
+
 export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
+  if (c.selectedTime?.clockAlternatives?.length) {
+    if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+    return clockChoiceWording(c.selectedTime, c.locale);
+  }
   if (c.selectedTime && isAuthoredMeasuredTime(c.selectedTime)) {
     const wording = completeAuthoredTime(c.selectedTime, localizedValue(c.selectedTime.i18n, c.locale), c.locale);
     if (wording) {

@@ -4599,7 +4599,7 @@ function unifySelectedScheduleAndRelative(
   // The method's typed valence selects an occurrence duration before schedule
   // slots unify. Thus a later independent course bound retains its own slot.
   if (!instructionCondition && temporalContext?.clocks?.length) instructionActions = bindSelectedRelativeClockDaughters(
-    temporalContext.clocks, instructionActions, method, context.sourceText, left.cont, right.cont);
+    temporalContext.clocks, instructionActions, method, context.sourceText, left.cont, right.cont, temporalContext.coordinationRanges);
   let constraints = temporalContext?.constraints?.length
     ? selectScheduleConstraintDaughters(temporalContext.constraints, instructionActions, dose, method) : undefined;
   const clocks = temporalContext?.clocks?.length

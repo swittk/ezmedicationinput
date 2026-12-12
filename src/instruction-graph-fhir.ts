@@ -2,6 +2,7 @@ import { importLegacyInstructionRelations } from "./adapters/instruction-relatio
 import { equalStructuredValues } from "./stable-structure";
 import { DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, QUANTITY_OPERATOR_SOURCE_URL, quantityCodingForWire, quantityFromWire, quantityAnnotationExtensions, quantityPrimitiveForR5, simpleQuantityForR5 } from "./fhir-quantity-operator";
 import {
+  AdviceClockLimit,
   AdviceArgument,
   AdviceArgumentRole,
   AdviceForce,
@@ -170,6 +171,11 @@ function addFieldSources(parts: FhirExtension[], sources: FhirExtension[] | unde
   }
 }
 
+function clockLimitExtension(limit: AdviceClockLimit): FhirExtension {
+  const url = limit.relation === AdviceRelation.Before ? "beforeClockOption" : "afterClockOption";
+  return { ...limit.source, url, valueTime: limit.time };
+}
+
 function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
   const nested: FhirExtension[] = [];
   add(nested, valueCode("role", argument.role));
@@ -179,6 +185,18 @@ function buildArgumentExtension(argument: AdviceArgument): FhirExtension {
   add(nested, valueString("text", argument.text || undefined));
   add(nested, valueBoolean("authoredPhrase", argument.authoredPhrase));
   add(nested, valueString("normalized", argument.normalized));
+  if (argument.clockAlternatives) for (const option of argument.clockAlternatives) {
+    const first = clockLimitExtension(option);
+    if (!option.and?.length && !option.windowId && !option.windowExtensions) nested.push(first);
+    else {
+      const extension = [first];
+      for (const limit of option.and ?? []) extension.push(clockLimitExtension(limit));
+      if (option.windowExtensions) extension.push(...option.windowExtensions);
+      const field: FhirExtension = { url: "clockWindowOption", extension };
+      if (option.windowId) field.id = option.windowId;
+      nested.push(field);
+    }
+  }
   add(nested, valueString("conceptId", argument.conceptId));
   add(nested, valueInteger("administrationTargetCount", argument.administrationTargetCount));
   add(nested, valueCoding("coding", argument.coding));
@@ -573,6 +591,14 @@ function quantityFieldMetadata(field: FhirExtension | undefined, valueKey: "valu
   return metadata;
 }
 
+function parseClockLimit(entry: FhirExtension): AdviceClockLimit | undefined {
+  if (typeof entry.valueTime !== "string" || entry.url !== "beforeClockOption" && entry.url !== "afterClockOption") return undefined;
+  const relation = entry.url === "beforeClockOption" ? AdviceRelation.Before : AdviceRelation.After;
+  const limit: AdviceClockLimit = { relation, time: entry.valueTime };
+  if (hasFieldMetadata(entry, "valueTime")) limit.source = entry;
+  return limit;
+}
+
 function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefined {
   let role:FhirExtension|undefined,text:FhirExtension|undefined,relation:FhirExtension|undefined,
     relationCoding:FhirExtension|undefined,normalized:FhirExtension|undefined,concept:FhirExtension|undefined,
@@ -580,6 +606,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
     spanStart:FhirExtension|undefined,spanEnd:FhirExtension|undefined,
     quantity:FhirExtension|undefined,authoredPhrase:FhirExtension|undefined;
   const codings:FhirCoding[]=[],components:NonNullable<AdviceArgument["components"]>=[];
+  let clockAlternatives: AdviceArgument["clockAlternatives"];
   const relationAlternatives:AdviceRelation[]=[];
   let i18n:Record<string,string>|undefined,sourceExtensions:FhirExtension[]|undefined;
   let codingSources: FhirExtension[] | undefined;
@@ -662,6 +689,23 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
       if (value.source) (sourceExtensions ??= []).push(entry);
       break;
     }
+    case "beforeClockOption": case "afterClockOption": case "clockWindowOption": {
+      let option: NonNullable<AdviceArgument["clockAlternatives"]>[number] | undefined;
+      if (entry.url === "clockWindowOption") {
+        let sources: FhirExtension[] | undefined;
+        for (const part of entry.extension ?? []) {
+          const limit = parseClockLimit(part);
+          if (!limit) (sources ??= []).push(part);
+          else if (!option) option = limit;
+          else (option.and ??= []).push(limit);
+        }
+        if (option && entry.id) option.windowId = entry.id;
+        if (option && sources) option.windowExtensions = sources;
+      } else option = parseClockLimit(entry);
+      if (option) (clockAlternatives ??= []).push(option);
+      else (sourceExtensions ??= []).push(entry);
+      break;
+    }
     case "component":{
       let componentRole:FhirExtension|undefined,componentText:FhirExtension|undefined,componentCoding:FhirExtension|undefined;
       let componentSource:FhirExtension[]|undefined;
@@ -709,6 +753,7 @@ function parseArgumentExtension(extension:FhirExtension):AdviceArgument|undefine
   if(extension.id!==undefined)result.sourceId=extension.id;
   if(relationCoding?.valueCoding)result.sourceRelationCoding=readCoding(relationCoding.valueCoding);
   if(components.length)result.components=components;
+  if (clockAlternatives) result.clockAlternatives = clockAlternatives;
   if (codingSources) for (let index = 0; index < codingSources.length; index++)
     (sourceExtensions ??= []).push(codingSources[index]);
   sourceExtensions = retainIncompleteSpanFields(spanStart, spanEnd, sourceExtensions);

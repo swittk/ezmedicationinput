@@ -69,6 +69,8 @@ function selectedActionArgumentFeature(argument: AdviceArgument): HpsgFeatureNod
   if (argument.relation) values.RELATION = featureAtom(argument.relation, "string");
   if (argument.relationAlternatives?.length)
     values.RELATION_ALTERNATIVES = featureAtom(argument.relationAlternatives, "json");
+  if (argument.clockAlternatives?.length)
+    values.CLOCK_ALTERNATIVES = featureAtom(argument.clockAlternatives, "json");
   if (argument.conceptId) values.CONCEPT = featureAtom(argument.conceptId, "string");
   if (argument.administrationSiteReference) values.SITE_REFERENCE = featureAtom(true, "boolean");
   if (argument.quantity) values.QUANTITY = featureAtom({

@@ -1234,9 +1234,21 @@ export interface InstructionActionSemanticComponent {
   sourceExtensions?: FhirExtension[];
 }
 
+export interface AdviceClockLimit {
+  relation: AdviceRelation.Before | AdviceRelation.After;
+  time: string;
+  source?: FhirExtension;
+}
+
 export interface AdviceArgument {
   role: AdviceArgumentRole;
   text: string;
+  /** Each option is a window. All limits in that option must hold together. */
+  clockAlternatives?: Array<AdviceClockLimit & {
+    and?: AdviceClockLimit[];
+    windowId?: string;
+    windowExtensions?: FhirExtension[];
+  }>;
   /** The selected complete source phrase already contains its governor. */
   authoredPhrase?: true;
   /** Selected reference wording, activated only after its medication target binds. */

@@ -49,7 +49,7 @@ import type {
   FhirR6Extension,
   FormatOptions,
 } from "../types";
-import { administrationHasAmountFacts, canonicalChoiceSelected, isPreviousPhaseAnchor } from "../canonical/course";
+import { administrationHasAmountFacts, primaryRoundLimits, canonicalChoiceSelected, isPreviousPhaseAnchor } from "../canonical/course";
 import { convertQuantityValue, getQuantityComparisonUnit, getUnitComparisonCategory, quantityUnitIdentityCode, sameCodedQuantityUnit, sameConvertedQuantityValue } from "../utils/units";
 import type {
   CanonicalMeasure,
@@ -109,6 +109,7 @@ import {
   canQualifyCoreClock, getTimingClocks,
   getTimingEvents, TIMING_ADDITIONAL_CLOCK_EXTENSION_URL, TIMING_CLOCK_QUALIFIER_EXTENSION_URL,
   projectTimingClocks,
+  createEmptyCanonicalClause,
   deserializeCanonicalContext,
   cycleDayConstraintExtension,
   infusionCarrierMaterialExtension, infusionCarrierMaterialFromFhir,
@@ -984,6 +985,12 @@ function baseAdministration(
   // measured administration, without rebuilding a clause from its text.
   const graph = output.syntax?.instructionGraph ??
     (!sourceContext && hasInstructionGraph && amounts?.length ? parseInstructionGraphExtension(raw.extension) : undefined);
+  // Retain only the selected primary graph when the execution-only
+  // import needs its clock limits. Do not reconstruct advice from text.
+  if (!sourceContext && graph && primaryRoundLimits(graph)) {
+    output.syntax = createEmptyCanonicalClause(raw.text ?? "");
+    output.syntax.instructionGraph = graph;
+  }
   if (graph && amounts?.length) {
     const ownership = graph.primaryOwnership;
     if (ownership?.unresolvedFollowUpDose) output.unresolvedFollowUpDose = true;
