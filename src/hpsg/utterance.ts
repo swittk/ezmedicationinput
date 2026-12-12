@@ -4583,6 +4583,50 @@ function preparationRecipients(u: HpsgUtterance | undefined, choice: boolean): n
   return support ? 2 : 1;
 }
 
+/** A parallel program repeats an ordered sequence of administration
+ * positions on each side of an overt alternative. The lexical projection
+ * and actual root use exactly the same position and link equations. */
+export function parallelPositions(count: number, alternative: (i: number) => boolean,
+  position: (i: number) => HpsgSynsem["head"]["schedule"]): number {
+  let width = 0;
+  for (let i = 0; i < count; i++) {
+    if (i && alternative(i)) {
+      if (!width) width = i;
+      if (width === 1 || count % width || i % width) return 0;
+    } else if (width && !(i % width)) return 0;
+    const time = position(i);
+    if (!time?.when?.length && !time?.timeOfDay?.length) return 0;
+    if (width) {
+      const other = position(i % width)!;
+      if (!equalStructuredValues(time.when, other.when) ||
+          !equalStructuredValues(time.timeOfDay, other.timeOfDay)) return 0;
+    }
+  }
+  return width;
+}
+
+/** A free conjunct alongside an otherwise parallel choice would
+ * execute in addition to its counterpart in another branch. */
+export function parallelMeasuredChoice(sign: HpsgSign, start = 0, length?: number): boolean {
+  const u = sign.synsem.cont.utterance;
+  if (!u || u.pending || u.mealPattern || !u.members[start]?.choice ||
+      u.members.length !== u.links.length + 1) return false;
+  const first = u.members[start], count = length ?? u.members.length;
+  for (let i = start; i < start + count; i++) {
+    const member = u.members[i], choice = member.choice;
+    const { head, valence } = member.synsem;
+    if (!choice || choice.groupId !== first.choice!.groupId || choice.nested || member.phase !== first.phase ||
+        !head.dose?.unit || head.dose.defaulted || !valence.temporal?.doseRanges?.length) return false;
+    if (i === start) continue;
+    const link = u.links[i - 1];
+    const alternative = choice.branchId !== u.members[i - 1].choice!.branchId;
+    if (link.implicit || link.condition || link.from !== i - 1 || link.to !== i ||
+        link.kind !== (alternative ? "alternative" : "coordination")) return false;
+  }
+  return !!parallelPositions(count, i => u.links[start + i - 1].kind === "alternative",
+    i => u.members[start + i].synsem.head.schedule);
+}
+
 /** An implicit boundary does not by itself narrow the scope of a
  * preparation or the independent support head around coordinated sites. */
 export function recipientScope(sign: Pick<HpsgSign, "synsem">): boolean {
