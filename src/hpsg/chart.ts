@@ -315,7 +315,18 @@ export function ownedClinicalSourceRanges(
             selectedActionOrigin(amount.frame) === selectedActionOrigin(action) &&
             selectedActionOrigin(amount.administration) === selectedActionOrigin(binding.administration!) &&
             recipient.head.method?.applicationVerb && selectedActionOwnsMethod(amount.administration, recipient.head.method) &&
-            site?.actionOwner === amount.administration && site.range?.start === siteRange.start && site.range.end === siteRange.end;
+            site?.actionOwner === amount.administration && site.range && (
+              site.range.start === siteRange.start && site.range.end === siteRange.end ||
+              // Two applications can share their preparation while each
+              // selects its own local Site and Time around an overt link.
+              siteRange.end <= link.sourceRange.start && link.sourceRange.end <= site.range.start &&
+              head.schedule && recipient.head.schedule &&
+              binding.administration!.args.some(arg => arg.role === AdviceArgumentRole.Site &&
+                arg.span?.end === siteRange.end && arg.span.start <= siteRange.start &&
+                !!arg.relation && arg.relation === valence.site?.locativeGovernor) &&
+              amount.administration.args.some(arg => arg.role === AdviceArgumentRole.Site &&
+                arg.span?.end === site.range!.end && arg.span.start <= site.range!.start &&
+                !!arg.relation && arg.relation === site.locativeGovernor));
         }));
       // Only a selected link between the two actual endpoints owns the
       // connective as part of the prepared treatment. A separate untimed

@@ -2452,7 +2452,7 @@ export function selectedEventCourseRange(synsem: HpsgSynsem, event: HpsgEventSel
   return range;
 }
 
-function coordinatedTokensCovered(
+export function coordinatedTokensCovered(
   left: readonly HpsgSign["tokens"][number][], connective: readonly HpsgSign["tokens"][number][],
   right: readonly HpsgSign["tokens"][number][], span: TextRange, owners: readonly TextRange[]
 ): boolean {

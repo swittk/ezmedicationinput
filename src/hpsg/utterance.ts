@@ -32,7 +32,7 @@ import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-
 import { selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
 import { widerResultValence } from "./procedural-context";
-import { preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
+import { coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { clockPositionChoice, coordinatedClockHead, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
@@ -43,7 +43,7 @@ import { selectCalendarRestriction } from "./calendar-restriction";
 import { eventAlternativeScheduleProjections } from "../regimen/coordination-scope";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { singleClockTargetDomain, targetSelectsClock } from "../timing-summary";
-import { coordinationConnectorKind, clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES } from "./lexical-classes";
+import { coordinationConnectorKind, clockHourInRange, parseClockToken, INSTRUCTION_NOMINAL_ARTICLES, SITE_DISPLAY_FILLERS, MEDICATION_OBJECT_FILLERS, normalizeTokenLower, DOSE_TARGET_DAYPART_CLOCK_RANGES, MEAL_TIMING_BY_RELATION, TIMING_ANAPHORA_PHRASES } from "./lexical-classes";
 
 const clauseMembers = new WeakMap<HpsgSign, HpsgUtteranceMember>();
 // Meaning stays in the typed link. This map retains its actual lexical daughter
@@ -3798,7 +3798,7 @@ function preparedUseEventEllipsisCompatible(
  * administration, including its preparation. A weekday is realized by
  * the schedule. Each Action retains only its own selected Time. */
 function completeWeekdayPositions(
-  left: HpsgUtteranceMember, right: HpsgUtteranceMember, context: HpsgClauseContext
+  left: HpsgUtteranceMember, right: HpsgUtteranceMember, context: HpsgClauseContext, marker: HpsgSign
 ): { left: HpsgUtteranceMember; right: HpsgUtteranceMember } | undefined {
   const source = left.synsem, next = right.synsem, binding = source.head.dose?.actionBinding;
   const method = source.head.method, actions = source.valence.instructionActions;
@@ -3832,9 +3832,39 @@ function completeWeekdayPositions(
   const localSite = method.applicationVerb && source.valence.site?.actionOwner === action && next.valence.site &&
     !next.valence.site.actionOwner && next.valence.site.locativeGovernor && timedApplicationSite(source.valence.site) && timedApplicationSite(next.valence.site)
       ? source.valence.site.range : undefined;
+  // Keep the complete nominal after the second locative, including
+  // an authored determiner that is outside the anatomy lookup range.
+  const adjacent = memberSigns.get(right)!;
+  const recipient = localSite && next.valence.site;
+  let nominal = recipient?.nominalRange ?? recipient?.range;
+  if (nominal && adjacent.tokens[1] && adjacent.tokens[1].sourceStart < nominal.start &&
+      adjacent.tokens[2]?.sourceStart === nominal.start &&
+      SITE_DISPLAY_FILLERS.has(normalizeTokenLower(adjacent.tokens[1])))
+    nominal = { start: adjacent.tokens[1].sourceStart, end: nominal.end };
+  // A provisional Site can extend over both positions. Narrow only
+  // if the two actual schedules, link and locative exhaust its suffix.
+  const markerRange = marker.synsem.cont.coordinationMarker?.sourceRange;
+  let selected = action;
+  if (localSite && nominal && markerRange && source.head.schedule?.sourceRanges && next.head.schedule?.sourceRanges &&
+      localSite.end <= markerRange.start && markerRange.end <= adjacent.tokens[0].sourceStart &&
+      adjacent.tokens[0].sourceEnd <= nominal.start && action.args.length === 1) {
+    const arg = action.args[0], span = arg.span;
+    if (arg.role === AdviceArgumentRole.Site && span && span.start <= localSite.start && span.end > nominal.end &&
+        arg.relation === source.valence.site?.locativeGovernor && !arg.quantity && unannotatedCoordinatedArgument(arg) &&
+        arg.text.length === span.end - span.start &&
+        coordinatedTokensCovered(memberSigns.get(left)!.tokens, marker.tokens, adjacent.tokens, span, [
+          { start: span.start, end: localSite.end }, ...source.head.schedule.sourceRanges, markerRange,
+          { start: adjacent.tokens[0].sourceStart, end: nominal.end }, ...next.head.schedule.sourceRanges,
+          ...(next.valence.prn?.enabled && next.valence.prn.sourceRange ? [next.valence.prn.sourceRange] : [])
+        ])) {
+      const text = arg.text.slice(0, localSite.end - span.start);
+      selected = preserveSelectedActionOrigin(action, { ...action,
+        args: [{ ...arg, text, normalized: text.toLowerCase(), span: { start: span.start, end: localSite.end } }] });
+    }
+  }
   const local = (receiver: HpsgSynsem, sibling: HpsgSynsem): HpsgSynsem => {
     const remove: AdviceArgument[] = [];
-    for (const arg of action.args) {
+    for (const arg of selected.args) {
       const span = arg.span;
       if (!span) continue;
       if (localSite && receiver === next && arg.role === AdviceArgumentRole.Site &&
@@ -3850,10 +3880,10 @@ function completeWeekdayPositions(
           next.valence.temporal?.constraints?.some(c => c.value.dayOfWeek?.length && c.sourceRange.end === span.end))
         remove.push(arg);
     }
-    let base = selectActionArguments(action, remove);
+    let base = selectActionArguments(selected, remove);
     const site = receiver === next && localSite ? receiver.valence.site : undefined;
     if (site?.range && site.text && site.locativeGovernor) {
-      const span = site.nominalRange ?? site.range;
+      const span = nominal ?? site.range;
       const argument: AdviceArgument = { role: AdviceArgumentRole.Site, span,
         text: context.state.input.slice(span.start, span.end), normalized: site.text,
         relation: site.locativeGovernor, i18n: site.i18n, administrationTargetCount: site.administrationTargetCount,
@@ -11513,7 +11543,8 @@ function join(
   if (a.pending) return undefined;
   // A separator within a single completed preparation has no
   // independent administration to exclude from a following choice.
-  const siteChoice = connective.kind === "alternative" && !connective.condition && !connective.implicit &&
+  const siteChoice = !connective.condition && !connective.implicit && (connective.kind === "alternative" ||
+    connective.kind === "coordination" && !!a.members[0]?.synsem.head.dose?.actionBinding?.preparation) &&
     a.members.length === 1 && !a.links.length && b.members.length === 1 &&
     measuredSiteChoice(a.members[0], b.members[0]);
   if (connective.kind === "alternative" && !connective.condition && a.kind === "independent" && !siteChoice) return undefined;
@@ -11893,7 +11924,7 @@ function join(
           a.span.end > successor.sourceRange.end)) return undefined;
     }
     const completed = weekdayPair
-      ? completeWeekdayPositions(predecessor, weekdaySuccessor, context)
+      ? completeWeekdayPositions(predecessor, weekdaySuccessor, context, connector)
       : completeConjunctiveEventHeads(predecessor, rightMembers[0], connector, context);
     if (completed) { predecessor = completed.left; rightMembers[0] = completed.right; }
   }
