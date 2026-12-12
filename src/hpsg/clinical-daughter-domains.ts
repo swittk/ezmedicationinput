@@ -702,14 +702,16 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     // A closed rival needs at least as many consumed tokens. A span
     // missing the first or last member can cover at most the greater
     // exterior length below. Require every token between those edges,
-    // even if a partial production bridged a gap elsewhere.
+    // even if a partial production bridged a gap elsewhere. A leading
+    // directive can govern the very first Action as its own nominal.
+    // A suffix that dropped that governor cannot certify independence.
     coversArguments(sign: HpsgSign): boolean {
       const count = sign.consumedTokenIndices.length;
       if (count <= Math.max(limit - members[0].end, members[members.length - 1].start) ||
-          sign.span.start > begin || sign.span.end < end) return false;
+          sign.span.start !== 0 || sign.span.end < end) return false;
       if (count === sign.span.end - sign.span.start) return true;
-      let remaining = end - begin;
-      for (const i of sign.consumedTokenIndices) if (i >= begin && i < end) remaining--;
+      let remaining = end;
+      for (const i of sign.consumedTokenIndices) if (i < end) remaining--;
       return remaining === 0;
     },
     adjacent: !!closed && relation === "adjacent",
