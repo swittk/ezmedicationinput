@@ -5178,11 +5178,19 @@ function buildActionFrame(
   if (earliestArgumentStart < span.start) {
     span = trimActionRange(input, { start: earliestArgumentStart, end: span.end }, offset);
   }
-  // A selected quantity owns its whole terminal unit lexeme, including a
-  // declared abbreviation period. Do not trim the frame inside that token.
-  if (span.end < lexicalSpan.end &&
-      args.some(arg => arg.quantity && arg.span?.end === lexicalSpan.end)) {
-    span.end = lexicalSpan.end;
+  // Keep the complete selected argument inside its governor. A unit
+  // abbreviation can own its period, and a delimited nominal can own
+  // its matching close. An exterior clause delimiter belongs outside.
+  if (span.end < lexicalSpan.end) {
+    const close = input[lexicalSpan.end - offset - 1];
+    const open = close === "}" ? "{" : close === "]" ? "[" : close === ")" ? "(" : undefined;
+    for (const arg of args) {
+      if (arg.span?.end !== lexicalSpan.end) continue;
+      if (arg.quantity || open && input[arg.span.start - offset] === open) {
+        span.end = lexicalSpan.end;
+        break;
+      }
+    }
   }
   // Optional procedural actions retain their lexical warning force. A
   // licensed affirmative administration takes the action's own force instead.
