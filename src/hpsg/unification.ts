@@ -5503,22 +5503,33 @@ function hasClinicalOperand(source: HpsgSynsem): boolean {
     valence.instructionSupports?.length);
 }
 
-/** A directional Event takes its own adjacent measure before it
- * can borrow an earlier offset. Only an unheaded Duration whose whole
- * nominal is a licensed offset competes for that position. */
+/** A directional Event selects its adjacent measure before it can
+ * attach as an unheaded Duration or to a non-directional MealState.
+ * Without that left Event, a bare measure remains unresolved. */
 function localEventMeasure(
   left: HpsgSynsem, right: HpsgSynsem, context: HpsgUnificationContext
 ): boolean {
   const tokens = context.sourceTokens, duration = right.valence.temporal?.durations?.[0];
-  if (!tokens || !duration || duration.kind !== "duration" || duration.introducer ||
-      duration.selectedScope || !left.cont.eventSelections) return false;
+  if (!tokens || !left.cont.eventSelections) return false;
+  const span = duration?.kind === "duration" && !duration.introducer && !duration.selectedScope
+    ? duration.sourceRange : undefined;
+  // ON introduces the state without taking a time displacement. A
+  // coordinated reading requires scope over its complete daughter list.
+  const first = right.cont.eventSelections?.[0];
+  const state = first?.kind === "complement" ? first.daughters[0] : undefined;
+  const measuredState = state?.quantity && (state.nominalRelation || state.argumentRelation) &&
+    state.nominal.argument?.role === AdviceArgumentRole.MealState &&
+    licensesTrailingEventOffset(state.quantity) ? state : undefined;
+  if (!span && !measuredState) return false;
   for (const event of left.cont.eventSelections) {
-    if (!event.timing || tokens[event.end]?.sourceStart !== duration.sourceRange.start) continue;
+    if (!event.timing) continue;
     const last = event.daughters[event.daughters.length - 1];
     if (!last.nominal.event || last.bare || last.quantity && last.quantity.next > last.start ||
         last.relation !== "before" && last.relation !== "after") continue;
+    if (measuredState?.start === event.end) return true;
+    if (!span || tokens[event.end]?.sourceStart !== span.start) continue;
     const local = eventOffsetQuantityAt({ tokens, options: context.options }, event.end);
-    if (local && tokens[local.next - 1].sourceEnd === duration.sourceRange.end &&
+    if (local && tokens[local.next - 1].sourceEnd === span.end &&
         licensesTrailingEventOffset(local)) return true;
   }
   return false;
@@ -5531,7 +5542,8 @@ export function unifySynsem(
   pendingConditionTargets?: readonly AdviceFrame[]
 ): HpsgSynsem | undefined {
   if (left.cont.utterance || right.cont.utterance) return undefined;
-  if (left.cont.eventSelections && right.valence.temporal?.durations && localEventMeasure(left, right, context))
+  if (left.cont.eventSelections && (right.valence.temporal?.durations || right.cont.eventSelections) &&
+      localEventMeasure(left, right, context))
     return undefined;
   let instructionCondition: HpsgSynsem["valence"]["instructionCondition"];
   let instructionConditionAntecedents: HpsgSynsem["valence"]["instructionConditionAntecedents"];
