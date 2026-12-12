@@ -5323,7 +5323,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         first.relation !== second.relation || a.span.end >= b.span.start ||
         equalStructuredValues(first.coding, second.coding) && first.conceptId === second.conceptId) continue;
     const left = tokenSpanForSource(context, a.span), right = tokenSpanForSource(context, b.span);
-    if (!left || !right || !left.start || right.start >= limit || left.end >= right.start) continue;
+    if (!left || !right || (joint && !left.start) || right.start >= limit || left.end >= right.start) continue;
     const terminals: HpsgSign[] = [];
     let boundary = left.end;
     // Follow the actual local Event daughters to the coordinating
@@ -5526,9 +5526,44 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     const choiceByOrigin = alternative && linkedOwners.length
       ? new Map(linkedOwners.map((branch, index) => [branch.frame, index]))
       : undefined;
+    if (!left.start) continue;
     if (!joint && entrance) {
       const connector = entrance;
       const support = independentSupportTime(context, starts, right.end, true);
+      const frontierEnd = support?.first ?? limit;
+      // With no separate Method observer, the last signed local port
+      // can close through its actual Event argument or a delimiter.
+      // This is the same incidence request without an external consumer.
+      let localTerminal = false;
+      if (!support) {
+        let next = right.end;
+        for (const { frame } of inventory) {
+          const owner = selectedActionOrigin(frame), argument = nominal(owner);
+          if (argument?.role !== first.role || argument.relation !== first.relation) continue;
+          const extent = tokenSpanForSource(context, owner.span);
+          if (extent && extent.end > next) next = extent.end;
+        }
+        const ends = (at: number) => at === limit || starts[at]?.some(({ sign }) =>
+          sign?.type === "connector-sign" && sign.span.end === limit &&
+          !sign.synsem.cont.coordinationMarker && !sign.synsem.valence.instructionCondition);
+        localTerminal = !!ends(next);
+        if (!localTerminal) for (const { sign } of starts[next] ?? []) {
+          if (sign?.span.start !== next || !ends(sign.span.end) || sign.synsem.head.dose ||
+              sign.synsem.head.method || sign.synsem.valence.instructionCondition ||
+              sign.synsem.nonlocal?.scopeRequirements?.length) continue;
+          const events = sign.synsem.cont.eventSelections;
+          if (events?.length === 1 && !events[0].owner && !events[0].condition &&
+              events[0].end === sign.span.end && (events[0].representation === "schedule" ||
+                events[0].representation === "instruction" && sign.synsem.cont.eventSyntax?.kind === "phrase" &&
+                events[0].daughters.length === 1 &&
+                (events[0].daughters[0].relation === "before" || events[0].daughters[0].relation === "after") &&
+                events[0].daughters[0].nominal.kind === "activity")) {
+            localTerminal = true;
+            break;
+          }
+        }
+      }
+      const signedExterior = !!support || localTerminal;
 
       // The actual connective chain before the first disjunction can
       // carry a selected choice, but cannot introduce its missing alias.
@@ -5539,9 +5574,9 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       // every later overt choice has a unique signed recipient extent.
       let latestChoiceEnd = choiceEnd;
       const branchEdges: { start: number; end: number }[] = [];
-      if (support && outerChoice && outerChoice.sign) {
+      if (signedExterior && outerChoice && outerChoice.sign) {
         branchEdges.push(outerChoice.sign.span);
-        for (let at = outerChoice.sign.span.end; latestChoiceEnd !== undefined && at < support.first; at++) {
+        for (let at = outerChoice.sign.span.end; latestChoiceEnd !== undefined && at < frontierEnd; at++) {
           let candidate: HpsgSign | undefined;
           for (const { sign } of starts[at] ?? []) {
             if (!sign || sign.type !== "connector-sign") continue;
@@ -5565,23 +5600,32 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
           latestChoiceEnd = tokenSpanForSource(context, actor!.span)?.end;
         }
       }
-      const localBranch = support && latestChoiceEnd !== undefined
-        ? signedBranchScopeFrontier(branchEdges, support.first) : undefined;
+      const localBranch = signedExterior && latestChoiceEnd !== undefined
+        ? signedBranchScopeFrontier(branchEdges, frontierEnd) : undefined;
 
       const entrances = new Map<number, HpsgSign>();
       const bodies = new Set<number>();
-      if (support) for (const link of [connector, marker, ...linkedOwners.map(owner => owner.marker)]) {
-        entrances.set(link.span.start, link);
-        bodies.add(link.span.end);
+      if (signedExterior) {
+        if (connector) {
+          entrances.set(connector.span.start, connector);
+          bodies.add(connector.span.end);
+        }
+        entrances.set(marker.span.start, marker);
+        bodies.add(marker.span.end);
+        for (const owner of linkedOwners) {
+          const link = owner.marker;
+          entrances.set(link.span.start, link);
+          bodies.add(link.span.end);
+        }
       }
       // A closed typed port records its own selected local Action, not
       // merely an occurrence of the Action in another recipient's payload.
-      const originPorts = support && latestChoiceEnd !== undefined ? new Set<AdviceFrame>() : undefined;
+      const originPorts = signedExterior && latestChoiceEnd !== undefined ? new Set<AdviceFrame>() : undefined;
       if (originPorts) for (const { frame } of inventory) {
         const selected = selectedActionOrigin(frame);
         const act = nominal(selected);
         if (act?.role === first.role && act.relation === first.relation &&
-            selected.span.start >= a.span.start && selected.span.end <= tokens[support!.first].sourceStart)
+            selected.span.start >= a.span.start && selected.span.end <= (tokens[frontierEnd]?.sourceStart ?? tokens[limit - 1].sourceEnd))
           originPorts.add(selected);
       }
       const incidence = originPorts && originPorts.size >= 2
@@ -5609,7 +5653,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         if (!extent) { extents.length = 0; break; }
         extents.push(extent);
       }
-      const nativePortSpan = support && signedPrefixSpanFrontier(limit, connector.span.end, support.first, extents);
+      const nativePortSpan = signedExterior ? signedPrefixSpanFrontier(limit, connector?.span.end ?? 0, frontierEnd, extents) : undefined;
       function choiceSupport(synsem: HpsgSynsem, withSupport: boolean): boolean {
         const body = synsem.cont.utterance;
         if (!body) return true;
@@ -5629,14 +5673,14 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         admits: (start: number, end: number) => (localBranch?.(start, end) || nativePortSpan?.(start, end) !== false) &&
           !support?.overlapsUnclosed(start, end),
         admitsMother(type: HpsgSign["type"], start: number, end: number, synsem: HpsgSynsem) {
-          if (!support) return true;
+          if (!signedExterior) return true;
           if (!projectsSignedPorts(synsem)) return false;
           if (localBranch?.(start, end)) return true;
-          if (!start && choiceEnd !== undefined && end >= choiceEnd && end < support.first &&
+          if (!start && choiceEnd !== undefined && end >= choiceEnd && end < frontierEnd &&
               type === "utterance-phrase") return recipientScope({ synsem }) && coordinatedPreparation({ synsem }, true) === 1;
-          const closedChoiceExtent = latestChoiceEnd !== undefined && end >= latestChoiceEnd && end < support.first;
-          if (!closedChoiceExtent && end !== limit && end !== support.first) return true;
-          const withSupport = end === limit;
+          const closedChoiceExtent = latestChoiceEnd !== undefined && end >= latestChoiceEnd && end < frontierEnd;
+          if (!closedChoiceExtent && end !== limit && end !== frontierEnd) return true;
+          const withSupport = !!support && end === limit;
           if (!start && type === "utterance-phrase")
             return recipientScope({ synsem }) && coordinatedPreparation({ synsem }, true) === (withSupport ? 2 : 1);
           if (bodies.has(start) && type === "utterance-phrase") return choiceSupport(synsem, withSupport);
@@ -5649,7 +5693,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
           return choiceSupport(synsem, withSupport);
         },
         admitsDaughters(left: HpsgSign, right: HpsgSign) {
-          if (!incident(left, right, connector) || support?.overlapsUnclosed(left.span.start, right.span.end)) return false;
+          if (connector && !incident(left, right, connector) || support?.overlapsUnclosed(left.span.start, right.span.end)) return false;
           if (support && right.span.end === limit && left.synsem.cont.utterance && !left.synsem.cont.utterance.pending) {
             const pending = right.synsem.cont.utterance?.pending;
             // An unconditional alternative projects its choice over its
@@ -5685,7 +5729,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         owns(root: HpsgSign) {
           // The established clinical comparator gives this maximum only
           // when the independently timed support remains its own member.
-          if (!recipientScope(root) || coordinatedPreparation(root, true) !== 2) return false;
+          if (!recipientScope(root) || coordinatedPreparation(root, true) !== (support ? 2 : 1)) return false;
           return !incidence || incidence.covers(root.synsem.cont.utterance!.members);
         }
       };
