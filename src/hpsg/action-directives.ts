@@ -787,7 +787,7 @@ function guardedReference(value: HpsgSynsem, origin: AdviceFrame): boolean {
   return false;
 }
 
-function isFollowUpAction(to: AdviceFrame): boolean {
+export function isFollowUpAction(to: AdviceFrame): boolean {
   if (to.predicate.semanticClass === "medical_advice") return true;
   if (to.predicate.semanticClass !== "communicate") return false;
   for (let i = 0; i < to.args.length; i++) {

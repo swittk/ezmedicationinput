@@ -5,7 +5,7 @@ import { frameActionDefinition } from "../instruction-graph-ownership";
 import { isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
 import { hasTokenWordClass, TokenWordClass } from "../lexer/meaning";
 import { clinicalDurationAt, normalizeTokenLower, sequenceConnectorEnd, guardConsequentPrefixAt, NON_OCULAR_DOSE_UNITS, OCULAR_ROUTE_CODES } from "./lexical-classes";
-import { closesDirectiveScope } from "./action-directives";
+import { closesDirectiveScope, isFollowUpAction } from "./action-directives";
 import type { HpsgInstructionRelationView } from "./native-relation-projection";
 import type { HpsgEventSelection } from "./event-constituents";
 import type { HpsgConditionFeature, HpsgScheduleConstraintDaughter } from "./signature";
@@ -2071,6 +2071,35 @@ export function independentlyGuardedConjunct(
   return false;
 }
 
+/** A complete calendar prohibition and an independent follow-up have
+ * distinct recipients. A trailing predicate on the follow-up cannot
+ * make the preceding prohibition conditional. An overt AND/OR retains
+ * its own coordination reading. */
+function calendarFollowUp(target: HpsgSynsem, end: number): boolean {
+  const clinical = target.cont.clinicalAdjunct, selected = clinical?.conditionTarget;
+  const actions = target.valence.instructionActions;
+  if (!selected || !actions || !target.valence.instructionWithholding ||
+      selected.members || selected.hasUnconsumedSource || selected.condition || selected.durationBounded ||
+      selected.allocationUnresolved || clinical?.condition || clinical?.calendarDayCondition || clinical?.unresolved ||
+      !(selected.excludedWeekdays?.length || selected.excludedDates?.length)) return false;
+  const current = selectedActionOccurrences(actions);
+  for (const withheld of target.valence.instructionWithholding) {
+    if (withheld.adviceOnly) continue;
+    const left = current.current(withheld.frame);
+    if (!left || !selected.sourceActionRanges?.some(r => r.start === left.span.start && r.end === left.span.end))
+      continue;
+    for (const after of actions) {
+      if (left.span.end > after.span.start || after.span.end !== end || !isFollowUpAction(after)) continue;
+      if (target.valence.instructionCoordinations?.some(edge => edge.implicit &&
+          current.current(edge.left) === left && current.current(edge.right) === after) ||
+          target.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then &&
+            edge.from.action && edge.to.action &&
+            current.current(edge.from.action) === left && current.current(edge.to.action) === after)) return true;
+    }
+  }
+  return false;
+}
+
 export function selectedInstructionCondition(
   conditionSign: HpsgSign, targetSign: HpsgSign,
   sourceText?: (start: number, end: number) => string, sourceTokens?: HpsgSign["tokens"],
@@ -2183,6 +2212,8 @@ export function selectedInstructionCondition(
       if (boundary.kind === AdviceRelation.Then && !boundary.implicit &&
           last.sourceEnd <= boundary.sourceRange.start && boundary.sourceRange.end <= daughter.sourceStart) return undefined;
   }
+  if (last.sourceEnd <= daughter.sourceStart && actions.length > 1 && daughter.predicate &&
+      !daughter.alternative && calendarFollowUp(targetSign.synsem, last.sourceEnd)) return undefined;
   // A later postfix predicate cannot widen over a closed earlier
   // coordinate. Close it on its own target before coordinating the two.
   if (last.sourceEnd <= daughter.sourceStart && actions.length > 1 &&
