@@ -7540,12 +7540,18 @@ function composeUtteranceDaughters(
           return indicated ? initial.head.schedule?.when?.[0] === EventTiming.Immediate && !!initial.head.dose?.unit
             : immediateBeforeRepeat(initial, prior.synsem, last, link.sourceRange.start);
         })) return undefined;
-        if (last && steps && prior.synsem.head.dose?.unit && (indicated || recurring || elapsedRepeatHead(last))) {
-          const owner = prior.synsem.head.dose.actionBinding;
+        // Without a stated interval the predicate must belong to
+        // a Repeat joined to the actual administration head. A sentence
+        // boundary alone supplies no conjunction between those actions.
+        const owner = prior.synsem.head.dose?.actionBinding;
+        const governed = last && owner && selectedActionLink(prior.synsem, owner.administration ?? owner.frame, last);
+        const guarded = last && governed?.coordination === "conjunction" && postposedRepeatGuard(prior.synsem, last);
+        if (last && steps && prior.synsem.head.dose?.unit &&
+            (indicated || recurring || elapsedRepeatHead(last) || guarded && guarded.sourceEnd <= link.sourceRange.start)) {
           const amount = !owner && !prior.synsem.head.method && prior.synsem.valence.temporal?.doseRanges?.[0];
           if (prior.synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
               (amount && amount.end <= last.span.start ||
-               owner && selectedActionLink(prior.synsem, owner.administration ?? owner.frame, last)?.coordination === "conjunction" ||
+               governed?.coordination === "conjunction" ||
                prior.synsem.cont.instructionRelations?.some(edge => edge.to.action &&
                  selectedActionOrigin(edge.to.action) === selectedActionOrigin(last)))) return undefined;
           // An independently dose-licensing Repeat can have a bound
@@ -7606,7 +7612,9 @@ function composeUtteranceDaughters(
         // A postposed condition on the Repeat cannot be shared back
         // onto the earlier administration, even if a separate measure
         // inside the condition was selected as a possible Dose.
-        if (prior.synsem.head.dose?.unit && !prior.choice && !successor.choice &&
+        if (prior.synsem.head.dose?.unit && (!prior.choice && !successor.choice ||
+            prior.synsem.head.dose.actionBinding && link.kind === "coordination" && link.implicit &&
+            action?.predicate.semanticClass === "repeat") &&
             (link.implicit || link.kind === "sequence" || conjoinedImmediate) && action) {
           if ((action.predicate.semanticClass === "repeat" || action.polarity === AdvicePolarity.Negate) &&
               local.valence.instructionConditionAntecedents?.some(guard => guard.prnReading &&
@@ -7637,6 +7645,21 @@ function composeUtteranceDaughters(
         const indicatedConjunct = conjoinedImmediate &&
           (local.valence.prn?.enabled && (local.valence.temporal?.independentCadence || local.valence.relativeInterval) ||
             selectedPrnRepeatTime(action));
+        // A predicate on a bare nominal cannot confer an independent
+        // administration on the same selected Repeat Object by inheriting
+        // the immediate dose's Method. Its own verbal reading takes scope.
+        if (action?.predicate.semanticClass === "repeat" && !localDose && local.head.dose &&
+            action.force === AdviceForce.Sequence && action.polarity !== AdvicePolarity.Negate &&
+            prior.synsem.head.dose?.actionBinding && link.kind === "coordination" && !link.condition &&
+            immediateMeasuredAntecedent(prior.synsem) &&
+            (!local.head.method || local.head.method.procedureHead ||
+             local.head.method.sourceRange && local.head.method.sourceRange.end <= action.span.start)) {
+          const object = action.args[0]?.span, range = local.valence.temporal?.doseRanges?.[0];
+          if (object && range && object.start === range.start && object.end === range.end &&
+              local.valence.instructionConditionAntecedents?.some(g => g.prnReading && !g.frames.length &&
+                g.targetStart === range.start && g.targetEnd === range.end && g.targetEnd <= g.sourceStart &&
+                (g.relation === AdviceRelation.If || g.relation === AdviceRelation.When))) return undefined;
+        }
         // A postposed predicate can first attach to the direct nominal
         // of a Repeat. Its provisional Dose cannot replace the action
         // and its own local alternatives in the completed branch.
