@@ -1660,9 +1660,10 @@ export function completeSelectedAdministrationNominal(
   synsem: HpsgSynsem, sourceText?: (start: number, end: number) => string, completePreparation = false
 ): HpsgSynsem {
   const { dose, method, route } = synsem.head, { prn, instructionActions: actions } = synsem.valence;
-  // A selected spatial Site can fill the entire open complement of this
-  // administration head. Keep the Site itself (including relation and target)
-  // as the daughter, and discharge only the provisional coextensive Object.
+  const binding = dose?.actionBinding, amount = binding?.argument, source = amount?.span;
+  // A spatial Site can exhaust a provisional Object by itself or with
+  // the same head's selected Amount. Every authored token must belong
+  // to these daughters. Retain independent products and qualifiers.
   const site = synsem.valence.site;
   if (site?.spatialRelation?.targetCoding && site.spatialRelation.relationCoding &&
       site.range && !site.actionOwner && site.attachmentClass !== "procedure" &&
@@ -1672,9 +1673,15 @@ export function completeSelectedAdministrationNominal(
       if (action.polarity === AdvicePolarity.Negate || action.force === AdviceForce.Warning ||
           action.force === AdviceForce.Caution || action.modality || !selectedActionOwnsMethod(action, method) ||
           intrinsicActionDirective(action)?.directObjectRole === AdviceArgumentRole.Object) continue;
-      const object = action.args.find(arg => arg.role === AdviceArgumentRole.Object &&
-        arg.span?.start === site.range!.start && arg.span.end === site.range!.end &&
-        !hasAdviceArgumentFacts(arg) && !arg.authoredPhrase && !arg.sourceId && !arg.sourceExtensions?.length);
+      const object = action.args.find(arg => {
+        if (arg.role !== AdviceArgumentRole.Object || arg.span?.end !== site.range!.end ||
+            arg.authoredPhrase || arg.sourceId || arg.sourceExtensions?.length) return false;
+        if (arg.span.start === site.range!.start) return !hasAdviceArgumentFacts(arg);
+        return !!sourceText && !!binding && !!amount && !!source && dose?.attachmentClass !== "procedure" &&
+          !site.administrationOwner && !site.destination && source.end <= site.range!.start &&
+          action.args.indexOf(amount) >= 0 && selectedActionOrigin(action) === selectedActionOrigin(binding.frame) &&
+          provisionalAmountObject(binding, arg) && !sourceText(source.end, site.range!.start).trim();
+      });
       if (!object) continue;
       const selected = actions.slice(), frame = selectActionArguments(action, [object]);
       selected[i] = frame;
@@ -1682,7 +1689,6 @@ export function completeSelectedAdministrationNominal(
         site: { ...site, actionOwner: frame, attachmentClass: "administration" } } }, method, frame, selected);
     }
   }
-  const binding = dose?.actionBinding, amount = binding?.argument, source = amount?.span;
   // A provisional measured Object can be exactly the selected Amount
   // plus Route. Keep independent products and every uncovered source token.
   const routeRange = route?.sourceRange;
