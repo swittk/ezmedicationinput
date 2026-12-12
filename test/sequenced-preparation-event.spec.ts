@@ -243,3 +243,20 @@ it.each([", ", "; ", ". ", " ", " then ", ", mix with water, then "])(
     }
   }
 );
+
+it.each([
+  ["rinse the face before use", "rinse the face before use"],
+  ["rinse the hands after use", "rinse the hands after use"],
+  ["rinse with water before use", "rinse with water before use"],
+  ["rinse in the mouth after use", "in the mouth"]
+])("keeps the selected complement next to the prepared procedure in %s", (procedure, expected) => {
+  const source = "Pour 2 mL into the palm " + procedure +
+    " and apply 1 g to the wound and apply 2 g to the scalp";
+  const parsed = parseSig(source, { locale: "en", siteCodeMap: {
+    wound: site("wound"), scalp: site("scalp"), face: site("face"), hands: site("hands")
+  } });
+  for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const input = JSON.parse(JSON.stringify(view));
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(expected);
+  }
+});
