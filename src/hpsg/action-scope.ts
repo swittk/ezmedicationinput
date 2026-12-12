@@ -23,6 +23,30 @@ export function selectedActionLink(synsem: HpsgSynsem, left: AdviceFrame, right:
   }
 }
 
+/** A complete affirmative Repeat with an elapsed complement. Its
+ * direct nominal may be a measured Amount or a procedure Object. */
+export function elapsedRepeatHead(first: AdviceFrame): boolean {
+  const args = first.args;
+  return first.predicate.semanticClass === "repeat" && first.polarity !== AdvicePolarity.Negate &&
+    (first.force === AdviceForce.Sequence || modalRepeat(first)) &&
+    (args.length === 1 || args.length === 2 && (repeatObject(args[0]) || args[0].role === AdviceArgumentRole.Amount)) &&
+    isElapsedRepeatReference(args[args.length - 1]);
+}
+
+/** The elapsed complement belongs to the first operand. A procedure
+ * selected by the other arm cannot turn it into a definite dose point. */
+export function elapsedRepeatAlternative(
+  synsem: HpsgSynsem, coordinationOwner: HpsgSynsem = synsem
+): AdviceFrame | undefined {
+  const actions = synsem.valence.instructionActions;
+  if (actions?.length !== 2) return;
+  const first = actions[0], other = actions[1];
+  if (elapsedRepeatHead(first) &&
+      selectedActionLink(coordinationOwner, first, other)?.coordination === "disjunction" &&
+      (synsem.head.method?.procedureHead || selectedActionAttachment(other, synsem.head.dose, synsem.head.method) === "procedure") &&
+      !other.args.some(arg => arg.role === AdviceArgumentRole.Amount)) return first;
+}
+
 /** A lexical Repeat may bind its own Amount without a separate
  * administration Method. The same occurrence owns its local modifiers. */
 export function measuredRepeatBinding(target: HpsgSynsem) {
@@ -429,10 +453,11 @@ export function selectedReviewOnlyFollowUp(
     const argument = cadence || scope && action.args.find(isCadenceArgument) || action.args[action.args.length - 1];
     if (!argument || !selectsRepeatDose(action, possibleAmount || !!scope?.head.dose, argument) ||
         !(isElapsedRepeatReference(argument) || (modal || scope) && isRepeatTime(argument))) continue;
-    // A local modal Repeat selects its antecedent without requiring
+    // A modal or locally disjoined Repeat selects its antecedent without
     // a sequencing relation. A choice of follow-ups does not make
     // the independent Immediate dose a member of that choice.
-    if (modal && synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
+    if (synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
+        (modal || elapsedRepeatAlternative(synsem) === action) &&
         (!primary || actions[0] === primary) && actions[primary ? 1 : 0] === action &&
         !synsem.valence.instructionCoordinations?.some(edge => edge.coordination === "disjunction" &&
           occurrences.current(edge.right) === action)) {
