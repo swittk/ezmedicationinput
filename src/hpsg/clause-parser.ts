@@ -1401,10 +1401,19 @@ function independentSuccessor(starts: LexicalBoundaries, link: HpsgSign,
  * following head is independent. Without an intervening marker it may
  * participate in a wider attachment once its selected arguments close. */
 function bindArgumentSuccessor(context: HpsgClauseContext, start: number, end: number,
-  origin: AdviceFrame, requiredEnd?: number): void {
+  origin: AdviceFrame, requiredEnd?: number, firstTime?: number, inside?: ReadonlyMap<number, number>): void {
   const bounds = context.clinicalCache.argumentSuccessors ??= new Map();
   const dependency = { origin, requiredEnd };
-  for (let i = start; i < end; i++) bounds.set(i, dependency);
+  let current = start;
+  if (inside && firstTime !== undefined) {
+    // The Amount and its optional Route require the local Method.
+    const measure = { origin, requiredEnd, localEnd: firstTime };
+    for (; current < firstTime; current++) bounds.set(current, measure);
+  }
+  for (; current < end; current++) {
+    const localEnd = inside?.get(current);
+    bounds.set(current, localEnd === undefined ? dependency : { origin, requiredEnd, localEnd });
+  }
 }
 
 /** Every reading of the delimiter reaches the same sequence edge. */
@@ -2083,8 +2092,13 @@ function bindTimedArgumentExtent(context: HpsgClauseContext, successor: HpsgSign
     if (amount && next.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.relation && arg.span) &&
         (native || !observableMaterialBinding(frame, next, starts))) {
       const requiredEnd = lastDay ? earliestArgumentEnd(context, starts, after, next) : undefined;
-      if (marker || requiredEnd !== undefined)
-        bindArgumentSuccessor(context, amount.span.start, end, origin, requiredEnd);
+      if (marker || requiredEnd !== undefined) {
+        // The ordinary chart and a complete measured member share the
+        // same selected Event daughters. A nominal inside a governed
+        // Time must meet its own head before it can take wider scope.
+        const times = measuredEventComplements(context, starts, frame, first, end, origin);
+        bindArgumentSuccessor(context, amount.span.start, end, origin, requiredEnd, first, times?.inside);
+      }
     } else if (native && !form && !route && !competing) {
       bindArgumentSuccessor(context, first, end, origin);
     }
@@ -8814,6 +8828,7 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
         (left.type === "site-sign" || left.type === "head-marker-phrase") &&
         measuredSiteInterior(context, left)) return undefined;
     const successor = context.clinicalCache.argumentSuccessors?.get(left.span.start);
+    if (successor?.localEnd !== undefined && right.span.end > successor.localEnd) return undefined;
     if (successor && right.synsem.valence.instructionActions?.length &&
         (successor.requiredEnd === undefined || right.span.end < successor.requiredEnd)) {
       for (const head of selectedDirectiveClosure(right).heads)
