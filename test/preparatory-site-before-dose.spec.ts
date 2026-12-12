@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
+import {
+  calculateTotalUnits, FhirPeriodUnit, getInstructionActionLocaleAdapter, importCanonicalCourse,
+  nextDueDoses, parseSig, registerInstructionActionLocaleAdapter
+} from "../src";
 
 it.each([
   ["Wash hands; instill 1 drop into the right eye each morning for 7 days", "right eye", "hands", 7, 1],
@@ -50,5 +53,29 @@ it.each([
     expect(members.map(m => [m.method?.text, m.target?.text, m.schedule?.recurrence?.anchors]))
       .toEqual([["Wash", "arm", earlier], ["Apply", "wound", ["HS"]]]);
     expect(members[0].syntax?.instructionGraph?.actions.map(a => a.predicate.lemma)).toEqual(["wash", "dry"]);
+  }
+});
+
+it("keeps hand preparation outside the eye-drop dose with a registered site provider", () => {
+  const adapter = getInstructionActionLocaleAdapter("en");
+  try {
+    registerInstructionActionLocaleAdapter({
+      ...adapter, bodySiteObject(features) { return adapter.bodySiteObject!(features); }
+    });
+    const parsed = parseSig("Wash hands, dry thoroughly and remove contact lenses; instill 2 drops into each eye every morning and at bedtime for 7 days");
+    const query = { orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC" };
+    for (const input of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+      const detached = JSON.parse(JSON.stringify(input));
+      const stages = importCanonicalCourse(detached).stages;
+      expect(stages).toHaveLength(1);
+      expect(stages[0].administrations).toHaveLength(1);
+      const member = stages[0].administrations[0];
+      expect(member.target?.text).toBe("both eyes");
+      expect(member.syntax?.instructionGraph?.actions.map(a => a.predicate.lemma)).toEqual(["wash", "dry", "remove"]);
+      expect(nextDueDoses(detached, { ...query, limit: 16 })).toHaveLength(14);
+      expect(calculateTotalUnits({ dosage: detached, ...query, durationValue: 10, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(56);
+    }
+  } finally {
+    registerInstructionActionLocaleAdapter(adapter);
   }
 });
