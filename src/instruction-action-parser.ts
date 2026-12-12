@@ -1182,6 +1182,12 @@ function timeArgumentsFromParts(
 ): AdviceArgument[] | undefined {
   // The endpoint of a complete clock interval is not an independent
   // destination or the Amount of an elided positive administration.
+  if (start > 0 && (relation === AdviceRelation.Before || relation === AdviceRelation.After)) {
+    const end = incompleteClockRangeAt({ tokens: parts, limit: endExclusive, options }, start - 1);
+    if (end && (!options?.instructionConceptMap ||
+        !resolveMedicationInstructionConcept(canonicalTokenRange(parts, start, end), options)))
+      return [authoredClockArgument(parts, start - 1, end, input, offset)];
+  }
   if (relation === AdviceRelation.On && start > 0 && CLOCK_LEAD_TOKENS.has(key(parts[start - 1]))) {
     const window = clockRangeAt(parts, start, endExclusive);
     if (window && (!options?.instructionConceptMap ||
@@ -3755,6 +3761,16 @@ function boundedClockDoseNominal(
     return { end: direct.end, object: direct.time };
   }
   if (first + 3 >= limit) return;
+  // The dose head selects its whole unresolved temporal complement.
+  // Neither end can supply a clock to a separate administration.
+  const following = incompleteClockRangeAt({ tokens: parts, limit, options }, first + 1);
+  if (following && resolveMedicationInstructionConcept(key(parts[first]), options)?.code === "medication-dose" &&
+      (!options?.instructionConceptMap || !resolveMedicationInstructionConcept(sourceFor(parts, start, following, input), options) &&
+       !resolveMedicationInstructionConcept(sourceFor(parts, first + 1, following, input), options))) {
+    return { end: following, object: { role: AdviceArgumentRole.Object, conceptId: "medication-dose",
+      text: sourceFor(parts, start, first + 1, input), span: rangeFor(parts, start, first + 1, offset) },
+      time: authoredClockArgument(parts, first + 1, following, input, offset) };
+  }
   const pending = incompleteClockRangeAt({ tokens: parts, limit, options }, first, first > start);
   if (pending && pending < limit && resolveMedicationInstructionConcept(key(parts[pending]), options)?.code === "medication-dose") {
     const end = pending + 1;

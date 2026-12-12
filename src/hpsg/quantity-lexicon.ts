@@ -2,12 +2,13 @@ import { LexKind, type LexToken } from "../lexer/token-types";
 import lexicalVocabulary from "./lexical-classes.json";
 import { SHORT_DECIMAL } from "../unicode-patterns";
 import type { Token } from "../parser-state";
-import type { CanonicalDoseRange, ParseOptions } from "../types";
+import { resolveActionRelationSurface } from "../relation-terminology";
+import { AdviceRelation, type CanonicalDoseRange, type ParseOptions } from "../types";
 import { normalizeUnit } from "../unit-lexicon";
 import { isMedicationAdministrationMethod, resolveMedicationAdministrationMethod } from "./method-lexicon";
 import type { HpsgSign, HpsgDimensionalQuantityTerm } from "./signature";
 import {
-  parseClockToken, parseClockAt, CLOCK_LEAD_TOKENS, MERIDIEM_TOKENS,
+  parseClockToken, parseClockAt, clockRangeAt, CLOCK_LEAD_TOKENS, MERIDIEM_TOKENS,
   DURATION_LEAD_TOKENS,
   quantityTokenAvailable, declaredDoseUnitAt, normalizeTokenLower, attachedNumberUnitAt, doseComparatorNumberAt, doseRangeNumberAt,
   additiveDoseNumberAt, fractionalDoseNumberAt, millionDoseNumberAt, compactMillionDoseNumber,
@@ -288,8 +289,24 @@ export function incompleteClockRangeAt(
   const word = normalizeTokenLower(tokens[start]);
   const frame = tokens[start].kind !== LexKind.Number &&
     lexicalVocabulary.clockWindowFrames.some(([head]) => head === word);
-  const left = start + (frame || CLOCK_LEAD_TOKENS.has(word) ? 1 : 0);
+  // BEFORE or AFTER with an interval has two Clock operands, but no
+  // selected reference point. Keep the whole qualifier unresolved.
+  const first = tokens[start + 1];
+  const relation = !frame && (first.kind === LexKind.Number || first.kind === LexKind.TimeLike) &&
+    resolveActionRelationSurface(word);
+  const relative = relation === AdviceRelation.Before || relation === AdviceRelation.After;
+  const left = start + (relative || frame || CLOCK_LEAD_TOKENS.has(word) ? 1 : 0);
   if (left + 2 >= limit || tokens[left].kind !== LexKind.Number && tokens[left].kind !== LexKind.TimeLike) return;
+  if (relative) {
+    const interval = clockRangeAt(tokens, left, limit, context.state?.consumed);
+    if (interval) {
+      const right = left + interval.left.tokens.length + 1;
+      if (tokens[left].kind === LexKind.Number && directDoseUnitAfter(context, left + 1) ||
+          tokens[right].kind === LexKind.Number && directDoseUnitAfter(context, right + 1)) return;
+      for (let i = start; i < interval.end; i++) if (!quantityTokenAvailable(context, i)) return;
+      return interval.end;
+    }
+  }
   const marker = normalizeTokenLower(tokens[left + 1]);
   // A dotted numeric operand before the link still has unresolved
   // meridiem when the terminal marker belongs only to the second clock.

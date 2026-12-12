@@ -74,7 +74,7 @@ import {
   doseRangeNumberAt,
   DURATION_LEAD_TOKENS,
   DURATION_ARGUMENT_LEAD_TOKENS,
-  parseClockAt, clockRangeAt,
+  parseClockAt, clockRangeAt, clockOperandStartBefore,
   NEXT_DAY_MODIFIERS,
   NEXT_DAY_HEADS,
   NEXT_DAY_PREPOSITIONS,
@@ -2733,6 +2733,9 @@ export function countAndDurationRule(): HpsgLexicalRule<HpsgClauseContext> {
       let independentInterval = false;
       if (measuredEventHead) {
         const next = duration.span.end;
+        const window = pendingClockRange(context, next);
+        if (window && !intervalOwned && !activityOwned && !medicationAmountAt(context, start))
+          return [unresolvedClockRange(context, start, window)];
         const own = clinicalDurationAt(context, next + 1, true);
         if (own && own.maximum === undefined && !own.comparator) {
           const relation = normalizeTokenLower(context.tokens[next]);
@@ -3059,6 +3062,11 @@ export function pendingClockEndpoint(context: HpsgClauseContext, start: number):
   if (start < 2) return false;
   const join = normalizeTokenLower(context.tokens[start - 1]);
   if (!RANGE_CONNECTORS.has(join) && !fixedLexicalClockWindowFrames.some(([, link]) => join === link)) return false;
+  const left = clockOperandStartBefore(context.tokens, start - 1, context.state.consumed);
+  if (left) {
+    const end = pendingClockRange(context, left - 1);
+    if (end && end > start) return true;
+  }
   if (pendingClockRange(context, start - 2) === start + 2) return true;
   if (context.tokens[start - 2].kind === LexKind.TimeLike)
     return pendingClockRange(context, start - 2) === start + 1;
@@ -3087,6 +3095,15 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (windowHead && (windowHead.kind === LexKind.Number || windowHead.kind === LexKind.TimeLike ||
         CLOCK_LEAD_TOKENS.has(windowHeadLower) ||
         CLOCK_WINDOW_HEADS.has(windowHeadLower))) {
+      if (windowHead.kind === LexKind.Number || windowHead.kind === LexKind.TimeLike) {
+        const prior = context.tokens[start - 1];
+        const relation = prior && resolveActionRelationSurface(normalizeTokenLower(prior));
+        if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
+          const end = pendingClockRange(context, start - 1);
+          if (end) return [unresolvedClockRange(context, start - 1, end)];
+        }
+        if (pendingClockEndpoint(context, start)) return [];
+      }
       const end = pendingClockRange(context, start);
       if (end) {
         const previous = context.tokens[start - 1];
@@ -3095,7 +3112,6 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
           return [];
         return [unresolvedClockRange(context, start, end)];
       }
-      if (windowHead.kind === LexKind.Number && pendingClockEndpoint(context, start)) return [];
     }
     if (windowHead && CLOCK_WINDOW_HEADS.has(windowHeadLower)) for (const [head, join] of fixedLexicalClockWindowFrames) {
       if (windowHeadLower !== head) continue;

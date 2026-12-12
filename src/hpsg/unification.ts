@@ -3974,6 +3974,24 @@ export function signedActionAmount(
   });
 }
 
+/** An explicit negative can carry the complete measured nominal
+ * directly. Its Amount and target must belong to that very occurrence.
+ * The cadence alone is still only an instruction. */
+function explicitMeasuredRestriction(s: HpsgSynsem, frame: AdviceFrame): boolean {
+  if (frame.polarity !== AdvicePolarity.Negate || frame.modality ||
+      !frame.args.some(isCadenceArgument) ||
+      !s.valence.instructionDirectives?.some(d => d.frame === frame && d.explicit && !d.dependent))
+    return false;
+  const member = s.valence.instructionWithholding?.find(d => d.frame === frame && !d.requiresNegation);
+  const dose = member?.target.dose;
+  if (!dose?.value || !dose.unit || dose.range || dose.defaulted || dose.comparator) return false;
+  const amount = frame.args.find(a => a.role === AdviceArgumentRole.Amount);
+  return amount?.quantity?.value === dose.value && amount.quantity.unit === dose.unit &&
+    frame.args.every(a => a === amount || isCadenceArgument(a) ||
+      !!member?.clockWindowRange && a.role === AdviceArgumentRole.Time &&
+      a.span?.start === member.clockWindowRange.start && a.span.end === member.clockWindowRange.end);
+}
+
 /** An unowned nominal Event carries its own Time argument. */
 export function signedEventTime(event: HpsgEventSelection): boolean {
   return event.representation === "schedule" && !event.owner && !event.administration &&
@@ -4101,14 +4119,17 @@ function selectedActionCalendarDaughters(
     // A complete but unresolved interval is a Time constituent.
     // Its literal instruction belongs with the selecting Action.
     const pending = schedule?.unresolvedClock;
-    const incomplete = pending && owner && calendarSign.type === "schedule-sign" &&
+    const pendingOwner = pending && (owner ?? target.valence.instructionActions?.find(frame =>
+      targetSign.span.end === calendarSign.span.start && frame.span.end === last.sourceEnd &&
+      explicitMeasuredRestriction(target, frame)));
+    const incomplete = pending && pendingOwner && calendarSign.type === "schedule-sign" &&
       !constraints?.length && !calendar.cont.coordinationMarker &&
       schedule.sourceRanges?.length === 1 && calendar.valence.instructions?.length === 1 &&
       calendarSign.tokens[0].sourceStart === pending.start &&
       calendarSign.tokens[calendarSign.tokens.length - 1].sourceEnd === pending.end &&
       Object.keys(schedule).every(key => key === "sourceRanges" || key === "unresolvedClock")
       ? pending : undefined;
-    const edge = course || window || incomplete ? owner : preposed ? head : schedule && Boolean(weekdays || schedule.boundsStart || schedule.boundsEnd ||
+    const edge = incomplete ? pendingOwner : course || window ? owner : preposed ? head : schedule && Boolean(weekdays || schedule.boundsStart || schedule.boundsEnd ||
       schedule.calendarEvents?.length || temporal?.clocks?.length || eventPoint) ? target.valence.instructionActions?.find(frame =>
       frame.polarity === AdvicePolarity.Negate
         ? (frame.span.end === last.sourceEnd || weekdays && last.eventAdjunctParticle &&
@@ -4565,8 +4586,8 @@ function selectedActionCalendarDaughters(
                 target: { ...value.target, timeOfDay: schedule!.timeOfDay!.slice() } }
               : bounded && window ? { ...value, frame, clockWindowRange: window.sourceRange,
                   target: { ...value.target, clockWindow: window.value.clockWindow } }
-              : incomplete && restricted && value.targetComplete && value.target.dose ?
-                { ...value, frame, clockWindowRange: incomplete,
+              : incomplete && restricted && value.target.dose && (value.targetComplete || pendingOwner !== owner) ?
+                { ...value, frame, clockWindowRange: incomplete, adviceOnly: undefined,
                   target: { ...value.target, incompleteClockWindow: true as const } }
               : measured === value ? { ...value, frame, adviceOnly: undefined,
                 ...(anchored ? { target: { ...value.target, timeOfDay: anchored.values.slice() } } : {}) }
@@ -5772,11 +5793,12 @@ function conflictingStandingClock(
     const { frame, target } = daughter;
     // A signed measured interval can conflict with an equal standing
     // Amount even if its cadence has no authored point times.
-    if (target.incompleteClockWindow && target.dose && daughter.targetComplete &&
+    if (target.incompleteClockWindow && target.dose &&
         !daughter.adviceOnly && !daughter.calendarAdviceOnly && !target.condition &&
         !target.excludedDates && !target.excludedWeekdays && !target.durationBounded &&
         !frame.modality && frame.polarity === AdvicePolarity.Negate &&
-        frame.span.start >= administration.span.end && signedActionAmount(warning, frame) &&
+        frame.span.start >= administration.span.end &&
+        (daughter.targetComplete && signedActionAmount(warning, frame) || explicitMeasuredRestriction(warning, frame)) &&
         sameScalarTargetDose(target.dose, owner.head.dose) === true)
       return { frame, target: { ...target, sourceActionRanges: [frame.span], allocationUnresolved: true } };
     if (!owner.head.schedule?.timeOfDay?.length) continue;
@@ -5793,7 +5815,9 @@ function conflictingStandingClock(
     // A selected but incomplete clock interval has no assignable slot.
     // Keep its actual warning on the measured administration without
     // inferring either a meridiem or a recurring omission.
-    if (frame.args.length === 1 && incompleteWithholdingWindow(daughter) &&
+    if (incompleteWithholdingWindow(daughter) && (frame.args.length === 1 ||
+        frame.args.length === 2 && frame.args.some(a =>
+          a.role === AdviceArgumentRole.Object && a.conceptId === "medication-dose")) &&
         !owner.head.dose.defaulted && owner.head.dose.attachmentClass !== "procedure")
       return { frame, target: { sourceActionRanges: [frame.span],
         incompleteClockWindow: true, allocationUnresolved: true } };
@@ -9179,7 +9203,8 @@ function procedureCalendarOperands(left: HpsgSynsem, right: HpsgSynsem): boolean
   const schedule = right.head.schedule;
   const clock = right.valence.temporal?.clocks?.length;
   const restriction = clock || schedule?.boundsStart || schedule?.boundsEnd || schedule?.calendarEvents?.length ||
-    schedule?.unresolvedClock && left.valence.instructionAmounts?.length ||
+    schedule?.unresolvedClock && (left.valence.instructionAmounts?.length ||
+      left.valence.instructionWithholding?.some(w => w.target.dose)) ||
     right.cont.eventSelections?.length === 1 && signedEventTime(right.cont.eventSelections[0]) ||
     right.valence.temporal?.durations?.[0]?.relation === AdviceRelation.For;
   const point = clock || right.valence.temporal?.eventAnchors?.[0]?.bare;
