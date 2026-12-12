@@ -14,6 +14,7 @@
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
 import { additionalInstructionHasAdministrationAmount } from "../advice";
 import { codingSystemWithSnomedDefault } from "../snomed";
+import { AdviceArgumentRole, AdviceRelation } from "../types";
 import type {
   BodySiteSpatialRelation,
   CanonicalClinicalAdjuncts,
@@ -33,6 +34,23 @@ import type {
   EventTiming as TimingEvent,
   FhirDayOfWeek as Weekday,
 } from "../types";
+
+/** Only clocks tied to the primary procedure can restrict its daily rounds.
+ * A relative clock on a separate instruction belongs to that instruction. */
+export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]):
+    { before?: string[]; after?: string[] } | undefined {
+  const primary = graph?.primaryOwnership?.administrationActionIndex;
+  const action = primary !== undefined && graph?.actions[primary];
+  if (!action) return undefined;
+  let before: string[] | undefined, after: string[] | undefined;
+  for (const arg of action.args) {
+    if (arg.role !== AdviceArgumentRole.Time || !arg.normalized ||
+        !/^\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/u.test(arg.normalized)) continue;
+    if (arg.relation === AdviceRelation.Before) (before ??= []).push(arg.normalized);
+    else if (arg.relation === AdviceRelation.After) (after ??= []).push(arg.normalized);
+  }
+  return before || after ? { before, after } : undefined;
+}
 
 /** Shared clinical measurements are not a wire-format Quantity. Additional
  * coding metadata is preserved for exact export, but execution uses only the

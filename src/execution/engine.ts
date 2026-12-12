@@ -53,6 +53,7 @@ import {
   recurrenceMonthDays as getTimingMonthDays,
   recurrenceCap as getTimingOccurrenceCap,
   administrationCycleDays as getCycleDayConstraint,
+  primaryRoundLimits,
   recurrenceClockWindow as getTimingClockWindow,
   recurrenceEventWindow as getTimingEventWindow,
 } from "../canonical/course";
@@ -84,7 +85,6 @@ import type {
   NextDueDoseOptions,
   TotalUnitsResult,
 } from "../types";
-import { AdviceArgumentRole, AdviceRelation } from "../types";
 import { arrayIncludes } from "../utils/array";
 import { convertValue, convertQuantityValue, getQuantityComparisonUnit, normalizeQuantityCapUnit, getBaseUnitFactor, getUnitCategory } from "../utils/units";
 import { parseStrengthIntoRatio } from "../utils/strength";
@@ -1525,20 +1525,11 @@ function canFallbackToCadence(
  * A single boundary applies throughout. Repeated boundaries with the same
  * relation pair in chronological order with their respective rounds. */
 function checkAdministrationRounds(dosage: CanonicalAdministration, clocks: readonly string[]): void {
-  const graph = dosage.syntax?.instructionGraph;
-  const primary = graph?.primaryOwnership?.administrationActionIndex;
-  if (primary === undefined || !graph || !clocks.length) return;
-  const action = graph.actions[primary];
-  let before: string[] | undefined, after: string[] | undefined;
-  for (const arg of action.args) {
-    if (arg.role !== AdviceArgumentRole.Time || !arg.normalized ||
-        !/^\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/u.test(arg.normalized)) continue;
-    if (arg.relation === AdviceRelation.Before) (before ??= []).push(normalizeClock(arg.normalized));
-    else if (arg.relation === AdviceRelation.After) (after ??= []).push(normalizeClock(arg.normalized));
-  }
-  if (!before && !after) return;
-  before?.sort();
-  after?.sort();
+  if (!clocks.length) return;
+  const limits = primaryRoundLimits(dosage.syntax?.instructionGraph);
+  if (!limits) return;
+  const before = limits.before?.map(time => normalizeClock(time)).sort();
+  const after = limits.after?.map(time => normalizeClock(time)).sort();
   for (let i = 0; i < clocks.length; i++) {
     const time = normalizeClock(clocks[i]);
     if (before && (before.length !== 1 && before.length !== clocks.length || time >= before[before.length === 1 ? 0 : i]) ||

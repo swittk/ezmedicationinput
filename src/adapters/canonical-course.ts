@@ -48,7 +48,7 @@ import type {
   FhirR6Extension,
   FormatOptions,
 } from "../types";
-import { administrationHasAmountFacts, canonicalChoiceSelected, isPreviousPhaseAnchor } from "../canonical/course";
+import { administrationHasAmountFacts, primaryRoundLimits, canonicalChoiceSelected, isPreviousPhaseAnchor } from "../canonical/course";
 import { convertQuantityValue, getQuantityComparisonUnit, getUnitComparisonCategory, quantityUnitIdentityCode, sameCodedQuantityUnit, sameConvertedQuantityValue } from "../utils/units";
 import type {
   CanonicalMeasure,
@@ -953,8 +953,7 @@ function baseAdministration(
     // Execution needs a timed primary action. Importing presentation
     // context here would also regenerate independent advice on projection.
     const syntax = deserializeCanonicalContext({ text: raw.text, extension: raw.extension });
-    if (syntax.instructionGraph?.primaryOwnership?.administrationActionIndex !== undefined)
-      output.syntax = syntax;
+    if (primaryRoundLimits(syntax.instructionGraph)) output.syntax = syntax;
   }
   const graph = output.syntax?.instructionGraph;
   if (format === "r5" && sourceTextVerified === false && !amounts?.length && graph && !graph.primaryAdministrationSpan) {
