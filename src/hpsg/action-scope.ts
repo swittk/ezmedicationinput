@@ -75,13 +75,14 @@ export function procedureOperand(s: HpsgSynsem, other: AdviceFrame): boolean {
 }
 
 /** A lexical Repeat may bind its own Amount without a separate
- * administration Method. The same occurrence owns its local modifiers. */
+ * administration Method. A point or Activity can precede Amount in
+ * valence order. Follow the selected argument by identity. */
 export function measuredRepeatBinding(target: HpsgSynsem) {
   const binding = target.head.dose?.actionBinding;
   if (!binding || binding.administration) return;
   const action = binding.frame;
   if (action.force === AdviceForce.Sequence && action.polarity !== AdvicePolarity.Negate &&
-      action.predicate.semanticClass === "repeat" && action.args[0] === binding.argument) return binding;
+      action.predicate.semanticClass === "repeat" && action.args.indexOf(binding.argument) >= 0) return binding;
 }
 
 /** An independently dose-defining Repeat can carry its own indicated

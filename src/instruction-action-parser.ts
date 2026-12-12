@@ -7085,14 +7085,17 @@ export function instructionActionLexicalCandidates(
       if (definition.semanticClass === "repeat") {
         const lower = key(parts[index]);
         if (!PRN_STANDALONE_REASON_LEADS.has(lower) && isExplicitPrnClauseLead(parts, index)) {
-          if (repeatIntervalEnd === index) {
+          // A dose-licensing Repeat may already have completed its
+          // measured nominal. PRN cannot extend that same Amount.
+          if (repeatIntervalEnd === index || measured?.unit && definition.definesDose &&
+              measured.end === index && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
             end = index;
             break;
           }
           // A selected clock or event closes the same valence as
           // an elapsed interval. Its following PRN is a separate
           // daughter, outside the point and the direct nominal.
-          if (index > argumentStart && !definition.definesDose &&
+          if (index > argumentStart && (!definition.definesDose || measured?.unit) &&
               !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
             const complete = buildActionFrame(parts, start, index, argumentStart, sourceText, 0, 0,
               options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
