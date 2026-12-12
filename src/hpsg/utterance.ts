@@ -1727,6 +1727,11 @@ function temporalChoiceSynsem(
     // Every retained group member must select a real measured Action.
     // Reject that dependency before traversing its alternative histories.
     if (!temporalChoiceOwner(first) || !temporalChoiceOwner(second)) continue;
+    // Disjunctive time cannot merge two separately authored Actions.
+    // Any retained group would later compare these same actual owners.
+    const l = first.synsem.valence.instructionActions![0];
+    const r = second.synsem.valence.instructionActions![0];
+    if (selectedActionOrigin(l) !== selectedActionOrigin(r)) continue;
     const connector = connectiveSigns.get(link);
     if (connector?.synsem.cont.coordinationMarker?.coordination !== "disjunction") continue;
     for (let choice = first.choice; choice; choice = choice.nested) {
@@ -5480,7 +5485,7 @@ function linkedCalendarScope(value: HpsgUtterance, adjunct: HpsgSign): HpsgUtter
 type DelimiterRule = `hpsg.cx.utterance.${string}`;
 
 interface SelectedDaughter {
-  operation: "scope" | DelimiterRule | "reference" | "recipient";
+  operation: "scope" | DelimiterRule | "reference" | "recipient" | "terminal-source";
   flags: number;
   revision: number;
   sign: HpsgSign | undefined;
@@ -13671,7 +13676,110 @@ function scheduledProcedureRecipient(
     fs: { ...phrase.fs, features: { ...phrase.fs.features, SYNSEM: synsemFeatureStructure(selected) } } };
 }
 
+interface SharedGuardFactor {
+  value: HpsgUtterance;
+  parent: number[];
+  revision: number;
+}
+interface GuardFactors {
+  ids: WeakMap<object, number>;
+  count: number;
+  results: Map<string, SharedGuardFactor>;
+}
+const guardFactors = new WeakMap<HpsgClauseContext, GuardFactors>();
+function guardOperandIdentity(cache: GuardFactors, value: object | undefined): number {
+  if (!value) return 0;
+  let id = cache.ids.get(value);
+  if (!id) cache.ids.set(value, id = ++cache.count);
+  return id;
+}
+
+/** Factor a terminal clinical adjunct on its selected recipient inputs.
+ * The independent anatomical selector reads original Amount, Site, scope
+ * and source evidence, but no alternative group's alias. The aliases stay
+ * on the original distinct native derivations and are reattached below. */
+function terminalScopeFactor(phrase: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext) {
+  const body = phrase.synsem.cont.utterance, s = adjunct.synsem, clinical = s.cont.clinicalAdjunct;
+  const target = clinical?.conditionTarget, selectedScope = s.cont.scopedAdministrations?.[0];
+  if (!body || body.pending || body.adjuncts || body.mealPattern || body.members.length < 2 ||
+      phrase.span.start || phrase.span.end !== adjunct.span.start || adjunct.span.end + 1 < context.limit ||
+      adjunct.type !== "utterance-adjunct-phrase" || !clinical?.condition || !target?.site ||
+      !onlyDefinedFields(target, ["site", "sourceActionRanges"]) || target.sourceActionRanges?.length !== 1 ||
+      s.head.dose || s.head.method || s.head.schedule || s.valence.instructionCondition || s.valence.prn ||
+      s.valence.temporal || s.cont.eventSelections?.length || s.cont.coordinationMarker ||
+      s.nonlocal?.scopeRequirements?.length || !selectedScope || s.cont.scopedAdministrations?.length !== 1 ||
+      selectedScope.condition.boundWithholdingActions?.length !== 1 ||
+      !canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
+  let cache = guardFactors.get(context);
+  if (!cache) guardFactors.set(context, cache = { ids: new WeakMap(), count: 0, results: new Map() });
+  const original = new Map<AdviceArgument, number>();
+  let key = guardOperandIdentity(cache, adjunct) + ":" + (body.kind ?? "");
+  for (let index = 0; index < body.members.length; index++) {
+    const member = body.members[index], sign = memberSigns.get(member);
+    const n = member.synsem, amount = n.head.dose?.actionBinding?.argument;
+    if (!sign || sign.synsem !== n || member.authored === false ||
+        !onlyDefinedFields(member, ["synsem", "sourceRange", "phase", "authored", "administrationGroup", "choice"]) ||
+        !amount || original.has(amount) || !n.valence.site?.range || member.daughters || member.daughterLinks ||
+        member.allowance || n.valence.prn || n.valence.instructionCondition || n.valence.instructionConditionAntecedents?.length ||
+        n.valence.instructionReferences?.length || n.cont.clinicalAdjunct || n.cont.scopeClosed || n.cont.guard ||
+        n.cont.eventSelections?.length || n.cont.scopedAdministrations?.length || n.nonlocal?.scopeRequirements?.length)
+      return;
+    original.set(amount, index);
+    key += "/" + guardOperandIdentity(cache, sign) + ":" + member.phase + ":" + member.sourceRange.start +
+      ":" + member.sourceRange.end + ":" + (member.administrationGroup ?? "") + ":" + Number(!!member.choice) + ":" + Number(member.authored === true);
+  }
+  for (const link of body.links) {
+    if (!onlyDefinedFields(link, ["kind", "from", "to", "sourceRange", "implicit", "phaseBoundary"]) ||
+        link.implicit || link.condition || link.phaseBoundary || link.recipientDomain || link.cadenceDonor !== undefined ||
+        link.replacedPosition || link.prnAmountEllipsis ||
+        link.kind !== "coordination" && link.kind !== "alternative") return;
+    const marker = connectiveSigns.get(link);
+    if (!marker) return;
+    key += ";" + guardOperandIdentity(cache, marker) + ":" + link.from + ":" + link.to + ":" +
+      link.kind + ":" + link.sourceRange.start + ":" + link.sourceRange.end;
+  }
+  return { cache, key, body, original };
+}
+
 function extend(
+  phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext,
+  scope: typeof composeAdjunct
+): HpsgUtterance | undefined {
+  const factor = headSide === "left" && scope === composeSharedAdjunct &&
+    terminalScopeFactor(phrase, adjunct, context);
+  if (!factor) return extendCore(phrase, adjunct, headSide, context, scope);
+  const saved = factor.cache.results.get(factor.key);
+  if (saved?.revision === providerRevision) {
+    const members = new Array<HpsgUtteranceMember>(saved.value.members.length);
+    for (let i = 0; i < members.length; i++) {
+      const native = saved.value.members[i], choice = factor.body.members[saved.parent[i]].choice;
+      if (native.choice === choice) members[i] = native;
+      else {
+        const member = { ...native, choice };
+        memberSigns.set(member, memberSigns.get(native)!);
+        members[i] = member;
+      }
+    }
+    return { ...saved.value, members };
+  }
+  const revision = providerRevision, reads = providerReads;
+  const value = extendCore(phrase, adjunct, headSide, context, scope);
+  if (!value || value.pending || revision !== providerRevision || reads !== providerReads) return value;
+  const parent: number[] = [];
+  for (const member of value.members) {
+    const amount = member.synsem.head.dose?.actionBinding?.argument;
+    const index = amount && factor.original.get(amount);
+    // Do not reuse derivations that reshape the selected scope or
+    // change a choice interface while materializing their daughters.
+    if (index === undefined || member.choice !== factor.body.members[index].choice ||
+        member.daughters?.length || !memberSigns.get(member)) return value;
+    parent.push(index);
+  }
+  factor.cache.results.set(factor.key, { value, parent, revision });
+  return value;
+}
+
+function extendCore(
   phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext,
   scope: typeof composeAdjunct
 ): HpsgUtterance | undefined {
@@ -14568,16 +14676,18 @@ function closedTerminalInstruction(sign: HpsgSign): boolean {
 }
 /** The selected terminal delimiter closes the last authored constituent's source. */
 function closeTerminalSource(
-  members: readonly HpsgUtteranceMember[], terminal: HpsgSign
+  members: readonly HpsgUtteranceMember[], terminal: HpsgSign, context: HpsgClauseContext
 ): readonly HpsgUtteranceMember[] | undefined {
   let index = members.length - 1;
   while (index >= 0 && members[index].authored === false) index--;
   if (index < 0) return members;
   const prior = members[index];
-  const selected = clauseMother(memberSigns.get(prior)!, terminal, prior.synsem,
-    "hpsg.cx.utterance.terminal-delimiter");
+  const source = memberSigns.get(prior)!;
+  const attach = () => clauseMother(source, terminal, prior.synsem, "hpsg.cx.utterance.terminal-delimiter");
+  const selected = source.synsem === prior.synsem
+    ? selectedDaughter(context, source, terminal, "terminal-source", 0, attach) : attach();
   if (!selected) return undefined;
-  const daughters = prior.daughters && closeTerminalSource(prior.daughters, terminal);
+  const daughters = prior.daughters && closeTerminalSource(prior.daughters, terminal, context);
   if (prior.daughters && !daughters) return undefined;
   const member: HpsgUtteranceMember = Object.assign({}, prior, {
     sourceRange: { start: prior.sourceRange.start, end: sourceRange(terminal).end }
@@ -16337,7 +16447,7 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
     if (alternatives) return makeMother(left, right, alternatives, context, this.id, acceptMother);
     if ((left.synsem.cont.utterance || administration(left) || closedTerminalInstruction(left)) &&
         right.span.end === context.limit && terminalDelimiter(right)) {
-      const value = utterance(left), members = closeTerminalSource(value.members, right);
+      const value = utterance(left), members = closeTerminalSource(value.members, right, context);
       const selected = members && composeUtteranceDaughters(Object.assign({}, value, { members }), context,
         left.span.start === 0);
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
