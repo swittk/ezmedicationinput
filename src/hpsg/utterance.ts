@@ -35,7 +35,7 @@ import { preparationDayChoice, ownsProcedureIndication, selectLocalActionAdjunct
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
 import { coordinatedClockHead, selectedActionLink, elapsedRepeatHead, pendingRepeatCadence, timedNominalRepeat, measuredPrnRepeatCadence, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
-import { isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
+import { sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedNextDayEventCount, selectedRelativePhaseInterval } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
@@ -6035,6 +6035,17 @@ function disjointChoiceWeekdays(target: SelectedCalendarTarget, member: HpsgUtte
     !days.some(day => target.excludedWeekdays!.indexOf(day) >= 0));
 }
 
+function separateMeasuredAmounts(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
+  const first = doseSource(memberSigns.get(left)!), second = doseSource(memberSigns.get(right)!);
+  return !!first && !!second && first.end <= second.start;
+}
+
+function simpleNamedPosition(target: SelectedCalendarTarget): boolean {
+  return !!target.when?.length && singleClockTargetDomain(target) &&
+    !target.dose && !target.site && !target.members && !target.quantifier && !target.hasUnconsumedSource &&
+    !target.excludedWeekdays?.length && !target.excludedDates?.length;
+}
+
 function eventCalendarTargetMatches(
   target: SelectedCalendarTarget, member: HpsgUtteranceMember, pair: boolean, adjunct?: HpsgSynsem,
   schedule: HpsgScheduleFeature | undefined = member.synsem.head.schedule
@@ -10533,6 +10544,32 @@ function join(
   if (boundary?.implicit && boundary.coordination === "conjunction" && boundary.sourceRange &&
       hasUnresolvedWarningBoundary(prior.synsem, next.synsem, boundary.sourceRange)) return undefined;
   const occurrence = next.synsem.head.dose, administered = prior.synsem.head.dose;
+  if (occurrence && administered && !occurrence.actionBinding && !next.synsem.head.method &&
+      !connective.condition && prior.synsem.cont.eventSelections?.length === 2 &&
+      sharedDaypartMeal(prior.synsem.cont.eventSelections) && separateMeasuredAmounts(prior, next))
+    return undefined;
+  // A With selected by the first measured head cannot be fronted
+  // on a following bare Amount across the same implicit boundary.
+  if (occurrence && administered?.actionBinding && connective.implicit && !connective.condition &&
+      !occurrence.actionBinding && !next.synsem.head.method && prior.synsem.cont.eventSelections?.length) {
+    const before = next.synsem.cont.eventSelections?.[0], binding = administered.actionBinding;
+    if (before && !before.owner && before.daughters.length === 1 && before.daughters[0].relation === "with" &&
+        binding.frame.args.indexOf(binding.argument) >= 0) {
+      const amount = doseSource(memberSigns.get(next)!);
+      if (amount && before.source.end <= amount.start && binding.frame.args.some(arg =>
+          arg.relation === AdviceRelation.With && eventNominalArgument(arg, before, context))) return undefined;
+    }
+  }
+  // A named position on an open conjunct cannot close unresolved on
+  // that conjunct if its other measured operand supplies the position.
+  const pendingTarget = next.synsem.cont.clinicalAdjunct?.conditionTarget;
+  if (pendingTarget?.allocationUnresolved && occurrence && administered && connective.kind === "coordination" &&
+      separateMeasuredAmounts(prior, next) &&
+      !connective.condition && !prior.choice && !next.choice &&
+      simpleNamedPosition(pendingTarget) &&
+      prior.synsem.head.schedule?.when?.length === 1 && next.synsem.head.schedule?.when?.length === 1 &&
+      pendingTarget.when!.indexOf(prior.synsem.head.schedule.when[0]) >= 0 &&
+      pendingTarget.when!.indexOf(next.synsem.head.schedule.when[0]) < 0) return undefined;
   // Two implicit delimiters can separate measured administrations. A
   // prohibition can select an Amount without publishing a positive Dose.
   // A preparatory action alone has no such independent medication head.
@@ -12503,6 +12540,28 @@ function extend(
   if (earlier !== undefined && measuredOwner === undefined) {
     measuredOwner = earlier;
     deferredPosition = true;
+  }
+  const position = conditionalTargets?.length === 1 ? conditionalTargets[0] : undefined;
+  if (!choice && position && !value.pending && measuredOwner === undefined &&
+      headSide === "left" && distribute && entirePhrase && singleAction &&
+      simpleNamedPosition(position) && value.members.length > 1 &&
+      value.links.every(link => !link.condition && (link.kind === "coordination" ||
+        link.kind === "independent" && link.implicit))) {
+    // An omitted Method can carry a new Amount across punctuation.
+    // Only the same authored Method may supply an earlier position.
+    const method = value.members[0].synsem.head.method?.sourceRange;
+    let match: number | undefined;
+    for (let i = 0; i < value.members.length; i++) {
+      const item = value.members[i], head = item.synsem.head;
+      if (!method || head.method?.sourceRange?.start !== method.start || head.method.sourceRange.end !== method.end ||
+          item.choice || item.allowance || !head.dose || head.schedule?.duration ||
+          i && !separateMeasuredAmounts(value.members[i - 1], item) ||
+          head.schedule?.when?.length !== 1 || head.schedule.timeOfDay?.length) { match = undefined; break; }
+      if (!eventCalendarTargetMatches(position, item, false, adjunct.synsem)) continue;
+      if (match !== undefined) { match = undefined; break; }
+      match = i;
+    }
+    if (match !== undefined) measuredOwner = match;
   }
   if (measuredOwner !== undefined) domainStart = domainEnd = measuredOwner;
   let targetHasBoth = false;

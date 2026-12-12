@@ -5055,10 +5055,12 @@ function appendFrameTemporalTail(
   return { semanticEnd, temporalIndex, temporalRelation, nextTimes, courseCompanion };
 }
 
-// A configured Repeat Object may contain relation, timing or PRN words.
+// A registered argument may contain relation, timing or PRN words.
+// For a selected role keep the longest match. Otherwise any match protects the nominal.
 // Only a following daughter can introduce an independent adjunct. Follow
 // the provider's lexical prefixes, including contiguous Thai surfaces.
-function repeatObjectEnd(parts: Lexeme[], start: number, limit: number, input: string, options?: ParseOptions): number {
+function registeredArgumentEnd(parts: Lexeme[], start: number, limit: number, input: string,
+  options?: ParseOptions, role?: AdviceArgumentRole): number {
   let end = start;
   if (!options?.instructionConceptMap) return end;
   for (let cursor = start + 1; cursor <= limit; cursor++) {
@@ -5067,9 +5069,9 @@ function repeatObjectEnd(parts: Lexeme[], start: number, limit: number, input: s
     const raw = registeredConceptSurfaceState(text, options);
     const normalized = text === canonical ? raw : registeredConceptSurfaceState(canonical, options);
     if (!raw && !normalized) break;
-    if ((raw === 2 || normalized === 2) &&
-        resolveMedicationInstructionConcept(raw === 2 ? text : canonical, options)?.role === AdviceArgumentRole.Object)
-      end = cursor;
+    if (raw !== 2 && normalized !== 2) continue;
+    if (!role) return cursor;
+    if (resolveMedicationInstructionConcept(raw === 2 ? text : canonical, options)?.role === role) end = cursor;
   }
   return end;
 }
@@ -5110,7 +5112,7 @@ function buildActionFrame(
     isMedicationWithholdingHeadCandidate(definition, polarity === AdvicePolarity.Negate) ||
       definition.semanticClass === "repeat" && polarity !== AdvicePolarity.Negate ? {} : undefined;
   const relationStart = definition.semanticClass === "repeat"
-    ? repeatObjectEnd(parts, argumentStart, argumentLimit, input, options) : argumentStart;
+    ? registeredArgumentEnd(parts, argumentStart, argumentLimit, input, options, AdviceArgumentRole.Object) : argumentStart;
   const relIndex = relationIndex(parts, relationStart, argumentLimit, options, false,
     definition.argumentParser === "amount-material-destination", selectedDoseSlot);
   const rawRelation = relIndex >= 0
@@ -7048,6 +7050,7 @@ function preparedOffsetAt(
   return !resolveMedicationInstructionConcept(sourceFor(parts, mediumStart, measure.next, input), options);
 }
 
+
 /** Independent lexical head/argument candidates. There is no ordered program:
  * every recognized head remains available, and no candidate consumes, negates,
  * hides or completes another head. The chart owns those decisions. */
@@ -7125,7 +7128,7 @@ export function instructionActionLexicalCandidates(
     // An exact registered nominal is one lexical alternative even when one
     // of its words also names an action. Its complete provider meaning wins.
     const objectEnd = definition.semanticClass === "repeat"
-      ? repeatObjectEnd(parts, argumentStart, end, sourceText, options) : argumentStart;
+      ? registeredArgumentEnd(parts, argumentStart, end, sourceText, options, AdviceArgumentRole.Object) : argumentStart;
     const wholeNominal = argumentStart < end && (objectEnd === end ||
       resolveMedicationInstructionConcept(canonicalTokenRange(parts, argumentStart, end), options));
     // A coordinator cannot begin an unregistered direct nominal with no left
@@ -7169,6 +7172,7 @@ export function instructionActionLexicalCandidates(
     const governingRelation = !measured && start > 0 ? actionArgumentRelation(key(parts[start - 1])) : undefined;
     let activityRelationStart: number | undefined;
     let accompanimentRelationStart: number | undefined;
+    let measuredAccompaniment: { start: number; end: number; amount: number } | undefined;
     let mediumStart = incorporatesMedium(definition, parts, actionStart, argumentStart)
       ? argumentStart : undefined;
     let quantifiedActivity: ReturnType<typeof quantifiedWorkflowActivityAt>;
@@ -7418,6 +7422,20 @@ export function instructionActionLexicalCandidates(
           preparedOffsetAt(parts, accompanimentRelationStart! + 1, index, end, sourceText, options))) {
         end = negativeObject && accompanimentRelationStart === primaryAmount!.end ? primaryAmount!.end : index - 1;
         break;
+      }
+      // Keep the complete nominal alongside a shorter accompaniment
+      // before an independently timed Amount. The same lexical head
+      // supplies its Amount and preceding Time to both readings.
+      if (!measuredAccompaniment && primaryAmount?.unit && accompanimentRelationStart !== undefined &&
+          EVERY_INTERVAL_TOKENS.has(key(parts[primaryAmount.end])) &&
+          accompanimentRelationStart > primaryAmount.end && index > accompanimentRelationStart + 1 &&
+          actionArgumentRelation(key(parts[accompanimentRelationStart])) === AdviceRelation.With &&
+          !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+        const joined = coordinationConnectorKind(key(parts[index])) === "conjunction" || LIST_SEPARATORS.has(key(parts[index]));
+        const right = medicationAmountAt({ tokens: parts, options, limit: end }, joined ? index + 1 : index);
+        if (right?.unit && right.end + 1 < end && EVERY_INTERVAL_TOKENS.has(key(parts[right.end])) &&
+            recurringEventTime(parts, primaryAmount.end, accompanimentRelationStart, sourceText, 0, options))
+          measuredAccompaniment = { start: accompanimentRelationStart + 1, end: index, amount: joined ? index + 1 : index };
       }
       // A complete accompaniment Event followed by a second measured dose
       // with its own governor closes the first head. The conjunction cannot
@@ -8211,6 +8229,27 @@ export function instructionActionLexicalCandidates(
     }
     if (measuredRepeat && measuredRepeat.frame.span.end < built.frame.span.end)
       candidates.push(measuredRepeat);
+    if (measuredAccompaniment && measuredAccompaniment.end < end) {
+      const { start: from, end: to } = measuredAccompaniment;
+      const { frame } = built, { args } = frame;
+      const event = args[0], whole = args[1], measure = args[args.length - 1];
+      if (event?.role === AdviceArgumentRole.Time && whole?.relation === AdviceRelation.With &&
+          whole.span?.start === parts[from].sourceStart && whole.span.end > parts[to - 1].sourceEnd &&
+          measure?.role === AdviceArgumentRole.Amount && measure.quantity?.unit &&
+          measure.span && event.span && measure.span.end <= event.span.start &&
+          registeredArgumentEnd(parts, from, end, sourceText, options) === from &&
+          registeredArgumentEnd(parts, measuredAccompaniment.amount, end, sourceText, options) === measuredAccompaniment.amount) {
+        const times = timeArgumentsFromParts(parts, from, to, sourceText, 0, whole.relation, to, options, false, true);
+        if (times?.length === 1 && times[0].role === AdviceArgumentRole.Time && times[0].normalized &&
+            times[0].span?.end === parts[to - 1].sourceEnd) {
+          const span = rangeFor(parts, start, to, 0);
+          const local = [event, times[0], measure];
+          candidates.push({ frame: { ...frame, span, args: local, sourceText: sourceText.slice(span.start, span.end),
+            relation: undefined, predicate: { ...frame.predicate,
+              semanticComponents: medicationInstructionActionSemanticComponentsForArgs(definition, local) } } });
+        }
+      }
+    }
     const opaqueObject = built.frame.args[0];
     // A measured head can close before a registered alternative marker
     // absorbed by an opaque Object. A typed relation (e.g. an Event lead)

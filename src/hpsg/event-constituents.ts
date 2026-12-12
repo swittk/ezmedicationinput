@@ -1800,6 +1800,29 @@ function combineEventLeftWithClinicalRight(
     return undefined;
 }
 
+function daypartNominal(daughter: HpsgEventComplement): boolean {
+  return !daughter.relation && !!daughter.nominal.event && !!mealAnchorForDaypart(daughter.nominal.event.timing);
+}
+
+function sharedMealRelation(daughter: HpsgEventComplement) {
+  if (daughter.nominal.event?.timing === EventTiming.Meal && daughter.relation && daughter.relation !== "without")
+    return daughter.relation;
+}
+
+/** Two adjacent selections on one measured conjunct must not
+ * publish separate doses for a daypart and its own meal relation. */
+export function sharedDaypartMeal(events: readonly HpsgEventSelection[]): boolean {
+  if (events.length !== 2) return false;
+  const [event, meal] = events;
+  if (event.kind !== "complement" || meal.kind !== "complement" ||
+      event.representation !== "schedule" || meal.representation !== "schedule" ||
+      event.daughters.length !== 1 || meal.daughters.length !== 1 ||
+      event.end !== meal.start || event.coordination || meal.coordination) return false;
+  const daypart = event.daughters[0], relation = meal.daughters[0];
+  return !!daypart.recurring && daypartNominal(daypart) && !daypart.quantity &&
+    !relation.quantity && !relation.recurring && !relation.cadence && !!sharedMealRelation(relation);
+}
+
 function combineEventNonHeadNominal(
   context: HpsgClauseContext,
   left: HpsgSign,
@@ -2040,16 +2063,15 @@ function combineEventNonHeadNominal(
       }
     }
     const dayparts = asComplements(l);
-    if (dayparts?.length && dayparts.every(daughter => !daughter.relation &&
-        daughter.nominal.event && mealAnchorForDaypart(daughter.nominal.event.timing))) {
+    if (dayparts?.length && dayparts.every(daypartNominal)) {
       if (r.kind === "nominal" && r.nominal.event && mealAnchorForDaypart(r.nominal.event.timing))
         return eventMother(context, acceptMother, left, right, "event-coordination-phrase", { kind: "phrase",
           selection: selection(context, left.span.start, right.span.end,
             [...dayparts, { start: r.nominal.start, end: r.nominal.end, nominal: r.nominal, connector: "" }],
             "coordination", "conjunction") });
       if (r.kind === "phrase" && r.selection.daughters.length === 1) {
-        const shared = r.selection.daughters[0], relation = shared.relation;
-        if (shared.nominal.event?.timing === EventTiming.Meal && relation && relation !== "without")
+        const relation = sharedMealRelation(r.selection.daughters[0]);
+        if (relation)
           return eventMother(context, acceptMother, left, right, "event-complement-phrase", { kind: "phrase",
             selection: selection(context, left.span.start, right.span.end, dayparts.map(daughter => ({
               ...daughter, relation, end: right.span.end,

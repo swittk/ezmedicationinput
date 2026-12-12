@@ -4292,6 +4292,19 @@ export function selectedActionEventsCompatible(
                 selected.span?.end === argument.span.end && selected.span.start <= argument.span.start) return false;
           }
         }
+        // An independently selected Time cannot reappear as the
+        // beginning of a longer unregistered measured material.
+        if (argument.role === AdviceArgumentRole.Time && argument.relation === AdviceRelation.With &&
+            argument.normalized && argument.span.end === selectedActionOrigin(action).span.end &&
+            event.source.end > argument.span.end && eventArguments?.length === 1) {
+          const candidate = eventArguments[0];
+          if (candidate.role === AdviceArgumentRole.Substance && candidate.relation === argument.relation &&
+              candidate.span?.start === argument.span.start && candidate.quantity?.unit &&
+              candidate.span.end > argument.span.end && event.kind === "complement" &&
+              daughters.length === 1 && daughters[0].nominal.specificity !== 4 &&
+              !candidate.components?.length && !candidate.sourceRelationCoding && !candidate.relationAlternatives?.length)
+            return false;
+        }
         const material = argument.role === "material" || argument.role === "substance" ||
           argument.role === "destination" && argument.relation === "with";
         const qualitativeAmount = argument.role === AdviceArgumentRole.Amount && !argument.quantity &&
