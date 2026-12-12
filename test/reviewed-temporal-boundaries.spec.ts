@@ -3873,6 +3873,69 @@ describe("FULL6302684421 appointment, restart and clock ownership", () => {
     expect({ input, options }).toStrictEqual(before);
   }
 
+  it("locates an independently dated meal before applying the administration delay", () => {
+    for (const delayMinutes of [-30, 30]) {
+      const visit: Member = { ...tablet(2), delayMinutes, schedule: {
+        explicitEvents: ["2027-01-04"], recurrence: { anchors: [Q628Event.Breakfast] }
+      } };
+      for (const input of forms({ kind: "course", stages: [
+        { administrations: [induction(false)] }, { administrations: [visit] }
+      ] })) verify(input, { ...utc, from: "2027-01-04T00:00:00Z", eventClock: { CM: "08:00" } },
+        [[delayMinutes > 0 ? "2027-01-04T08:30:00+00:00" : "2027-01-04T07:30:00+00:00", 2]], 1, 2);
+    }
+  });
+
+  it("retains the clock beside breakfast when computing a one-to-two daily maximum", () => {
+    const dose: Member = { ...tablet(1), schedule: { recurrence: { ...daily, frequencyMax: 2,
+      anchors: [Q628Event.Breakfast], clocks: ["20:00:00"] } } };
+    for (const dosage of forms({ kind: "course", stages: [{ administrations: [dose] }] })) {
+      const result = calculateTotalUnits({ ...utc, dosage, eventClock: { CM: "08:00" }, durationValue: 1, durationUnit: day });
+      expect(result).toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+  });
+
+  it("uses one authored afternoon clock for a single daily before-dinner position", () => {
+    for (const frequency of [1, 2]) {
+      const dose: Member = { ...tablet(1), schedule: { recurrence: { ...daily, frequency,
+        anchors: [Q628Event["Before Dinner"]], clocks: ["16:30:00"] } } };
+      for (const input of forms({ kind: "course", stages: [{ administrations: [dose] }] }))
+        verify(input, { ...utc, limit: 2 }, [["2027-01-02T16:30:00+00:00", 1],
+          [frequency === 1 ? "2027-01-03T16:30:00+00:00" : "2027-01-02T18:00:00+00:00", 1]], 1, frequency);
+    }
+  });
+
+  it("retains the coincident-dose warning for equal daily frequency endpoints", () => {
+    const dose: Member = { ...tablet(1), schedule: { recurrence: { ...daily, frequency: 2, frequencyMax: 2,
+      anchors: [Q628Event.Dinner], clocks: ["22:00:00"] } } };
+    for (const dosage of forms({ kind: "course", stages: [{ administrations: [dose] }] })) {
+      const result = calculateTotalUnits({ ...utc, dosage, eventClock: { CV: "22:00" }, durationValue: 1, durationUnit: day });
+      expect(result.totalUnits).toBe(1);
+      expect(result.explanation).toContain("Review the clocks");
+    }
+  });
+
+  it("resumes at an independent restart after a linked member closes inside a clipped phase", () => {
+    const end = { anchor: "treatment-start" as const, displacement: { value: 1, unit: day } };
+    const once = (value: number, clock: string): Member => ({ ...tablet(value),
+      schedule: { recurrence: { ...daily, count: 1, clocks: [clock] } } });
+    const members: Member[] = [
+      { ...tablet(1), sourceMember: 0, phasePredecessors: [], schedule: { recurrence: { ...daily,
+        clocks: ["08:00:00"], sharedCount: { groupId: "induction", count: 2 },
+        courseLength: { value: 1, unit: "d", comparator: "~" } } } },
+      { ...tablet(6), sourceMember: 1, phasePredecessors: [], phaseEnd: end, schedule: { recurrence: { ...daily,
+        clocks: ["10:00:00"], sharedCount: { groupId: "linked", count: 1 } } } },
+      { ...once(7, "14:00:00"), sourceMember: 2, phasePredecessors: [1], phaseEnd: end }
+    ];
+    for (const input of forms({ kind: "course", stages: [
+      { administrations: members }, { administrations: [once(4, "20:00:00")] },
+      { start: { anchor: "treatment-start", displacement: { value: 4, unit: day } }, administrations: [once(3, "10:00:00")] }
+    ] })) {
+      verify(input, utc, [["2027-01-02T08:00:00+00:00", 1], ["2027-01-02T10:00:00+00:00", 6],
+        ["2027-01-02T14:00:00+00:00", 7], ["2027-01-06T10:00:00+00:00", 3]], 6, 17);
+      verify(input, { ...utc, from: "2027-01-04T00:00:00Z" }, [["2027-01-06T10:00:00+00:00", 3]], 3, 3);
+    }
+  });
+
   it("I03 keeps January's precise appointment beside a later partial breakfast date", () => {
     const at = "2027-01-04T09:00:00Z", month = "2027-02";
     for (const explicitEvents of [[at, month], [month, at]]) {

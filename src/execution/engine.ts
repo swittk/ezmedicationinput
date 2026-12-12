@@ -3577,7 +3577,7 @@ function independentAppointmentOpening(
   // Resolve complete dates with their event clock alongside any timestamps.
   // An uncounted visit can use the admission floor without claiming that
   // a partial calendar date or an offset range located its first dose.
-  if (visitFloor && !displacement && (repeat?.anchors?.length || repeat?.clocks?.length) && !repeat.calendarWindow &&
+  if (visitFloor && (repeat?.anchors?.length || repeat?.clocks?.length) && !repeat.calendarWindow &&
       !member.asNeeded && !member.predicate && !member.choice && !member.choiceIssue &&
       !repeat.activityTiming?.length &&
       events.some(event => event.length <= 10) && events.some(event => event.length >= 10)) {
@@ -3585,10 +3585,15 @@ function independentAppointmentOpening(
     // the actual query bounds, including any shifts across midnight.
     if (resolvedEventOffsetMinutes(repeat) === null || events.some(event => event.length < 10))
       return { instant: visitFloor, clinicalOpeningKnown: false };
+    // Match the scalar event reader in nominal time. A positive delay is
+    // applied by the member window, while an advance can open it earlier.
+    const floor = displacement ? new Date(visitFloor.getTime() - displacement) : visitFloor;
     const first = exactTimingEventOccurrences(member, member.schedule!, repeat,
-      resolveExecutionConfig(options ?? {}, zone), visitFloor, null, null, zone, 1, 0, false, false,
+      resolveExecutionConfig(options ?? {}, zone), floor, null, null, zone, 1, 0, false, false,
       { possible: false, requireClock: true })?.[0];
-    return first ? { instant: new Date(occurrenceTime(first)), clinicalOpeningKnown: true } : null;
+    if (!first) return null;
+    const opening = new Date(occurrenceTime(first)).getTime() + Math.min(0, displacement);
+    return { instant: new Date(Math.max(visitFloor.getTime(), opening)), clinicalOpeningKnown: true };
   }
   const first = firstExplicitOpening(events, zone, Math.min(0, displacement), false,
     !repeat?.anchors?.length && !repeat?.activityTiming?.length, visitFloor);
@@ -4765,6 +4770,9 @@ function scheduleTreatmentRelativeCourse(
         else if (unresolvedCount) checkUnresolvedCompletion();
       };
       const scheduleMember = (member: ResolvedAdministrationWindow, memberIndex: number, resumed = false): void => {
+        // A released member has its own admission window. Include it in
+        // the phase's closing bound without scheduling it a second time.
+        if (resumed && canComplete) window.administrations.push(member);
         const key = rollingCycleKey(index, member.sourceIndex ?? memberIndex, member.administration.sourceMember);
         const trackCompletion = dependencies && member.administration.sourceMember !== undefined &&
           dependencies.waiting.has(member.administration.sourceMember);
@@ -4907,7 +4915,11 @@ function scheduleTreatmentRelativeCourse(
           const completeMember = (completion: AcceptedStageCompletion) => {
             if (waitingSupply) waitingSupply.pendingMembers--;
             if (quota.shared) quota.advance = undefined;
-            if (canComplete) finishMember(completion);
+            if (canComplete) {
+              if (resumed && (!member.endExclusive || completion.end < member.endExclusive))
+                member.endExclusive = completion.end;
+              finishMember(completion);
+            }
             if (dependencies && original.sourceMember !== undefined) {
               const ready = completePhaseDependency(dependencies, original.sourceMember, completion);
               for (const resolved of ready ?? []) scheduleMember(resolved, resolved.sourceIndex!, true);
@@ -4990,7 +5002,8 @@ function scheduleTreatmentRelativeCourse(
         if (resumed && canComplete && completionEnd)
           finishMember({ end: completionEnd, point: member.completionPoint });
       };
-      for (let memberIndex = 0; memberIndex < window.administrations.length; memberIndex++) {
+      const admitted = window.administrations.length;
+      for (let memberIndex = 0; memberIndex < admitted; memberIndex++) {
         const member = window.administrations[memberIndex];
         if (!member.appointmentOffered) scheduleMember(member, memberIndex);
       }
@@ -5012,14 +5025,18 @@ function scheduleTreatmentRelativeCourse(
         if (closed && atAdmissionEnd) {
           // Earlier accepted doses may still exhaust a shared allowance.
           // Otherwise advance without an endpoint and retain the supply warning.
-          // A dependency released after this probe owns a new admission.
-          const waiting = dependencies?.pending;
-          atAdmissionEnd(closed.getTime(), () => {
-            if (!pending || !canComplete || dependencies?.pending !== waiting) return;
+          // A release can extend this bound or finish inside it. Only a
+          // genuine completion passes an endpoint back to the planner.
+          const closeAt = (at: number): void => atAdmissionEnd(at, () => {
+            if (!pending || !canComplete) return;
+            const current = clippedAdmissionEnd(window);
+            if (!current) return;
+            if (current.getTime() > at) return closeAt(current.getTime());
             canComplete = false;
             awaitingCompletion = false;
             consume(planner.next());
           });
+          closeAt(closed.getTime());
         }
       }
       if (suspended) return;
@@ -9366,7 +9383,9 @@ const upperFrequencyPlan = Symbol("upperFrequencyPlan");
 type SupplyRecurrence = CanonicalRecurrence & { [upperFrequencyPlan]?: true };
 function maximumSupplyOpportunities(repeat: CanonicalRecurrence, frequencyMaximum: boolean): SupplyRecurrence {
   if (!frequencyMaximum) return repeat;
-  if (repeat.anchors?.length) return { ...repeat, clocks: undefined, [upperFrequencyPlan]: true };
+  // A named event and a separate clock are both authored opportunities.
+  // Removing the clock would leave the named event to supply the whole range.
+  if (repeat.anchors?.length) return { ...repeat, [upperFrequencyPlan]: true };
   return repeat.clocks?.length ? { ...repeat, clocks: undefined } : repeat;
 }
 function prepareMaximumSupplyTiming(dosage: CanonicalAdministration, preserveCadence = false): {
@@ -11795,7 +11814,9 @@ function singleQualifiedClock(
  * counted dose: the window, guards and any shared ledger must admit it. */
 function reviewDailyPositions(repeat?: CanonicalRecurrence): boolean {
   if (!repeat?.anchors?.length || repeat.period !== 1 || repeat.periodUnit !== DurationUnit.Day ||
-      repeat.frequencyMax || repeat.periodMax || repeatOccurrenceCap(repeat) === 1) return false;
+      repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
+      repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
+      repeatOccurrenceCap(repeat) === 1) return false;
   const positions = repeat.anchors.length + (repeat.clocks?.length ?? 0);
   return positions > 1 && repeat.frequency === positions;
 }

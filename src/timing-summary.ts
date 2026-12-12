@@ -316,7 +316,8 @@ export function isSingleDailyClockAnchor(anchor: EventTiming, clock: string): bo
     case "breakfast": return positionQualifiesClock(EventTiming.Morning, clock);
     case "lunch": return positionQualifiesClock(EventTiming.Afternoon, clock) ||
       meal.relation === "before" && positionQualifiesClock(EventTiming.Morning, clock);
-    case "dinner": return positionQualifiesClock(EventTiming.Evening, clock);
+    case "dinner": return positionQualifiesClock(EventTiming.Evening, clock) ||
+      meal.relation === "before" && positionQualifiesClock(EventTiming.Afternoon, clock);
     default: return false;
   }
 }
