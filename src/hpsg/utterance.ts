@@ -6026,7 +6026,10 @@ function selectedPreparationList(
   // Its measured successor need not borrow that Site. A coordinated
   // instruction can select a coded Manner following the same local head.
   const ownsSite = !procedure.head.schedule && !procedure.valence.prn && !procedure.valence.instructionCondition &&
-    !procedure.cont.guard && selectedLocalSite(procedure) === actions[0];
+    !procedure.cont.guard && selectedLocalSite(procedure) === actions[0] &&
+    // The Site must close this step. A further argument can license
+    // its own administration, including an overt route after the Site.
+    procedure.valence.site?.range?.end === actions[0].span.end;
   if (actions.length + recipient < 2 && !ownsSite) return undefined;
   function ordered(index: ProcedureOccurrences, steps: readonly AdviceFrame[], end: number): boolean {
     for (let i = 0; i < end; i++) if (!localPreparation(steps[i], ownsSite && index === local && i > 0)) return false;
