@@ -5217,8 +5217,8 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       live.args.some(candidate => candidate.role === argument.role && candidate.relation === argument.relation &&
         candidate.span?.start === argument.span?.start && candidate.span?.end === argument.span?.end &&
         equalStructuredValues(candidate.coding, argument.coding) && candidate.conceptId === argument.conceptId);
-    const choiceOwners: { frame: AdviceFrame; argument: AdviceFrame["args"][number]; marker: HpsgSign }[] = [];
-    if (alternative) {
+    const linkedOwners: { frame: AdviceFrame; argument: AdviceFrame["args"][number]; marker: HpsgSign }[] = [];
+    {
       let previous = b;
       for (let k = i + 1; k < inventory.length; k++) {
         const frame = selectedActionOrigin(inventory[k].frame), argument = nominal(frame);
@@ -5230,12 +5230,27 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         for (const {sign} of starts[source.start - 1] ?? []) {
           const coordinator = sign?.synsem.cont.coordinationMarker;
           if (sign?.type !== "connector-sign" || sign.span.end !== source.start ||
-              coordinator?.coordination !== "disjunction" || coordinator.implicit) continue;
+              !coordinator || coordinator.coordination !== marker.synsem.cont.coordinationMarker?.coordination || coordinator.implicit) continue;
           if (link && link !== sign) { link = undefined; break; }
           link = sign;
         }
         if (!link || selectedActionOrigin(independentSuccessor(starts, link, true) ?? a) !== frame) break;
-        choiceOwners.push({ frame, argument, marker: link });
+        if (!alternative) {
+          // A lexical sign spanning the next relation can be an observer.
+          // Only close the products of explicitly separate signed owners.
+          const prior = tokenSpanForSource(context, previous.span);
+          if (!prior || prior.end !== link.span.start) break;
+          let crosses = false;
+          for (let start = prior.start; start < link.span.start && !crosses; start++)
+            for (const { sign } of starts[start] ?? []) {
+              if (sign && sign.span.end > link.span.start) {
+                crosses = true;
+                break;
+              }
+            }
+          if (crosses) break;
+        }
+        linkedOwners.push({ frame, argument, marker: link });
         previous = frame;
       }
     }
@@ -5266,8 +5281,8 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       if (second.span.end === link.span.end) return false;
       return carries(first.span.end > link.span.start ? first : second, link);
     }
-    const choiceByOrigin = choiceOwners.length
-      ? new Map(choiceOwners.map((branch, index) => [branch.frame, index]))
+    const choiceByOrigin = alternative && linkedOwners.length
+      ? new Map(linkedOwners.map((branch, index) => [branch.frame, index]))
       : undefined;
     const native = {
       // An independent incoming relation may introduce the choice as a
@@ -5285,7 +5300,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
       },
       admitsDaughters(left: HpsgSign, right: HpsgSign) {
         if (!incident(left, right, marker)) return false;
-        for (const branch of choiceOwners) if (!incident(left, right, branch.marker)) return false;
+        for (const branch of linkedOwners) if (!incident(left, right, branch.marker)) return false;
         return true;
       },
       owns(root: HpsgSign) {
@@ -5316,7 +5331,24 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         if (!value.links.some(l => l.from === aMember && l.to === bMember &&
           l.kind === kind && !l.implicit && !l.condition &&
           l.sourceRange.start === tokens[cut].sourceStart && l.sourceRange.end === tokens[body - 1].sourceEnd)) return false;
-        if (!alternative) return true;
+        if (!alternative) {
+          let prior = bMember;
+          for (const owner of linkedOwners) {
+            let next = -1;
+            for (let index = prior + 1; index < value.members.length; index++) {
+              if (!value.members[index].synsem.valence.instructionActions?.some(frame =>
+                  matches(frame, owner.frame, owner.argument))) continue;
+              if (next !== -1) return false;
+              next = index;
+            }
+            if (next === -1 || !value.links.some(link => link.from === prior && link.to === next &&
+                link.kind === kind && !link.implicit && !link.condition &&
+                link.sourceRange.start === tokens[owner.marker.span.start].sourceStart &&
+                link.sourceRange.end === tokens[owner.marker.span.end - 1].sourceEnd)) return false;
+            prior = next;
+          }
+          return true;
+        }
         const firstChoice = value.members[aMember].choice, secondChoice = value.members[bMember].choice;
         if (!firstChoice || !secondChoice || firstChoice.groupId !== secondChoice.groupId ||
             firstChoice.branchId === secondChoice.branchId) return false;
@@ -5324,15 +5356,15 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         // branch is still an outside observer and needs the complete chart.
         let additionalMembers: Set<number> | undefined;
         if (choiceByOrigin) {
-          const selected = new Array<number>(choiceOwners.length).fill(-1);
+          const selected = new Array<number>(linkedOwners.length).fill(-1);
           const branchIds = new Set([firstChoice.branchId, secondChoice.branchId]);
           for (let index = bMember + 1; index < value.members.length; index++) {
             const row = value.members[index], choice = row.choice;
             if (choice?.groupId !== firstChoice.groupId || branchIds.has(choice.branchId)) continue;
             for (const frame of row.synsem.valence.instructionActions ?? []) {
               const expected = choiceByOrigin.get(selectedActionOrigin(frame));
-              if (expected === undefined || !matches(frame, choiceOwners[expected].frame,
-                  choiceOwners[expected].argument)) continue;
+              if (expected === undefined || !matches(frame, linkedOwners[expected].frame,
+                  linkedOwners[expected].argument)) continue;
               if (selected[expected] >= 0) return false;
               selected[expected] = index;
             }
@@ -5348,7 +5380,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
           additionalMembers = new Set<number>();
           let previousIndex = bMember;
           for (let index = 0; index < selected.length; index++) {
-            const member = selected[index], marker = choiceOwners[index].marker, link = typedLinks.get(member);
+            const member = selected[index], marker = linkedOwners[index].marker, link = typedLinks.get(member);
             if (member <= previousIndex || !link || link.from !== previousIndex ||
                 link.sourceRange.start !== tokens[marker.span.start].sourceStart ||
                 link.sourceRange.end !== tokens[marker.span.end - 1].sourceEnd) return false;
