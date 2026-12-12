@@ -1,4 +1,4 @@
-import { AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
+import { AdviceArgumentRole, AdviceForce, AdviceRelation, type AdviceFrame } from "../types";
 import { selectedActionOrigin } from "./action-binding";
 import { selectedDirectiveDomains } from "./directive-domains";
 import type { HpsgClauseContext } from "./rule-context";
@@ -52,11 +52,24 @@ function sourceGroundedGuard(context: HpsgClauseContext, starts: Daughters, star
   return result ?? (fallbackAmbiguous ? undefined : fallback);
 }
 
+function temporalSyntax(sign: HpsgSign): boolean {
+  const event = sign.synsem.cont.eventSyntax;
+  if (!event) return false;
+  if (event.kind === "modifier" || event.kind === "connector") return true;
+  if (event.kind === "nominal") return event.nominal.kind === "activity" || event.nominal.kind === "opaque";
+  const heads = event.kind === "head" ? event.heads : event.kind === "phrase" ? event.selection.daughters : undefined;
+  if (heads?.length !== 1) return false;
+  const head = heads[0];
+  return (head.relation === "before" || head.relation === "after") &&
+    !head.unresolved && !head.quantity && !head.cadence && !head.recurring && !head.nominalRelation && !head.argumentRelation &&
+    (event.kind !== "phrase" || event.selection.daughters[0].nominal.kind !== "qualified-meal");
+}
+
 // A native directive domain may begin with a typed guard; its selected
 // Action and local Event are the ports. Both shared and separate conditions
 // remain live. When the selected root cannot prove both authored directive
 // occurrences and their local Events, chart.ts rewinds to its unrestricted agenda.
-export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daughters) {
+export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daughters, registered = false) {
   const { tokens, limit } = context;
   if (!tokens[0]) return;
   const ports: (Port | undefined)[] = new Array(limit);
@@ -84,6 +97,16 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
           schedules.push({ start: i, end: sign.span.end, period: schedule.period, unit: schedule.periodUnit });
       }
       const event = c.eventSyntax;
+      // All lexical requests have already run. A registered Action adapter
+      // can still be consulted while composing a Material, meal, measured
+      // offset, modal or warning. Leave those productions on their agenda.
+      if (registered && (v.instructionManners || v.instructionCondition?.clinicalGuard ||
+          event && !temporalSyntax(sign) || v.instructionActions?.some(frame =>
+            frame.force !== AdviceForce.Sequence || frame.modality || frame.polarity ||
+            frame.args.some(arg => arg.role === AdviceArgumentRole.Activity
+              ? arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After
+              : arg.relation || arg.role !== AdviceArgumentRole.Site &&
+                arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Container)))) return;
       if (event?.kind === "head" && event.heads.length === 1 && !event.heads[0].unresolved &&
           (event.heads[0].relation === "before" || event.heads[0].relation === "after")) temporal[i] = 1;
       const a = v.instructionActions, d = v.instructionDirectives;
@@ -108,6 +131,7 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
   const left = ports[firstGuard?.end ?? 0];
   if (!left) return;
   let right: Port | undefined, rightGuard: Guard | undefined, seam = 0, seamEnd = 0;
+  let requireLocal = registered;
   let coordination: "conjunction" | "disjunction" | undefined;
   for (let i = left.end + 1; i < limit; i++) {
     const guard = firstGuard && sourceGroundedGuard(context, starts, i, ports);
@@ -121,13 +145,16 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       if (sign?.type !== "connector-sign" || sign.span.end >= limit) continue;
       const marker = sign.synsem.cont.coordinationMarker;
       const links = sign.synsem.cont.instructionRelationMarkers;
-      // A typed terminal sequence can expose an unguarded port. It is
-      // not an arbitrary string split: validate the selected relation
-      // and both registered head/temporal ports in the native result.
-      if (!firstGuard && !marker && links?.length === 1 && links[0].kind === AdviceRelation.Then && links[0].implicit &&
+      // A sequence can also join two separately timed Actions.
+      // Retain the lexical marker and its own scope at the join.
+      if ((!marker || marker.implicit) && links?.length === 1 && links[0].kind === AdviceRelation.Then &&
           links[0].sourceRange.start === tokens[i].sourceStart &&
           links[0].sourceRange.end === tokens[sign.span.end - 1].sourceEnd && ports[sign.span.end]) {
         if (right && right.start !== sign.span.end) return;
+        // A guard may itself include a delimiter immediately before
+        // its Action. It cannot replace the link between the directives.
+        if (rightGuard?.end === sign.span.end) continue;
+        if (firstGuard || marker || !links[0].implicit) requireLocal = true;
         right = ports[sign.span.end];
         seam = i;
         seamEnd = sign.span.end;
@@ -137,13 +164,27 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
           marker.implicit || !marker.sourceRange) continue;
       const g = sourceGroundedGuard(context, starts, sign.span.end, ports);
       const p = ports[g?.end ?? sign.span.end];
-      if (!p || marker.coordination === "disjunction" && !g) continue;
+      if (!p) continue;
+      if (marker.coordination === "disjunction" && !g) requireLocal = true;
       if (right && right.start !== p.start) return;
       right = p;
       coordination = marker.coordination;
       rightGuard = g;
       seam = i;
       seamEnd = sign.span.end;
+    }
+  }
+  // Adjacent Actions need no invented marker. The completed Event
+  // must end at the next independent head, never inside its argument.
+  if (!right) for (let i = left.end; i < limit; i++) {
+    if (!temporal[i]) continue;
+    for (const { sign } of starts[i] ?? []) {
+      if (sign?.type !== "event-complement-phrase" || !ports[sign.span.end] ||
+          !sign.synsem.cont.eventSelections?.[0]?.timing) continue;
+      if (right && right.start !== sign.span.end) return;
+      right = ports[sign.span.end];
+      seam = seamEnd = sign.span.end;
+      requireLocal = true;
     }
   }
   if (!right || !seam || seam <= left.end) return;
@@ -207,12 +248,60 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
     if (argumentSource === undefined) return true;
     return !frames.some(f => f !== actual && f.span.start === argumentSource);
   }
+  // The Event's Activity may be a lexical nominal or an Action
+  // with its own filled complement. Demand each actual source range
+  // from its owner before multiplying opposite directive readings.
+  function argumentsOf(port: Port, end: number) {
+    if (measuredPort || closedTerminal || !temporal[port.end]) return;
+    const events: { start: number; end: number; low: number; high: number }[] = [];
+    for (let i = port.end; i < end;) {
+      const head = starts[i]?.find(x => x.sign?.type === "event-head-sign")?.sign;
+      if (!head || !temporalSyntax(head)) return;
+      let stop = head.span.end;
+      while (stop < end && !temporal[stop]) stop++;
+      // A complete Action can already own a local temporal qualifier.
+      // Keep that dependency together when it is the only lexical extent.
+      const selected = starts[head.span.end];
+      if (stop < end && !selected?.some(x => x.sign?.span.end === stop) &&
+          selected?.some(({ sign }) => sign?.span.end === end && sign.synsem.valence.instructionActions?.some(a =>
+            a.args.some(arg => arg.role === AdviceArgumentRole.Activity && arg.span &&
+              arg.span.start >= tokens[stop].sourceStart && arg.span.end === tokens[end - 1].sourceEnd)))) stop = end;
+      if (stop > end || !starts[i]?.some(({ sign }) => sign?.type === "event-complement-phrase" &&
+          sign.span.end === stop && sign.synsem.cont.eventSelections?.[0]?.daughters[0]?.nominal.kind === "activity") &&
+          !starts[head.span.end]?.some(({ sign }) => sign?.span.end === stop &&
+            sign.synsem.valence.instructionActions?.some(a => !a.modality && !a.polarity && a.args.length &&
+              a.span.start === tokens[head.span.end].sourceStart && a.span.end === tokens[stop - 1].sourceEnd))) return;
+      events.push({ start: i, end: stop, low: tokens[i].sourceStart, high: tokens[stop - 1].sourceEnd });
+      i = stop;
+    }
+    if (!events.length) return;
+    return {
+      admits(start: number, end: number) {
+        if (start > port.start && start < port.end && end > port.end) return false;
+        for (const e of events) if (start > e.start && start < e.end && end > e.end ||
+            end > e.start && end < e.end && start < e.start) return false;
+        return true;
+      },
+      owns(sign: HpsgSign) {
+        const selected = sign.synsem.cont.eventSelections;
+        return events.every(x => selected?.some(e => e.owner && selectedActionOrigin(e.owner) === port.origin &&
+          e.source.start === x.low && e.source.end === x.high));
+      }
+    };
+  }
+  const first = argumentsOf(left, seam), second = first && argumentsOf(successor, limit);
+  if (requireLocal && !second) return;
   const domain = {
     admitsDaughters(l: HpsgSign, r: HpsgSign): boolean {
       // Independent selected directive domains stay independent until
       // the typed guard/connector join. This filters duplicate outer
       // readings before they form a Cartesian product, not local valence.
       const middle = l.span.end;
+      if (second && l.span.start < seam && r.span.end > seamEnd) {
+        if (middle === seam || middle === seamEnd) {
+          if (!first!.owns(l) || !second.owns(r)) return false;
+        } else if (!firstGuard || middle !== left.start || l.span.start !== 0) return false;
+      }
       if (closedTerminal && l.span.start < closedTerminal.cut && r.span.end > closedTerminal.cut) {
         // Commit neither operand. Independently finish the earlier local
         // arguments before applying the same selected terminal relation.
@@ -242,6 +331,14 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
       return true;
     },
     admits(start: number, end: number): boolean {
+      if (second) {
+        if (!first!.admits(start, end) || !second.admits(start, end)) return false;
+        // Guard attachment sees the complete argument list. A marked
+        // right head can still select its own Site after the connector.
+        if (start < left.start && end > left.start && end < seam ||
+            start > left.start && start < seam && end > seam ||
+            coordination && start < seam && end === seamEnd && seamEnd !== seam) return false;
+      }
       if (closedTerminal && start < closedTerminal.cut && end > closedTerminal.cut &&
           (start !== left.start || end !== limit)) return false;
       if (end <= seamEnd || start >= seam) return true;
@@ -249,6 +346,7 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
     },
     owns(root: HpsgSign): boolean {
       const { valence: v, cont: c } = root.synsem;
+      if (second && (!first!.owns(root) || !second.owns(root))) return false;
       const members = v.instructionActions, guards = v.instructionConditionAntecedents;
       if (!members || members.length < 2 || firstGuard &&
           !guards?.some(g => matchesGuardExtent(g, firstGuard))) return false;
@@ -277,7 +375,7 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
           !measuredPort && !guards?.some(g => matchesGuardExtent(g, rightGuard!) &&
           g.frames.some(f => selectedActionOrigin(f) === successor.origin) &&
           !g.frames.some(f => selectedActionOrigin(f) === left.origin)))) return false;
-      if (!firstGuard && !coordination && !c.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then &&
+      if (!firstGuard && seam !== seamEnd && !coordination && !c.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then &&
           edge.from.action && edge.to.action && selectedActionOrigin(edge.from.action) === left.origin &&
           selectedActionOrigin(edge.to.action) === successor.origin)) return false;
       if (coordination && !v.instructionCoordinations?.some(edge => !edge.implicit &&

@@ -29,7 +29,7 @@ import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { hasRegisteredLocaleDetectors, inferMedicationLocale } from "../locale-detection";
 import { completesProceduralIndication, parseHpsgChart, requestsLexicalBinding, type HpsgLexicalClosure } from "./chart";
 import { providerRevision } from "../native-callbacks";
-import { canPlanNativeUnification, isNativeUnificationContext, nativeDependencyOptions } from "./native-unification-context";
+import { canPlanNativeUnification, isNativeUnificationContext, nativeDependencyOptions, nativeNonActionCallbacks } from "./native-unification-context";
 import { directiveDaughterRelation } from "./directive-relation";
 import { codingEquivalent, frameActionDefinition } from "../instruction-graph-ownership";
 import { admittedActivity, isCalendarGovernor, needsLeftEventGovernor, eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
@@ -6321,6 +6321,14 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           return first && second && measured.rankedPartition && measured.compareRoots
             ? measured.compareRoots(a, b) : Number(first) - Number(second);
         } };
+      }
+      if (nativeNonActionCallbacks()) {
+        const pair = guardedDirectiveDomains(context, starts, true);
+        if (pair) {
+          for (const { sign } of candidates)
+            if (sign?.type === "event-nominal-sign") bindSupportActivity(context, sign, starts);
+          return { domains: pair, compareRoots: pair.compareRoots };
+        }
       }
       return;
     }
