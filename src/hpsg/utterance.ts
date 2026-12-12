@@ -27,7 +27,7 @@ import { eventChoiceBranch, eventChoiceGroup, memberSigns, utteranceAdjunctSigns
 import type { AdviceArgument, AdviceFrame, BodySiteCode, CanonicalSiteExpr, MedicationCondition, ParseOptions, TextRange } from "../types";
 import { AdviceArgumentRole, AdviceRelation, AdvicePolarity, AdviceForce, EventTiming, FhirDayOfWeek, FhirPeriodUnit, RouteCode } from "../types";
 import { elapsedDurationInUnit, type HpsgClauseContext } from "./rule-context";
-import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgDaughterRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgAdministrationTargetFeature, HpsgClockDaughter, HpsgClinicalAdjunctFeature, HpsgClosedInstructionCondition, HpsgInstructionConditionDaughter, HpsgInstructionCoordination, HpsgInstructionRelation, HpsgDaughterRelation, HpsgMotherAcceptance, HpsgPhraseRule, HpsgScheduleConstraintDaughter, HpsgScheduleFeature, HpsgSiteFeature, HpsgSign, HpsgSynsem } from "./signature";
 import { combineSignFeatureStructures, synsemFeatureStructure } from "./feature-structure";
 import { signedEventTime, parallelMeasuredMethods, signedActionAmount, selectedDailyCadence, qualifiesDaypartEvent, applySelectedRuntimeQuantity, directRepeatAmount, selectedRepeatAmount, elapsedDoseOperand, combineSigns, complementaryAdministrationFlow, fixedClockEventAdjunctSynsem, measuredIndication, nestedProcedureTiming, pendingConditionalTarget, targetConditions, procedureOwnsMethodRoute, refinedDefaultCadenceSynsem, selectedMedicationCalendarTarget, selectAlternativeCondition, selectedCourseEndResult, selectedConditionPredicateSign, selectedDirectiveClosure, durationProcedure, selectedProcedureAlternative, selectedProcedureActivities, unfilledModalAdministration, guardedWarningCoordination, conflictingSiteDemands, unifySynsem, localPreparationSchedule } from "./unification";
 import { internalPreparationCadence, selectedCadenceTimeArgument } from "./cadence-argument";
@@ -7013,7 +7013,7 @@ function simpleNamedPosition(target: SelectedCalendarTarget): boolean {
     !target.excludedWeekdays?.length && !target.excludedDates?.length;
 }
 
-function eventCalendarTargetMatches(
+export function eventCalendarTargetMatches(
   target: SelectedCalendarTarget, member: HpsgUtteranceMember, pair: boolean, adjunct?: HpsgSynsem,
   schedule: HpsgScheduleFeature | undefined = member.synsem.head.schedule
 ): boolean {
@@ -7111,6 +7111,13 @@ function eventCalendarTargetMatches(
 
 /** Registered paired anatomy supplies actual recipient daughters only when this
  * selected adjunct distinguishes them. An authored metric total is never split. */
+/** The original anatomical daughter can expose separate native views
+ * without repeating its measured Amount or temporal valence. */
+export function anatomicalRecipientParts(site: HpsgSiteFeature) {
+  return hasSiteCode(site) ? bilateralBodySiteTargets(site)
+    : site.coordination?.coordination === "conjunction" ? site.coordination.targets : undefined;
+}
+
 function refineAnatomicalMembers(
   value: HpsgUtterance, adjunct: HpsgSign, eventTargets?: readonly SelectedCalendarTarget[]
 ): HpsgUtterance {
@@ -7125,9 +7132,7 @@ function refineAnatomicalMembers(
     const sites = site && targets.some(target => (!target.dose || target.dose.unit === dose?.unit) &&
       !selectsAnatomicalSite(target.site!, site)) &&
       (!dose || dose.allocation === "per-target" || doseUnitUsesTargetScope(dose.unit, dose.allocation))
-      ? hasSiteCode(site) ? bilateralBodySiteTargets(site)
-        : site.coordination?.coordination === "conjunction" ? site.coordination.targets : undefined
-      : undefined;
+      ? anatomicalRecipientParts(site) : undefined;
     if (sites && sites.some(part => targets.some(target =>
         (!target.dose || target.dose.unit === dose?.unit) && selectsAnatomicalSite(target.site!, part)))) {
       changed = true;

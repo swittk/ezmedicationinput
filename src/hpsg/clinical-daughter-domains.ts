@@ -1,6 +1,6 @@
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
-import { completeIndication, parallelPositions, parallelMeasuredChoice } from "./utterance";
+import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, parallelPositions, parallelMeasuredChoice } from "./utterance";
 import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
 import { selectedActionOrigin } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
@@ -908,6 +908,98 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         range?.start === tokens[start].sourceStart && range.end === tokens[stop - 1].sourceEnd;
     });
   }
+  /** A postposed dependency may refine one native recipient into
+   * orthogonal selected target views. Verify the original measured
+   * incidences before asking whether the resulting root is complete. */
+  function ownsPartition(root: HpsgSign): boolean {
+    const course = root.synsem.cont.utterance;
+    if (!course || !closed || !unify || begin || end >= limit || mixed || phases || partition ||
+        course.members.length <= members.length || course.links.length !== course.members.length - 1) return false;
+    // The partition must realize the actual terminal open dependency,
+    // not just contain the right number of source-preserving views.
+    const scope = course.adjuncts?.[0];
+    const clinical = scope?.synsem.cont.clinicalAdjunct;
+    const target = clinical?.conditionTarget;
+    const scoped = scope?.synsem.cont.scopedAdministrations;
+    const condition = scoped?.[0].condition;
+    const withholding = condition?.boundWithholdingActions;
+    const action = withholding?.[0];
+    if (!scope || course.adjuncts!.length !== 1 || scope.from || scope.to !== course.members.length - 1 ||
+        scope.boundaryPending || scope.alternativeGroup || scope.sourceRange.start < tokens[end - 1].sourceEnd ||
+        !clinical?.condition || !target?.site || target.members || target.clockWindow ||
+        target.quantifier || target.durationBounded || target.hasUnconsumedSource || target.allocationUnresolved ||
+        scoped?.length !== 1 || !condition?.predicateDaughter || withholding?.length !== 1 ||
+        !action || target.sourceActionRanges?.length !== 1 ||
+        target.sourceActionRanges[0].start !== action.span.start || target.sourceActionRanges[0].end !== action.span.end)
+      return false;
+    const origin = selectedActionOrigin(action);
+    let covered = 0;
+    const outgoing = new Map<number, typeof course.links[number]>();
+    for (const link of course.links) {
+      if (outgoing.has(link.from) || link.to !== link.from + 1 || link.condition) return false;
+      outgoing.set(link.from, link);
+    }
+    let at = 0, groupId: string | undefined;
+    const branches = relation === "alternative" ? new Set<string>() : undefined;
+    for (let index = 0; index < members.length; index++) {
+      const original = members[index], first = tokens[original.start].sourceStart;
+      const last = tokens[original.end - 1].sourceEnd;
+      const anatomical = original.daughters.find(sign => sign.synsem.valence.site)?.synsem.valence.site;
+      const parts = anatomical && anatomicalRecipientParts(anatomical);
+      if (!anatomical?.range || !parts?.length || !original.owner) return false;
+      const parentDose = original.daughters.find(sign => sign.synsem.head.dose)?.synsem.head.dose?.actionBinding?.argument;
+      if (!parentDose) return false;
+      let branchId: string | undefined;
+      for (let i = 0; i < parts.length; i++, at++) {
+        const row = course.members[at], actual = row?.synsem, selected = actual?.valence.site, part = parts[i];
+        const choice = row?.choice;
+        if (branches) {
+          // A view retains the authored branch of its actual Amount;
+          // it does not introduce a new option, erase a genuine option
+          // or flatten a nested scope. Other branch graphs stay open.
+          if (!choice || choice.nested || !choice.groupId || !choice.branchId) return false;
+          groupId ??= choice.groupId;
+          if (choice.groupId !== groupId) return false;
+          if (!i) {
+            if (branches.has(choice.branchId)) return false;
+            branches.add(choice.branchId);
+            branchId = choice.branchId;
+          } else if (choice.branchId !== branchId) return false;
+        } else if (choice) return false;
+        if (!actual || !row || !selected || row.phase !== course.members[0].phase || row.sourceRange.start !== first || row.sourceRange.end < last ||
+            actual.head.dose?.actionBinding?.argument !== parentDose || !part.coding?.code ||
+            !equalStructuredValues(selected.coding, part.coding) || !equalStructuredValues(selected.range, anatomical.range) ||
+            !equalStructuredValues(selected.spatialRelation, part.spatialRelation) ||
+            original.sharedBound && !realizes(original.sharedBound.synsem, actual, original.owner, true, true) ||
+            !original.daughters.every(d => d.synsem.valence.site || realizes(d.synsem, actual, original.owner, true, true)))
+          return false;
+        const readsSite = eventCalendarTargetMatches(target, row, false, scope.synsem);
+        const projected = actual.cont.scopedAdministrations;
+        if (readsSite) {
+          const bound = projected?.[0].condition;
+          if (projected?.length !== 1 || !bound || bound.predicateDaughter !== condition.predicateDaughter ||
+              bound.boundWithholdingActions?.length !== 1 ||
+              selectedActionOrigin(bound.boundWithholdingActions[0]) !== origin ||
+              !equalStructuredValues(actual.cont.clinicalAdjunct?.condition, clinical.condition)) return false;
+          covered++;
+        } else if (projected?.some(entry => entry.condition.predicateDaughter === condition.predicateDaughter)) return false;
+        const prn = actual.valence.prn, required = original.prn?.synsem.valence;
+        if (required && !equalStructuredValues((required.prn ?? required.instructionCondition?.prnReading)?.sourceRange,
+              prn?.sourceRange) ||
+            !original.prn && prn?.sourceRange && prn.sourceRange.end > tokens[begin].sourceStart &&
+              prn.sourceRange.start < tokens[end - 1].sourceEnd) return false;
+        if (at) {
+          const link = outgoing.get(at - 1);
+          const lexical = original.marker?.synsem.cont.coordinationMarker;
+          if (!link || (i ? link.kind !== "coordination" || !link.implicit ||
+              !equalStructuredValues(link.sourceRange, anatomical.coordination?.range ?? anatomical.range)
+            : link.kind !== original.link || link.implicit || !equalStructuredValues(link.sourceRange, lexical?.sourceRange)))
+            return false;
+        }
+      }
+    }
+    return covered > 0 && at === course.members.length;
+  }
   const domain = {
     provisional: undefined as { signs: HpsgSign[]; supplies: typeof supplies; discard(): void } | undefined,
     complete(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
@@ -1064,6 +1156,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       return right.span.end <= (cells[start]?.end ?? -1);
     },
     owns(root: HpsgSign): boolean {
+      if (ownsPartition(root)) return true;
       const course = root.synsem.cont.utterance;
       if (!course || course.members.length < members.length || course.links.length < members.length - 1 ||
           !begin && end === limit &&
