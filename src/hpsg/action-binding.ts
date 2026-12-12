@@ -2565,6 +2565,20 @@ export function isMaterialQuantity(action: AdviceFrame, argument: AdviceArgument
   return false;
 }
 
+/** A quantity and an opaque noun exhaust one selected Object only
+ * when all intervening tokens are its declared nominal connectors. */
+function quantityJoinsNoun(left: HpsgSign, right: HpsgSign, end: number, start: number, requireLink: boolean): boolean {
+  let measured = false, linked = false;
+  for (const daughter of [left, right]) for (const token of daughter.tokens) {
+    if (token.sourceEnd === end) measured = true;
+    else if (measured && token.sourceStart < start) {
+      if (!isInstructionQuantityNominalConnector(normalizeTokenLower(token))) return false;
+      linked = true;
+    } else if (measured && token.sourceStart === start) return linked || !requireLink;
+  }
+  return false;
+}
+
 /** An actual closed event completes the exact opaque instruction constituent
  * that selected its prefix. No action meaning or coding is inferred. */
 export function opaqueInstructionDaughters(
@@ -2638,6 +2652,22 @@ export function opaqueInstructionDaughters(
           // The entire direct nominal may also be offered as an opaque
           // instruction. Discharge only that identical source occurrence.
           if (affirmativeSequence(action) && row.text === source.text) {
+            // A Repeat Object can select a count with no medication
+            // unit. Its provisional quantity is a daughter of the Object,
+            // never authority to promote the count to a second Dose.
+            if (action.predicate.semanticClass === "repeat" && sign === right &&
+                action.args.length === 1 && left.span.end === right.span.start &&
+                left.consumedTokenIndices.length === left.span.end - left.span.start &&
+                right.consumedTokenIndices.length === right.span.end - right.span.start) {
+              const object = action.args[0];
+              if (object.role === AdviceArgumentRole.Object && !object.relation && object.span &&
+                  object.span.end === source.end && object.text === sourceText?.(object.span.start, object.span.end)) {
+                for (const part of [ls, rs]) for (const range of part.valence.temporal?.doseRanges ?? []) {
+                  if (part.head.dose && range.start === object.span.start && range.end < source.start &&
+                      quantityJoinsNoun(left, right, range.end, source.start, false)) return false;
+                }
+              }
+            }
             // A selected quantitative Object may contain the exact Amount,
             // its declared connector and this entire nominal. Only that
             // same Action can discharge the independently proposed row.
@@ -2654,16 +2684,7 @@ export function opaqueInstructionDaughters(
                 if (nominal.role !== AdviceArgumentRole.Object || nominal.relation ||
                     nominal.span?.start !== amount.span.start || nominal.span.end !== source.end ||
                     nominal.text !== sourceText?.(nominal.span.start, nominal.span.end)) continue;
-                // The connector can group with either daughter. Its tokens
-                // must account for the entire gap between Amount and nominal.
-                let measured = false, linked = false;
-                for (const daughter of [left, right]) for (const token of daughter.tokens) {
-                  if (token.sourceEnd === amount.span.end) measured = true;
-                  else if (measured && token.sourceStart < source.start) {
-                    if (!isInstructionQuantityNominalConnector(normalizeTokenLower(token))) measured = false;
-                    else linked = true;
-                  } else if (measured && linked && token.sourceStart === source.start) return false;
-                }
+                if (quantityJoinsNoun(left, right, amount.span.end, source.start, true)) return false;
               }
             }
             for (const argument of action.args) {

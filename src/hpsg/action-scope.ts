@@ -526,34 +526,33 @@ export function selectedReviewOnlyFollowUp(
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
       if (prior && prior.end <= action.span.start) return true;
     }
+    const scope = synsem.cont.scopedAdministrations?.find(scope => scope.condition.frames.length === 1 &&
+      occurrences.current(scope.condition.frames[0]) === action);
+    const guarded = scope && action.force === AdviceForce.Sequence &&
+      scope.condition.targetEnd <= scope.condition.sourceStart && predicateSelectsRepeat(action, scope.condition);
     // A measured administration followed by an unresolved
     // product and a real measure has no defensible complete total. Keep
     // the Object intact, without promoting a second executable Dose.
     let possibleAmount = false;
     if (action.args[0] && repeatObject(action.args[0]) &&
-        (cadence || prnTime || modal && action.args.length === 1 ||
+        (cadence || prnTime || (modal || guarded) && action.args.length === 1 ||
           action.args.length === 2 && isElapsedRepeatReference(action.args[1]))) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
       const measure = intrinsicActionDirective(action)?.possibleRepeatAmount?.span;
       const object = action.args[0].span;
       if (prior && prior.end <= action.span.start && object && measure &&
           object.start <= measure.start && measure.end <= object.end) {
-        if (prnTime || synsem.head.schedule?.when?.[0] === EventTiming.Immediate ||
-            modal && action.args.length === 1) return true;
-        // A recurring antecedent still requires a selected link to
-        // the modal, whether it has an interval or a cadence.
-        possibleAmount = modal;
+        if (prnTime || modal && action.args.length === 1 ||
+            action.args.length > 1 && synsem.head.schedule?.when?.[0] === EventTiming.Immediate) return true;
+        // A guarded Object still needs a link to its antecedent.
+        possibleAmount = modal || !!guarded && action.args.length === 1;
       }
     }
-    const scope = synsem.cont.scopedAdministrations?.find(scope => scope.condition.frames.length === 1 &&
-      occurrences.current(scope.condition.frames[0]) === action);
     // A complete local predicate can guard an explicit Amount or a
     // reference to the earlier dose. Neither provides an execution time.
-    if (scope && action.force === AdviceForce.Sequence && scope.condition.targetEnd <= scope.condition.sourceStart &&
-        predicateSelectsRepeat(action, scope.condition) &&
-        (!action.args.length || action.args.length === 1 &&
-          (action.args[0].role === AdviceArgumentRole.Amount && action.args[0].quantity?.unit ||
-           repeatMedicationReference(action.args[0])))) {
+    if (guarded && (!action.args.length || action.args.length === 1 &&
+        (action.args[0].role === AdviceArgumentRole.Amount && action.args[0].quantity?.unit ||
+         possibleAmount || repeatMedicationReference(action.args[0])))) {
       const prior = binding?.argument.span ?? synsem.valence.temporal?.doseRanges?.[0];
       if (prior && prior.end <= action.span.start && (primary
           ? selectedActionLink(synsem, primary, action)?.coordination === "conjunction"

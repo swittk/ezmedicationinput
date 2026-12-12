@@ -1837,11 +1837,11 @@ type ActionArgumentParser = (context: ActionArgumentParseContext) => ParsedActio
 function possibleMeasuredRepeatObject(
   frame: AdviceFrame, parts: Lexeme[], start: number, input: string, options?: ParseOptions
 ): AdviceArgument | undefined {
-  // A modal noun can precede a separate calendar daughter or close
-  // without a time. Retain the evidence with the selected nominal.
+  // A single Object can later receive a predicate or a modal time
+  // daughter. Preserve its own measure before that scope is decided.
   if (frame.polarity === AdvicePolarity.Negate ||
       !(frame.args.length === 2 && isElapsedRepeatReference(frame.args[1]) ||
-        frame.args.length === 1 && modalRepeat(frame))) return;
+        frame.args.length === 1)) return;
   return embeddedRepeatMeasure(frame.args[0], parts, start, input, options)?.amount;
 }
 
