@@ -1,0 +1,94 @@
+import { expect, it } from "vitest";
+import {
+  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, listMedicationSurfaceSegmenters,
+  nextDueDosesDetailed, parseSig, registerMedicationSurfaceSegmenter, toFhirR5Dosages
+} from "../src";
+import { thaiWordSegmenter } from "../src/lexer/locales/th";
+import { registerNativeMedicationSurfaceSegmenter } from "../src/lexer/surface-segmenter";
+
+// Observed Thai word partitions from two Intl services. Feed the native
+// integration point, leaving separately registered host providers untouched.
+const grouped = [
+  "หยอดตาขวา", "ม ล", "เช้าเย็น", "เทลง ฝ่า มือ", "ผสม น้ำ เล็กน้อย แล้ว ถู ให้ เกิด ฟอง",
+  "ใช้ ล้าง เฉพาะ อวัยวะ เพศ ภาย นอก", "ห้ามสวน ล้าง ช่อง คลอด"
+];
+const split = [
+  "หยอด ตา ขวา", "มล", "เช้า เย็น", "เท ลง ฝ่ามือ", "ผสม น้ำ เล็ก น้อย แล้ว ถู ให้ เกิด ฟอง",
+  "ใช้ ล้าง เฉพาะ อวัยวะ เพศ ภายนอก", "ห้าม สวน ล้าง ช่อง คลอด"
+];
+
+function parseWithWords(source: string, words: string[]) {
+  const saved = listMedicationSurfaceSegmenters().find(item => item.locale === "th")!;
+  const runs = [...words, "ครั้ง ละ", "หยด", "วัน ละ", "ครั้ง", "ใช้", "เขย่า ขวด ก่อน ใช้",
+    "แล้ว ล้าง ออก ด้วย น้ำ สะอาด"].map(row => row.split(" "));
+  const segment = thaiWordSegmenter(text => {
+    let index = 0;
+    return (runs.find(parts => parts.join("") === text) ?? [text]).map(segment => {
+      const offset = index;
+      index += segment.length;
+      return { segment, index: offset };
+    });
+  });
+  try {
+    registerNativeMedicationSurfaceSegmenter({ ...saved, segment });
+    return parseSig(source, { locale: "th" });
+  } finally {
+    registerMedicationSurfaceSegmenter(saved);
+  }
+}
+
+const from = "2027-01-04T00:00:00Z";
+const query = { from, orderedAt: from, timeZone: "UTC", durationUnit: FhirPeriodUnit.Day, durationValue: 7, limit: 32 };
+
+function views(r: ReturnType<typeof parseWithWords>) {
+  return [r.meta.canonical.course!, r.fhir, toFhirR5Dosages(r.fhir, r.course), r.fhirNext]
+    .map(input => structuredClone(input));
+}
+
+it("keeps the right ophthalmic target and four daily drops across Thai word boundaries", () => {
+  const source = "หยอดตาขวา ครั้งละ 1 หยด วันละ 4 ครั้ง";
+  for (const words of [grouped, split]) {
+    const parsed = parseWithWords(source, words);
+    expect(parsed.meta.leftoverText).toBeUndefined();
+    for (const input of views(parsed)) {
+      const course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      const members = course.stages.flatMap(stage => stage.administrations);
+      expect(members).toHaveLength(1);
+      expect(members[0].amounts[0].quantity).toMatchObject({ value: 1, unit: "drop" });
+      expect(members[0].target?.coding?.[0].code).toBe("1290032005");
+      expect(members[0].route?.coding?.[0].code).toBe("54485002");
+      expect(members[0].schedule?.recurrence).toMatchObject({ frequency: 4, period: 1, periodUnit: "d" });
+      const times = nextDueDosesDetailed(input, query).map(row => row.time.slice(11, 16));
+      expect(times.slice(0, 4)).toEqual(["08:00", "12:00", "16:00", "20:00"]);
+      expect(calculateTotalUnits({ ...query, dosage: input })).toMatchObject({ totalUnits: 28, unit: "drop" });
+    }
+  }
+});
+
+it("keeps one morning and evening cleansing dose and the douching prohibition across Thai word boundaries", () => {
+  const source = "ใช้ 1-2 มล. เช้าเย็น เขย่าขวดก่อนใช้ เทลงฝ่ามือ ผสมน้ำเล็กน้อยแล้วถูให้เกิดฟอง ใช้ล้างเฉพาะอวัยวะเพศภายนอก แล้วล้างออกด้วยน้ำสะอาด ห้ามสวนล้างช่องคลอด";
+  for (const words of [grouped, split]) {
+    for (const input of views(parseWithWords(source, words))) {
+      const course = importCanonicalCourse(input);
+      expect(course.instruction).toBe(source);
+      expect(course.stages).toHaveLength(1);
+      const members = course.stages[0].administrations;
+      expect(members).toHaveLength(1);
+      const member = members[0];
+      expect(member.amounts[0].range).toMatchObject({ low: { value: 1, unit: "mL" }, high: { value: 2, unit: "mL" } });
+      expect(member.schedule?.recurrence?.anchors).toEqual(["MORN", "EVE"]);
+      const actions = member.syntax!.instructionGraph!.actions.filter(action => action.predicate.lemma !== "use");
+      expect(actions.map(action => action.predicate.lemma))
+        .toEqual(["shake", "pour", "mix", "rub", "wash", "rinse", "douche"]);
+      expect(actions[4].args).toMatchObject([{ role: "site", text: "เฉพาะอวัยวะเพศภายนอก" }]);
+      expect(actions[6].polarity).toBe("negate");
+      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ห้ามสวนล้างช่องคลอด");
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("Do not douche the vagina");
+      const days = { ...query, eventClock: { MORN: "08:00", EVE: "18:00" } };
+      const times = nextDueDosesDetailed(input, days).map(row => row.time.slice(11, 16));
+      expect(times.slice(0, 2)).toEqual(["08:00", "18:00"]);
+      expect(calculateTotalUnits({ ...days, dosage: input })).toMatchObject({ totalUnits: 28, unit: "mL", quantityKind: "maximum" });
+    }
+  }
+});
