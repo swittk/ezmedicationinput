@@ -7990,23 +7990,28 @@ function localRangesOutsideSharedPredicate(original: HpsgSign, adjunct: HpsgSign
   return predicate?.predicate ? (original.synsem.cont.clinicalAdjunct?.localRanges ?? []).filter(range =>
     range.start < predicate.sourceStart || predicate.sourceEnd < range.end) : [];
 }
-/** A marked manipulation can name its own stated amount. Keep both
- * associations local when this selects only the adjacent recipient.
- * Equal amounts and uncertain comparisons do not prove unique scope. */
-function measuredManipulationSelectsEdge(
-  adjunct: HpsgSign, members: readonly HpsgUtteranceMember[], edge: number, from: number, to: number
-): boolean {
+/**
+ * A marked manipulation may select a stated dose across a coordination.
+ * Require a unique match and a definite disagreement on every other member.
+ * Equal or incomparable quantities leave the ordinary scope available.
+ */
+function measuredManipulationRecipient(
+  adjunct: HpsgSign, members: readonly HpsgUtteranceMember[], from: number, to: number
+): number | undefined {
   const actions = adjunct.synsem.valence.instructionActions;
-  if (from === to || actions?.length !== 1 || !markedInstructionWarning(adjunct)) return false;
+  if (from === to || actions?.length !== 1 || !markedInstructionWarning(adjunct)) return undefined;
   const action = actions[0], argument = action.args[0];
   if (action.predicate.semanticClass !== "manipulate" || action.polarity !== AdvicePolarity.Negate ||
       action.force !== AdviceForce.Warning || action.args.length !== 1 ||
-      argument.role !== AdviceArgumentRole.Amount || !argument.quantity || !argument.span) return false;
+      argument.role !== AdviceArgumentRole.Amount || !argument.quantity || !argument.span) return undefined;
+  let recipient: number | undefined;
   for (let i = from; i <= to; i++) {
     const dose = members[i].synsem.head.dose;
-    if (!dose || sameScalarTargetDose(argument.quantity, dose) !== (i === edge)) return false;
+    const match = dose && sameScalarTargetDose(argument.quantity, dose);
+    if (match === undefined || match && recipient !== undefined) return undefined;
+    if (match) recipient = i;
   }
-  return true;
+  return recipient;
 }
 
 function extendSelectedScope(
@@ -8023,9 +8028,14 @@ function extendSelectedScope(
     const actions = recipient.synsem.valence.instructionActions;
     const links = recipient.synsem.valence.instructionCoordinations;
     const scoped = scope.synsem.valence.instructionActions;
-    if (scoped?.length === 1 && actions?.length &&
-        measuredManipulationSelectsEdge(adjunct, members, scope.from, from, to) &&
-        selectedActionOccurrences(actions).current(scoped[0])) return scope;
+    if (scoped?.length === 1 && actions?.length && selectedActionOccurrences(actions).current(scoped[0])) {
+      const owner = measuredManipulationRecipient(adjunct, members, from, to);
+      if (owner === scope.from) return scope;
+      // A trailing warning can attach to the group as a whole. A competing
+      // local derivation cannot share it from a provably different dose.
+      if (owner !== undefined && (scope.from === to && scope.sourceRange.end === members[to].sourceRange.end ||
+          scope.from === from && scope.sourceRange.start === members[from].sourceRange.start)) return undefined;
+    }
     if (links?.length && actions && scoped?.length && markedInstructionWarning(adjunct)) {
       const selected = selectedActionOccurrences(actions);
       const carried = selectedActionOccurrences(scoped);
@@ -11332,8 +11342,9 @@ function extend(
       else { domainEnd = link.from; break; }
     }
   }
-  if (distribute && entirePhrase && measuredManipulationSelectsEdge(adjunct, value.members, edge,
-      domainStart, domainEnd)) domainStart = domainEnd = edge;
+  const measuredOwner = distribute && entirePhrase
+    ? measuredManipulationRecipient(adjunct, value.members, domainStart, domainEnd) : undefined;
+  if (measuredOwner !== undefined) domainStart = domainEnd = measuredOwner;
   let targetHasBoth = false;
   if (targets) {
     for (let i = 0; i < targets.length; i++) if (targets[i].quantifier === "both") { targetHasBoth = true; break; }
@@ -11344,7 +11355,7 @@ function extend(
   let matchedConditionalTargets: SelectedCalendarTarget[] | undefined;
   // Syntactic adjacency still closes the source and its local scope.
   // Only the unique selected position can own the warning instead.
-  let warningOwner = edge;
+  let warningOwner = measuredOwner ?? edge;
   if (conditionalTargets) {
     for (let i = 0; i < conditionalTargets.length; i++) {
       const t = conditionalTargets[i];
@@ -11407,6 +11418,7 @@ function extend(
   const members = value.members.slice();
   const adjRange = sourceRange(adjunct);
   for (let index = 0; index < members.length; index++) {
+    if (measuredOwner !== undefined && index !== measuredOwner) continue;
     if (index !== edge && (deferredSchedule || !distribute || !entirePhrase && members[index].phase !== phase ||
         entirePhrase && (index < domainStart || index > domainEnd))) continue;
     if (index !== edge && accompanimentAmount && accompanimentAmount.end <= event!.source.start &&
@@ -11469,7 +11481,7 @@ function extend(
         separateTimedSites(adjunct, original, context)) return undefined;
     // Only the direct recipient must pass this test. Nested daughters
     // may decline an extension without invalidating the whole member.
-    const requiredHead = index === edge && scope === composeSharedAdjunct &&
+    const requiredHead = (index === edge || index === measuredOwner) && scope === composeSharedAdjunct &&
       !adjunct.synsem.head.schedule && adjunct.synsem.valence.instructionActions?.length &&
       canPlanNativeUnification(context.deps) && nativeDependencyOptions(context) &&
       negativeAdjunct(adjunct) && administration(original) ? "administration" : undefined;
@@ -11571,7 +11583,7 @@ function extend(
     // The whole predicate owns its external source as an utterance adjunct.
     // Other recipients retain their actual clause extent for later composition.
     const recipient = entirePhrase && index !== edge &&
-      (anatomical || adjunct.synsem.valence.instructionCondition?.predicate)
+      (index === measuredOwner || anatomical || adjunct.synsem.valence.instructionCondition?.predicate)
       ? Object.assign({}, original, { evidence: selected.evidence }) : selected;
     let source = recipient;
     if (courseLinks?.length) {
