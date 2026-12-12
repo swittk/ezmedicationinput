@@ -65,4 +65,16 @@ describe("application site with separate manner", () => {
       expect(formatSig(view, "long", { locale: "th", realizationMode: "normalized" })).toContain("จุดที่คลินิกกำหนด");
     }
   });
+
+  it("keeps the oral action on its manner before a water accompaniment", () => {
+    const parsed = parseSig("Take 1 tablet gently with water");
+    for (const view of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain("Take gently");
+      expect(en).not.toContain("Apply");
+      expect(th).toContain("รับประทานเบาๆ");
+      expect(th).not.toContain("ทาเบาๆ");
+    }
+  });
 });
