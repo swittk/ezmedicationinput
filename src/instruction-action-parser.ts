@@ -3107,8 +3107,31 @@ const AMOUNT_MATERIAL_DESTINATION_ARGUMENT_PARSER: ActionArgumentParser = (c) =>
   }
   return { args, tailRelationIndex };
 };
+/** A measured complement of a temporal governor fills one Duration
+ * argument. A range may contain what would otherwise be another relation.
+ * Preserve a separate time, named event or material outside this slot. */
+function governedProcedureMeasure(c: ActionArgumentParseContext, end: number) {
+  const measure = c.duration;
+  if (!measure?.span || !measure.quantity || measure.relation || c.relIndex < 0) return;
+  const start = partIndexForAbsoluteSourceStart(c.parts, measure.span.start, c.offset);
+  if (start === undefined || start <= c.argumentStart || start >= end) return;
+  const governor = start - 1, direct = governor === c.relIndex;
+  if (!direct && governor !== c.relationTargetEnd) return;
+  const head = direct ? c.relation
+    : actionArgumentRelation(key(c.parts[governor]), c.definition.preferredRelationSemanticClasses);
+  if (!head || !relationHasGrammarFeature(head, "durationComplement") ||
+      !relationHasSemanticClass(head, "temporal")) return;
+  const limit = direct ? Math.min(c.relationTargetEnd, end) : end;
+  const range = !!measure.quantity.range && limit > start && limit < end &&
+    c.offset + c.parts[limit].sourceStart < measure.span.end;
+  if (limit <= start || measure.span.end !== c.offset + c.parts[(range ? end : limit) - 1].sourceEnd ||
+      direct && c.relationTimes?.some(arg => arg.conceptId || arg.coding || arg.components?.length)) return;
+  return { direct, duration: { ...measure, relation: head }, terminal: range || !direct };
+}
+
 const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
-  const temporalTarget = !c.relationTimes && c.relIndex >= 0 &&
+  const complement = governedProcedureMeasure(c, c.segmentEnd);
+  const temporalTarget = !complement?.direct && !c.relationTimes && c.relIndex >= 0 &&
       (c.relation === AdviceRelation.Until || relationHasGrammarFeature(c.relation, "activityFallback"))
     ? argumentFromParts(c.parts, c.relIndex + 1, c.relationTargetEnd, c.input,
         c.relation === AdviceRelation.Until ? AdviceArgumentRole.Result : AdviceArgumentRole.Activity, c.options)
@@ -3137,7 +3160,9 @@ const AMOUNT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     }
   }
   return { args: parsedArgs(temporalAmount ? undefined : c.amount, product,
-    c.duration, c.accompaniment, temporalTarget, ...(c.relationTimes ?? [])),
+    complement?.duration ?? c.duration, c.accompaniment, temporalTarget,
+    ...(complement?.direct ? [] : c.relationTimes ?? [])),
+    ...(complement?.terminal ? { tailRelationIndex: -1 } : {}),
     ...(temporalAmount ? { ownsAmount: true } : {}) };
 };
 const OBJECT_DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
@@ -4187,13 +4212,11 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
           ? selectDeterminedAdviceObject(c, nominal, argumentStart, nominalEnd) : nominal);
     }
   }
-  // An explicit duration complement has its own typed bound,
-  // separate from the material used for rinsing. Reuse the same source-backed duration
-  // daughter as wait/infusion rather than turning "one minute" into a substance.
-  const elapsed = relIndex >= 0 && relIndex < semanticEnd &&
-    ACTION_DURATION_LEAD_TOKENS.has(key(parts[relIndex]))
-      ? c.duration
-      : undefined;
+  const measure = c.duration;
+  const complement = governedProcedureMeasure(c, semanticEnd);
+  const direct = complement?.direct, relative = complement?.duration;
+  const elapsed = direct && relative ? relative : relIndex >= 0 && relIndex < semanticEnd &&
+    ACTION_DURATION_LEAD_TOKENS.has(key(parts[relIndex])) ? measure : undefined;
   if (elapsed) pushArgument(args, elapsed);
   else if (c.accompaniment) pushArgument(args, c.accompaniment);
   else if (c.relationTimes) for (const time of c.relationTimes) pushArgument(args, time);
@@ -4261,10 +4284,10 @@ const SITE_RELATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const courseStart = governedCourseDurationStart(c, c.accompaniment);
     if (courseStart !== undefined) return { args, semanticEnd: courseStart, tailRelationIndex: -1 };
   }
-  // A material or time complement does not consume the selected elapsed duration.
-  if (!elapsed) pushArgument(args, c.duration);
+  if (!elapsed) pushArgument(args, relative ?? measure);
   pushArgument(args, resultTail?.argument);
-  return { args };
+  // A second governor filling the duration slot has no free Activity.
+  return complement?.terminal ? { args, tailRelationIndex: -1 } : { args };
 };
 const DURATION_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   if (c.definition.argumentParserConfig?.objectResult) {
