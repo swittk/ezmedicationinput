@@ -2594,7 +2594,6 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   const args = owner.args;
   function ownsTimes(b: HpsgSynsem): boolean {
     if (!following) return true;
-    if (!b.valence.instructionActions?.some(action => selectedActionOrigin(action) === following)) return false;
     // Require the actual selected Time nominals in source order, for
     // both a single coordinated Event and separate Event projections.
     let cursor = 0;
@@ -2634,11 +2633,24 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
         if (before.choice || after.choice || before.allowance || after.allowance ||
             before.sourceRange.end !== context.tokens[end - 1].sourceEnd || after.sourceRange.start !== source) return false;
         const v = before.synsem.valence, actions = v.instructionActions, range = v.prn?.sourceRange;
-        const b = after.synsem, binding = b.head.dose?.actionBinding;
-        if (!actions?.length || !binding || binding.preparation ||
-            selectedActionOrigin(binding.administration ?? binding.frame) !== owner ||
-            binding.argument !== argument || b.valence.prn || !b.head.method ||
-            !selectedActionOwnsMethod(owner, b.head.method) || !ownsTimes(b)) return false;
+        if (!actions?.length) return false;
+        // A restriction may select just one position of a shared
+        // administration. Its Action need not occur on the first row.
+        // Follow only the native partition of this same Method, Amount
+        // and ordered Time source. An independent neighbor cannot help.
+        let index = join.to;
+        for (;;) {
+          const row = u.members[index], b = row.synsem, binding = b.head.dose?.actionBinding;
+          if (row.sourceRange.start !== source || row.phase !== after.phase || row.choice || row.allowance ||
+              !binding || binding.preparation || selectedActionOrigin(binding.administration ?? binding.frame) !== owner ||
+              binding.argument !== argument || b.valence.prn || !b.head.method ||
+              !selectedActionOwnsMethod(owner, b.head.method) || !ownsTimes(b)) return false;
+          if (!following || b.valence.instructionActions?.some(action => selectedActionOrigin(action) === following)) break;
+          if (index + 1 >= u.members.length || !u.links.some(link =>
+              link.from === index && link.to === index + 1 && link.kind === "coordination" && link.implicit &&
+              !link.condition && link.sourceRange.start === source && link.sourceRange.end === owner.span.end)) return false;
+          index++;
+        }
         if (!procedure || !indicated) return actions[actions.length - 1].span.end <= edge.start;
         return selectedActionOrigin(actions[actions.length - 1]) === procedure &&
           (!!v.temporal?.independentCadence && range?.start === indicated.range.start && range.end === indicated.range.end ||
