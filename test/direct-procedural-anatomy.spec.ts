@@ -121,3 +121,13 @@ it.each([["your palm", " and "], ["the palm", "; "]])("links the amount in %s to
       .toMatchObject({ totalUnits: 8, unit: "mL" });
   }
 });
+
+it("distinguishes a transfer to both palms from one palm sharing the same anatomy code", () => {
+  for (const { course, th, en } of views("Pour 2 mL into your palms and rub it into your scalp before bed.")) {
+    const row = course.stages[0].administrations[0];
+    expect(row.target?.text).toBe("scalp");
+    expect(en).toContain("into both palms");
+    expect(th).toContain("ฝ่ามือทั้งสองข้าง");
+    expect(row.amounts).toMatchObject([{ quantity: { value: 2, unit: "mL" } }]);
+  }
+});
