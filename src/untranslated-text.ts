@@ -10,7 +10,7 @@ import { boundaryContextCoding, boundaryEventWording, sourceOnlyAdministrationTe
 import { registeredMethodManner, retainedNamedCycleText, selectedCycleDayOneWording } from "./format";
 import { translatedCadenceTime, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, temporalDisplayWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
-import { resolveBodySiteSpatialTargetText } from "./body-site-target";
+import { qualifiedSiteDisplay, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
 import { findAdditionalInstructionDefinitionByCoding, selectAdditionalInstructionCoding } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
@@ -112,6 +112,7 @@ function untranslatedWording(value: Wording | undefined, locale: string, kind: K
   } else if (kind === "site") {
     const registered = text ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)] : undefined;
     const codedText = !text && coding?.code ? getBodySiteText(coding) : undefined;
+    if (qualifiedSiteDisplay(coding, codedText)) return !suppliedTranslation(locale, coding?._display, coding?.i18n);
     definition = registered ?? (codedText ? DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(codedText)] : undefined);
     complete = Boolean(definition);
   } else if (kind === "activity") {
@@ -374,6 +375,8 @@ function untranslatedLimits(limits: readonly CanonicalDoseLimit[] | undefined, l
     const periodUnit = limit.period?.value !== undefined && Number.isFinite(limit.period.value)
       ? getQuantityDurationUnit(limit.period) : undefined;
     const temporalWording = periodUnit && resolveCourseLanguage(locale).timeUnit(periodUnit, limit.period?.value);
+    const period = limit.period as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined;
+    if (temporalWording && missingCompanionWording(period?._unit, locale)) return true;
     if ((limit.text?.trim() ? !suppliedTranslation(locale, metadata?._text)
           : missingCompanionWording(metadata?._text, locale)) ||
         untranslatedExpression(limit.expression, locale) || untranslatedMeasure(limit.amount, locale) ||

@@ -23,7 +23,7 @@ import { realizeSelectedInstructionAction, generateInstructionAdviceTranslations
 import { getAdviceLocaleAdapter } from "./advice-locale-adapter";
 import {
   buildBodySiteAdministrationTargetCountExtension,
-  bodySiteCodingTargetCount, getBodySiteAdministrationTargetCount, resolveBodySiteTargetText, doseAllocationForTargets
+  bodySiteCodingTargetCount, getBodySiteAdministrationTargetCount, resolveBodySiteTargetText, qualifiedSiteDisplay, doseAllocationForTargets
 } from "./body-site-target";
 import {
   selectPreferredSiteCoding,
@@ -1433,8 +1433,9 @@ function buildSiteCodingArray(
   ];
 }
 
-function getFallbackSiteText(site: FhirR6CodeableConcept | undefined): string | undefined {
-  return resolveBodySiteTargetText(site);
+function getFallbackSiteText(site: FhirR6CodeableConcept | undefined, coding: FhirR6Coding | undefined): string | undefined {
+  const target = resolveBodySiteTargetText(site);
+  return site?.text?.trim() ? target : qualifiedSiteDisplay(coding, target) ?? target;
 }
 
 /** A compatible supplied label must win before a lower tier's exact key.
@@ -1461,7 +1462,10 @@ function codeableConceptTranslationI18n(
   // A display supplies the whole reason when no independent concept wording
   // separates them. Explicit concept translations still precede this fallback.
   const textFallback = fallback && display && (!concept?.text?.trim() ||
-    coding?.display && normalizeSymptomKey(concept.text) === normalizeSymptomKey(coding.display))
+    coding?.display && (normalizeSymptomKey(concept.text) === normalizeSymptomKey(coding.display) ||
+      // The stock translations belong to one registered symptom. A shared
+      // code alone cannot equate a generic display with a qualified reason.
+      defaultSymptomTextTranslations(codingSystemWithSnomedDefault(coding), coding.code, coding.display) === fallback))
     ? withTranslationFallback(display, fallback) : fallback;
   const text = getPrimitiveTranslations(concept?._text);
   return { text: withTranslationFallback(text, textFallback), display };
@@ -2482,7 +2486,7 @@ export function deserializeCanonicalContext(
   const siteCoding = selectPreferredSiteCoding(dosage.site);
   const siteSpatialRelation = parseBodySiteSpatialRelationExtension(dosage.site);
   const siteRestrictions = parseBodySiteRestrictionExtensions(dosage.site);
-  const siteText = getFallbackSiteText(dosage.site);
+  const siteText = getFallbackSiteText(dosage.site, siteCoding);
   const siteI18n = codeableConceptTranslationI18n(dosage.site, siteCoding);
   const siteAdministrationTargetCount = getBodySiteAdministrationTargetCount(dosage.site);
   if (
@@ -2921,7 +2925,7 @@ export function parserStateFromFhir(dosage: FhirDosage, options?: ParseOptions):
   state.maxDosePerPeriod = canonicalDosePeriodMaximums(dosage);
   state.routeText = dosage.route?.text;
   const siteCoding = selectPreferredSiteCoding(dosage.site);
-  state.siteText = getFallbackSiteText(dosage.site);
+  state.siteText = getFallbackSiteText(dosage.site, siteCoding);
   state.siteSpatialRelation = parseBodySiteSpatialRelationExtension(dosage.site);
   state.siteAdministrationTargetCount = getBodySiteAdministrationTargetCount(dosage.site);
   const siteRestrictions = parseBodySiteRestrictionExtensions(dosage.site);

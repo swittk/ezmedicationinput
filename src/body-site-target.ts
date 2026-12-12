@@ -591,6 +591,19 @@ export function bodySiteTextConflictsWithCoding(text: string, coding: Pick<FhirC
   return compatibleBodySiteText(text, coding) === undefined;
 }
 
+/** Retain a display that qualifies the selected anatomy. The anatomical
+ * target and its count still come from the original concept. */
+export function qualifiedSiteDisplay(
+  coding: Pick<FhirCoding, "display"> | undefined, anatomy: string | undefined
+): string | undefined {
+  const display = coding?.display?.trim();
+  if (!display || !anatomy || display === anatomy) return;
+  const label = normalizeBodySiteKey(display);
+  if (DEFAULT_BODY_SITE_SNOMED[label]) return;
+  const target = normalizeBodySiteKey(anatomy);
+  if (target && label !== target && (" " + label + " ").includes(" " + target + " ")) return display;
+}
+
 export function resolveBodySiteTargetText(
   site: string | SiteLike | FhirR6CodeableConcept | undefined,
   options?: BodySiteTargetCountOptions

@@ -17,7 +17,7 @@ import type {
 import { primaryAdministrationAmount, administrationHasAmountFacts, administrationHasDatedStart, earliestCalendarOpening, isPreviousPhaseAnchor } from "./course";
 import type { CanonicalParallelRegimen, RegimenPosition } from "../regimen/parallel-course";
 import { anchoredScheduleDurationEnd } from "../regimen/regimen";
-import { resolveBodySiteTargetText, doseAllocationForTargets } from "../body-site-target";
+import { resolveBodySiteTargetText, qualifiedSiteDisplay, doseAllocationForTargets } from "../body-site-target";
 import { getBodySiteText } from "../body-site-lookup";
 import {
   routeCodeFromCodings, routeDisplayForFormat, ROUTE_TEXT, getDoseQuantityUnit, getStandardDoseUnitCoding,
@@ -857,7 +857,8 @@ export function clauseForAdministration(a: CanonicalAdministration, options?: Pa
     const resolvedText = a.provenance?.format !== "syntax" && a.provenance?.sourceTextVerified !== true ||
       a.target.text === undefined
       ? resolveBodySiteTargetText(a.target) : a.target.text;
-    const text = resolvedText ?? (targetCode?.code ? getBodySiteText(targetCode) ?? targetCode.display : undefined) ??
+    const qualified = !a.target.text?.trim() ? qualifiedSiteDisplay(targetCode, resolvedText) : undefined;
+    const text = qualified ?? resolvedText ?? (targetCode?.code ? getBodySiteText(targetCode) ?? targetCode.display : undefined) ??
       siteReferenceText;
     // A decoded restriction belongs to the live site, independently of
     // whether its optional text was supplied or derived from that code.
