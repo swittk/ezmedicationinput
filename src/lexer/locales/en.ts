@@ -83,13 +83,20 @@ export function applyEnglishLocaleLexicon(tokens: readonly LexToken[], input: st
     const token = tokens[cursor];
     const phrase = englishRelationPhraseAt(tokens, cursor, input);
     if (phrase) {
-      result.push({ ...phrase.token, index: result.length });
+      // Phrase projection owns its token, including single-word particles.
+      phrase.token.index = result.length;
+      result.push(phrase.token);
       cursor += phrase.length - 1;
       continue;
     }
     const clock = token.canonical ? undefined : englishCompactClockLexeme(token.lower);
-    result.push(clock ? { ...token, canonical: clock, kind: LexKind.TimeLike, index: result.length }
-      : { ...token, index: result.length });
+    const next = { ...token };
+    if (clock) {
+      next.canonical = clock;
+      next.kind = LexKind.TimeLike;
+    }
+    next.index = result.length;
+    result.push(next);
   }
   return result;
 }

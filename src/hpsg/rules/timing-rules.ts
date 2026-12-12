@@ -3170,8 +3170,8 @@ function weekdayRangeAt(context: QuantityLexicalContext, start: number) {
       end: start + 2, dayOfWeek: [nextDay], rule: "hpsg.lex.schedule.distributiveWeekday", score: 16
     };
   }
-  const hyphenParts = firstLower.split("-");
-  let listParts = hyphenParts.length > 2 ? hyphenParts : undefined;
+  const hyphen = firstLower.indexOf("-");
+  let listParts = hyphen >= 0 && firstLower.indexOf("-", hyphen + 1) >= 0 ? firstLower.split("-") : undefined;
   if (!listParts) {
     for (const separator of COMPACT_LIST_SEPARATORS) {
       if (separator && firstLower.indexOf(separator) >= 0) {
@@ -3185,7 +3185,7 @@ function weekdayRangeAt(context: QuantityLexicalContext, start: number) {
     if (days.every(Boolean)) return { end: start + 1, dayOfWeek: days as FhirDayOfWeek[],
       rule: "hpsg.lex.schedule.dayList.compact", score: 13 };
   }
-  const compactRange = firstLower.match(/^(.+)-(.+)$/);
+  const compactRange = hyphen >= 0 && firstLower.match(/^(.+)-(.+)$/);
   if (compactRange) {
     const firstDay = dayFromSurface(compactRange[1]), lastDay = dayFromSurface(compactRange[2]);
     if (firstDay && lastDay) return { end: start + 1, dayOfWeek: expandDayRange(firstDay, lastDay),

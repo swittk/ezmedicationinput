@@ -1,7 +1,7 @@
 import { isAdviceConditionCue } from "./advice-locale-adapter";
 import { EVENT_TIMING_TOKENS } from "./maps";
 import { INSTRUCTION_NOMINAL_ARTICLES, EVENT_ARTICLE_TOKENS,
-  ACTION_DIRECTIVE_PREFIXES, AS_NEEDED_LEAD_PHRASES, CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
+  directivesStartingWith, AS_NEEDED_LEAD_PHRASES, CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
   MAXIMUM_COUNT_LEAD_FIRST_TOKENS, PRN_LEADS, PRN_STANDALONE_REASON_LEADS, DOSE_FRACTION_ARTICLES, LIST_SEPARATORS,
   DOSE_TARGET_SLOT_HEADS, DOSE_TARGET_NOMINAL_MODIFIERS, DOSE_TARGET_QUANTIFIERS,
   MEAL_TIMING_BY_RELATION, coordinationConnectorKind, normalizeTokenLower, sequenceConnectorEnd,
@@ -163,7 +163,7 @@ export function isAccompanimentClauseBoundary(
       CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS.has(word) || isAdviceConditionCue(word) ||
       sequenceConnectorEnd(tokens, index) !== undefined ||
       resolveMedicationInstructionAction(word) ||
-      ACTION_DIRECTIVE_PREFIXES.some(prefix => prefix.parts[0] === word)) return true;
+      directivesStartingWith(word).length > 0) return true;
   // Complete registered multiword actions are lexical boundaries.
   // Bound the vocabulary lookup; never parse the trailing clause.
   const end = Math.min(tokens.length, index + medicationInstructionActionSpanLimit(word));

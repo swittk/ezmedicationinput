@@ -16,7 +16,7 @@ import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, 
 import { actionMatchAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
-import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, courseContinuationDurationAt, DURATION_LEAD_TOKENS, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
+import { directivesStartingWith, directivesEndingWith, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, courseContinuationDurationAt, DURATION_LEAD_TOKENS, coordinationConnectorKind, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { clinicalDurationAt, maximumDosePerPeriodAt, maximumCountLeadAt } from "./rule-context";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "./timing-lexicon";
@@ -1474,8 +1474,9 @@ function parseMedicationGuardAt(
   const consequentIndexAt = (index: number): number => {
     if (index >= 0 && index < tokens.length && ACTION_SEQUENCE_MARKERS.has(normalizeTokenLower(tokens[index]))) index++;
     if (index >= 0 && index < tokens.length && ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[index]))) index++;
-    for (const directive of ACTION_DIRECTIVE_PREFIXES) {
-      if (index >= 0 && index + directive.parts.length <= tokens.length &&
+    if (index < 0 || index >= tokens.length) return index;
+    for (const directive of directivesStartingWith(normalizeTokenLower(tokens[index]))) {
+      if (index + directive.parts.length <= tokens.length &&
           directive.parts.every((part, offset) => normalizeTokenLower(tokens[index + offset]) === part)) {
         index += directive.parts.length;
         break;
@@ -1673,7 +1674,7 @@ function parseMedicationGuardAt(
       const administration = administrationMatch(match);
       let consequentIndex = index;
       let positiveDirective = false;
-      for (const directive of ACTION_DIRECTIVE_PREFIXES) {
+      if (index > 0) for (const directive of directivesEndingWith(normalizeTokenLower(tokens[index - 1]))) {
         const start = index - directive.parts.length;
         if (start >= 0 && tokens[start].sourceStart >= lead.end &&
             directive.parts.every((part, offset) => normalizeTokenLower(tokens[start + offset]) === part)) {

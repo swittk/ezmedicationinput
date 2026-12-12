@@ -684,6 +684,31 @@ const actionDirectivePrefixes = source.actionDirectivePrefixes.map((prefix) => (
 export const ACTION_DIRECTIVE_PREFIXES = actionDirectivePrefixes.filter(prefix => !prefix.requiresCoordination);
 /** Additional negative prefixes are licensed only after an existing coordination connector. */
 export const ACTION_COORDINATED_DIRECTIVE_PREFIXES = actionDirectivePrefixes;
+
+// Forward and backward readers select the same ordered declarations. A
+// coordinated prefix can share a lead with an ordinary imperative.
+type DirectivePrefix = (typeof actionDirectivePrefixes)[number];
+function indexDirectives(prefixes: readonly DirectivePrefix[], fromEnd = false) {
+  const groups = new Map<string, DirectivePrefix[]>();
+  for (const prefix of prefixes) {
+    const parts = prefix.parts;
+    const edge = parts[fromEnd ? parts.length - 1 : 0];
+    const group = groups.get(edge);
+    if (group) group.push(prefix);
+    else groups.set(edge, [prefix]);
+  }
+  return groups;
+}
+const directiveStarts = indexDirectives(ACTION_DIRECTIVE_PREFIXES);
+const coordinatedDirectiveStarts = indexDirectives(ACTION_COORDINATED_DIRECTIVE_PREFIXES);
+const directiveEnds = indexDirectives(ACTION_DIRECTIVE_PREFIXES, true);
+const noDirectives: readonly DirectivePrefix[] = [];
+export function directivesStartingWith(word: string, coordinated = false): readonly DirectivePrefix[] {
+  return (coordinated ? coordinatedDirectiveStarts : directiveStarts).get(word) ?? noDirectives;
+}
+export function directivesEndingWith(word: string): readonly DirectivePrefix[] {
+  return directiveEnds.get(word) ?? noDirectives;
+}
 export const NEGATIVE_ACTION_DIRECTIVE_LEADS = new Set(ACTION_DIRECTIVE_PREFIXES
   .filter(prefix => prefix.polarity === AdvicePolarity.Negate && prefix.complement !== "activity")
   .map(prefix => prefix.parts[0]));

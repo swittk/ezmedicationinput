@@ -13,7 +13,7 @@ import { AMBIGUOUS_DIGIT_SITE_KEYS, HAND_CONTEXT_KEYS, FOOT_CONTEXT_KEYS } from 
 import { BodySiteCode, BodySiteDefinition, BodySiteSpatialRelation, FhirCoding, RouteCode,
   type BodySiteRestriction, type BodySiteRestrictionPredicate, type TextRange } from "./types";
 import {
-  BODY_SITE_LOCATIVE_RELATION_PHRASES,
+  LOCATIVE_PHRASES_BY_FIRST,
   BODY_SITE_LOCATIVE_RELATIONS,
   BODY_SITE_SPATIAL_RELATION_CODINGS,
   getBodySiteRelationRealization,
@@ -714,8 +714,8 @@ function matchBodySiteLocativeRelation(
   start = 0
 ): { relation: BodySiteLocativeRelation; length: number } | undefined {
   let best: { relation: BodySiteLocativeRelation; length: number } | undefined;
-  for (const [phrase, canonical] of BODY_SITE_LOCATIVE_RELATION_PHRASES) {
-    const parts = phrase.split(/\s+/u);
+  const phrases = LOCATIVE_PHRASES_BY_FIRST.get(words[start]);
+  if (phrases) for (const { parts, canonical } of phrases) {
     if (parts.length <= (best?.length ?? 0) || start + parts.length > words.length) continue;
     if (!parts.every((part, offset) => words[start + offset] === part)) continue;
     const relation = canonicalBodySiteLocativeRelation(canonical);

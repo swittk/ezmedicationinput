@@ -460,7 +460,13 @@ const BODY_SITE_BY_SURFACE = new Map<string, BodySiteRelationDefinition>();
 const BODY_SITE_BY_CANONICAL = new Map<string, BodySiteRelationDefinition>();
 const BODY_SITE_LOCATIVE_RELATIONS_INTERNAL = new Set<BodySiteLocativeRelation>();
 const BODY_SITE_LOCATIVE_RELATION_ALIASES_INTERNAL = new Map<string, string>();
-const BODY_SITE_LOCATIVE_RELATION_PHRASES_INTERNAL = new Map<string, string>();
+interface LocativePhrase {
+  readonly parts: readonly string[];
+  readonly canonical: string;
+}
+const locativePhrases = new Map<string, LocativePhrase[]>();
+export const LOCATIVE_PHRASES_BY_FIRST: ReadonlyMap<string, readonly LocativePhrase[]> = locativePhrases;
+const locativeParts: string[][] = [];
 const BODY_SITE_SPATIAL_RELATION_CODINGS_INTERNAL = new Map<string, FhirCoding>();
 const BODY_SITE_LOCATIVE_LEAD_TOKENS_INTERNAL = new Set<string>();
 
@@ -481,7 +487,13 @@ for (const definition of BODY_SITE_DEFINITIONS) {
       const parts = alias.split(/\s+/u);
       BODY_SITE_LOCATIVE_LEAD_TOKENS_INTERNAL.add(parts[0]);
       if (parts.length === 1) BODY_SITE_LOCATIVE_RELATION_ALIASES_INTERNAL.set(alias, definition.canonical);
-      else BODY_SITE_LOCATIVE_RELATION_PHRASES_INTERNAL.set(alias, definition.canonical);
+      else if (!existing) {
+        locativeParts.push(parts);
+        const phrase = { parts, canonical: definition.canonical };
+        const group = locativePhrases.get(parts[0]);
+        if (group) group.push(phrase);
+        else locativePhrases.set(parts[0], [phrase]);
+      }
     }
     if (definition.coding) BODY_SITE_SPATIAL_RELATION_CODINGS_INTERNAL.set(alias, cloneCoding(definition.coding)!);
   }
@@ -523,8 +535,7 @@ export const BODY_SITE_LOCATIVE_RELATIONS: ReadonlySet<BodySiteLocativeRelation>
   BODY_SITE_LOCATIVE_RELATIONS_INTERNAL;
 export const BODY_SITE_LOCATIVE_RELATION_ALIASES: ReadonlyMap<string, string> =
   BODY_SITE_LOCATIVE_RELATION_ALIASES_INTERNAL;
-export const BODY_SITE_LOCATIVE_RELATION_PHRASES: ReadonlyMap<string, string> =
-  BODY_SITE_LOCATIVE_RELATION_PHRASES_INTERNAL;
+export const BODY_SITE_LOCATIVE_RELATION_TOKEN_PARTS: readonly (readonly string[])[] = locativeParts;
 export const BODY_SITE_SPATIAL_RELATION_CODINGS: ReadonlyMap<string, FhirCoding> =
   BODY_SITE_SPATIAL_RELATION_CODINGS_INTERNAL;
 export const BODY_SITE_LOCATIVE_LEAD_TOKENS: ReadonlySet<string> =
