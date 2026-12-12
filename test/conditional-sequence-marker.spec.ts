@@ -177,3 +177,33 @@ it("excludes a reported activity from a separate prescription for bedtime", () =
     expect(nextDueDoses(input, query)).toEqual(["2027-01-01T22:00:00+00:00", "2027-01-02T22:00:00+00:00"]);
   }
 });
+
+it("keeps a measured using phrase inside a prohibited activity list", () => {
+  const query = { from, orderedAt: from, timeZone: "UTC", eventClock: { HS: "22:00" }, limit: 2 };
+  for (const source of [
+    "No smoking or using 1 drop daily.",
+    "No smoking or using 1 drop daily and using 2 drops at bedtime.",
+    "No smoking or using 1 drop daily or take 2 capsules at bedtime."
+  ]) {
+    for (const input of views(source)) {
+      expect(formatSig(input, "long", en)).toBe(source);
+      expect(hasUntranslatedText(input, "th")).toBe(true);
+      expect(nextDueDoses(input, query)).toEqual([]);
+    }
+  }
+});
+
+it("keeps a separate finite bedtime prescription after a prohibited activity list", () => {
+  const query = { from, orderedAt: from, timeZone: "UTC", eventClock: { HS: "22:00" }, limit: 2 };
+  for (const source of [
+    "No smoking or using 1 drop daily and take 2 capsules at bedtime.",
+    "No driving or using 1 drop daily and take 2 capsules at bedtime.",
+    "No driving or taking 1 tablet daily and take 2 capsules at bedtime."
+  ]) {
+    for (const input of views(source)) {
+      expect(formatSig(input, "short", en)).toBe("2 cap PO HS");
+      expect(formatSig(input, "long", th)).toContain("รับประทานครั้งละ 2 แคปซูล ก่อนนอน");
+      expect(nextDueDoses(input, query)).toEqual(["2027-01-01T22:00:00+00:00", "2027-01-02T22:00:00+00:00"]);
+    }
+  }
+});
