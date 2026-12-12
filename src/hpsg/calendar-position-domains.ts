@@ -236,8 +236,8 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
     // The selected Time can then belong to a different action.
     directAmount?: HpsgDoseFeature;
     requireDisjoint: boolean; allowExtension: boolean; administration: boolean; sharedGovernor?: boolean; terminalBoundary?: boolean;
-  }) {
-  const { tokens, limit } = context;
+  }, limit = context.limit) {
+  const { tokens } = context;
   const members: { time: HpsgSign; daySign: HpsgSign; end: number; day: string; when?: EventTiming; clock?: string; timeRange: TextRange; dayRange: TextRange; link?: HpsgSign }[] = [];
   const daysSeen = new Set<string>();
   let shared = false;
@@ -285,7 +285,7 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
     // Preserve both the local and the shared attachment of a terminal
     // modifier. The utterance rules decide its actual scope. An indication
     // must retain its own selected lexical source on the resulting head.
-    if (allowExtension && members.length) for (const { sign } of starts[end] ?? []) {
+    if (end < limit && allowExtension && members.length) for (const { sign } of starts[end] ?? []) {
       if (!sign || sign.span.end !== limit && !starts[sign.span.end]?.some(({ sign: marker }) =>
           marker?.span.end === limit && marker.synsem.cont.instructionRelationMarkers?.length === 1 &&
           marker.synsem.cont.instructionRelationMarkers[0].kind === "then" &&
@@ -300,7 +300,7 @@ export function calendarPositions(context: HpsgClauseContext, starts: Daughters,
         indication = sign;
       }
     }
-    if (!extension) for (const { sign } of starts[end] ?? []) {
+    if (end < limit && !extension) for (const { sign } of starts[end] ?? []) {
       if (!sign) continue;
       const c = sign.synsem.cont, marker = c.coordinationMarker;
       // A final implicit linker has no right conjunct. Its independently

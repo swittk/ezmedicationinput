@@ -1,5 +1,6 @@
 import { AdviceArgumentRole, AdviceRelation, type AdviceFrame } from "../types";
 import { selectedActionOrigin } from "./action-binding";
+import { selectedDirectiveDomains } from "./directive-domains";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgSign, HpsgSynsem } from "./signature";
 
@@ -346,7 +347,8 @@ export function postposedConditionDomains(context: HpsgClauseContext, starts: Da
       links[0].implicit;
   };
   const end = marker(limit - 1) ? limit - 1 : limit;
-  let condition: HpsgSign | undefined, action: AdviceFrame | undefined, pivot = -1;
+  let condition: HpsgSign | undefined, action: AdviceFrame | undefined, pivot = -1, actionStart = -1;
+  let delimited = false;
   for (let i = end - 1; i > 0; i--) {
     const entries = starts[i];
     if (!entries) continue;
@@ -370,8 +372,17 @@ export function postposedConditionDomains(context: HpsgClauseContext, starts: Da
       action = frame;
     }
     if (action) {
-      if (i < 2 || !marker(i - 1)) return;
-      pivot = i - 1;
+      if (i < 2) return;
+      actionStart = i;
+      delimited = !!marker(i - 1);
+      const conjunct = starts[i - 1]?.some(({ sign }) =>
+        sign?.type === "connector-sign" && sign.span.end === i &&
+        sign.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+        sign.synsem.cont.coordinationMarker.implicit &&
+        sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+        sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+        sign.synsem.cont.instructionRelationMarkers[0].implicit);
+      pivot = delimited || conjunct ? i - 1 : i;
       break;
     }
   }
@@ -382,7 +393,7 @@ export function postposedConditionDomains(context: HpsgClauseContext, starts: Da
   const time = action.args[0], range = time?.span;
   if (action.args.length !== 1 || time.role !== AdviceArgumentRole.Time || !range) return;
   let point: HpsgSign | undefined;
-  for (let i = pivot + 2; i < condition.span.start; ++i) {
+  for (let i = actionStart + 1; i < condition.span.start; ++i) {
     if (tokens[i].sourceStart !== range.start) continue;
     for (const { sign } of starts[i] ?? []) {
       if (sign?.type !== "schedule-sign" || tokens[sign.span.end - 1].sourceEnd !== range.end ||
@@ -393,27 +404,42 @@ export function postposedConditionDomains(context: HpsgClauseContext, starts: Da
   }
   if (!point) return;
   const day = point.synsem.head.schedule!.dayOfWeek![0];
-  let support = false;
+  let support = false, choice = false;
   for (let i = 0; i < pivot; ++i) for (const { sign } of starts[i] ?? []) {
     if (!sign) continue;
     if (sign.span.end > pivot || sign.synsem.valence.instructionCondition ||
-        sign.synsem.valence.instructionWithholding?.length || sign.synsem.nonlocal?.scopeRequirements?.length ||
-        sign.synsem.cont.coordinationMarker?.coordination === "disjunction") return;
+        sign.synsem.valence.instructionWithholding?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+    if (sign.synsem.cont.coordinationMarker?.coordination === "disjunction") choice = true;
     const days = sign.synsem.head.schedule?.dayOfWeek;
     if (days?.length === 1 && days[0] === day) support = true;
   }
-  if (!support) return;
+  // A calendar can satisfy the weekday complement before a following
+  // condition has taken scope. Prove its own valence independently,
+  // then check the actual bound action in the final constituents.
+  const calendar = selectedDirectiveDomains(context, starts, pivot, false, true);
+  if (!calendar && (!delimited || !support || choice)) return;
   function admits(start: number, through: number) {
-    return start >= pivot || through <= pivot || start === 0 && through >= end;
+    if (through <= pivot) return !calendar || calendar.admits(start, through);
+    return start >= pivot || start === 0 && through >= end;
   }
   function owns(s: HpsgSynsem): boolean {
-    if (!s.cont.scopeClosed || !s.head.dose || !s.cont.clinicalAdjunct?.condition ||
-        s.cont.clinicalAdjunct.conditionTarget || s.cont.clinicalAdjunct.unresolved) return false;
+    const clinical = s.cont.clinicalAdjunct, target = clinical?.conditionTarget;
+    if (!s.cont.scopeClosed || !s.head.dose || !clinical || clinical.unresolved) return false;
+    if (support) {
+      if (!clinical.condition || target) return false;
+    } else {
+      // The selected day has no recipient. The complete restriction
+      // must survive with exactly its own unallocated calendar selector.
+      if (clinical.condition || !target?.condition || !target.allocationUnresolved || target.hasUnconsumedSource ||
+          target.sourceActionRanges?.length !== 1 || target.sourceActionRanges[0].start !== owner.span.start ||
+          target.sourceActionRanges[0].end !== owner.span.end ||
+          target.excludedWeekdays?.length !== 1 || target.excludedWeekdays[0] !== day) return false;
+    }
     const scopes = s.cont.scopedAdministrations;
     if (scopes?.length !== 1) return false;
     const scope = scopes[0].condition, bound = scope.boundWithholdingActions;
     const days = s.head.schedule?.dayOfWeek;
-    return days?.length === 1 && days[0] === day &&
+    return days?.length === 1 && (days[0] === day) === support &&
       scope.targetStart === owner.span.start && scope.targetEnd === owner.span.end &&
       scope.predicateDaughter === guard && bound?.length === 1 &&
       selectedActionOrigin(bound[0]) === owner && (s.valence.instructionActions?.indexOf(bound[0]) ?? -1) >= 0;
@@ -421,10 +447,14 @@ export function postposedConditionDomains(context: HpsgClauseContext, starts: Da
   return {
     admits,
     admitsStaged: admits,
-    unrestricted: (start: number, through: number) => start >= pivot || through <= pivot,
+    unrestricted: (start: number, through: number) =>
+      start >= pivot || through <= pivot && (!calendar || calendar.unrestricted(start, through)),
     owns(root: HpsgSign) {
       const members = root.synsem.cont.utterance?.members;
-      return members ? members.some(member => owns(member.synsem)) : owns(root.synsem);
+      if (!members) return !calendar && owns(root.synsem);
+      const member = members.find(m => owns(m.synsem));
+      return !!member && (!calendar || calendar.owns(root, undefined,
+        member.synsem.cont.scopedAdministrations![0].condition.boundWithholdingActions![0]));
     }
   };
 }

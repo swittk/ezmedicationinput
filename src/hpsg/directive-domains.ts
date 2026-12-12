@@ -910,8 +910,8 @@ function measuredPreparation(entries: Daughters[number], origin: AdviceFrame): b
  * Only the first position belongs inside the projecting directive. The
  * others need that whole head, including its measured preparation. */
 function directivePositions(context: HpsgClauseContext, starts: Daughters,
-  start: number, end: number, origin: AdviceFrame, prepared: boolean) {
-  if (end < context.limit - 1 || !origin.args.some(a => a.role === AdviceArgumentRole.Time)) return;
+  start: number, end: number, origin: AdviceFrame, prepared: boolean, limit: number) {
+  if (end < limit - 1 || !origin.args.some(a => a.role === AdviceArgumentRole.Time)) return;
   let first: number | undefined, calendar: number | undefined, days = 0;
   for (let i = start + 1; i < end; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign?.synsem.head.schedule) continue;
@@ -931,7 +931,7 @@ function directivePositions(context: HpsgClauseContext, starts: Daughters,
     requireDisjoint: true, allowExtension: true, administration: true, sharedGovernor: calendar !== undefined,
     preparedTimes: prepared ? origin.args.filter(arg => arg.role === AdviceArgumentRole.Time && arg.span)
       .map(arg => arg.span!) : undefined
-  });
+  }, limit);
   // Shared conjunctions require the unrestricted directive chart.
   if (positions && !positions.shared && (positions.indication?.span.end ?? positions.duration?.span.end ?? positions.members[positions.members.length - 1].end) === end) return positions;
 }
@@ -1057,7 +1057,8 @@ function retainsCadence(s: HpsgSynsem, point: HpsgSign, root: HpsgSign): boolean
  * Keep every internal analysis and every ordering of complete projections.
  * In particular the recipient of a preparation and the scope of an adjunct
  * are still resolved by the native cross-head productions. */
-export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Daughters, limit = context.limit, localProcedure = false) {
+export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Daughters, limit = context.limit,
+  localProcedure = false, calendarComplement = false) {
   const { tokens } = context, prefix = limit < context.limit;
   const selected: { start: number; end: number; origin: AdviceFrame; timed?: HpsgSign[];
     choice?: ReturnType<typeof selectedEventCoordination>; conjunction?: HpsgSign; cadence?: HpsgSign; indication?: HpsgSign }[] = [];
@@ -1071,7 +1072,7 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     while (end < limit && tokens[end - 1].sourceEnd < origin.span.end) end++;
     if (tokens[end - 1].sourceEnd !== origin.span.end) return;
     let choice: ReturnType<typeof selectedEventCoordination>;
-    if (selected.length) calendar = directivePositions(context, starts, start, end, origin, !!conjunction && !prefix);
+    if (selected.length) calendar = directivePositions(context, starts, start, end, origin, !!conjunction && (!prefix || calendarComplement), calendarComplement ? limit : context.limit);
     for (let i = start; i < end; i++) for (const { sign } of starts[i] ?? []) {
       if (!sign) continue;
       const { cont, valence, nonlocal } = sign.synsem;
@@ -1157,7 +1158,10 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
   // Within an independent member, only the full cadence and its
   // indication close together. Keep ordinary whole-course calendar
   // positions and other freely attaching modifiers in competition.
-  if (selected.length < 2 || prefix && (calendar || !localProcedure && !selected.some(m => m.indication))) return;
+  if (selected.length < 2) return;
+  if (calendarComplement) {
+    if (!calendar || !selected[selected.length - 1].conjunction) return;
+  } else if (prefix && (calendar || !localProcedure && !selected.some(m => m.indication))) return;
   const lo = new Int32Array(limit + 1), hi = new Int32Array(limit + 1);
   hi.fill(limit);
   const markers = new Map<HpsgSign, HpsgSign>();
@@ -1168,7 +1172,7 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     // recipient or the complete measured head may take each following
     // adjunct. Both derivations retain the same explicit action edge.
     let required = end;
-    if (member.conjunction && calendar && !prefix && member === selected[selected.length - 1]) {
+    if (member.conjunction && calendar && (!prefix || calendarComplement) && member === selected[selected.length - 1]) {
       terminalReceiver = start;
       const site = member.origin.args.find(arg => arg.role === AdviceArgumentRole.Site)?.span;
       if (site) for (let i = start + 1; i < end; i++) {
