@@ -838,7 +838,8 @@ type PrimaryInstructionOwnership = NonNullable<CanonicalInstructionGraph["primar
  * conservative inference; an explicit binding never depends on edited values. */
 export function inferPrimaryOwnership(
   graph: CanonicalInstructionGraph,
-  clause: Pick<CanonicalSigClause, "dose" | "method" | "sourceProjectionVerified">,
+  clause: Pick<CanonicalSigClause, "dose" | "method" | "sourceProjectionVerified"> &
+    Partial<Pick<CanonicalSigClause, "evidence">>,
   options?: Pick<ParseOptions, "instructionActionMap">
 ): PrimaryInstructionOwnership {
   const primary = graph.primaryAdministrationSpan;
@@ -880,7 +881,11 @@ export function inferPrimaryOwnership(
     }
     if (definition?.definesDose) { earlierCount++; earlier = index; earlierArgument = amountIndex; }
   }
-  const doseAction = overlap ?? (earlierCount === 1 ? earlier : primary ? undefined : earliest);
+  // A selected dose at the administration head outranks an earlier
+  // preparation, even if the two quantities happen to have equal values.
+  const localDose = primary && earlierCount === 1 && clause.evidence?.some(item =>
+    item.lexicalCategory === "dose" && item.spans.some(span => span.start >= primary.start));
+  const doseAction = overlap ?? (localDose ? undefined : earlierCount === 1 ? earlier : primary ? undefined : earliest);
   const doseArgument = overlap !== undefined ? overlapArgument : earlierCount === 1 ? earlierArgument : earliestArgument;
   // A saved graph with no selected head can supply a missing administration
   // only from the same matching dose owner, never a later coincidental amount.

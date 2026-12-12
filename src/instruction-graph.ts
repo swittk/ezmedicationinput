@@ -2637,13 +2637,16 @@ function realizeAction(
       realizerKey === "relation-duration" && objectArg.role === AdviceArgumentRole.Substance)
     ? objectArg : realizerKey === "relation-duration" ? undefined
       : firstArguments[AdviceArgumentRole.Theme] ?? firstArguments[AdviceArgumentRole.Object];
-  let theme = themeArg && !(realizerKey === "site-relation" && relationHasSemanticClass(themeArg.relation, "accompaniment"))
+  let theme = themeArg && !((realizerKey === "site-relation" || realizerKey === "object-amount-material") &&
+    relationHasSemanticClass(themeArg.relation, "accompaniment"))
     ? themeArg === objectArg ? objectText : argumentText(themeArg) : undefined;
   // An object-time nominal can carry the selected Amount at its tail.
   // For an unlocated Object, align the whole nominal to the located Amount
   // inside this frame before projecting the target and dose separately.
-  if (realizerKey === "object-time" && amount && amountArgument?.span && themeArg &&
-      themeArg.role === AdviceArgumentRole.Object && !themeArg.relation && theme === themeArg.text) {
+  if ((realizerKey === "object-time" && themeArg?.role === AdviceArgumentRole.Object ||
+       realizerKey === "theme-destination-amount" && themeArg?.role === AdviceArgumentRole.Theme) &&
+      amount && amountArgument?.span && !themeArg.relation &&
+      (theme === themeArg.text || theme === themeArg.normalized || theme === amount)) {
     const offset = argumentSourceAmountLabelOffset(themeArg, amountArgument);
     const start = amountArgument.span.start - frame.span.start - offset;
     if (offset >= 0 && amountArgument.span.end - amountArgument.span.start === amountArgument.text.length &&

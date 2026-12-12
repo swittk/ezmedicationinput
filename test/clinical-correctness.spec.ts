@@ -2158,6 +2158,48 @@ describe("ordinary clinical vocabulary uses the same typed constructions", () =>
     }
   });
 
+  it.each([
+    "Shake well. Pour 2 mL into the palm. Rub into the scalp. Take 2 capsules.",
+    "Shake well, pour 2 mL into your palm, rub into scalp, take 2 capsules"
+  ])("keeps the topical transfer and oral dose independent: %s", input => {
+    const batch = parseBatch(input);
+    for (const dosage of [batch.meta.canonical.course!, structuredClone(batch.fhir), structuredClone(batch.fhirNext)]) {
+      const members = importCanonicalCourse(dosage).stages.flatMap(step => step.administrations);
+      expect(members.map(member => member.amounts?.[0].quantity)).toMatchObject([
+        { value: 2, unit: "mL" }, { value: 2, unit: "cap" }
+      ]);
+      const en = formatSig(dosage, "long", { locale: "en" });
+      const th = formatSig(dosage, "long", { locale: "th" });
+      expect(en).toMatch(/pour 2 mL.*rub.*scalp.*take 2 capsules orally/iu);
+      expect(en.match(/2 mL/gu)).toHaveLength(1);
+      expect(th).toMatch(/เท.*2 มิลลิลิตร.*ถู.*หนังศีรษะ.*รับประทาน.*2 แคปซูล/u);
+      expect(th.match(/2 มิลลิลิตร/gu)).toHaveLength(1);
+    }
+  });
+
+  it.each(["Measure 5 mL using the syringe", "Measure 5 mL of water using the syringe"])(
+    "keeps the syringe as the instrument: %s", input => {
+      const batch = parseBatch(input);
+      for (const dosage of [batch.meta.canonical.course!, structuredClone(batch.fhir), structuredClone(batch.fhirNext)]) {
+        const en = formatSig(dosage, "long", { locale: "en" });
+        const th = formatSig(dosage, "long", { locale: "th" });
+        expect(en).toBe(input.includes("water") ? "Measure water 5 mL with syringe." : "Measure 5 mL with syringe.");
+        expect(th).toBe(input.includes("water") ? "ตวงน้ำ 5 มิลลิลิตรด้วยกระบอกฉีดยา." : "ตวง 5 มิลลิลิตรด้วยกระบอกฉีดยา.");
+      }
+    });
+
+  it("keeps a transferred liquid apart from an explicitly dosed tablet", () => {
+    const batch = parseBatch("Pour 2 mL of water into cup, take 1 tablet");
+    expect(batch.fhir).toHaveLength(1);
+    expect(batch.fhir[0].doseAndRate?.[0].doseQuantity).toMatchObject({ value: 1, unit: "tab" });
+    for (const dosage of [batch.meta.canonical.course!, structuredClone(batch.fhir), structuredClone(batch.fhirNext)]) {
+      const en = formatSig(dosage, "long", { locale: "en" });
+      expect(en).toMatch(/pour water 2 mL.*take 1 tablet/iu);
+      expect(en.match(/2 mL/gu)).toHaveLength(1);
+      expect(formatSig(dosage, "long", { locale: "th" })).toMatch(/เทน้ำ.*2 มิลลิลิตร.*1 เม็ด/u);
+    }
+  });
+
   it("keeps measured water separate from the tablet that follows", () => {
     const batch = parseBatch("Measure 100 mL of water then swallow 1 tablet");
     expect(batch.fhir).toHaveLength(1);

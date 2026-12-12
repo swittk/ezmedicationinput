@@ -1230,6 +1230,14 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   const keep = (rule: string, priority: number, feature: string, value: string | boolean): Proposal =>
     ({ action: 'keep', rule, priority, evidence: [{ feature, value }] });
 
+  const quantifiedAdministrationHead = (index: number): boolean => {
+    const token = tokens[index];
+    if (!token || !CLAUSE_LEAD_WORDS.has(lexeme(token)) ||
+        !medicationAmountAt({ tokens, options }, index + 1)) return false;
+    const action = resolveMedicationInstructionAction(lexeme(token), options);
+    return Boolean(action?.primaryAdministrationHead || action?.definesDose && action.administrationMethod);
+  };
+
   /** A juxtaposed independent administration is first visible at its numeric
    * dose candidate. Keep a leading indication, site or weekday complement
    * with the dose it qualifies. Only two complete administrations can split. */
@@ -1355,11 +1363,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         const rightIndex = conditionalHeadEnd ?? followingCourse?.tokenEnd ?? site.rightIndex;
         const nextBoundary = probeBoundary(rightIndex);
         const rightEnd = frontedAdministrationEnd(rightStart, nextBoundary?.start ?? input.length, nextBoundary, true);
-        // A separately dosed administration must have both dose and timing
-        // evidence. Pure procedure/precaution continuations may mention
-        // quantities ("re-prime with 2 sprays") without a repeat schedule;
-        // probing their entire HPSG clauses adds cost but cannot introduce a
-        // new dosage stage. Use typed lexical evidence first.
+        // An explicit administration with its own measured dose can also
+        // stand alone without a schedule. A procedure mentioning a quantity
+        // (e.g. re-priming with two sprays) does not establish that head.
         const rightHasTiming = tokens.some((token, index) =>
           index >= site.rightIndex && token.sourceStart < rightEnd &&
           (hasEventTimingMeaning(token) ||
@@ -1376,7 +1382,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           guard.start >= rightStart && guard.end <= rightEnd);
         const selectedGuardedAdministration = conditionalAdministration?.administrationStart !== undefined &&
           conditionalAdministration.administrationStart < rightEnd;
-        if ((rightHasTiming || adjustment || conditionalAdministration) &&
+        const independentHead = !rightHasTiming && quantifiedAdministrationHead(rightIndex);
+        if ((rightHasTiming || adjustment || conditionalAdministration || independentHead) &&
             (selectedGuardedAdministration || hasUnit(site.rightIndex, rightEnd))) {
           const right = evidence.probe(rightStart, rightEnd);
           const rightAdjunct = hasAdministrationAdjunct(right.clause);
@@ -1466,8 +1473,15 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         hadPriorDoseCandidate && priorTiming;
       // Retain the selected negative action group before probing a daughter
       // without its inherited polarity as an independent medication choice.
-      const procedural = (site.kind === 'comma' || site.kind === 'coordination') &&
+      let procedural = (site.kind === 'comma' || site.kind === 'coordination') &&
         evidence.proceduralBridge(site, site.kind === 'coordination');
+      if (procedural && site.kind === 'comma' && quantifiedAdministrationHead(site.rightIndex)) {
+        // A preparation followed by its own selected use is complete. Its
+        // procedural bridge cannot attach another independently dosed head.
+        const prefix = evidence.probe(start, site.start);
+        if (prefix.complete && prefix.method && instructionGraphPreparationOwnsDose(prefix.clause, options))
+          procedural = false;
+      }
       if (procedural) proposals.push(keep('regimen.procedural-coordination', 900, 'actionFrames.bridge', true));
 
       if (!procedural && canProbe && rightStart < end) {
@@ -1557,7 +1571,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
           // administration supplies its own amount. Let the whole sign
           // decide only for an untimed measurement with no independent use.
           const unscheduledPreparation = owner && !left.method && !left.hasSchedule && !left.prn &&
-            owner.action.predicate.semanticClass === "measure" &&
+            (owner.action.predicate.semanticClass === "measure" || owner.action.predicate.semanticClass === "transfer") &&
             !owner.action.args.some(argument => argument.role === AdviceArgumentRole.Time);
           if (owner && (unscheduledPreparation || amountSharesMeasuredAccompaniment(owner.action, owner.argument)) &&
               evidence.proceduralBridge(site)) {

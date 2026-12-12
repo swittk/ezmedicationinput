@@ -1228,10 +1228,17 @@ function actionArgumentRelation(
 /** A participle introducing a tool immediately after a measured amount
  * fills the same material slot as With. Other uses stay activities. */
 function measuredInstrumentAt(
-  parts: Lexeme[], index: number, definition: ActionDefinition | undefined, options?: ParseOptions
+  parts: Lexeme[], index: number, definition: ActionDefinition | undefined, options?: ParseOptions,
+  argumentStart?: number
 ): AdviceRelation | undefined {
   if (definition?.argumentParser !== "object-amount-material" ||
       !MEASUREMENT_INSTRUMENT_LEADS.has(key(parts[index]))) return undefined;
+  // A partitive can intervene between the measured head and the tool.
+  if (argumentStart !== undefined && definition.semanticClass === "measure") {
+    const head = medicationAmountAt({ tokens: parts, options, limit: index }, argumentStart);
+    if (head?.unit && head.end < index && instructionQuantityNominalStart(parts, head.end, index) > head.end)
+      return AdviceRelation.With;
+  }
   const unit = dottedDoseUnitAt(parts, index - 2) ? index - 2 : index - 1;
   if (unit < 1 || index + 1 >= parts.length) return undefined;
   const amount = medicationAmountAt({ tokens: parts, options, limit: index }, unit - 1);
@@ -1264,7 +1271,7 @@ function relationIndex(parts: Lexeme[], start: number, endExclusive: number, opt
       ? doseComparatorNumberAt(parts, index, endExclusive, lower) : undefined;
     if (quantity) { index = quantity.numericIndex; continue; }
     const relation = actionArgumentRelation(lower) ?? (definition && index + 1 < endExclusive
-      ? measuredInstrumentAt(parts, index, definition, options) : undefined);
+      ? measuredInstrumentAt(parts, index, definition, options, start) : undefined);
     // A bounded temporal relation requires its selected duration. Its
     // unquantified spatial homograph remains with the anatomical nominal.
     if (relationHasGrammarFeature(relation, "includeDuration") &&
@@ -2343,9 +2350,18 @@ const CONTAINER_ACTIVITY_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
 };
 const THEME_DESTINATION_AMOUNT_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const { parts, argumentStart, segmentEnd, input, offset, options, relIndex, amount } = c;
-  const args = parsedArgs(argumentFromParts(parts, argumentStart,
-    relIndex >= 0 ? relIndex : segmentEnd, input, AdviceArgumentRole.Theme, options));
   const amountIndex = amount?.span ? partIndexForAbsoluteSourceStart(parts, amount.span.start, offset) : undefined;
+  const amountEnd = amount?.span ? partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, offset) : undefined;
+  const headEnd = relIndex >= 0 ? relIndex : segmentEnd;
+  // Leading or trailing measures already fill Amount. Only their remaining
+  // nominal fills Theme. A post-destination measure leaves the head intact.
+  const themeStart = amountIndex === argumentStart && amountEnd !== undefined
+    ? instructionQuantityNominalStart(parts, amountEnd, headEnd) : argumentStart;
+  const themeEnd = amountEnd === headEnd && amountIndex !== undefined ? amountIndex : headEnd;
+  const theme = themeStart < themeEnd ? argumentFromParts(
+    parts, themeStart, themeEnd, input, AdviceArgumentRole.Theme, options) : undefined;
+  if (theme) theme.role = AdviceArgumentRole.Theme;
+  const args = parsedArgs(theme);
   if (relIndex >= 0) pushArgument(args, argumentFromParts(parts, relIndex + 1,
     amountIndex !== undefined && amountIndex > relIndex ? amountIndex : segmentEnd,
     input, AdviceArgumentRole.Destination, options));
@@ -3719,7 +3735,7 @@ function buildActionFrame(
     definition, selectedDoseSlot);
   const rawRelation = relIndex >= 0
     ? actionArgumentRelation(key(parts[relIndex]), definition.preferredRelationSemanticClasses) ??
-      measuredInstrumentAt(parts, relIndex, definition, options)
+      measuredInstrumentAt(parts, relIndex, definition, options, argumentStart)
     : undefined;
   const conditionalTail = relationHasGrammarFeature(rawRelation, "conditionalTail");
   // A conditional daughter starts a different constituent. Its later
@@ -4866,7 +4882,7 @@ function actionTailIsRegimenModifier(
     const governor = index > argumentStart + 1 && next && INSTRUCTION_NOMINAL_ARTICLES.has(key(previous))
       ? index - 2 : index - 1;
     const previousRelation = actionArgumentRelation(key(parts[governor])) ??
-      measuredInstrumentAt(parts, governor, definition, options);
+      measuredInstrumentAt(parts, governor, definition, options, argumentStart);
     const nominal = resolveMedicationInstructionConcept(token, options) ?? (next
       ? resolveMedicationInstructionConcept(token + " " + key(next), options) : undefined) ??
       (definition?.argumentParser === "site" ? codingFromSite(parts[index].original, options) : undefined);
