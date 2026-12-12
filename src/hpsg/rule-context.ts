@@ -9,7 +9,7 @@ export {
   quantityTokenAvailable, doseNumberValue, plainClinicalNumberAt, doseUnitIndexAfter,
   compoundDoseUnitAt, directDoseUnitAfter, medicationAmountAt, hasPrecedingMedicationAmount
 } from "./quantity-lexicon";
-import { listMedicationInstructionConcepts, medicationInstructionConceptCodings, normalizeConceptSurface, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
+import { hasRegisteredConceptRolePrefix, listMedicationInstructionConcepts, medicationInstructionConceptCodings, normalizeConceptSurface, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { EVENT_TIMING_TOKENS } from "../maps";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
@@ -423,18 +423,8 @@ function hasActivitySurfacePrefix(prefix: string): boolean {
  */
 function isRegisteredActivityPrefix(surface: string, context: QuantityLexicalContext): boolean {
   const prefix = normalizeConceptSurface(surface);
-  if (hasActivitySurfacePrefix(prefix)) return true;
-  const custom = context.options?.instructionConceptMap;
-  for (const key of Object.keys(custom ?? {})) {
-    const concept = custom![key];
-    if (concept.role !== AdviceArgumentRole.Activity) continue;
-    const surfaces = [key, concept.code ?? "", concept.display ?? "", ...(concept.aliases ?? [])];
-    for (const locale of Object.keys(concept.localeAliases ?? {})) {
-      surfaces.push(...concept.localeAliases![locale]);
-    }
-    if (surfaces.some(value => normalizeConceptSurface(value).startsWith(prefix))) return true;
-  }
-  return false;
+  return hasActivitySurfacePrefix(prefix) ||
+    hasRegisteredConceptRolePrefix(prefix, AdviceArgumentRole.Activity, context.options);
 }
 
 /** Read the longest registered activity noun while retaining original tokens.

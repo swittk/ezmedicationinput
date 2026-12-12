@@ -335,6 +335,52 @@ function normalizeCustomDefinition(
 }
 
 const customConceptSurfaces = new WeakMap<CustomConceptMap, string[]>();
+const customConceptSurfacesByRole = new WeakMap<CustomConceptMap, ReadonlyMap<AdviceArgumentRole, readonly string[]>>();
+
+/** Key, display and declared aliases for a typed lexical lookup. Compile
+ * once per immutable dictionary rather than scan irrelevant entries at
+ * every source boundary. A role without entries has no matching prefix. */
+export function hasRegisteredConceptRolePrefix(normalizedPrefix: string, role: AdviceArgumentRole,
+  options?: ParseOptions): boolean {
+  const map = options?.instructionConceptMap;
+  if (!map) return false;
+  let compiled = customConceptSurfacesByRole.get(map);
+  if (!compiled) {
+    const byRole = new Map<AdviceArgumentRole, Set<string>>();
+    for (const key of Object.keys(map)) {
+      const concept = map[key];
+      if (!concept.role) continue;
+      let surfaces = byRole.get(concept.role);
+      if (!surfaces) byRole.set(concept.role, surfaces = new Set());
+      const add = (source: string) => surfaces!.add(normalizeConceptSurface(source));
+      add(key);
+      add(concept.code ?? "");
+      add(concept.display ?? "");
+      for (const alias of concept.aliases ?? []) add(alias);
+      for (const alias of flattenLocaleAliases(concept.localeAliases)) add(alias);
+    }
+    const ordered = new Map<AdviceArgumentRole, readonly string[]>();
+    for (const [key, surfaces] of byRole) ordered.set(key, [...surfaces].sort());
+    compiled = ordered;
+    customConceptSurfacesByRole.set(map, compiled);
+  }
+  const ordered = compiled.get(role);
+  if (!ordered) return false;
+  const index = conceptSurfaceLowerBound(ordered, normalizedPrefix);
+  return index < ordered.length && ordered[index].startsWith(normalizedPrefix);
+}
+
+function conceptSurfaceLowerBound(ordered: readonly string[], key: string): number {
+  let low = 0, high = ordered.length;
+  while (low < high) {
+    const mid = low + ((high - low) >>> 1);
+    if (ordered[mid] < key) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+
 /** Exact, proper-prefix or absent in the registered concept inventory.
  * Prefix checks retrieve only reachable surfaces, not unrelated definitions. */
 export function registeredConceptSurfaceState(surface: string, options?: ParseOptions): 0 | 1 | 2 {
@@ -348,13 +394,7 @@ export function registeredConceptSurfaceState(surface: string, options?: ParseOp
     ordered = Array.from(index.exact.keys()).sort();
     customConceptSurfaces.set(map, ordered);
   }
-  let low = 0, high = ordered.length;
-  while (low < high) {
-    const mid = low + ((high - low) >>> 1);
-    if (ordered[mid] < key) low = mid + 1;
-    else high = mid;
-  }
-  return ordered[low]?.startsWith(key) ? 1 : 0;
+  return ordered[conceptSurfaceLowerBound(ordered, key)]?.startsWith(key) ? 1 : 0;
 }
 
 function customDefinitionForSurface(

@@ -1,10 +1,13 @@
+import { medicationInstructionConceptCodings, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
+import { completeClosedNativeProduct } from "./closed-native-product";
+import { equalStructuredValues } from "../stable-structure";
 import { relationHasGrammarFeature } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
 import { selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
 import { calendarPositions } from "./calendar-position-domains";
 import { isCalendarGovernor } from "./event-constituents";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
@@ -261,6 +264,188 @@ function measuredDirectivePrefix(starts: Daughters, first: AdviceFrame,
       if (!owner || owner.args.indexOf(argument) < 0) return false;
       const receiver = preparation ? current.administration : owner;
       return !!receiver && actions.indexOf(receiver) >= 0 && selectedActionOwnsMethod(receiver, method);
+    }
+  };
+}
+
+/** A free patientInstruction may blanket several signed directives
+ * and their local Events. Validate every reused native source port;
+ * never expand the same free-text carrier across their products. */
+export function completeSelectedActivityCover(context: HpsgClauseContext, starts: Daughters,
+  linkRule: HpsgPhraseRule<HpsgClauseContext>) {
+  const { tokens, limit } = context;
+  const steps: { frame: AdviceFrame; start: number; end: number; event?: HpsgSign }[] = [];
+  const deferred = new Set<HpsgSign>();
+  const boundaries = new Uint8Array(limit + 1);
+  let start = 0;
+  while (start < limit) {
+    const frame = directiveOrigin(starts[start], tokens[start].sourceStart, true);
+    if (!frame || frame.polarity || frame.modality || !frame.args.length) return;
+    let end = start + 1;
+    while (end < limit && tokens[end - 1].sourceEnd < frame.span.end) end++;
+    if (tokens[end - 1].sourceEnd !== frame.span.end) return;
+    let full = false;
+    for (const { sign } of starts[start] ?? []) if (sign?.span.end === end && sign.synsem.valence.instructionActions?.some(a =>
+        selectedActionOrigin(a) === frame && a.span.end === frame.span.end)) full = true;
+    if (!full) {
+      // A registered Site may complete an otherwise unsaturated lexical
+      // Method. Consult the actual valence relation, code and endpoint.
+      const site = frame.args.length === 1 ? frame.args[0] : undefined;
+      if (site?.role !== AdviceArgumentRole.Site || !site.coding?.code || !site.span) return;
+      for (let i = start + 1; i < end && !full; i++) for (const { sign } of starts[i] ?? []) {
+        const local = sign?.synsem.valence.site;
+        if (sign?.span.end !== end || !local?.range || local.range.end !== site.span.end || !local.coding?.code) continue;
+        if (local.coding.code !== site.coding.code || local.coding.system !== site.coding.system) {
+          // Lexical Site and the argument's configured vocabulary can
+          // carry distinct codings over the same source. These are local
+          // competitors, not a demand to move either to another Action.
+          const registered = context.options?.instructionConceptMap && local.text
+            ? resolveMedicationInstructionConcept(local.text, context.options) : undefined;
+          if (registered?.role !== AdviceArgumentRole.Site ||
+              !medicationInstructionConceptCodings(registered).some(coding =>
+                coding.code === site.coding!.code && coding.system === site.coding!.system)) continue;
+        }
+        // The existing article sign can account for a wider authored
+        // Site without treating the determiner itself as its referent.
+        if (local.range.start === site.span.start) { full = true; continue; }
+        let prefix = i - 1;
+        while (prefix > start && tokens[prefix].sourceStart >= site.span.start) {
+          const row = starts[prefix];
+          const article = row?.length === 1 ? row[0].sign : undefined;
+          const syntax = article?.synsem.cont.eventSyntax;
+          if (article?.span.end !== prefix + 1 || syntax?.kind !== "modifier" || !syntax.article) break;
+          if (tokens[prefix--].sourceStart === site.span.start) { full = true; break; }
+        }
+      }
+      if (!full) return;
+    }
+    for (let i = start; i < end; i++) for (const { sign } of starts[i] ?? []) {
+      if (!sign || sign.span.end > end || sign.synsem.cont.coordinationMarker ||
+          sign.synsem.nonlocal?.scopeRequirements?.length || sign.synsem.valence.instructionReferences?.length ||
+          sign.synsem.valence.instructionCondition || sign.synsem.head.dose || sign.synsem.head.schedule) return;
+      if (sign.synsem.valence.instructionActions?.some(a => selectedActionOrigin(a) !== frame)) return;
+    }
+    const eventStart = end;
+    let activity: HpsgSign | undefined;
+    const fallbacks: HpsgSign[] = [];
+    for (const { sign } of starts[eventStart] ?? []) {
+      if (!sign || sign.type === "connector-sign") continue;
+      const { valence, cont, nonlocal } = sign.synsem;
+      if (nonlocal?.scopeRequirements?.length || sign.warnings?.length) return;
+      if (valence.patientInstruction && !valence.instructionActions?.length) { fallbacks.push(sign); continue; }
+      if (sign.type === "event-head-sign") continue;
+      const selected = cont.eventSelections?.[0];
+      const daughter = selected?.daughters[0], noun = daughter?.nominal;
+      if (activity || selected?.kind !== "complement" || selected.representation !== "instruction" ||
+          cont.eventSelections?.length !== 1 || selected.daughters.length !== 1 || selected.owner ||
+          daughter?.quantity || noun?.kind !== "activity" || !noun.argument?.codings?.length ||
+          (daughter?.relation !== AdviceRelation.Before && daughter?.relation !== AdviceRelation.After) ||
+          selected.start !== eventStart || selected.end !== sign.span.end) return;
+      activity = sign;
+    }
+    if (activity) {
+      end = activity.span.end;
+      if (end <= eventStart) return;
+      // Existing full lexical Action and this native Event already
+      // represent the same local cover before the next signed boundary.
+      for (const row of fallbacks) deferred.add(row);
+    } else if (fallbacks.length) return;
+    steps.push({ frame, start, end, event: activity });
+    boundaries[end] = 1;
+    if (end === limit) { start = end; break; }
+    const links = starts[end];
+    const link = links?.length === 1 ? links[0].sign : undefined;
+    const marker = link?.synsem.cont.instructionRelationMarkers?.[0];
+    if (link?.type !== "connector-sign" || !marker || marker.kind !== AdviceRelation.Then ||
+        link.synsem.cont.coordinationMarker || link.synsem.cont.instructionRelationMarkers?.length !== 1 ||
+        link.span.end <= end) return;
+    start = link.span.end;
+  }
+  if (start !== limit || !deferred.size || steps.length < 2) return;
+  for (const row of deferred) if (!boundaries[row.span.end]) return;
+  // A selected Event is local to its owning constituent. Its lexical
+  // pieces cannot head later independent members. Rank the whole local
+  // chart, and verify that every Event attaches to its proven owner.
+  const localEnd = new Int32Array(limit);
+  for (const step of steps) if (step.event) {
+    const { start, end } = step.event.span;
+    for (let i = start; i < end; i++) localEnd[i] = end;
+  }
+  const groupEnd = new Int32Array(limit);
+  const ports = new Uint8Array(limit + 1);
+  const groups: { start: number; end: number; first: number; last: number; link?: HpsgSign }[] = [];
+  let groupStart = 0, scopeStart = 0, first = 0;
+  for (let i = 1; i < steps.length; i++) {
+    const step = steps[i];
+    if (!step.event) continue;
+    const separator = steps[i - 1].end;
+    groupEnd.fill(separator, groupStart, separator);
+    ports[separator] = 1;
+    ports[step.start] = 1;
+    groups.push({ start: scopeStart, end: separator, first, last: i, link: starts[separator]![0].sign });
+    groupStart = separator;
+    scopeStart = step.start;
+    first = i;
+  }
+  groupEnd.fill(limit, groupStart);
+  ports[limit] = 1;
+  groups.push({ start: scopeStart, end: limit, first, last: steps.length });
+  let localOnly = true;
+  function matches(s: HpsgSynsem, first: number, last: number): boolean {
+    const actions = s.valence.instructionActions;
+    if (actions?.length !== last - first) return false;
+    for (let i = 0; i < actions.length; i++) {
+      const action = actions[i], step = steps[first + i];
+      if (selectedActionOrigin(action) !== step.frame ||
+          !step.frame.args.every(arg => action.args.indexOf(arg) >= 0 ||
+            action.args.some(actual => equalStructuredValues(actual, arg)))) return false;
+      const event = step.event?.synsem.cont.eventSelections?.[0];
+      if (event && !s.cont.eventSelections?.some(actual => actual.start === event.start &&
+          actual.end === event.end && actual.owner === action && actual.daughters[0] === event.daughters[0])) return false;
+    }
+    return true;
+  }
+  return {
+    acceptsLocalSelectedRequests: true as const,
+    unrestricted(start: number, stop: number): boolean {
+      return stop <= groupEnd[start] && (!localEnd[start] || stop <= localEnd[start]);
+    },
+    completeProduct(inventory: Daughters, unique: (readings: HpsgSign[]) => HpsgSign | undefined) {
+      localOnly = false;
+      return completeClosedNativeProduct(groups, inventory, (sign, scope, terminal) => {
+        if (sign.synsem.nonlocal?.scopeRequirements?.length) return false;
+        const u = sign.synsem.cont.utterance;
+        if (u && (!terminal || u.pending || u.members.length !== 1 || u.links.length || u.adjuncts?.length))
+          return false;
+        const s = u?.members[0].synsem ?? sign.synsem, schedule = s.head.schedule;
+        if (schedule) for (const key in schedule) {
+          if (key !== "activityTiming" && key !== "sourceRanges" && key !== "attachmentClass" &&
+              schedule[key as keyof typeof schedule] !== undefined) return false;
+        }
+        return !s.head.dose && (!schedule || schedule.attachmentClass === "procedure" && !!schedule.activityTiming?.length) &&
+          !s.valence.instructionCondition && matches(s, scope.first, scope.last);
+      }, unique, (left, right) => linkRule.combine(context, left, right));
+    },
+    admits(start: number, stop: number): boolean {
+      if (localEnd[start] && stop > localEnd[start]) return false;
+      if (groups.length < 2 || stop <= groupEnd[start]) return true;
+      if (localOnly) return false;
+      // A crossing needs a completed local governor on both sides.
+      // Preserve both native association directions at certified ports.
+      return (start === 0 && !!ports[stop]) || (ports[start] !== 0 && stop === limit);
+    },
+    deferred,
+    admitsDaughters(left: HpsgSign, right: HpsgSign): boolean { return !deferred.has(left) && !deferred.has(right); },
+    owns(root: HpsgSign): boolean {
+      const members = root.synsem.cont.utterance?.members;
+      let first = 0;
+      for (let i = 0; i < (members?.length ?? 1); i++) {
+        const s = members?.[i].synsem ?? root.synsem;
+        const last = first + (s.valence.instructionActions?.length ?? 0);
+        if (first === last || last > steps.length || !matches(s, first, last)) return false;
+        first = last;
+      }
+      return first === steps.length;
     }
   };
 }

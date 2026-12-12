@@ -3,7 +3,7 @@ import { measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalDaughterDomains } from "./clinical-daughter-domains";
 import { procedureSequenceDomains } from "./procedure-sequence-domains";
 import { guardedDirectiveDomains } from "./guarded-directive-domains";
-import { directiveDomains, selectedDirectiveDomains } from "./directive-domains";
+import { completeSelectedActivityCover, directiveDomains, selectedDirectiveDomains } from "./directive-domains";
 import { calendarPositionDomains } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
 import type { PrnReasonLookupRequest } from "../types";
@@ -3549,6 +3549,8 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (calendar) return calendar;
       const sequence = procedureSequenceDomains(context, starts, UNIFY_ADJACENT);
       if (sequence) return sequence;
+      const selectedActivities = completeSelectedActivityCover(context, starts, UTTERANCE_RULE);
+      if (selectedActivities) return selectedActivities;
     }
     if (starts[0]?.[0].sign?.type === "medication-guard-phrase" && canPlanNativeUnification(context.deps) && nativeDependencyOptions(context))
       return guardedMemberDomains(context, starts, UTTERANCE_RULE) ?? conditionalDirectives(context, starts);
