@@ -1,6 +1,6 @@
 import { quantityTokenAvailable } from "../quantity-lexicon";
 import { getBodySiteAdministrationTargetCount } from "../../body-site-target";
-import { compactCadenceAt, monthlyOrdinalWeekdayParts, eventOffsetQuantityAt, startsQualifiedEventOffset } from "./timing-rules";
+import { compactCadenceAt, semanticActivityWindowAt, monthlyOrdinalWeekdayParts, eventOffsetQuantityAt, startsQualifiedEventOffset } from "./timing-rules";
 import { doseLexicalRule, explicitDoseLexicalEnd } from "./core-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
@@ -684,6 +684,30 @@ function matchSiteAbbreviation(
   }
 }
 
+/** A Site need not be in the anatomy registry. Its own selected
+ * argument and a closed temporal Activity can establish the same
+ * boundary. Neither daughter can claim an open continuation. */
+function activityFollowingSite(context: HpsgClauseContext, start: number, cursor: number) {
+  const { tokens, limit } = context;
+  const end = tokens[cursor - 1].sourceEnd;
+  const action = selectedActionValenceAt(context, tokens[start].sourceStart, end);
+  if (!action?.complements.some(value => value.argument.role === AdviceArgumentRole.Site &&
+      value.span?.start === tokens[start + 1].sourceStart && value.span.end === end)) return;
+  const window = semanticActivityWindowAt(context, cursor, true);
+  if (!window?.activity) return;
+  const after = cursor + window.tokens.length;
+  if (after === limit || after < limit &&
+      (isPunctuation(normalizeTokenLower(tokens[after])) || scheduleStarts(context, after))) return after;
+}
+
+function registeredSiteSpan(context: HpsgClauseContext, first: Token, end: number): boolean {
+  const options = context.options;
+  if (!options?.siteCodeMap && !options?.instructionConceptMap) return false;
+  const text = context.state.input.slice(first.sourceStart, context.tokens[end - 1].sourceEnd);
+  return !!lookupBodySiteDefinition(options.siteCodeMap, normalizeBodySiteKey(text)) ||
+    resolveMedicationInstructionConcept(text, options)?.role === AdviceArgumentRole.Site;
+}
+
 function matchAnchoredSite(
   context: HpsgClauseContext,
   start: number,
@@ -778,9 +802,27 @@ function matchAnchoredSite(
         });
         // An uncoded compound may still have a selected anatomical head.
         // Reuse that Site proof without borrowing its code for the whole phrase.
-        if (prefix?.coding || prefix?.definition || prefix?.spatialRelation?.targetCoding ||
-            bareSiteLexicalRule().match(context, complementStart).some(sign =>
-              sign.span.end <= cursor && Boolean(sign.synsem.valence.site))) {
+        const anatomical = prefix?.coding || prefix?.definition || prefix?.spatialRelation?.targetCoding ||
+          bareSiteLexicalRule().match(context, complementStart).some(sign =>
+            sign.span.end <= cursor && Boolean(sign.synsem.valence.site));
+        const after = !anatomical && activityFollowingSite(context, start, cursor);
+        if (after) {
+          // A registered whole can include a determiner and words that
+          // independently license an Activity. Keep its complete extent.
+          const article = firstAfterAnchor !== displayTokens[0] && registeredSiteSpan(context, firstAfterAnchor, after);
+          if (article || registeredSiteSpan(context, displayTokens[0], after)) {
+            if (article) {
+              displayTokens.length = 0;
+              for (let i = 1; i < phraseTokens.length; i++) displayTokens.push(phraseTokens[i]);
+            }
+            for (; cursor < after; cursor++) {
+              phraseTokens.push(context.tokens[cursor]);
+              displayTokens.push(context.tokens[cursor]);
+            }
+            break;
+          }
+        }
+        if (anatomical || after) {
           temporalBoundary = { phraseLength: phraseTokens.length, displayLength: displayTokens.length };
         }
       }
@@ -879,9 +921,8 @@ function matchAnchoredSite(
       };
     };
     let { sourceText, isProbe, resolved } = resolveCollectedSite();
-    // Complete registered anatomy keeps priority. Otherwise a known anatomical
-    // constituent ends before an independently governed temporal Activity;
-    // its unknown complement remains source owned by the instruction pathway.
+    // Complete registered anatomy keeps priority. A lexical Site or
+    // selected Site argument can end before a separate temporal Activity.
     if (temporalBoundary && !resolved?.coding && !resolved?.definition &&
         !resolved?.spatialRelation?.targetCoding) {
       phraseTokens.length = temporalBoundary.phraseLength;
