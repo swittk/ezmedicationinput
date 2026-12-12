@@ -184,6 +184,19 @@ export function ownedClinicalSourceRanges(
             binding.administration.args.some(arg => arg.role === AdviceArgumentRole.Site && arg.span &&
               arg.relation === valence.site?.locativeGovernor && arg.span.start <= siteRange.start &&
               arg.span.end === siteRange.end && !!arg.coding?.code && codingEquivalent(arg.coding, valence.site?.coding)) ||
+            // A distributed Event can also repeat this very same
+            // treatment. Both occurrences must select the same prepared
+            // Amount and the link must belong to that Event's source.
+            course && events?.some(event => event.owner === binding.administration &&
+              event.kind === "coordination" && event.representation === "schedule" &&
+              course.links.some(link => {
+                if (!link.implicit || link.from !== index ||
+                    link.kind !== (event.coordination === "disjunction" ? "alternative" : "coordination") ||
+                    link.sourceRange.start !== event.source.start || link.sourceRange.end !== event.source.end) return false;
+                const sibling = course.members[link.to].synsem.head.dose?.actionBinding;
+                return sibling?.argument === binding.argument && sibling.administration &&
+                  selectedActionOrigin(sibling.administration) === selectedActionOrigin(event.owner!);
+              })) ||
             synsem.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then && !edge.implicit &&
               edge.from.action === binding.administration && edge.to.action?.args.some(arg =>
                 arg.role === AdviceArgumentRole.Site && !!arg.span && codingEquivalent(arg.coding, valence.site?.coding)))) ||

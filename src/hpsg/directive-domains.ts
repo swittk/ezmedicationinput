@@ -1,6 +1,7 @@
 import { relationHasGrammarFeature } from "../relation-terminology";
 import { AdviceArgumentRole, AdviceRelation, type AdviceArgument, type AdviceFrame } from "../types";
 import { selectedActionOrigin, selectedActionOwnsMethod } from "./action-binding";
+import { calendarPositions } from "./calendar-position-domains";
 import { isCalendarGovernor } from "./event-constituents";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgSign, HpsgSynsem } from "./signature";
@@ -10,7 +11,7 @@ type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 /** Every reading at this position projects the same overt, affirmative
  * directive. Keep different objects, amounts and other local attachments. */
 function directiveOrigin(entries: Daughters[number], start: number, ungovernedActivity: boolean,
-  enclosingFallback?: HpsgSign): AdviceFrame | undefined {
+  enclosingFallback?: HpsgSign, afterSequence = false): AdviceFrame | undefined {
   let origin: AdviceFrame | undefined;
   for (const { sign } of entries ?? []) {
     if (!sign) continue;
@@ -27,6 +28,13 @@ function directiveOrigin(entries: Daughters[number], start: number, ungovernedAc
         !syntax.nominal.actionSynsem && !syntax.nominal.event && !syntax.nominal.adjuncts && !syntax.nominal.locations &&
         !syntax.nominal.argument?.relation && sign.tokens.length === 1 &&
         syntax.nominal.argument?.role === AdviceArgumentRole.Activity) continue;
+    // A bare substance requires a governor. An explicit sequencer
+    // between two complete directives cannot govern that nominal.
+    if (afterSequence && sign.type === "event-nominal-sign" && syntax?.kind === "nominal" &&
+        syntax.nominal.kind === "substance" && syntax.nominal.specificity === 1 &&
+        syntax.nominal.argument?.role === AdviceArgumentRole.Substance && !syntax.nominal.argument.relation &&
+        sign.tokens.length === 1 && !syntax.nominal.adjuncts && !syntax.nominal.locations &&
+        !syntax.nominal.action && !syntax.nominal.actionSynsem && !syntax.nominal.event) continue;
     const { instructionActions: actions, instructionDirectives: heads } = sign.synsem.valence;
     if (actions?.length !== 1 || heads?.length !== 1) return;
     const head = heads[0], action = actions[0];
@@ -633,20 +641,24 @@ function retainsSelectedTime(s: HpsgSynsem, point: HpsgSign, marker?: HpsgSign):
     c.value.sourceRanges?.some(r => r.start === day.sourceRange.start && r.end === day.sourceRange.end));
 }
 
-/** The competing clause connector is local only when an actual Time
- * selects both registered Event daughters on this same Action. They
- * remain separate alternatives in the ordinary coordination production. */
-function selectedTimeChoice(context: HpsgClauseContext, starts: Daughters,
+/** A selected coordination can appear as one spanning Time or as two
+ * local Time arguments. The ordinary Event production must select the
+ * same daughters, marker semantics and owner in the final reading. */
+function selectedEventCoordination(context: HpsgClauseContext, starts: Daughters,
   origin: AdviceFrame, start: number, marker: HpsgSign, end: number) {
   const { tokens } = context, at = marker.span.start, after = marker.span.end;
-  if (after >= end || !starts[at]?.some(({ sign }) => {
+  const kind = marker.synsem.cont.coordinationMarker?.coordination;
+  if (after >= end || kind !== "conjunction" && kind !== "disjunction" || !starts[at]?.some(({ sign }) => {
     const syntax = sign?.synsem.cont.eventSyntax;
-    return sign?.span.end === after && syntax?.kind === "connector" && syntax.coordination === "disjunction";
+    return sign?.span.end === after && syntax?.kind === "connector" && syntax.coordination === kind;
   })) return;
-  const time = origin.args.find(arg => arg.role === AdviceArgumentRole.Time && arg.span &&
-    arg.span.start < tokens[at].sourceStart && arg.span.end > tokens[after - 1].sourceEnd);
-  if (!time?.span || time.quantity) return;
-  const extent = time.span;
+  const left = origin.args.find(arg => arg.role === AdviceArgumentRole.Time && arg.span && !arg.quantity &&
+    arg.span.start < tokens[at].sourceStart && (kind === "disjunction"
+      ? arg.span.end > tokens[after - 1].sourceEnd : arg.span.end === tokens[at - 1].sourceEnd));
+  const right = kind === "disjunction" ? left : origin.args.find(arg => arg.role === AdviceArgumentRole.Time &&
+    arg.span && !arg.quantity && arg.span.start >= tokens[after].sourceStart);
+  if (!left?.span || !right?.span) return;
+  const first = left.span, last = right.span;
   function point(from: number, to: number, left: boolean) {
     for (let i = from; i < to; i++) for (const { sign } of starts[i] ?? []) {
       if (sign?.type !== "event-complement-phrase" || sign.span.end > to) continue;
@@ -655,17 +667,90 @@ function selectedTimeChoice(context: HpsgClauseContext, starts: Daughters,
           event.representation !== "schedule" || event.owner || event.daughters.length !== 1) continue;
       const value = event.daughters[0];
       if (!value.nominal.event || value.quantity || value.cadence || value.recurring) continue;
-      if (left ? value.end === at && tokens[value.nominal.start].sourceStart === extent.start
-        : value.start === after && tokens[value.end - 1].sourceEnd === extent.end) return value;
+      if (left ? value.end === at && tokens[value.nominal.start].sourceStart === first.start
+        : value.start === after && tokens[value.end - 1].sourceEnd === last.end &&
+          (kind === "disjunction" || tokens[value.nominal.start].sourceStart === last.start)) return value;
     }
   }
   const a = point(start + 1, at, true), b = point(after, end, false);
   if (!a || !b) return;
-  return (s: HpsgSynsem, action: AdviceFrame) => s.cont.eventSelections?.some(event =>
-    event.owner === action && event.kind === "coordination" && event.coordination === "disjunction" &&
-    event.representation === "schedule" && event.start === a.start && event.end === b.end &&
-    event.daughters.length === 2 && event.daughters[0].nominal === a.nominal &&
-    event.daughters[1].nominal === b.nominal && event.daughters[1].start === after);
+  // A competing lexical daughter crossing either boundary still needs
+  // its own projection. Do not separate it from the original directive.
+  for (let i = start; i < b.end; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign) continue;
+    if (i < a.start ? sign.span.end > a.start : sign.span.end > b.end) return;
+    if (i >= a.start && (sign.synsem.head.dose || sign.synsem.head.method || sign.synsem.head.route ||
+        sign.synsem.valence.site || sign.synsem.valence.prn || sign.synsem.valence.instructionActions?.length)) return;
+  }
+  return {
+    start: a.start, end: b.end,
+    owns: (s: HpsgSynsem, action: AdviceFrame) => s.cont.eventSelections?.some(event =>
+      event.owner === action && event.kind === "coordination" && event.coordination === kind &&
+      event.representation === "schedule" && event.start === a.start && event.end === b.end &&
+      event.daughters.length === 2 && event.daughters[0].nominal === a.nominal &&
+      event.daughters[1].nominal === b.nominal && event.daughters[1].start === after)
+  };
+}
+
+/** A selected Time can introduce several incompatible weekday positions.
+ * Only the first position belongs inside the projecting directive. The
+ * others need that whole head, including its measured preparation. */
+function directivePositions(context: HpsgClauseContext, starts: Daughters,
+  start: number, end: number, origin: AdviceFrame) {
+  if (end < context.limit - 1 || !origin.args.some(a => a.role === AdviceArgumentRole.Time)) return;
+  let first: number | undefined, days = 0;
+  for (let i = start + 1; i < end; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign?.synsem.head.schedule) continue;
+    const temporal = sign.synsem.valence.temporal;
+    if (first === undefined && (temporal?.eventAnchors?.length || temporal?.clocks?.length)) first = i;
+    if (temporal?.constraints?.[0]?.value.dayOfWeek?.length) days++;
+  }
+  if (first === undefined || days < 2) return;
+  const positions = calendarPositions(context, starts, first, true, false);
+  if (positions && positions.members[positions.members.length - 1].end === end) return positions;
+}
+
+/** A final independent recurrence is a daughter of the complete
+ * administration. Admit all internal readings, including shorter
+ * cadence signs, and require the same full recurrence at its owner. */
+function terminalCadence(context: HpsgClauseContext, starts: Daughters, from: number): HpsgSign | undefined {
+  const { limit, tokens } = context;
+  let point: HpsgSign | undefined;
+  for (const { sign } of starts[from] ?? []) {
+    if (sign?.type !== "schedule-sign" || !sign.synsem.valence.temporal?.independentCadence) continue;
+    const end = sign.span.end;
+    if (end !== limit && !starts[end]?.some(({ sign: tail }) => tail?.span.end === limit &&
+        tail.synsem.cont.instructionRelationMarkers?.[0]?.implicit)) continue;
+    const schedule = sign.synsem.head.schedule, ranges = schedule?.sourceRanges;
+    if (point || !schedule?.period || !schedule.periodUnit || ranges?.length !== 1 ||
+        ranges[0].start !== tokens[from].sourceStart || ranges[0].end !== tokens[end - 1].sourceEnd ||
+        sign.consumedTokenIndices.length !== end - from) return;
+    point = sign;
+  }
+  if (!point) return;
+  for (let i = from; i < point.span.end; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign) continue;
+    const { head, valence, cont, nonlocal } = sign.synsem;
+    if (sign.span.end > point.span.end || head.method || head.route || head.dose || sign.warnings?.length ||
+        nonlocal?.scopeRequirements?.length || sign.selectedScheduleDaughters?.length) return;
+    if (sign.type === "event-modifier-sign" && cont.eventSyntax?.kind === "modifier") continue;
+    if (sign.type === "connector-sign" && !Object.keys(cont).length && !Object.keys(valence).length) continue;
+    if (sign.type !== "schedule-sign" || !valence.temporal?.independentCadence ||
+        Object.keys(valence).some(k => k !== "temporal") || Object.keys(cont).some(k => k !== "clauseKind") ||
+        !head.schedule || Object.keys(head.schedule).some(k => k !== "frequency" && k !== "frequencyMax" && k !== "period" &&
+          k !== "periodUnit" && k !== "timingCode" && k !== "sourceRanges")) return;
+  }
+  return point;
+}
+
+function retainsCadence(s: HpsgSynsem, point: HpsgSign): boolean {
+  const expected = point.synsem.head.schedule!, actual = s.head.schedule;
+  if (actual === expected) return true;
+  const range = expected.sourceRanges![0];
+  return !!actual && actual.attachmentClass !== "procedure" && actual.frequency === expected.frequency &&
+    actual.frequencyMax === expected.frequencyMax && actual.period === expected.period &&
+    actual.periodUnit === expected.periodUnit && actual.timingCode === expected.timingCode &&
+    !!s.valence.temporal?.recurrenceRanges?.some(r => r.start === range.start && r.end === range.end);
 }
 
 /** A finite directive can already select the complete source of its
@@ -676,35 +761,45 @@ function selectedTimeChoice(context: HpsgClauseContext, starts: Daughters,
 export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Daughters) {
   const { tokens, limit } = context;
   const selected: { start: number; end: number; origin: AdviceFrame; timed?: HpsgSign[];
-    choice?: ReturnType<typeof selectedTimeChoice> }[] = [];
-  let terminal = false;
+    choice?: ReturnType<typeof selectedEventCoordination> }[] = [];
+  let terminal = false, explicit = false;
+  let cadence: HpsgSign | undefined;
+  let calendar: ReturnType<typeof directivePositions>;
   for (let start = 0; start < limit;) {
-    const origin = directiveOrigin(starts[start], tokens[start].sourceStart, true);
+    const origin = directiveOrigin(starts[start], tokens[start].sourceStart, true, undefined, explicit);
     if (!origin) return;
     let end = start + 1;
     while (end < limit && tokens[end - 1].sourceEnd < origin.span.end) end++;
     if (tokens[end - 1].sourceEnd !== origin.span.end) return;
-    let choice: ReturnType<typeof selectedTimeChoice>;
+    let choice: ReturnType<typeof selectedEventCoordination>;
+    if (selected.length) calendar = directivePositions(context, starts, start, end, origin);
     for (let i = start; i < end; i++) for (const { sign } of starts[i] ?? []) {
       if (!sign) continue;
       const { cont, valence, nonlocal } = sign.synsem;
       if (sign.span.end > end || cont.guard || valence.instructionCondition || valence.instructionReferences?.length ||
           nonlocal?.scopeRequirements?.length) return;
-      if (cont.coordinationMarker?.coordination === "disjunction") {
-        if (choice) return;
-        choice = selectedTimeChoice(context, starts, origin, start, sign, end);
-        if (!choice) return;
+      const marker = cont.coordinationMarker;
+      if (marker && !calendar?.members.some(m => m.link === sign)) {
+        const event = selectedEventCoordination(context, starts, origin, start, sign, end);
+        if ((marker.coordination === "disjunction" && !event) || (choice && event)) return;
+        if (event) choice = event;
       }
       for (const action of valence.instructionActions ?? []) if (selectedActionOrigin(action) !== origin) return;
     }
-    selected.push({ start, end, origin, choice });
+    if (!calendar && selected.length && end < limit) {
+      cadence = terminalCadence(context, starts, end);
+      if (cadence) end = cadence.span.end;
+    }
+    selected.push({ start, end: calendar?.members[0].end ?? end, origin, choice });
     if (end === limit) break;
     let next = 0;
+    explicit = true;
     for (const { sign } of starts[end] ?? []) {
       if (!sign || sign.type === "event-coordinator-sign") continue;
       const links = sign.synsem.cont.instructionRelationMarkers;
       if (sign.type !== "connector-sign" || links?.length !== 1 || links[0].kind !== AdviceRelation.Then ||
           next && next !== sign.span.end) return;
+      if (links[0].implicit) explicit = false;
       next = sign.span.end;
       if (next === limit) {
         if (!links[0].implicit || sign.synsem.cont.coordinationMarker || starts[end]?.length !== 1) return;
@@ -727,6 +822,24 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     lo.fill(start, start + 1, end);
     hi.fill(end, start + 1, end);
     member.timed = selectedTimeIntervals(context, starts, member, lo, hi, markers);
+    const event = member.choice;
+    if (event) {
+      // The actual Method and its arguments project up to the Time,
+      // and both Event daughters project up to their coordination.
+      hi.fill(event.start, start + 1, event.start);
+      lo.fill(event.start, event.start + 1, event.end);
+      hi.fill(event.end, event.start + 1, event.end);
+    }
+  }
+  // The amount of an earlier preparation can reach a position only
+  // through the complete prefix. A measured final directive can instead
+  // distribute its own argument before it joins preceding procedures.
+  const prepared = calendar && selected.slice(0, -1).some(m =>
+    m.origin.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity));
+  if (calendar) for (let i = 1; i < calendar.members.length; i++) {
+    const from = calendar.members[i - 1].end, to = calendar.members[i].end;
+    lo.fill(from, from + 1, to);
+    hi.fill(to, from, to);
   }
   // Defer unprojected occurrences only at the exterior boundary. Their
   // lexical signs remain live for all internal deductions. Require the
@@ -751,6 +864,8 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
   }
   for (const marker of markers.values()) (deferred ??= new Set()).add(marker);
   function admits(start: number, end: number): boolean {
+    if (prepared && start && calendar && start < calendar.members[0].end && end > calendar.members[0].end)
+      return false;
     return start >= lo[end] && end <= hi[start];
   }
   return {
@@ -776,6 +891,10 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       // Each occurrence must retain its own selected origin and source.
       let cursor = 0;
       const members = root.synsem.cont.utterance?.members;
+      if (calendar) {
+        const dose = members?.[0].synsem.head.dose;
+        if (!dose?.actionBinding || dose.attachmentClass === "procedure" || !calendar.owns(root, dose, true)) return false;
+      }
       for (let i = 0; i < (members ? members.length : 1); i++) {
         const s = members ? members[i].synsem : root.synsem;
         const actions = s.valence.instructionActions;
@@ -787,14 +906,31 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
           while (j <= cursor && j < selected.length && selected[j].origin !== origin) j++;
           if (j > cursor || j >= selected.length || action.span.start !== origin.span.start ||
               action.span.end !== origin.span.end) return false;
-          for (const arg of origin.args) if (arg.span && !action.args.some(a => a === arg ||
-              a.role === arg.role && a.span?.start === arg.span!.start && a.span.end === arg.span!.end)) return false;
+          if (cadence && j === selected.length - 1 && !retainsCadence(s, cadence)) return false;
+          const local = calendar && j === selected.length - 1 ? calendar.members[i] : undefined;
+          for (const arg of origin.args) {
+            const span = arg.span;
+            if (!span) continue;
+            // The local schedule, rather than every copy of this Action,
+            // realizes a Time selected by its own calendar position.
+            if (local && arg.role === AdviceArgumentRole.Time && calendar?.members.some(m =>
+                span.start >= m.timeRange.start && span.end <= m.timeRange.end ||
+                span.start >= m.dayRange.start && span.end <= m.dayRange.end)) continue;
+            if (!action.args.some(a => a === arg ||
+                a.role === arg.role && a.span?.start === span.start && a.span.end === span.end)) return false;
+          }
           const { choice, timed: points } = selected[j];
-          if (choice && !choice(s, action)) return false;
-          if (points) for (const point of points) if (!retainsSelectedTime(s, point, markers.get(point))) return false;
+          if (choice && !choice.owns(s, action)) return false;
+          if (local && (s.head.dose?.actionBinding?.argument !== members?.[0].synsem.head.dose?.actionBinding?.argument ||
+              !s.head.schedule?.sourceRanges?.some(r =>
+                r.start === local.timeRange.start && r.end === local.timeRange.end) ||
+              !s.head.schedule.sourceRanges.some(r => r.start === local.dayRange.start && r.end === local.dayRange.end)))
+            return false;
+          if (points && !(local && i)) for (const point of points) if (!retainsSelectedTime(s, point, markers.get(point))) return false;
           prior = j;
           if (j === cursor) cursor++;
         }
+        if (calendar && prior !== selected.length - 1) return false;
       }
       return cursor === selected.length;
     }

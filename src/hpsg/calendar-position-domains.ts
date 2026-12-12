@@ -2,7 +2,7 @@ import type { EventTiming, TextRange } from "../types";
 import { selectedActionOrigin } from "./action-binding";
 import { positionAgreement } from "./utterance";
 import type { HpsgClauseContext } from "./rule-context";
-import type { HpsgPhraseRule, HpsgSign } from "./signature";
+import type { HpsgDoseFeature, HpsgPhraseRule, HpsgSign } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
@@ -52,102 +52,9 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
           sign.synsem.nonlocal || sign.warnings?.length)) return;
   }
   for (let i = 1; i < limit; i++) if (tokens[i - 1].sourceEnd > tokens[i].sourceStart) return;
-  const members: { end: number; day: string; when?: EventTiming; clock?: string; timeRange: TextRange; dayRange: TextRange; link?: HpsgSign }[] = [];
-  const daysSeen = new Set<string>();
-  let low = amount.span.end, final = 0, extension = 0;
-  let connective: "conjunction" | "disjunction" | undefined;
-  // A measured position has both a governed Day argument and a local
-  // Time. Bind the same two source ranges in either constituent order.
-  function governedDay(start: number): HpsgSign | undefined {
-    let daySign: HpsgSign | undefined;
-    for (const { sign } of starts[start] ?? []) {
-      if (!sign || sign.span.end >= limit || sign.synsem.cont.eventSyntax?.kind !== "head") continue;
-      const entries = starts[sign.span.end];
-      const candidate = entries?.length === 1 ? entries[0].sign : undefined;
-      const days = candidate?.synsem.head.schedule?.dayOfWeek;
-      if (!candidate || candidate.type !== "schedule-sign" || days?.length !== 1 ||
-          candidate.synsem.valence.temporal?.constraints?.length !== 1) continue;
-      if (daySign && daySign !== candidate) return;
-      daySign = candidate;
-    }
-    return daySign;
-  }
-  while (low < limit) {
-    let time: HpsgSign | undefined, when: EventTiming | undefined, clock: string | undefined;
-    const preceding = governedDay(low);
-    for (const { sign } of starts[preceding?.span.end ?? low] ?? []) {
-      if (!sign) continue;
-      const t = sign.synsem.head.schedule, v = sign.synsem.valence.temporal;
-      const ev = t?.when?.length === 1 && v?.eventAnchors?.length === 1 ? t.when[0] : undefined;
-      const ct = t?.timeOfDay?.length === 1 && v?.clocks?.length === 1 ? t.timeOfDay[0] : undefined;
-      if (!ev && !ct) continue;
-      if (time || t?.dayOfWeek || t?.attachmentClass === "procedure" || t?.frequency !== undefined ||
-          sign.synsem.valence.instructionActions?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
-      time = sign; when = ev; clock = ct;
-    }
-    if (!time) return;
-    const daySign = preceding ?? governedDay(time.span.end);
-    if (!daySign) return;
-    const day = daySign.synsem.head.schedule!.dayOfWeek![0], end = preceding ? time.span.end : daySign.span.end;
-    let link: HpsgSign | undefined;
-    // An optional duration can attach inside the last member or
-    // outside the whole coordination. Leave both scopes and all
-    // lexical alternatives inside its span to the staged grammar.
-    if (!utterance && members.length && starts[end]?.some(({ sign }) =>
-        sign?.type === "schedule-sign" && sign.synsem.valence.temporal?.durations?.length === 1 &&
-        (sign.span.end === limit || starts[sign.span.end]?.some(({ sign: marker }) =>
-          marker?.span.end === limit && marker.synsem.cont.instructionRelationMarkers?.length === 1 &&
-          marker.synsem.cont.instructionRelationMarkers[0].kind === "then" &&
-          marker.synsem.cont.instructionRelationMarkers[0].implicit)))) extension = end;
-    if (!extension) for (const { sign } of starts[end] ?? []) {
-      if (!sign) continue;
-      const c = sign.synsem.cont, marker = c.coordinationMarker;
-      if (sign.type === "connector-sign" && (marker?.coordination === "conjunction" || marker?.coordination === "disjunction") && (!marker.implicit || marker.coordination === "conjunction") && marker.sourceRange &&
-          marker.sourceRange.start === tokens[end].sourceStart && marker.sourceRange.end === tokens[sign.span.end - 1].sourceEnd) {
-        if (link || connective && connective !== marker.coordination) return;
-        connective = marker.coordination;
-        link = sign;
-      } else if (sign.type === "connector-sign" && c.instructionRelationMarkers?.length === 1 &&
-          c.instructionRelationMarkers[0].kind === "then" && c.instructionRelationMarkers[0].implicit && sign.span.end === limit) final = end;
-      else if (sign.type !== "event-coordinator-sign") return;
-    }
-    if (daysSeen.has(day)) return;
-    daysSeen.add(day);
-    const t = time.synsem.valence.temporal!, timeRange = (t.eventAnchors ?? t.clocks)![0].sourceRange;
-    const dayRange = daySign.synsem.valence.temporal!.constraints![0].sourceRange;
-    members.push({ end, day, when, clock, timeRange, dayRange, link });
-    if (!link) {
-      if (end !== limit && final !== end && !extension) return;
-      break;
-    }
-    low = link.span.end;
-  }
-  if (members.length < 2 || members[members.length - 1].link) return;
-  if (entrance.length > 1 || extension) {
-    // If adjacent positions can share a schedule, they must compete
-    // as a single head as well as independently measured members.
-    const projection = (m: typeof members[number]) => ({
-      day: m.day, time: m.when ?? m.clock, event: m.when,
-      firstDay: m.dayRange.start, lastDay: m.dayRange.start,
-      firstTime: m.timeRange.start, lastTime: m.timeRange.start
-    });
-    let previous = projection(members[0]);
-    for (let i = 1; i < members.length; i++) {
-      const current = projection(members[i]);
-      if (!positionAgreement.incompatible(previous, current)) return;
-      previous = current;
-    }
-  }
-  // A competing lexical observer or additional Amount keeps the ordinary
-  // chart. This check includes signs at interior positions, not just paths.
-  for (let i = amount.span.end; i < limit; i++) for (const { sign } of starts[i] ?? []) {
-    if (!sign) continue;
-    const { head: h, valence: v, cont: c, nonlocal } = sign.synsem;
-    const internal = extension && extension < i && h.dose && !h.dose.actionBinding;
-    if (h.dose && !internal || h.method || h.route || v.site || v.instructionActions?.length || v.instructionReferences?.length ||
-        v.instructionCondition || v.prn || v.instructionWithholding?.length || c.guard || c.utterance ||
-        nonlocal?.scopeRequirements?.length || sign.selectedScheduleDaughters?.length) return;
-  }
+  const positions = calendarPositions(context, starts, amount.span.end, entrance.length > 1, !utterance);
+  if (!positions) return;
+  const { members, extension, final } = positions;
   const domainEnd = new Int32Array(limit), boundary = new Uint8Array(limit + 1);
   for (let i = 0; i < members.length; i++) {
     const m = members[i], next = members[i + 1];
@@ -163,7 +70,6 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
   }
   if (extension) boundary.fill(1, extension);
   boundary[limit] = 1;
-  const kind = connective === "disjunction" ? "alternative" : "coordination";
   let local = !!utterance;
   return {
     completeProduct: utterance ? (inventory: Daughters, uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined) => {
@@ -210,10 +116,121 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
       return end <= bound || !local && (end <= -bound || start === 0 && boundary[end] === 1);
     },
     owns(root: HpsgSign): boolean {
+      return positions.owns(root, dose, entrance.length > 1);
+    }
+  };
+}
+
+/** Recognize the registered position daughters independently of the
+ * head supplying their Amount. A shared directive still needs the same
+ * calendar agreement and connective proof as a bare measured Method. */
+export function calendarPositions(context: HpsgClauseContext, starts: Daughters, start: number,
+  requireDisjoint: boolean, allowExtension: boolean) {
+  const { tokens, limit } = context;
+  const members: { end: number; day: string; when?: EventTiming; clock?: string; timeRange: TextRange; dayRange: TextRange; link?: HpsgSign }[] = [];
+  const daysSeen = new Set<string>();
+  let low = start, final = 0, extension = 0;
+  let connective: "conjunction" | "disjunction" | undefined;
+  // A measured position has both a governed Day argument and a local
+  // Time. Bind the same two source ranges in either constituent order.
+  function governedDay(start: number): HpsgSign | undefined {
+    let daySign: HpsgSign | undefined;
+    for (const { sign } of starts[start] ?? []) {
+      if (!sign || sign.span.end >= limit || sign.synsem.cont.eventSyntax?.kind !== "head") continue;
+      const entries = starts[sign.span.end];
+      const candidate = entries?.length === 1 ? entries[0].sign : undefined;
+      const days = candidate?.synsem.head.schedule?.dayOfWeek;
+      if (!candidate || candidate.type !== "schedule-sign" || days?.length !== 1 ||
+          candidate.synsem.valence.temporal?.constraints?.length !== 1) continue;
+      if (daySign && daySign !== candidate) return;
+      daySign = candidate;
+    }
+    return daySign;
+  }
+  while (low < limit) {
+    let time: HpsgSign | undefined, when: EventTiming | undefined, clock: string | undefined;
+    const preceding = governedDay(low);
+    for (const { sign } of starts[preceding?.span.end ?? low] ?? []) {
+      if (!sign) continue;
+      const t = sign.synsem.head.schedule, v = sign.synsem.valence.temporal;
+      const ev = t?.when?.length === 1 && v?.eventAnchors?.length === 1 ? t.when[0] : undefined;
+      const ct = t?.timeOfDay?.length === 1 && v?.clocks?.length === 1 ? t.timeOfDay[0] : undefined;
+      if (!ev && !ct) continue;
+      if (time || t?.dayOfWeek || t?.attachmentClass === "procedure" || t?.frequency !== undefined ||
+          sign.synsem.valence.instructionActions?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+      time = sign; when = ev; clock = ct;
+    }
+    if (!time) return;
+    const daySign = preceding ?? governedDay(time.span.end);
+    if (!daySign) return;
+    const day = daySign.synsem.head.schedule!.dayOfWeek![0], end = preceding ? time.span.end : daySign.span.end;
+    let link: HpsgSign | undefined;
+    // An optional duration can attach inside the last member or
+    // outside the whole coordination. Leave both scopes and all
+    // lexical alternatives inside its span to the staged grammar.
+    if (allowExtension && members.length && starts[end]?.some(({ sign }) =>
+        sign?.type === "schedule-sign" && sign.synsem.valence.temporal?.durations?.length === 1 &&
+        (sign.span.end === limit || starts[sign.span.end]?.some(({ sign: marker }) =>
+          marker?.span.end === limit && marker.synsem.cont.instructionRelationMarkers?.length === 1 &&
+          marker.synsem.cont.instructionRelationMarkers[0].kind === "then" &&
+          marker.synsem.cont.instructionRelationMarkers[0].implicit)))) extension = end;
+    if (!extension) for (const { sign } of starts[end] ?? []) {
+      if (!sign) continue;
+      const c = sign.synsem.cont, marker = c.coordinationMarker;
+      if (sign.type === "connector-sign" && (marker?.coordination === "conjunction" || marker?.coordination === "disjunction") && (!marker.implicit || marker.coordination === "conjunction") && marker.sourceRange &&
+          marker.sourceRange.start === tokens[end].sourceStart && marker.sourceRange.end === tokens[sign.span.end - 1].sourceEnd) {
+        if (link || connective && connective !== marker.coordination) return;
+        connective = marker.coordination;
+        link = sign;
+      } else if (sign.type === "connector-sign" && c.instructionRelationMarkers?.length === 1 &&
+          c.instructionRelationMarkers[0].kind === "then" && c.instructionRelationMarkers[0].implicit && sign.span.end === limit) final = end;
+      else if (sign.type !== "event-coordinator-sign") return;
+    }
+    if (daysSeen.has(day)) return;
+    daysSeen.add(day);
+    const t = time.synsem.valence.temporal!, timeRange = (t.eventAnchors ?? t.clocks)![0].sourceRange;
+    const dayRange = daySign.synsem.valence.temporal!.constraints![0].sourceRange;
+    members.push({ end, day, when, clock, timeRange, dayRange, link });
+    if (!link) {
+      if (end !== limit && final !== end && !extension) return;
+      break;
+    }
+    low = link.span.end;
+  }
+  if (members.length < 2 || members[members.length - 1].link) return;
+  if (requireDisjoint || extension) {
+    // If adjacent positions can share a schedule, they must compete
+    // as a single head as well as independently measured members.
+    const projection = (m: typeof members[number]) => ({
+      day: m.day, time: m.when ?? m.clock, event: m.when,
+      firstDay: m.dayRange.start, lastDay: m.dayRange.start,
+      firstTime: m.timeRange.start, lastTime: m.timeRange.start
+    });
+    let previous = projection(members[0]);
+    for (let i = 1; i < members.length; i++) {
+      const current = projection(members[i]);
+      if (!positionAgreement.incompatible(previous, current)) return;
+      previous = current;
+    }
+  }
+  // A competing lexical observer or additional Amount keeps the ordinary
+  // chart. This check includes signs at interior positions, not just paths.
+  for (let i = start; i < limit; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign) continue;
+    const { head: h, valence: v, cont: c, nonlocal } = sign.synsem;
+    const internal = extension && extension < i && h.dose && !h.dose.actionBinding;
+    if (h.dose && !internal || h.method || h.route || v.site || v.instructionActions?.length || v.instructionReferences?.length ||
+        v.instructionCondition || v.prn || v.instructionWithholding?.length || c.guard || c.utterance ||
+        nonlocal?.scopeRequirements?.length || sign.selectedScheduleDaughters?.length) return;
+  }
+  const kind = connective === "disjunction" ? "alternative" : "coordination";
+  return {
+    members, final, extension,
+    owns(root: HpsgSign, dose: HpsgDoseFeature, requireArgument: boolean): boolean {
       const u = root.synsem.cont.utterance;
       if (u?.kind !== kind || u.pending || u.members.length !== members.length || u.links.length !== members.length - 1)
         return false;
-      if (entrance.length > 1 &&
+      if (requireArgument &&
           u.members[0].synsem.head.dose?.actionBinding?.argument !== dose.actionBinding!.argument) return false;
       const group = u.members[0].choice?.groupId, branches = kind === "alternative" ? new Set<string>() : undefined;
       for (let i = 0; i < members.length; i++) {

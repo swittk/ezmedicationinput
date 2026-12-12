@@ -957,17 +957,27 @@ export function selectRefiningActionTime(
 export function selectedReciprocalPreparation(
   action: AdviceFrame, use: AdviceFrame | undefined, locus: HpsgSiteFeature | undefined, localDose?: HpsgDoseFeature
 ): boolean {
-  if (!use || !locus?.treatmentLocus || locus.actionOwner !== use || action.args.length !== 2 ||
+  if (!use || !locus || locus.actionOwner !== use || action.args.length !== 2 ||
       action.span.end > use.span.start || action.relation || action.predicate.semanticClass !== "apply" ||
       action.force !== AdviceForce.Sequence || action.polarity === AdvicePolarity.Negate || action.modality)
     return false;
   const [site, manner] = action.args;
   if (site.role !== AdviceArgumentRole.Site || site.relation || !site.coding?.code ||
       site.quantity || manner.quantity || !isReciprocalManner(manner)) return false;
+  // The selected application itself can establish a treatment target
+  // at a coded anatomy. Require both the locative argument and its Site
+  // projection to select the same nominal. A bare location cannot do so.
+  const recipient = use.args.find(argument => argument.role === AdviceArgumentRole.Site);
+  if (!locus.treatmentLocus && (!recipient?.span || !recipient.coding?.code || !locus.range ||
+      !locus.locativeGovernor || recipient.relation !== locus.locativeGovernor ||
+      recipient.span.start > locus.range.start || recipient.span.end !== locus.range.end ||
+      locus.coding?.code !== recipient.coding.code || locus.locationOnly || locus.lookupRequest?.isProbe ||
+      codingSystemWithSnomedDefault(locus.coding) !== codingSystemWithSnomedDefault(recipient.coding) ||
+      locus.attachmentClass !== "administration" || locus.coordination || locus.spatialRelation ||
+      locus.restrictions?.length || use.polarity || use.modality || use.force !== AdviceForce.Sequence)) return false;
   // A separately measured application keeps its own Amount even at the same site.
   if (localDose && !localDose.defaulted && !localDose.unresolvedAmount &&
       use.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity)) return true;
-  const recipient = use.args.find(argument => argument.role === AdviceArgumentRole.Site);
   if (!recipient || locus.coordination || site.conceptId && site.conceptId === recipient.conceptId) return false;
   // A bare anaphoric locus has neither an anatomical Coding nor a lexical
   // route of its own. A treatment qualifier can supply the latter.

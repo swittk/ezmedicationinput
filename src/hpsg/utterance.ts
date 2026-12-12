@@ -10071,8 +10071,14 @@ function join(
   }
   const instructionChoice = repeatChoice || !!procedureChoice;
   const eventEllipsis = !instructionChoice && !successor.synsem.head.dose && !successor.synsem.head.method;
+  // An elliptical alternative with its own weekday can reuse the same
+  // measured preparation and selected consumer. Keep the alternative
+  // marker and its branch-local time, as for an excluded weekday.
+  const calendarBinding = predecessor.synsem.head.dose?.actionBinding;
   const weekdayPair = eventEllipsis && (connective.kind === "coordination" ||
-    timeAlternative && predecessor.synsem.cont.clinicalAdjunct?.excludedWeekdays?.length) &&
+    timeAlternative && (predecessor.synsem.cont.clinicalAdjunct?.excludedWeekdays?.length ||
+      calendarBinding?.preparation && calendarBinding.administration && successor.synsem.head.schedule?.dayOfWeek?.length &&
+      predecessor.synsem.head.schedule?.dayOfWeek?.length)) &&
     pairedWeekdayPositions(predecessor.synsem, successor.synsem);
   // A withholding target requires a recipient. An unheaded position
   // must first acquire its Amount and Action through coordination.
