@@ -92,6 +92,11 @@ export function isLocalRepeatEvent(arg: AdviceArgument): boolean {
   return arg.role === AdviceArgumentRole.Time && !!arg.relation && !isCadenceArgument(arg);
 }
 
+/** A local indication can scope over an Activity as well as a point in time. */
+export function isIndicatedRepeatEvent(arg: AdviceArgument): boolean {
+  return isLocalRepeatEvent(arg) || arg.role === AdviceArgumentRole.Activity && isRepeatTime(arg);
+}
+
 /** The dependent action has selected an actual event or cadence. */
 export function isRepeatTime(argument: AdviceArgument): boolean {
   return isCadenceArgument(argument) ||

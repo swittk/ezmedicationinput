@@ -1,7 +1,7 @@
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { localAsNeededLabels } from "../locale-realization";
 import { defaultSymptomTextTranslations } from "../symptom-terminology";
-import { isCadenceArgument, isLocalRepeatEvent, selectedCadenceTimeArgument } from "./cadence-argument";
+import { isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, selectedCadenceTimeArgument } from "./cadence-argument";
 import { equalStructuredValues } from "../stable-structure";
 import { selectedUnitPeriod } from "./quantity-lexicon";
 import { scopeOpaqueDirectiveInstruction } from "./action-directives";
@@ -355,9 +355,12 @@ export function repeatIndicationWithCadence(
   // following meal Event closes. It still selects the intervening Time.
   const local = bindings.get(action)?.localPrn;
   if (local?.span && action.args.indexOf(local) >= 0) {
-    const end = local.span.end;
+    const end = local.span.end, start = local.span.start, nominal = action.args[0].span;
+    // A cadence inside the locally indicated action is no more
+    // available to another Dose than a cadence after that indication.
     return !!(target.valence.relativeInterval && end <= target.valence.relativeInterval.sourceRange.start ||
-      temporal?.independentCadence && temporal.recurrenceRanges?.some(time => end <= time.start));
+      temporal?.independentCadence && temporal.recurrenceRanges?.some(time => end <= time.start ||
+        nominal && nominal.end <= time.start && time.end <= start && action.args.some(isIndicatedRepeatEvent)));
   }
   // An unframed predicate can select the direct nominal before
   // Repeat takes it as Object. The same range cannot license a
@@ -407,7 +410,7 @@ export function selectedPrnRepeatTime(action: AdviceFrame): AdviceArgument | und
   const index = action.args.indexOf(indication);
   if (index < 0) return;
   const time = action.args[index + 1];
-  if (index >= 2 && isLocalRepeatEvent(action.args[index - 1]) && isCadenceArgument(action.args[index - 2]))
+  if (index >= 2 && isIndicatedRepeatEvent(action.args[index - 1]) && isCadenceArgument(action.args[index - 2]))
     return action.args[index - 2];
   if (index === 1 || index === 2) {
     const prior = action.args[index - 1];
@@ -4360,7 +4363,7 @@ export function bindSelectedActionEvents(
     // on the action and cannot also instruct the administration.
     const localTime = bound.predicate.semanticClass === "repeat" && event.instruction?.attachment === "administration" &&
       !event.instruction.coding && !event.instruction.i18n && boundReading.arguments?.length === 1 &&
-      isLocalRepeatEvent(boundReading.arguments[0]) && bound.args.indexOf(boundReading.arguments[0]) >= 0 &&
+      isIndicatedRepeatEvent(boundReading.arguments[0]) && bound.args.indexOf(boundReading.arguments[0]) >= 0 &&
       selectedPrnRepeatTime(bound);
     if (localTime || boundMaterialComplement(bound, reading)) {
       if (event.instruction) rows = removeSelectedInstruction(rows, event.instruction);
