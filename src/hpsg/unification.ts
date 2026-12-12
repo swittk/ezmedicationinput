@@ -2345,6 +2345,10 @@ function localRepeatTime(target: HpsgSynsem, condition: HpsgConditionFeature): A
         frame.args[0].role !== AdviceArgumentRole.Amount || !schedule?.period || !schedule.periodUnit || schedule.sourceRanges?.length !== 1 ||
       target.valence.instructionActions?.length !== 1 || target.valence.instructionActions[0] !== frame ||
       condition.targetStart !== frame.span.start) return undefined;
+  // The selected administration already owns this recurrence.
+  // Only a procedural action needs the calendar as its own Time.
+  if (conditionTargetIsAdministration(target, condition.frames, condition.sourceEnd <= condition.targetStart))
+    return undefined;
   const span = schedule.sourceRanges[0];
   if (frame.span.end > span.start || span.end !== condition.targetEnd) return undefined;
   const start = Math.min(condition.sourceStart, condition.targetStart);
