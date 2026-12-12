@@ -1,3 +1,4 @@
+import type { HpsgUtteranceMember } from "./utterance-model";
 import { measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalDaughterDomains } from "./clinical-daughter-domains";
 import { procedureSequenceDomains } from "./procedure-sequence-domains";
@@ -2645,14 +2646,26 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
       context.tokens[stop - 1].sourceEnd <= following.span.start;
   }
   const args = owner.args;
-  function ownsTimes(b: HpsgSynsem): boolean {
+  function ownsTimes(row: HpsgUtteranceMember, previous: HpsgSynsem): boolean {
     if (!following) return true;
     // Require the actual selected Time nominals in source order, for
     // both a single coordinated Event and separate Event projections.
+    const events = row.synsem.cont.eventSelections;
     let cursor = 0;
-    for (const event of b.cont.eventSelections ?? []) {
+    if (events) for (let i = 0; i < events.length; i++) {
+      const event = events[i];
       if (!event.owner || selectedActionOrigin(event.owner) !== owner) continue;
       if (event.representation !== "schedule") return false;
+      // When calendar positions rejoin, each daughter still carries
+      // the very same selected Event. Its ordered Time arguments
+      // belong to the one source phrase, once for all these positions.
+      // A bare preceding instruction can still be a shared directive
+      // on the measured course. Require its own dose or timing first.
+      if (times && i && event === events[0] && row.daughters?.length === events.length &&
+          (previous.head.dose?.actionBinding || previous.valence.temporal?.independentCadence ||
+            previous.valence.prn?.enabled) &&
+          row.daughters[i].synsem.cont.eventSelections?.[0] === event &&
+          row.daughters[0].synsem.cont.eventSelections?.[0] === event) continue;
       for (const { nominal } of event.daughters) {
         while (cursor < args.length && args[cursor].role !== AdviceArgumentRole.Time) cursor++;
         const span = args[cursor++]?.span;
@@ -2697,7 +2710,7 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
           if (row.sourceRange.start !== source || row.phase !== after.phase || row.choice || row.allowance ||
               !binding || binding.preparation || selectedActionOrigin(binding.administration ?? binding.frame) !== owner ||
               binding.argument !== argument || b.valence.prn || !b.head.method ||
-              !selectedActionOwnsMethod(owner, b.head.method) || !ownsTimes(b)) return false;
+              !selectedActionOwnsMethod(owner, b.head.method) || !ownsTimes(row, before.synsem)) return false;
           if (!following || b.valence.instructionActions?.some(action => selectedActionOrigin(action) === following)) break;
           if (index + 1 >= u.members.length || !u.links.some(link =>
               link.from === index && link.to === index + 1 && link.kind === "coordination" && link.implicit &&
