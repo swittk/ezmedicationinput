@@ -1,3 +1,4 @@
+import { productStrength } from "./hpsg/lexical-classes.json";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import { medicationConditionLexicalFeatures } from "./medication-condition";
 import { timedRepeatFollowUp, type CanonicalMeasure } from "./canonical/course";
@@ -1053,6 +1054,17 @@ export function formatNativeCanonicalClause(
     ? native.short(clause, words, resolvedMethod,
       options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale, administrationTimingNote)
     : native.long(clause, longOptions, words, resolvedMethod, authoredPrimary, deferredDirections, localization?.locale, administrationTimingNote, displayedWarnings);
+  // Abbreviations describe the administered amount. Display a selected
+  // product qualifier alongside it, including after a wire round trip.
+  if (style === "short" && !monitoring && clause.additionalInstructions) {
+    for (const instruction of clause.additionalInstructions) {
+      if (instruction.coding?.code !== productStrength.coding.code ||
+          instruction.coding.system !== productStrength.coding.system) continue;
+      const locale = options?.i18n?.locale ?? options?.i18n?.inherit ?? options?.locale ?? localization?.locale;
+      const qualifier = localizedValue(instruction.i18n, locale) ?? instruction.text;
+      if (qualifier) rendered = rendered ? rendered + " (" + qualifier + ")" : qualifier;
+    }
+  }
   // The abbreviated primary schedule cannot express a separate
   // follow-up schedule. Keep its selected indication and timing together.
   const graph = clause.instructionGraph;

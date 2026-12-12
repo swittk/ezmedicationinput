@@ -2059,6 +2059,12 @@
     "left",
     "right"
   ],
+  "productStrength": {
+    "connectors": ["of", "ขนาด"],
+    "coding": { "system": "urn:ezmedicationinput:CodeSystem:medication-instruction-concept", "code": "product-strength" },
+    "dottedUnits": { "มก": "mg", "มล": "mL" },
+    "labels": { "en": "Product strength", "th": "ความแรง" }
+  },
   "productSourcePrepositions": [
     "from"
   ],

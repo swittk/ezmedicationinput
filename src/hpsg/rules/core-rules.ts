@@ -1,3 +1,4 @@
+import { countedStrengthPresentation, presentationWithStrength } from "./product-strength";
 import { nativeGrammarCallbacks } from "../native-unification-context";
 import { parseClockAt, EVERY_INTERVAL_TOKENS_DATA } from "../lexical-classes";
 import { selectedRegimenEventNominal } from "../event-constituents";
@@ -2168,6 +2169,10 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       );
       if (special) return special;
     }
+    if (numerator !== undefined && token.kind !== LexKind.Number) {
+      const counted = countedStrengthPresentation(context, start, numerator);
+      if (counted) return [counted];
+    }
     const implicitUnit = unitAfter(context, start);
     if (implicitUnit && IMPLICIT_SINGLE_DOSE_UNITS.has(implicitUnit.unit)) {
       return [
@@ -2271,6 +2276,15 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     let alternatives: HpsgSign[] | undefined;
     for (const sign of signs) {
       const dose = sign.synsem.head.dose;
+      if (sign.type === "dose-sign" && dose?.value && !dose.unit && !dose.actionBinding &&
+          sign.span.end === start + 1 && context.tokens[start].kind === LexKind.Number) {
+        const counted = countedStrengthPresentation(context, start, dose.value);
+        if (counted) (alternatives ??= signs.slice()).push(counted);
+      }
+      if (sign.type === "dose-sign" && dose?.unit) {
+        const product = presentationWithStrength(context, sign);
+        if (product) (alternatives ??= signs.slice()).push(product);
+      }
       if (sign.type !== "dose-sign" || !dose?.unit || dose.actionBinding ||
           sign.tokens[sign.tokens.length - 1]?.original !== "." ||
           dottedDoseUnitAt(context.tokens, sign.span.end - 2) !== dose.unit) continue;
