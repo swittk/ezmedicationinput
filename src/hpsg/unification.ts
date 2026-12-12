@@ -9710,23 +9710,31 @@ function finalizeCombinedSynsem(
   if (retained && retained.length > 1 && range && trailingPrn.enabled && !trailingPrn.conditional &&
       trailingPrn.instructionArguments?.some(arg => arg.role === AdviceArgumentRole.Manner &&
         arg.span?.start === range.start && arg.span.end === range.end)) {
-    const displaced = (first: AdviceFrame, next: AdviceFrame, marker: TextRange) =>
-      first.predicate.semanticClass === "repeat" && first.force === AdviceForce.Sequence &&
-      !first.polarity && !first.modality && first.span.end <= range.start && range.end <= marker.start &&
-      marker.end <= next.span.start && (first.args.some(isCadenceArgument) || first.args.some(isIndicatedRepeatEvent)) &&
-      !sentenceBoundaryBetween(left, first.span.end, range.start) &&
-      !sentenceBoundaryBetween(right, first.span.end, range.start) &&
+    const displaced = (first: AdviceFrame, next: AdviceFrame, marker: TextRange) => {
+      if (first.predicate.semanticClass !== "repeat" || first.force !== AdviceForce.Sequence ||
+          first.polarity || first.modality || range.end > marker.start || marker.end > next.span.start) return false;
+      // An Event can close after the indication. The preceding
+      // recurrence still starts after this very Repeat's nominal.
+      const end = first.span.end <= range.start ? first.span.end :
+        first.args.some(arg => isIndicatedRepeatEvent(arg) && arg.span && range.end <= arg.span.start)
+          ? repeatCadenceNominal(first)?.span?.end : undefined;
+      if (end === undefined || range.start < end || sentenceBoundaryBetween(left, end, range.start) ||
+          sentenceBoundaryBetween(right, end, range.start)) return false;
+      return (first.args.some(isCadenceArgument) || first.args.some(isIndicatedRepeatEvent) ||
+        synsem.valence.temporal?.recurrenceRanges?.some(time => end <= time.start && time.end <= range.start)) &&
       synsem.valence.instructionAmounts?.some(({ dose }) => {
         const binding = dose.actionBinding;
         return binding && !dose.defaulted && dose.attachmentClass !== "procedure" &&
           selectedActionOrigin(binding.administration ?? binding.frame) === selectedActionOrigin(next);
       });
+    };
     for (const edge of synsem.valence.instructionCoordinations ?? [])
       if (!edge.implicit && displaced(edge.left, edge.right, edge.sourceRange)) return undefined;
     const count = relationView?.relationSlots ?? synsem.cont.instructionRelations?.length ?? 0;
     for (let i = 0; i < count; i++) {
       const edge = relationView ? relationView.relationAtSlot(i) : synsem.cont.instructionRelations![i];
-      if (edge && !edge.implicit && edge.kind === AdviceRelation.Then && edge.from.action && edge.to.action &&
+      if (edge && (!edge.implicit || edge.sourceRange.start < edge.sourceRange.end) &&
+          edge.kind === AdviceRelation.Then && edge.from.action && edge.to.action &&
           displaced(edge.from.action, edge.to.action, edge.sourceRange)) return undefined;
     }
   }
