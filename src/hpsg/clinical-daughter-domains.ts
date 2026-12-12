@@ -1,3 +1,4 @@
+import { sharedDaypartMeal } from "./event-constituents";
 import { completeIndication, parallelPositions, parallelMeasuredChoice } from "./utterance";
 import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
 import { selectedActionOrigin } from "./action-binding";
@@ -509,6 +510,11 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     }
   }
   function fills(member: Administration, actual: HpsgSynsem): boolean {
+    // A recurring daypart and its meal must select one occurrence.
+    // Apply the utterance relation before the operand can distribute
+    // either argument, including on the final unmarked edge.
+    const events = actual.cont.eventSelections;
+    if (!closed && events && sharedDaypartMeal(events)) return false;
     return member.daughters.every(d => {
       if (d.type === "connector-sign") return actual.valence.temporal?.constraints?.some(c =>
         c.sourceRange.start <= tokens[d.span.start].sourceStart && c.sourceRange.end >= tokens[d.span.end - 1].sourceEnd);
