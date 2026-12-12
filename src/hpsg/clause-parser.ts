@@ -1,4 +1,4 @@
-import type { HpsgUtteranceMember } from "./utterance-model";
+import { selectedUtteranceClauseSigns, type HpsgUtteranceMember } from "./utterance-model";
 import { measuredPhaseDomains } from "./measured-phase-sequence";
 import { clinicalDaughterDomains } from "./clinical-daughter-domains";
 import { procedureSequenceDomains } from "./procedure-sequence-domains";
@@ -8,7 +8,7 @@ import { calendarPositionDomains } from "./calendar-position-domains";
 import { conditionalDirectives } from "./conditional-directives";
 import type { PrnReasonLookupRequest } from "../types";
 import { ScheduleConstituents } from "./schedule-constituents";
-import { admittedSelectedProcedure, recordSelectedProcedure, hasProcedureSpan, procedureRun, deferProcedurePair, resolveProcedurePairs } from "./procedure-spans";
+import { admittedSelectedProcedure, recordSelectedProcedure, selectedLocalSite, hasProcedureSpan, procedureRun, deferProcedurePair, resolveProcedurePairs } from "./procedure-spans";
 import { equalStructuredValues } from "../stable-structure";
 import { hasAdviceArgumentFacts } from "../advice";
 import { getMedicationInstructionAction } from "../instruction-action-terminology";
@@ -17,7 +17,7 @@ import { independentlyGuardedConjunct } from "./action-scope";
 import { hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
 import { hasOpenInstructionRelation } from "./instruction-relations";
-import { ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
+import { ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
@@ -3784,16 +3784,42 @@ function separateSequenceMembers(cut: number, body: number, limit: number, owns:
   };
 }
 
+/** A provisional locative Object can be exhausted by separately selected
+ * clinical constituents. Preserve annotated Objects or any uncovered word. */
+function resolvedLocatedObject(context: HpsgClauseContext, starts: LexicalBoundaries, synsem: HpsgSynsem,
+  arg: AdviceFrame["args"][number]): boolean {
+  const site = synsem.valence.site;
+  if (arg.role !== AdviceArgumentRole.Object || !arg.span || arg.quantity || !unannotatedCoordinatedArgument(arg) ||
+      arg.relation && !relationHasSemanticClass(arg.relation, "locative") || !site?.range ||
+      site.attachmentClass === "procedure" || !synsem.head.dose?.actionBinding) return false;
+  const span = tokenSpanForSource(context, arg.span);
+  if (!span || site.range.start < arg.span.start || site.range.end > arg.span.end) return false;
+  const nominal = site.nominalRange ?? site.range;
+  for (let i = span.start; i < span.end; i++) {
+    const token = context.tokens[i];
+    if (nominal.start <= token.sourceStart && token.sourceEnd <= nominal.end ||
+        synsem.valence.temporal?.doseRanges?.some(r => r.start <= token.sourceStart && token.sourceEnd <= r.end) ||
+        synsem.head.schedule?.sourceRanges?.some(r => r.start <= token.sourceStart && token.sourceEnd <= r.end)) continue;
+    if (context.tokens[i + 1]?.sourceStart === nominal.start && starts[i]?.some(({ sign }) => {
+      const lexical = sign?.synsem.cont.eventSyntax;
+      return sign?.span.end === i + 1 && lexical?.kind === "modifier" && lexical.article;
+    })) continue;
+    return false;
+  }
+  return true;
+}
+
 /** Complete the preparatory instructions before an independently stated
  * administration. In particular a Site, Container or Manner can be a local
- * procedure complement. An unresolved Object on the medication still needs
- * the unrestricted chart to distinguish a located dose from another member. */
+ * procedure complement. A provisional Object on a measured medication must
+ * survive intact or have all its source accounted for by the selected dose. */
 function procedureBeforeAdministration(context: HpsgClauseContext, starts: LexicalBoundaries) {
   const actions = prepareInstructionCandidates(context).actions;
   if (actions.length < 2) return;
   const last = actions[actions.length - 1], primary = selectedActionOrigin(last.frame);
   if (primary.polarity || primary.modality || last.attachmentClass !== "administration" || !primary.args.length ||
-      primary.args.some(arg => arg.role === AdviceArgumentRole.Object && !arg.coding && !arg.conceptId)) return;
+      primary.args.some(arg => arg.role === AdviceArgumentRole.Object && !arg.coding && !arg.conceptId &&
+        !last.dose?.actionBinding)) return;
   const { limit, tokens } = context;
   const preceding = actions.slice(0, -1);
   if (preceding[0].frame.span.start !== tokens[0].sourceStart ||
@@ -3821,9 +3847,14 @@ function procedureBeforeAdministration(context: HpsgClauseContext, starts: Lexic
           cont.guard || cont.coordinationMarker?.coordination === "disjunction") return;
     }
     return separateSequenceMembers(cut, body, limit, root => {
-      const frames = root.synsem.valence.instructionActions, method = root.synsem.head.method;
+      const utterance = root.synsem.cont.utterance;
+      if (utterance && (utterance.pending || utterance.members.length !== 1 || utterance.links.length ||
+          utterance.adjuncts?.length || utterance.members[0].choice)) return false;
+      const sign = utterance ? selectedUtteranceClauseSigns(root)?.[0] : root;
+      if (!sign) return false;
+      const synsem = sign.synsem, frames = synsem.valence.instructionActions, method = synsem.head.method;
       if (frames?.length !== actions.length || !method || !selectedActionOwnsMethod(primary, method) ||
-          !selectedDirectiveClosure(root).closed) return false;
+          !selectedDirectiveClosure(sign).closed) return false;
       for (let i = 0; i < preceding.length; i++) {
         const local = preceding[i].frame;
         if (selectedActionOrigin(frames[i]) !== selectedActionOrigin(local) ||
@@ -3831,7 +3862,9 @@ function procedureBeforeAdministration(context: HpsgClauseContext, starts: Lexic
       }
       const medication = frames[preceding.length];
       return selectedActionOrigin(medication) === primary && primary.args.every(arg =>
-        medication.args.some(selected => selected === arg || equalStructuredValues(arg, selected)));
+        medication.args.some(selected => selected === arg || equalStructuredValues(arg, selected)) ||
+        (synsem.head.dose?.actionBinding?.argument === last.dose?.actionBinding?.argument &&
+          resolvedLocatedObject(context, starts, synsem, arg)));
     });
   }
 }
@@ -3898,8 +3931,57 @@ function terminalProcedureAfterDose(context: HpsgClauseContext, starts: LexicalB
   }
 }
 
+/** A conjunction within a procedure already has two actual Action endpoints.
+ * Keep its measured successor as the sole medication when the competing
+ * utterance cuts precisely that conjunction and adds no independent timing. */
+function joinsPreparatoryConjunction(direct: HpsgSign, fragmented: HpsgSign): boolean {
+  const u = fragmented.synsem.cont.utterance;
+  if (!u || u.members.length !== 2 || u.links.length !== 1 || u.pending || u.adjuncts?.length ||
+      u.mealPattern || u.members.some(m => m.choice || m.allowance || m.daughters || m.administrationGroup)) return false;
+  const link = u.links[0];
+  if (link.kind !== "coordination" || link.implicit || link.condition || link.phaseBoundary ||
+      link.from !== 0 || link.to !== 1) return false;
+  const first = u.members[0].synsem, next = u.members[1].synsem;
+  const local = first.valence.instructionActions, tail = next.valence.instructionActions;
+  if (!local?.length || !tail || tail.length < 2 || !next.head.dose?.actionBinding || !next.head.method || first.head.dose ||
+      !first.head.method?.procedureHead || selectedLocalSite(first) !== local[0] ||
+      first.valence.prn || first.valence.temporal || first.valence.instructionCondition ||
+      first.cont.guard || first.cont.clinicalAdjunct || first.cont.scopedAdministrations?.length ||
+      first.cont.eventSelections?.length) return false;
+  const single = direct.synsem.cont.utterance;
+  if (single && (single.members.length !== 1 || single.pending || single.links.length || single.adjuncts?.length ||
+      single.members[0].choice || single.members[0].allowance)) return false;
+  const s = single?.members[0].synsem ?? direct.synsem, actions = s.valence.instructionActions;
+  if (!actions || actions.length !== local.length + tail.length || s.valence.site !== next.valence.site ||
+      s.head.method !== next.head.method || s.head.route !== next.head.route ||
+      !equalStructuredValues(s.head.dose, next.head.dose) || !equalStructuredValues(s.head.schedule, next.head.schedule) ||
+      !s.valence.instructionCoordinations?.some(edge => edge.coordination === "conjunction" && !edge.implicit &&
+        edge.sourceRange.start === link.sourceRange.start && edge.sourceRange.end === link.sourceRange.end &&
+        edge.left === actions[local.length - 1] && edge.right === actions[local.length])) return false;
+  const medication = actions[actions.length - 1];
+  if (!selectedActionOwnsMethod(medication, next.head.method) ||
+      !s.cont.instructionRelations?.some(edge => edge.kind === AdviceRelation.Then && edge.to.action &&
+        selectedActionOrigin(edge.to.action) === selectedActionOrigin(medication) &&
+        edge.from.action === actions[actions.length - 2] && link.sourceRange.end <= edge.sourceRange.start)) return false;
+  for (let i = 0; i < actions.length; i++) {
+    const prior = i < local.length ? local[i] : tail[i - local.length];
+    if (selectedActionOrigin(prior) !== selectedActionOrigin(actions[i]) ||
+        !equalStructuredValues(prior, actions[i])) return false;
+  }
+  // A copied course only belongs to the later measured member. Any locally
+  // sourced clock, condition or duration gives the procedure its own scope.
+  return !first.head.schedule || !!first.head.schedule.sourceRanges?.length &&
+    first.head.schedule.sourceRanges.every(r => medication.span.start <= r.start &&
+      s.head.schedule?.sourceRanges?.some(q => q.start === r.start && q.end === r.end));
+}
+
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   compareOwnedRoots(context, a, b) {
+    if (context.clinicalCache.explicitConjunction && a.span.start === 0 && a.span.end === context.limit &&
+        a.consumedTokenIndices.length === context.limit) {
+      if (joinsPreparatoryConjunction(a, b)) return 1;
+      if (joinsPreparatoryConjunction(b, a)) return -1;
+    }
     return context.clinicalCache.procedureIndication
       ? Number(completesProceduralIndication(a, b)) - Number(completesProceduralIndication(b, a)) : 0;
   },
