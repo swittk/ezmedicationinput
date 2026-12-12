@@ -2648,6 +2648,52 @@ function measuredArgumentSibling(
   return false;
 }
 
+/** The same head may have several genuine Time or Object readings.
+ * A bound Amount still needs its own Method. Before suppressing any
+ * isolated projection check the actual coindexed combined daughter. */
+function measuredEntrances(starts: LexicalBoundaries) {
+  const roots = starts[0];
+  if (!roots) return;
+  let headEnd = 0;
+  for (const { sign } of roots) {
+    if (!sign || sign.warnings?.length) return;
+    if (needsLeftEventGovernor(sign.synsem.cont.eventSyntax)) continue;
+    if (sign.type === "instruction-sign") continue;
+    if (sign.type !== "method-sign" || sign.synsem.head.method?.headClass !== "administration" ||
+        headEnd && headEnd !== sign.span.end) return;
+    headEnd = sign.span.end;
+  }
+  if (!headEnd) return;
+  const doses = starts[headEnd];
+  if (!doses?.length) return;
+  let end = 0;
+  for (const { sign } of doses) {
+    if (sign?.type !== "dose-sign" || sign.warnings?.length || end && end !== sign.span.end) return;
+    const dose = sign.synsem.head.dose, binding = dose?.actionBinding, frame = binding?.frame;
+    if (!dose?.unit || dose.defaulted || dose.unresolvedAmount || !binding || !frame ||
+        binding.preparation || binding.administration || binding.nominal || frame.polarity || frame.modality ||
+        binding.argument.role !== AdviceArgumentRole.Amount || !binding.argument.quantity ||
+        binding.argument.span?.start !== sign.tokens[0].sourceStart ||
+        binding.argument.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd ||
+        frame.args.indexOf(binding.argument) < 0 || !roots.some(row => row.sign?.type === "method-sign" &&
+          row.sign.synsem.valence.instructionActions?.[0] === frame)) return;
+    end = sign.span.end;
+  }
+  const first = roots.length;
+  return (left: HpsgSign) => {
+    if (left.span.start !== headEnd || left.span.end !== end || left.type !== "dose-sign") return false;
+    const dose = left.synsem.head.dose, binding = dose?.actionBinding;
+    if (!binding) return false;
+    for (let i = first; i < roots.length; i++) {
+      const full = roots[i].sign;
+      if (full?.span.end === end && full.type === "head-complement-phrase" && full.synsem.head.dose === dose &&
+          full.synsem.valence.instructionActions?.[0] === binding.frame && !full.warnings?.length &&
+          full.synsem.head.method && selectedActionOwnsMethod(binding.frame, full.synsem.head.method)) return true;
+    }
+    return false;
+  };
+}
+
 /** A measured Action may already select the whole following sequence
  * of bare Time arguments. Its Amount and each Time remain available
  * locally. They cannot supply a different recipient in the following
@@ -5975,8 +6021,10 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (cover.separateHeads && cover.ends[context.limit] !== undefined) {
         const roots = starts[0]!;
         const first = roots.length;
+        const entrances = measuredEntrances(starts);
         context.clinicalCache.crossesSelectedTime = (left, right) => {
           if (revision !== providerRevision) return false;
+          if (entrances?.(left)) return true;
           if (!left.span.start && left.type === "instruction-sign" && left.span.end === right.span.start &&
               measuredArgumentSibling(left, roots, first)) return true;
           const end = cover.ends[left.span.start];
