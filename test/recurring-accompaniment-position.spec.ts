@@ -1,0 +1,80 @@
+import { expect, it } from "vitest";
+import { calculateTotalUnits, evaluateMedicationCondition, FhirPeriodUnit, importCanonicalCourse,
+  nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
+import type { MedicationConditionEvaluator } from "../src/types";
+
+const from = "2027-01-04T00:00:00Z";
+const first = "Take 1 tablet every morning with food";
+const second = "2 tablets every evening after dinner";
+const query = { from, orderedAt: from, timeZone: "UTC", durationValue: 1, durationUnit: FhirPeriodUnit.Day,
+  eventClock: { CM: "07:15", MORN: "07:15", PCV: "19:45" }, limit: 12 };
+
+it.each([
+  ...[" and ", ", ", "; ", ". ", " "].map(link =>
+    ({ source: first + link + second + ", if dizzy hold the morning dose.", skip: 0 })),
+  { source: first + " and " + second + "; If SBP < 90, hold the morning dose", skip: 0 },
+  { source: first + " and " + second + "; If SBP < 90, hold the evening dose", skip: 1 }
+])("keeps two authored amounts and the named recipient in $source", ({ source, skip }) => {
+  const p = parseSig(source, { locale: "en" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    if (rows[0].schedule?.recurrence?.anchors?.[0] !== "CM") {
+      expect(rows[0].schedule?.recurrence?.anchors).toEqual(["MORN"]);
+      expect(p.fhir[0].additionalInstruction?.some(value => value.text?.includes("food"))).toBe(true);
+    }
+    expect(rows.map(row => row.amounts?.[0].quantity)).toMatchObject([{ value: 1, unit: "tab" }, { value: 2, unit: "tab" }]);
+    expect(rows[1].schedule?.recurrence?.anchors).toEqual(["PCV"]);
+    expect(rows.map(row => row.syntax?.instructionGraph?.actions.filter(a => a.predicate.lemma === "hold").length ?? 0))
+      .toEqual(skip === 0 ? [1, 0] : [0, 1]);
+    for (const active of [true, false]) {
+      const evaluateCondition: MedicationConditionEvaluator = condition =>
+        evaluateMedicationCondition(condition, { dizzy: active, sbp: active ? 89 : 90 });
+      const options = { ...query, evaluateCondition };
+      const due = nextDueDosesDetailed(dosage, options).filter(dose => dose.time < "2027-01-05");
+      const clocks = ["07:15", "19:45"];
+      expect(due.map(dose => dose.time.slice(11, 16))).toEqual(active ? [clocks[1 - skip]] : clocks);
+      expect(calculateTotalUnits({ ...options, dosage }).totalUnits).toBe(active ? 2 - skip : 3);
+    }
+  }
+}, 30000);
+
+it("preserves a bounded hold when the duration cannot be allocated", () => {
+  const p = parseSig(first + " and " + second + "; If SBP < 90, hold the morning dose for 2 days", { locale: "en" });
+  const evaluateCondition: MedicationConditionEvaluator = condition => evaluateMedicationCondition(condition, { sbp: 89 });
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    expect(() => calculateTotalUnits({ ...query, dosage, evaluateCondition }))
+      .toThrow(expect.objectContaining({ code: "condition-allocation-unresolved" }));
+    expect(calculateTotalUnits({ ...query, dosage,
+      evaluateCondition: condition => evaluateMedicationCondition(condition, { sbp: 90 }) }).totalUnits).toBe(3);
+  }
+}, 30000);
+
+it("allocates the two Thai amounts to their own meals", () => {
+  const p = parseSig("รับประทานครั้งละ 1 เม็ดทุกเช้าพร้อมอาหาร และ 2 เม็ดทุกเย็นหลังอาหารเย็น", { locale: "th" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+    expect(rows.map(m => m.schedule?.recurrence?.anchors)).toEqual([["CM"], ["PCV"]]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(3);
+  }
+}, 30000);
+
+it("preserves separate measurements when the second imperative is explicit", () => {
+  const p = parseSig(first + "; take " + second + ", if dizzy hold the morning dose.", { locale: "en" });
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext, toFhirR5Dosages(p.fhir, p.course),
+    toFhirR5Dosages(p.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows.map(m => m.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+  }
+}, 30000);
