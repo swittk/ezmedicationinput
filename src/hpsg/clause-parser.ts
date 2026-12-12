@@ -5224,6 +5224,28 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     const opening = alternative && starts[closureStart - 1]?.some(({ sign }) =>
       sign?.type === "connector-sign" && sign.span.end === closureStart &&
       sign.synsem.cont.coordinationMarker?.implicit) ? closureStart - 1 : closureStart;
+    const kind = alternative ? "alternative" : "coordination";
+    // A required overt link first introduces a pending right member.
+    // Once both sides have combined, the very same source must remain
+    // as an explicit link. Later adjuncts can distribute over its members,
+    // but cannot recreate an interior connector as a new daughter.
+    function carries(sign: HpsgSign, link: HpsgSign) {
+      const { start, end } = sign.span;
+      if (start > link.span.start || end <= link.span.start) return true;
+      if (end === link.span.end) return start === link.span.start;
+      const phrase = sign.synsem.cont.utterance;
+      if (!phrase) return false;
+      const from = tokens[link.span.start].sourceStart, to = tokens[link.span.end - 1].sourceEnd;
+      if (start === link.span.start) return phrase.pending?.kind === kind &&
+        phrase.pending.sourceRange.start === from && phrase.pending.sourceRange.end === to;
+      return phrase.links.some(edge => edge.kind === kind && !edge.implicit && !edge.condition &&
+        edge.sourceRange.start === from && edge.sourceRange.end === to);
+    }
+    function incident(first: HpsgSign, second: HpsgSign, link: HpsgSign) {
+      if (first.span.start > link.span.start || second.span.end <= link.span.start) return true;
+      if (second.span.end === link.span.end) return false;
+      return carries(first.span.end > link.span.start ? first : second, link);
+    }
     const choiceByOrigin = choiceOwners.length
       ? new Map(choiceOwners.map((branch, index) => [branch.frame, index]))
       : undefined;
@@ -5240,6 +5262,11 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         // The first real owner can still form the complete compound:
         // a postposed dependent may observe both recipients together.
         return !start || start >= opening || end <= body;
+      },
+      admitsDaughters(left: HpsgSign, right: HpsgSign) {
+        if (!incident(left, right, marker)) return false;
+        for (const branch of choiceOwners) if (!incident(left, right, branch.marker)) return false;
+        return true;
       },
       owns(root: HpsgSign) {
         const value = root.synsem.cont.utterance;
@@ -5266,7 +5293,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
                   !!arg.span && arg.span.start >= sourceStart && arg.span.end === sourceEnd))) return false;
         }
         if (!value.links.some(l => l.from === aMember && l.to === bMember &&
-          l.kind === (alternative ? "alternative" : "coordination") && !l.implicit && !l.condition &&
+          l.kind === kind && !l.implicit && !l.condition &&
           l.sourceRange.start === tokens[cut].sourceStart && l.sourceRange.end === tokens[body - 1].sourceEnd)) return false;
         if (!alternative) return true;
         const firstChoice = value.members[aMember].choice, secondChoice = value.members[bMember].choice;
