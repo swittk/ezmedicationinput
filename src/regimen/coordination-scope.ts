@@ -2773,13 +2773,17 @@ export function applyCoordinatedCadenceScopes(
         const recipient = right.state.primaryClause;
         if (eventEllipsis && !additive && relation.kind === 'coordination' &&
             relation.connectorKind === 'conjunction' && !relation.complementCondition) {
-          let partition = eventCadencePartitions?.get(relation.from);
-          if (partition) eventCadencePartitions!.delete(relation.from);
           const local = recipient.schedule;
-          if (local && local.frequency === undefined && local.frequencyMax === undefined &&
-              local.frequencyWithinDay === undefined && local.period === undefined &&
-              local.periodMax === undefined && local.periodUnit === undefined &&
-              !local.timingCode && !local.timingText) {
+          // The trailing pass can lend the next meal's cadence to this
+          // daughter. Only a cadence authored here closes a leading group.
+          const recurrence = local?.frequency !== undefined && scheduleGroupEvidenceBounds(recipient, 'recurrence');
+          const borrowed = recurrence && recurrence.start >= right.end - right.start;
+          if (local && local.frequencyMax === undefined && local.frequencyWithinDay === undefined &&
+              local.periodMax === undefined && !local.timingText &&
+              (borrowed || local.frequency === undefined && local.period === undefined &&
+                local.periodUnit === undefined && !local.timingCode)) {
+            let partition = eventCadencePartitions?.get(relation.from);
+            if (partition) eventCadencePartitions!.delete(relation.from);
             if (!partition && (donor.schedule?.frequency ?? 0) > 1 &&
                 donor.schedule?.period === 1 && donor.schedule.periodUnit === FhirPeriodUnit.Day) {
               partition = { members: [left], rule: selected.semantic.construction.id };

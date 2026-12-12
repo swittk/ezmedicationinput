@@ -303,6 +303,7 @@ export function shiftCanonicalSigClauses(
     shiftSiteRestrictions(clause.site?.restrictions);
     const adjuncts = clause.clinicalAdjuncts;
     for (const range of adjuncts?.localRanges ?? []) shiftSpan(range);
+    for (const range of adjuncts?.conditionTarget?.sourceActionRanges ?? []) shiftSpan(range);
     shiftEvidenceSpans(adjuncts?.evidence);
     shiftSpan(adjuncts?.treatmentPause?.range);
 

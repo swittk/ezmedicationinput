@@ -983,23 +983,25 @@ export function courseFromAdministrations(
     if (relative) start = clinicalBoundary({ unit: "d", value: onset! });
     else if (start) administrations = administrations.map((a) => ({ ...a, delayMinutes: undefined }));
     const reference = first.onsetReference;
+    const independentOpening = (a: CanonicalAdministration) =>
+      a.phaseStart?.anchor === "coded-event" || a.phaseStart?.anchor === "unresolved";
     if (reference && administrations.every(a => a.onsetReference === reference && a.onsetDays === onset))
       start = boundaryForOnset(first);
     else if (administrations.some(a => a.onsetReference || !relative && a.onsetDays !== undefined))
       // A non-shared relation remains a member boundary; do not erase it or
       // silently apply one member's contextual origin to its companions.
-      // A coded opening and the preceding pause constrain the same member.
+      // An event opening and the preceding pause constrain the same member.
       // Keep the event as its explicit boundary and the offset independently.
-      administrations = administrations.map(a => a.phaseStart?.anchor === "coded-event" ? a : a.onsetReference
+      administrations = administrations.map(a => independentOpening(a) ? a : a.onsetReference
         ? { ...a, phaseStart: boundaryForOnset(a) }
         : a.onsetDays !== undefined && a.onsetDays >= 0 && Number.isFinite(a.onsetDays)
           ? { ...a, phaseOrigin: { value: a.onsetDays, unit: "d" } } : a);
-    // A common pause already has a stage owner. Keep a different coded
+    // A common pause already has a stage owner. Keep an unresolved or coded
     // constraint on the member, without serializing that pause twice.
-    if (start && administrations.some(a => a.phaseStart?.anchor === "coded-event"))
-      administrations = administrations.map(a => a.phaseStart?.anchor === "coded-event"
+    if (start && administrations.some(independentOpening))
+      administrations = administrations.map(a => independentOpening(a)
         ? { ...a, onsetReference: undefined, onsetDays: undefined } : a);
-    if (first.phaseStart && (first.phaseStart.anchor !== "coded-event" || !start &&
+    if (first.phaseStart && (!independentOpening(first) || !start &&
         !administrations.some(a => a.onsetReference || a.onsetDays !== undefined)) &&
         administrations.every(a => equalStructuredValues(a.phaseStart, first.phaseStart))) {
       // An agreed selected civil boundary owns the whole phase. Keep mixed

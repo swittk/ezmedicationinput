@@ -5114,9 +5114,26 @@ function elapsedClockAt(
   parts: Lexeme[], relationIndex: number, relation: AdviceRelation | undefined, input: string, offset: number,
   options?: ParseOptions
 ): { temporalAdjuncts: AdviceArgument[]; clockAlternatives?: AdviceArgument[]; end: number } | undefined {
+  // An elapsed procedure already has its Duration. A second bare
+  // measure directly governing a clock belongs to that limit alone.
+  const lead = relation === undefined && parts[relationIndex]?.kind === LexKind.Number
+    ? shortProcedureDurationAt(parts, relationIndex, input, offset) : undefined;
+  if (lead) {
+    relationIndex = lead.end;
+    relation = actionArgumentRelation(key(parts[relationIndex]));
+  }
   if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
   const clocks = referenceClocksAt(parts, relationIndex, input, offset, options, true);
   if (!clocks || !elapsedArgumentEndsAt(parts, clocks.end, options)) return undefined;
+  if (lead) {
+    const time = clocks.args[0], quantity = lead.duration.quantity;
+    if (!quantity || !lead.duration.span || !time.span) return undefined;
+    const start = lead.duration.span.start;
+    time.span = { start, end: time.span.end };
+    time.text = input.slice(start - offset, time.span.end - offset);
+    if (time.clockAlternatives?.length) time.clockAlternatives[0].quantity = quantity;
+    else time.quantity = quantity;
+  }
   return { temporalAdjuncts: clocks.args, clockAlternatives: clocks.clockAlternatives, end: clocks.end };
 }
 

@@ -21,11 +21,18 @@ export function dailyClockConflict(member: CanonicalAdministration | undefined):
 /** For PRN these positions are opportunities within the daily allowance. */
 export function excessDailyPositions(member: CanonicalAdministration): "clocks" | "events" | undefined {
   const timing = member.schedule, repeat = timing?.recurrence;
-  if (!repeat?.frequency || (repeat.clocks?.length ?? 0) + (repeat.anchors?.length ?? 0) <= repeat.frequency ||
-      repeat.period !== 1 || repeat.periodUnit !== "d" ||
+  if (!repeat?.frequency || repeat.period !== 1 || repeat.periodUnit !== "d" ||
       repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
       repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency ||
       timing?.explicitEvents?.length) return undefined;
+  const positions = (repeat.clocks?.length ?? 0) + (repeat.anchors?.length ?? 0);
+  // A generic meal expands to clinic opportunities alongside independent
+  // anchors or clocks. Its cardinality is unknown until clock resolution.
+  // One generic meal on its own already uses the daily meal selector.
+  if (member.asNeeded && positions > 1 && repeat.anchors?.some(anchor =>
+      anchor === EventTiming.Meal || anchor === EventTiming["Before Meal"] ||
+      anchor === EventTiming["After Meal"])) return "events";
+  if (positions <= repeat.frequency) return undefined;
   // For PRN the ceiling governs admissions, not the clock list. The
   // resolver still joins a qualifying clock and event before charging it.
   const mixed = member.asNeeded && repeat.clocks?.length && repeat.anchors?.length;
