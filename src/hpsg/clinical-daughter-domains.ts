@@ -581,6 +581,19 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       }
       return root && this.owns(root) ? root : undefined;
     },
+    // A closed rival needs at least as many consumed tokens. A span
+    // missing the first or last member can cover at most the greater
+    // exterior length below. Require every token between those edges,
+    // even if a partial production bridged a gap elsewhere.
+    coversArguments(sign: HpsgSign): boolean {
+      const count = sign.consumedTokenIndices.length;
+      if (count <= Math.max(limit - members[0].end, members[members.length - 1].start) ||
+          sign.span.start > begin || sign.span.end < end) return false;
+      if (count === sign.span.end - sign.span.start) return true;
+      let remaining = end - begin;
+      for (const i of sign.consumedTokenIndices) if (i >= begin && i < end) remaining--;
+      return remaining === 0;
+    },
     adjacent: !!closed && relation === "adjacent",
     admits(start: number, stop: number): boolean {
       if (stop <= begin || start >= end) return true;
@@ -652,7 +665,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         if (!closed) return fills(member, selected.synsem);
         const prn = selected.synsem.valence.prn;
         if (member.prn && !equalStructuredValues(member.prn.synsem.valence.prn?.sourceRange, prn?.sourceRange) ||
-            !member.prn && prn?.sourceRange && prn.sourceRange.start < tokens[end - 1].sourceEnd) return false;
+            !member.prn && prn?.sourceRange && prn.sourceRange.end > tokens[begin].sourceStart &&
+              prn.sourceRange.start < tokens[end - 1].sourceEnd) return false;
         return member.daughters.every(d => realizes(d.synsem, selected.synsem, member.owner, true, true));
       });
     }

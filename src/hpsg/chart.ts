@@ -39,6 +39,9 @@ interface LocalChartDomains {
   /** A signed prefix before an overt marker with no possible right
    * operand. The original chart still owns every lexical ending. */
   fragmentEnd?: number;
+  /** Whether a partial root retains the complete governed interval and
+   * outranks any fragment disjoint from one of its required members. */
+  coversArguments?(sign: HpsgSign): boolean;
   /** Keep a local link competition intact until it releases the scope
    * needed by the ranked root. */
   deferRank?: boolean;
@@ -66,6 +69,7 @@ interface LocalChartDomains {
 type LexicalCover = readonly (readonly { sign: HpsgSign }[] | undefined)[];
 
 interface ObservedGoal<TContext> {
+  coversArguments?(sign: HpsgSign): boolean;
   admits(rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign): boolean;
   terminalRank?(synsem: HpsgSynsem): number | undefined;
   owns(root: HpsgSign): boolean;
@@ -95,8 +99,10 @@ export interface HpsgLexicalClosure<TContext> {
     LocalChartDomains | undefined;
   /** Independent lexical dependencies that must also hold across a member boundary. */
   incidentDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): LocalChartDomains | undefined;
-  /** Closed members whose native competition can finish before the utterance joins. */
-  independentMembers?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[], grammar: HpsgGrammar<TContext>):
+  /** A gap does not release the arguments of an independent member.
+   * Only a domain that can certify their coverage may close a fragment. */
+  independentMembers?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[],
+    grammar: HpsgGrammar<TContext>, partial: boolean):
     HpsgSign | LocalChartDomains | { observed: ObservedGoal<TContext> } | undefined;
   /** Necessary daughter capacity for a grammar-ranked root. Retry the
    * original competition when no complete preferred witness survives. */
@@ -1503,9 +1509,13 @@ export function requestsLexicalBinding(sign: HpsgSign, priorType: HpsgType | und
     sign.type === "instruction-sign" && sign.tokens.length > 1 && sign.synsem.valence.instructionActions?.length === 1;
 }
 
+function closedSelection(sign: HpsgSign): boolean {
+  return !openSelection(sign) && !hasOpenActionDose(sign.synsem) && !sign.synsem.nonlocal?.scopeRequirements?.length;
+}
+
 function closedRoot(sign: HpsgSign, limit: number): boolean {
   return sign.span.start === 0 && sign.span.end === limit && sign.consumedTokenIndices.length === limit &&
-    !openSelection(sign) && !hasOpenActionDose(sign.synsem) && !sign.synsem.nonlocal?.scopeRequirements?.length;
+    closedSelection(sign);
 }
 
 function hasClosedRoot(entries: ChartEntry[] | undefined, limit: number): boolean {
@@ -2353,8 +2363,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // holds no second meaning index and is discarded if materialization fails.
   let pendingAdmission: ChartAdmission | undefined;
   const contiguousSource = options.bestOnly && projectRootRanks && !beforeUnparsed.size && !nextAfterUnparsed.size;
-  const prepared = contiguousSource && lexicalClosure?.resolve
-    ? connected ?? lexicalClosure.independentMembers?.(context, byStart, grammar) : undefined;
+  const prepared = options.bestOnly && projectRootRanks && lexicalClosure?.resolve
+    ? connected ?? lexicalClosure.independentMembers?.(context, byStart, grammar, !contiguousSource) : undefined;
   if (prepared && "span" in prepared && closedRoot(prepared, limit)) return { best: prepared };
   const localMembers = prepared && !("span" in prepared) ? prepared : undefined;
   const independent = localMembers && !("observed" in localMembers) ? localMembers : undefined;
@@ -2372,9 +2382,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     recordingOrder = false;
   }
   const resolve = !recordingOrder && !beforeUnparsed.size && !nextAfterUnparsed.size ? lexicalClosure?.resolve : undefined;
-  const lexicalDomains: LocalChartDomains | undefined = contiguousSource
-    ? resolve ? independent ?? argumentsBound?.domains ?? lexicalClosure?.directiveDomains?.(context, byStart) : stagedScope
-    : undefined;
+  const lexicalDomains: LocalChartDomains | undefined = independent ?? (contiguousSource
+    ? resolve ? argumentsBound?.domains ?? lexicalClosure?.directiveDomains?.(context, byStart) : stagedScope
+    : undefined);
   const nativeScope = nativeDomains && resolve && !lexicalDomains?.provisional &&
     !lexicalDomains?.completeProduct && !lexicalDomains?.broaden && !lexicalDomains?.fragmentEnd;
   if (!nativeScope) incident = undefined;
@@ -2612,7 +2622,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
   }
 
-  if (observed) domains = { admits: () => true, owns: observed.owns, unrestricted: observed.unrestricted };
+  if (observed) domains = {
+    admits: () => true, owns: observed.owns, coversArguments: observed.coversArguments, unrestricted: observed.unrestricted
+  };
   const originalDomains = domains?.deferRank ? undefined : domains;
   let ranked: LocalChartDomains | undefined;
   if (goal) {
@@ -2661,7 +2673,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     }
     // Exclusive features constrain daughters even in a fragment. A signed
     // local domain can still need paths to validate its own requests.
-    if (domains || exterior) {
+    if (!domains?.coversArguments && (domains || exterior)) {
       const cover = completeSpanPaths(limit, byStart, byEnd, entry => entry.sign?.span);
       if (cover.prefix[limit] && (cover.prefix.indexOf(0) >= 0 || cover.suffix.indexOf(0) >= 0)) paths = cover;
     }
@@ -2752,8 +2764,12 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           }
         }
       }
+      // The source may extend past the arguments the winner governs.
+      // Keep the original outside and gap competition, including partial
+      // clauses. A disconnected path still needs its unrestricted retry.
       if (undo && (staged && !sections || external || (sections
-          ? !winner || !closedRoot(winner, end) || !sections.owns(winner)
+          ? !winner || !(closedRoot(winner, end) ||
+              !staged && sections.coversArguments?.(winner) && closedSelection(winner)) || !sections.owns(winner)
           : !hasClosedRoot(byStart[0], limit)))) {
         // An early weaker derivation can license a daughter use before
         // replacement. Replaying only the skipped pairs would lose it.

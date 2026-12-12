@@ -1948,6 +1948,7 @@ function earliestArgumentEnd(context: HpsgClauseContext, starts: LexicalBoundari
  * nominal readings. Keep all these in agenda order, including rejection.
  * A changed registration releases the projection via receipt replay. */
 function observedTemporalArguments(domain: {
+  coversArguments?(sign: HpsgSign): boolean;
   admits(start: number, end: number): boolean;
   admitsDaughters?(left: HpsgSign, right: HpsgSign): boolean;
   owns(root: HpsgSign): boolean;
@@ -1956,10 +1957,11 @@ function observedTemporalArguments(domain: {
   const revision = providerRevision;
   return {
     admits(rule: HpsgPhraseRule<HpsgClauseContext>, left: HpsgSign, right: HpsgSign) {
-      return rule === EVENT_CONSTITUENT_PHRASE_RULE || revision !== providerRevision ||
+      return rule.acrossUnparsed || rule === EVENT_CONSTITUENT_PHRASE_RULE || revision !== providerRevision ||
         domain.admits(left.span.start, right.span.end) && domain.admitsDaughters?.(left, right) !== false;
     },
     owns(root: HpsgSign) { return revision === providerRevision && domain.owns(root); },
+    coversArguments: domain.coversArguments,
     unrestricted: domain.unrestricted
   };
 }
@@ -6685,13 +6687,14 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       }
     };
   },
-  independentMembers(context, starts, grammar) {
+  independentMembers(context, starts, grammar, partial) {
     const native = nativePhraseGrammar(context, grammar);
     if (native || nativeProductions(grammar) && isNativeUnificationContext(context.deps) &&
         nativeOutsideAction() && nativeDependencyOptions(context, "action")) {
       const coordinated = coordinatedDaughterDomains(context, starts);
       if (coordinated) {
         if (native) {
+          if (partial) return coordinated.adjacent ? undefined : coordinated;
           const proof = coordinated.complete(UNIFY_ADJACENT, UTTERANCE_RULE);
           if (proof) return proof;
           if (coordinated.provisional || !coordinated.adjacent) return coordinated;
@@ -6699,7 +6702,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
           return { observed: observedTemporalArguments(coordinated) };
         }
       }
-      if (!native) {
+      if (!native && !partial) {
         // The measured rows retain the original Action and each full
         // Amount. Keep Event construction live for registered wording
         // and require the same selected arguments on the observed root.
@@ -6707,6 +6710,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         if (measured) return { observed: observedTemporalArguments(measured) };
       }
     }
+    if (partial) return;
     const indicated = context.clinicalCache.indicationSuccessor;
     if (indicated?.procedure || context.clinicalCache.measuredEntrance && canPlanNativeUnification(context.deps)) {
       const measured = independentMeasuredMember(context, starts, indicated);
