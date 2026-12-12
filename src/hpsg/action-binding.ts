@@ -3616,6 +3616,17 @@ function selectEventTimeReading(frame: AdviceFrame, event: HpsgEventSelection): 
         changed = true;
         return time;
       }
+      // A dependent Repeat selects the whole measured Event. Retain
+      // its exact offset and governor on Time so the local indication
+      // cannot migrate to the preceding administration.
+      if (frame.predicate.semanticClass === "repeat" && frame.force === AdviceForce.Sequence &&
+          !measure.ranged && !actionLexicalValences.get(selectedActionOrigin(frame))?.dose) {
+        changed = true;
+        return { role: AdviceArgumentRole.Time, text: event.sourceText, span: event.source,
+          normalized: daughter.nominal.event.timing,
+          relation: daughter.relation === "before" ? AdviceRelation.Before : AdviceRelation.After,
+          quantity: { value: measure.value, unit: measure.unit } };
+      }
     }
     // A recurring Event takes the entire quantified Time. The nominal
     // alone cannot replace its quantifier or the complete translated label.
