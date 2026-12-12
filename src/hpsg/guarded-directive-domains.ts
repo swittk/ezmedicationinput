@@ -167,7 +167,7 @@ export function guardedDirectiveDomains(context: HpsgClauseContext, starts: Daug
           starts[sign.span.end]?.some(e => e.sign?.synsem.valence.instructionDirectives?.length)) {
         localBoundary[i] = localBoundary[sign.span.end] = 1;
         const range = links[0].sourceRange;
-        if (coordination || range.start !== tokens[i].sourceStart ||
+        if (coordination === "disjunction" || rightGuard || range.start !== tokens[i].sourceStart ||
             range.end !== tokens[sign.span.end - 1].sourceEnd) continue;
         for (const { sign: tail } of starts[sign.span.end] ?? []) {
           if (!tail || tail.span.end !== limit || tail.synsem.head.dose || tail.synsem.head.schedule) continue;
