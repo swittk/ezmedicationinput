@@ -4490,6 +4490,99 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
     }
   });
 
+  it("charges independent PRN meal and clock choices against one local day", () => {
+    for (const shifted of [true, false]) {
+      const recurrence = { ...daily, clocks: [shifted ? "08:00:00" : "17:30:00"],
+        anchors: [Q628Event["After Dinner"]], ...(shifted ? { offset: 30 } : {}) };
+      const member = { ...amount(1), asNeeded: true, schedule: { recurrence } };
+      const options = { ...query, eventClock: { CV: "18:00" }, limit: 2 };
+      const early = shifted ? "08:00" : "17:30";
+      const times = ["01", "02"].map(d => "2027-01-" + d + "T" + early + ":00+00:00");
+      for (const input of [member, ...forms({ kind: "course", stages: [{ administrations: [member] }] })]) {
+        const saved = structuredClone(input);
+        expect(nextDueDoses(input, options)).toEqual(times);
+        expect(nextDueDosesDetailed(input, options).map(x => x.time)).toEqual(times);
+        expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 1, durationUnit: day }).totalUnits).toBe(1);
+        const late = { ...options, from: "2027-01-01T12:00:00Z" };
+        expect(nextDueDoses(input, late)[0]).toBe(shifted ? "2027-01-01T18:30:00+00:00" : times[0]);
+        expect(nextDueDoses(input, { ...late, priorDoseTimes: [times[0]] })[0]).toBe(times[1]);
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  });
+
+  it("retains the daily PRN maximum at a noon cycle cut after the three-hour limit expires", () => {
+    const member: Member = { ...amount(1), asNeeded: true, schedule: { recurrence: { ...daily,
+      clocks: ["08:00:00", "20:00:00"], occurrenceCap: { period: 3, periodUnit: FhirPeriodUnit.Hour, max: 1 } } } };
+    const course: CanonicalCourse = { kind: "course", stages: [{ administrations: [member] }],
+      cycleInterval: { value: 7, unit: "d" }, cycleCount: 2 };
+    for (const zone of ["UTC", "Asia/Bangkok"]) {
+      const suffix = zone === "UTC" ? "+00:00" : "+07:00";
+      const start = "2027-01-04T12:00:00" + suffix;
+      const options = { ...query, from: start, orderedAt: start, timeZone: zone, limit: 9 };
+      const expected = ["2027-01-04T20:00:00" + suffix,
+        ...["05","06","07","08","09","10","11","12"].map(d => "2027-01-" + d + "T08:00:00" + suffix)];
+      for (const input of forms(course)) {
+        expect(nextDueDoses(input, options)).toEqual(expected);
+        expect(nextDueDosesDetailed(input, options).map(x => x.time)).toEqual(expected);
+        expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 8, durationUnit: day }).totalUnits).toBe(9);
+      }
+    }
+  });
+
+  it("ignores expired partial visits only when proving the opening after the admission floor", () => {
+    const options = { ...query, orderedAt: "2027-01-31T00:00:00Z", from: "2027-02-01T00:00:00Z" };
+    for (const partial of ["2027-01", "2026", "2027-02"]) {
+      const course: CanonicalCourse = { kind: "course", stages: [
+        { administrations: [{ ...amount(1), schedule: { recurrence: { ...daily, count: 2, clocks: ["08:30:00"],
+          courseLength: { value: 1, unit: "d", comparator: "~" } } } }] },
+        { administrations: [{ ...amount(2), schedule: { explicitEvents: [partial, "2027-02-04T09:00:00Z"] } }] },
+        { start: { anchor: "previous-phase-next-day" }, administrations: [{ ...amount(6),
+          schedule: { recurrence: { ...daily, count: 1, clocks: ["11:00:00"] } } }] }
+      ] };
+      const expected = ["2027-02-04T09:00:00+00:00"];
+      if (partial !== "2027-02") expected.push("2027-02-05T11:00:00+00:00");
+      for (const input of forms(course)) {
+        const saved = structuredClone(input);
+        expect(nextDueDoses(input, options)).toEqual(expected);
+        expect(nextDueDosesDetailed(input, options).map(x => x.time)).toEqual(expected);
+        if (partial !== "2027-02") expect(calculateTotalUnits({ ...options, dosage: input,
+          from: "2027-02-05T00:00:00Z", durationValue: 1, durationUnit: day }).totalUnits).toBe(6);
+        expect(input).toStrictEqual(saved);
+      }
+    }
+  });
+
+  it("counts daily meal lists with selected commas or a trailing lead", () => {
+    for (const [tail, times] of [
+      ["after breakfast, lunch, dinner", ["08:00", "12:00", "18:00"]],
+      ["before breakfast and dinner 30 minutes", ["07:30", "17:30"]],
+      ["30 minutes before breakfast and dinner", ["07:30", "17:30"]]
+    ] as const) {
+      for (const input of views(parseSig("Take 1 tablet every day " + tail))) {
+        const repeat = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence;
+        expect(repeat?.frequency).toBe(times.length);
+        const options = { ...query, eventClock: { CM: "08:00", CD: "12:00", CV: "18:00" }, limit: times.length };
+        expect(nextDueDoses(input, options).map(x => x.slice(11, 16))).toEqual(times);
+        expect(calculateTotalUnits({ ...options, dosage: input, durationValue: 1, durationUnit: day }).totalUnits).toBe(times.length);
+      }
+    }
+  });
+
+  it("preserves a measured lead on an activity phase without coding the phase as exercise", () => {
+    for (const phase of ["the end of exercise", "exercise"]) {
+      for (const input of views(parseSig("Inhale 2 puffs 30 minutes before " + phase))) {
+        const timing = importCanonicalCourse(input).stages[0].administrations[0].schedule?.recurrence?.activityTiming?.[0];
+        expect(timing).toMatchObject({ relation: "before", offset: 30 });
+        if (phase === "exercise") expect(timing?.activity.coding?.code).toBeTruthy();
+        else {
+          expect(timing?.activity.text).toMatch(/end of exercise/i);
+          expect(timing?.activity.coding).toBeUndefined();
+        }
+      }
+    }
+  });
+
   it("uses optional daily clocks and meals only within the PRN allowance", () => {
     for (const [source, early, late] of [
       ["Take 1 tablet once daily at 08:00 and 20:00 as needed for pain", "08:00", "20:00"],

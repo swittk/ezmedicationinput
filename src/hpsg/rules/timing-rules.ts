@@ -2271,7 +2271,7 @@ function relatedEventSpanAt(
     }
     if (consumed < 1 || (qualifiedEnd === undefined && (!timing || timings.indexOf(timing) !== -1))) break;
     for (const token of connectors)
-      if (coordinationConnectorKind(normalizeTokenLower(token)) === "conjunction") conjunctive = true;
+      if (token.original === "," || coordinationConnectorKind(normalizeTokenLower(token)) === "conjunction") conjunctive = true;
     members.push(...connectors, ...context.tokens.slice(tailStart, tailStart + consumed));
     if (timing) timings.push(timing);
     hasQualifiedNominal ||= qualifiedEnd !== undefined;
@@ -2538,7 +2538,8 @@ export function semanticActivityWindowAt(
   if (!nominal?.activity) return undefined;
   const tokens = tokensAvailable(context, start, nominal.end - start);
   return tokens ? { definition: undefined, tokens, relation,
-    activity: nominal.hasEventPhase ? undefined : nominal.activity } : undefined;
+    activity: nominal.hasEventPhase ? undefined : nominal.activity,
+    phaseStart: nominal.hasEventPhase ? nominal.start : undefined } : undefined;
 }
 
 /** The selected action program already retains an unknown governed complement.
@@ -2583,7 +2584,10 @@ function measuredActivityOffsetSign(
   const range = rangeFromTokens(tokens)!;
   const template = window.definition?.activity &&
     resolveMedicationInstructionConcept(window.definition.activity, context.options);
-  const activity = window.activity ?? (template ? {
+  const activity = window.phaseStart !== undefined ? {
+    display: context.state.input.slice(context.tokens[window.phaseStart].sourceStart, context.tokens[windowEnd - 1].sourceEnd),
+    i18n: undefined, coding: undefined
+  } : window.activity ?? (template ? {
     display: template.display, i18n: template.i18n,
     coding: medicationInstructionConceptCodings(template)[0]
   } : undefined);
@@ -2837,12 +2841,14 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
         EVENT_TIMING_TOKENS[normalizeTokenLower(immediate)] === EventTiming.Immediate &&
         sourceRangeAttachmentClass(context, immediate.sourceStart, immediate.sourceEnd) !== "procedure") {
       const tokens = [relationToken, ...eventTokens, immediate];
-      return [lexicalSign({
+      const sign = lexicalSign({
         type: "schedule-sign", rule: "hpsg.lex.schedule.eventOffset.immediate",
         tokens, synsem: { head: { schedule: { when: timings, offset: 0 } },
           valence: {}, cont: { clauseKind: "administration" } },
         score: 42 + tokens.length
-      })];
+      });
+      if (events.conjunctive) sign.evidence[0].conjunctivePositionCount = timings.length;
+      return [sign];
     }
     const quantity = eventOffsetQuantityAt(context, offsetStart);
     if (!quantity) return [];
@@ -2866,7 +2872,7 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
         ? { when: timings, offsetMax: minutes }
         : { when: timings, offset: minutes };
 
-    return [lexicalSign({
+    const sign = lexicalSign({
       type: "schedule-sign",
       rule: "hpsg.lex.schedule.eventOffset",
       tokens,
@@ -2878,7 +2884,9 @@ export function eventOffsetRule(): HpsgLexicalRule<HpsgClauseContext> {
       // Prefer one exact event-offset constituent over an invented treatment
       // duration composed beside a relation-scoped event list.
       score: 52 + tokens.length
-    })];
+    });
+    if (events.conjunctive) sign.evidence[0].conjunctivePositionCount = timings.length;
+    return [sign];
   });
 }
 

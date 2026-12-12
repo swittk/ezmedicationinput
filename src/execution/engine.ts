@@ -3573,6 +3573,10 @@ function firstExplicitOpening(
       const floor = calendarBoundaryDate(zone, Number(event.slice(0, 4)),
         event.length === 4 ? 1 : Number(event.slice(5)), 1, 0, 0, 0);
       if (!floor) return null;
+      if (visitFloor) {
+        const end = resolveRepeatBoundsEndExclusive({ calendarWindow: { end: event } }, zone);
+        if (end && end.getTime() + displacement <= visitFloor.getTime()) continue;
+      }
       earliestPartial = earlierDate(earliestPartial,
         displacement ? new Date(floor.getTime() + displacement) : floor);
       continue;
@@ -4568,7 +4572,9 @@ function trimRollingCycleHistory<T extends string | SupplyAllocation>(
         if(since<oldest)oldest=since;
         found=true;
       }
-      const occurrence=getTimingOccurrenceCap(member.schedule?.recurrence);
+      const occurrence: AdmissionCap | undefined = getTimingOccurrenceCap(member.schedule?.recurrence);
+      // The local-day ceiling can outlive the separate rolling period.
+      const dailyBucket = occurrence?.[prnDailyMaximum] !== undefined ? getLocalDayNumber(upcoming, zone) : undefined;
       const rollingOccurrence = elapsedOccurrencePeriod(occurrence);
       const occurrenceBucket = occurrence && !rollingOccurrence
         ? occurrenceCapBucketIndex(upcoming, occurrence, zone) : undefined;
@@ -4582,7 +4588,8 @@ function trimRollingCycleHistory<T extends string | SupplyAllocation>(
         const at = typeof item === "string" ? Date.parse(item) : item.at;
         // Calendar occurrence ceilings include their civil bucket's first
         // instant. Elapsed count and quantity ceilings share the rolling cutoff.
-        if(at>oldest || occurrenceBucket !== undefined && occurrenceCapBucketIndex(new Date(at), occurrence!, zone)>=occurrenceBucket)
+        if (at > oldest || dailyBucket !== undefined && getLocalDayNumber(new Date(at), zone) >= dailyBucket ||
+            occurrenceBucket !== undefined && occurrenceCapBucketIndex(new Date(at), occurrence!, zone) >= occurrenceBucket)
           times[write++]=item;
       }
       times.length=write;
