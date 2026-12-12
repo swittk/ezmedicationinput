@@ -99,7 +99,7 @@ import { clinicalQuantityLexicalRule } from "./rules/clinical-quantity-rules";
 import { AdviceArgumentRole, AdviceForce, type AdviceFrame, AdvicePolarity, AdviceRelation, type TextRange } from "../types";
 import { measuredActionNominalRule, MEASURED_PRODUCT_SITE_RULE } from "./rules/action-nominal-rules";
 import {
-  positionAgreement, guardedMemberDomains, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
+  ownsProcedureWeekdays, positionAgreement, guardedMemberDomains, guardedCourseRoot, scalarCourseRoot, crossesProcedureIndication, markedAdjunctRule, completeIndication, sameProcedureSite, untimedProcedureStep, selectUtteranceDefaults, utterancePhraseRule
 } from "./utterance";
 
 /** A registered, negative, governed or longer object cannot be a split
@@ -2878,12 +2878,14 @@ function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundar
     const clinical = b.cont.clinicalAdjunct, signed = clinical?.conditionTarget;
     if (signed?.sourceActionRanges?.length !== 1 || signed.sourceActionRanges[0].start !== origin.span.start ||
         signed.sourceActionRanges[0].end !== origin.span.end || a.cont.clinicalAdjunct?.conditionTarget) return false;
+    const marked = u.adjuncts?.find(scope => scope.from === 1 && scope.sourceRange.start === edge.start &&
+      ownsProcedureWeekdays(b, scope));
     if (day && (signed.excludedWeekdays?.length !== 1 || signed.excludedWeekdays[0] !== day ||
         !b.cont.instructionRelations?.some(r => r.kind === AdviceRelation.Then && r.implicit &&
           r.from.action === local[0] && r.to.action === local[1] &&
           r.sourceRange.start === edge.start && r.sourceRange.end === edge.end))) return false;
     if (guard) {
-      const w = clinical?.withholding;
+      const w = clinical?.withholding ?? marked?.synsem.cont.clinicalAdjunct?.withholding;
       if (!b.valence.instructionConditionAntecedents?.some(c => c.sourceStart === guard.sourceStart &&
           c.sourceEnd === guard.sourceEnd && (w ? c.clinicalCondition === w.antecedent :
             signed.allocationUnresolved && signed.condition)) ||
@@ -2906,17 +2908,19 @@ function procedureRestriction(context: HpsgClauseContext, starts: LexicalBoundar
     admits(start: number, stop: number) {
       if (start >= cut) return true;
       if (start >= split) return stop <= cut;
+      // Keep each local head intact through its Time and Site. A
+      // conjunction binds the application to the measured preparation.
+      // With a sequence the application may first select the complete
+      // restricted procedure before receiving that earlier Amount.
       if (stop <= split) {
-        if (stop > final.start && start < final.start && prior.conjunction) return false;
-        if (stop > prior.end && start > 0 && start < prior.end && prior.conjunction) return false;
+        if (stop > final.start && start < final.start) return false;
+        if (start > 0 && start < prior.start && stop > (prefix.before ?? prior.start)) return false;
+        if (start > 0 && start < prior.end && stop > prior.end) return false;
+        if (!prior.conjunction && !start && stop > prior.start) return false;
         return prefix.admits(start, stop);
       }
       if (stop < cut) return false;
       if (stop === cut) return start === final.start;
-      // Complete the restriction before combining across its
-      // boundary. Either local head can take a transported marker.
-      // A selected conjunction already fixes the application to
-      // its measured preparation, so they must travel together.
       if (stop < end || stop > end && start) return false;
       return !start || start === final.start || start === prior.end ||
         !prior.conjunction && (start === prior.start || start === prefix.before);

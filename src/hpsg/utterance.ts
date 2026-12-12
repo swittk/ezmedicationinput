@@ -1378,13 +1378,20 @@ function markedClauseAdjunct(
     rule: selected.rule,
     tokenIndices: tokens.map(token => token.index)
   });
-  return Object.assign({}, right, {
+  const marked = Object.assign({}, right, {
     type, synsem, fs, tokens, span: { start: left.span.start, end: right.span.end },
     consumedTokenIndices: Array.from(consumed),
     construction: { kind: "head-marker" as const, operation: "scope" as const,
       headSide: "right" as const, leftType: left.type, rightType: right.type },
     evidence, score
   });
+  // Retain the actual implicit Then daughter until its procedure
+  // owner is known. A recipient elsewhere cannot borrow this marker.
+  if (type === "utterance-adjunct-phrase" && !programBoundary &&
+      right.synsem.cont.clinicalAdjunct?.conditionTarget?.excludedWeekdays?.length &&
+      left.synsem.cont.instructionRelationMarkers?.[0]?.implicit)
+    connectiveSigns.set(marked, left);
+  return marked;
 }
 interface SelectedTemporalChoiceBranch {
   member: HpsgUtteranceMember;
@@ -4461,6 +4468,21 @@ function composeAdjunct(
     const qualified = fixedClockEventAdjunctSynsem(head, adjunct, context.deps);
     if (qualified) targetDaughter = qualified.synsem;
   }
+  // A local procedure and its postposed weekday command may arrive
+  // through an utterance adjunct. Discharge the same source delimiter
+  // as the ordinary head-marker construction on these two Actions.
+  if (!composingProgramBoundary && !inherited && headSide === "left" && head.span.end === adjunct.span.start &&
+      head.synsem.head.method?.procedureHead && head.synsem.head.schedule?.frequency && !head.synsem.head.dose &&
+      head.synsem.valence.instructionActions?.length === 1 &&
+      head.synsem.valence.site?.actionOwner === head.synsem.valence.instructionActions[0] &&
+      actions?.length === 1 && actions[0].predicate.semanticClass === "withhold-administration" &&
+      !targetDaughter.cont.instructionRelationMarkers) {
+    const markers = connectiveSigns.get(adjunct)?.synsem.cont.instructionRelationMarkers;
+    if (markers?.length === 1 && markers[0].kind === AdviceRelation.Then && markers[0].implicit) {
+      targetDaughter = { ...targetDaughter, cont: { ...targetDaughter.cont, instructionRelationMarkers: markers } };
+      composingProgramBoundary = true;
+    }
+  }
   const first = headSide === "left" ? head.synsem : targetDaughter;
   const second = headSide === "left" ? targetDaughter : head.synsem;
   const list = second.cont.clinicalAdjunct?.programBoundary &&
@@ -4563,6 +4585,32 @@ function selectCalendarTargets(
   return { ...selected, synsem,
     fs: { ...selected.fs, features: { ...selected.fs.features, SYNSEM: synsemFeatureStructure(synsem) } } };
 }
+/** The same postposed weekday restriction can enter through a marked
+ * adjunct or a local sequence. A marked daughter already anchored to
+ * its own timed procedure does not become advice for an earlier Site. */
+export function ownsProcedureWeekdays(s: HpsgSynsem, scope?: HpsgUtteranceAdjunct): boolean {
+  const t = s.cont.clinicalAdjunct?.conditionTarget;
+  if (!t?.excludedWeekdays?.length || t.members || t.durationBounded || t.hasUnconsumedSource ||
+      t.excludedDates || t.site || t.dose || t.when || t.clockRanges || t.timeOfDay || t.quantifier ||
+      t.offset !== undefined || t.offsetMin !== undefined || t.offsetMax !== undefined ||
+      t.sourceActionRanges?.length !== 1 || s.head.dose || !s.head.method?.procedureHead ||
+      !s.head.schedule?.frequency || s.valence.instructionActions?.length !== 2) return false;
+  const [action, hold] = s.valence.instructionActions, range = t.sourceActionRanges[0];
+  if (s.valence.site?.actionOwner !== action || !selectedActionOwnsMethod(action, s.head.method) ||
+      hold.predicate.semanticClass !== "withhold-administration" || hold.span.start !== range.start ||
+      hold.span.end !== range.end) return false;
+  if (!scope) return !!s.cont.instructionRelations?.some(r => r.kind === AdviceRelation.Then &&
+    r.implicit && r.from.action === action && r.to.action === hold);
+  const v = scope.synsem.valence;
+  if (scope.from !== scope.to || scope.alternativeGroup || scope.boundaryPending ||
+      action.span.end > scope.sourceRange.start || scope.sourceRange.start >= range.start ||
+      range.end > scope.sourceRange.end || v.instructionActions?.length !== 1 || v.instructionActions[0] !== hold)
+    return false;
+  const w = scope.synsem.cont.clinicalAdjunct?.withholding;
+  return t.condition ? w?.frames.length === 1 && w.frames[0] === hold :
+    v.instructionWithholding?.length === 1 && v.instructionWithholding[0].frame === hold;
+}
+
 /** A dated, postposed withholding command can select a procedure
  * with its own cadence even when that procedure has no quantity.
  * Keep the antecedent on its authored days. A clause-wide condition
@@ -4571,22 +4619,14 @@ function closeProcedureCalendar(value: HpsgUtterance): HpsgUtterance {
   if (value.pending || value.members.length < 2) return value;
   const index = value.members.length - 1, item = value.members[index], s = item.synsem;
   const c = s.cont.clinicalAdjunct, t = c?.conditionTarget;
-  if (!t?.excludedWeekdays?.length || !c || c.excludedWeekdays || c.excludedDates || c.unresolved ||
-      c.calendarDayCondition || t.condition || t.allocationUnresolved || t.members || t.durationBounded ||
-      t.hasUnconsumedSource || t.excludedDates || t.site || t.dose || t.when || t.clockRanges ||
-      t.timeOfDay || t.quantifier || t.offset !== undefined || t.offsetMin !== undefined || t.offsetMax !== undefined ||
-      t.sourceActionRanges?.length !== 1 || s.head.dose || !s.head.method?.procedureHead ||
-      !s.head.schedule?.frequency || item.choice || item.allowance || s.valence.instructionActions?.length !== 2) return value;
-  const [action, hold] = s.valence.instructionActions, range = t.sourceActionRanges[0];
-  if (s.valence.site?.actionOwner !== action || !selectedActionOwnsMethod(action, s.head.method) ||
-      hold.predicate.semanticClass !== "withhold-administration" || hold.span.start !== range.start ||
-      hold.span.end !== range.end || !s.cont.instructionRelations?.some(r => r.kind === AdviceRelation.Then &&
-        r.implicit && r.from.action === action && r.to.action === hold) ||
+  if (!t || !c || c.excludedWeekdays || c.excludedDates || c.unresolved || c.calendarDayCondition ||
+      t.condition || t.allocationUnresolved || item.choice || item.allowance ||
+      !ownsProcedureWeekdays(s) && !value.adjuncts?.some(scope => scope.from === index && ownsProcedureWeekdays(s, scope)) ||
       !value.links.some(l => l.to === index && l.kind === "sequence" && l.phaseBoundary &&
         !l.implicit && !l.condition && l.cadenceDonor === undefined && !l.recipientDomain)) return value;
   const members = value.members.slice();
   if (c.condition) {
-    if (c.withholding?.frames.length !== 1 || c.withholding.frames[0] !== hold) return value;
+    if (c.withholding?.frames.length !== 1 || c.withholding.frames[0] !== s.valence.instructionActions![1]) return value;
     members[index] = changedMember(item, { ...s, cont: { ...s.cont, clinicalAdjunct: {
       ...c, condition: undefined, conditionTarget: { ...t, condition: c.condition, allocationUnresolved: true }
     } } });
@@ -10850,7 +10890,16 @@ function join(
       let start = scope.from;
       const pairedSite = !original.alternativeGroup && !original.boundaryPending && original.from === 0 &&
         pairedConditionalSite(utteranceAdjunctSigns.get(original)!);
-      if (!original.alternativeGroup && !frontedConditionScope(original, b.members[original.from]) &&
+      // A completed procedure at a different Site has its own
+      // calendar. Keep its bound weekday adjunct on this phase.
+      const priorSite = predecessor.synsem.valence.site, nextSite = successor.synsem.valence.site;
+      const local = original.from === 0 && separate && connective.kind === "sequence" && !connective.implicit &&
+        priorSite?.coding?.code && nextSite?.coding?.code && !codingEquivalent(priorSite.coding, nextSite.coding) &&
+        predecessor.synsem.head.method?.applicationVerb && priorSite.actionOwner &&
+        selectedActionOwnsMethod(priorSite.actionOwner, predecessor.synsem.head.method) &&
+        ownsProcedureWeekdays(successor.synsem, original) &&
+        canPlanNativeUnification(context.deps) && nativeDependencyOptions(context);
+      if (!local && !original.alternativeGroup && !frontedConditionScope(original, b.members[original.from]) &&
           (connective.kind !== "independent" || pairedSite && connective.implicit) &&
           (!original.boundaryPending || !separate) && original.from === 0) {
         if (original.boundaryPending) {
