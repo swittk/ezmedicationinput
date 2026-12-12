@@ -2657,7 +2657,9 @@ function opaqueDirectiveCourseTail(
 
 /** A complete bare head can remain inside an unresolved prohibition.
  * Filled and explicitly directed Actions retain their own boundaries. */
-function opaqueDirectiveMember(context: HpsgClauseContext, start: number): Token[] | undefined {
+function opaqueDirectiveMember(
+  context: HpsgClauseContext, start: number, activityOnly = false
+): Token[] | undefined {
   const token = context.tokens[start];
   if (!token || start >= context.limit) return undefined;
   for (const frame of getProceduralFrames(context)) {
@@ -2666,7 +2668,19 @@ function opaqueDirectiveMember(context: HpsgClauseContext, start: number): Token
     const directive = intrinsicActionDirective(frame);
     if (!directive || directive.explicit || directive.dependent ||
         directive.head.start !== frame.span.start) continue;
-    const headTokens = frameTokens(context, frame).filter(value => value.sourceEnd <= directive.head.end);
+    const members = frameTokens(context, frame);
+    if (activityOnly) {
+      // The negative prefix requires an Activity, not a second command.
+      // Keep its own Amount and closed cadence inside the unresolved list.
+      if (directive.activityForm !== "nonfinite" || directive.complementRelation ||
+          members[0]?.index !== start || members[members.length - 1].sourceEnd !== frame.span.end ||
+          members.some(value => context.state.consumed.has(value.index))) continue;
+      const edge = members[members.length - 1].index + 1;
+      const end = closedCadenceNominalEnd(context, edge) ?? edge;
+      const duration = durationNominalAt(context.tokens, end, context.limit);
+      return members.concat(context.tokens.slice(edge, end), duration?.tokens ?? []);
+    }
+    const headTokens = members.filter(value => value.sourceEnd <= directive.head.end);
     if (!headTokens.length || headTokens[0].index !== start ||
         headTokens[headTokens.length - 1].sourceEnd !== directive.head.end ||
         headTokens.some(value => context.state.consumed.has(value.index))) continue;
@@ -2678,13 +2692,15 @@ function opaqueDirectiveMember(context: HpsgClauseContext, start: number): Token
 
 /** An overt final coordinator licenses the preceding adjacent bare heads
  * of an unresolved negative list. No juxtaposition alone extends its scope. */
-function opaqueDirectiveListTail(context: HpsgClauseContext, start: number, allowAdjacent = false): Token[] | undefined {
+function opaqueDirectiveListTail(
+  context: HpsgClauseContext, start: number, allowAdjacent = false, activityOnly = false
+): Token[] | undefined {
   const adjacent: Token[] = [];
   while (start < context.limit) {
     for (const marker of OPAQUE_COORDINATION_RULE.match(context, start)) {
       const link = marker.synsem.cont.coordinationMarker;
-      if (!link || adjacent.length && link.implicit) continue;
-      const member = opaqueDirectiveMember(context, marker.span.end);
+      if (!link || (activityOnly || adjacent.length) && link.implicit) continue;
+      const member = opaqueDirectiveMember(context, marker.span.end, activityOnly);
       if (member) return adjacent.concat(marker.tokens, member);
     }
     if (!allowAdjacent) break;
@@ -2740,24 +2756,44 @@ function opaqueNegativeDirective(
   const prefixes = first && DIRECTIVES_BY_FIRST.get(normalizeTokenLower(first));
   if (!prefixes) return;
   for (const prefix of prefixes) {
-    if (prefix.requiresCoordination || prefix.complement || prefix.polarity !== AdvicePolarity.Negate) continue;
+    const activity = prefix.complement === "activity";
+    // A nominal coordination is source wording even outside an imperative
+    // boundary. It grants neither a signed command nor a positive dose.
+    if (prefix.requiresCoordination || prefix.complement && !activity || prefix.polarity !== AdvicePolarity.Negate) continue;
     const head = tokensAvailable(context, start, prefix.parts.length + 1);
     if (!head || !prefix.parts.every((part, index) => normalizeTokenLower(head[index]) === part)) continue;
     const unknown = start + prefix.parts.length, token = context.tokens[unknown];
     if (!opaqueNominalWord(context, unknown) || actionMatchAt(context.tokens, unknown, context.options) ||
         resolveMedicationInstructionConcept(normalizeTokenLower(token), context.options)) continue;
-    let end = unknown + 1, tail = opaqueDirectiveListTail(context, end, true);
+    let end = unknown + 1, tail = opaqueDirectiveListTail(context, end, !activity, activity);
     if (!tail) continue;
     const tokens = head.slice();
     do {
       tokens.push(...tail);
       end = tail[tail.length - 1].index + 1;
-      tail = opaqueDirectiveListTail(context, end);
+      tail = opaqueDirectiveListTail(context, end, false, activity);
     } while (tail);
     const range = rangeFromTokens(tokens)!;
     const nominal = context.state.input.slice(token.sourceStart, range.end);
     if (resolveMedicationInstructionConcept(nominal, context.options) ||
         resolveMedicationInstructionConcept(context.tokens.slice(unknown, end).map(normalizeTokenLower).join(" "), context.options)) continue;
+    if (activity) {
+      // A closed postmodifier belongs to this activity list. Let a following
+      // directive keep its own amount rather than lending it this condition.
+      if (intrinsicConditionMarkerAt(context, end)) {
+        for (const sign of intrinsicConditionCandidatesAt(context, end)) {
+          const guard = sign.synsem.valence.instructionCondition;
+          if (!guard?.predicate || sign.span.start !== end ||
+              guard.sourceStart !== context.tokens[end].sourceStart ||
+              guard.sourceEnd !== context.tokens[sign.span.end - 1].sourceEnd ||
+              sign.span.end < context.limit && !isPunctuation(normalizeTokenLower(context.tokens[sign.span.end]))) continue;
+          return opaqueSourceInstruction(context, tokens.concat(sign.tokens), separators);
+        }
+      }
+      const governor = context.tokens[end];
+      if (governor && relationHasSemanticClass(resolveAdviceRelationSurface(normalizeTokenLower(governor)), "temporal"))
+        return opaqueSourceInstruction(context, tokens, separators, true);
+    }
     return opaqueSourceInstruction(context, tokens, separators);
   }
   return undefined;
