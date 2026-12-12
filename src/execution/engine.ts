@@ -1,4 +1,4 @@
-import { singleClockTargetDomain, targetSelectsClock, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor, timingCodeFrequency,
+import { singleClockTargetDomain, namedDailyEventCount, targetSelectsClock, preferredTimingCoding as executionTimingCoding, timingCodeMeaning, timingPreviewDescriptor, timingCodeFrequency,
   isStandardTimingCoding as isRegisteredTimingCoding, hasStandardTimingSystem, signedTimingEventOffset as signedEventOffset } from "../timing-summary";
 /** Version-neutral medication execution kernel. All interchange decoding
  * happens in adapters/canonical-course. Calendar, count, phase and supply
@@ -7589,7 +7589,9 @@ function requireResolvedOccurrenceCount(dosage: CanonicalAdministration): void {
 function weekdayAnchorRecipient(one: CanonicalAdministration) {
   const target = one.conditionTarget, timing = one.schedule, repeat = timing?.recurrence;
   if (!target?.condition || !target.excludedWeekdays?.length || !target.when?.length ||
-      target.timeOfDay?.length || target.quantifier || !singleClockTargetDomain(target) ||
+      target.timeOfDay?.length || target.quantifier ||
+      (target.clockRanges?.length ? !singleClockTargetDomain(target)
+        : target.when.length !== 1 || namedDailyEventCount(target.when) !== 1) ||
       repeat?.anchors?.length !== 1 || target.when.indexOf(repeat.anchors[0]) < 0 ||
       !repeat.dayOfWeek?.some(day => target.excludedWeekdays!.indexOf(day) >= 0) ||
       repeat.clocks?.length || timing?.explicitEvents?.length || repeat.activityTiming?.length ||
@@ -7620,6 +7622,10 @@ function weekdayTargetClock(
         repeat.periodUnit === "d" && !timing?.explicitEvents?.length && !(one.targetCount && one.targetCount > 1)))
     return WHOLE_WEEKDAY;
   if (weekdayAnchorRecipient(one)) return WHOLE_WEEKDAY;
+  // A named event without a daypart range cannot be assigned by clock.
+  // An unmatched weekday target still needs review on a due query.
+  if (target.condition && target.when?.length && !target.quantifier &&
+      !target.clockRanges?.length && !target.timeOfDay?.length) unresolvedConditionAllocation(one);
   if (target.quantifier || !(target.clockRanges?.length === 1 || target.timeOfDay?.length === 1)) return;
   const zone = options.timeZone ?? options.config?.timeZone;
   if (!zone || !timing || !repeat?.frequency || repeat.period !== 1 || repeat.periodUnit !== "d" ||
