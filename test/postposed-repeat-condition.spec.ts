@@ -299,3 +299,63 @@ it.each([
       expect(JSON.stringify(view)).toBe(before);
     }
   });
+
+it.each([
+  { source: "1 tablet now or repeat 2 tablets every 6 hours when needed or call the clinic" },
+  { source: "Take 1 tablet now or repeat 2 tablets every 6 hours if pain persists or call the clinic", pain: true },
+  { source: "1 tablet now or repeat 2 tablets every 6 hours as needed or call the clinic" },
+  { source: "Take 1 tablet now or repeat 2 tablets as needed every 6 hours or call the clinic" },
+  { source: "1 tablet now or retake 2 tablets every 6 hours when needed or call the clinic", object: true },
+  { source: "1 เม็ดทันที หรือกินซ้ำ 2 เม็ด ทุก 6 ชั่วโมงเมื่อจำเป็น หรือโทรติดต่อคลินิก" },
+  { source: "กิน 1 เม็ดทันที หรือกินซ้ำ 2 เม็ด ทุก 6 ชั่วโมงถ้าจำเป็น หรือโทรติดต่อคลินิก" }
+])("binds both ends of the local disjunction in $source", ({ source, object, pain }) => {
+  const options = object ? { instructionActionMap: { retake: { ...provider, acceptsAmount: false, definesDose: false } } } : undefined;
+  for (const view of views(source, options)) {
+    const members = importCanonicalCourse(view).stages[0].administrations;
+    expect(members).toHaveLength(2);
+    const other = members[1], graph = other.syntax?.instructionGraph;
+    expect(other.amounts ?? []).toEqual([]);
+    expect(graph?.actions).toHaveLength(2);
+    const repeat = graph!.actions[0];
+    expect(repeat.predicate.semanticClass).toBe("repeat");
+    if (object) expect(repeat.args[0]).toMatchObject({ role: "object", text: "2 tablets" });
+    else expect(repeat.args[0]).toMatchObject({ role: "amount", quantity: { value: 2, unit: "tab" } });
+    expect(repeat.args.find(arg => arg.role === "time")).toMatchObject({ coding: { code: "Q6H" } });
+    expect(graph?.connectorSpans).toContainEqual(expect.objectContaining({
+      coordination: "disjunction", actionEndpoints: { leftActionIndex: 0, rightActionIndex: 1 }
+    }));
+    if (pain) expect(graph?.relations).toContainEqual(expect.objectContaining({
+      kind: "if", toActionIndex: 0, condition: expect.objectContaining({ aspect: "persists" })
+    }));
+    const en = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+    const th = formatSig(view, "long", { locale: "th", realizationMode: "normalized" });
+    expect(en.match(/2 tablets/gi)).toHaveLength(1);
+    expect(en.match(/ or /gi)).toHaveLength(2);
+    expect(th.match(/ หรือ /gu)).toHaveLength(2);
+    expect(th).toContain("โทรติดต่อคลินิก");
+    expect(() => nextDueDoses(view, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    expect(() => calculateTotalUnits({ dosage: view, ...query }))
+      .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+  }
+});
+
+it.each([
+  { action: "repeat 2 tablets" },
+  { action: "repeat the dose" },
+  { action: "repeat blood test" },
+  { action: "retake 2 tablets", definesDose: false },
+  { action: "retake 2 tablets", definesDose: true }
+])("keeps the maximum separate from the Amount for $action (definesDose $definesDose)", ({ action, definesDose }) => {
+  const options = definesDose === undefined ? undefined : { instructionActionMap: { retake: { ...provider, definesDose } } };
+  for (const view of views("1 tablet now or " + action + " every 6 hours when needed up to 3 doses", options)) {
+    const members = importCanonicalCourse(view).stages[0].administrations;
+    expect(members).toHaveLength(2);
+    expect(members[0].schedule?.recurrence?.countMax).toBeUndefined();
+    expect(members[1].schedule?.recurrence?.countMax).toBe(3);
+    if (definesDose) expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    else expect(members[1].amounts ?? []).toEqual([]);
+    expect(() => nextDueDoses(view, query)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+    expect(() => calculateTotalUnits({ dosage: view, ...query }))
+      .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+  }
+});
