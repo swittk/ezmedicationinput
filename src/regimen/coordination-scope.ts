@@ -1869,7 +1869,9 @@ function partitionConditionTargetStates(
           if (index === donorIndex && daughters.length < sites.length - 1) {
             clearPartitionedConditionTarget(daughter, owner);
           }
-          if (partitioned?.has(state)) partitioned.add(daughter);
+          // Splitting anatomy creates concurrent daughters just as splitting
+          // anchors does. A bound omission belongs to its selected site.
+          partitioned?.add(daughter);
           daughters.push(daughter);
         }
         states.splice(index, 1, ...daughters);
@@ -2194,9 +2196,8 @@ function bindConditionTargets(
         }
       }
       markCompleteConditionTargetBinding(donor.primaryClause);
-      const sourceAlternative = donor.eventAlternativeProjection?.source;
-      if (sourceAlternative) for (const binding of bindings) for (const index of binding.selected) {
-        if (index !== donorIndex && states[index].eventAlternativeProjection?.source === sourceAlternative)
+      for (const binding of bindings) for (const index of binding.selected) {
+        if (index !== donorIndex && partitioned.has(states[index]) && segments[index] === segments[donorIndex])
           markCompleteConditionTargetBinding(states[index].primaryClause);
       }
     }

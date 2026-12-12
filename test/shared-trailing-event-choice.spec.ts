@@ -314,6 +314,31 @@ describe("qualified meals retain the complete shared measured choice", () => {
 });
 
 describe("site-qualified withholding retains the original timing choice", () => {
+  it.each(["left", "right"])("keeps the omission and subsequent call on the selected %s eye", side => {
+    const parsed = parseSig("Instill 1 drop in both eyes twice daily; if eye pain, omit the " + side +
+      " eye. If dizzy, call your doctor.");
+    for (const input of [parsed.meta.canonical.course!,
+      fresh(toFhirR5Dosages(parsed.fhir, parsed.course)), fresh(parsed.fhirNext)]) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(2);
+      for (const member of members) {
+        const selected = member.target?.coding?.[0].code === (side === "left" ? "1290031003" : "1290032005");
+        expect(Boolean(member.predicate)).toBe(selected);
+        const graph = member.syntax?.instructionGraph;
+        const hold = graph?.actions.findIndex(action => action.predicate.semanticClass === "withhold-administration");
+        expect(hold !== undefined && hold >= 0).toBe(selected);
+        if (selected) expect(graph?.relations?.some(relation => relation.toActionIndex === hold &&
+          relation.targetBindingComplete)).toBe(true);
+      }
+      const en = formatSig(input, "long", { locale: "en" });
+      expect(en.match(/withhold the (?:left|right) eye/giu)).toEqual(["withhold the " + side + " eye"]);
+      expect(en.match(/if dizzy, call your doctor/giu)).toHaveLength(1);
+      const th = formatSig(input, "long", { locale: "th" });
+      expect(th.match(/งดการให้ยาตา(?:ซ้าย|ขวา)/gu)).toEqual(["งดการให้ยาตา" + (side === "left" ? "ซ้าย" : "ขวา")]);
+      expect(th.match(/ถ้าเวียนศีรษะให้โทร/gu)).toHaveLength(1);
+    }
+  });
+
   it.each(["native", "r5", "r6"] as const)("selects one timing for both site daughters in %s", view => {
     const parsed = parseSig("Instill 1 drop in both eyes 30 minutes before or 60 minutes after breakfast; if eye pain, omit the right eye.");
     const input = view === "native" ? parsed.meta.canonical.course!

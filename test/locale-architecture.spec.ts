@@ -2311,8 +2311,8 @@ describe("FULL623425 complete locale and preview owners", () => {
             // actual administration heads so an independent right-eye follow-up
             // cannot be mistaken for the left administration's exception.
             const clauses = Array.from(option.matchAll(locale === "en"
-              ? /\bInstill\b[^.;]*(?=\.|;|$)/giu
-              : /หยอดตา(?:ซ้าย|ขวา)[^.;]*(?=\.|;|$)/gu), match => match[0]);
+              ? /\bInstill\b[^.;]*?(?=[.;]|,\s*Instill\b|$)/giu
+              : /หยอดตา(?:ซ้าย|ขวา)[^.;]*?(?=[.;]|,\s*หยอดตา|$)/gu), match => match[0]);
             expect(clauses).toHaveLength(2);
             const [left, right] = clauses;
             expect(left).toContain(locale === "en" ? "left eye" : "ตาซ้าย");
