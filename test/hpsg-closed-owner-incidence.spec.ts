@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { importCanonicalCourse, parseSig } from "../src";
-import { closedOwnerIncidence, signedBranchScopeFrontier, signedPrefixSpanFrontier } from "../src/hpsg/signed-dependency-domain";
+import { closedOwnerIncidence, sharesDisjointScope, signedBranchScopeFrontier, signedPrefixSpanFrontier } from "../src/hpsg/signed-dependency-domain";
 
 it("distinguishes repeated views from two independently selected owners", () => {
   const a = {}, b = {}, unrelated = {};
@@ -94,4 +94,21 @@ it("closes the same signed preparation and site ports without a separate timing 
     expect(members[1].choice?.branchId).not.toBe(members[2].choice?.branchId);
     expect(members[2].schedule?.recurrence?.activityTiming?.[0].relation).toBe("after");
   }
+});
+
+it("preserves selected nested scopes when there is no enclosing flat-scope requirement", () => {
+  const result = parseSig("apply to the wound and apply to the scalp or apply to the arm and apply to the face or apply to the hand and apply to the back", { locale: "en" });
+  expect(result.longText.match(/Choose one:/g)).toHaveLength(2);
+  const members = result.meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+  expect(members.map(member => member.target?.text)).toEqual(["wound", "scalp", "arm", "face", "hand", "back"]);
+  expect(members.some(member => member.choice?.nested)).toBe(true);
+});
+
+it("finds the selected OR relation inside two members of the same enclosing branch", () => {
+  const outer = { groupId: "outer", branchId: "first" };
+  const a = { ...outer, nested: { groupId: "inner", branchId: "first" } };
+  const b = { ...outer, nested: { groupId: "inner", branchId: "second" } };
+  expect(sharesDisjointScope(a, b)).toBe(true);
+  expect(sharesDisjointScope(a, outer)).toBe(false);
+  expect(sharesDisjointScope(a, a)).toBe(false);
 });
