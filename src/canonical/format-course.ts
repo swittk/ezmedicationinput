@@ -182,11 +182,12 @@ export function unevaluatedExpressionText(
 /** Preserve temporal units exactly. Locale rules own wording; calendar
  * months/years are never approximated as day counts by realization. */
 function formatCourseTimeQuantity(
-  quantity: CanonicalMeasure, words: CourseLanguage,
+  quantity: CanonicalMeasure, words: CourseLanguage, locale?: string,
   comparator: string | null = getQuantityComparator(quantity) ?? null
 ): string {
   const unit = getQuantityDurationUnit(quantity);
-  const label = (unit ? words.timeUnit(unit, quantity.value) : undefined) ?? quantity.unit ?? quantity.code ?? "";
+  const label = (unit ? words.timeUnit(unit, quantity.value) : undefined) ??
+    (locale ? measureUnitTranslation(quantity, locale) : undefined) ?? quantity.unit ?? quantity.code ?? "";
   return `${comparator ?? ""}${quantity.value ?? ""} ${label}`.trim();
 }
 function formatRecurrencePeriod(
@@ -211,7 +212,7 @@ function qualifiedRelativeTimePoint(quantity: CanonicalMeasure, words: CourseLan
   const before = quantity.value !== undefined && quantity.value < 0;
   const inequality = comparator === "<" || comparator === "<=" || comparator === ">" || comparator === ">=";
   const offset = formatCourseTimeQuantity(before ? { ...quantity, value: -quantity.value! } : quantity,
-    words, inequality ? null : comparator ?? null);
+    words, undefined, inequality ? null : comparator ?? null);
   const point = words.relativeEvent(offset, event, before);
   const comparison = inequality ? comparator : bound;
   return comparison ? relativeTimeLimit(point, comparison, words) : point;
@@ -1254,22 +1255,22 @@ export function independentTimingDisplay(
   // A spelled-out stock cadence, like an abbreviation, cannot cover
   // an independent restriction. An authored concept still takes priority.
   const independent = (label: string) => !stockTimingConcept(coding, label);
+  let source: string | undefined;
   if (concept._text?.extension?.length) {
     const translated = getPrimitiveTranslation(concept._text, locale);
     if (translated && independent(translated)) return { text: translated };
     if (concept.text && independent(concept.text)) return undefined;
-    const source = firstTranslationContent(concept._text, independent);
-    if (source) return { text: source, retained: true };
+    source = firstTranslationContent(concept._text, independent);
   } else if (!stockTimingConcept(coding, concept.text)) return undefined;
   const selected = getPrimitiveTranslation(coding._display, locale) ?? localizedValue(coding.i18n, locale);
   if (selected && independent(selected)) return { text: selected };
   const label = coding.display?.trim();
   // A scalar may spell out the same compact interval as the code.
   // Its expansion belongs to the cadence renderer unless known to differ.
-  if (label && stockTimingLabel(coding, label) === false) return { text: label, scalarDisplay: true };
+  if (!source && label && stockTimingLabel(coding, label) === false) return { text: label, scalarDisplay: true };
   // Other Codings of this concept can supply wording without choosing a
   // different executable cadence. Compare all labels with that same cadence.
-  let source = firstTranslationContent(coding._display, independent);
+  source ??= firstTranslationContent(coding._display, independent);
   if (concept.coding && concept.coding.length > 1) for (const other of concept.coding) {
     if (other === coding) continue;
     const wording = getPrimitiveTranslation(other._display, locale) ?? localizedValue(other.i18n, locale);
@@ -2134,11 +2135,11 @@ function formatCourseStages(
             else if (period && repeat.periodMax !== undefined) expressions.push(words.dosingPeriod(period));
             const periodContext = period ? words.periodContext(period) : "";
             if (repeat.startOffset) {
-              const offset = formatCourseTimeQuantity(repeat.startOffset, words);
+              const offset = formatCourseTimeQuantity(repeat.startOffset, words, environment.locale);
               expressions.push(words.startsWithinPeriod(offset, periodContext));
             }
             if (repeat.endOffset) {
-              const offset = formatCourseTimeQuantity(repeat.endOffset, words);
+              const offset = formatCourseTimeQuantity(repeat.endOffset, words, environment.locale);
               expressions.push(words.endsWithinPeriod(offset, periodContext));
             }
           }

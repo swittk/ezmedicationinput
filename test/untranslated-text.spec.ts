@@ -2023,6 +2023,84 @@ it("INC6289986121 I01 distinguishes retained Thai unit rendering from a long-onl
   expect(input).toStrictEqual(before);
 });
 
+describe("translation scope on detached clinical directions", () => {
+  const d = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const tr = (locale: string, text: string) => withPrimitiveTranslation(undefined, locale, text);
+  function check(extra: object, locale: string, expected: string, missing = false) {
+    const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [{ ...d, ...extra }] }] });
+    const saved = structuredClone(wire);
+    for (const input of [wire, fresh(importCanonicalCourse(wire)), fresh(toFhirR5Dosages(wire))]) {
+      expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(expected);
+      expect(hasUntranslatedText(input, locale)).toBe(missing);
+    }
+    expect(wire).toStrictEqual(saved);
+  }
+
+  it("keeps the translated technique only for equivalent route labels", () => {
+    const text = "Oral route", display = "Oral via an oral syringe", th = "ให้ทางปากด้วยกระบอกป้อนยา";
+    const oral = { system: SNOMED, code: "26643006", display: text };
+    const local = { system: "urn:clinic", code: "po", display: text, _display: tr("th", th) };
+    const qualified = { ...oral, _display: withPrimitiveTranslation(tr("en", display), "th", th) };
+    for (const coding of [[oral, local], [qualified, { ...local, display, _display: undefined }]]) {
+      check({ route: { text, coding } }, "th", th);
+      check({ route: { text, coding: coding.slice().reverse() } }, "th", th);
+    }
+    const straw = { ...local, display: "Oral through a straw", _display: undefined };
+    check({ route: { text, coding: [qualified, straw] } }, "th", straw.display, true);
+  });
+
+  it("translates the complete PRN finding even when the broad coding is shared", () => {
+    const reason = (code: string, th: string, en?: string) => ({ asNeeded: true,
+      asNeededFor: [{ _text: tr("th", th), coding: [{ system: SNOMED, code, _display: en && tr("en-GB", en) }] }] });
+    check(reason("418363000", "คันแผล"), "en-GB", "as needed for wound itching");
+    check(reason("418363000", "คัน"), "en-GB", "as needed for itching");
+    const th = "ปวดตรงแผลผ่าตัด", en = "pain at the incision";
+    check(reason("22253000", th, en), "en-GB", en);
+    check(reason("22253000", th, en), "th", th);
+    check(reason("22253000", th, "Pain"), "en-GB", th, true);
+  });
+
+  it("keeps a waking-hours restriction and translates only literal recurrence units", () => {
+    const repeat = { frequency: 2, period: 1, periodUnit: FhirPeriodUnit.Day };
+    const bid = { system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "BID" };
+    const en = "twice daily while awake", th = "วันละสองครั้งขณะตื่น";
+    const timing = (label: string) => ({ repeat, code: { _text: tr("th", th),
+      coding: [{ ...bid, _display: tr("en-GB", label) }] } });
+    check({ timing: timing(en) }, "en-GB", en);
+    check({ timing: timing("twice daily") }, "en-GB", th, true);
+    for (const unit of ["fortnight", "weeks"]) {
+      const startOffset = { value: 1, unit, _unit: tr("th", "ช่วงสองสัปดาห์") };
+      check({ timing: { repeat: { ...repeat, periodUnit: FhirPeriodUnit.Month, startOffset } } },
+        "th", unit === "weeks" ? "1 สัปดาห์" : "1 ช่วงสองสัปดาห์");
+    }
+  });
+
+  it("audits patient wording independently of a separate Thai graph", () => {
+    const sourceText = "รับประทาน 1 เม็ด", patientInstruction = "Swallow with a full glass of water";
+    const extension = [buildInstructionGraphExtension({ sourceText, sourceLocale: "th",
+      actions: parseInstructionActions(sourceText) })!];
+    check({ extension }, "th", sourceText);
+    check({ extension, patientInstruction }, "th", patientInstruction, true);
+    const th = "กลืนพร้อมน้ำหนึ่งแก้ว";
+    check({ extension, patientInstruction, _patientInstruction: tr("th", th) }, "th", th);
+  });
+
+  it("audits a separate maximum against the amount renderer", async () => {
+    const { registerSigLocalization } = await import("../src");
+    const locale = "x-limit-cp", options = { locale };
+    const registration = { locale, doseUnitLabels: { tab: { short: "cp", long: "comprimé" } }, formatShort: () => "1 cp" };
+    const limited = { ...d, maxDosePerAdministration: { value: 2, unit: "tab" } };
+    registerSigLocalization(registration);
+    expect(formatSig(d, "short", options)).toBe("1 cp");
+    expect(hasUntranslatedText(d, locale)).toBe(false);
+    expect(formatSig(limited, "long", options)).toContain("2 tablets");
+    expect(hasUntranslatedText(limited, locale)).toBe(true);
+    registerSigLocalization({ ...registration, formatDose: () => "2 cp" });
+    expect(formatSig(limited, "long", options)).toContain("2 cp");
+    expect(hasUntranslatedText(limited, locale)).toBe(false);
+  });
+});
+
 describe("FULL6290763737 independent patient wording", () => {
   const translated = (locale: string, text: string) => withPrimitiveTranslation(undefined, locale, text);
   function views(component: FhirDosage) {

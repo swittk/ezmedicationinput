@@ -116,7 +116,7 @@ export function retainedRouteQualification(
   };
   if (text !== undefined && (!route || !stockRouteLabel(route, text))) return undefined;
   let fallback: { text: string; scalar?: FhirR6PrimitiveElement } | undefined;
-  let companion: { text: string; translated?: boolean } | undefined;
+  let companion: { text: string; translated?: boolean; source?: string } | undefined;
   for (const coding of codings) {
     const coded = coding.code && codingSystemWithSnomedDefault(coding) === SNOMED_SYSTEM
       ? ROUTE_BY_SNOMED[coding.code as SNOMEDCTRouteCodes] : undefined;
@@ -140,17 +140,17 @@ export function retainedRouteQualification(
       // A selected technique can accompany the route when the locale
       // independently realizes that stock route. Otherwise the concept
       // retains priority unless the source also establishes a qualification.
-      if (text !== undefined) {
-        const source = routeCodingTranslation(coding, "en");
-        if ((!source || !independent(source)) && (!translated || coded !== route ||
-            !hasNativeRouteWording(locale, route, text))) continue;
-      }
-      const label = translated ? { text: selected, translated: true } : { text: phrase };
+      const source = routeCodingTranslation(coding, "en");
+      if (text !== undefined && (!source || !independent(source)) &&
+          (!translated || !route || !stockRouteLabel(route, display) || !hasNativeRouteWording(locale, route, text))) continue;
+      const label = translated ? { text: selected, translated: true, source } : { text: phrase };
       if (!companion || translated && !companion.translated) companion = label;
     }
   }
   // Independent whole-route wording returned above. Repeated stock text
   // does not cover a separate qualification on the coded display.
+  if (fallback && companion?.translated && companion.source &&
+      normalizeLoosePhraseKey(fallback.text) === normalizeLoosePhraseKey(companion.source)) return companion;
   return fallback ?? companion;
 }
 

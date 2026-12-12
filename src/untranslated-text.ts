@@ -4,7 +4,7 @@ import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, Cano
 import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical/course";
 import { boundaryContextCoding, boundaryEventWording, sourceOnlyAdministrationText, hasSeparateMemberDirections, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
-import { registeredMethodManner, methodDisplayWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
+import { measureUnitTranslation, registeredMethodManner, methodDisplayWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
 import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { resolveBodySiteSpatialTargetText } from "./body-site-target";
@@ -536,9 +536,11 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
   const patientElement = a.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined;
   if (!patient?.trim() && patientElement && missingCompanionWording(patientElement, locale) &&
       !localizedValue(syntax?.patientInstructionI18n, locale)) return true;
-  const patientTranslated = suppliedTranslation(locale, patientElement, syntax?.patientInstructionI18n, sourceLocale);
+  const represented = graphRepresents(graph, patient);
+  const patientTranslated = suppliedTranslation(locale, patientElement, syntax?.patientInstructionI18n,
+    represented ? sourceLocale : undefined);
   const patientCovers = (text: string) => Boolean(patientTranslated && patient?.includes(text));
-  if (patient?.trim() && !patientTranslated && !graphRepresents(graph, patient)) return true;
+  if (patient?.trim() && !patientTranslated && !represented) return true;
 
   for (const leftover of syntax?.leftovers ?? [])
     if (leftover.text.trim() && !compatibleLocale(sourceLocale, locale) && !patientCovers(leftover.text)) return true;
@@ -602,7 +604,8 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
         locale, "concept", undefined, sourceLocale)) return true;
   }
   const repeat = a.schedule?.recurrence;
-  if (untranslatedCourseUnit(repeat?.startOffset, locale) || untranslatedCourseUnit(repeat?.endOffset, locale)) return true;
+  if (repeat && (untranslatedCourseUnit(repeat.startOffset, locale) && !measureUnitTranslation(repeat.startOffset, locale) ||
+      untranslatedCourseUnit(repeat.endOffset, locale) && !measureUnitTranslation(repeat.endOffset, locale))) return true;
   const length = repeat?.courseLength ?? a.anchoredLength?.quantity;
   const range = repeat?.courseLengthRange ?? a.anchoredLength?.range;
   if (untranslatedCourseUnit(length ?? range?.low, locale) || untranslatedCourseUnit(range?.high, locale)) return true;

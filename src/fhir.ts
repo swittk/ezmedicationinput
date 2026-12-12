@@ -1316,17 +1316,26 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   const authoredText = concept.text?.trim() || coding?.display?.trim();
   // A translation-only primitive can be the sole authored name. A stock
   // finding cannot translate a qualification carried only on that primitive.
-  const independent = (text: string) => !defaultSymptomTextTranslations(system, coding?.code, text);
+  const stock = defaultSymptomTextTranslations(system, coding?.code, authoredText);
+  const independent = (text: string) => !stock || defaultSymptomTextTranslations(system, coding?.code, text) !== stock;
   const companion = !authoredText && (firstTranslationContent(concept._text, independent) ??
     firstTranslationContent(coding?._display, independent));
-  const fallback = companion ? undefined : defaultSymptomTextTranslations(system, coding?.code, authoredText);
-  const i18n = codeableConceptTranslationI18n(concept, coding, fallback);
+  const i18n = codeableConceptTranslationI18n(concept, coding, companion ? undefined : stock);
+  if (companion) {
+    // Only a complete display can fill a missing locale for a qualified
+    // reason. A generic label on the same broad code can lose the site.
+    let labels: Record<string, string> | undefined;
+    for (const locale in i18n.display) {
+      const label = i18n.display[locale];
+      if (independent(label)) (labels ??= {})[locale] = label;
+    }
+    i18n.text = withTranslationFallback(i18n.text, withTranslationFallback(labels,
+      defaultSymptomTextTranslations(system, coding?.code, companion)));
+  }
   const spatialRelation = parseBodySiteSpatialRelationExtension(concept);
   return {
     text: concept.text ?? (companion || undefined),
-    i18n: companion && coding?.code && !defaultSymptomTextTranslations(system, coding.code, undefined)
-      ? withTranslationFallback(i18n.text, i18n.display)
-      : i18n.text ?? (companion ? i18n.display : undefined),
+    i18n: i18n.text,
     spatialRelation,
     triggerPhase: parsePrnTriggerPhase(concept),
     coding: coding?.code

@@ -315,11 +315,10 @@ export function selectedDoseUnitLabels(locale: string, primaryClause = false): S
       ? short?.doseUnitLabels
       : registeredNativeClauseRendering(exact ?? parent)?.doseUnitLabels;
   }
-  const owner = exact?.formatDose ? exact : parent?.formatDose ? parent : exact?.formatShort ? exact : parent;
+  const owner = exact?.formatDose ? exact : parent;
   // An independent amount renderer does not inherit another renderer’s vocabulary.
   if (owner?.formatDose) return owner.doseUnitLabels;
-  if (owner?.formatShort) return owner.doseUnitLabels ?? parent?.doseUnitLabels;
-  // A long-only override leaves the registered native short renderer in charge.
+  // Clause overrides leave the native amount renderer in charge.
   return registeredNativeClauseRendering(exact ?? parent)?.doseUnitLabels;
 }
 
