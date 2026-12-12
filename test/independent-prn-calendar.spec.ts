@@ -118,3 +118,25 @@ it("keeps the optional wound rinse separate from the scalp and both scheduled or
     expect(bedtime.excludedWeekdays).toBeUndefined();
   }
 });
+
+it("keeps the scalp indication separate when two capsule times share the same weekdays", () => {
+  const source = "Rub into the scalp twice daily as needed. Take 2 capsules at bedtime and at noon and in the morning on Tuesdays and Thursdays, hold the morning dose on Tuesday.";
+  for (const v of views(source)) {
+    const [procedure, ...capsules] = importCanonicalCourse(v).stages.flatMap(stage => stage.administrations);
+    expect(procedure.asNeeded).toBe(true);
+    expect(procedure.amounts?.length ?? 0).toBe(0);
+    expect(procedure.schedule?.recurrence).toMatchObject({ frequency: 2, period: 1, periodUnit: "d" });
+    expect(capsules).toHaveLength(2);
+    for (const dose of capsules) {
+      expect(dose.asNeeded).toBeFalsy();
+      expect(dose.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "cap" });
+    }
+    const week = nextDueDosesDetailed(v, { ...query, limit: 30, eventClock: { ...query.eventClock, NOON: "12:00" } })
+      .filter(point => point.time < "2027-01-11");
+    expect(week.filter(point => point.asNeeded)).toHaveLength(14);
+    expect(week.filter(point => !point.asNeeded).map(point => point.time)).toEqual([
+      "2027-01-05T12:00:00+00:00", "2027-01-05T22:00:00+00:00",
+      "2027-01-07T08:00:00+00:00", "2027-01-07T12:00:00+00:00", "2027-01-07T22:00:00+00:00"
+    ]);
+  }
+});
