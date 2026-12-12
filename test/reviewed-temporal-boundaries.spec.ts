@@ -501,3 +501,48 @@ describe("Counted transitions and independent tracks", () => {
     }
   });
 });
+
+describe("Civil-day limits across elapsed cycles", () => {
+  type Member = CanonicalCourse["stages"][number]["administrations"][number];
+  const day = FhirPeriodUnit.Day;
+  const daily = { period: 1, periodUnit: day, frequency: 1 };
+  const amount = (value: number): Member => ({
+    kind: "administration", amounts: [{ quantity: { value, unit: "tab" } }]
+  });
+  const forms = (course: CanonicalCourse) => {
+    const p = projectCanonicalCourse(course);
+    return [course, fresh(p.fhir), fresh(p.fhirNext)];
+  };
+  it("shares one PRN opportunity on an overlapping 25-hour civil day only within its prescription", () => {
+    for (const prn of [true, false]) for (const date of ["06", "07"]) {
+      const start = "2027-11-" + date + "T00:00:00-04:00";
+      const options = { ...query, from: start, orderedAt: start, timeZone: "America/New_York" };
+      const expected = date === "06" ? ["2027-11-06T23:30:00-04:00", "2027-11-07T23:30:00-05:00"]
+        : prn ? ["2027-11-07T23:30:00-05:00"] : ["2027-11-07T23:30:00-05:00", "2027-11-07T23:30:00-05:00"];
+      for (const dosage of forms({ kind: "course", cycleInterval: { unit: "h", value: 24 }, cycleCount: 2, stages: [
+        { administrations: [{ ...amount(1), ...(prn ? { asNeeded: true } : {}), schedule: {
+          recurrence: { ...daily, clocks: ["23:30:00"], courseLength: { value: 1, unit: day } }
+        } }] }
+      ] })) {
+        expect(nextDueDoses(dosage, options)).toEqual(expected);
+        expect(nextDueDosesDetailed(dosage, options).map(x => x.time)).toEqual(expected);
+        expect(calculateTotalUnits({ ...options, dosage, durationValue: 3, durationUnit: day }).totalUnits).toBe(expected.length);
+      }
+    }
+  });
+
+  it("keeps distinct PRN opportunities when the authored course intentionally overlaps its next cycle", () => {
+    for (const dosage of forms({ kind: "course", cycleInterval: { unit: "d", value: 1 }, cycleCount: 3, stages: [
+      { administrations: [{ ...amount(1), asNeeded: true, schedule: {
+        recurrence: { ...daily, clocks: ["08:00:00"], courseLength: { value: 2, unit: day } }
+      } }] }
+    ] })) {
+      const first = "2027-01-01T08:00:00+00:00", second = "2027-01-02T08:00:00+00:00";
+      const third = "2027-01-03T08:00:00+00:00";
+      const expected = [first, second, second, third, third];
+      expect(nextDueDoses(dosage, { ...query, limit: 5 })).toEqual(expected);
+      expect(nextDueDosesDetailed(dosage, { ...query, limit: 5 }).map(x => x.time)).toEqual(expected);
+      expect(calculateTotalUnits({ ...query, dosage, durationValue: 3, durationUnit: day }).totalUnits).toBe(5);
+    }
+  });
+});
