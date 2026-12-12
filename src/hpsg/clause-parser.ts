@@ -2866,7 +2866,11 @@ function measuredOpening(context: HpsgClauseContext, starts: LexicalBoundaries) 
   const revision = providerRevision;
   let first = roots.length;
   return (left: HpsgSign, right: HpsgSign) => {
-    if (revision !== providerRevision || !left.span.start || left.span.end !== end || right.span.start !== end ||
+    // The link can attach on either side of this split. Its association
+    // changes no Time owner. Require the same complete, live daughter
+    // through the last selected Time before discharging either request.
+    if (revision !== providerRevision || !left.span.start || left.span.end !== right.span.start ||
+        left.span.end !== end && left.span.end !== link?.span.end ||
         !right.synsem.valence.instructionActions?.length ||
         selectedActionOrigin(right.synsem.valence.instructionActions[0]) !== selectedActionOrigin(next) ||
         left.warnings?.length || left.synsem.valence.instructionActions?.length ||
