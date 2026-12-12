@@ -1403,12 +1403,19 @@ export function preparationUseDaughters(
   }
   // The direct object of a consuming head may refer to this prepared
   // material. Only the selected measured preparation supplies a referent.
-  const reference = use?.predicate.semanticClass === "ingest" && !use.modality && !use.polarity &&
+  const locus = rightSynsem.valence.site;
+  const applicationReference = method?.applicationVerb && method.headClass === "administration" && use &&
+    !method.productFormKey && !method.doseReference && binding.preparation === "amount" &&
+    locus?.range && locus.actionOwner === use && !locus.coordination && !locus.administrationTargetCount &&
+    !locus.locationOnly && !locus.spatialRelation && !locus.restrictions?.length &&
+    use.args.some(a => a.role === AdviceArgumentRole.Site && a.span && a.relation &&
+      a.span.start <= locus.range!.start && a.span.end === locus.range!.end);
+  const reference = (applicationReference || use?.predicate.semanticClass === "ingest") && use && !use.modality && !use.polarity &&
     !binding.frame.polarity && !binding.frame.modality && binding.frame.force === AdviceForce.Sequence &&
-    use.force === AdviceForce.Sequence && !rightSynsem.head.dose &&
+    use.force === AdviceForce.Sequence && !rightSynsem.head.dose && (applicationReference ||
     rightSynsem.cont.eventSelections?.some(event => event.timing && event.owner &&
       selectedActionOrigin(event.owner) === selectedActionOrigin(use) &&
-      event.daughters.some(daughter => daughter.recurring && daughter.nominal.kind === "event")) &&
+      event.daughters.some(daughter => daughter.recurring && daughter.nominal.kind === "event"))) &&
     use.args.find(arg =>
       arg.span && arg.span.end <= right.tokens[right.tokens.length - 1].sourceEnd &&
       registeredMedicationMaterialReference(arg));
@@ -1416,7 +1423,6 @@ export function preparationUseDaughters(
   // The selected application can share its actual treatment locus with
   // an intervening preparatory Action. Only that bound head is transparent
   // to the Amount. An unrelated procedure still needs its own license.
-  const locus = rightSynsem.valence.site;
   const local = method?.applicationVerb && use && locus?.treatmentLocus &&
     locus.administrationOwner === use && locus.actionOwner?.force === AdviceForce.Sequence
     ? locus.actionOwner : undefined;
@@ -1573,7 +1579,17 @@ export function preparationUseDaughters(
     daughter.cont.instructionRelationMarkers?.some(marker => marker.kind !== "then" && connects(marker.sourceRange)) ||
     daughter.cont.coordinationMarker && daughter.cont.coordinationMarker.coordination !== "conjunction" &&
       connects(daughter.cont.coordinationMarker.sourceRange));
-  if (reference ? !marked || incompatible : !marked && incompatible) return undefined;
+  // Without a marker, the two selected lexical complements must
+  // delimit the join. An opaque Destination cannot close the reference.
+  const sourceSite = leftSynsem.valence.site;
+  const adjacent = !marked && reference && applicationReference && sourceSite?.coding?.code &&
+    sourceSite.range?.end === preparation.span.end && sourceSite.locativeGovernor &&
+    preparation.span.end === left.tokens[left.tokens.length - 1].sourceEnd &&
+    use.span.start === right.tokens[0].sourceStart &&
+    preparation.args.some(arg => arg.role === AdviceArgumentRole.Destination &&
+      arg.span && arg.relation === sourceSite.locativeGovernor &&
+      arg.span.start <= sourceSite.range!.start && arg.span.end === sourceSite.range!.end);
+  if (reference ? (!marked && !adjacent) || incompatible : !marked && incompatible) return undefined;
   if (reference) {
     const { requiresPreparation: _open, ...selected } = method!;
     rightSynsem = { ...rightSynsem, head: { ...rightSynsem.head, method: { ...selected,

@@ -1250,6 +1250,18 @@ export function scopeSelectedSite(
         site = Object.assign({}, site, { actionOwner: destination.owner });
       else if (!site.coding && !argument.coding && relationHasSemanticClass(argument.relation, "locative"))
         provisional = argument;
+      else if (site.coding?.code && !argument.coding && !argument.codings?.length && !argument.conceptId &&
+          !site.administrationOwner && !site.coordination && !site.spatialRelation && !site.restrictions?.length &&
+          site.source === "text" && site.range.end === argument.span.end &&
+          site.locativeGovernor && site.locativeGovernor === argument.relation &&
+          method?.applicationVerb && method.doseReference && dose?.actionBinding?.preparation === "amount" &&
+          dose.actionBinding.frame === destination.owner &&
+          dose.actionBinding.administration === method.doseReference.frame) {
+        // The selected transfer owns the entire Destination, including
+        // a coded lexical Site inside an uncoded possessed nominal.
+        // Only the actual consuming application owns the patient Site.
+        site = { ...site, actionOwner: destination.owner };
+      }
     }
   }
   // Rebind to the actual selected argument after refinement. A separately

@@ -559,6 +559,34 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
       // adjacent complete nominal form the positive complement construction.
       const nominalSign = directActionNominalSign(context, sign, actionValence, selectedAction);
       if (nominalSign) signs.push(nominalSign);
+      // Resultative applications can select a Site without carrying
+      // the intervening direct reference on the procedure reading.
+      // Only the registered nominal can fill the Method complement.
+      // The alternate head stays open until a measured preparation
+      // selects the very same reference as its consuming argument.
+      if (!nominalSign && actionValence && selectedAction && methodDefinition.applicationVerb &&
+          actionValence.definition?.argumentParser === "result" &&
+          headClass === "administration" && !selectedAction.polarity && !selectedAction.modality &&
+          !actionValence.dose && selectedAction.args.some(a => a.role === AdviceArgumentRole.Site && a.relation)) {
+        const token = context.tokens[sign.span.end];
+        if (token && selectedAction.args.every(a => a.span && a.span.start >= token.sourceEnd &&
+            a.role !== AdviceArgumentRole.Object && a.role !== AdviceArgumentRole.Theme && !a.quantity)) {
+          const span = { start: token.sourceStart, end: token.sourceEnd };
+          const text = context.state.input.slice(span.start, span.end);
+          const argument: AdviceArgument = { role: AdviceArgumentRole.Object, text, normalized: text, span };
+          if (registeredMedicationMaterialReference(argument) && !resolveMedicationInstructionConcept(text, context.options)) {
+            const frame = preserveSelectedActionOrigin(selectedAction, { ...selectedAction,
+              args: [argument, ...selectedAction.args] });
+            const source = sign.synsem;
+            const selected = { ...sign, synsem: { ...source,
+              head: { ...source.head, method: { ...source.head.method!, requiresPreparation: true as const } },
+              valence: { ...source.valence, instructionActions: [frame] } } };
+            const bound = directActionNominalSign(context, selected, { ...actionValence, frame,
+              complements: [{ argument, span, attachmentClass: "administration" }, ...actionValence.complements] }, frame);
+            if (bound) signs.push(bound);
+          }
+        }
+      }
       // A direct registered medication reference can end before the
       // determiner of a following Event. Keep the wider opaque reading.
       if (nominalSign && actionValence && selectedAction?.predicate.semanticClass === "ingest" &&

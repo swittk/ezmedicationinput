@@ -13514,9 +13514,19 @@ function markerDomain(connective: NonNullable<HpsgUtterance["pending"]>): number
   return 8 | (connective.kind === "coordination" ? 1 : connective.kind === "alternative" ? 2 :
     connective.kind === "sequence" ? 4 : connective.implicit ? 16 : 0);
 }
+/** An implicit sequence marker can select an application whose direct
+ * object is still waiting for its measured antecedent. Neither daughter
+ * licenses an independent administration. */
+function openLocatedApplication(sign: HpsgSign): boolean {
+  const s = sign.synsem, method = s.head.method;
+  return Boolean(method?.requiresPreparation && method.applicationVerb && !s.head.dose &&
+    !s.cont.utterance && !s.cont.coordinationMarker && !s.cont.instructionRelationMarkers?.length &&
+    s.valence.site?.actionOwner && selectedActionOwnsMethod(s.valence.site.actionOwner, method));
+}
+
 function acceptedUtteranceLinks(sign: HpsgSign, isAdministration: boolean): number {
   return (isAdministration || eventFragment(sign) || timedRecipientFragment(sign) || recipientRepeatFragment(sign) || boundedRepeatFragment(sign) ? 8 : 0) |
-    (indexedAddition(sign) ? 16 : 0) | (nextDayFragment(sign) ? 5 : 0) |
+    (indexedAddition(sign) || openLocatedApplication(sign) ? 16 : 0) | (nextDayFragment(sign) ? 5 : 0) |
     (lateralSiteFragment(sign) || pendingCalendarAmount(sign) || measuredActivityTime(sign) || independentClockTime(sign) ? 1 : 0) |
     (clockFragment(sign) || pendingActivityTime(sign) || bareEventFragment(sign) || instructionAlternativeOperand(sign) || alternativeTiming(sign) ? 2 : 0) |
     (cadenceFragment(sign) || recipientFragment(sign) || prnSequenceFragment(sign) || elapsedRepeatPoint(sign) || additionSequenceFragment(sign) ? 4 : 0);
@@ -15208,6 +15218,9 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
       return selected && makeMother(left, right, selected, context, this.id, acceptMother);
     }
     let connective = marker(left);
+    if (connective?.implicit && connective.kind === "independent" && !connective.condition &&
+        openLocatedApplication(right))
+      return markedMember(context, left, right, "hpsg.cx.utterance.marked-reference-action", true);
     if (connective?.implicit && connective.kind === "independent" && indexedAddition(right))
       connective = selectedConnective(left, { ...connective, kind: "sequence" });
     const linker = punctuatedLinker(connective, right.synsem.cont.utterance?.pending);

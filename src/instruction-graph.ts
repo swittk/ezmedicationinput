@@ -1794,8 +1794,19 @@ const RESULT_REALIZER: ActionRealizer = (c) => {
   // Direct Sites have no locative. The Result governor belongs to its own daughter.
   const direct = realizedSite && c.frame.args[0] === realizedSite && !realizedSite.relation &&
     !relationHasSemanticClass(c.frame.relation, "locative");
-  let text = joinLocalizedTokens(c.locale, [head, direct ? c.site : undefined, c.manner]);
-  if (c.site && !direct) {
+  // A bound medication is the direct object. The locative belongs to
+  // its Site alone, even when the predicate also licenses a Result.
+  const object = c.frame.args[0];
+  const directObject = c.theme && object?.role === AdviceArgumentRole.Object &&
+    !object.relation && !object.quantity && realizedSite?.relation &&
+    relationHasSemanticClass(realizedSite.relation, "locative") &&
+    !c.frame.args.some(argument => argument.role === AdviceArgumentRole.Theme) ? object : undefined;
+  let text = joinLocalizedTokens(c.locale, [
+    head, directObject ? c.theme : undefined, direct ? c.site : undefined, c.manner
+  ]);
+  if (c.site && directObject) {
+    text = joinLocalizedTokens(c.locale, [text, instructionSiteRelation(c, realizedSite), c.site]);
+  } else if (c.site && !direct) {
     const sourceSiteAlreadyHasLocative = stripBodySiteSourceLead(c.site) !== c.site;
     if (sourceSiteAlreadyHasLocative) {
       // Existing registered site-leading lexemes already express a locative.
@@ -1830,7 +1841,7 @@ const RESULT_REALIZER: ActionRealizer = (c) => {
   }
   // The selected Site is already realized above. Other nominal companions
   // retain their own relation, role and quantity through the shared owner.
-  for (const argument of c.frame.args) if (argument !== realizedSite)
+  for (const argument of c.frame.args) if (argument !== realizedSite && argument !== directObject)
     text = joinLocalizedTokens(c.locale, [text, defaultActionAccompaniment(c, argument)]);
   return joinLocalizedTokens(c.locale, [text, realizeTimeArgument(c)]);
 };
