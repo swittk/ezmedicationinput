@@ -1535,8 +1535,11 @@ function checkAdministrationRounds(dosage: CanonicalAdministration, clocks: read
   const paired = clocks.length === 2 && before?.length === 1 && after?.length === 1 && before[0] <= after[0];
   for (let i = 0; i < clocks.length; i++) {
     const time = normalizeClock(clocks[i]);
-    if (limits.choices?.some(options => !options.some(option =>
-          option.relation === "before" ? time < normalizeClock(option.time) : time > normalizeClock(option.time))) ||
+    if (limits.choices?.some(options => {
+          const satisfies = (limit: typeof options[number]) => limit.relation === "before"
+            ? time < normalizeClock(limit.time) : time > normalizeClock(limit.time);
+          return !options.some(option => satisfies(option) && (!option.and || option.and.every(satisfies)));
+        }) ||
         before && (!paired || i === 0) && (before.length !== 1 && before.length !== clocks.length || time >= before[before.length === 1 ? 0 : i]) ||
         after && (!paired || i === 1) && (after.length !== 1 && after.length !== clocks.length || time <= after[after.length === 1 ? 0 : i]))
       throw new MedicationQuantityCalculationError("timing-required",

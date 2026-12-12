@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AdviceArgumentRole, AdviceForce, AdviceRelation, FhirDayOfWeek, FhirPeriodUnit,
-  buildInstructionGraphExtension, calculateTotalUnits, formatSig, importCanonicalCourse,
+  buildInstructionGraphExtension, calculateTotalUnits, compareDosages, formatSig, importCanonicalCourse,
   lintSig, nextDueDoses, nextDueDosesDetailed, parseSig, projectCanonicalCourse, toDosageDetails, toFhirR5Dosages,
   type CanonicalCourse, type CanonicalInstructionGraph, type FhirDosage
 } from "../src/index";
@@ -4063,16 +4063,23 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
   };
 
   it("keeps alternative rinse windows distinct from successive rounds and shared windows", () => {
-    for (const link of [", and", " or", ", or", "window"]) {
-      const tail = link === "window" ? "after 08:00 and before 20:00" : "before 08:00" + link + " after 20:00";
+    for (const [tail, allowed] of [
+      ["before 08:00, and after 20:00", [0, 3]],
+      ["before 08:00 or after 20:00", [0, 2, 3, 4, 5]],
+      ["before 08:00, or after 20:00", [0, 2, 3, 4, 5]],
+      ["after 08:00 and before 20:00", [1]],
+      ["before 08:00 or after 20:00 and before 22:00", [0, 2, 5]],
+      ["after 20:00 and before 22:00 or before 08:00", [0, 2, 5]],
+      ["after 06:00 and before 08:00 or after 20:00 and before 22:00", [0, 5]]
+    ] as Array<[string, number[]]>) {
       for (const input of views(parseSig("Rinse 10 mL for 30 seconds twice daily " + tail))) {
         const saved = structuredClone(input);
-        for (const rounds of [["07:00", "21:00"], ["09:00", "15:00"], ["06:00", "07:30"]]) {
+        const pairs = [["07:00", "21:00"], ["09:00", "15:00"], ["06:00", "07:30"],
+          ["07:00", "23:00"], ["21:00", "22:00"], ["20:30", "21:00"], ["08:00", "20:00"]];
+        for (const [index, rounds] of pairs.entries()) {
           const options = { ...query, limit: 2, frequencyDefaults: { byCode: { BID: rounds }, byFrequency: { "freq:2/d": rounds } } };
           const supply = () => calculateTotalUnits({ dosage: input, ...options, durationValue: 1, durationUnit: day });
-          const valid = link === "window" ? rounds[0] === "09:00"
-            : rounds[0] === "07:00" || link !== ", and" && rounds[0] === "06:00";
-          if (valid) {
+          if (allowed.includes(index)) {
             const expected = rounds.map(t => "2027-01-01T" + t + ":00+00:00");
             expect(nextDueDoses(input, options)).toEqual(expected);
             expect(nextDueDosesDetailed(input, options).map(d => d.time)).toEqual(expected);
@@ -4087,6 +4094,22 @@ describe("daily positions, admitted visits and infusion occupancy", () => {
         expect(input).toStrictEqual(saved);
       }
     }
+  });
+
+  it("compares typed alternative windows by their limits while preserving authored order", () => {
+    const parsed = parseSig("Rinse 10 mL for 30 seconds twice daily before 08:00 or after 20:00 and before 22:00");
+    const original = parsed.meta.canonical.course!, changed = fresh(original);
+    const choices = changed.stages[0].administrations[0].syntax!.instructionGraph!.actions[0].args
+      .find(arg => arg.clockAlternatives)!.clockAlternatives!;
+    choices.reverse();
+    for (const [index, input] of forms(original).entries()) {
+      const reordered = forms(changed)[index];
+      expect(compareDosages(input, reordered).status).toBe("equivalent");
+      expect(compareDosages(input, reordered, { mode: "structural" }).status).toBe("different");
+    }
+    choices[0].and![0].time = "23:00:00";
+    for (const [index, input] of forms(original).entries())
+      expect(compareDosages(input, forms(changed)[index]).status).toBe("different");
   });
 
   it("counts coordinated clock and meal positions under the interval that governs them", () => {

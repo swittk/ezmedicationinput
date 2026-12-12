@@ -5061,6 +5061,7 @@ function referenceClocksAt(
   let next = start, end = start, extent = start;
   let relation: AdviceRelation | undefined;
   let alternative = false;
+  let conjuncts: Set<number> | undefined;
   const firstClockStart = relativeLimits || CLOCK_LEAD_TOKENS.has(key(parts[start])) ? start + 1 : start;
   while (next < parts.length) {
     const lead = key(parts[next]);
@@ -5071,7 +5072,11 @@ function referenceClocksAt(
     const clockStart = hasLead ? next + 1 : next;
     const clock = parseClockAt(parts, clockStart);
     if (!clock) break;
-    if (args?.length && coordinationConnectorKind(key(parts[next - 1])) === "disjunction") alternative = true;
+    if (args?.length) {
+      const connector = coordinationConnectorKind(key(parts[next - 1]));
+      if (connector === "disjunction") alternative = true;
+      else if (relativeLimits && connector === "conjunction") (conjuncts ??= new Set()).add(args.length);
+    }
     if (hasLead) relation = selectedRelation ?? actionArgumentRelation(lead);
     end = clockStart + clock.tokens.length;
     // The lexer can consume suffix punctuation outside the semantic extent.
@@ -5096,10 +5101,13 @@ function referenceClocksAt(
     if (relativeLimits && alternative) {
       const span = rangeFor(parts, start, extent, offset);
       const clockAlternatives: NonNullable<AdviceArgument["clockAlternatives"]> = [];
-      for (const limit of args) {
+      for (let i = 0; i < args.length; i++) {
+        const limit = args[i];
         if (!limit.normalized || limit.relation !== AdviceRelation.Before && limit.relation !== AdviceRelation.After)
           return undefined;
-        clockAlternatives.push({ relation: limit.relation, time: limit.normalized });
+        const window = conjuncts?.has(i) ? clockAlternatives[clockAlternatives.length - 1] : undefined;
+        const limits = window ? window.and ??= [] : clockAlternatives;
+        limits.push({ relation: limit.relation, time: limit.normalized });
       }
       return { args: [{ role: AdviceArgumentRole.Time, span, clockAlternatives,
         text: input.slice(parts[start].sourceStart, parts[extent - 1].sourceEnd) }], end, extent,

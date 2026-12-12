@@ -1234,14 +1234,20 @@ export interface InstructionActionSemanticComponent {
   sourceExtensions?: FhirExtension[];
 }
 
+export interface AdviceClockLimit {
+  relation: AdviceRelation.Before | AdviceRelation.After;
+  time: string;
+  source?: FhirExtension;
+}
+
 export interface AdviceArgument {
   role: AdviceArgumentRole;
   text: string;
-  /** Alternative clock limits under a single authored Time phrase. */
-  clockAlternatives?: Array<{
-    relation: AdviceRelation.Before | AdviceRelation.After;
-    time: string;
-    source?: FhirExtension;
+  /** Each option is a window. All limits in that option must hold together. */
+  clockAlternatives?: Array<AdviceClockLimit & {
+    and?: AdviceClockLimit[];
+    windowId?: string;
+    windowExtensions?: FhirExtension[];
   }>;
   /** Independent typed relation from this action to its argument.
    * Permits material WITH and event BEFORE to coexist on one action. */

@@ -16,6 +16,7 @@ import { additionalInstructionHasAdministrationAmount } from "../advice";
 import { codingSystemWithSnomedDefault } from "../snomed";
 import { AdviceArgumentRole, AdviceRelation } from "../types";
 import type {
+  AdviceArgument,
   BodySiteSpatialRelation,
   CanonicalClinicalAdjuncts,
   CanonicalSigClause,
@@ -38,12 +39,12 @@ import type {
 /** Only clocks tied to the primary procedure can restrict its daily rounds.
  * A relative clock on a separate instruction belongs to that instruction. */
 export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]):
-    { before?: string[]; after?: string[]; choices?: Array<Array<{ time: string; relation: AdviceRelation }>> } | undefined {
+    { before?: string[]; after?: string[]; choices?: NonNullable<AdviceArgument["clockAlternatives"]>[] } | undefined {
   const primary = graph?.primaryOwnership?.administrationActionIndex;
   const action = primary !== undefined && graph?.actions[primary];
   if (!action) return undefined;
   let before: string[] | undefined, after: string[] | undefined;
-  let choices: Array<Array<{ time: string; relation: AdviceRelation }>> | undefined;
+  let choices: NonNullable<AdviceArgument["clockAlternatives"]>[] | undefined;
   for (const arg of action.args) {
     if (arg.role !== AdviceArgumentRole.Time) continue;
     if (arg.clockAlternatives?.length) (choices ??= []).push(arg.clockAlternatives);

@@ -647,14 +647,28 @@ function sameArgumentQuantity(left: AdviceArgument["quantity"], right: AdviceArg
   });
 }
 
+function sameClockAlternatives(
+  left: AdviceArgument["clockAlternatives"], right: AdviceArgument["clockAlternatives"], state?: ComparisonState
+): boolean {
+  if (left === right) return true;
+  const key = (limit: NonNullable<typeof left>[number]) => limit.relation + limit.time;
+  const window = (option: NonNullable<typeof left>[number]) => {
+    if (!option.and?.length) return key(option);
+    const bounds = [key(option), ...option.and.map(key)];
+    if (state?.policy.ordering !== "preserve") bounds.sort();
+    return bounds.join("&");
+  };
+  return sameOrderedPolicy(left?.map(window), right?.map(window), state);
+}
+
 function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?: ComparisonState, path = "argument"): boolean {
   return left.relation === right.relation && left.administrationTargetCount === right.administrationTargetCount &&
     left.conceptId === right.conceptId &&
     preservesAdviceCoding(left.coding, right.coding) && preservesAdviceCoding(right.coding, left.coding) &&
     equalStructuredValues(left.components, right.components) &&
-    equalStructuredValues(left.clockAlternatives, right.clockAlternatives) &&
+    sameClockAlternatives(left.clockAlternatives, right.clockAlternatives, state) &&
     sameArgumentQuantity(left.quantity, right.quantity, state, comparisonPath(state, path, "quantity")) &&
-    (left.conceptId || left.coding?.code || left.quantity ? true : (left.normalized ?? left.text) === (right.normalized ?? right.text));
+    (left.conceptId || left.coding?.code || left.quantity || left.clockAlternatives?.length ? true : (left.normalized ?? left.text) === (right.normalized ?? right.text));
 }
 
 function sameFrame(left: AdviceFrame | undefined, right: AdviceFrame | undefined, state?: ComparisonState, path = "action"): boolean {
