@@ -13,7 +13,7 @@ import {
   normalizeBodySiteKey
 } from "../../maps";
 import { resolveBodySiteLexeme, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { negatesConditionLead, medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "../../medication-condition";
+import { negatesConditionLead, medicationConditionAtomLexeme, medicationConditionLexicalFeatures, medicationGuardLeadLexeme } from "../../medication-condition";
 import { inferMedicationLocale } from "../../locale-detection";
 import { instructionConditionDaughter, intrinsicConditionCandidatesAt } from "../constructions";
 import { combineSignFeatureStructures } from "../feature-structure";
@@ -34,6 +34,7 @@ import { normalizeUnit } from "../../unit-lexicon";
 import {
   EVERY_INTERVAL_TOKENS,
   FREQUENCY_NUMBER_WORDS,
+  FREQUENCY_TIMES_WORDS,
   mapFrequencyAdverb,
   mapIntervalUnit
 } from "../timing-lexicon";
@@ -49,6 +50,7 @@ import {
   INSTRUCTION_START_WORDS,
   MAXIMUM_COUNT_LEAD_TOKENS,
   NEGATIVE_ACTION_DIRECTIVE_LEADS,
+  OBSERVATION_EPISODE_WORDS,
   PRN_BREAKING_COORDINATORS,
   PRN_COMPACT_REASON_SEPARATORS,
   PRN_CONTEXTUAL_REASON_LEADS,
@@ -78,6 +80,8 @@ import {
   activityEventNominalAt,
   HpsgClauseContext,
   maximumCountLeadAt,
+  maximumDosePeriodAt,
+  exactCountCardinalValue,
   maximumOccurrenceAt,
   hasLexicalSeparator,
   isPunctuation,
@@ -1013,6 +1017,26 @@ function preposedNeedCondition(
     synsem: { head: {}, valence: { instructionCondition: daughter }, cont: {} } });
 }
 
+/** An observed count selects a period through the same denominator
+ * grammar as an occurrence maximum. An episode noun selects that
+ * period directly. A generic count must also fill the comparison on
+ * this symptom. An independent interval or event stays outside it. */
+function observedFrequencyEnd(context: HpsgClauseContext, first: Token, cursor: number): number | undefined {
+  if (cursor + 1 >= context.limit || !quantityTokenAvailable(context, cursor + 1)) return;
+  const count = context.tokens[cursor], unit = normalizeTokenLower(context.tokens[cursor + 1]);
+  const episode = OBSERVATION_EPISODE_WORDS.has(unit);
+  if (!episode && !FREQUENCY_TIMES_WORDS.has(unit) || exactCountCardinalValue(count) === undefined) return;
+  const period = maximumDosePeriodAt(context, cursor + 2);
+  if (!period || !("periodUnit" in period)) return;
+  const end = cursor + 2 + period.tokens.length;
+  if (episode) return end;
+  const lexicon = medicationConditionLexicalFeatures(context.options?.locale ?? inferMedicationLocale(context.state.input));
+  const observed = medicationConditionAtomLexeme(context.state.input.slice(first.sourceStart, count.sourceEnd), lexicon);
+  const predicate = observed.expression;
+  if (predicate?.kind === "predicate" && predicate.value.kind === "measurement" &&
+      predicate.value.value === count.value) return end;
+}
+
 function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.prn", (context, start) => {
     const lead = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -1151,17 +1175,27 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const reasonTokens: Token[] = [];
     const prefixes: Array<{ tokens: Token[]; reasonTokens: Token[] }> = [];
     let selectedReasonEnd = needReasonEnd;
+    let observedFrequency: TextRange | undefined;
     for (; !closedNeed && cursor < context.limit; cursor += 1) {
       const candidate = context.tokens[cursor];
       if (!candidate || context.state.consumed.has(candidate.index)) {
         break;
+      }
+      if (hasConditionalReasonLead && reasonTokens.length && cursor >= selectedReasonEnd && candidate.kind === LexKind.Number) {
+        const end = observedFrequencyEnd(context, reasonTokens[0], cursor);
+        if (end !== undefined) {
+          selectedReasonEnd = end;
+          observedFrequency ??= { start: candidate.sourceStart, end: context.tokens[end - 1].sourceEnd };
+        }
       }
       if (cursor >= selectedReasonEnd && endsPrnReasonAt(context, cursor, reasonTokens.length > 0)) {
         // A complete configured reason can contain a time-like word.
         // Only an exact nominal selection can override this boundary.
         const lead = normalizeTokenLower(candidate);
         if (!EVENT_TIMING_TOKENS[lead] && !CLOCK_LEAD_TOKENS.has(lead) &&
-            !MEAL_RELATION_BY_TOKEN.has(lead) && !EVENT_PREPOSITIONS.has(lead)) break;
+            !MEAL_RELATION_BY_TOKEN.has(lead) && !EVENT_PREPOSITIONS.has(lead) &&
+            !WORD_FREQUENCIES[lead] && !mapFrequencyAdverb(lead) && !mapIntervalUnit(lead) &&
+            !EVERY_INTERVAL_TOKENS.has(lead)) break;
         selectedReasonEnd = selectedPrnReasonEnd(context, reasonTokens, cursor, true) ?? -1;
         if (selectedReasonEnd <= cursor) break;
       }
@@ -1235,6 +1269,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
             prn: {
               enabled: true,
               sourceRange,
+              ...(observedFrequency && observedFrequency.end <= sourceRange.end ? { observedFrequency } : {}),
               ...(conditional ? { conditional: true as const } : {
                 instructionArguments: [{ role: AdviceArgumentRole.Manner,
                   text: context.state.input.slice(sourceRange.start, sourceRange.end),

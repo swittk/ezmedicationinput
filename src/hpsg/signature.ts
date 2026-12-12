@@ -431,6 +431,8 @@ export interface HpsgSitePredicateFeature extends BodySiteRestrictionPredicate {
 
 export interface HpsgPrnFeature {
   enabled: true;
+  /** A count and its period measuring the indication itself. */
+  observedFrequency?: TextRange;
   /** Explicit PRN manners retain their source and constituent coding for local scope. */
   instructionArguments?: readonly AdviceArgument[];
   /** Intrinsic authored lead/predicate range, used only by the selected head mother. */

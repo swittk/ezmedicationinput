@@ -2381,6 +2381,16 @@ export function selectedProcedurePrnDaughtersCompatible(
     // delimiter remains a separate boundary.
     const prn = antecedent.prnReading?.conditional &&
       mother.valence.prn?.sourceRange?.start === antecedent.sourceStart;
+    // A symptom count is a predicate on the action. The Repeat's
+    // direct nominal alone cannot discharge it as an administration.
+    // A provider-bound administration has its own frame in the target.
+    if (prn && antecedent.prnReading?.observedFrequency && !antecedent.frames.length &&
+        antecedent.targetEnd <= antecedent.sourceStart && indication?.end === antecedent.sourceEnd) {
+      for (const action of mother.valence.instructionActions ?? []) {
+        if (nominalRepeat(action) && action.args[0].span!.start === antecedent.targetStart &&
+            action.span.end <= antecedent.targetEnd) return false;
+      }
+    }
     const repeatGuard = antecedent.prnReading?.conditional && mother.valence.prn && prior &&
       left.synsem.head.schedule?.when?.[0] === EventTiming.Immediate;
     const clinicalIf = antecedent.relation === AdviceRelation.If && antecedent.clinicalCondition;
