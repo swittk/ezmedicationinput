@@ -1944,6 +1944,10 @@ function mergeSchedule(
     return undefined;
   }
   const result: HpsgScheduleFeature = { attachmentClass: mergedClass };
+  if (left.unresolvedClock || right.unresolvedClock) {
+    if (left.unresolvedClock && right.unresolvedClock || left.timeOfDay?.length || right.timeOfDay?.length) return;
+    result.unresolvedClock = left.unresolvedClock ?? right.unresolvedClock;
+  }
   const eventAlternatives = left.eventAlternatives ?? right.eventAlternatives;
   if (eventAlternatives !== undefined) result.eventAlternatives = eventAlternatives;
   const cycleDayConstraint = cycleConstraint;

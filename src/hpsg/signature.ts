@@ -773,6 +773,8 @@ export interface HpsgScheduleFeature {
   repeatCycle?: FhirQuantity;
   /** Explicit finite number of whole-course repetitions; absent means unbounded. */
   repeatCount?: number;
+  /** A governed lexical clock whose fields do not denote a valid time. */
+  unresolvedClock?: TextRange;
   /** Explicit local-clock interval window; not a list of endpoint doses. */
   clockWindow?: { start: string; end: string; endInclusive: boolean };
   /** Weekday occurrence in each month; -1 denotes the last occurrence. */

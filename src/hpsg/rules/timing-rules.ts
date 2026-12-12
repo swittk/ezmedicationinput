@@ -134,6 +134,8 @@ import {
   maximumOccurrenceAt,
   exactCountCardinalValue,
   isAmPmLower,
+  clockFieldToken,
+  registeredSiteSpan,
   isClockLikeLower,
   isPunctuation,
   lexicalRule,
@@ -2993,6 +2995,23 @@ function clockWindowSign(tokens: Token[], left: { value: string; tokens: Token[]
   });
 }
 
+/** A complete but invalid temporal expression has a syntactic owner.
+ * Its time stays unresolved so the adjacent dose cannot donate a clock. */
+function unresolvedClockSign(context: HpsgClauseContext, start: number): HpsgSign | undefined {
+  const field = context.tokens[start + 1];
+  if (!clockFieldToken(field)) return;
+  const end = start + 2 + (context.tokens[start + 2]?.clockSuffixLength ?? 0);
+  const tokens = tokensAvailable(context, start, end - start);
+  if (!tokens || registeredSiteSpan(context, field, end)) return;
+  return lexicalSign({
+    type: "schedule-sign", rule: "hpsg.lex.schedule.unresolvedClock", tokens,
+    synsem: {
+      head: { schedule: { unresolvedClock: rangeFromTokens(tokens)! } },
+      valence: {}, cont: { clauseKind: "administration" }
+    }, score: 10
+  });
+}
+
 export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.schedule.timeOfDay", (context, start) => {
     const windowHead = context.tokens[start];
@@ -3050,6 +3069,10 @@ export function timeOfDayRule(): HpsgLexicalRule<HpsgClauseContext> {
       }
       const parsed = parseClockAt(context.tokens, cursor, context.limit, context.state.consumed);
       if (!parsed) {
+        if (cursor === start + 1 && CLOCK_LEAD_TOKENS.has(leadLower)) {
+          const unresolved = unresolvedClockSign(context, start);
+          if (unresolved) return [unresolved];
+        }
         break;
       }
       // Keep the independent point daughter live alongside a complete

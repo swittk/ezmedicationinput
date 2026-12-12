@@ -49,6 +49,7 @@ import {
   BODY_SITE_PARTITIVE_HEADS,
   BODY_SITE_POSTPOSITIVE_MODIFIERS,
   BODY_SITE_FEATURE_SCORE_BONUS,
+  CLOCK_LEAD_TOKENS,
   DURATION_LEAD_TOKENS,
   DURATION_ARGUMENT_LEAD_TOKENS,
   DOSE_COMPARATOR_PREFIXES,
@@ -80,6 +81,8 @@ import {
   nextDayOnsetAt,
   sourceRangeOverlapsContextDate,
   isAmPmLower,
+  clockFieldToken,
+  registeredSiteSpan,
   isClockLikeLower,
   isPunctuation,
   isMedicationGuardMarker,
@@ -710,14 +713,6 @@ function activityFollowingSite(context: HpsgClauseContext, start: number, cursor
       (isPunctuation(normalizeTokenLower(tokens[after])) || scheduleStarts(context, after))) return after;
 }
 
-function registeredSiteSpan(context: HpsgClauseContext, first: Token, end: number): boolean {
-  const options = context.options;
-  if (!options?.siteCodeMap && !options?.instructionConceptMap) return false;
-  const text = context.state.input.slice(first.sourceStart, context.tokens[end - 1].sourceEnd);
-  return !!lookupBodySiteDefinition(options.siteCodeMap, normalizeBodySiteKey(text)) ||
-    resolveMedicationInstructionConcept(text, options)?.role === AdviceArgumentRole.Site;
-}
-
 function matchAnchoredSite(
   context: HpsgClauseContext,
   start: number,
@@ -992,6 +987,14 @@ function matchAnchoredSite(
       !resolved?.siteI18n && !resolved?.spatialRelation
       ? resolveMedicationInstructionConcept(displayText, context.options) : undefined;
     const instructionSiteI18n = instructionSite?.role === AdviceArgumentRole.Site ? instructionSite.i18n : undefined;
+    // A clock-shaped token and its suffix under a temporal governor
+    // cannot supply an unknown anatomical site when its fields are
+    // invalid. A registered nominal retains its competing reading.
+    if (CLOCK_LEAD_TOKENS.has(lower) && clockFieldToken(displayTokens[0]) &&
+        displayTokens.length === 1 + (displayTokens[1]?.clockSuffixLength ?? 0) &&
+        !inherited && !abbreviationCandidate && !resolved?.coding && !resolved?.definition &&
+        !resolved?.siteI18n && !resolved?.spatialRelation && instructionSite?.role !== AdviceArgumentRole.Site)
+      return signs;
     // The governed unknown nominal remains a complete authored Site. Its
     // registered side can also select an anatomy from an actual conjunction.
     const lateral = !inherited && !abbreviationCandidate && !resolved?.coding && !resolved?.definition &&

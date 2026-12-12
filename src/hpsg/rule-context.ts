@@ -11,7 +11,8 @@ export {
 } from "./quantity-lexicon";
 import { hasRegisteredConceptRolePrefix, listMedicationInstructionConcepts, medicationInstructionConceptCodings, normalizeConceptSurface, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
-import { EVENT_TIMING_TOKENS } from "../maps";
+import { EVENT_TIMING_TOKENS, normalizeBodySiteKey } from "../maps";
+import { lookupBodySiteDefinition } from "../body-site-grammar";
 import { licensesAdministrationDuration, resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { Token, ParserState } from "../parser-state";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "../locale-detection";
@@ -324,6 +325,21 @@ export function precedingMethodDurationAt(
 ): ClinicalDurationMatch | undefined {
   return selectedMethodDurationAt(
     context, start, relation, precedingMedicationInstructionAction(context, start), recognized);
+}
+
+export function registeredSiteSpan(context: HpsgClauseContext, first: Token, end: number): boolean {
+  const options = context.options;
+  if (!options?.siteCodeMap && !options?.instructionConceptMap) return false;
+  const text = context.state.input.slice(first.sourceStart, context.tokens[end - 1].sourceEnd);
+  return !!lookupBodySiteDefinition(options.siteCodeMap, normalizeBodySiteKey(text)) ||
+    resolveMedicationInstructionConcept(text, options)?.role === AdviceArgumentRole.Site;
+}
+
+/** A field sequence under a clock governor. The clock parser alone
+ * decides whether field widths and values denote an actual time. */
+export function clockFieldToken(token: Token | undefined): boolean {
+  return token?.kind === LexKind.TimeLike ||
+    token?.kind === LexKind.Word && /^[0-9]{1,2}:[0-9]{2}(?::[0-9]+)+(?:\.[0-9]+)?$/.test(normalizeTokenLower(token));
 }
 
 export function isClockLikeLower(lower: string): boolean {

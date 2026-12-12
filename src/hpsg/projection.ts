@@ -810,8 +810,8 @@ export function projectHpsgSignToState(
   const schedule = sign.synsem.head.schedule;
   // Unresolved explicit quantities retain their selected Time and its evidence
   // for review only. Do not publish a schedule to execution or supply.
-  const provisional = dose?.unresolvedAmount && dose.attachmentClass !== "procedure" && schedule &&
-    schedule.attachmentClass !== "procedure" ? new ParserState(state.input, tokens) : undefined;
+  const provisional = (dose?.unresolvedAmount && dose.attachmentClass !== "procedure" || schedule?.unresolvedClock) &&
+    schedule && schedule.attachmentClass !== "procedure" ? new ParserState(state.input, tokens) : undefined;
   if (schedule && provisional) {
     applySchedule(provisional, schedule, deps);
     state.primaryClause.provisionalSchedule = provisional.primaryClause.schedule;

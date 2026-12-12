@@ -2524,6 +2524,7 @@ function shareSchedule(
   for (const key of keys) if ((CONTINUATION_TIME as readonly SharedScheduleKey[]).indexOf(key) >= 0) {
     sharesTime = true; break;
   }
+  if (sharesTime && (target.synsem.head.schedule?.unresolvedClock || schedule.unresolvedClock)) return target;
   const contribution = sharesTime ? inheritedTimeSchedule(schedule, keys) : schedule;
   const shared: HpsgScheduleFeature = Object.assign({}, target.synsem.head.schedule);
   for (const key of keys) if (contribution[key] !== undefined)
