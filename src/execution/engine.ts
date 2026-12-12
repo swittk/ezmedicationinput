@@ -1225,7 +1225,7 @@ function exactTimingEventOccurrences(
   const unresolvedOffset = !!repeat && whenCodes.some(code => code !== TimingEvent.Immediate) &&
     resolvedEventOffsetMinutes(repeat) === null;
   const expanded = repeat ? expandRecurrenceClocks(repeat, config, !repeat.clocks?.length, capture) : [];
-  if (eventStatus?.requireClock && !expanded.length) return [];
+  if (eventStatus?.requireClock && !expanded.length && !unresolvedOffset) return [];
   // Explicit dates already select their occurrences; never infer an ordinal
   // from the query anchor. Apply only the supplied month-day membership here.
   const dayOfMonth = getTimingMonthDays(repeat);
@@ -3716,19 +3716,25 @@ function independentAppointmentOpening(
     // Only an isolated uncounted visit can use the admission floor.
     // The event reader keeps exact timestamps and checks the offset
     // range against the supply horizon. No stage starts at that floor.
-    if (resolvedEventOffsetMinutes(repeat) === null) {
-      if (scope !== "visit" || !visitFloor) return null;
+    if (scope === "visit" && visitFloor && resolvedEventOffsetMinutes(repeat) === null)
       return events.some(event => event.length > 10) ? visitFloor : null;
+    const status: ExplicitEventStatus = { possible: false, requireClock: true };
+    const config = resolveExecutionConfig(options ?? {}, zone);
+    const visit = exactTimingEventOccurrences(member.schedule!, repeat, config, isolated,
+      null, null, zone, 1, 0, false, false, status)?.[0];
+    if (status.possible && scope === "visit" && visitFloor) return visitFloor;
+    if (!visit) return null;
+    const opening = new Date(occurrenceTime(visit));
+    if (status.possible) {
+      // A partial period can obscure a counted opening only if it can
+      // contribute by that instant. Keep the same eligibility and offset.
+      status.possible = false;
+      status.end = new Date(opening.getTime() + 1);
+      exactTimingEventOccurrences(member.schedule!, repeat, config, isolated,
+        null, null, zone, 1, 0, false, false, status);
+      if (status.possible) return null;
     }
-    // Ask the dated reader whether a partial period can still contribute
-    // after the admission floor. Only a material ambiguity keeps the
-    // dependent stage closed. Earlier expired periods cannot block it.
-    const status = { possible: false, requireClock: true };
-    const visit = exactTimingEventOccurrences(member.schedule!, repeat,
-      resolveExecutionConfig(options ?? {}, zone), isolated, null, null, zone, 1, 0, false, false,
-      status)?.[0];
-    if (status.possible) return scope === "visit" && visitFloor ? visitFloor : null;
-    return visit ? new Date(occurrenceTime(visit)) : null;
+    return opening;
   }
   // Negative offsets already shift the opening. Positive delays are
   // applied once by the dated reader, so compare in nominal time.
@@ -4780,21 +4786,56 @@ function waitingBeyondClip(member: ResolvedAdministrationWindow, queryEnd: Date,
     canStartBeforeClip(member, zone);
 }
 
-/** Both supply paths use the same proof. A dated appointment owns its
- * clock, but cannot discharge a stage's explicit predecessor dependency.
- * A query that ends at the clip cannot reach the dependent window. */
-function needsClippedCompletion(
-  window: TreatmentStepWindow, next: CanonicalStage, queryEnd: Date, zone: string
+/** A complete set of civil clocks can rule out a gap without choosing
+ * an unproved phase start. Both clipping and duration ranges use the
+ * same half-open interval in the member's nominal time domain. */
+function outsideExplicitClocks(
+  member: CanonicalAdministration, from: Date, end: Date, zone: string
 ): boolean {
-  const dependent = next.start ? isPreviousPhaseAnchor(next.start.anchor) :
-    next.administrations.some(member => isPreviousPhaseAnchor(member.phaseEnd?.anchor) ||
-      (member.phaseStart ? isPreviousPhaseAnchor(member.phaseStart.anchor) :
-        !member.phaseOrigin && !member.schedule?.recurrence?.calendarWindow?.start && !member.schedule?.explicitEvents?.length));
-  if (!dependent || !window.administrations.every(member => member.endExclusive && member.endExclusive < queryEnd))
-    return false;
-  // No earlier administration could trigger NEXT when every precise event
-  // falls at or beyond its own exclusive admission cutoff.
-  return window.administrations.some(member => canStartBeforeClip(member, zone));
+  const repeat = member.schedule?.recurrence;
+  if (!repeat?.clocks?.length || repeat.anchors?.length || member.schedule?.explicitEvents?.length ||
+      repeat.clockWindow || repeat.activityTiming?.length) return false;
+  const delay = (getAdministrationOffsetMinutes(member) ?? 0) * 60000;
+  const nominalFrom = new Date(from.getTime() - delay);
+  const nominalEnd = new Date(end.getTime() - delay);
+  const day = startOfLocalDay(nominalFrom, zone);
+  if (nominalEnd > addLocalDays(day, 1, zone)) return false;
+  for (const clock of repeat.clocks) {
+    const possible = resolveExpandedTime(day, { time: normalizeClock(clock), dayShift: 0 }, zone);
+    if (possible && possible >= nominalFrom && possible < nominalEnd) return false;
+  }
+  return true;
+}
+
+/** Independent visits can contribute a subtotal without closing their
+ * stage. Follow the same unresolved tail as treatmentStepWindows, up to
+ * the next independently anchored restart. Never invent a visit date. */
+function needsClippedCompletion(
+  window: TreatmentStepWindow, course: CanonicalCourse, index: number,
+  queryStart: Date, queryEnd: Date, zone: string
+): boolean {
+  if (queryStart >= queryEnd ||
+      !window.administrations.every(member => member.endExclusive && member.endExclusive < queryEnd) ||
+      !window.administrations.some(member => canStartBeforeClip(member, zone))) return false;
+  for (let nextIndex = index + 1; nextIndex < course.stages.length; nextIndex++) {
+    const next = course.stages[nextIndex];
+    if (next.start && !isPreviousPhaseAnchor(next.start.anchor)) break;
+    // Even the earliest possible completion of the admitting stage
+    // cannot put its next-day successor on that opening day. Do not
+    // synthesize a completion timestamp or assume a 24-hour civil day.
+    if (next.start?.anchor === "previous-phase-next-day" && !next.start.displacement &&
+        !next.start.displacementRange && queryEnd <= addLocalDays(startOfLocalDay(window.start, zone), 1, zone) &&
+        next.administrations.every(member => (getAdministrationOffsetMinutes(member) ?? 0) >= 0)) break;
+    for (const member of next.administrations) {
+      const dependent = next.start || isPreviousPhaseAnchor(member.phaseEnd?.anchor) ||
+        (member.phaseStart ? isPreviousPhaseAnchor(member.phaseStart.anchor) :
+          !member.phaseOrigin && !member.schedule?.recurrence?.calendarWindow?.start &&
+            !member.schedule?.explicitEvents?.length);
+      if (dependent && (nextIndex === index + 1 || !outsideExplicitClocks(member, queryStart, queryEnd, zone)))
+        return true;
+    }
+  }
+  return false;
 }
 function requireKnownClippedSupply(entries: readonly SupplyEntry[]): void {
   if (entries.some(entry => entry.total.totalUnits > 0)) return;
@@ -4898,7 +4939,7 @@ function scheduleTreatmentRelativeCourse(
       const suspended = canComplete && pending > 0;
       if (!appointment && clippedSupply && !window.end && eventQueryEnd && index + 1 < course.stages.length &&
           window.administrations.some(member => member.endExclusive && !member.completionEnd) &&
-          needsClippedCompletion(window, course.stages[index + 1], eventQueryEnd, timeZone)) {
+          needsClippedCompletion(window, course, index, eventQueryFrom ?? from, eventQueryEnd, timeZone)) {
         clippedSupply.unresolved++;
         awaitingCompletion = true;
       }
@@ -11457,18 +11498,7 @@ function requireResolvedSuccessorSupplyWindow(
           // A complete explicit clock set can prove a gap within one
           // civil day without choosing a completion or enumerating phases.
           // All other straddles keep the existing conservative diagnostic.
-          const clockRepeat = current.schedule?.recurrence;
-          const delay = (getAdministrationOffsetMinutes(current) ?? 0) * 60000;
-          const nominalFrom = new Date(queryStart.getTime() - delay);
-          const nominalEnd = new Date(end.getTime() - delay);
-          const day = startOfLocalDay(nominalFrom, zone);
-          const emptyClockGap = clockRepeat?.clocks?.length && !clockRepeat.anchors?.length &&
-            !current.schedule?.explicitEvents?.length && nominalEnd <= addLocalDays(day, 1, zone) &&
-            clockRepeat.clocks.every(clock => {
-              const possible = resolveExpandedTime(day, { time: normalizeClock(clock), dayShift: 0 }, zone);
-              return !possible || possible < nominalFrom || possible >= nominalEnd;
-            });
-          if (!emptyClockGap) throw unresolved();
+          if (!outsideExplicitClocks(current, queryStart, end, zone)) throw unresolved();
         }
       }
       if (at >= queryStart.getTime() && at < end.getTime()) throw unresolved();
@@ -11644,21 +11674,24 @@ function calculateCourseTotalUnits(
   if (course.trackCycles?.length) requireExecutableCourseContext(course, "calculating", options);
   const tracks = independentExecutionTracks(course, options);
   if (tracks) {
+    // Only the aggregate can tell whether another track supplies a known subtotal.
+    const transitions = cycleTransitions ?? (!capacityOnly ? clippedSupplyTracker(course) : undefined);
     const entries: SupplyEntry[] = [];
     for (const track of tracks) {
       const measuredUnit: SupplyUnitResult = {};
       const total = calculateCourseTotalUnits(track.course, { ...track.options, roundToMultiple: undefined },
         cycleDefaultEnd, cycleIndex, sourceClock, rollingUsage, lifetimeUsage, rangeUsage,
-        capacityOnly, capacityWindows, measuredUnit);
+        capacityOnly, capacityWindows, measuredUnit, transitions);
       entries.push({ total, unit: measuredUnit.unit });
     }
+    if (!cycleTransitions && transitions?.unresolved) requireKnownClippedSupply(entries);
     return qualifyCourseSupply(course, sumCourseUnits(entries, options, undefined, unitResult));
   }
   if (!capacityWindows && (capacityOnly || hasContinuingUntimedAllowance(course))) {
     const collected = new Map<string, UnscheduledWindowPlan>();
     const ordinaryUnit: SupplyUnitResult = {};
     const ordinary = calculateCourseTotalUnits(course, { ...options, roundToMultiple: undefined },
-      cycleDefaultEnd, cycleIndex, sourceClock, rollingUsage, lifetimeUsage, rangeUsage, capacityOnly, collected, ordinaryUnit);
+      cycleDefaultEnd, cycleIndex, sourceClock, rollingUsage, lifetimeUsage, rangeUsage, capacityOnly, collected, ordinaryUnit, cycleTransitions);
     const entries: SupplyEntry[] = [{ total: ordinary, unit: ordinaryUnit.unit }];
     for (const [key, plan] of collected) {
       plan.windows.sort((a, b) => a.start - b.start);
@@ -11740,7 +11773,7 @@ function calculateCourseTotalUnits(
       parseBoundsDurationUnit(course.cycleInterval)
     );
     const entries: SupplyEntry[] = [];
-    const transitions = !capacityOnly ? clippedSupplyTracker(course) : undefined;
+    const transitions = cycleTransitions ?? (!capacityOnly ? clippedSupplyTracker(course) : undefined);
     const singleCycle = { ...course, cycleInterval: undefined };
     const priorCycleUsage = hasRollingCycleLimit(singleCycle)
       ? new Map<string, string[]>() : undefined;
@@ -11822,7 +11855,7 @@ function calculateCourseTotalUnits(
       options = nextOptions;
       guard += 1;
     }
-    if (transitions?.unresolved) requireKnownClippedSupply(entries);
+    if (!cycleTransitions && transitions?.unresolved) requireKnownClippedSupply(entries);
     return qualifyCourseSupply(course, sumCourseUnits(entries, options, undefined, unitResult));
   }
   if (!rollingUsage && hasContinuingCap(course, "rolling")) rollingUsage = new Map();
@@ -12003,9 +12036,8 @@ function calculateCourseTotalUnits(
     if (clippedWithoutCompletion && !successor?.capacity && !successor?.resumeAfter) {
       // Even a zero subtotal has an entry when the query overlaps the earlier
       // window. It proves nothing about a dependent stage beyond the clip.
-      const next = course.stages[index + 1];
       dependentInQuery ||= !capacityOnly && !proveSuccessor && queryStart < queryEnd &&
-        needsClippedCompletion(window, next, queryEnd, zone);
+        needsClippedCompletion(window, course, index, queryStart, queryEnd, zone);
       unresolvedClippedTransition = true;
     }
     if (successor?.capacity) invariantCapacity = { index: index + 1,
