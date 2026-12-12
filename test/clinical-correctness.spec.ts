@@ -2200,6 +2200,33 @@ describe("ordinary clinical vocabulary uses the same typed constructions", () =>
     }
   });
 
+  it.each([
+    ["Take 1 tablet now, repeat 2 tablets every 6 hours as needed", 2, true],
+    ["Take 1 tablet now and repeat every 6 hours as needed", 1, true],
+    ["Take 1 tablet now then repeat every 6 hours", 1, false],
+    ["กิน 1 เม็ดทันที แล้วกินซ้ำ 2 เม็ดทุก 6 ชั่วโมงเมื่อมีอาการ", 2, true]
+  ] as const)("separates an immediate dose from the following recurring repeat: %s", (input, repeatDose, prn) => {
+    const parsed = parseBatch(input, { locale: input.startsWith("กิน") ? "th" : "en" });
+    const orderedAt = "2027-01-04T08:00:00Z";
+    const options = { orderedAt, from: orderedAt, timeZone: "UTC" };
+    for (const dosage of [parsed.meta.canonical.course!, structuredClone(parsed.fhir), structuredClone(parsed.fhirNext)]) {
+      const stages = importCanonicalCourse(dosage).stages;
+      expect(stages).toHaveLength(2);
+      const first = stages[0].administrations[0], later = stages[1].administrations[0];
+      expect(first.amounts?.[0].quantity?.value).toBe(1);
+      expect(first.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect(first.schedule?.recurrence?.period).toBeUndefined();
+      expect(first.asNeeded).not.toBe(true);
+      expect(later.amounts?.[0].quantity?.value).toBe(repeatDose);
+      expect(later.schedule?.recurrence?.period).toBe(6);
+      expect(later.asNeeded === true).toBe(prn);
+      expect(nextDueDoses(dosage, { ...options, limit: 3 }).map(t => t.slice(11, 16))).toEqual(["08:00", "14:00", "20:00"]);
+      expect(calculateTotalUnits({ ...options, dosage, durationValue: 1, durationUnit: "d" }).totalUnits).toBe(1 + 3 * repeatDose);
+      expect(formatSig(dosage, "long", { locale: "en" })).toMatch(/1 tablet.*immediately.*then.*every 6 hours/iu);
+      expect(formatSig(dosage, "long", { locale: "th" })).toContain("ทันที. จากนั้น");
+    }
+  });
+
   it("keeps measured water separate from the tablet that follows", () => {
     const batch = parseBatch("Measure 100 mL of water then swallow 1 tablet");
     expect(batch.fhir).toHaveLength(1);

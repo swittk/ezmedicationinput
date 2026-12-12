@@ -932,10 +932,11 @@ export function scopeSequentialPhaseSemantics(
       const fields: string[] = [];
       const donorStart = segments[prior[0]]?.start ?? 0;
       const recipientStart = segments[index]?.start ?? 0;
-      if (edge.relation.semanticLicense === 'dose-continuation' && clause.prn?.enabled &&
+      if (edge.relation.semanticLicense === 'dose-continuation' &&
+          (clause.prn?.enabled || edge.relation.rule === 'regimen.recurring-repeat') &&
           !clause.clinicalQuantity && !clause.evidence.some(item => item.lexicalCategory === 'dose' &&
             item.spans.some(span => span.start >= 0 && span.end <= clause.rawText.length))) {
-        // A PRN successor can omit the repeated administration, but only
+        // A PRN or Repeat successor can omit the repeated administration, but only
         // features shared by the whole predecessor phase have an antecedent.
         // In particular, never pick the last of several different doses.
         const antecedents = prior.map(member => states[member]?.primaryClause);

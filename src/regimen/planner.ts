@@ -1311,6 +1311,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     if (site.start < start) continue;
     metrics.candidates++;
     const proposals: Proposal[] = [];
+    let repeatEnd: number | undefined;
     let inheritedActivityProbe: ProbeSummary | undefined;
     let inheritedSiteProbe: { probe: ProbeSummary; site: CanonicalSiteExpr } | undefined;
     const rejected: RejectedConstruction[] | undefined = experiment.trace ? [] : undefined;
@@ -1544,6 +1545,31 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         let rightValue: ProbeSummary | undefined = adjacentHead?.right;
         let actionValue: AdviceFrame[] | undefined;
         const rightActions = () => actionValue ?? (actionValue = evidence.actions(rightStart, end));
+        // Following an immediate administration, a Repeat head can introduce
+        // a new recurring phase. A single elapsed delay instead belongs to
+        // the procedural action. Keep that action and any total ceiling local.
+        if (priorTiming && (site.kind === "comma" || site.kind === "sequence" ||
+            site.kind === "coordination" && semanticConnectorKind(site) === "conjunction") &&
+            resolveMedicationInstructionAction(lexeme(tokens[site.rightIndex]), options)?.semanticClass === "repeat") {
+          const left = leftValue ??= evidence.probe(start, site.start, selectedLeftActivity, selectedLeftSite);
+          const right = rightValue ??= evidence.probe(rightStart, end);
+          const action = right.clause.instructionGraph?.actions[0];
+          const recipient = tokens[site.rightIndex + 1];
+          if (left.complete && left.hasDose && !left.prn && !left.hasRecurringCadence &&
+              left.clause.schedule?.when?.length === 1 && left.clause.schedule.when[0] === EventTiming.Immediate &&
+              right.hasRecurringCadence && recipient && recipient.sourceStart < end &&
+              action?.predicate.semanticClass === "repeat" && action.polarity !== AdvicePolarity.Negate &&
+              action.args.every(arg => arg.role === AdviceArgumentRole.Amount)) {
+            const continuation = evidence.probe(recipient.sourceStart, end);
+            if (continuation.complete && continuation.hasRecurringCadence &&
+                (continuation.hasDose || !action.args.length)) {
+              repeatEnd = tokens[site.rightIndex].sourceEnd;
+              proposals.push({ action: "split", rule: "regimen.recurring-repeat", priority: 910,
+                relation: "sequence", semanticLicense: "dose-continuation",
+                evidence: [{ feature: "right.repeat-cadence", value: true, range: { start: rightStart, end: repeatEnd } }] });
+            }
+          }
+        }
         const sourceOnset = site.kind === 'sequence' && !site.surface &&
           TREATMENT_PERIOD_START_LEADS.has(lexeme(tokens[site.rightIndex]))
           ? treatmentRelativePeriodStartAt(tokens, site.rightIndex) : undefined;
@@ -1811,6 +1837,7 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     const decision = arbitrate(site, proposals);
     if (experiment.trace) { decision.rejectedRules = rejected; plan.decisions.push(decision); }
     if (decision.selected.action === 'split') {
+      const connectorEnd = decision.selected.rule === "regimen.recurring-repeat" ? repeatEnd! : site.end;
       const hasPredecessor = segment(
         site.start,
         decision.selected.inheritFollowingDuration === true
@@ -1834,9 +1861,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             ? 'conjunction' : semanticConnectorKind(site),
           ...(site.complementCondition ? { complementCondition: site.complementCondition } : {}),
           ...(site.complementDayConstant ? { complementDayConstant: true } : {}),
-          range: { start: site.start, end: site.end } });
+          range: { start: site.start, end: connectorEnd } });
       }
-      start = site.end;
+      start = connectorEnd;
       inheritedAdministration = hasPredecessor && decision.selected.relation !== 'independent';
     }
   }
