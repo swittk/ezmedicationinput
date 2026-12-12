@@ -3546,7 +3546,8 @@ function firstExplicitOpening(
       const floor = calendarBoundaryDate(zone, Number(event.slice(0, 4)),
         event.length === 4 ? 1 : Number(event.slice(5)), 1, 0, 0, 0);
       if (!floor) return null;
-      earliestPartial = earlierDate(earliestPartial, floor);
+      earliestPartial = earlierDate(earliestPartial,
+        displacement ? new Date(floor.getTime() + displacement) : floor);
       continue;
     }
     if (event.length < 10 || !acceptDate && event.length === 10) return null;
@@ -3590,7 +3591,7 @@ function independentAppointmentOpening(
     return first ? { instant: new Date(occurrenceTime(first)), clinicalOpeningKnown: true } : null;
   }
   const first = firstExplicitOpening(events, zone, Math.min(0, displacement), false,
-    !displacement && !repeat?.anchors?.length && !repeat?.activityTiming?.length, visitFloor);
+    !repeat?.anchors?.length && !repeat?.activityTiming?.length, visitFloor);
   return first && clippedAt && first.instant < clippedAt ? null : first;
 }
 
@@ -7805,7 +7806,7 @@ function nextDueDosesSingle(
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
     const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter, requiresCompleteSupplyTiming(options), !!detail,
-      clockOrigins?.derived, (options as PhaseCountOptions).clockReview);
+      clockOrigins?.derived);
     const includesImmediate = arrayIncludes(whenCodes, TimingEvent.Immediate);
     if (includesImmediate) {
       const immediateOrder = orderedAt ? effectiveOrderedAt : null;
@@ -7985,16 +7986,21 @@ function recordedUseInWindow(
   }
   return last && { count, last };
 }
+function missingDaypart(repeat: CanonicalRecurrence, config: NextDueDoseConfig) {
+  if (repeat.anchors?.length !== 1 || !repeat.clocks?.length ||
+      repeat.frequency !== repeat.clocks.length + 1 || resolvedEventOffsetMinutes(repeat) !== undefined) return undefined;
+  const anchor = repeat.anchors[0];
+  return config.eventClock?.[anchor] || anchor === TimingEvent.Noon
+    ? undefined : DOSE_TARGET_DAYPART_CLOCK_RANGES.get(anchor);
+}
 /** A missing daypart cannot spend a count outside its civil hours.
  * Require a single local day with no offset transition. An actual clock,
  * a shifted event or an uncovered position keeps ordinary strict replay. */
 function historyExcludesDaypart(
   repeat: CanonicalRecurrence, config: NextDueDoseConfig, start: Date, end: Date, zone: string
 ): boolean {
-  if (repeat.anchors?.length !== 1 || !repeat.clocks?.length ||
-      repeat.frequency !== repeat.clocks.length + 1 || resolvedEventOffsetMinutes(repeat) !== undefined) return false;
-  const anchor = repeat.anchors[0], range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(anchor);
-  if (!range || config.eventClock?.[anchor]) return false;
+  const range = missingDaypart(repeat, config);
+  if (!range) return false;
   const first = getTimeParts(start, zone), last = getTimeParts(new Date(end.getTime() - 1), zone);
   if (first.year !== last.year || first.month !== last.month || first.day !== last.day ||
       calendarOffsetTransition(start, end, zone) !== undefined) return false;
@@ -9117,8 +9123,8 @@ function countScheduleEvents(
   const timeOfDayEntries = repeat.clocks ?? [];
   if (whenCodes.length > 0 || timeOfDayEntries.length > 0) {
     const cadenceAnchor = clockOrigin ?? resolveRepeatBoundsStart(repeat, timeZone) ?? orderedAt ?? from;
-    const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter,
-      true, false, undefined, clockReview);
+    const review = !!clockReview && reviewDailyPositions(repeat);
+    const expanded = resolveExplicitClockEntries(dosage, repeat, config, enforceDayFilter, true, review);
     if (arrayIncludes(whenCodes, TimingEvent.Immediate)) {
       const immediateSource = orderedAt ?? from;
       if (!orderedAt || orderedAt >= from) {
@@ -9147,10 +9153,11 @@ function countScheduleEvents(
       }
       if (count >= countLimit) return count;
       visitClockOccurrences(repeat, expanded, cadenceAnchor, from, orderedAt, to,
-        timeZone, hardLimit, dayFilter, enforceDayFilter, calendarDays, at => {
-          recordCandidate(at);
+        timeZone, hardLimit, dayFilter, enforceDayFilter, calendarDays, (at, origins) => {
+          if (recordCandidate(at) && review && origins && origins.length > 1) clockReview!.coincident = true;
           return count >= countLimit;
-        }, eligibleFrom, clockOrigin, undefined, undefined, countedActualTimes, !dosage.asNeeded);
+        }, eligibleFrom, clockOrigin, undefined, undefined, countedActualTimes, !dosage.asNeeded,
+        undefined, undefined, review);
       return count;
     }
   }
@@ -9548,14 +9555,15 @@ function measureRangedSchedule(
     repeat && (repeat.periodUnit === DurationUnit.Week || repeat.periodUnit === DurationUnit.Month ||
       repeat.periodUnit === DurationUnit.Year) && (repeat.frequency !== undefined || repeat.period !== undefined)
       ? { events: new Map(), periods: new Map() } : undefined;
-  const candidates = nextDueDoses(execution, {
+  const review = reviewDailyPositions(repeat) && !dosage.schedule?.explicitEvents?.length;
+  const candidates = scheduleDue(execution, {
     ...options, from: begin, orderedAt: origin, priorCount: undefined,
     deferredCalendarAllowances: calendarAllowances, countedActualTimes: countedActual,
     explicitEventStatus: eventStatus,
     priorDoseTimes: undefined, limit: 10000, quantityEstimation: true,
     evaluateCondition: options.evaluateCondition ?? (() => true),
-  } as PhaseCountOptions);
-  if (candidates.length === 10000 && Date.parse(candidates[9999]) < end.getTime())
+  } as PhaseCountOptions, review ? { owners: new Map() } : undefined);
+  if (candidates.length === 10000 && Date.parse(occurrenceTime(candidates[9999])) < end.getTime())
     throw new MedicationQuantityCalculationError("schedule-horizon-too-dense",
       "More than 10,000 administrations could occur in the requested supply window. Use a shorter calculation window.");
   // The clock owner also visits earlier opportunities in this same source
@@ -9565,14 +9573,15 @@ function measureRangedSchedule(
     const earlier: string[] = [];
     for (const at of calendarAllowances.events.keys())
       if (at < begin.getTime()) earlier.push(formatZonedIso(new Date(at), zone));
-    if (earlier.length) opportunities = earlier.concat(candidates);
+    if (earlier.length) opportunities = [...earlier, ...candidates];
   }
   const accepted: UncommittedCycleEvent[] = [];
   let provisionalFutureCount = 0;
   for (let index = 0; index < opportunities.length; index++) {
-    const iso = opportunities[index], at = Date.parse(iso);
+    const dose = opportunities[index], iso = occurrenceTime(dose), at = Date.parse(iso);
     if (countedActual?.has(at)) continue;
     const event: UncommittedCycleEvent = { at, iso, key: "range", member: dosage, quota, serial: index };
+    if (typeof dose !== "string") event.occurrence = dose;
     if (calendarAllowances) event.calendarAllowance = calendarAllowances.events.get(at);
     if (accept(event)) {
       accepted.push(event);
@@ -9585,6 +9594,7 @@ function measureRangedSchedule(
   let quantity = 0;
   const times: string[] = [];
   for (const event of selected) {
+    if (review) reviewCountedClock(options, event.occurrence);
     quantity += event.quantity ?? 0;
     times.push(event.iso);
   }
@@ -10378,25 +10388,33 @@ function calculateTotalUnitsSingle(
       schedule: { ...(dosage.schedule ?? {}), recurrence: boundedRepeat },
     };
     const maximumCandidates = 10000;
-    const scheduled = nextDueDoses(bounded, {
+    const review = reviewDailyPositions(repeat) && !dosage.schedule?.explicitEvents?.length;
+    const scheduled = scheduleDue(bounded, {
       ...options,
       quantityEstimation: true,
       from: countFrom,
       limit: maximumCandidates,
       orderedAt: effectiveOrderedAt ?? options.orderedAt,
       evaluateCondition: options.evaluateCondition ?? (() => true),
-    } as PhaseCountOptions);
+    } as PhaseCountOptions, review ? { owners: new Map() } : undefined);
     if (
       scheduled.length === maximumCandidates &&
-      Date.parse(scheduled[scheduled.length - 1]) < endDay.getTime()
+      Date.parse(occurrenceTime(scheduled[scheduled.length - 1])) < endDay.getTime()
     ) {
       throw new MedicationQuantityCalculationError(
         "schedule-horizon-too-dense",
         "More than 10,000 administrations could occur in the requested supply window. Use a shorter calculation window or a verified interval-count integration."
       );
     }
-    count = scheduled.filter((date) => Date.parse(date) < endDay.getTime()).length;
-    if (supplyAccounting?.acceptedTimes) selectedTimes = scheduled;
+    count = 0;
+    if (supplyAccounting?.acceptedTimes) selectedTimes = [];
+    for (const dose of scheduled) {
+      const stamp = occurrenceTime(dose);
+      if (Date.parse(stamp) >= endDay.getTime()) continue;
+      count++;
+      selectedTimes?.push(stamp);
+      if (review) reviewCountedClock(options, dose);
+    }
   } else {
     const recordedPriorCount = options.priorCount === undefined && repeatOccurrenceCap(repeat ?? {}) !== undefined
       ? recordedUseInWindow(options.priorDoseTimes, effectiveOrderedAt ?? boundsStart, countFrom)?.count : undefined;
@@ -10718,9 +10736,11 @@ function calculateChronologicalCourseUnits(
   memberTotals?: Map<string, SupplyEntry>
 ): SupplyEntry {
       const clippedSupply = queryStart < queryEnd ? clippedSupplyTracker(course) : undefined;
+      const review = course.stages.some(stage => stage.administrations.some(member =>
+        reviewDailyPositions(member.schedule?.recurrence)));
       const events=chronologicalRepeatedEvents(course,{
         ...options,from:queryStart,orderedAt:anchor,limit:10000
-      },zone,queryEnd,Number.POSITIVE_INFINITY,options.context,lifetimeUsage,undefined,clippedSupply);
+      },zone,queryEnd,Number.POSITIVE_INFINITY,options.context,lifetimeUsage,review ? { owners: new Map() } : undefined,clippedSupply);
       // Each accepted cycle event is one clinical administration, even when
       // two cycles overlap at the exact same clock time. Keep its count,
       // not a deduplicated list of dates or a second scheduling projection.
@@ -10732,6 +10752,8 @@ function calculateChronologicalCourseUnits(
           byMember.set(event.key,group);
         }
         group.count++;
+        if (review && !event.member.schedule?.explicitEvents?.length && reviewDailyPositions(event.member.schedule?.recurrence))
+          reviewCountedClock(options, event.occurrence);
         if (event.quantity !== undefined) group.quantity = (group.quantity ?? 0) + event.quantity;
       }
       const entries: SupplyEntry[] = [];
@@ -11769,6 +11791,19 @@ function singleQualifiedClock(
   if (capture) entry.origins!.unshift(timingAnchorOrigin(anchor));
   return entry;
 }
+/** Reuse the occurrence's distinct origins. A selector alone is not a
+ * counted dose: the window, guards and any shared ledger must admit it. */
+function reviewDailyPositions(repeat?: CanonicalRecurrence): boolean {
+  if (!repeat?.anchors?.length || repeat.period !== 1 || repeat.periodUnit !== DurationUnit.Day ||
+      repeat.frequencyMax || repeat.periodMax || repeatOccurrenceCap(repeat) === 1) return false;
+  const positions = repeat.anchors.length + (repeat.clocks?.length ?? 0);
+  return positions > 1 && repeat.frequency === positions;
+}
+function reviewCountedClock(options: NextDueDoseOptions, occurrence?: Occurrence): void {
+  const review = (options as PhaseCountOptions).clockReview;
+  if (review && occurrence && typeof occurrence !== "string" && (occurrence.origins?.length ?? 0) > 1)
+    review.coincident = true;
+}
 function incompleteDailyPositions(): never {
   throw new MedicationQuantityCalculationError("timing-required",
     "The known times do not cover the prescribed daily frequency. Resolve the remaining times before calculating supply.");
@@ -11780,8 +11815,7 @@ function resolveExplicitClockEntries(
   config: NextDueDoseConfig,
   dayFiltered: boolean,
   requireComplete = true,
-  capture = false, derived?: ClockOrigins,
-  clockReview?: PhaseCountOptions["clockReview"]
+  capture = false, derived?: ClockOrigins
 ): ClockEntry[] {
   const when = repeat.anchors ?? [],
     clocks = repeat.clocks ?? [];
@@ -11817,17 +11851,6 @@ function resolveExplicitClockEntries(
     throw new MedicationQuantityCalculationError("timing-required",
       "The daily administration count exceeds the available times at the named meal. Retain the authored count and meal, and resolve the remaining administration times before execution.");
   const selected = selectDailyMealClockEntries(repeat, entries);
-  // The daily visitor merges a coincident event and clock. If that loses
-  // a prescribed position, keep the known subtotal and flag it for review.
-  if (clockReview && independent && clocks.length && when.length && frequency === selected.length &&
-      repeatOccurrenceCap(repeat) !== 1 && !repeat.frequencyMax && !repeat.periodMax) {
-    for (let i = 1; i < selected.length; i++) {
-      if (selected[i].dayShift === selected[i - 1].dayShift && selected[i].time === selected[i - 1].time) {
-        clockReview.coincident = true;
-        break;
-      }
-    }
-  }
   // Count authored positions before merging equal times. A generic meal
   // can resolve to more than one time, and a one-dose cap ends the course.
   if (independent && selected.length && frequency > positions && frequency > selected.length &&
@@ -11930,8 +11953,17 @@ function successorIntervalStart(
     const eventDays = hasRecurringAnchors
       ? new Set((repeat.dayOfWeek ?? []).map(day => day.toLowerCase())) : undefined;
     const eventConfig = eventDays ? resolveExecutionConfig(options ?? {}, zone) : undefined;
+    // A missing daypart need not locate a dose between completion and
+    // the first known clock. Prove the whole gap before using that clock
+    // as the duration origin. Supply still needs every prescribed position.
+    const probeDaypart = eventConfig && repeat.period === 1 && repeat.periodUnit === DurationUnit.Day &&
+      missingDaypart(repeat, eventConfig);
     const eventEntries = eventDays && eventConfig
-      ? resolveExplicitClockEntries(dosage, repeat, eventConfig, eventDays.size > 0) : undefined;
+      ? resolveExplicitClockEntries(dosage, repeat, eventConfig, eventDays.size > 0, !probeDaypart) : undefined;
+    const checkOpening = (first?: Date) => {
+      if (probeDaypart && (!first || !historyExcludesDaypart(repeat, eventConfig!, nominalPredecessor, first, zone)))
+        incompleteDailyPositions();
+    };
     if (eventEntries && canFallbackToCadence(repeat, eventEntries, eventDays!.size > 0))
       return { recurrenceOrigin: fallback, eligibleFrom: fallback };
     // Event offsets retain their existing source-day grid. The first actual
@@ -11963,6 +11995,7 @@ function successorIntervalStart(
             first = at;
             return true;
           }, from, clockOrigin);
+        checkOpening(first);
         if (first) return {
           recurrenceOrigin: new Date(first.getTime()),
           clockOrigin,
@@ -11999,6 +12032,7 @@ function successorIntervalStart(
       excludedDates: dosage.excludedDates, excludedWeekdays: dosage.excludedWeekdays,
       additionalInstructions: dosage.additionalInstructions, schedule: candidateSchedule,
     }, candidateOptions)[0];
+    if (probeDaypart) checkOpening(first ? new Date(Date.parse(first) - displacement) : undefined);
     // Keep the actual opening distinct from the nominal cadence origin;
     // the caller displaces only the latter and its duration fence.
     if (first) {

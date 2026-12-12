@@ -3901,6 +3901,52 @@ describe("FULL6302684421 appointment, restart and clock ownership", () => {
     }
   });
 
+  it("keeps an independent delayed January visit before a partial February event", () => {
+    for (const delayMinutes of [30, -30]) {
+      const visit: Member = { ...tablet(2), delayMinutes, schedule: {
+        explicitEvents: ["2027-02", "2027-01-04T09:00:00Z"]
+      } };
+      for (const input of forms({ kind: "course", stages: [
+        { administrations: [induction(false)] }, { administrations: [visit] }
+      ] })) {
+        verify(input, utc, [["2027-01-02T08:00:00+00:00", 1],
+          [delayMinutes > 0 ? "2027-01-04T09:30:00+00:00" : "2027-01-04T08:30:00+00:00", 2]], 3, 3);
+        verify(input, { ...utc, from: "2027-02-01T00:00:00Z" }, [], 1, "timing-required");
+      }
+    }
+  });
+
+  it("opens the successor at a known post-completion clock only if a missing slot cannot come first", () => {
+    for (const anchor of [Q628Event.Morning, Q628Event.Evening]) {
+      const first: Member = { ...tablet(1), schedule: { recurrence: { ...daily, clocks: ["20:00:00"], count: 1 } } };
+      const next: Member = { ...tablet(2), schedule: { recurrence: { ...daily, frequency: 2,
+        anchors: [anchor], clocks: ["22:00:00"], courseLength: { value: 2, unit: "d" } } } };
+      for (const input of forms({ kind: "course", stages: [{ administrations: [first] }, { administrations: [next] }] })) {
+        if (anchor === Q628Event.Morning) verify(input, utc, [
+          ["2027-01-02T20:00:00+00:00", 1], ["2027-01-02T22:00:00+00:00", 2], ["2027-01-03T22:00:00+00:00", 2]
+        ], 2, "timing-required");
+        else expect(() => nextDueDoses(input, utc)).toThrowError(expect.objectContaining({ code: "timing-required" }));
+      }
+    }
+  });
+
+  it("reports merged daily positions only when the window includes the accepted dose", () => {
+    for (const anchors of [[Q628Event.Breakfast, Q628Event["After Breakfast"]], [Q628Event.Dinner]]) {
+      const dose: Member = { ...tablet(1), schedule: { recurrence: { ...daily, frequency: 2, anchors,
+        ...(anchors.length === 1 ? { clocks: ["22:00:00"] } : {}) } } };
+      for (const input of forms({ kind: "course", stages: [{ administrations: [dose] }] })) {
+        const options = { ...utc, dosage: input, eventClock: { CM: "08:00", PCM: "08:00", CV: "22:00" } };
+        const all = calculateTotalUnits({ ...options, durationValue: 1, durationUnit: day });
+        expect(all.totalUnits).toBe(1);
+        expect(all.explanation).toContain("Review the clocks");
+        const empty = calculateTotalUnits({ ...options, from: "2027-01-02T10:00:00Z", durationValue: 1,
+          durationUnit: FhirPeriodUnit.Hour });
+        expect(empty.totalUnits).toBe(0);
+        expect(empty.explanation ?? "").not.toContain("Review the clocks");
+      }
+    }
+  });
+
   it("I05 keeps the evening dose after a noon order without inventing a morning time", () => {
     const dose: Member = { ...tablet(1), schedule: { recurrence: {
       ...daily, frequency: 2, count: 2, anchors: [Q628Event.Morning], clocks: ["20:00:00"]
