@@ -173,6 +173,7 @@ export function registerAdviceLocaleAdapter(adapter: AdviceLocaleAdapter): void 
         }
       }
     };
+    if (stockAspectLexicons.has(features)) stockAspectLexicons.add(medicationConditions);
   }
   ADAPTERS.set(locale, { ...adapter, locale,
     medicationConditions,
@@ -245,6 +246,18 @@ const MENSTRUAL_CYCLE_CUE = new RegExp(MENSTRUAL_CYCLE_NAME, "iu");
 const CYCLE_ORDINAL_START = /^(?:starting\b|from\b|เริ่ม|ตั้งแต่)/iu;
 const CYCLE_DAY_FRAME = `(?:(${CYCLE_NAMED_DAY_LEAD})|${CYCLE_WORDS.dayLead})(${CYCLE_DAY_LIST})(?:\\s+(?:of\\s+)?${CYCLE_WORDS.periodLead}(\\d{1,3})\\s*[-–]?\\s*${CYCLE_WORDS.periodUnit}(?:\\s+cycles?\\b)?)?(\\s+of\\s+(?:the\\s+)?${CYCLE_WORDS.name}|\\s*ของ\\s*รอบ(?:ประจำ)?เดือน)?`;
 const CYCLE_TREATMENT_MAXIMUM_FRAME = String.raw`(?:\b(?:do\s+not\s+(?:take|use)\s+(?:for\s+)?(?:more\s+than|longer\s+than)|(?:for\s+)?(?:no\s+more\s+than|at\s+most|maximum(?:\s+of)?))\s+|(?:ห้าม(?:รับประทาน|กิน|ใช้)(?:ยา)?\s*เกิน|ไม่\s*เกิน|สูงสุด)\s*)(\d{1,3})\s*(?:days?\s+(?:per|in\s+each)\s+(?:(?:the|a)\s+)?|วัน\s*(?:ต่อ|ในแต่ละ)\s*)(${MENSTRUAL_CYCLE_NAME})`;
+
+// Track the lexical capability separately from the exposed advice
+// receiver. Only a lexicon with the stock predicate morphology inherits it.
+const stockAspectLexicons = new WeakSet<MedicationConditionLexicalFeatures>();
+export function sharedStateName(
+  lexicon: MedicationConditionLexicalFeatures, subject: string, suffix: string
+): string {
+  if (!stockAspectLexicons.has(lexicon)) return subject + suffix;
+  const plural = /\b(?:[a-z]*aches|pains|cramps|chills|spasms|palpitations|stools|eyes|breasts|symptoms|pimples|breakouts|hives|sores|blisters|ulcers|ha?emorrhoids|piles)$/iu.test(subject);
+  return subject + suffix.replace(/^ (persist|continue|remain|worsen|get)s?\b/iu,
+    (_, verb) => " " + verb + (plural ? "" : "s"));
+}
 
 // A constrained predicate can only match where its lexical head matches.
 // Record the actual compiled expressions so a provider replacing either
@@ -338,11 +351,6 @@ const CIRCUMSTANTIAL_GUARD_LEAD = new RegExp(
     comparisonOperator: new RegExp(OPERATOR, "giu"),
     stateLeads: STATE_LEADS,
     registeredStateLeads: REGISTERED_STATE_LEADS,
-    sharedAspectName(subject, suffix) {
-      const plural = /\b(?:[a-z]*aches|pains|cramps|chills|spasms|palpitations|stools|eyes|breasts|symptoms|pimples|breakouts|hives|sores|blisters|ulcers|ha?emorrhoids|piles)$/iu.test(subject);
-      return subject + suffix.replace(/^ (persist|continue|remain|worsen|get)s?\b/iu,
-        (_, verb) => " " + verb + (plural ? "" : "s"));
-    },
     measurementCopula: MEASUREMENT_COPULA,
     stateNoise: STATE_NOISE,
     approvalPredicate: APPROVAL_PREDICATE,
@@ -508,6 +516,7 @@ const TH_ADAPTER: AdviceLocaleAdapter = {
 };
 
 for (const adapter of [EN_ADAPTER, TH_ADAPTER]) {
+  stockAspectLexicons.add(adapter.medicationConditions!);
   STOCK_WORDING_ADAPTERS.set(adapter.locale, adapter);
   registerAdviceLocaleAdapter(adapter);
 }

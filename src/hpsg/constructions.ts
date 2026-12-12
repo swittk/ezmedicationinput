@@ -1,3 +1,4 @@
+import { sharedStateName } from "../advice-locale-adapter";
 import { governedActionComplement } from "./action-complements";
 import { clockAlternativeOwner, selectedActionOrigin } from "./action-binding";
 import { getInstructionActionLocaleAdapter, realizeMedicationMeasurement } from "../instruction-action-locale-adapter";
@@ -1464,10 +1465,10 @@ function shareGuardClosingAspect(expression: HpsgGuardExpression, lexicon: Medic
       // also need singular agreement on the closing daughter itself.
       const suffix = selection.closingAspectSuffix.replace(/\s+/gu, " ");
       const stateSuffix = suffix.toLowerCase();
-      if (trailingNominalStart < index && lexicon.sharedAspectName && selection.condition.aspect &&
+      if (trailingNominalStart < index && selection.condition.aspect &&
           member.kind === "predicate" && member.value.kind === "state" && member.value.name.endsWith(stateSuffix)) {
         const subject = member.value.name.slice(0, -stateSuffix.length);
-        const name = lexicon.sharedAspectName(subject, suffix).toLowerCase();
+        const name = sharedStateName(lexicon, subject, suffix).toLowerCase();
         if (name !== member.value.name) {
           parts[index] = { ...member, value: { ...member.value, name } };
           changed = true;
@@ -1480,8 +1481,7 @@ function shareGuardClosingAspect(expression: HpsgGuardExpression, lexicon: Medic
         // as its wording. Raw predicate text and source extents stay authored.
         parts[prior] = { ...nominal,
           value: nominal.value.kind === "state" ? { ...nominal.value,
-            name: (lexicon.sharedAspectName?.(nominal.value.name, suffix) ??
-              nominal.value.name + suffix).toLowerCase() } : nominal.value,
+            name: sharedStateName(lexicon, nominal.value.name, suffix).toLowerCase() } : nominal.value,
           instruction: { ...nominal.instruction,
             condition: withInstructionConditionAspect(nominal.instruction.condition, selection.closingAspect) } };
         changed = true;
