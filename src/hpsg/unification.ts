@@ -10558,8 +10558,10 @@ export function combineSigns(
       !requiresConditionSelection(prepared.selectedLeft, prepared.selectedRight) &&
       excludesAdministrationHead(prepared.selectedLeft) && excludesAdministrationHead(prepared.selectedRight) &&
       canPlanNativeUnification(context)) return undefined;
-  if (requiredHead === "preparation-use" && ordinary && !prepared.hasPreparation &&
-      lacksPreparedAdministration(prepared.selectedLeft, prepared.selectedRight)) return undefined;
+  // Action coordination discharges the markers before the same unification.
+  // It cannot supply a missing administration to the sole preparation Amount.
+  if (requiredHead === "preparation-use" && (ordinary || operation === "coordinate-actions") &&
+      !prepared.hasPreparation && lacksPreparedAdministration(prepared.selectedLeft, prepared.selectedRight)) return undefined;
   if (ordinary && fixedWeekdayPositionConflict(prepared.selectedLeft, prepared.selectedRight) &&
       canPlanNativeUnification(context)) return undefined;
   if (acceptMother?.retained && !projectClosedProgram) {
