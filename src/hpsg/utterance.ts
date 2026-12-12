@@ -5822,6 +5822,55 @@ function deferredWeekdayTarget(
   return !!(target.clockRanges?.length || target.timeOfDay?.length);
 }
 
+/** A conditional warning bound to a non-final position does not
+ * introduce another administration for its untimed preparation. */
+function preparedWeekdayPosition(left: HpsgUtteranceMember, right: HpsgUtteranceMember): boolean {
+  const target = left.synsem.cont.clinicalAdjunct?.conditionTarget;
+  if (!target?.condition || !target.excludedWeekdays?.length) return false;
+  const a = left.synsem.head, b = right.synsem.head, x = a.dose?.actionBinding, y = b.dose?.actionBinding;
+  return !!x && !!y && x.argument === y.argument && left.phase === right.phase &&
+    !left.choice && !right.choice && !left.allowance && !right.allowance &&
+    a.schedule?.when?.length === 1 && b.schedule?.when?.length === 1 &&
+    selectedActionOrigin(x.frame) === selectedActionOrigin(y.frame);
+}
+
+/** One Amount can expose separate Event positions before or during
+ * calendar refinement. Keep the weekday condition deferred on its
+ * unique named position, even when it precedes the adjacent member. */
+function sharedWeekdayPosition(
+  value: HpsgUtterance, edge: number, target: SelectedCalendarTarget, adjunct: HpsgSynsem
+): number | undefined {
+  const { members, pending } = value;
+  if (!edge || pending && (pending.kind !== "independent" || !pending.implicit || pending.condition) ||
+      adjunct.valence.instructionActions?.length !== 1) return undefined;
+  let from = 0;
+  for (const link of value.links) if (link.kind === "independent") from = link.to;
+  if (from >= edge) return undefined;
+  const days = target.excludedWeekdays, positions = target.when;
+  const scopes = adjunct.cont.scopedAdministrations;
+  const owner = members[edge], amount = owner.synsem.head.dose?.actionBinding;
+  if (!amount || !days?.length || !positions?.length || target.excludedDates?.length ||
+      target.dose || target.site || target.durationBounded || target.quantifier || target.members ||
+      target.timeOfDay?.length || !singleClockTargetDomain(target) && (positions.length !== 1 || target.clockRanges?.length) ||
+      scopes?.length !== 1 || scopes[0].condition.boundWithholdingActions?.length !== 1) return undefined;
+  let match: number | undefined;
+  for (let i = from; i <= edge; i++) {
+    const item = members[i], head = item.synsem.head, selected = head.dose?.actionBinding, schedule = head.schedule;
+    if (item.phase !== owner.phase || item.choice || item.allowance || !selected ||
+        selected.argument !== amount.argument || selectedActionOrigin(selected.frame) !== selectedActionOrigin(amount.frame) ||
+        !schedule?.dayOfWeek?.length || !schedule.when?.length || schedule.timeOfDay?.length ||
+        schedule.eventAlternatives?.length || schedule.activityTiming?.length ||
+        schedule.offset !== undefined || schedule.offsetMin !== undefined || schedule.offsetMax !== undefined) return undefined;
+    if (!schedule.dayOfWeek.some(day => days.indexOf(day) >= 0) ||
+        !schedule.when.some(position => positions.indexOf(position) >= 0)) continue;
+    if (match !== undefined || schedule.when.length !== 1 ||
+        !eventCalendarTargetMatches(target, item, false) ||
+        !schedule.dayOfWeek.some(day => days.indexOf(day) < 0)) return undefined;
+    match = i;
+  }
+  return match !== edge ? match : undefined;
+}
+
 function disjointChoiceWeekdays(target: SelectedCalendarTarget, member: HpsgUtteranceMember): boolean {
   const days = member.choice && member.synsem.head.schedule?.dayOfWeek;
   return !!(days?.length && target.excludedWeekdays?.length &&
@@ -8390,6 +8439,12 @@ function composeUtteranceDaughters(
       const selected = selectMeasuredRepeat(members[members.length - 1], current, context);
       if (selected !== current) { current = selected; refined = true; }
     }
+    if (completeSource && link && !link.condition && index > 0 &&
+        current.synsem.head.dose?.actionBinding && preparedWeekdayPosition(sourceMembers[index - 1], current)) {
+      for (const action of sourceMembers[index - 1].synsem.valence.instructionActions ?? [])
+        if (untimedProcedureStep(action) && current.synsem.valence.instructionActions?.some(other =>
+            selectedActionOrigin(action) === selectedActionOrigin(other))) return undefined;
+    }
     const prior = link && adjacent[link.from];
     const fused = members.length && link
       ? composeProcedureMembers(members[members.length - 1], current, link, context, procedureIndexes, completeSource,
@@ -8401,6 +8456,12 @@ function composeUtteranceDaughters(
         fuseRepeatedQualifierMembers(members[members.length - 1], current, link, context) ??
         fuseReferencedMembers(members[members.length - 1], current, link, context) ??
         fuseTimedMembers(members[members.length - 1], current, link, context, completeSource) : undefined;
+    if (!fused && completeSource && link?.kind === "independent" && link.implicit && !link.condition &&
+        members.length && index + 1 < sourceMembers.length &&
+        preparedWeekdayPosition(current, sourceMembers[index + 1])) {
+      const prior = members[members.length - 1].synsem, local = prior.valence.site?.actionOwner;
+      if (local && closedDirectProcedure(prior, true) && untimedProcedureStep(local)) return undefined;
+    }
     if (fused) {
       members[members.length - 1] = fused;
       changed = true;
@@ -12144,7 +12205,10 @@ function extend(
   const distinctEvent = event?.timing && edge > 0 && !anatomical && !targets &&
     separateRecipientEvent(value.members[edge - 1], value.members[edge], event, adjunct);
   const preparation = headSide === "right" && !!value.members[0].choice && preparationForChoice(adjunct, value);
-  const distribute = preparation || !!continuation || patternHead || patternRoute || Boolean(mealRelation) || course ||
+  const earlier = headSide === "left" && !continuation && conditionalTargets?.length === 1 &&
+    eventTargets?.length === 1 && conditionalTargets[0] === eventTargets[0] && conditionalTargets[0].excludedWeekdays?.length
+    ? sharedWeekdayPosition(value, edge, conditionalTargets[0], adjunct.synsem) : undefined;
+  const distribute = earlier !== undefined || preparation || !!continuation || patternHead || patternRoute || Boolean(mealRelation) || course ||
     !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase);
   // The pending conjunct retains its actual Clock while the shared head and
   // any later cadence are still outside this daughter.
@@ -12155,7 +12219,7 @@ function extend(
   // Keep the selected withholding daughter until its whole recipient
   // domain is known. An unmatched nominal Amount can still be proved
   // incompatible at closure without discarding the warning.
-  const entirePhrase = preparation || guarded && !!conditional || cadence || !!continuation || adjunct.type === "utterance-adjunct-phrase" ||
+  const entirePhrase = earlier !== undefined || preparation || guarded && !!conditional || cadence || !!continuation || adjunct.type === "utterance-adjunct-phrase" ||
     headSide === "right" && Boolean(adjunct.synsem.valence.instructionCondition?.predicate);
   // A preposed calendar modifier belongs to its actual adjacent Amount.
   // Shared Times can retain that owner; a new authored Amount opens a new scope.
@@ -12225,6 +12289,10 @@ function extend(
         deferredPosition = false;
       }
     } else deferredPosition = false;
+  }
+  if (earlier !== undefined && measuredOwner === undefined) {
+    measuredOwner = earlier;
+    deferredPosition = true;
   }
   if (measuredOwner !== undefined) domainStart = domainEnd = measuredOwner;
   let targetHasBoth = false;
