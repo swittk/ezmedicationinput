@@ -17,6 +17,13 @@ const retake = { code: "retry", display: "Retake", semanticClass: "repeat", proc
   realizer: "relation-duration" as const, acceptsAmount: true, definesDose: false };
 
 it.each([
+  // A count alone can begin a frequency. Its registered noun
+  // still closes the Object before a medication can take that time.
+  [lead + "repeat ", "2", "every morning at 08:00", true],
+  [lead + "retake ", "2", "every night at 22:00", true],
+  [lead + "repeat ", "3", "every Monday", true],
+  [lead + "repeat ", "2", "every 6 hours", true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "2", "ทุกเช้า", true],
   [lead + "repeat ", "2 tablets", "every Monday", false],
   [lead + "repeat ", "2 tablets", "every Monday and Friday", false],
   [lead + "retake ", "2 tablets", "every Monday", false],
