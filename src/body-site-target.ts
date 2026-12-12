@@ -4,7 +4,7 @@ import { getPrimitiveTranslation } from "./fhir-translations";
 import { providerReads, providerRevision } from "./native-callbacks";
 import type { InstructionActionLocaleAdapter } from "./instruction-action-locale-adapter";
 import { composeBodySiteNominalModifiers, lookupBodySiteDefinition, resolveBodySitePhrase, type ResolvedBodySitePhrase } from "./body-site-grammar";
-import { bilateralBodySiteSourceBaseText, bodySiteTextWithLaterality, getBodySiteText } from "./body-site-lookup";
+import { bilateralBodySiteSourceBaseText, bodySiteTextWithLaterality, getBodySiteText, registeredBodySiteCoding } from "./body-site-lookup";
 import { BODY_SITE_LATERALITIES, DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, splitBodySiteLaterality } from "./maps";
 import { codingSystemWithSnomedDefault, SNOMED_SYSTEM, SNOMED_CT_BILATERAL_QUALIFIER_CODE, SNOMED_CT_LEFT_QUALIFIER_CODE, SNOMED_CT_RIGHT_QUALIFIER_CODE } from "./snomed";
 import { buildSnomedBodySiteLateralityPostcoordinationCode, parseSnomedBodySiteLateralityPostcoordinationCode } from "./snomed-postcoordination";
@@ -305,15 +305,42 @@ function uncodedLateralSiteHead(
   return lookupBodySiteDefinition(configured, side.baseText) ? undefined : side.baseText;
 }
 
+/** An exact configured coding can still select a registered nominal.
+ * Match both the authored request and the resolved coding. Neither a
+ * provider label nor an unrelated anatomical code can supply this head. */
+function locallyCodedSite(
+  site: LateralSiteSource, configured?: Record<string, BodySiteDefinition>
+): BodySiteDefinition | undefined {
+  const request = site.lookupRequest, coding = site.coding;
+  if (!configured || !coding?.code || !site.text || site.source !== "text" || site.administrationTargetCount ||
+      !request || request.isProbe || request.nominalModifiers?.length) return undefined;
+  const stock = DEFAULT_BODY_SITE_SNOMED[request.canonical];
+  if (!stock || DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(site.text)] !== stock ||
+      normalizeBodySiteKey(request.text) !== request.canonical) return undefined;
+  const system = codingSystemWithSnomedDefault(coding);
+  const local = lookupBodySiteDefinition(configured, request.canonical);
+  if (!system || local?.coding?.code !== coding.code || codingSystemWithSnomedDefault(local.coding) !== system ||
+      local.routeHint && local.routeHint !== stock.routeHint ||
+      registeredBodySiteCoding({ system, code: coding.code })) return undefined;
+  return stock;
+}
+
 /** A coordinated lateral daughter inherits the already selected anatomical head.
  * Only registered plain unilateral anatomy supplies a target; source stays local. */
 export function lateralBodySiteDefinition(
   site: LateralSiteSource, lateralityCode: string, configured?: Record<string, BodySiteDefinition>
 ): BodySiteDefinition | undefined {
   if ((site.coding && site.spatialRelation) || site.restrictions?.length) return undefined;
-  const identity = bodySiteSelectionIdentity(site);
+  let identity = bodySiteSelectionIdentity(site);
+  const nominal = !identity && locallyCodedSite(site, configured);
+  if (nominal) {
+    identity = bodySiteSelectionIdentity(nominal);
+    if (identity?.lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE) return undefined;
+  }
   if (!identity) {
-    const head = uncodedLateralSiteHead(site, configured);
+    const head = nominal ? uncodedLateralSiteHead({ ...nominal, source: "text" })
+      : uncodedLateralSiteHead(site, configured);
+    if (nominal && head && lookupBodySiteDefinition(configured, head)) return undefined;
     if (!head || lateralityCode === SNOMED_CT_BILATERAL_QUALIFIER_CODE) return undefined;
     const side = BODY_SITE_LATERALITIES.find(entry => entry.code === lateralityCode);
     if (!side) return undefined;
@@ -323,7 +350,16 @@ export function lateralBodySiteDefinition(
       ? target : undefined;
   }
   const code = identity && UNILATERAL_SITE_CODES.get(identity.siteCode + "\0" + lateralityCode);
-  if (!code) return undefined;
+  if (!code) {
+    // A registered postcoordinated side can have a registered partner
+    // without an additional precoordinated equivalent.
+    const side = BODY_SITE_LATERALITIES.find(entry => entry.code === lateralityCode);
+    const selected = site.text && splitBodySiteLaterality(normalizeBodySiteKey(site.text));
+    if (!side || !selected || selected.lateralityCode !== identity.lateralityCode) return undefined;
+    const target = DEFAULT_BODY_SITE_SNOMED[side.textPrefix + " " + selected.baseText];
+    const other = target && bodySiteSelectionIdentity(target);
+    return other?.siteCode === identity.siteCode && other.lateralityCode === lateralityCode ? target : undefined;
+  }
   const coding = { system: SNOMED_SYSTEM, code };
   const text = getBodySiteText(coding);
   if (!text) return undefined;

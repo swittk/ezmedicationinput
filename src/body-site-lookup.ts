@@ -424,6 +424,14 @@ for (const source of DEFAULT_BODY_SITE_SNOMED_SOURCE) {
   }
 }
 
+/** A recognized coding already supplies its own anatomy. Testing this
+ * fact does not require realization or a provider lookup. */
+export function registeredBodySiteCoding(coding: BodySiteCode): boolean {
+  if (findBodySiteTextByCode(coding) !== undefined) return true;
+  const parts = parsedPostcoordinationForInput(coding);
+  return !!(parts.findingSite || parts.topographicalModifier || parts.laterality);
+}
+
 function findBodySiteTextByCode(
   coding: BodySiteCode,
   siteCodeMap?: Record<string, BodySiteDefinition>
