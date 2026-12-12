@@ -8941,6 +8941,12 @@ const UNIFY_ADJACENT: HpsgPhraseRule<HpsgClauseContext> = {
         const extent = ends[left.span.start];
         if (extent === undefined || !suffix[right.span.end] ||
             local && pendingLocalArgument(context, left, right)) return false;
+        // A selected Event can itself complete the preceding argument.
+        // Its guarded continuation may then attach before the Event joins
+        // the measured head. The next predicate cannot exclude that order.
+        if (right.synsem.cont.scopedAdministrations?.length && left.synsem.cont.eventSelections?.some(event =>
+            event.representation === "schedule" && event.source.start < extent && event.source.end >= extent))
+          return true;
         return extent <= left.tokens[0].sourceStart ||
           !(independentHeadBeyond(right, extent) || independentHeadBeyond(left, extent));
       };
