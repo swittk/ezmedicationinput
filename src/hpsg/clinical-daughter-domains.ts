@@ -203,6 +203,8 @@ interface Administration {
   link?: Boundary;
   time?: HpsgSign;
   programEnd?: number;
+  antecedent?: Administration;
+  openSite?: boolean;
   prn?: HpsgSign;
 }
 
@@ -233,7 +235,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   const { limit } = context;
   const members: Administration[] = [];
   let independentCadence = false, bounded: boolean | undefined, calendar: boolean | undefined;
-  let mixed = false;
+  let mixed = false, groupedCalendar = false;
   let at = begin, marker: HpsgSign | undefined, relation: Boundary | undefined;
   function opensMember(start: number): boolean {
     return !!starts[start]?.some(d => d.sign?.synsem.head.method || d.sign?.synsem.head.dose?.unit);
@@ -328,6 +330,11 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       } else if (valence.site) {
         if (site || !valence.site.range) return;
         site = true;
+        // The governor and the Site can each select a free marker.
+        // Leave these local readings live, even when other operands
+        // have already saturated all their dependencies.
+        if (unify && !dose && row.some(d => d.sign?.type === "connector-sign" && d.sign.span.end < actual!.span.end))
+          member.openSite = true;
       } else if (actual.type !== "connector-sign") {
         if (route || !head.route?.sourceRange) return;
         route = true;
@@ -384,13 +391,23 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
           const pending = unify.combine(context, actual, marker);
           const grouped = pending && unify.combine(context, pending, next);
           if (!grouped || !grouped.synsem.head.schedule?.dayOfWeek || grouped.synsem.cont.coordinationMarker) return;
+          groupedCalendar = true;
           actual = grouped;
           at = grouped.span.end;
         }
       }
       member.daughters.push(actual);
     }
-    if (!dose && !(site && member.owner) || !time) return;
+    // A bare alternative Day fills an omitted administration through
+    // the ordinary utterance rule. It must inherit the same Amount
+    // and full Time on the selected branch.
+    if (unify && !time && calendar && days && relation === "alternative" && member.daughters.length === 1 &&
+        member.daughters[0].synsem.head.schedule?.dayOfWeek) {
+      const previous = members[members.length - 1];
+      member.antecedent = previous.antecedent ?? previous;
+      if (!member.antecedent.daughters.some(d => d.synsem.head.dose?.unit)) return;
+      time = member.daughters[0];
+    } else if (!dose && !(site && member.owner) || !time) return;
     if (homograph) {
       const a = homograph.synsem.head.schedule!, b = time.synsem.head.schedule!;
       if (!a.frequency || !b.period || a.period === b.period && a.periodUnit === b.periodUnit &&
@@ -440,7 +457,26 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         (sign.span.end !== marker.span.end || sign.type !== "event-coordinator-sign")) return;
     at = marker.span.end;
   }
-  if (!relation) return;
+  if (!relation || mixed && members.some(m => m.antecedent)) return;
+  // Coordinating a Calendar calls for the actual governing Event on
+  // each parallel list, including the ones with just one Day. A free
+  // marker is still available to the agenda if the head cannot close.
+  if (groupedCalendar) for (const { daughters } of members) {
+    for (let i = 1; i < daughters.length; i++) {
+      const list = daughters[i], intro = daughters[i - 1];
+      if (!list.synsem.head.schedule?.dayOfWeek || intro.type !== "connector-sign") continue;
+      for (const { sign } of starts[intro.span.start] ?? []) {
+        const syntax = sign?.synsem.cont.eventSyntax;
+        if (!sign || sign.span.end !== intro.span.end || syntax?.kind !== "head" ||
+            syntax.heads.length !== 1 || syntax.heads[0].argumentRelation !== AdviceRelation.On) continue;
+        const marked = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, sign, list);
+        if (!marked?.synsem.head.schedule?.dayOfWeek) return;
+        daughters.splice(i - 1, 2, marked);
+        break;
+      }
+      break;
+    }
+  }
   const phases = relation === "independent" || relation === "sequence";
   if ((phases || relation === "adjacent") && at < limit) return;
   return { members, relation, mixed, end: at };
@@ -569,6 +605,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     const schedule = sign?.synsem.head.schedule;
     if (!closed && !targeted && sign && schedule && !schedule.duration) localEnd = Math.max(localEnd, sign.span.end);
   }
+  const competing = !!closed && members.some(m => m.openSite);
   const cells: (Administration | undefined)[] = [], tails: (Administration | undefined)[] = [];
   if (!closed) {
     const last = members[members.length - 1];
@@ -577,7 +614,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   }
   for (const member of members) {
     if (member.marker) tails[member.marker.span.start] = member;
-    if (closed) for (const d of member.daughters) cells[d.span.start] = member;
+    if (member.openSite) {
+      for (let i = member.start; i < member.end; i++) cells[i] = member;
+    } else if (closed) for (const d of member.daughters) cells[d.span.start] = member;
     else for (let i = member.start; i < member.end; i++) {
       if (starts[i]?.some(({ sign }) => sign && sign.span.end > member.end)) return;
       cells[i] = member;
@@ -616,8 +655,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     complete(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
       if (!closed) return;
       let root: HpsgSign | undefined;
-      const operands: HpsgSign[] | undefined = mixed ? [] : undefined;
+      const operands: HpsgSign[] | undefined = mixed || competing ? [] : undefined;
       for (const member of members) {
+        if (member.openSite) continue;
         let local: HpsgSign | undefined;
         for (const daughter of member.daughters) {
           local = local ? unify.combine(context, local, daughter) : daughter;
@@ -677,8 +717,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       // The coordinator can select a measured core before the rest
       // of its local attachments have arrived.
       if (!closed && tails[start] && stop >= member.time!.span.end && stop <= member.end) return true;
-      if (stop < member.end) return !domain.provisional && !!cells[start] && cells[stop] === member;
-      if (stop === member.end && !tails[start]) return !domain.provisional;
+      if (stop < member.end) return (!domain.provisional || !!member.openSite) && !!cells[start] && cells[stop] === member;
+      if (stop === member.end && !tails[start]) return !domain.provisional || !!member.openSite;
       if (start !== member.start && !tails[start]) return false;
       if (stop > end && targeted && start !== begin) return false;
       if (mixed && !width) return stop >= end || !!tails[stop];
@@ -689,7 +729,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (start === begin) {
         if (stop >= end) return true;
         return !!tails[stop] && (width ? stop <= member.programEnd! || tails[stop]?.link === "alternative" :
-          !domain.provisional);
+          !domain.provisional || competing);
       }
       if (width && member.link === "alternative")
         return stop >= end ? member.programEnd === end : !!tails[stop] && stop <= member.programEnd!;
@@ -697,7 +737,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     },
     admitsDaughters(left: HpsgSign, right: HpsgSign): boolean {
       const start = left.span.start, split = left.span.end;
-      if (!domain.provisional && (!completed(left) || !completed(right))) return false;
+      if ((!domain.provisional || competing) && (!completed(left) || !completed(right))) return false;
       if (start < begin) return split <= begin || split >= end;
       if (start >= end) return true;
       if (split >= end) return !targeted || start === begin;
@@ -709,8 +749,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       }
       const next = tails[split];
       if (next) return right.type === "utterance-coordination-tail" && right.span.end >= next.end &&
-        (!domain.provisional || mixed || left === domain.provisional.signs[0]);
-      if (domain.provisional) return false;
+        (!domain.provisional || mixed || competing || left === domain.provisional.signs[0]);
+      if (domain.provisional && !cells[start]?.openSite) return false;
       return right.span.end <= (cells[start]?.end ?? -1);
     },
     owns(root: HpsgSign): boolean {
@@ -737,6 +777,14 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
               link.sourceRange.end !== (range?.end ?? tokens[member.start].sourceStart)) return false;
         }
         if (!closed) return fills(member, selected.synsem);
+        const prior = member.antecedent;
+        if (prior) {
+          const previous = course.members[position - 1];
+          if (!previous.choice || !selected.choice || previous.choice.groupId !== selected.choice.groupId ||
+              previous.choice.branchId === selected.choice.branchId ||
+              !previous.synsem.head.dose || !equalStructuredValues(previous.synsem.head.dose, selected.synsem.head.dose) ||
+              !realizes(prior.time!.synsem, selected.synsem, prior.owner, true, true)) return false;
+        }
         const prn = selected.synsem.valence.prn;
         if (member.prn && !equalStructuredValues(member.prn.synsem.valence.prn?.sourceRange, prn?.sourceRange) ||
             !member.prn && prn?.sourceRange && prn.sourceRange.end > tokens[begin].sourceStart &&
