@@ -93,3 +93,9 @@ it("keeps a liquid dose separate from ingredients sharing a mass unit", () => {
   check("Take 2.5 mL of 400 / 57 mg / 5 mL" + twice, "400 / 57 mg / 5 mL", 2.5, "mL");
   check("รับประทาน 5 มิลลิลิตร (400/57 มก./5 มล.) วันละ 2 ครั้ง", "400/57 มก./5 มล.", 5, "mL");
 });
+
+it("keeps a dotted ingredient unit inside the full measured strength", () => {
+  check("รับประทาน 5 มล. (400/57 มก./5 มล.) วันละ 2 ครั้ง", "400/57 มก./5 มล.", 5, "mL");
+  check("รับประทาน 2.5 มิลลิลิตร ขนาด 125 มก./5 มล. วันละ 2 ครั้ง", "125 มก./5 มล.", 2.5, "mL");
+  check(thai + "ขนาด 400 มก./57 มก. วันละ 2 ครั้ง", "400 มก./57 มก.");
+});
