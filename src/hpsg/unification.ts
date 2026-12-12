@@ -2710,6 +2710,12 @@ function dependentRepeatAmount(
           action.args[0].role !== AdviceArgumentRole.Amount &&
           !(isIndicatedRepeatEvent(action.args[0]) && selectedProcedureAmount(action)))
         continue;
+      // The measured Immediate antecedent cannot take a recurrence
+      // beyond a second nominal. The Repeat must first discharge
+      // its local cadence, even across an explicit sequence edge.
+      if (synsem.head.schedule?.when?.[0] === EventTiming.Immediate &&
+          synsem.valence.temporal?.recurrenceRanges?.some(time => action.span.end <= time.start) &&
+          repeatCadenceNominal(action)) return undefined;
       // The PRN interpretation of a measured Repeat is a standalone
       // administration only. Its own predicate cannot license the earlier Dose.
       const indication = synsem.valence.prn?.sourceRange;

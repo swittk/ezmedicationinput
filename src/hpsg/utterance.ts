@@ -640,6 +640,9 @@ function prnSequenceFragment(sign: HpsgSign): boolean {
   if (s.cont.utterance || s.head.dose || s.valence.site || s.head.method?.headClass === "procedure" ||
       !(s.valence.prn?.enabled || condition?.prnReading?.enabled && !condition.clinicalGuard) ||
       procedureHeadsRecurrence(s)) return false;
+  // A timed nominal already fills the Repeat complement. The
+  // postposed PRN cannot itself request an inherited Amount.
+  if (s.valence.instructionActions?.some(timedNominalRepeat)) return false;
   return condition ? closed({ ...sign, synsem: { ...s,
     valence: { ...s.valence, instructionCondition: undefined } } }) : closed(sign);
 }
