@@ -2738,7 +2738,12 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   }
   const following = boundary > first ? outside : undefined;
   if (!procedure && !following) return;
-  const times = following && canPlanNativeUnification(context.deps) &&
+  // Registered providers retain the unrestricted chart. A connector
+  // that can also coordinate the two Actions needs the same signed
+  // Event evidence to resolve the final recipient in either chart.
+  const coordinating = following?.predicate.semanticClass === "withhold-administration" &&
+    link.synsem.cont.coordinationMarker?.coordination === "conjunction";
+  const times = following && (coordinating || canPlanNativeUnification(context.deps)) &&
     measuredEventComplements(context, starts, owner, first, boundary, following);
   const calendar = times && times.end < boundary && measuredWeekdayComplement(starts, times.end, boundary) ? times : undefined;
   const terminal = calendar && soleSequenceLink(starts[context.limit - 1]);
@@ -2821,8 +2826,9 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
   }
   // A direct procedure can be realized as a directive on the
   // measured member itself. It must close its own selected Site and
-  // indication before the actual implicit link. No medication row
-  // may borrow that indication, its Site or its frequency.
+  // any local indication before the actual implicit link. A
+  // procedure with no independent calendar can precede a whole
+  // partition of the same Amount without selecting each Time.
   function selectedInstruction(u: NonNullable<HpsgSynsem["cont"]["utterance"]>): boolean {
     const rows = u.members;
     if (!times || !following || procedure || indicated && indicated.owner !== owner || !rows.length) return false;
@@ -2836,8 +2842,11 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
           r.sourceRange.start === edge.start && r.sourceRange.end === edge.end)) return false;
     const site = step.args[0], manner = step.args[step.args.length - 1];
     if (site?.role !== AdviceArgumentRole.Site || site.relation || !site.span ||
-        site.span.end !== selectedActionOrigin(step).span.end || !site.conceptId && !site.coding?.code ||
-        manner?.role !== AdviceArgumentRole.Manner || !manner.span || manner.span.end !== step.span.end ||
+        site.span.end !== selectedActionOrigin(step).span.end || !site.conceptId && !site.coding?.code) return false;
+    const single = step.args.length === 1;
+    if (single) {
+      if (!localSite || selectedActionOrigin(step) !== localSite || rows.length < 2) return false;
+    } else if (manner?.role !== AdviceArgumentRole.Manner || !manner.span || manner.span.end !== step.span.end ||
         !ownsProcedureIndication(step, manner) ||
         indicated && (manner.span.start !== indicated.range.start || manner.span.end !== indicated.range.end) ||
         step.args.length !== 2 && !(step.args.length === 3 && step.args[1].role === AdviceArgumentRole.Time &&
@@ -2846,6 +2855,9 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     let found = false;
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i], b = row.synsem, binding = b.head.dose?.actionBinding;
+      if (single && (row.daughters?.length || b.head.schedule?.when?.length !== 1 ||
+          !b.head.schedule.dayOfWeek?.length || i && b.valence.instructionActions?.some(action =>
+            selectedActionOrigin(action) === localSite))) return false;
       if (i && (row.sourceRange.start !== source || b.valence.site || !u.links.some(link =>
           link.from === i - 1 && link.to === i && link.kind === "coordination" && link.implicit &&
           !link.condition && link.sourceRange.start === source && link.sourceRange.end === owner.span.end))) return false;
@@ -2879,14 +2891,20 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     site.locativeGovernor === nominal.relation && step.span.end === context.tokens[end - 1].sourceEnd &&
     selectedActionOwnsMethod(step, prior.synsem.head.method) ? selectedActionOrigin(step) : undefined;
   const complete = (locative || bare && site && calendar?.whole) && soleSequenceLink(starts[end]) === link;
-  const coordinated = bare && calendar && following?.predicate.semanticClass === "withhold-administration" &&
-    link.synsem.cont.coordinationMarker?.coordination === "conjunction";
+  const coordinated = bare && calendar && coordinating;
   // An adjectival projection can close the Site inside a complete
   // procedural instruction even without a direct Site sign.
   const instruction = bare && calendar?.whole && !site && starts[0]?.some(({ sign }) =>
     sign?.type === "instruction-sign" && sign.span.end === end &&
     sign.synsem.valence.instructionActions?.[0] === step);
-  let shared = calendar?.rejoin || coordinated || instruction ? bare : undefined;
+  // Keep both ways of closing an independent procedure. When
+  // separate positions take one measured Event, the implicit Then
+  // can attach the Site once to the first member. A rejoined
+  // position still admits the existing shared instruction.
+  const localSite = calendar && !calendar.whole && !calendar.rejoin && site &&
+    soleSequenceLink(starts[end]) === link && following?.predicate.semanticClass === "withhold-administration"
+      ? bare : undefined;
+  let shared = calendar?.rejoin || coordinated || instruction || localSite ? bare : undefined;
   const transfer = procedure && indicatedTransfer(context, starts, procedure);
   // A sequence marker can also express coordination. Do not
   // distribute a measured hold over an undosed procedure once
@@ -2904,7 +2922,14 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
     }
     return !held;
   }
+  function localInstruction(sign: HpsgSign): boolean {
+    const u = sign.synsem.cont.utterance;
+    return !!u && !u.pending && !u.mealPattern && u.members[1]?.sourceRange.start === source &&
+      selectedInstruction(u);
+  }
   return {
+    compareRoots: localSite ? (a: HpsgSign, b: HpsgSign) =>
+      Number(localInstruction(a)) - Number(localInstruction(b)) : undefined,
     broaden(rejected: HpsgSign): boolean {
       const group = rejected.synsem.cont.utterance;
       if (shared || !bare || !group) return false;
@@ -2979,7 +3004,8 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
               c.argument?.role === AdviceArgumentRole.Time && c.sourceRange.start >= procedure.span.end &&
               c.sourceRange.end === indicated.range.end && c.owner.args.indexOf(c.argument) >= 0));
       }
-      if (!shared || !u.members.length) return selectedInstruction(u);
+      if (!shared || !u.members.length || localSite && u.members[1]?.sourceRange.start === source)
+        return selectedInstruction(u);
       let found = false;
       for (let index = 0; index < u.members.length; index++) {
         const row = u.members[index], b = row.synsem, binding = b.head.dose?.actionBinding;
