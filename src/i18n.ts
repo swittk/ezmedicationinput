@@ -2581,13 +2581,17 @@ function formatLongThai(
   if (routePart) {
     segments.push(routePart);
   }
+  // A trailing spatial complement would read as the activity's own site.
+  const siteWithDose = !siteFirst && options?.sitePlacement !== "trailing" &&
+    clause.site?.spatialRelation && timingParts.activities.length > 0;
+  if (siteWithDose && sitePart) segments.push(pairedSiteAndDose ?? sitePart);
   appendLongAdministrationTiming(segments, timingParts);
   const technique = administrationTechniqueWordingThai(clause.administrationTechnique);
   if (technique) segments.push(technique.continuation);
   // Round-trip wording keeps the medication target before its PRN condition:
   // a following locative would instead become part of the parsed symptom.
-  const siteBeforePrn = siteFirst || options?.realizationMode === "roundtrip";
-  if (!siteFirst && siteBeforePrn && sitePart) segments.push(pairedSiteAndDose ?? sitePart);
+  const siteBeforePrn = siteFirst || siteWithDose || options?.realizationMode === "roundtrip";
+  if (!siteFirst && !siteWithDose && siteBeforePrn && sitePart) segments.push(pairedSiteAndDose ?? sitePart);
   const prnCanAttachToVerb = segments.length === 0;
   const prnCanAttachToGenericObject = Boolean(
     usesGenericMedicationObject && !explicitDosePart &&

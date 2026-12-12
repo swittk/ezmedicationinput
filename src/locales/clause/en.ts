@@ -1562,7 +1562,12 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     if (dosePart) {
       segments.push(dosePart);
     }
-    if (directSiteObject && sitePart) {
+    // An activity can take a locative of its own. Keep the selected
+    // spatial complement with the administration it qualifies.
+    const siteWithDose = directSiteObject || (
+      options?.sitePlacement !== "trailing" && clause.site?.spatialRelation && timingParts.activities.length > 0
+    );
+    if (siteWithDose && sitePart) {
       segments.push(sitePart);
     }
     if (routePart) {
@@ -1571,13 +1576,13 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     appendLongAdministrationTiming(segments, timingParts);
     const technique = administrationTechniqueWording(clause.administrationTechnique);
     if (technique) segments.push(technique.continuation);
-    if (roundTrip && sitePart && asNeededPart) {
+    if (roundTrip && !siteWithDose && sitePart && asNeededPart) {
       segments.push(sitePart);
     }
     if (asNeededPart) {
       segments.push(asNeededPart);
     }
-    if (sitePart && !directSiteObject && !(roundTrip && asNeededPart)) {
+    if (sitePart && !siteWithDose && !(roundTrip && asNeededPart)) {
       segments.push(sitePart);
     }
     body = segments.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
