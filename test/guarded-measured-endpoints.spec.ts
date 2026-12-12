@@ -1,3 +1,10 @@
+import { ParserState } from "../src/parser-state";
+import { tokenize } from "../src/parser";
+import { lexInput } from "../src/lexer/lex";
+import type { HpsgClauseContext } from "../src/hpsg/rule-context";
+import { prepareInstructionCandidates } from "../src/hpsg/procedural-context";
+import { doseLexicalRule, methodLexicalRule, selectedDoseArgumentBinding } from "../src/hpsg/rules/core-rules";
+import { proceduralActionLexicalRule } from "../src/hpsg/rules/instruction-rules";
 import { expect, it } from "vitest";
 import {
   calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses,
@@ -19,6 +26,37 @@ function views(text: string, locale = "th") {
   const full = toFhirR5Dosages(result.fhir, result.course);
   return [result.meta.canonical.course, result.fhir, result.fhirNext, full].map(value => JSON.parse(JSON.stringify(value)));
 }
+
+it.each([
+  ["กิน 3 เม็ดก่อนนอน", "จะดีขึ้นหรือกิน 3 เม็ด"],
+  ["กิน 2 เม็ดทุกเย็น", "จะดีขึ้นหรือกิน 2 เม็ดทุกเย็น"]
+])("keeps the competing Until extents bound to their own Method and Amount before choosing %s",
+  (next, longResult) => {
+    const source = morning + "หรือจนกว่าจะดีขึ้นหรือ" + next;
+    const options = { locale: "th" };
+    const tokens = tokenize(source, options);
+    const context: HpsgClauseContext = {
+      state: new ParserState(source, tokens), tokens, rawTokens: lexInput(source, options), options,
+      limit: tokens.length, dateSpans: [], clinicalCache: {},
+      deps: { sourceText: (start: number, end: number) => source.slice(start, end) } as HpsgClauseContext["deps"]
+    };
+    const index = (text: string) => tokens.findIndex(t => t.sourceStart === source.indexOf(text));
+    const methods = methodLexicalRule().match(context, index("กิน"));
+    const amounts = doseLexicalRule().match(context, index("1 เม็ด"));
+    const results = proceduralActionLexicalRule().match(context, index("จนกว่า"));
+    for (const text of ["จะดีขึ้น", longResult]) {
+      const result = results.find(s => s.synsem.valence.instructionActions?.some(a =>
+        a.args.some(arg => arg.role === "result" && arg.relation === "until" && arg.text === text)));
+      const action = result?.synsem.valence.instructionActions?.[0];
+      expect(action).toBeDefined();
+      expect(methods.some(s => s.synsem.valence.instructionActions?.[0] === action)).toBe(true);
+      const owner = prepareInstructionCandidates(context).actions.find(a => a.frame === action);
+      expect(owner).toBeDefined();
+      expect(amounts.some(s => selectedDoseArgumentBinding(context, s.synsem.head.dose,
+        s.tokens[0].sourceStart, s.tokens[s.tokens.length - 1].sourceEnd, s.span.start, owner
+      )?.actionBinding?.frame === action)).toBe(true);
+    }
+  });
 
 it.each([
   ["th", morning, "หรือจนกว่าจะดีขึ้น", evening],
@@ -89,3 +127,68 @@ it("keeps a separately authored amount even when equal to a predicate or duratio
     });
   }
 });
+
+it.each([
+  ["หรือกิน 3 เม็ดก่อนนอน", "HS", 3, false],
+  ["หรือกิน 2 เม็ดทุกเย็น", "EVE", 2, false],
+  ["หรือกิน 3 เม็ดก่อนนอน", "HS", 3, true]
+] as const)("keeps %s as a measured alternative after the Until result (%s, %i, separate guard %s)",
+  (other, anchor, amount, separate) => {
+    const criterion = "หรือจนกว่าจะดีขึ้น";
+    const text = morning + criterion + other + (separate ? "; " + evening : "");
+    for (const dosage of views(text)) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(separate ? 3 : 2);
+      const [first, second, independent] = rows;
+      expect(first).toMatchObject({
+        predicate: { kind: "measurement", name: "sbp", operation: "lt", value: 90 },
+        amounts: [{ quantity: { value: 1, unit: "tab" } }],
+        schedule: { recurrence: { anchors: ["MORN"], courseLength: { value: 7 } } },
+        phaseEnd: { anchor: "unresolved", description: criterion }
+      });
+      expect(second).toMatchObject({
+        predicate: { kind: "measurement", name: "sbp", operation: "lt", value: 90 },
+        amounts: [{ quantity: { value: amount, unit: "tab" } }],
+        schedule: { recurrence: { anchors: [anchor] } }
+      });
+      expect(second.phaseEnd).toBeUndefined();
+      expect(second.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(first.choice!.groupId).toEqual(second.choice!.groupId);
+      expect(first.choice!.branchId).not.toEqual(second.choice!.branchId);
+      if (separate) {
+        expect(independent).toMatchObject({
+          predicate: { kind: "measurement", operation: "lt", value: 60 },
+          amounts: [{ quantity: { value: 2, unit: "tab" } }],
+          schedule: { recurrence: { anchors: ["EVE"], courseLength: { value: 3 } } }
+        });
+        expect(independent.choice).toBeUndefined();
+      }
+      const clocks = { ...query.eventClock, HS: "22:00" };
+      const choice = second.choice!;
+      const selected = { ...query, eventClock: clocks, limit: separate ? 2 : 1,
+        alternativeChoices: { [choice.groupId]: choice.branchId } };
+      const due = nextDueDoses(dosage, selected);
+      expect(due).toEqual((separate ? ["18:00", "22:00"] : [anchor === "HS" ? "22:00" : "18:00"])
+        .map(time => "2027-01-04T" + time + ":00+00:00"));
+      expect(calculateTotalUnits({ ...selected, dosage }).totalUnits).toBe(amount + (separate ? 2 : 0));
+      expect(() => nextDueDoses(dosage, { ...selected,
+        alternativeChoices: { [choice.groupId]: first.choice!.branchId } })).toThrow(/RelativeTime/);
+    }
+  });
+
+it.each(["กิน 3 เม็ดได้", "กิน 3 เม็ดไม่ได้", "กินยา 3 เม็ดได้"])(
+  "retains a measured ability predicate in the unresolved endpoint (%s)", ability => {
+    const criterion = "หรือจนกว่าจะดีขึ้นหรือ" + ability;
+    for (const dosage of views(morning + criterion)) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        predicate: { kind: "measurement", operation: "lt", value: 90 },
+        amounts: [{ quantity: { value: 1, unit: "tab" } }],
+        phaseEnd: { anchor: "unresolved", description: criterion }
+      });
+      expect(rows[0].choice).toBeUndefined();
+      expect(() => nextDueDoses(dosage, query)).toThrow(/RelativeTime/);
+      expect(() => calculateTotalUnits({ ...query, dosage })).toThrow(/RelativeTime/);
+    }
+  });
