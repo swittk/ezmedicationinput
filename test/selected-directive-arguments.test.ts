@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, nextDueDosesDetailed, parseSig, toFhirR5Dosages } from "../src";
 
 function views(source: string) {
   const result = parseSig(source);
@@ -268,6 +268,45 @@ it.each([
       const query = { ...week, alternativeChoices: { [choice.groupId]: choice.branchId } };
       expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({ totalUnits: totals[index], unit: "mL" });
       expect(nextDueDoses(dosage, { ...query, limit: 2 })).toEqual(due[index].map(t => "2027-01-" + t + ":00+00:00"));
+    }
+  }
+});
+
+it.each([
+  ["Shake well. Pour 2 mL into the palm. Rub hands together, then apply to the wound", "mL", 2, false],
+  ["Shake well. Pour 2 mL into the palm. Rub hands together, then apply to the wound", "mL", 2, true],
+  ["Dissolve 1 tablet in water, then drink", "tab", 1, false]
+] as const)("keeps both weekday positions optional for %s with %s doses of %i and choice %s", (lead, unit, value, choice) => {
+  const source = lead + " in the morning on Monday " + (choice ? "or" : "and") + " at bedtime on Friday as needed.";
+  const from = "2027-01-04T00:00:00Z";
+  const week = { from, orderedAt: from, timeZone: "UTC", eventClock: { MORN: "08:00", HS: "22:00" },
+    durationValue: 7, durationUnit: FhirPeriodUnit.Day };
+  const times = ["2027-01-04T08:00:00+00:00", "2027-01-08T22:00:00+00:00"];
+  for (const view of views(source)) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    const members = [];
+    for (const stage of importCanonicalCourse(dosage).stages) members.push(...stage.administrations);
+    expect(members).toHaveLength(2);
+    expect(members.map(m => m.asNeeded)).toEqual([true, true]);
+    if (choice) {
+      expect(() => calculateTotalUnits({ ...week, dosage }))
+        .toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+      expect(members[0].choice?.groupId).toBe(members[1].choice?.groupId);
+      expect(members[0].choice?.branchId).not.toBe(members[1].choice?.branchId);
+    }
+    for (const [index, member] of members.entries()) {
+      expect(member.amounts?.[0].quantity).toMatchObject({ unit, value });
+      expect(member.syntax!.instructionGraph!.actions.map(a => a.predicate.lemma)).toEqual(
+        unit === "mL" ? ["shake", "pour", "rub", "apply"] : ["dissolve", "drink"]);
+      const branch = member.choice;
+      const query = { ...week, alternativeChoices: branch ? { [branch.groupId]: branch.branchId } : undefined };
+      const points = nextDueDosesDetailed(dosage, { ...query, limit: choice ? 1 : 2 });
+      expect(points.map(p => p.time)).toEqual(choice ? [times[index]] : times);
+      expect(points.every(p => p.asNeeded)).toBe(true);
+      expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({
+        totalUnits: choice ? value : value * 2, unit, quantityKind: "maximum"
+      });
+      if (!choice) break;
     }
   }
 });
