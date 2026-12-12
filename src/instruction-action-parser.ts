@@ -7918,6 +7918,22 @@ export function instructionActionLexicalCandidates(
           }
           if (!purpose) repeatNeed = index;
         }
+        // A measured administration can take a quantified position
+        // followed by an independent cadence. Close on the Amount so
+        // both temporal daughters select this same administration.
+        if (measured?.unit && measured.end === index && definition.definesDose && !dependentRepeat &&
+            !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+            EVERY_INTERVAL_TOKENS.has(lower)) {
+          const time = recurringEventAt(parts, index, end, sourceText, 0, options, true);
+          if (time && time.end < end) {
+            const bound = durationNominalAt(parts, time.end, end);
+            const next = bound?.synsem.head.schedule?.duration ? bound.span.end : time.end;
+            if (next < end && closedCadenceNominalEnd({ tokens: parts, options, limit: end }, next) !== undefined) {
+              end = index;
+              break;
+            }
+          }
+        }
         // A complete quantified Event selects its own time nominal.
         // An explicit indication follows that constituent, outside the
         // direct Object. An unregistered suffix still belongs to the Object.

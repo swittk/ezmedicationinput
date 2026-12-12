@@ -149,6 +149,16 @@ export function selectedProcedureAmount(frame: AdviceFrame): AdviceArgument | un
   return license && !license.dose && origin.args.indexOf(amount) >= 0 ? amount : undefined;
 }
 
+/** A lexical Dose only belongs to this selected Action if its
+ * actual Amount is still present after complement selection. */
+export function selectedActionDoseArgument(frame: AdviceFrame): AdviceArgument | undefined {
+  const dose = actionLexicalValences.get(selectedActionOrigin(frame))?.dose;
+  const binding = dose?.actionBinding;
+  if (!dose?.unit || dose.defaulted || dose.attachmentClass !== "administration" || !binding) return;
+  const amount = binding.argument;
+  if (amount.role === AdviceArgumentRole.Amount && frame.args.indexOf(amount) >= 0) return amount;
+}
+
 export function selectedActionOrigin(frame: AdviceFrame): AdviceFrame {
   return bindings.get(frame)?.origin ?? frame;
 }
