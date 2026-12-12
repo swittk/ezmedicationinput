@@ -7144,6 +7144,54 @@ function displacedMeasuredIndication(sign: HpsgSign,
   return false;
 }
 
+/** A plain postposed indication and recurrence belong to the selected
+ * terminal procedure, not to the earlier receiver of a transferred Amount.
+ * An explicit relation, distinct owners, identical Sites and exact local
+ * authored ranges make this a dependent procedural Time, not a new Dose. */
+const closedProcedureIndications = new WeakMap<HpsgUtteranceMember, HpsgUtteranceMember>();
+function closeProcedureIndication(member: HpsgUtteranceMember, context: HpsgClauseContext): HpsgUtteranceMember {
+  const prior = closedProcedureIndications.get(member);
+  if (prior) { context.clinicalCache.procedureIndication = true; return prior; }
+  const s = member.synsem, { dose, method, schedule } = s.head;
+  const { instructionActions: actions, prn, temporal } = s.valence;
+  const binding = dose?.actionBinding, amountOwner = binding?.administration, range = prn?.sourceRange;
+  const recurrence = temporal?.recurrenceRanges?.length === 1 ? temporal.recurrenceRanges[0] : undefined;
+  if (member.choice || member.allowance || !amountOwner || !binding?.preparation || !method ||
+      !selectedActionOwnsMethod(amountOwner, method) || !schedule || !range || !recurrence ||
+      !context.deps.sourceText || !temporal?.independentCadence || !prn?.enabled || prn.conditional ||
+      prn.reasonText || prn.reasons?.length || prn.lookupRequest || s.valence.instructionCondition ||
+      s.valence.instructionConditionAntecedents?.length || s.cont.scopedAdministrations?.length || s.cont.guard ||
+      range.end !== member.sourceRange.end || schedule.sourceRanges?.length !== 1 ||
+      schedule.sourceRanges[0].start !== recurrence.start || schedule.sourceRanges[0].end !== recurrence.end ||
+      Object.keys(schedule).some(key => key !== "sourceRanges" && key !== "attachmentClass" &&
+        !CADENCE.some(field => field === key))) return member;
+  const target = actions?.[actions.length - 1];
+  if (!target || target === amountOwner || target.span.end > recurrence.start || recurrence.end > range.start ||
+      context.deps.sourceText(target.span.end, recurrence.start).trim() ||
+      context.deps.sourceText(recurrence.end, range.start).trim() || !sameProcedureSite(amountOwner, target)) return member;
+  let linked = false;
+  for (const edge of s.cont.instructionRelations ?? []) if (edge.kind === AdviceRelation.Then && !edge.implicit &&
+      edge.from.action === amountOwner && edge.to.action === target &&
+      amountOwner.span.end <= edge.sourceRange.start && edge.sourceRange.end <= target.span.start) { linked = true; break; }
+  if (!linked) return member;
+  const span = { start: recurrence.start, end: range.end };
+  const text = context.deps.sourceText(span.start, span.end), fullText = context.deps.sourceText(target.span.start, span.end);
+  if (!text || !fullText) return member;
+  const time: AdviceArgument = { role: AdviceArgumentRole.Time, text, span, authoredPhrase: true };
+  const frame = preserveSelectedActionOrigin(target, { ...target, args: target.args.concat(time),
+    span: { start: target.span.start, end: span.end }, sourceText: fullText });
+  const selected = publishSelectedAdministrationAction(s, method, frame, actions!.slice(0, -1).concat(frame));
+  const result = changedMember(member, { ...selected, head: { ...selected.head, schedule: undefined },
+    valence: { ...selected.valence, prn: undefined, temporal: { ...temporal,
+      recurrenceRanges: undefined, independentCadence: undefined, independentFrequency: undefined,
+      dailyFrequencyDefault: undefined, countCadences: undefined,
+      constraints: [...(temporal.constraints ?? []), { sourceRange: span, value: schedule, owner: frame, argument: time,
+        selectedScope: "procedure" }] } } });
+  closedProcedureIndications.set(member, result);
+  context.clinicalCache.procedureIndication = true;
+  return result;
+}
+
 function composeUtteranceDaughters(
   value: HpsgUtterance, context: HpsgClauseContext, completeSource = false
 ): HpsgUtterance | undefined {
@@ -7156,6 +7204,14 @@ function composeUtteranceDaughters(
     const selected = closeCoordinationCadence(value, context);
     if (!selected) return undefined;
     value = closeSequenceCadence(selected, context);
+    if (!value.pending) {
+      let scoped: HpsgUtteranceMember[] | undefined;
+      for (let i = 0; i < value.members.length; i++) {
+        const member = value.members[i], selected = closeProcedureIndication(member, context);
+        if (selected !== member) (scoped ??= value.members.slice())[i] = selected;
+      }
+      if (scoped) value = { ...value, members: scoped };
+    }
     for (const member of value.members)
       if (!member.choice && !member.allowance && displacedProcedureIndication(member.synsem)) return undefined;
     for (const link of value.links) {

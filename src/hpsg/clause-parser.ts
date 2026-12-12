@@ -18,7 +18,7 @@ import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
 import { medicationConditionLexicalFeatures } from "../medication-condition";
 import { inferMedicationLocale } from "../locale-detection";
-import { parseHpsgChart, type HpsgLexicalClosure } from "./chart";
+import { completesProceduralIndication, parseHpsgChart, type HpsgLexicalClosure } from "./chart";
 import { canPlanNativeUnification, nativeDependencyOptions } from "./native-unification-context";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { admittedActivity, eventConstituentLexicalRule, EVENT_CONSTITUENT_PHRASE_RULE, lexicalSubstanceClosure } from "./event-constituents";
@@ -2594,7 +2594,10 @@ function independentMeasuredMember(context: HpsgClauseContext, starts: LexicalBo
         const v = before.synsem.valence, actions = v.instructionActions, range = v.prn?.sourceRange;
         const b = after.synsem, binding = b.head.dose?.actionBinding;
         return !!actions?.length && selectedActionOrigin(actions[actions.length - 1]) === procedure &&
-          !!v.temporal?.independentCadence && range?.start === indicated.range.start && range.end === indicated.range.end &&
+          (!!v.temporal?.independentCadence && range?.start === indicated.range.start && range.end === indicated.range.end ||
+            !!v.temporal?.constraints?.some(c => c.selectedScope === "procedure" && c.owner === actions[actions.length - 1] &&
+              c.argument?.role === AdviceArgumentRole.Time && c.sourceRange.start >= procedure.span.end &&
+              c.sourceRange.end === indicated.range.end && c.owner.args.indexOf(c.argument) >= 0)) &&
           !!binding && !binding.preparation && selectedActionOrigin(binding.administration ?? binding.frame) === indicated.owner &&
           !b.valence.prn && !!b.head.method && selectedActionOwnsMethod(indicated.owner, b.head.method) && ownsTimes(b);
       }
@@ -2919,6 +2922,10 @@ function terminalClosedDirectiveDomain(context: HpsgClauseContext, starts: Lexic
 }
 
 const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
+  compareOwnedRoots(context, a, b) {
+    return context.clinicalCache.procedureIndication
+      ? Number(completesProceduralIndication(a, b)) - Number(completesProceduralIndication(b, a)) : 0;
+  },
   connectedLexicon(context, first, rows) {
     const guard = first.synsem.valence.instructionCondition;
     if (first.type !== "medication-guard-phrase" || !guard ||

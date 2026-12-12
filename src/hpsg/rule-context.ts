@@ -95,6 +95,7 @@ export interface HpsgClauseContext {
   limit: number;
   deps: HpsgProjectionDeps & HpsgUnificationContext;
   clinicalCache: {
+    procedureIndication?: true;
     /** Actual distributive Site daughters indexed by the adjacent Amount position. */
     distributionSites?: Map<number, HpsgSign[]>;
     distributionMarkers?: Map<number, HpsgSign>;

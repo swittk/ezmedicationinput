@@ -45,6 +45,7 @@ interface LocalChartDomains {
 type LexicalCover = readonly (readonly { sign: HpsgSign }[] | undefined)[];
 
 export interface HpsgLexicalClosure<TContext> {
+  compareOwnedRoots?(context: TContext, candidate: HpsgSign, incumbent: HpsgSign): number;
   completedNativeRoot?(context: TContext): ((root: HpsgSign) => boolean) | undefined;
   stagedDirectiveDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]):
     { admits(start: number, end: number): boolean; owns(root: HpsgSign): boolean } | undefined;
@@ -520,6 +521,35 @@ function uniqueIndependentMaximum(readings: HpsgSign[]): HpsgSign | undefined {
     witness = rank.sign;
   }
   return witness;
+}
+
+/** Prefer an actual procedural qualifier over lending its cadence and
+ * indication to a different measured recipient. Both candidates must retain
+ * the same Amount, terminal Action and exact authored qualifier. */
+export function completesProceduralIndication(candidate: HpsgSign, incumbent: HpsgSign): boolean {
+  const selected = candidate.synsem.cont.utterance?.members;
+  const other = incumbent.synsem.cont.utterance?.members;
+  for (let i = 0; i < (selected?.length ?? 1); i++) {
+    const a = selected?.[i].synsem ?? candidate.synsem, amount = a.head.dose?.actionBinding;
+    const target = a.valence.instructionActions?.[a.valence.instructionActions.length - 1];
+    if (!amount?.preparation || !amount.administration || a.head.schedule || a.valence.prn || !target) continue;
+    for (const value of a.valence.temporal?.constraints ?? []) {
+      if (value.selectedScope !== "procedure" || value.owner !== target || !value.argument ||
+          value.argument.span?.start !== value.sourceRange.start || value.argument.span.end !== value.sourceRange.end ||
+          target.args.indexOf(value.argument) < 0) continue;
+      for (let j = 0; j < (other?.length ?? 1); j++) {
+        const b = other?.[j].synsem ?? incumbent.synsem, prior = b.head.dose?.actionBinding;
+        const same = b.valence.instructionActions?.[b.valence.instructionActions.length - 1];
+        const prn = b.valence.prn?.sourceRange, cadence = b.valence.temporal?.recurrenceRanges;
+        if (prior?.administration && prior.argument === amount.argument &&
+            selectedActionOrigin(prior.administration) === selectedActionOrigin(amount.administration) &&
+            same && selectedActionOrigin(same) === selectedActionOrigin(target) &&
+            prn?.end === value.sourceRange.end && cadence?.length === 1 &&
+            cadence[0].start === value.sourceRange.start && cadence[0].end <= prn.start) return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** An Amount on a preparation can survive in its own medication row even
@@ -1705,6 +1735,11 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
     };
     const compare = sections?.compareRoots;
     const prefer = (candidate: HpsgSign, incumbent: HpsgSign | undefined): boolean => {
+      if (incumbent && candidate.span.start === incumbent.span.start && candidate.span.end === incumbent.span.end &&
+          candidate.consumedTokenIndices.length === incumbent.consumedTokenIndices.length) {
+        const owned = lexicalClosure?.compareOwnedRoots?.(context, candidate, incumbent);
+        if (owned) return owned > 0;
+      }
       if (compare && incumbent && closedRoot(candidate, limit) && closedRoot(incumbent, limit)) {
         const witnessed = compare(candidate, incumbent);
         if (witnessed) return witnessed > 0;
