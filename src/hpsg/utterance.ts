@@ -9,7 +9,7 @@ import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
 import { ownedClinicalSourceRanges, sourceLength, uniqueIndependentMaximum } from "./chart";
 import { prnAt } from "./rules/prn-rules";
-import { generalEventOperandClosed, intrinsicConditionMarkerAt } from "./constructions";
+import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt } from "./constructions";
 import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
 import { equalStructuredValues } from "../stable-structure";
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
@@ -775,6 +775,13 @@ function timeAlternativeAntecedent(member: HpsgUtteranceMember): boolean {
       daughter.nominal.argument?.role === AdviceArgumentRole.Time ||
       daughter.nominal.argument?.role === AdviceArgumentRole.MealState)));
 }
+/** The selected weekday must still supply the scheduled Calendar field. */
+function scheduledWeekday(s: HpsgSynsem): TextRange | undefined {
+  const days = s.head.schedule?.dayOfWeek;
+  if (days?.length) return s.valence.temporal?.constraints?.find(day =>
+    !day.owner && day.value.dayOfWeek === days)?.sourceRange;
+}
+
 /** Each conjunct selects a weekday domain and its own Event or Clock. */
 function pairedWeekdayPositions(left: HpsgSynsem, right: HpsgSynsem): boolean {
   const a = left.head.schedule, b = right.head.schedule;
@@ -10450,16 +10457,14 @@ function join(
     pairedWeekdayPositions(predecessor.synsem, successor.synsem);
   // A second bare weekday can select the same measured administration
   // and its Time. Both actual day daughters must flank the overt choice.
-  const weekdayChoice = timeAlternative && eventEllipsis && !connective.implicit &&
+  const weekday = timeAlternative && eventEllipsis && !connective.implicit &&
     predecessor.synsem.head.dose?.unit && !calendarBinding?.preparation &&
     !successor.synsem.valence.instructionActions?.length && !successor.synsem.valence.prn &&
     !hasScheduleKeys(successor.synsem.head.schedule, CONTINUATION_TIME) &&
-    predecessor.synsem.valence.temporal?.constraints?.some(day =>
-      !day.owner && day.value.dayOfWeek?.length && day.value.dayOfWeek === predecessor.synsem.head.schedule?.dayOfWeek &&
-      day.sourceRange.end <= connective.sourceRange.start) &&
-    successor.synsem.valence.temporal?.constraints?.some(day =>
-      !day.owner && day.value.dayOfWeek?.length && day.value.dayOfWeek === successor.synsem.head.schedule?.dayOfWeek &&
-      connective.sourceRange.end <= day.sourceRange.start);
+    scheduledWeekday(predecessor.synsem);
+  const nextDay = weekday && scheduledWeekday(successor.synsem);
+  const weekdayChoice = weekday && nextDay && weekday.end <= connective.sourceRange.start &&
+    connective.sourceRange.end <= nextDay.start;
   // A withholding target requires a recipient. An unheaded position
   // must first acquire its Amount and Action through coordination.
   if (weekdayPair && (successor.synsem.cont.clinicalAdjunct?.conditionTarget ||
@@ -10548,9 +10553,21 @@ function join(
     const recipient = rightMembers[index].synsem;
     if (recipient.head.schedule?.duration !== undefined && openElapsedComplement(recipient)) return undefined;
     if (index === 0 && weekdayChoice) {
+      // Two weekday alternatives inherit one complete Time, never just
+      // the count of an unresolved coordinated Event on that same Action.
+      if (!cadenceDomainClosed(antecedent) && antecedent.synsem.cont.eventSelections?.some(event =>
+          event.owner === calendarBinding?.frame && event.coordination === "conjunction" &&
+          event.representation === "instruction" && !event.timing &&
+          event.daughters.every(d => d.nominal.kind === "event" &&
+            d.nominal.argument?.role === AdviceArgumentRole.Time))) return undefined;
       const selected = shareAlternativeTime(rightMembers[index], antecedent, context, undefined, true);
       const cadence = shareSchedule(selected, antecedent, CADENCE, context);
-      rightMembers[index] = shareSchedule(cadence, antecedent, CONTINUATION_TIME, context);
+      const timed = shareSchedule(cadence, antecedent, CONTINUATION_TIME, context);
+      // A Course closed before the first Calendar restricts their common
+      // administration. A Course within either branch remains local.
+      rightMembers[index] = antecedent.synsem.valence.temporal?.durations?.some(d =>
+        d.kind === "duration" && !d.selectedScope && d.sourceRange.end <= weekday.start)
+        ? shareSchedule(timed, antecedent, COURSE, context) : timed;
     } else if (eventEllipsis && index === 0 && connective.kind === "alternative" && !weekdayPair)
       rightMembers[index] = shareAlternativeTime(rightMembers[index], antecedent, context, undefined, alternativeSlot);
   }
@@ -11738,6 +11755,20 @@ function extend(
   // An explicit repeat selects its own following measured Event before
   // distribution. The standing cadence is not another target for that Event.
   const adjacent = value.members[edge].synsem;
+  // An unmarked weekday choice after a closed Action is the fronted
+  // Time of the adjacent bare withholding directive. Do not first use
+  // the days to create two administrations and orphan that directive.
+  if (headSide === "left" && edge && value.members[edge].choice && !value.pending &&
+      bareWithholdingAction(adjunct)) {
+    const first = value.members[edge - 1], last = value.members[edge];
+    const day = scheduledWeekday(first.synsem), next = scheduledWeekday(adjacent);
+    const action = first.synsem.head.dose?.actionBinding?.frame;
+    if (day && next && action && action.span.end <= day.start &&
+        first.sourceRange.end === day.end && last.sourceRange.start === next.start &&
+        last.sourceRange.end === next.end && first.choice?.groupId === last.choice?.groupId &&
+        value.links.some(link => link.from === edge - 1 && link.to === edge &&
+          link.kind === "alternative" && !link.implicit)) return undefined;
+  }
   // An undosed alternative has its own local Time slot. The
   // procedure must select its cadence before the choice closes.
   if (headSide === "left" && value.members[edge].choice && durationProcedure(adjacent) &&

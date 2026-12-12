@@ -490,6 +490,21 @@ function schemaTraitHeadSide(
   return rawTraitHeadSide(entry.schema.headFrom, leftTraits, rightTraits);
 }
 
+/** An undelimited withholding directive with an open Calendar position.
+ * A selected Time, an authored separator or another predicate closes it. */
+export function bareWithholdingAction(sign: HpsgSign): boolean {
+  const { head, valence, cont } = sign.synsem, actions = valence.instructionActions;
+  if (head.method || head.dose || head.schedule || valence.temporal?.constraints?.length ||
+      valence.site || valence.prn || cont.condition || cont.guard || actions?.length !== 1) return false;
+  const action = actions[0];
+  return action.predicate.semanticClass === "withhold-administration" &&
+    action.span.start === sign.tokens[0].sourceStart &&
+    action.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd &&
+    !action.args.some(argument => argument.role === AdviceArgumentRole.Time) &&
+    !!valence.instructionWithholding?.some(daughter => !daughter.requiresNegation &&
+      selectedActionOrigin(daughter.frame) === selectedActionOrigin(action));
+}
+
 /** A coordinator is discharged by two actual selected action daughters.
  * Nominal arguments sharing an enclosing action cannot close this valence. */
 function actionCoordinationSatisfied(left: HpsgSign, right: HpsgSign): boolean {
@@ -536,6 +551,11 @@ function actionCoordinationSatisfied(left: HpsgSign, right: HpsgSign): boolean {
     };
     if (before && after) {
       const a = operand(before), b = operand(after);
+      // OR inside two provisional weekdays cannot also coordinate the
+      // preceding administration with the following bare withholding head.
+      if (a && b && !a.owner && !b.owner && leftMarker &&
+          after.sourceEnd === left.tokens[left.tokens.length - 1].sourceEnd &&
+          bareWithholdingAction(right)) return false;
       if (a && b && (!a.owner || !b.owner || a.owner === b.owner) &&
           (a.withholdingTimeOwner || b.withholdingTimeOwner)) return false;
     }
