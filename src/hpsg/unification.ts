@@ -7785,7 +7785,15 @@ export function selectedMedicationCalendarTarget(
       !!actions && Boolean(synsem.valence.instructionWithholding?.some(daughter => !daughter.adviceOnly &&
         daughter.target.dose === dose && Object.keys(daughter.target).length === 1 &&
         (composed || actions.length === 1 ||
-          daughter.frame.args.some(arg => isCadenceArgument(arg) &&
+          // A coordinated prohibition can share the weekday while the
+          // recurrence belongs only to the measured member. Its recipient
+          // must still agree with that member's dose and cadence.
+          daughter.frame.args.some(arg => (isCadenceArgument(arg) ||
+            arg.role === AdviceArgumentRole.Time && arg.span && target.excludedWeekdays?.length &&
+            daughter.frame.args.some(isCadenceArgument) && signedActionAmount(synsem, daughter.frame) &&
+            synsem.valence.temporal?.constraints?.some(day =>
+              day.owner === daughter.frame && day.selectedScope === "procedure" && day.value.dayOfWeek?.length &&
+              day.value.sourceRanges?.some(range => arg.span!.start <= range.start && range.end <= arg.span!.end))) &&
             actions.every(frame => frame.polarity === AdvicePolarity.Negate && frame.args.indexOf(arg) >= 0))) &&
         actions.indexOf(daughter.frame) >= 0 && target.sourceActionRanges?.some(range =>
           range.start === daughter.frame.span.start && range.end === daughter.frame.span.end)));

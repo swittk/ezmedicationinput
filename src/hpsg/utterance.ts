@@ -5623,12 +5623,26 @@ function frontedCalendarWarning(sign: HpsgSign): boolean {
  * punctuation. The current Action must own the whole selected source envelope. */
 function unmarkedCalendarAdjunct(sign: HpsgSign): boolean {
   const s = sign.synsem, targets = eventCalendarTargets(sign), clinical = s.cont.clinicalAdjunct;
-  if (!closed(sign) || s.cont.utterance || s.head.method || s.head.dose || s.head.schedule ||
+  if (!closed(sign) || s.cont.utterance || s.head.dose || s.head.schedule ||
       s.valence.prn || s.cont.guard || s.cont.condition || clinical?.condition ||
       clinical?.calendarDayCondition || clinical?.unresolved) return false;
   const actions = s.valence.instructionActions;
-  if (!actions || actions.length !== 1) return false;
-  const action = actions[0], range = sourceRange(sign);
+  if (!actions?.length) return false;
+  const range = sourceRange(sign);
+  // A shared prohibition can close the same calendar before the
+  // prescription. Its measured head already owns the Method and
+  // the sole medication target, not a new administration.
+  if (actions.length > 1) {
+    const last = actions[actions.length - 1];
+    return targets?.length === 1 && !!targets[0].dose && !!s.head.method &&
+      s.head.method.headClass === "procedure" && selectedActionOwnsMethod(last, s.head.method) &&
+      actions[0].span.start === range.start && last.span.end === range.end &&
+      !!s.valence.instructionWithholding?.some(member =>
+        member.frame === last && member.target.dose === targets[0].dose) &&
+      selectedMedicationCalendarTarget(targets[0], s) && sharedProhibition(sign);
+  }
+  if (s.head.method) return false;
+  const action = actions[0];
   if (action.span.start !== range.start || action.span.end !== range.end) return false;
   if (!targets) {
     // A selected Calendar choice is complete advice, not an executable set of
