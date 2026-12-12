@@ -800,15 +800,21 @@ function projectQualifiedProhibitions(
   row: CanonicalAdditionalInstructionExpr
 ): CanonicalAdditionalInstructionExpr[] | undefined {
   const frames = row.frames;
-  if (!frames || frames.length < 2 || row.coding || row.i18n || row.unresolvedMaximum || row.textualMaximum ||
+  if (!frames?.length || row.coding || row.i18n || row.unresolvedMaximum || row.textualMaximum ||
       row.attachment !== "independent") return undefined;
+  // A coded sibling may have partitioned this member before its Time
+  // was attached. The selected shared prohibition still owns that Time.
+  const member = frames.length === 1;
+  if (member && (frames[0].polaritySource !== "shared" || !hasSelectedProhibitionTime(frames[0]) ||
+      hasRegisteredAdviceCallbacks() || hasRegisteredInstructionActionCallbacks())) return undefined;
   let qualified = false;
   for (let i = 0; i < frames.length; i++) {
     const frame = frames[i];
     if (frame.polarity !== AdvicePolarity.Negate || frame.modality ||
-        (frame.polaritySource === "shared") !== (i > 0)) return undefined;
+        (frame.polaritySource === "shared") !== (member || i > 0)) return undefined;
     for (const arg of frame.args) {
-      if (!arg.span || !arg.conceptId && !arg.quantity || arg.role === AdviceArgumentRole.Condition) return undefined;
+      const codedTime = member && arg.role === AdviceArgumentRole.Time && arg.coding?.code;
+      if (!arg.span || !arg.conceptId && !arg.quantity && !codedTime || arg.role === AdviceArgumentRole.Condition) return undefined;
       qualified = true;
     }
   }
@@ -849,7 +855,7 @@ function lowerSelectedAdviceCodings(
     const rows = partitionSelectedAdviceInstruction(instruction, sourceLocale, scopedFrames,
       frame => realizeSelectedInstructionAction(frame, "en", scopedGraph));
     const distributed = !relations?.length && rows.length === 1 && rows[0] === instruction &&
-      instruction.frames && instruction.frames.length > 1 ? projectQualifiedProhibitions(instruction) : undefined;
+      instruction.frames?.length ? projectQualifiedProhibitions(instruction) : undefined;
     reconciled.push(...(distributed ?? rows));
   }
   // Additional instructions are selected daughters. Registered coding may
