@@ -1918,7 +1918,7 @@ export function formatCanonicalCourse(
   const displayedWarnings = style === "long" && !customFormatter &&
     (oneOrCourse.instruction || oneOrCourse.provenance?.format === "syntax") &&
     (oneOrCourse.stages.length > 1 || oneOrCourse.stages.some(stage => stage.administrations.length > 1)) &&
-    !oneOrCourse.stages.some(stage => stage.administrations.some(member => member.choice))
+    oneOrCourse.stages.some(stage => stage.administrations.some(member => !member.choice))
     ? Object.assign(new Set<string>(), {
       // Opaque offsets are comparable only in this original document.
       // A parser preview can omit its header but retains the source graph.
@@ -2169,6 +2169,18 @@ export function formatCanonicalCourse(
           if (displayClause && component.phaseEnd && style === "long" && !customFormatter &&
               options?.realizationMode !== "roundtrip" && !options?.i18n)
             displayClause = withEndResultCovered(displayClause, component.phaseEnd);
+          // A warning already displayed on an unconditional member is
+          // visible on every path. An alternative may read that history
+          // but its own warnings cannot suppress a sibling or later dose.
+          let warnings: Set<string> | undefined = displayedWarnings;
+          if (component.choice && warnings) {
+            const shared = warnings;
+            warnings = undefined;
+            if (shared.size) for (const action of clause.instructionGraph?.actions ?? []) {
+              const id = authoredWarningOccurrence(action);
+              if (id !== undefined && shared.has(id)) (warnings ??= new Set<string>()).add(id);
+            }
+          }
           const recognized = formatCanonicalBaseNative(
             display,
             style,
@@ -2179,7 +2191,7 @@ export function formatCanonicalCourse(
             authored,
             deferredDirections,
             (sharedLabel !== undefined || sharedCountAlreadyDisplayed) && !customFormatter,
-            displayedWarnings,
+            warnings,
             primaryRateLabelled
           );
           let body = joinGeneratedClauses([recognized, ...expressions].filter(Boolean));
