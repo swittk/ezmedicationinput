@@ -106,7 +106,10 @@ it.each([["your palm", " and "], ["the palm", "; "]])("links the amount in %s to
     expect(rows[0].target?.text).toBe("scalp");
     expect(rows[0].amounts).toMatchObject([{ quantity: { value: 2, unit: "mL" } }]);
     const graph = rows[0].syntax!.instructionGraph!;
-    expect(graph.actions[0].args).toContainEqual(expect.objectContaining({ role: "destination", text: vessel }));
+    expect(graph.actions[0].args).toContainEqual(expect.objectContaining({
+      role: "destination", text: vessel, coding: expect.objectContaining({ code: "731973001" })
+    }));
+    expect(th).toContain("ฝ่ามือ");
     expect(graph.actions[1].args).toMatchObject([
       { role: "object", text: "it" }, { role: "site", text: "your scalp" }, { role: "time", normalized: "HS" }
     ]);
