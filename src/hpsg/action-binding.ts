@@ -1354,10 +1354,14 @@ function preparationExtent(actions: readonly AdviceFrame[], preparation: AdviceF
 export function closedPreparationConsumerConflict(left: HpsgSynsem, right: HpsgSynsem): boolean {
   const dose = left.head.dose, binding = dose?.actionBinding, method = right.head.method;
   const actions = left.valence.instructionActions, site = right.valence.site, owner = site?.actionOwner;
+  const requested = site?.lookupRequest;
   if (!binding?.preparation || binding.administration || dose!.attachmentClass === "procedure" ||
       left.head.method || right.head.dose || !method?.sourceRange || method.supportVerb ||
       method.procedureHead || method.headClass !== "administration" || method.doseReference ||
-      !owner || !site?.coding?.code || site.treatmentLocus || !site.range ||
+      !owner || !site?.range ||
+      site.treatmentLocus && site.administrationOwner && site.administrationOwner !== owner ||
+      !site.coding?.code && (!requested?.range || requested.isProbe || requested.range.start !== site.range.start ||
+        requested.range.end !== site.range.end || requested.text !== site.text) ||
       !actions?.length || (right.valence.instructionActions?.indexOf(owner) ?? -1) < 0 || !selectedActionOwnsMethod(owner, method) ||
       owner.force !== AdviceForce.Sequence || owner.modality || owner.polarity ||
       left.valence.instructionReferences?.length || right.valence.instructionReferences?.length ||
@@ -1370,9 +1374,14 @@ export function closedPreparationConsumerConflict(left: HpsgSynsem, right: HpsgS
   if (preparation.span.end > source.span.start || !owner.args.some(argument =>
     argument.role === AdviceArgumentRole.Site && argument.span &&
     argument.span.start <= site.range!.start && argument.span.end === site.range!.end &&
-    argument.coding?.code === site.coding?.code && argument.coding?.system === site.coding?.system)) return false;
+    (site.coding?.code
+      ? argument.coding?.code === site.coding.code && argument.coding?.system === site.coding.system
+      : !argument.coding && !argument.codings?.length && !argument.administrationSiteReference &&
+        Boolean(argument.conceptId && (argument.conceptId === requested?.canonical ||
+          argument.normalized === requested?.normalized))))) return false;
   const extent = preparationExtent(actions, preparation);
-  return extent.ownsAmount && (extent.unconditionalEnd < owner.span.start || extent.plainConsumerEnd < owner.span.start);
+  const excluded = extent.ownsAmount && (extent.unconditionalEnd < owner.span.start || extent.plainConsumerEnd < owner.span.start);
+  return excluded;
 }
 
 /** The preparation/use mother selects its actual consumable nominal and
