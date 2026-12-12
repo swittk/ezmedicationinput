@@ -2070,24 +2070,8 @@ function makeMother(
     for (const index of rightConsumed) consumed.add(index);
     consumedCount = consumed.size;
   }
-  // The complete utterance closes cross-clause temporal valence after every
-  // authored successor adjunct is present, still before chart selection.
   if (!saturated && left.span.start === 0 && right.span.end === context.limit) {
-    value = closeWeekdayComplementReferences(value, context, consumedCount === context.limit);
-    value = closeAlternativeCadence(value, context);
-    if (consumedCount === context.limit) value = closeAlternativeCalendar(closeProcedureCalendar(value), context);
-    value = closeLabelledWeeks(value, context);
-    value = closeRoutineEventTransitions(value);
-    value = closeRelativeDayTransitions(value, context);
-    value = closeCalendarTransitions(value, context);
-    value = closeTreatmentPauseTransitions(value, context);
-    value = closeContinuationTime(value, context);
-    value = closeDelayedRecipientTransitions(value, context);
-    value = closeOrderedAdministrationPoints(value, context);
-    value = closeIncompatibleEventTargets(value);
-    value = closeUnresolvedClockTargets(value);
-    value = closeIncompatibleNominalTargets(value);
-    if (consumedCount === context.limit) value = closeRelativePointDaughters(value);
+    value = closeUtteranceDependencies(value, context, consumedCount === context.limit);
   }
   const selected = temporalChoiceSynsem(value, left, right, context) ??
     (!value.pending && value.members.length === 1 ? value.members[0].synsem : undefined);
@@ -2109,6 +2093,43 @@ function makeMother(
     score };
   recordRecipient(context, acceptMother, mother);
   return mother;
+}
+
+/** Discharge only the dependency families carried by this complete edge.
+ * Closing a week or a single next day can introduce a new phase. Resolve
+ * those first and share the resulting link domain across all transitions. */
+function closeUtteranceDependencies(
+  value: HpsgUtterance, context: HpsgClauseContext, completeSource: boolean
+): HpsgUtterance {
+  if (value.pending) return value;
+  value = closeWeekdayComplementReferences(value, context, completeSource);
+  if (value.adjuncts?.length) value = closeAlternativeCadence(value, context);
+  if (completeSource) value = closeAlternativeCalendar(closeProcedureCalendar(value), context);
+  value = closeLabelledWeeks(value, context);
+  value = closeRoutineEventTransitions(value);
+  value = closeSinglePointNextDay(value);
+  let boundary = false, explicit = false;
+  for (const link of value.links) {
+    if (link.kind !== "sequence") continue;
+    if (link.phaseBoundary) boundary = true;
+    if (!link.implicit && !link.condition) explicit = true;
+    if (boundary && explicit) break;
+  }
+  if (boundary) {
+    value = closeRelativeDayTransitions(value, context);
+    value = closeCalendarTransitions(value, context);
+    value = closeTreatmentPauseTransitions(value, context);
+    value = closeContinuationTime(value, context);
+  }
+  // A selected delay can discharge an existing boundary without adding one.
+  if (explicit) value = closeDelayedRecipientTransitions(value, context);
+  if (boundary) value = closeOrderedAdministrationPoints(value, context);
+  if (value.adjuncts?.length) {
+    value = closeIncompatibleEventTargets(value);
+    value = closeUnresolvedClockTargets(value);
+    value = closeIncompatibleNominalTargets(value);
+  }
+  return completeSource ? closeRelativePointDaughters(value) : value;
 }
 
 function retainedRecipient(context: HpsgClauseContext, acceptMother: HpsgMotherAcceptance) {
@@ -3017,11 +3038,7 @@ function changesOnlyMeasuredCourse(donor: HpsgUtteranceMember, target: HpsgUtter
  * phase's actual Event/Clock domain. Course/allowance remains recipient-local. */
 function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
   if (value.pending) return value;
-  const phases = new Map<number, number[]>();
-  for (let index = 0; index < value.members.length; index++) {
-    const phase = value.members[index].phase, members = phases.get(phase);
-    if (members) members.push(index); else phases.set(phase, [index]);
-  }
+  let phases: Map<number, number[]> | undefined;
   let members = value.members;
   let changed: HpsgUtteranceMember[] | undefined;
   let partitioned: Set<HpsgUtteranceMember> | undefined;
@@ -3030,6 +3047,13 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
     const donor = members[link.from], source = donor.synsem.head.schedule;
     if (!source || source.attachmentClass === "procedure" || !hasScheduleKeys(source, CONTINUATION_TIME) ||
         (source.when?.indexOf(EventTiming.Immediate) ?? -1) >= 0) continue;
+    if (!phases) {
+      phases = new Map<number, number[]>();
+      for (let index = 0; index < value.members.length; index++) {
+        const phase = value.members[index].phase, members = phases.get(phase);
+        if (members) members.push(index); else phases.set(phase, [index]);
+      }
+    }
     const singleOccurrence = source.count === 1 && source.countMax === undefined &&
       !hasScheduleKeys(source, CADENCE);
     // Index only phase membership. Time is read from current daughters on every
@@ -3115,9 +3139,8 @@ function closeContinuationTime(value: HpsgUtterance, context: HpsgClauseContext)
 /** A finite selected date phase supplies the following recurrence's civil
  * origin. A missing Time is shared only when the predecessor daughters agree. */
 function closeCalendarTransitions(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
-  if (value.pending || !value.links.some(link => link.kind === "sequence" && link.phaseBoundary)) return value;
-  const members = value.members.slice();
-  let changed = false;
+  let members = value.members;
+  let changed: HpsgUtteranceMember[] | undefined;
   for (const link of value.links) {
     if (link.kind !== "sequence" || !link.phaseBoundary) continue;
     const predecessor = value.members[link.from], successor = value.members[link.to];
@@ -3173,10 +3196,13 @@ function closeCalendarTransitions(value: HpsgUtterance, context: HpsgClauseConte
           schedule: { ...own, boundsStart, sourceRanges: [...(own.sourceRanges ?? []), ...evidenceRanges(evidence, context)] } } },
           { ...source, evidence: [...source.evidence, ...evidence, proof] });
       }
-      if (selected !== original) { members[index] = selected; changed = true; }
+      if (selected !== original) {
+        if (!changed) { changed = members.slice(); members = changed; }
+        changed[index] = selected;
+      }
     }
   }
-  return changed ? Object.assign({}, value, { members }) : value;
+  return changed ? { ...value, members: changed } : value;
 }
 /** Only the terminal positive Wait already bound to this selected Amount
  * supplies an elapsed interval to the actual following THEN daughter. */
@@ -9949,24 +9975,28 @@ function shareNextDayOrigin(value: HpsgUtterance, first: number, context: HpsgCl
 /** Relative day valence binds after all authored adjuncts of the actual
  * complete utterance are present, including later NEXT daughters. */
 function closeRelativeDayTransitions(value: HpsgUtterance, context: HpsgClauseContext): HpsgUtterance {
-  value = closeSinglePointNextDay(value);
-  if (value.pending || !value.links.some(link => link.kind === "sequence" && link.phaseBoundary)) return value;
-  const members = value.members.slice();
-  let changed = false;
+  let members = value.members;
+  let changed: HpsgUtteranceMember[] | undefined;
   for (const link of value.links) {
     if (link.kind !== "sequence" || !link.phaseBoundary) continue;
     const phase = members[link.to].phase;
     const civilGroup = initialDayClockGroup(value, link);
     const shared = shareNextDayOrigin(value, link.to, context);
-    if (shared) { members[link.to + 1] = shared; changed = true; }
+    if (shared) {
+      if (!changed) { changed = members.slice(); members = changed; }
+      changed[link.to + 1] = shared;
+    }
     for (let index = 0; index < members.length; index++) {
       if (civilGroup && index === link.to) continue;
       if (members[index].phase !== phase || !compatibleSequenceBranch(members[index], members[link.from])) continue;
       const selected = selectNextDayOrigin(members[index], members[link.from], members, link, context);
-      if (selected !== members[index]) { members[index] = selected; changed = true; }
+      if (selected !== members[index]) {
+        if (!changed) { changed = members.slice(); members = changed; }
+        changed[index] = selected;
+      }
     }
   }
-  return changed ? Object.assign({}, value, { members }) : value;
+  return changed ? { ...value, members: changed } : value;
 }
 /** A scoped constituent selects its actual authored clause daughters.
  * Ordinary timing coordination can remain a single administration elsewhere. */
