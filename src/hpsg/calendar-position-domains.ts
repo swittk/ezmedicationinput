@@ -1,13 +1,13 @@
 import type { EventTiming, TextRange } from "../types";
 import { selectedActionOrigin } from "./action-binding";
-import { isCalendarGovernor } from "./event-constituents";
+import { isCalendarGovernor, sharedDaypartMeal } from "./event-constituents";
 import { completeIndication, positionAgreement, scalarEventAt } from "./utterance";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgDoseFeature, HpsgPhraseRule, HpsgSign } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
-function measuredEntrance(starts: Daughters) {
+function measuredEntrance(starts: Daughters, members = false) {
   const head = starts[0]?.length === 1 ? starts[0][0].sign : undefined;
   if (!head || head.type !== "method-sign" || head.synsem.head.method?.headClass !== "administration" ||
       head.synsem.head.method.doseReference || head.synsem.head.method.procedureHead ||
@@ -16,11 +16,24 @@ function measuredEntrance(starts: Daughters) {
   // Ask for the sole measured argument, not a sole lexical reading.
   // A modifier entirely inside the Amount may still project by the
   // ordinary rules. All readings remain in the first member.
-  const entrance = starts[head.span.end];
+  let entrance = starts[head.span.end], extended = false;
+  if (members && entrance && !entrance.some(e => e.sign?.type === "dose-sign")) {
+    // A local measure connector can intervene between Method and Amount.
+    const link = entrance.find(e => e.sign?.type === "connector-sign")?.sign;
+    if (!link || link.synsem.cont.coordinationMarker || link.synsem.cont.instructionRelationMarkers ||
+        link.warnings?.length || link.synsem.nonlocal?.scopeRequirements?.length) return;
+    entrance = starts[link.span.end];
+    extended = true;
+  }
   if (!entrance) return;
   let amount: HpsgSign | undefined;
   for (const { sign } of entrance) {
     if (!sign || sign.type !== "dose-sign") continue;
+    const binding = sign.synsem.head.dose?.actionBinding;
+    if (members && binding && selectedActionOrigin(binding.frame) !== selectedActionOrigin(action)) {
+      extended = true;
+      continue;
+    }
     if (amount) return;
     amount = sign;
   }
@@ -29,7 +42,7 @@ function measuredEntrance(starts: Daughters) {
       dose.value === undefined || dose.range || dose.comparator || dose.defaulted ||
       !dose.actionBinding || dose.actionBinding.preparation ||
       selectedActionOrigin(dose.actionBinding.frame) !== selectedActionOrigin(action)) return;
-  return { head, action, entrance, amount, dose };
+  return { head, action, entrance, amount, dose, extended };
 }
 
 /** Each measured member supplies an entrance for its own arguments. A
@@ -58,7 +71,9 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
     (positions ??= []).push({ marker: sign, amount });
   }
   if (!positions || dose.clinicalQuantity || dose.occurrenceMaximum || dose.allocation || dose.unresolvedAmount) return;
-  const members = positions, ends = new Int32Array(limit);
+  // ends bounds rightward growth. startsAt is its converse. The Method
+  // can take an entire local position without taking its partial Time.
+  const members = positions, ends = new Int32Array(limit), startsAt = new Int32Array(limit);
   for (let i = 0; i <= members.length; i++) {
     const marker = i ? members[i - 1].marker.span.start : 0;
     const amount = i ? members[i - 1].amount : first;
@@ -67,14 +82,28 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
     // nested readings up to its right edge participate as usual.
     ends.fill(amount.span.end, marker + 1, amount.span.end);
     ends.fill(end, amount.span.end, end);
-    let at = amount.span.end;
+    let at = amount.span.end, clock = false;
     while (at < end) {
       let extent = at;
       for (const { sign } of starts[at] ?? []) {
-        if (sign && (sign.synsem.cont.eventSelections?.length || sign.synsem.valence.temporal?.clocks?.length ||
-            sign.synsem.head.schedule?.when?.length)) extent = Math.max(extent, sign.span.end);
+        if (!sign || sign.span.end > end) continue;
+        if (sign.synsem.valence.temporal?.clocks?.length) clock = true;
+        else if (!sign.synsem.cont.eventSelections?.length && !sign.synsem.head.schedule?.when?.length) continue;
+        extent = Math.max(extent, sign.span.end);
       }
-      if (extent <= at || extent > end) break;
+      if (extent <= at) break;
+      // The daypart and its selected meal make a single Time argument.
+      // Keep their constituent rule available inside the interval.
+      if (extent < end && dose.actionBinding!.frame.span.end <= tokens[end - 1].sourceEnd) {
+        for (const entry of starts[at] ?? []) {
+          const event = entry.sign?.synsem.cont.eventSelections?.[0];
+          if (!event?.daughters[0]?.recurring || event.end !== extent) continue;
+          for (const next of starts[event.end] ?? []) {
+            const meal = next.sign?.synsem.cont.eventSelections?.[0];
+            if (meal && meal.end <= end && sharedDaypartMeal([event, meal])) extent = meal.end;
+          }
+        }
+      }
       // A following coordinator can extend the nominal, Event or
       // Clock itself. It must be resolved inside the member first.
       if (extent < end && starts[extent]?.some(e => e.sign?.synsem.cont.coordinationMarker &&
@@ -83,10 +112,36 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
       // couple the slots they touch. Leave that suffix fully open.
       let crossing = false;
       for (let j = at; j < extent; j++) for (const entry of starts[j] ?? [])
-        if (entry.sign && entry.sign.span.end > extent) crossing = true;
+        if (entry.sign && entry.sign.span.end > extent && entry.sign.span.end <= end) crossing = true;
       if (crossing) break;
+      if (!clock) startsAt.fill(at, at + 1, extent);
       ends.fill(extent, at, extent);
       at = extent;
+    }
+    // Clocks may qualify an earlier Event. An indication, common
+    // duration or calendar can still select the entire coordination.
+    if (marker && !clock && at > amount.span.end) startsAt.fill(marker, marker + 1, at);
+    const governor = at < end && starts[at]?.find(e => isCalendarGovernor(e.sign?.synsem.cont.eventSyntax))?.sign;
+    if (governor) {
+      // The governed list grows from its first Day. A partial list is
+      // not an argument of the outer administration or a local Time.
+      const firstDay = governor.span.end;
+      let cursor = firstDay, last = firstDay;
+      while (cursor < end) {
+        const list = starts[cursor], day = list?.length === 1 && list[0].sign;
+        if (!day || day.type !== "schedule-sign" || day.span.end > end || day.warnings?.length ||
+            day.synsem.head.schedule?.dayOfWeek?.length !== 1 ||
+            day.synsem.valence.temporal?.constraints?.length !== 1) break;
+        last = day.span.end;
+        const link = starts[last]?.find(e => e.sign?.synsem.cont.coordinationMarker?.coordination === "conjunction")?.sign;
+        if (!link || link.span.end >= end) break;
+        cursor = link.span.end;
+      }
+      if (last > firstDay) {
+        ends.fill(last, at, last);
+        for (let j = firstDay + 1; j < last; j++) ends[j] = j + 1;
+        startsAt.fill(at, at + 1, last);
+      }
     }
   }
   // A lexical reading crossing a proposed boundary is a competing
@@ -94,13 +149,27 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
   let position = 0;
   for (let i = 1; i < limit; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign) continue;
-    if (ends[i] && sign.span.end > ends[i] || sign.synsem.head.method ||
-        sign.synsem.valence.instructionActions?.length) return;
-    if (sign.type === "dose-sign" && sign.synsem.head.dose?.unit && sign !== first &&
+    if (sign.synsem.head.method || sign.synsem.valence.instructionActions?.length) return;
+    if (ends[i] && sign.span.end > ends[i]) {
+      // An unregistered Substance can borrow the following conjunct's
+      // quantity in a longer lexical reading. The actual marker and that
+      // Amount must both survive on the result. A registered whole stays open.
+      const syntax = sign.synsem.cont.eventSyntax;
+      const n = syntax?.kind === "nominal" ? syntax.nominal :
+        syntax?.kind === "phrase" && syntax.selection.daughters.length === 1 ? syntax.selection.daughters[0].nominal : undefined;
+      const arg = n?.argument, next = members[position];
+      if (!next || !n || n.kind !== "substance" || n.specificity >= 4 || arg?.conceptId || arg?.coding || arg?.codings?.length ||
+          !arg?.quantity || arg.quantity.unit !== dose.unit || arg.quantity.value !== next.amount.synsem.head.dose!.value ||
+          n.start >= next.marker.span.start || n.end < next.amount.span.end ||
+          dose.actionBinding!.frame.span.end > tokens[next.marker.span.start].sourceStart) return;
+    }
+    if (sign.type === "dose-sign" && sign.synsem.head.dose?.unit && sign.span.start !== first.span.start &&
         members[position++]?.amount !== sign) return;
   }
   return {
-    admits(start: number, end: number) { return !ends[start] || end <= ends[start]; },
+    admits(start: number, end: number) {
+      return (!ends[start] || end <= ends[start]) && (!startsAt[end] || start >= startsAt[end]);
+    },
     owns(root: HpsgSign) {
       const u = root.synsem.cont.utterance;
       if (!u || u.pending) return false;
@@ -141,10 +210,19 @@ function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, 
  * argument. An incomplete time from a different position cannot change it. */
 export function calendarPositionDomains(context: HpsgClauseContext, starts: Daughters, utterance?: HpsgPhraseRule<HpsgClauseContext>) {
   const { tokens, limit } = context;
-  const measured = measuredEntrance(starts);
+  const measured = measuredEntrance(starts, true);
   if (!measured) return;
   const { entrance, action, amount, dose } = measured;
-  if (entrance.length > 1) {
+  if (measured.extended) {
+    // Competing Action readings must select the same physical Amount.
+    // Their distinct arguments remain available to the native agenda.
+    for (const { sign } of entrance) {
+      const other = sign?.synsem.head.dose;
+      if (!sign || sign.type !== "dose-sign" || sign.span.end !== amount.span.end ||
+          !other?.actionBinding || other.actionBinding.preparation || other.unit !== dose.unit ||
+          other.value !== dose.value || other.range || other.defaulted || other.comparator) return;
+    }
+  } else if (entrance.length > 1) {
     // Preserve the full staged rank relation when the lexical
     // selector itself competes with interior constituents.
     if (utterance) return;
@@ -165,7 +243,7 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
   }
   for (let i = 1; i < limit; i++) if (tokens[i - 1].sourceEnd > tokens[i].sourceStart) return;
   const intervals = measuredPositionDomains(context, starts, amount, dose);
-  if (intervals) return intervals;
+  if (intervals || measured.extended) return intervals;
   const positions = calendarPositions(context, starts, amount.span.end, {
     requireDisjoint: entrance.length > 1, allowExtension: !utterance, directAmount: dose,
     administration: !utterance && dose.actionBinding!.frame.predicate.semanticClass === "administration"
