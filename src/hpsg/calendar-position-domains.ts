@@ -32,6 +32,110 @@ function measuredEntrance(starts: Daughters) {
   return { head, action, entrance, amount, dose };
 }
 
+/** Each measured member supplies an entrance for its own arguments. A
+ * projection may grow from the Method or a marker, but an interior
+ * constituent cannot consume part of the next independent Amount.
+ * Keep all competing readings inside a slot and leave coupled tails open. */
+function measuredPositionDomains(context: HpsgClauseContext, starts: Daughters, first: HpsgSign, dose: HpsgDoseFeature) {
+  const { tokens, limit } = context;
+  let positions: { marker: HpsgSign; amount: HpsgSign }[] | undefined;
+  for (let i = first.span.end; i < limit; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign) continue;
+    const marker = sign.synsem.cont.coordinationMarker;
+    if (!marker || marker.coordination !== "conjunction") continue;
+    let amount: HpsgSign | undefined;
+    for (const entry of starts[sign.span.end] ?? []) {
+      const candidate = entry.sign;
+      if (candidate?.type !== "dose-sign") continue;
+      const other = candidate.synsem.head.dose;
+      if (amount || !other || other.unit !== dose.unit || other.value === undefined || other.actionBinding ||
+          other.defaulted || other.range || other.comparator || other.occurrenceMaximum || other.unresolvedAmount ||
+          other.clinicalQuantity || other.allocation || candidate.warnings?.length) return;
+      amount = candidate;
+    }
+    if (!amount) continue;
+    if (!marker.sourceRange || sign.warnings?.length || positions && positions[positions.length - 1].amount.span.end > i) return;
+    (positions ??= []).push({ marker: sign, amount });
+  }
+  if (!positions || dose.clinicalQuantity || dose.occurrenceMaximum || dose.allocation || dose.unresolvedAmount) return;
+  const members = positions, ends = new Int32Array(limit);
+  for (let i = 0; i <= members.length; i++) {
+    const marker = i ? members[i - 1].marker.span.start : 0;
+    const amount = i ? members[i - 1].amount : first;
+    const end = members[i]?.marker.span.start ?? limit;
+    // Method/marker + Amount is the shared entrance. Aliases and
+    // nested readings up to its right edge participate as usual.
+    ends.fill(amount.span.end, marker + 1, amount.span.end);
+    ends.fill(end, amount.span.end, end);
+    let at = amount.span.end;
+    while (at < end) {
+      let extent = at;
+      for (const { sign } of starts[at] ?? []) {
+        if (sign && (sign.synsem.cont.eventSelections?.length || sign.synsem.valence.temporal?.clocks?.length ||
+            sign.synsem.head.schedule?.when?.length)) extent = Math.max(extent, sign.span.end);
+      }
+      if (extent <= at || extent > end) break;
+      // A following coordinator can extend the nominal, Event or
+      // Clock itself. It must be resolved inside the member first.
+      if (extent < end && starts[extent]?.some(e => e.sign?.synsem.cont.coordinationMarker &&
+          !e.sign.synsem.cont.coordinationMarker.implicit)) break;
+      // Overlapping daughters (including opaque instruction alternatives)
+      // couple the slots they touch. Leave that suffix fully open.
+      let crossing = false;
+      for (let j = at; j < extent; j++) for (const entry of starts[j] ?? [])
+        if (entry.sign && entry.sign.span.end > extent) crossing = true;
+      if (crossing) break;
+      ends.fill(extent, at, extent);
+      at = extent;
+    }
+  }
+  // A lexical reading crossing a proposed boundary is a competing
+  // consumer. Do not split it or commit to the new partition.
+  let position = 0;
+  for (let i = 1; i < limit; i++) for (const { sign } of starts[i] ?? []) {
+    if (!sign) continue;
+    if (ends[i] && sign.span.end > ends[i] || sign.synsem.head.method ||
+        sign.synsem.valence.instructionActions?.length) return;
+    if (sign.type === "dose-sign" && sign.synsem.head.dose?.unit && sign !== first &&
+        members[position++]?.amount !== sign) return;
+  }
+  return {
+    admits(start: number, end: number) { return !ends[start] || end <= ends[start]; },
+    owns(root: HpsgSign) {
+      const u = root.synsem.cont.utterance;
+      if (!u || u.pending) return false;
+      // Timing fusion preserves the actual occurrences and their markers.
+      const fused = u.members.length === 1 ? u.members[0] : undefined;
+      const rows = fused?.daughters ?? u.members, links = fused?.daughterLinks ?? u.links;
+      if (rows.length !== members.length + 1 || links.length !== members.length) return false;
+      const binding = rows[0].synsem.head.dose?.actionBinding;
+      if (!binding || binding.argument !== dose.actionBinding!.argument ||
+          selectedActionOrigin(binding.frame) !== selectedActionOrigin(dose.actionBinding!.frame)) return false;
+      for (let i = 0; i < rows.length; i++) {
+        const member = rows[i], amount = i ? members[i - 1].amount : first;
+        const selected = member.synsem.head.dose, ranges = member.synsem.valence.temporal?.doseRanges;
+        if (member.choice || member.allowance || member.daughters || member.authored === false ||
+            !selected || selected.unit !== dose.unit || selected.value !== amount.synsem.head.dose!.value ||
+            ranges?.length !== 1 || ranges[0].start !== tokens[amount.span.start].sourceStart ||
+            ranges[0].end !== tokens[amount.span.end - 1].sourceEnd || member.sourceRange.start > ranges[0].start ||
+            member.sourceRange.end < ranges[0].end) return false;
+        for (const event of member.synsem.cont.eventSelections ?? [])
+          if (event.source.start < ranges[0].end || event.source.end > member.sourceRange.end) return false;
+        if (i) {
+          const marker = members[i - 1].marker.synsem.cont.coordinationMarker!;
+          const link = links[i - 1], source = marker.sourceRange!;
+          if (link.kind !== "coordination" || link.phaseBoundary || link.condition ||
+              link.implicit !== marker.implicit ||
+              link.from !== i - 1 || link.to !== i || link.sourceRange.start !== source.start ||
+              link.sourceRange.end !== source.end || member.sourceRange.start < source.end ||
+              rows[i - 1].sourceRange.end > source.start) return false;
+        }
+      }
+      return true;
+    }
+  };
+}
+
 /** A single measured head and disjoint local calendar positions joined by
  * registered markers. Let the original productions finish each Day+Time
  * argument. An incomplete time from a different position cannot change it. */
@@ -60,6 +164,8 @@ export function calendarPositionDomains(context: HpsgClauseContext, starts: Daug
           sign.synsem.nonlocal || sign.warnings?.length)) return;
   }
   for (let i = 1; i < limit; i++) if (tokens[i - 1].sourceEnd > tokens[i].sourceStart) return;
+  const intervals = measuredPositionDomains(context, starts, amount, dose);
+  if (intervals) return intervals;
   const positions = calendarPositions(context, starts, amount.span.end, {
     requireDisjoint: entrance.length > 1, allowExtension: !utterance, directAmount: dose,
     administration: !utterance && dose.actionBinding!.frame.predicate.semanticClass === "administration"
