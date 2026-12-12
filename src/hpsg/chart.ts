@@ -522,6 +522,48 @@ function uniqueIndependentMaximum(readings: HpsgSign[]): HpsgSign | undefined {
   return witness;
 }
 
+/** An Amount on a preparation can survive in its own medication row even
+ * when the same complete actions and a separate prescribed Amount are
+ * available together. Prefer the latter only for the same receiving Method,
+ * its unchanged schedule and the complete ordered procedural arguments. */
+function retainsMeasuredPreparation(direct: HpsgSign, fragmented: HpsgSign): boolean {
+  const course = fragmented.synsem.cont.utterance;
+  if (course?.members.length !== 2 || course.links.length !== 1 || course.pending ||
+      course.mealPattern || course.adjuncts?.length) return false;
+  const [first, second] = course.members, link = course.links[0];
+  const prep = first.synsem, administration = second.synsem, complete = direct.synsem;
+  const prepared = prep.head.dose?.actionBinding, given = administration.head.dose?.actionBinding;
+  if (!prepared?.preparation || prepared.administration || prep.head.method || prep.head.route ||
+      prep.valence.site || prep.valence.prn || prep.valence.instructionCondition || prep.valence.relativeInterval ||
+      prep.cont.guard || prep.cont.condition || prep.cont.clinicalAdjunct || prep.cont.scopedAdministrations?.length ||
+      first.choice || second.choice || first.allowance || second.allowance || link.condition ||
+      link.kind === "alternative" || complete.cont.utterance && complete.cont.utterance.members.length !== 1 ||
+      !given || given.preparation || complete.head.dose?.actionBinding?.argument !== given.argument ||
+      !complete.head.method || !selectedActionOwnsMethod(given.frame, complete.head.method) ||
+      complete.head.schedule !== administration.head.schedule || complete.valence.site !== administration.valence.site ||
+      complete.valence.prn !== administration.valence.prn || complete.valence.relativeInterval !== administration.valence.relativeInterval ||
+      complete.cont.guard !== administration.cont.guard || complete.cont.condition !== administration.cont.condition ||
+      complete.cont.clinicalAdjunct !== administration.cont.clinicalAdjunct) return false;
+  const actions = complete.valence.instructionActions;
+  const left = prep.valence.instructionActions, right = administration.valence.instructionActions;
+  if (!left?.length || !right?.length || actions?.length !== left.length + right.length) return false;
+  for (let i = 0; i < actions.length; i++) {
+    const original = i < left.length ? left[i] : right[i - left.length], actual = actions[i];
+    if (selectedActionOrigin(actual) !== selectedActionOrigin(original) ||
+        !original.args.every(argument => actual.args.indexOf(argument) >= 0)) return false;
+  }
+  const timing = prep.head.schedule;
+  if (!timing) return true;
+  // A free Activity can compete with the same source explicitly selected
+  // by the preparation. Independent cadences, clocks and bounds stay open.
+  if (timing.activityTiming?.length !== 1 || timing.sourceRanges?.length !== 1 ||
+      Object.keys(timing).some(key => key !== "activityTiming" && key !== "sourceRanges" && key !== "attachmentClass")) return false;
+  const range = timing.sourceRanges[0];
+  return complete.cont.eventSelections?.some(event => event.representation === "instruction" && event.owner &&
+    event.source.start === range.start && event.source.end === range.end &&
+    event.arguments?.length === 1 && event.owner.args.indexOf(event.arguments[0]) >= 0) ?? false;
+}
+
 function isBetterSign(
   candidate: HpsgSign, best: HpsgSign | undefined, ownedSource: (sign: HpsgSign) => number,
   preferWholeActionProgram = false
@@ -544,6 +586,8 @@ function isBetterSign(
   if (candidateSpan !== bestSpan) {
     return candidateSpan > bestSpan;
   }
+  if (retainsMeasuredPreparation(candidate, best)) return true;
+  if (retainsMeasuredPreparation(best, candidate)) return false;
   const candidateClosesEvent = completesCompetingActivity(candidate, best);
   const bestClosesEvent = completesCompetingActivity(best, candidate);
   if (candidateClosesEvent !== bestClosesEvent) return candidateClosesEvent;
