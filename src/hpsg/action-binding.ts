@@ -4447,11 +4447,11 @@ export function selectedActionEventsCompatible(
         for (const argument of origin.args) {
           const span = argument.span, source = event.source;
           if (!span || span.start > source.start || span.end < source.end) continue;
-          // A contained daypart cannot discharge a longer direct
-          // Object by itself. A separately selected Amount or other
-          // complement can still license a local event on that head.
+          // Even a frequency starting at the Object's numeral
+          // cannot discharge a longer direct nominal by itself.
+          // Other selected complements can license a local event.
           if (origin.args.length === 1 && argument.role === AdviceArgumentRole.Object &&
-              span.start < source.start && source.end < span.end && !actionLexicalValences.get(origin)?.dose) {
+              source.end < span.end && !actionLexicalValences.get(origin)?.dose) {
             // The quantifier can remain on a separate daughter of a
             // coordinated Event. It still lies inside this same Object.
             const lead = sourceTokens?.[event.start - 1];

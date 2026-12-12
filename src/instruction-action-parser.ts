@@ -8453,6 +8453,13 @@ export function instructionActionLexicalCandidates(
       const nominal = cadenceBoundaryNominalAt({ tokens: parts, options }, index);
       if (!nominal) continue;
       const cadenceEnd = nominal.end;
+      // The frequency reading of a numeral may reach inside a
+      // registered direct Object. Let that nominal finish first.
+      if (options?.instructionConceptMap && definition.semanticClass === "repeat" &&
+          !definition.definesDose && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate &&
+          index === argumentStart && parts[index].kind === LexKind.Number && cadenceEnd > index + 1 &&
+          registeredArgumentEnd(parts, index + 1, end, sourceText, options, AdviceArgumentRole.Object) > index + 1)
+        continue;
       // A quantified Event can itself be a frequency. A shorter
       // calendar reading must not split off the rest of the direct
       // nominal or a governed adjunct of that same Repeat. A separate

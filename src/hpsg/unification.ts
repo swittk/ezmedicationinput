@@ -10158,6 +10158,23 @@ function finalizeCombinedSynsem(
            !synsem.head.dose.unit && (range.start !== object.start || range.end !== object.end))) return undefined;
     }
   }
+  // A direct Object of Repeat is one selected nominal. Its
+  // internal positions cannot independently fill the prescription's
+  // indication or recurrence, even if a frequency starts at its count.
+  const indicationRange = synsem.valence.prn?.sourceRange;
+  const recurrenceRanges = synsem.valence.temporal?.recurrenceRanges;
+  if (retained?.length && (indicationRange || recurrenceRanges?.length)) {
+    for (const frame of retained) {
+      if (frame.predicate.semanticClass !== "repeat" || frame.args.length !== 1) continue;
+      const direct = directRepeatNominal(frame);
+      if (direct?.role !== AdviceArgumentRole.Object || !direct.span) continue;
+      const span = direct.span;
+      if (indicationRange && span.start <= indicationRange.start && indicationRange.end <= span.end)
+        return undefined;
+      if (recurrenceRanges) for (const range of recurrenceRanges)
+        if (span.start <= range.start && range.end <= span.end) return undefined;
+    }
+  }
   // An explicit indication attached immediately before or after
   // the Repeat's interval cannot also qualify another administration.
   const source = context.sourceText;
