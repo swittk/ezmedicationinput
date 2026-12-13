@@ -1017,7 +1017,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         target.sourceActionRanges[0].start !== action.span.start || target.sourceActionRanges[0].end !== action.span.end)
       return false;
     const origin = selectedActionOrigin(action);
-    let covered = 0;
+    let covered = 0, unresolved = 0;
     const outgoing = new Map<number, typeof course.links[number]>();
     for (const link of course.links) {
       if (outgoing.has(link.from) || link.to !== link.from + 1 || link.condition) return false;
@@ -1095,7 +1095,20 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
               selectedActionOrigin(bound.boundWithholdingActions[0]) !== origin ||
               !equalStructuredValues(actual.cont.clinicalAdjunct?.condition, clinical.condition)) return false;
           covered++;
-        } else if (projected?.some(entry => entry.condition.predicateDaughter === condition.predicateDaughter)) return false;
+        } else if (projected?.some(entry => entry.condition.predicateDaughter === condition.predicateDaughter)) {
+          // Complete native incidence can establish that no actual Clock
+          // matches. Retain the authored scope as unresolved advice, never
+          // as a restriction on an otherwise unrelated administration.
+          const retained = actual.cont.clinicalAdjunct, pending = retained?.conditionTarget;
+          const bound = projected[0].condition;
+          if (!target.timeOfDay?.length || !pending?.allocationUnresolved || retained?.condition ||
+              projected.length !== 1 || bound.boundWithholdingActions?.length !== 1 ||
+              selectedActionOrigin(bound.boundWithholdingActions[0]) !== origin) return false;
+          const { allocationUnresolved, condition: unresolvedPredicate, ...reference } = pending;
+          if (!equalStructuredValues(reference, target) || !equalStructuredValues(unresolvedPredicate, clinical.condition))
+            return false;
+          unresolved++;
+        }
         const prn = actual.valence.prn, required = original.prn?.synsem.valence;
         if (required && !equalStructuredValues((required.prn ?? required.instructionCondition?.prnReading)?.sourceRange,
               prn?.sourceRange) ||
@@ -1112,7 +1125,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       }
     }
     if (originalGroups) for (const group of originalGroups) if (!overtChoices!.has(group)) return false;
-    return covered > 0 && at === course.members.length;
+    return at === course.members.length && (covered > 0 ? !unresolved : unresolved === 1);
   }
   const domain = {
     provisional: undefined as { signs: HpsgSign[]; supplies: typeof supplies; discard(): void } | undefined,
