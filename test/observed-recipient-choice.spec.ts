@@ -247,3 +247,22 @@ it("keeps a local material and activity when the following application selects a
     registerInstructionActionLocaleAdapter(original);
   }
 });
+
+it("retains both site procedures in the first alternative after a measured preparation", () => {
+  const p = parseSig("Pour 2 mL into the palm clean the arm before use and wash the face before use " +
+    "and apply to the wound after use or apply to the scalp before use for 3 days", { locale: "en" });
+  expect(p.meta.leftoverText).toBeFalsy();
+  for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+    const [prep, wound, scalp] = importCanonicalCourse(JSON.parse(JSON.stringify(view))).stages[0].administrations;
+    expect(prep.choice).toBeUndefined();
+    expect(prep.syntax?.instructionGraph?.actions.map(a => a.predicate.lemma)).toEqual(["pour"]);
+    expect(wound.syntax?.instructionGraph?.actions.map(a => [a.predicate.lemma,
+      a.args.find(x => x.role === "site")?.text, a.args.find(x => x.role === "activity")?.relation]))
+      .toEqual([["clean", "the arm", "before"], ["wash", "the face", "before"]]);
+    expect([wound, scalp].map(row => [row.target?.text, row.schedule?.recurrence?.activityTiming?.[0]?.relation,
+      row.schedule?.recurrence?.courseLength?.value])).toEqual([["wound", "after", 3], ["scalp", "before", 3]]);
+    expect(wound.choice?.groupId).toBeTruthy();
+    expect(wound.choice?.groupId).toBe(scalp.choice?.groupId);
+    expect(wound.choice?.branchId).not.toBe(scalp.choice?.branchId);
+  }
+});
