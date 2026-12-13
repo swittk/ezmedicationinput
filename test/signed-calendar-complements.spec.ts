@@ -795,3 +795,43 @@ it("keeps separate stops and a following conditional Call outside the clock rest
     }
   }
 });
+
+it("keeps an interior measured prohibition attached when a subsequent restriction differs", () => {
+  const cases = [
+    ["รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทาน 1 เม็ด วันละครั้ง ทุกวันจันทร์ เวลา 08:00 น. หากเวียนศีรษะ ห้ามรับประทาน 2 เม็ด", "th", "ห้ามรับประทาน 2 เม็ด"],
+    ["Take 1 tablet daily. Do not take 1 tablet daily on Mondays at 8 am. If dizzy, do not take 2 tablets.", "en", "do not take 2 tablets"]
+  ] as const;
+  for (const [source, locale, subsequent] of cases) for (const input of views(parseSig(source))) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    const dose = members[0];
+    expect(dose.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+    expect(dose.conditionTarget).toMatchObject({ timeOfDay: ["08:00:00"], excludedWeekdays: ["mon"] });
+    expect(dose.syntax!.instructionGraph!.actions[0]).toMatchObject({ predicate: { lemma: "take" }, polarity: "negate" });
+    expect(nextDueDoses(input, query)[0]).toBe(daily[1]);
+    expect(calculateTotalUnits({ dosage: input, ...query, ...week }).totalUnits).toBe(6);
+    const other = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": ["09:00"] } } };
+    expect(calculateTotalUnits({ dosage: input, ...other, ...week }).totalUnits).toBe(7);
+    expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase()).toContain(subsequent);
+  }
+});
+
+it("never detaches an unmeasured action from an overt prohibition in a partial reading", () => {
+  for (const [source, lemma] of [
+    ["Do not wash hands at 08:00 น. if dizzy.", "wash"],
+    ["Do not drive at 8 am. if dizzy.", "drive"]
+  ]) for (const input of views(parseSig(source))) {
+    const [action] = onlyWarnings(input).actions;
+    expect(action).toMatchObject({ predicate: { lemma }, polarity: "negate" });
+    expect(action.args).toContainEqual(expect.objectContaining({ role: "time", normalized: "08:00:00" }));
+  }
+});
+
+it("preserves a separate affirmative dose following a prohibition", () => {
+  for (const input of views(parseSig("Do not wash hands. Take 1 tablet daily."))) {
+    const [dose] = importCanonicalCourse(input).stages[0].administrations;
+    expect(dose.syntax!.instructionGraph!.actions[0].polarity).toBe("negate");
+    expect(nextDueDoses(input, query)).toEqual(daily);
+    expect(calculateTotalUnits({ dosage: input, ...query, ...week }).totalUnits).toBe(7);
+  }
+});
