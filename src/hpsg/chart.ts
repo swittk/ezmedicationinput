@@ -75,6 +75,9 @@ interface LocalChartDomains {
 type LexicalCover = readonly (readonly { sign: HpsgSign }[] | undefined)[];
 
 interface ObservedGoal<TContext> {
+  /** A rejected projection can leave a separate, verifiable scope
+   * while earlier registered consumers still need the full agenda. */
+  reopen?(root: HpsgSign): LocalChartDomains | undefined;
   coversArguments?(sign: HpsgSign): boolean;
   admits(rule: HpsgPhraseRule<TContext>, left: HpsgSign, right: HpsgSign): boolean;
   terminalRank?(synsem: HpsgSynsem): number | undefined;
@@ -2482,6 +2485,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   const issued = observed ? new Map<HpsgPhraseRule<TContext>,
     WeakMap<HpsgSign, WeakMap<HpsgSign, HpsgSign | false>>>() : undefined;
   let issuing = observed;
+  let observerScope: LocalChartDomains | undefined;
   // Complete terminal mothers cannot become adjacent operands. Compare
   // the grammar's certified clinical rank first, as in root selection.
   // Source coverage and feature count discriminate only within a rank.
@@ -2579,7 +2583,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       if (!row) rows.set(left, row = new WeakMap());
       row.set(right, combined ? { mother: combined } : { incumbent: dominatedBy! });
     }
-    if (issued && issuing && (combined || reads !== providerReads)) {
+    // Widening can admit additional provider calls. Preserve their
+    // exact positive and negative receipts for a subsequent full replay.
+    if (issued && (issuing || observerScope && receipt === undefined) && (combined || reads !== providerReads)) {
       let rows = issued.get(rule);
       if (!rows) issued.set(rule, rows = new WeakMap());
       let row = rows.get(left);
@@ -2858,6 +2864,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         // replacement. Replaying only the skipped pairs would lose it.
         // Retain lexical closure and every agenda turn before this one.
         agreement = undefined;
+        observerScope = !external && winner ? issuing?.reopen?.(winner) : undefined;
         issuing = undefined;
         if (sections?.provisional) {
           sections.provisional.discard();
@@ -2866,7 +2873,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
         rewindAgenda(undo, agenda, signs, replaced, spanStride, flatPhraseCells, phraseCellsMap,
           cells, meaningHashes, byStart, byEnd, daughterRetrievals, requestedDaughters);
         rewindHistories(undo.length);
-        if (sections?.broaden && !broadened && winner && !external && sections.broaden(winner)) {
+        if (observerScope) {
+          domains = observerScope;
+          paths = staged;
+        } else if (sections?.broaden && !broadened && winner && !external && sections.broaden(winner)) {
           broadened = true;
           domains = sections;
           paths = staged;

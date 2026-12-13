@@ -5756,6 +5756,31 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     // consume the conjunction. A separate outer prefix needs the
     // completed choice or the completed first alternative.
     const enclosed = timedSite && alternative && !incoming ? priorLink?.span.start : undefined;
+    // A selected accompaniment may belong to the preceding Action
+    // directly, or sit inside that Action's temporal complement. In
+    // either reading the whole member ends at the incoming marker.
+    function precedingComplement(root: HpsgSign) {
+      if (!entrance || !alternative) return false;
+      const last = entrance.span.start - 1, end = tokens[last].sourceEnd;
+      return root.synsem.cont.utterance?.members.some(member => {
+        const owner = member.synsem.valence.site?.actionOwner;
+        if (!member.choice || !owner || member.sourceRange.end !== end) return false;
+        return member.synsem.cont.eventSelections?.some(e => {
+          if (!e.owner || selectedActionOrigin(e.owner) !== selectedActionOrigin(owner) ||
+              e.source.end !== end || e.source.start < member.sourceRange.start) return false;
+          if (e.daughters.some(part => part.relation === AdviceRelation.With)) return true;
+          if (!e.owner.args.some(arg => arg.role === AdviceArgumentRole.Time &&
+              arg.span?.start === e.source.start && arg.span.end === end)) return false;
+          for (let at = last; at && tokens[at].sourceStart > e.source.start; at--) {
+            if (starts[at]?.some(({ sign }) => {
+              const syntax = sign?.synsem.cont.eventSyntax;
+              return syntax?.kind === "head" && syntax.heads.some(h => h.relation === AdviceRelation.With);
+            })) return true;
+          }
+          return false;
+        });
+      });
+    }
     // A required overt link first introduces a pending right member.
     // Once both sides have combined, the very same source must remain
     // as an explicit link. Later adjuncts can distribute over its members,
@@ -6087,7 +6112,8 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
             }
             return hasAlternative;
           }
-          if (!recipientScope(root) || coordinatedPreparation(root, true) !== (support ? 2 : 1)) return false;
+          if (!recipientScope(root) || coordinatedPreparation(root, true) !== (support ? 2 : 1) &&
+              (support || !precedingComplement(root))) return false;
           return !incidence || incidence.covers(root.synsem.cont.utterance!.members);
         }
       };
@@ -6129,8 +6155,9 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         for (const branch of linkedOwners) if (!incident(left, right, branch.marker)) return false;
         return true;
       },
-      owns(root: HpsgSign) {
-        if (entrance && !coordinatedPreparation(root, alternative)) return false;
+      owns(root: HpsgSign, material = false) {
+        if (entrance && !coordinatedPreparation(root, alternative) &&
+            !(material && precedingComplement(root))) return false;
         const value = root.synsem.cont.utterance;
         if (!value || value.pending || value.members.some(m => m.allowance || m.choice?.nested ||
           !alternative && m.choice)) return false;
@@ -7184,6 +7211,28 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const independent = !localProcedureIndicationRanks.has(context) && !terminalQualifierRanks.has(context) &&
       !context.clinicalCache.procedureIndication;
     return {
+      // The accompaniment can still observe earlier utterances.
+      // Reopen all of them in agenda order. The later recipients
+      // retain their own typed arguments, pending links and rank.
+      reopen(root) {
+        const at = "firstSite" in owners ? owners.firstSite?.start : undefined;
+        if (!current() || phase || !at || !withHeads[at] || withHeads[at] !== withHeads[context.limit] ||
+            owners.owns(root) || !rank.owns(root) || !owners.owns(root, true) ||
+            activities?.owns(root) === false || time?.owns(root) === false) return;
+        return {
+          admits: () => true,
+          admitsDaughters(left, right) {
+            if (!current() || right.span.end <= at) return true;
+            return rank.supports(left) && rank.supports(right) && owners.admitsDaughters(left, right) &&
+              (owners.admits(left.span.start, right.span.end) || rank.opensChoice(left, right)) &&
+              (!(left.synsem.cont.utterance || right.synsem.cont.utterance) || rank.joins(left, right));
+          },
+          owns(result) {
+            return current() && rank.owns(result) && owners.owns(result, true) && activities?.owns(result) !== false &&
+              time?.owns(result) !== false;
+          }
+        };
+      },
       terminalRank(synsem) {
         // The first measured preparation and explicitly chosen recipients
         // exclude the guarded and paired measured-time comparisons. A

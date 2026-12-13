@@ -4237,6 +4237,15 @@ function separateRecipientEvent(
   prior: HpsgUtteranceMember, current: HpsgUtteranceMember, event: HpsgEventSelection, adjunct: HpsgSign
 ): boolean {
   const a = prior.synsem, b = current.synsem;
+  // An Activity realized inside the earlier Action's own Time
+  // argument already occupies that recipient's local timing slot.
+  const left = a.valence.site?.actionOwner, right = b.valence.site?.actionOwner;
+  if (left && right && prior.phase === current.phase && event.timing?.schedule.activityTiming?.length &&
+      left.span.end <= right.span.start && right.span.end <= event.source.start &&
+      a.cont.eventSelections?.some(local => local.owner && selectedActionOrigin(local.owner) === selectedActionOrigin(left) &&
+        local.source.end <= prior.sourceRange.end && local.representation === "instruction" &&
+        local.owner.args.some(arg => arg.role === AdviceArgumentRole.Time && arg.span?.start === local.source.start &&
+          arg.span.end === local.source.end))) return true;
   if (!a.head.dose || !b.head.dose || a.head.dose.defaulted || b.head.dose.defaulted ||
       prior.choice || current.choice || prior.phase !== current.phase) return false;
   const from = doseSource(memberSigns.get(prior)!), to = doseSource(memberSigns.get(current)!);
