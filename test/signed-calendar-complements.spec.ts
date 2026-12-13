@@ -916,3 +916,48 @@ it("retains the selected anatomical code from the clinic before a governed clock
     ]);
   }
 });
+
+it("keeps a signed calendar with its dose before a separate prohibition", () => {
+  for (const [source, locale, warning] of [
+    ["Take 1 tablet daily. Do not take 1 tablet daily at 08:00 on Mondays. If dizzy, do not drive.", "en", "do not drive"],
+    ["รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทาน 1 เม็ด วันละครั้ง ทุกวันจันทร์ เวลา 08:00 น. ห้ามรับประทาน 2 เม็ด", "th", "ห้ามรับประทาน 2 เม็ด"]
+  ] as const) for (const input of views(parseSig(source))) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(1);
+    expect(members[0].conditionTarget).toMatchObject({
+      dose: { value: 1, unit: "tab" }, excludedWeekdays: ["mon"], timeOfDay: ["08:00:00"]
+    });
+    expect(nextDueDoses(input, query)[0]).toBe(daily[1]);
+    expect(calculateTotalUnits({ dosage: input, ...query, ...week }).totalUnits).toBe(6);
+    const later = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": ["09:00"] } } };
+    expect(calculateTotalUnits({ dosage: input, ...later, ...week }).totalUnits).toBe(7);
+    expect(formatSig(input, "long", { locale, realizationMode: "normalized" }).toLowerCase()).toContain(warning);
+  }
+});
+
+it("leaves an independently timed or untimed guarded dose outside a preceding calendar", () => {
+  for (const [scope, later] of [
+    ["at 08:00 on Mondays", "at noon"],
+    ["on Mondays at 8 am", ""]
+  ]) {
+    const source = "Take 1 tablet daily. Do not take 1 tablet daily " + scope + ". If dizzy, take 2 tablets" +
+      (later ? " " + later : "") + ".";
+    for (const input of views(parseSig(source))) {
+      const [standing, followUp] = importCanonicalCourse(input).stages[0].administrations;
+      expect(standing.conditionTarget).toMatchObject({ excludedWeekdays: ["mon"], timeOfDay: ["08:00:00"] });
+      expect(followUp.asNeeded).toBe(true);
+      expect(followUp.schedule?.recurrence?.dayOfWeek).toBeUndefined();
+      expect(followUp.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(followUp.schedule?.recurrence?.anchors).toEqual(later ? ["NOON"] : undefined);
+    }
+  }
+});
+
+it("permits a genuine fronted clock in the next sentence", () => {
+  const source = "Take 1 tablet daily. Do not take 1 tablet daily. At 08:00 on Mondays, take 2 tablets.";
+  for (const input of views(parseSig(source))) {
+    const [first, second] = importCanonicalCourse(input).stages[0].administrations;
+    expect(first.conditionTarget).toBeUndefined();
+    expect(second.schedule?.recurrence).toMatchObject({ dayOfWeek: ["mon"], clocks: ["08:00:00"] });
+  }
+});
