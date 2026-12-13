@@ -1,5 +1,5 @@
 import { closedCadenceNominalEnd } from "./rules/timing-rules";
-import { isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
+import { isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
 import { isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
 import { getMedicationInstructionConcept, isMedicationDosageFormConcept, isDirectElapsedRepeat, measuredModalRepeat, repeatMedicationReference, repeatObject, isElapsedRepeatReference, modalRepeat, selectsRepeatDose, isMeasuredFollowUpAdministration, isPreparedProductUse } from "../instruction-concept-terminology";
@@ -622,6 +622,10 @@ export function selectedReviewOnlyFollowUp(
     if (prior && prior.end <= action.span.start && action.args[0] &&
         repeatMedicationReference(action.args[0]) &&
         (timedNominalRepeat(action) || action.args.some(isIndicatedRepeatEvent))) return true;
+    // A count and a course do not locate the repeated doses in
+    // time. A distinct procedure Object need not consume medicine.
+    if (prior && prior.end <= action.span.start && action.args.some(isRepeatOccurrence) &&
+        (embedded || object?.role === AdviceArgumentRole.Amount || isRepeatOccurrence(object))) return true;
     // A bare Repeat can still select a date that did not resolve.
     // It refers to the prior dose without authorizing a new one.
     if (prior && prior.end <= action.span.start && action.args[0]?.role === AdviceArgumentRole.Time &&

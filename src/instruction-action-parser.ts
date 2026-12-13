@@ -2300,7 +2300,8 @@ function indicatedRepeatTiming(
   const date = repeatDateAt(parts, start, limit, dates?.get(parts[start].sourceStart), input, options);
   const at = date?.end ?? start;
   const nominal = cadenceBoundaryNominalAt({ tokens: parts, options, limit }, at, true);
-  if (!date && !nominal || nominal && (nominal.end >= limit || nominal.unresolved || nominal.eventStart !== undefined ||
+  if (!date && !nominal || nominal && (nominal.end > limit || nominal.end === limit && !nominal.schedule.count ||
+      nominal.unresolved || nominal.eventStart !== undefined ||
       nominal.schedule.when?.length)) return;
   const stop = nominal?.end ?? at, value = nominal?.schedule.count;
   let end = stop, course: AdviceArgument | undefined, adjuncts: AdviceArgument[] | undefined;
@@ -2338,10 +2339,10 @@ function indicatedRepeatTiming(
     adjuncts = complement.args;
     end = complement.end;
   }
-  // A cadence alone remains available for independent composition.
-  // A failed date has no independent schedule reading. Its source
-  // stays with the governing Repeat even without a following guard.
-  if (end >= limit && (!calendar || calendar.normalized) || !value && !adjuncts && !calendar ||
+  // A period-free count quantifies the Repeat even at the end of
+  // its course. It never supplies a cadence. An unresolved calendar
+  // also has no independent schedule reading.
+  if (end >= limit && !value && (!calendar || calendar.normalized) || !value && !adjuncts && !calendar ||
       registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) > start) return;
   const args: AdviceArgument[] = [];
   if (nominal) {
@@ -6082,15 +6083,16 @@ function buildActionFrame(
     pushArgument(args, boundedDose.site);
     pushArgument(args, boundedDose.time);
   }
-  // A modal Repeat can select an Amount without an interval. A
-  // nonmodal guarded Repeat needs the selected elapsed complement.
-  // Only a complete, unresolved direct nominal can fill this slot.
+  // A modal or explicitly counted Repeat can select an Amount
+  // without an interval. Only a complete, unresolved direct nominal
+  // can fill the slot. Preserve a registered Object as a whole.
+  const counted = typeof bound === "object" && bound.args.some(isRepeatOccurrence);
   if (definition.semanticClass === "repeat" && definition.acceptsAmount === undefined &&
       directObjectValence && polarity !== AdvicePolarity.Negate &&
-      (modality ? args.length === 1 && semanticEnd > argumentStart &&
+      (modality || counted ? args.length === 1 && semanticEnd > argumentStart &&
         !definition.argumentParserConfig?.directObjectRole && !definition.argumentParserConfig?.directObjectCategory :
         relIndex > argumentStart && semanticEnd < argumentLimit && args.some(isElapsedRepeatReference))) {
-    const bounds = semanticArgumentBounds(parts, argumentStart, modality ? semanticEnd : relIndex);
+    const bounds = semanticArgumentBounds(parts, argumentStart, modality || counted ? semanticEnd : relIndex);
     for (let i = 0; i < args.length; i++) {
       const nominal = args[i], span = nominal.span;
       if (nominal.role !== AdviceArgumentRole.Object || !span || hasAdviceArgumentFacts(nominal) ||
