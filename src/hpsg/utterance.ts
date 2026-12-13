@@ -17449,10 +17449,17 @@ function closedMeasurementFrame(frame: AdviceFrame): boolean {
     if (arg.asNeeded || arg.relationAlternatives || arg.clockAlternatives || arg.medicationReferenceI18n ||
         arg.role !== AdviceArgumentRole.Amount && arg.role !== AdviceArgumentRole.Time &&
         arg.role !== AdviceArgumentRole.Duration && arg.role !== AdviceArgumentRole.Object &&
-        arg.role !== AdviceArgumentRole.Result || arg.relation && arg.relation !== AdviceRelation.Until &&
-        arg.relation !== AdviceRelation.For && (arg.role !== AdviceArgumentRole.Time || !arg.normalized ||
-          arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After &&
-          arg.relation !== AdviceRelation.On)) return false;
+        arg.role !== AdviceArgumentRole.Result) return false;
+    if (!arg.relation || arg.relation === AdviceRelation.Until || arg.relation === AdviceRelation.For) continue;
+    if (arg.role === AdviceArgumentRole.Time && arg.normalized && (arg.relation === AdviceRelation.Before ||
+        arg.relation === AdviceRelation.After || arg.relation === AdviceRelation.On)) continue;
+    // An uncoded Object before a selected Time at the same governor
+    // can still require the coordinated weekday daughters. Their
+    // ordinary construction must discharge the exact argument spans.
+    if (arg.role !== AdviceArgumentRole.Object || arg.relation !== AdviceRelation.On || arg.quantity ||
+        !arg.span || !unannotatedCoordinatedArgument(arg) || !frame.args.some(t =>
+          t.role === AdviceArgumentRole.Time && t.normalized && t.span && t.relation === arg.relation &&
+          t.span.start >= arg.span!.end && t.span.end === frame.span.end)) return false;
   }
   return true;
 }
