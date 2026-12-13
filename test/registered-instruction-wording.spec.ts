@@ -6445,6 +6445,24 @@ describe("FULL6290763737 independent actions and condition fields", () => {
     return [fresh<FhirDosage[]>([row]), fresh<FhirR6DosageInstruction>({ step: [{ component: [row] }] })];
   }
 
+  it("keeps the dialysis-day restriction when a call time translates just the clock", () => {
+    const source = "before 08:00 on dialysis days";
+    const complete = "ก่อน08:00 เฉพาะวันที่ฟอกไต";
+    const before = code("relation", "before");
+    for (const inherited of [false, true]) for (const label of [undefined, "08:00", complete]) {
+      const time = group("argument", code("role", "time"), ...(inherited ? [] : [before]),
+        str("text", source), str("normalized", "08:00:00"), ...(label ? [thaiLabel(label)] : []));
+      for (const input of thaiCallViews(time, undefined, inherited ? before : undefined)) {
+        const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+        const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(en).toContain(source);
+        expect(th).toContain(label === complete ? complete : "ก่อน08:00 on dialysis days");
+        expect(th.split("ก่อน")).toHaveLength(2);
+        expect(hasUntranslatedText(input, "th")).toBe(label !== complete);
+      }
+    }
+  });
+
   it("retains the complete point or event when a supplied time covers only part of the direction", () => {
     for (const [relation, source, complete, short] of [
       ["after", "15 minutes after checking blood pressure", "15 นาทีหลังตรวจความดันโลหิต", "15 นาที"],
@@ -7455,6 +7473,57 @@ describe("Procedure clocks without a stated amount", () => {
       expect(api.nextDueDoses(input, rounds("12:00", true))).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T17:00:00+00:00"]);
   });
 
+  it.each([
+    "Take 1 tablet at noon. Call the clinic daily at 07:00.",
+    "Call the clinic daily at 07:00. Take 1 tablet at noon.",
+    "รับประทาน 1 เม็ดตอนเที่ยง. โทรหาคลินิกทุกวันเวลา 07:00 น."
+  ])("keeps the daily call and its clock off the tablet schedule for %s", text => {
+    for (const dosage of forms(text)) {
+      const order = importCanonicalCourse(dosage).stages[0].administrations[0];
+      const call = order.syntax!.instructionGraph!.actions.find(a => a.predicate.lemma === "call")!;
+      expect(call.args.filter(a => a.role === api.AdviceArgumentRole.Time))
+        .toMatchObject([{ text: text.includes("daily") ? "daily" : "ทุกวัน" }, { normalized: "07:00:00" }]);
+      const options = rounds("07:00");
+      expect(api.nextDueDoses(dosage, options)).toEqual(["2027-01-01T12:00:00+00:00", "2027-01-02T12:00:00+00:00"]);
+      expect(api.calculateTotalUnits({ dosage, ...options, durationValue: 2, durationUnit: api.FhirPeriodUnit.Day }).totalUnits).toBe(2);
+      for (const locale of ["en", "th"]) {
+        const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+        expect(label).toMatch(locale === "en" ? /call (the )?clinic daily at 07:00/i : /โทรติดต่อคลินิกทุกวัน\s*เวลา 07:00/);
+        expect(label.split("07:00")).toHaveLength(2);
+        expect(hasUntranslatedText(dosage, locale)).toBe(false);
+      }
+    }
+  });
+
+  it.each([
+    "Call the clinic daily, before 08:00 take 1 tablet.",
+    "Call the clinic, before 08:00 take 1 tablet.",
+    "โทรหาคลินิกทุกวัน, ก่อน08:00 รับประทาน 1 เม็ด"
+  ])("attaches a fronted limit after the contact instruction in %s", text => {
+    for (const dosage of forms(text)) {
+      const order = importCanonicalCourse(dosage).stages[0].administrations[0];
+      const graph = order.syntax!.instructionGraph!;
+      const take = graph.actions.find(a => a.predicate.lemma === "take")!;
+      expect(take.args.find(a => a.role === api.AdviceArgumentRole.Time))
+        .toMatchObject({ relation: "before", normalized: "08:00:00" });
+      expect(order.schedule?.recurrence?.clocks).toBeUndefined();
+      expect(api.nextDueDoses(dosage, rounds("07:30"))).toEqual([]);
+      for (const locale of ["en", "th"]) {
+        const label = formatSig(dosage, "long", { locale, realizationMode: "normalized" });
+        expect(label.split("08:00")).toHaveLength(2);
+        expect(label).toMatch(locale === "en" ? /call .*take .*before 08:00/i : /โทรติดต่อ.*รับประทาน.*ก่อน\s*08:00/);
+      }
+    }
+  });
+
+  it("retains only the explicit tablet appointment after a daily call", () => {
+    for (const dosage of forms("Call the clinic daily, before 08:00 take 1 tablet at 07:00.")) {
+      const options = rounds("08:00");
+      expect(api.nextDueDoses(dosage, options)).toEqual(["2027-01-01T07:00:00+00:00", "2027-01-02T07:00:00+00:00"]);
+      expect(api.calculateTotalUnits({ dosage, ...options, durationValue: 2, durationUnit: api.FhirPeriodUnit.Day }).totalUnits).toBe(2);
+    }
+  });
+
   it("keeps a separate wound instruction off the tablet schedule", () => {
     for (const dosage of forms("Take 1 tablet daily. Wash the wound before 08:00")) {
       const options = rounds("12:00");
@@ -7462,4 +7531,80 @@ describe("Procedure clocks without a stated amount", () => {
       expect(api.calculateTotalUnits({ dosage, ...options, durationValue: 2, durationUnit: api.FhirPeriodUnit.Day }).totalUnits).toBe(2);
     }
   });
+});
+
+describe("Relative clocks of a later procedure with its own cadence", () => {
+  const api = clinical631;
+  it.each([
+    ["Take 1 tablet at noon. Wash the wound once daily ", "before 08:00 or after 17:00"],
+    ["Take 1 tablet at noon. Wash the wound twice daily, ", "before 08:00 or after 17:00"],
+    ["รับประทาน 1 เม็ด เวลา 12:00 น. ล้างแผลวันละครั้ง", "ก่อน08:00หรือหลัง17:00"]
+  ])("binds both limits to the later action in %s%s", (lead, clocks) => {
+    const source = lead + clocks;
+    const actions = api.parseInstructionActions(source);
+    expect(actions.map(a => a.predicate.lemma)).toEqual(["take", "wash"]);
+    expect(actions[0].args.some(a => a.clockAlternatives)).toBe(false);
+    const time = actions[1].args.find(a => a.role === api.AdviceArgumentRole.Time);
+    expect(time).toMatchObject({ text: clocks, span: { start: lead.length, end: source.length },
+      clockAlternatives: [{ relation: "before", time: "08:00:00" }, { relation: "after", time: "17:00:00" }] });
+  });
+
+  it("keeps a fronted bound on the first action and a different limit on the next", () => {
+    const actions = api.parseInstructionActions("Before 08:00, take 1 tablet. Wash the wound once daily after 17:00.");
+    expect(actions.map(a => a.args.find(arg => arg.role === api.AdviceArgumentRole.Time)))
+      .toMatchObject([{ relation: "before", normalized: "08:00:00" }, { relation: "after", normalized: "17:00:00" }]);
+  });
+});
+
+describe("Clock limits separated from the dose by its route", () => {
+  const api = clinical631;
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2 };
+  function forms(text: string) {
+    const parsed = parseSig(text);
+    const course = parsed.meta.canonical.course!;
+    const projected = projectCanonicalCourse(course);
+    return [course, JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext)),
+      JSON.parse(JSON.stringify(projected.fhir)), JSON.parse(JSON.stringify(projected.fhirNext))] as const;
+  }
+
+  it.each([
+    ["Inject 1 mL subcutaneously before 08:00 or 2 mL after 17:00.", "34206005"],
+    ["Take 1 tablet by mouth before 08:00 or inject 2 mL subcutaneously after 17:00.", "26643006"]
+  ])("keeps each bound with its own route and amount in %s", (text, firstRoute) => {
+    for (const dosage of forms(text)) {
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows.map(row => row.route?.coding?.[0].code)).toEqual([firstRoute, "34206005"]);
+      expect(rows.map(row => row.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      expect(rows.map(row => row.syntax!.instructionGraph!.actions[0].args.find(arg => arg.role === api.AdviceArgumentRole.Time)))
+        .toMatchObject([{ relation: "before", normalized: "08:00:00" }, { relation: "after", normalized: "17:00:00" }]);
+      for (const row of rows) {
+        const { groupId, branchId } = row.choice!;
+        const options = { ...query, alternativeChoices: { [groupId]: branchId } };
+        expect(row.schedule?.recurrence?.clocks).toBeUndefined();
+        expect(api.nextDueDoses(dosage, options)).toEqual([]);
+        expect(() => api.calculateTotalUnits({ dosage, ...options, durationValue: 2, durationUnit: api.FhirPeriodUnit.Day }))
+          .toThrow(/no executable frequency or dosing time/);
+      }
+      const en = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toMatch(/before 08:00.* or .*after 17:00.*subcutaneously/);
+      expect(en).not.toMatch(/by mouth.*orally/);
+      expect(th).toMatch(/ก่อน\s*08:00.*หรือ.*หลัง\s*17:00.*เข้าใต้ผิวหนัง/);
+      expect(th.split("17:00")).toHaveLength(2);
+    }
+  });
+
+  it.each(["Inject 1 mL SC daily before 08:00.", "ฉีด 1 มล. เข้าใต้ผิวหนัง วันละครั้ง ก่อน 08:00"])(
+    "checks the daily position against the bound in %s", text => {
+      for (const dosage of forms(text)) {
+        const options = (time: string) => ({ ...query, frequencyDefaults: {
+          byCode: { QD: [time] }, byFrequency: { "freq:1/d": [time] }
+        } });
+        expect(hasUntranslatedText(dosage, /[ก-ฮ]/u.test(text) ? "en" : "th")).toBe(false);
+        expect(api.nextDueDoses(dosage, options("07:30"))[0]).toContain("T07:30:00");
+        expect(() => api.nextDueDoses(dosage, options("08:00"))).toThrow(/time limits/);
+        expect(api.calculateTotalUnits({ dosage, ...options("07:30"), durationValue: 2, durationUnit: api.FhirPeriodUnit.Day }))
+          .toMatchObject({ totalUnits: 2, unit: "mL" });
+      }
+    });
 });

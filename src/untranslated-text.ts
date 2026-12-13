@@ -25,7 +25,7 @@ import { defaultSymptomDefinitionByCoding, readDefaultSymptomDefinition } from "
 import { prnReasonCodingCoversText, requestedPrnReasonTranslation, selectedPrnReasonTranslation, getPrnReasonTextFallbackI18n, resolveCompletePrnWording, resolveWholePrnSymptom, resolveLocatedPrnWording, resolveMedicationConditionFinding, retainedStateQualifier } from "./prn";
 import { codingSystemWithSnomedDefault } from "./snomed";
 import { normalizeLoosePhraseKey } from "./utils/text";
-import { hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
+import { communicationCadence, hasNativeRouteWording, resolveCourseLanguage, resolveSigLocalization, selectedDoseUnitLabels } from "./i18n";
 import { getDoseUnitKind, getQuantityDurationUnit, normalizeUnit } from "./unit-lexicon";
 import { englishDoseUnitPlural } from "./locales/clause/en";
 import { isPreviewTimingCoding, preferredPreviewTimingCoding } from "./timing-summary";
@@ -317,8 +317,10 @@ function untranslatedArgument(
         locale, "concept", argument.i18n, sourceLocale);
     return false;
   }
-  if (conditionTiming && argument.role === "time") {
-    const retained = qualifiedPointSource(argument, translatedArgument(argument, locale, timeRelation), locale);
+  if (argument.role === "time") {
+    const label = localizedValue(argument.i18n, locale) ??
+      (conditionTiming ? translatedArgument(argument, locale, timeRelation) : undefined);
+    const retained = label && qualifiedPointSource(argument, label, locale, timeRelation);
     if (retained) return untranslatedWording({ text: retained }, locale, "concept", undefined, sourceLocale);
   }
   if (suppliedTranslation(locale, undefined, argument.i18n)) return false;
@@ -414,8 +416,11 @@ function untranslatedFrame(
   const definition = getMedicationInstructionAction(predicate.lemma);
   if (!suppliedTranslation(locale, undefined, predicate.i18n) &&
       (!definition || !registeredTranslation(locale, definition.i18n))) return true;
-  for (const argument of frame.args) if (untranslatedArgument(argument, locale, undefined,
-      argument.role === "time" ? argument.relation ?? inheritedFrameTimeRelation(frame) : argument.relation)) return true;
+  for (const argument of frame.args) {
+    if (predicate.semanticClass === "communicate" && communicationCadence(argument, locale)) continue;
+    if (untranslatedArgument(argument, locale, undefined,
+        argument.role === "time" ? argument.relation ?? inheritedFrameTimeRelation(frame) : argument.relation)) return true;
+  }
   return false;
 }
 

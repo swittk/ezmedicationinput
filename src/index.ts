@@ -13,7 +13,7 @@ import { formatCanonicalCourse as formatNativeCourse, formatCanonicalAdministrat
 import { administrationFromClause, courseFromAdministrations, courseFromParallel, courseFromPartialParallel, clauseForAdministration, doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { courseFromR6, courseToR6, projectFreshlyCompiledCourseToR6, administrationToR5, rangeFromFhir, unchangedR6SourceDisplay, isR6DosageInstruction } from "./adapters/canonical-course";
 import type { CanonicalCourse, CanonicalAdministration, CanonicalDoseLimit } from "./canonical/course";
-import { hasAmountRole } from "./canonical/course";
+import { administrationHasAmountFacts, hasAmountRole } from "./canonical/course";
 import { cloneStructuredValue } from "./stable-structure";
 import { getDoseQuantityUnit } from "./maps";
 /** Replacement wording replays alone only while its clinical projection agrees.
@@ -2110,7 +2110,8 @@ function buildParseResult(
   // Mark immutable parser-origin source ownership. Defaulted amounts still
   // do not prove graph authorship; fresh submitted copies use persisted proof.
   markFreshDoseSource(fhir, clause.dose?.defaulted === true, administration
-    ? administration.provenance?.sourceTextAgreed === true
+    ? administration.provenance?.sourceTextAgreed === true &&
+      (administration.safety?.requiresReview === true || !administrationHasAmountFacts(administration))
     : Boolean(clause.instructionGraph?.actions.length) && !fhir.doseAndRate?.length,
     !useOriginalText && !customLong);
   const tokenUnderstoodByGraph = (value: { sourceStart: number; sourceEnd: number }): boolean =>

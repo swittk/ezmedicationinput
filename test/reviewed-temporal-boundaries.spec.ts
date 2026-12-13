@@ -5226,6 +5226,63 @@ it.each([true, false])("keeps later meals available under the daily PRN cap with
   }
 });
 
+
+
+describe("Exact procedural appointments on distinct alternative branches", () => {
+  const q = { ...query, eventClock: { NOON: "12:00" } };
+  it.each([
+    ["Wash the wound at 07:00 or 17:00.", false, false],
+    ["Wash the wound daily at 07:00 or at 17:00.", false, true],
+    ["Take 1 tablet at noon. Wash the wound at 07:00 or 17:00.", true, false],
+    ["Take 1 tablet at noon. Wash the wound once daily at 07:00 or at 17:00.", true, true],
+    ["Wash the wound at 07:00 or 17:00. Take 1 tablet at noon.", true, false],
+    ["Take 1 tablet at noon. Apply to the wound daily at 07:00 or 17:00.", true, true],
+    ["รับประทาน 1 เม็ด ตอนเที่ยง. ล้างแผลเวลา 07:00 หรือ 17:00", true, false],
+    ["ล้างแผลเวลา 07:00 หรือ เวลา 17:00", false, false]
+  ] as const)("keeps exact procedure choices and separate medication rounds in %s", (source, tablet, daily) => {
+    for (const input of views(parseSig(source))) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      const choices = members.filter(member => member.choice);
+      expect(choices).toHaveLength(2);
+      expect(choices[0].choice!.groupId).toBe(choices[1].choice!.groupId);
+      expect(choices[0].choice!.branchId).not.toBe(choices[1].choice!.branchId);
+      expect(members.filter(member => !member.choice)).toHaveLength(tablet ? 1 : 0);
+      if (tablet) expect(members.find(member => !member.choice)?.amounts?.[0].quantity)
+        .toMatchObject({ value: 1, unit: "tab" });
+      expect(() => nextDueDoses(input, q)).toThrowError(expect.objectContaining({ code: "alternative-choice-required" }));
+      for (const [i, member] of choices.entries()) {
+        expect(member.amounts).toBeUndefined();
+        expect(member.method).toBeDefined();
+        expect(member.target).toBeDefined();
+        const at = i ? "17:00" : "07:00";
+        expect(member.schedule?.recurrence?.clocks).toEqual([at + ":00"]);
+        if (daily) expect(member.schedule?.recurrence).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
+        const { groupId, branchId } = member.choice!;
+        const selected = { ...q, alternativeChoices: { [groupId]: branchId } };
+        expect(nextDueDoses(input, selected).filter(x => x.startsWith("2027-01-01")).map(x => x.slice(11, 16)))
+          .toEqual(tablet ? [at, "12:00"].sort() : [at]);
+        expect(() => calculateTotalUnits({ ...selected, dosage: input, durationValue: 1, durationUnit: FhirPeriodUnit.Day }))
+          .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+      }
+      const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(en).toContain(" or ");
+      expect(th).toContain("หรือ");
+      for (const clock of ["07:00", "17:00"]) expect(th.split(clock)).toHaveLength(2);
+      expect(en.split("7:00 am")).toHaveLength(2);
+      expect(en.split("5:00 pm")).toHaveLength(2);
+    }
+  });
+  it("keeps additive Wash appointments and a supplemental oral rinse distinct", () => {
+    for (const input of views(parseSig("Wash the wound at 07:00 and 17:00.")))
+      expect(nextDueDoses(input, { ...q, limit: 2 }).map(x => x.slice(11, 16))).toEqual(["07:00", "17:00"]);
+    for (const input of views(parseSig("Rinse mouth at 07:00 or 17:00."))) {
+      expect(nextDueDoses(input, q)).toEqual([]);
+      expect(importCanonicalCourse(input).stages[0].administrations).toHaveLength(1);
+    }
+  });
+});
+
 describe("Procedural clock alternatives after an independent medication", () => {
   const times = { ...query, eventClock: { NOON: "12:00" }, limit: 2 };
   it.each([
@@ -5257,6 +5314,109 @@ describe("Procedural clock alternatives after an independent medication", () => 
       expect(nextDueDoses(input, times)).toEqual(["2027-01-01T12:00:00+00:00", "2027-01-01T19:00:00+00:00"]);
       expect(calculateTotalUnits({ ...times, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 6 });
+    }
+  });
+});
+
+describe("Independent procedure appointments after an oral dose", () => {
+  it.each([
+    "Take 1 tablet at noon. Wash the wound at 07:00.",
+    "Take 1 tablet at noon. Wash the wound daily at 07:00.",
+    "Take 1 tablet at noon; apply to the wound once daily at 07:00.",
+    "รับประทาน 1 เม็ด ตอนเที่ยง. ล้างแผลเวลา 07:00",
+    "รับประทาน 1 เม็ด เวลา 12:00 น. ล้างแผลเวลา 07:00",
+    "รับประทาน 1 เม็ด เวลา 12:00 ล้างแผลเวลา 07:00",
+    "รับประทาน 1 เม็ด ตอนเที่ยง ล้างแผลเวลา 07:00",
+    "รับประทาน 1 เม็ด เวลา 12:00 น. ล้างแผลทุกวันเวลา 07:00",
+  ])("keeps the procedure time off the tablet for %s", source => {
+    for (const input of views(parseSig(source))) {
+      const stages = importCanonicalCourse(input).stages;
+      const members = stages[0].administrations;
+      expect(stages).toHaveLength(1);
+      expect(members).toHaveLength(2);
+      const [dose, procedure] = members;
+      expect(dose.amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+      expect(procedure.amounts).toBeUndefined();
+      expect(procedure.schedule?.recurrence?.clocks).toEqual(["07:00:00"]);
+      expect(dose.schedule?.recurrence?.clocks ?? []).not.toContain("07:00:00");
+      const times = { ...query, eventClock: { NOON: "12:00" }, limit: 2 };
+      expect(nextDueDoses(input, times)).toEqual(["2027-01-01T07:00:00+00:00", "2027-01-01T12:00:00+00:00"]);
+      expect(() => calculateTotalUnits({ ...times, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toThrowError(expect.objectContaining({ code: "missing-dose" }));
+    }
+  });
+});
+
+it.each([
+  "Take 1 tablet at noon. Wash the wound once daily before 08:00 or after 17:00.",
+  "Take 1 tablet at noon. Wash the wound once daily, before 08:00 or after 17:00.",
+  "รับประทาน 1 เม็ด ตอนเที่ยง. ล้างแผลวันละครั้งก่อน08:00หรือหลัง17:00",
+  "รับประทาน 1 เม็ด เวลา 12:00 น. ล้างแผลวันละครั้งก่อน08:00หรือหลัง17:00",
+  "รับประทาน 1 เม็ด เวลา 12:00 ล้างแผลวันละครั้งก่อน08:00หรือหลัง17:00",
+])("gives the later procedure its own bounded round in %s", source => {
+  for (const input of views(parseSig(source))) {
+    const stages = importCanonicalCourse(input).stages;
+    const members = stages[0].administrations;
+    expect(members).toHaveLength(2);
+    expect(members[0].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    expect(members[1].amounts).toBeUndefined();
+    expect(members[1].syntax?.instructionGraph?.actions.some(action => action.args.some(arg =>
+      arg.clockAlternatives?.length === 2 && arg.clockAlternatives[0].relation === AdviceRelation.Before &&
+      arg.clockAlternatives[1].relation === AdviceRelation.After))).toBe(true);
+    const times = { ...query, eventClock: { NOON: "12:00" }, limit: 2,
+      frequencyDefaults: { byCode: { QD: ["07:30"] }, byFrequency: { "freq:1/d": ["07:30"] } } };
+    expect(nextDueDoses(input, times)).toEqual(["2027-01-01T07:30:00+00:00", "2027-01-01T12:00:00+00:00"]);
+    expect(() => nextDueDoses(input, { ...times, frequencyDefaults: { byCode: { QD: ["12:00"] }, byFrequency: { "freq:1/d": ["12:00"] } } }))
+      .toThrow(/time limits/);
+  }
+});
+
+it.each([
+  "ล้างแผลวันละครั้งก่อน08:00หรือหลัง17:00 รับประทาน 1 เม็ด เวลา 12:00",
+  "ล้างแผลวันละครั้งก่อน 08:00 หรือหลัง 17:00 น. รับประทาน 1 เม็ด เวลา 12:00",
+  "Wash the wound once daily before 08:00 or after 17:00. Take 1 tablet at noon.",
+])("keeps the first procedure's limits before a measured dose in %s", source => {
+  for (const input of views(parseSig(source))) {
+    const members = importCanonicalCourse(input).stages[0].administrations;
+    expect(members).toHaveLength(2);
+    expect(members[0].amounts).toBeUndefined();
+    expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 1, unit: "tab" });
+    const times = { ...query, eventClock: { NOON: "12:00" }, limit: 2,
+      frequencyDefaults: { byCode: { QD: ["07:30"] }, byFrequency: { "freq:1/d": ["07:30"] } } };
+    expect(nextDueDoses(input, times)).toEqual(["2027-01-01T07:30:00+00:00", "2027-01-01T12:00:00+00:00"]);
+  }
+});
+it.each(["Take 1 tablet daily. Use at 08:00.", "Take 1 tablet daily. Take at 08:00."])(
+  "keeps a timing-only continuation on the same dose in %s", source => {
+    for (const input of views(parseSig(source))) {
+      const members = importCanonicalCourse(input).stages[0].administrations;
+      expect(members).toHaveLength(1);
+      expect(calculateTotalUnits({ ...query, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2, unit: "tab" });
+    }
+  });
+
+describe("Independent administrations with a fronted limit", () => {
+  it.each([
+    ["Take 1 tablet daily, before 08:00 take 2 tablets.", true],
+    ["Take 1 tablet daily, after 17:00 take 2 tablets.", true],
+    ["Take 1 tablet daily, before 08:00, take 2 tablets.", true],
+    ["Wash the wound daily, before 08:00 take 2 tablets.", false],
+    ["ล้างแผลวันละครั้ง, ก่อน 08:00 รับประทาน 2 เม็ด", false],
+    ["รับประทาน 1 เม็ด วันละครั้ง, หลัง 17:00 รับประทาน 2 เม็ด", true],
+  ] as const)("keeps a fronted limit on the following dose in %s", (source, firstDose) => {
+    for (const dosage of views(parseSig(source))) {
+      const members = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(members).toHaveLength(2);
+      expect(members[0].amounts?.[0].quantity?.value).toBe(firstDose ? 1 : undefined);
+      expect(members[1].amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(members[1].target).toBeUndefined();
+      expect(members[0].schedule?.recurrence?.frequency).toBe(1);
+      expect(members[1].schedule?.recurrence?.frequency).toBeUndefined();
+      expect(members[1].schedule?.recurrence?.clocks).toBeUndefined();
+      expect(members[1].syntax?.instructionGraph?.actions.some(action => action.args.some(arg =>
+        arg.role === AdviceArgumentRole.Time && arg.relation === (source.includes("08:00") ? AdviceRelation.Before : AdviceRelation.After)
+      ))).toBe(true);
     }
   });
 });

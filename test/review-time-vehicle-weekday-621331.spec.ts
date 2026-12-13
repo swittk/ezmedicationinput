@@ -4521,3 +4521,67 @@ describe("Selected Call and Drive qualifiers across instruction views", () => {
     }
   });
 });
+
+describe("Relative clock limits in dosage alternatives", () => {
+  const mixed = [
+    ["before 08:00", "after 17:00", "", ""],
+    ["after 17:00", "before 08:00", "", ""],
+    ["before 08:00", "at 17:00", "", "17:00"],
+    ["at 08:00", "after 17:00", "08:00", ""],
+    ["after 17:00", "at 08:00", "", "08:00"],
+    ["at 17:00", "before 08:00", "17:00", ""],
+    ["at 08:00", "at 17:00", "08:00", "17:00"]
+  ] as const;
+  it.each(mixed)("distinguishes one tablet %s from two tablets %s", (left, right, first, second) => {
+    const result = parseSig("Take 1 tablet " + left + " or 2 tablets " + right);
+    if (!second) {
+      const instruction = "2 tablets " + right;
+      expect(result.fhir[1].patientInstruction).toBe(instruction);
+      expect(result.fhirNext.step?.[0].component?.[1].patientInstruction).toBe(instruction);
+    }
+    for (const dosage of q623425ParsedViews(result)) {
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+      expect(rows[0].choice?.groupId).toBe(rows[1].choice?.groupId);
+      expect(rows[0].choice?.branchId).not.toEqual(rows[1].choice?.branchId);
+      const labels = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }).split(" or ");
+      for (const [i, time] of [first, second].entries()) {
+        const selected = rows[i].choice!;
+        const options = { ...query, limit: 2, alternativeChoices: { [selected.groupId]: selected.branchId } };
+        const quantity = () => calculateTotalUnits({ dosage, ...options, durationValue: 2, durationUnit: FhirPeriodUnit.Day });
+        if (time) {
+          expect(nextDueDoses(dosage, options).map(due => due.slice(11, 16))).toEqual([time, time]);
+          expect(quantity()).toMatchObject({ totalUnits: (i + 1) * 2, unit: "tab" });
+        } else {
+          expect(labels[i]).toContain(i ? right : left);
+          expect(rows[i].schedule?.recurrence?.clocks).toBeUndefined();
+          expect(nextDueDoses(dosage, options)).toEqual([]);
+          expect(quantity).toThrow(/no executable frequency or dosing time/);
+        }
+      }
+    }
+  });
+
+  it.each(["2 tablets", "take 2 tablets"])("checks configured daily positions for the alternative %s", branch => {
+    const result = parseSig("Take 1 tablet daily before 08:00 or " + branch + " daily after 17:00.");
+    if (branch === "2 tablets") {
+      expect(result.fhir[1].patientInstruction).toBe("2 tablets daily after 17:00");
+      expect(result.fhirNext.step?.[0].component?.[1].patientInstruction).toBe("2 tablets daily after 17:00");
+    }
+    for (const dosage of q623425ParsedViews(result)) {
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows).toHaveLength(2);
+      for (const [i, row] of rows.entries()) {
+        const { groupId, branchId } = row.choice!;
+        const options = (clock: string) => ({ ...query, limit: 1, alternativeChoices: { [groupId]: branchId },
+          frequencyDefaults: { byFrequency: { "freq:1/d": [clock] } } });
+        const valid = i ? "18:00" : "07:00", boundary = i ? "17:00" : "08:00";
+        expect(nextDueDoses(dosage, options(valid)).map(due => due.slice(11, 16))).toEqual([valid]);
+        const quantity = (at: string) => calculateTotalUnits({ dosage, ...options(at), durationValue: 2, durationUnit: FhirPeriodUnit.Day });
+        expect(quantity(valid)).toMatchObject({ totalUnits: (i + 1) * 2, unit: "tab" });
+        expect(() => nextDueDoses(dosage, options(boundary))).toThrow(/time limits/);
+        expect(() => quantity(boundary)).toThrow(/time limits/);
+      }
+    }
+  });
+});

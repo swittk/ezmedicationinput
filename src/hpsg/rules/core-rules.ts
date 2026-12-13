@@ -654,23 +654,24 @@ function registeredRouteAlias<T>(phrase: string, entries: Readonly<Record<string
   return undefined;
 }
 
-/** An action needs a route boundary. The chart selects its extent and value. */
-export function hasGovernedRouteAt(tokens: readonly Token[], start: number, options?: ParseOptions): boolean {
+/** An intervening route can separate an action from its time. The
+ * chart still selects its value using the same registered aliases. */
+export function actionRouteEnd(tokens: readonly Token[], start: number, options?: ParseOptions): number | undefined {
   const first = tokens[start];
-  if (!first) return false;
-  let phrase = normalizeTokenLower(first);
-  if (!ROUTE_GOVERNORS.has(phrase)) return false;
-  const end = Math.min(tokens.length, start + 24);
+  if (!first) return undefined;
   const customRoutes = options?.routeMap;
-  for (let index = start + 1; index < end; index++) {
+  if (!customRoutes && !possibleRoutePrefix(normalizeTokenLower(first))) return undefined;
+  const end = Math.min(tokens.length, start + 24);
+  let phrase = "", selected: number | undefined;
+  for (let index = start; index < end; index++) {
     const part = normalizeTokenLower(tokens[index]);
-    if (isPunctuation(part)) return false;
-    phrase += " " + part;
+    if (isPunctuation(part)) break;
+    phrase += phrase ? " " + part : part;
     const normalized = phrase.replace(/\s+/g, " ").trim();
     if ((customRoutes && registeredRouteAlias(normalized, customRoutes)) ||
-        registeredRouteAlias(normalized, DEFAULT_ROUTE_SYNONYMS)) return true;
+        registeredRouteAlias(normalized, DEFAULT_ROUTE_SYNONYMS)) selected = index + 1;
   }
-  return false;
+  return selected;
 }
 
 export function fillerLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {

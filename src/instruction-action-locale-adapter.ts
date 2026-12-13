@@ -1029,14 +1029,16 @@ export function qualifiedPointWording(
 
 /** A point label can translate the anchor without translating a restriction
  * attached to it. Both anchors must independently name the selected point. */
-export function qualifiedPointSource(selected: AdviceArgument, supplied: string, locale: string): string | undefined {
+export function qualifiedPointSource(
+  selected: AdviceArgument, supplied: string, locale: string, relation = selected.relation
+): string | undefined {
   if (selected.role !== AdviceArgumentRole.Time || selected.quantity || !selected.normalized ||
       !supplied || !selected.text || selected.text === supplied || selected.clockAlternatives?.length)
     return undefined;
   const label = suppliedTimeContext(supplied, locale);
-  const start = pointTimeStart(label, selected.relation);
+  const start = pointTimeStart(label, relation);
   if (selectedTimeAnchorEnd(label, supplied, start, selected, locale, false) !== label.limit) return undefined;
-  return qualifiedPointWording(selected);
+  return qualifiedPointWording(selected, selected.text, relation);
 }
 
 /** A translated point alone does not replace restrictions attached to a
@@ -1245,8 +1247,11 @@ export function selectedConditionTimeWording(
 export function completeTimeArgumentWordingCovered(
   selected: AdviceArgument, locale: string, relation = selected.relation
 ): boolean {
-  if (selected.role !== AdviceArgumentRole.Time || selected.quantity ||
-      relation && !relationHasGrammarFeature(relation, "directTimeRealization")) return false;
+  if (selected.role !== AdviceArgumentRole.Time || selected.quantity) return false;
+  // Clock limits use a localized governor instead of the direct time renderer.
+  if (relation && !relationHasGrammarFeature(relation, "directTimeRealization") &&
+      !((relation === AdviceRelation.Before || relation === AdviceRelation.After) &&
+        selected.normalized && CLOCK_ARGUMENT.test(selected.normalized))) return false;
   const adapter = getInstructionActionLocaleAdapter(locale);
   if (baseLanguageTag(locale) !== baseLanguageTag(adapter.locale) ||
       (adapter.directTime !== englishDirectTime && adapter.directTime !== thaiDirectTime)) return false;

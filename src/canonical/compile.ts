@@ -321,6 +321,9 @@ export function administrationFromClause(
   // retain opaque advice separately, but cannot own custom formatter wording.
   // Recognized maxima already own their full text through typed safety.
   if (text !== undefined && (unresolvedLimits !== undefined ||
+      // A complete graph can also own the wording of a measured dose
+      // with its own route, clock limits or accompanying advice.
+      nativeDefaultText && clause.instructionGraph?.coverage?.complete ||
       (clause.instructionGraph?.actions.length ||
         nativeDefaultText && !clause.instructionGraph && !clause.leftovers.length) &&
       !administrationHasAmountFacts(administration)))

@@ -1,4 +1,4 @@
-import { timedMedicationActivityAt, parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, type InstructionActionProgram } from "../instruction-action-parser";
+import { alternativeDoseClock, timedMedicationActivityAt, parseInstructionActionProgram, definitionCanRepresentPrimaryAdministration, type InstructionActionProgram } from "../instruction-action-parser";
 import { equalStructuredValues } from "../stable-structure";
 import { inferMedicationLocale } from "../locale-detection";
 import { lexInput } from '../lexer/lex';
@@ -243,6 +243,15 @@ function candidateSites(input: string, tokens: Token[], options: ParseOptions | 
       sites.push({ start: boundaryStart, end: token.sourceStart,
         tokenIndex: i, lastTokenIndex: i - 1, rightIndex: i,
         kind: 'sequence', surface: input.slice(boundaryStart, token.sourceStart) });
+      continue;
+    }
+    // A terminal clock or Event can abut the next Method. Leave every
+    // token of the clock (including its suffix) with the left daughter.
+    if (i > 0 && (previousClockEnd === i || hasEventTimingMeaning(tokens[i - 1])) &&
+        !connectorKind(token) && definitionCanRepresentPrimaryAdministration(
+          resolveMedicationInstructionAction(lexeme(token), options))) {
+      sites.push({ start: token.sourceStart, end: token.sourceStart, tokenIndex: i, lastTokenIndex: i - 1,
+        rightIndex: i, kind: 'punctuation', surface: '' });
       continue;
     }
     const precedingSeparator = token.original === ',' || token.original === ';' ||
@@ -539,7 +548,22 @@ class EvidenceContext {
     (this.inheritedSiteRanges ?? (this.inheritedSiteRanges = new Map())).set(probe.start + ":" + probe.end, site);
   }
 
+  private alternativeDosages?: Map<number, Range>;
+
+  admitAlternativeDosage(at: number, donor: Range) {
+    (this.alternativeDosages ??= new Map()).set(at, donor);
+  }
+
   takeParsedState(start: number, end: number, text: string): ParserState | undefined {
+    const donor = this.alternativeDosages?.get(start);
+    if (donor) {
+      const frames = this.actions(donor.start, donor.end);
+      if (frames.length === 1) {
+        const parts = lexInput(text, this.options);
+        const program = alternativeDoseClock(text, parts, this.options, frames[0]);
+        if (program) return parseClauseState(text, this.options, this.customSiteHints, program, parts);
+      }
+    }
     const sourceKey = start + ":" + end;
     const inheritedAdministration = this.inheritedAdministrationRanges?.has(sourceKey) ? true : undefined;
     let inheritedSite = this.inheritedSiteRanges?.get(sourceKey);
@@ -1198,6 +1222,23 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   }
   claims.sort((a, b) => a.start - b.start || b.end - a.end || a.id.localeCompare(b.id));
   const owners = new OwnershipIndex(experiment.ownership === false ? [] : claims);
+  // A fronted Time belongs to the following predicate. Only offer a
+  // zero-width boundary when an earlier head can own that Time. The
+  // internal connectors of a selected clock list do not break its span.
+  if (sites.some(site => site.kind === 'punctuation' && !site.surface)) {
+    let first = 0;
+    sites = sites.filter(site => {
+      if (site.kind === 'adjacent-dose' || owners.owner(site.start)) return true;
+      const previous = first;
+      first = site.rightIndex;
+      if (site.kind !== 'punctuation' || site.surface) return true;
+      for (let i = previous; i < site.tokenIndex; i++) {
+        if (definitionCanRepresentPrimaryAdministration(
+          resolveMedicationInstructionAction(lexeme(tokens[i]), options))) return true;
+      }
+      return false;
+    });
+  }
   const plan: BoundaryPlan = { experimental: true, segments: [], claims, decisions: [], relations: [], metrics };
   contexts.set(plan, evidence);
   let start = 0, inheritedAdministration = false;
@@ -1215,6 +1256,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       evidence.admitInheritedSite({ start: a, end: b }, selectedSiteContext.site);
     if (selectedActivityContext?.start === a && selectedActivityContext.end <= b)
       evidence.admitInheritedAdministration({ start: a, end: b });
+    const edge = plan.relations[plan.relations.length - 1];
+    if (edge?.to === plan.segments.length && !edge.complementCondition &&
+        edge.rule === 'regimen.disjunctive-dosage-choice')
+      evidence.admitAlternativeDosage(a, plan.segments[edge.from]);
     plan.segments.push({ text: input.slice(a, b), start: a, end: b,
       inheritTrailingDurationFromNext: inheritTrailingDurationFromNext || undefined });
     return true;
@@ -1417,9 +1462,9 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
     } else if (site.kind === 'punctuation') {
       // A sentence/semicolon mark is an independent instruction boundary ONLY when the
       // succeeding constituent is a complete independent administration:
-      // an explicit dose or a selected guarded timing. Keep procedures local.
+      // a dose, guarded timing or a separately scheduled primary action.
       const rightStart = tokens[site.rightIndex]?.sourceStart ?? input.length;
-      if ((site.surface === ';' || site.surface === '.') && rightStart < input.length) {
+      if ((site.surface === ';' || site.surface === '.' || !site.surface) && rightStart < input.length) {
         const followingCourse = followingCourseDurationHeaderAt(tokens, site.rightIndex);
         // The comma after a fronted duration is internal to that adjunct;
         // probe the administration after it, not just the isolated header.
@@ -1460,12 +1505,22 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         const selectedGuardedAdministration = conditionalAdministration?.administrationStart !== undefined &&
           conditionalAdministration.administrationStart < rightEnd;
         const independentHead = !rightHasTiming && quantifiedAdministrationHead(rightIndex);
+        // A separately timed primary procedure can omit the quantity.
+        // Its own selected Method must agree with the lexical head.
+        const timedHead = rightHasTiming && resolveMedicationInstructionAction(lexeme(head), options);
+        const possibleProcedure = timedHead && definitionCanRepresentPrimaryAdministration(timedHead);
         if ((rightHasTiming || adjustment || conditionalAdministration || independentHead) &&
-            (selectedGuardedAdministration || hasUnit(site.rightIndex, rightEnd))) {
+            (selectedGuardedAdministration || possibleProcedure || hasUnit(site.rightIndex, rightEnd))) {
           const right = evidence.probe(rightStart, rightEnd);
           const rightAdjunct = hasAdministrationAdjunct(right.clause);
+          const scheduledProcedure = possibleProcedure && !right.hasDose && right.method &&
+            (!timedHead.supportVerb || right.hasTargets) &&
+            (right.hasClocks || right.hasRecurringCadence ||
+              right.hasTargets && right.clause.schedule?.when?.length) &&
+            (right.methodVerb ? resolveMedicationInstructionAction(right.methodVerb, options)
+              : resolveMedicationInstructionActionForMethod(right.clause.method, options)) === timedHead;
           if (right.complete && (right.hasHead || rightAdjunct) &&
-              (right.hasDose || selectedGuardedAdministration && right.method && right.hasSchedule && right.clause.clinicalAdjuncts?.condition) &&
+              (right.hasDose || scheduledProcedure || selectedGuardedAdministration && right.method && right.hasSchedule && right.clause.clinicalAdjuncts?.condition) &&
               (right.hasSchedule || right.clause.clinicalAdjuncts?.condition || rightAdjunct || right.method)) {
             // Preparation is not a preceding medication administration:
             // "Shake bottle. Take 5 mL BID" remains one dosed instruction.
@@ -1484,7 +1539,12 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
             // fluid instruction with the preceding proved administration.
             const rightActions = right.clause.instructionGraph?.actions;
             const hydration = rightActions?.length === 1 ? rightActions[0] : undefined;
-            if (establishedLeft && !(hydration && isSupplementalHydrationInstruction(hydration, true) &&
+            // A repeated Method can refine the original administration
+            // ("Take one tablet daily. Take at 08:00.").
+            const sameMethod = scheduledProcedure && left.method && (left.methodVerb
+              ? resolveMedicationInstructionAction(left.methodVerb, options)
+              : resolveMedicationInstructionActionForMethod(left.clause.method, options)) === timedHead;
+            if (establishedLeft && !sameMethod && !(hydration && isSupplementalHydrationInstruction(hydration, true) &&
                 hydration.args.some(argument => argument.role === AdviceArgumentRole.Activity &&
                   argument.conceptId === 'medication-administration' &&
                   relationHasGrammarFeature(argument.relation ?? hydration.relation, 'activityFallback')))) {
@@ -1496,7 +1556,8 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
                 semanticLicense: phaseChange || (rightAdjunct || right.clause.schedule?.timingReference) && !right.method ? 'dose-continuation' : undefined,
                 evidence: [
                   { feature: 'left.established-administration', value: true },
-                  { feature: right.hasDose ? 'right.complete-dosed-administration' : 'right.guarded-timed-administration', value: true }
+                  { feature: right.hasDose ? 'right.complete-dosed-administration' :
+                    scheduledProcedure ? 'right.scheduled-procedure' : 'right.guarded-timed-administration', value: true }
                 ] });
             }
           }
@@ -1561,6 +1622,32 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       // without its inherited polarity as an independent medication choice.
       let procedural = (site.kind === 'comma' || site.kind === 'coordination') &&
         evidence.proceduralBridge(site, site.kind === 'coordination');
+      // A Time immediately before a separate measured Method can start
+      // the right administration. Require that administration to own the
+      // fronted clock and that the left dose or procedure is complete.
+      if (site.kind === 'comma') {
+        const relation = resolveActionRelationSurface(lexeme(tokens[site.rightIndex]));
+        if (relation === AdviceRelation.Before || relation === AdviceRelation.After) {
+          const afterClock = clockEnds?.get(site.rightIndex + 1);
+          const head = afterClock === undefined ? undefined :
+            tokens[afterClock]?.original === ',' ? afterClock + 1 : afterClock;
+          if (afterClock !== undefined && head !== undefined && quantifiedAdministrationHead(head)) {
+            const right = evidence.probe(rightStart, probeEnd(head));
+            if (right.complete && right.method && right.hasDose &&
+                right.clause.instructionGraph?.actions.some(action => action.args.some(arg =>
+                  arg.role === AdviceArgumentRole.Time && arg.relation === relation &&
+                  arg.span && right.start + arg.span.end === tokens[afterClock - 1].sourceEnd))) {
+              const left = evidence.probe(start, site.start);
+              if (left.complete && left.method && (left.hasDose || left.hasSchedule && left.hasTargets)) {
+                procedural = false;
+                proposals.push({ action: 'split', rule: 'regimen.separate-administration',
+                  priority: 720, relation: 'independent',
+                  evidence: [{ feature: 'right.fronted-clock-on-measured-dose', value: true }] });
+              }
+            }
+          }
+        }
+      }
       if (procedural && site.kind === 'comma' && quantifiedAdministrationHead(site.rightIndex)) {
         // A preparation followed by its own selected use is complete. Its
         // procedural bridge cannot attach another independently dosed head.

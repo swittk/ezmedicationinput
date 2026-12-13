@@ -1428,7 +1428,7 @@ export function stockTimingLabel(
 function nativeCadenceAdjunct(daily: string, labels: Readonly<Record<string, string>>) {
   return (text: string): string | undefined => {
     const label = text.trim().toLowerCase();
-    if (label === "daily" || label === "ทุกวัน") return daily;
+    if (label === "daily" || label === "every day" || label === "ทุกวัน") return daily;
     for (const code of Object.keys(TIMING_CODE_DAILY_FREQUENCIES)) {
       if (stockFrequencyLabel(code, label)) return labels[code];
     }
@@ -1462,6 +1462,14 @@ function thaiCadence(text: string): string | undefined {
 }
 registerInstructionActionLocaleAdapter({ ...getInstructionActionLocaleAdapter("en"), cadenceAdjunct: englishCadence });
 registerInstructionActionLocaleAdapter({ ...getInstructionActionLocaleAdapter("th"), cadenceAdjunct: thaiCadence });
+
+/** A follow-up cadence is independent of a clock's own preposition. */
+export function communicationCadence(arg: AdviceFrame["args"][number], locale: string): string | undefined {
+  if (arg.role !== AdviceArgumentRole.Time || arg.relation || arg.quantity || arg.clockAlternatives?.length ||
+      arg.normalized || arg.coding || arg.conceptId || arg.i18n || !arg.text || !stockProhibitionWording(locale)) return undefined;
+  const cadence = getInstructionActionLocaleAdapter(locale).cadenceAdjunct;
+  return cadence === englishCadence || cadence === thaiCadence ? cadence(arg.text, locale) : undefined;
+}
 
 export function stockCadenceAdjunct(text: string, locale: string): string | undefined {
   const adapter = getInstructionActionLocaleAdapter(locale);

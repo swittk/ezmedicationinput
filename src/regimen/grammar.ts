@@ -571,7 +571,11 @@ export const CONSTRUCTIONS: readonly Construction[] = [
     semanticLicense: 'event-timing-ellipsis', constraints: [
     constraint('connector.coordination', f => f.site.kind === 'coordination'),
     constraint('connector.disjunction', f => f.connectorKind === 'disjunction'),
-    constraint('left.complete-administration', f => f.left.complete && (f.left.hasDose || f.inheritedAdministration) && f.left.hasSchedule),
+    constraint('left.complete-administration', f => f.left.complete && f.left.hasSchedule &&
+      (f.left.hasDose || f.inheritedAdministration ||
+        f.left.method && f.left.hasTargets && f.left.hasClocks && f.right.hasClocks && !f.right.hasHead &&
+        !f.left.prn && !f.left.conditionStarts.length && f.left.clause.evidence.some(e => e.lexicalCategory === 'method') &&
+        !f.left.clause.instructionGraph?.actions.some(a => a.polarity === AdvicePolarity.Negate))),
     constraint('right.complete-timing', f => f.right.complete && f.right.hasSchedule),
     // Event, activity and clock choices retain their selected anchors. A
     // lexical frequency range remains one bounded schedule.

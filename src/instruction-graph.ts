@@ -146,7 +146,7 @@ import {
   primaryInstructionOwnership,
   coversClockWindows, sourceTextCoversFrameMeaning
 } from "./instruction-graph-ownership";
-import { resolveCourseLanguage, selectedProhibitionCadence, stockActionFrequencyText, stockCadenceAdjunct } from "./i18n";
+import { resolveCourseLanguage, selectedProhibitionCadence, stockActionFrequencyText, stockCadenceAdjunct, communicationCadence } from "./i18n";
 export { actionMatchAt, parseQuantityArgument, actionFrameHasEmbeddedModal, parseInstructionActions } from "./instruction-action-parser";
 export {
   frameActionDefinition,
@@ -2232,7 +2232,7 @@ function stockProhibitionTime(time: AdviceArgument, code: string, locale: string
 // limits, including each measured lead, independently of transport metadata.
 export function translatedArgument(
   arg: AdviceArgument, locale: string, timeRelation = arg.relation,
-  instructions?: CanonicalSigClause["additionalInstructions"]
+  instructions?: CanonicalSigClause["additionalInstructions"], sourceLocale?: string
 ): string {
   // A summary label does not establish coverage of the selected limits.
   // Retain its wording and state each live window exactly once.
@@ -2240,10 +2240,10 @@ export function translatedArgument(
   if (arg.clockAlternatives?.length || missing) {
     const supplied = localizedValue(arg.i18n, locale)?.trim();
     const label = supplied || arg.text?.trim();
-    const covered = label && arg.clockAlternatives && coversClockWindows(label, arg.clockAlternatives, locale);
+    const covered = label && arg.clockAlternatives && coversClockWindows(label, arg.clockAlternatives, supplied ? locale : sourceLocale ?? locale);
     // A parsed clock span can be realized directly in the requested language.
     // A separate supplied label or explicit translation retains its wording.
-    const useLabel = covered && (supplied || !arg.span || inferMedicationLocale(label) === baseLanguageTag(locale));
+    const useLabel = covered && (supplied || !arg.span || !sourceLocale || baseLanguageTag(sourceLocale) === baseLanguageTag(locale));
     if (useLabel && !missing) return label;
     const adapter = getInstructionActionLocaleAdapter(locale);
     const words = adapter.joinConditionOperands ? undefined : resolveCourseLanguage(locale);
@@ -2319,13 +2319,14 @@ export function translatedArgument(
   }
   if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
     const localized = localizedTimeArgument(arg.normalized, locale);
-    if (localized) {
-      const qualified = qualifiedPointWording(arg, arg.text, timeRelation, instructions);
+    // A numeric clock is already language-neutral. Its restriction is not.
+    const qualified = qualifiedPointWording(arg, arg.text, timeRelation, instructions);
+    if (qualified) {
       const supplied = localizedValue(arg.i18n, locale);
-      if (qualified) return supplied && supplied !== localized
-        ? qualifiedPointSource(arg, supplied, locale) ?? supplied : qualified;
-      return localized;
+      if (!supplied || supplied === localized || qualifiedPointSource(arg, supplied, locale, timeRelation)) return qualified;
+      return timeRelation ? adviceRelationBody(supplied, timeRelation) ?? supplied : supplied;
     }
+    if (localized) return localized;
   }
   const direct = localizedValue(arg.i18n, locale);
   if (direct) return direct;
@@ -2646,7 +2647,7 @@ function sameTimeConstraint(left: AdviceArgument, right: AdviceArgument, inherit
 }
 
 function realizeAction(
-  frame: AdviceFrame, locale: string, roundtripSafe = false,
+  frame: AdviceFrame, locale: string, sourceLocale: string | undefined, roundtripSafe = false,
   coverage?: { singleScheduledEvent: boolean }, clause?: CanonicalSigClause, useAdviceWording = true,
   trailingPreparations?: string[], stopPhrases?: string[]
 ): string {
@@ -2654,7 +2655,7 @@ function realizeAction(
   const advice = useAdviceWording ? getAdviceLocaleAdapter(locale) : getDefaultAdviceLocaleAdapter(locale);
   const customSite = registeredWording && hasRegisteredAdviceWording(locale, "siteArgument");
   const argumentText = (arg: AdviceArgument, relation = arg.relation): string => {
-    const text = translatedArgument(arg, locale, relation, clause?.additionalInstructions);
+    const text = translatedArgument(arg, locale, relation, clause?.additionalInstructions, sourceLocale);
     return customSite && arg.role === AdviceArgumentRole.Site ? advice.siteArgument(text) : text;
   };
   // Never discard inherited prohibition or modality: its governing words may
@@ -2683,6 +2684,7 @@ function realizeAction(
     ? defaultActionArguments(frame) : undefined;
   const firstArguments: Partial<Record<AdviceArgumentRole, AdviceArgument>> = {};
   let temporalAdjuncts: AdviceArgument[] | undefined = siteCadence ? [siteCadence] : undefined;
+  let localCadence: string | undefined;
   let retainedMeasuredSource: string | undefined;
   const independentTemporal = !frame.relation || !relationHasSemanticClass(frame.relation, "temporal");
   // A frame relation can govern its Time only when that registered relation
@@ -2695,6 +2697,10 @@ function realizeAction(
     const additionalTime = arg.role === AdviceArgumentRole.Time && firstTime !== undefined;
     const additionalActivity = arg.role === AdviceArgumentRole.Activity && firstArguments[AdviceArgumentRole.Activity] !== undefined;
     if (arg.role === AdviceArgumentRole.Time) {
+      if (!localCadence && frame.predicate.semanticClass === "communicate") {
+        localCadence = communicationCadence(arg, locale);
+        if (localCadence) continue;
+      }
       let duplicate = firstTime !== undefined && sameTimeConstraint(firstTime, arg, inheritedTimeRelation);
       if (!duplicate) for (const prior of temporalAdjuncts ?? [])
         if (sameTimeConstraint(prior, arg, inheritedTimeRelation)) { duplicate = true; break; }
@@ -2891,7 +2897,7 @@ function realizeAction(
     : genericText ?? adapter.render(realizerKey, input) ?? DEFAULT_ACTION_REALIZER(input);
   // Independent typed event adjuncts compose AFTER their head action's
   // material/site valence. Never infer a temporal relation from display text.
-  let complete = realized;
+  let complete = localCadence ? joinLocalizedTokens(locale, [realized, localCadence]) : realized;
   if (negated && input.time && !input.timeWasRendered)
     complete = joinLocalizedTokens(locale, [complete, realizeTimeArgument(input)]);
   if (coverage && clause) coverage.singleScheduledEvent = Boolean(
@@ -3006,7 +3012,7 @@ export function realizeInstructionAction(
       conditions.some(condition => condition.sourceLocale !== undefined))
     return realizeInstructionAction(frame, sourceLocale, graph, useAdviceWording);
   return attachInstructionGraphPrimaryConditions(
-    realizeAction(frame, actionLocale, false, undefined, undefined, useAdviceWording), conditions, actionLocale);
+    realizeAction(frame, actionLocale, sourceLocale, false, undefined, undefined, useAdviceWording), conditions, actionLocale);
 }
 
 /** A rich source action can carry its own Manner/Time but no Amount because a
@@ -3069,11 +3075,11 @@ export function realizeRichPrimaryWithCanonicalDose(
   const dose = clause.dose;
   if (!dose || frame.args.some(arg =>
     arg.role === AdviceArgumentRole.Amount && arg.quantity) ||
-    (dose.value === undefined && !dose.range)) return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations, stopPhrases);
+    (dose.value === undefined && !dose.range)) return realizeAction(frame, locale, clause.instructionGraph?.sourceLocale, false, coverage, clause, true, trailingPreparations, stopPhrases);
   // A preceding preparation already supplies the unchanged amount. Add the
   // live dose only when no independently rendered owner still supplies it.
   if (amountOwner && amountOwner.action !== sourceFrame)
-    return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations, stopPhrases);
+    return realizeAction(frame, locale, clause.instructionGraph?.sourceLocale, false, coverage, clause, true, trailingPreparations, stopPhrases);
   const { value, range, unit, comparator } = dose;
   return realizeAction({
     ...frame, sourceText: "",
@@ -3081,7 +3087,7 @@ export function realizeRichPrimaryWithCanonicalDose(
       role: AdviceArgumentRole.Amount,
       text: "", quantity: { value, range, unit, comparator }
     }, ...frame.args.filter(arg => arg.role !== AdviceArgumentRole.Amount)]
-  }, locale, false, coverage, clause, true, trailingPreparations, stopPhrases);
+  }, locale, clause.instructionGraph?.sourceLocale, false, coverage, clause, true, trailingPreparations, stopPhrases);
 }
 
 function conditionRelationBody(text: string, kind: AdviceRelation): string | undefined {
@@ -5539,7 +5545,7 @@ function realizeInstructionGraphInternal(
         text: direct.trim().replace(/[.!?]+$/u, ""), understood: false, rowIndex: binding.rowIndex });
       direct = undefined;
     }
-    let graphText = direct ? undefined : sourceFaithful || realizeAction(frame, actionLocale, options?.roundtripSafe === true);
+    let graphText = direct ? undefined : sourceFaithful || realizeAction(frame, actionLocale, sourceLocale, options?.roundtripSafe === true);
     if (graphText && !sourceFaithful) {
       const inline = inlineInstructionConditions(frame, sourceLocale, actionLocale, graph.relations, actionIndex, graph.sourceText);
       if (inline) graphText = attachInstructionGraphPrimaryConditions(graphText, inline, actionLocale);

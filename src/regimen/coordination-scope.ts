@@ -1,4 +1,5 @@
 import { equalStructuredValues, cloneStructuredValue } from '../stable-structure';
+import { primaryRoundLimits } from '../canonical/course';
 import { normalizeClock } from '../execution/calendar';
 import { bilateralBodySiteTargets, bodySiteSelectionIncludes } from '../body-site-target';
 import { convertQuantityValue, sameConvertedQuantityValue } from '../utils/units';
@@ -2879,6 +2880,32 @@ export function applyCoordinatedCadenceScopes(
               donor.schedule, recipient.schedule, left.state.tokens, right.state.tokens
             )
           : [];
+        // A primary procedure can offer two appointments without an
+        // Amount. A cadence preceding the clock list applies on either
+        // choice. Keep each local clock, and never replace a recurrence
+        // supplied by the second branch.
+        if (eventEllipsis && relation.kind === 'alternative' && !donor.dose && donor.site &&
+            !donor.clinicalQuantity && !recipient.dose && donor.schedule?.timeOfDay?.length &&
+            recipient.schedule?.timeOfDay?.length && !hasRecurringSchedule(recipient.schedule, false)) {
+          const clock = donor.schedule.evidence?.find(item => item.scheduleFields?.some(field => field === 'timeOfDay'));
+          const start = clock?.spans[0]?.start;
+          if (start !== undefined && donor.schedule.evidence?.some(item =>
+              item.scheduleFields?.some(field => field === 'frequency') && item.spans.some(span => span.end <= start))) {
+            const cadence = mergeScheduleFeatureGroups(recipient.schedule, donor.schedule, ['recurrence'], PARTITION_ANCHOR_FIELDS);
+            if (cadence.schedule && cadence.fields.length) {
+              recipient.schedule = cadence.schedule;
+              recipient.schedule.evidence = [...(recipient.schedule.evidence ?? [])];
+              for (const item of sourceScheduleEvidence(donor, cadence.groups)) {
+                const fields = item.scheduleFields?.filter(field => cadence.fields.indexOf(field) >= 0);
+                if (!fields?.length) continue;
+                const inherited = shiftEvidenceToRecipient({ ...item, scheduleFields: fields }, left.start, right.start);
+                appendEvidence(recipient.schedule.evidence, inherited);
+                appendEvidence(recipient.evidence, cloneEvidence(inherited));
+              }
+              scopedEventFields.push(...cadence.fields as ScheduleSemanticField[]);
+            }
+          }
+        }
         const repeatedSchedule = recipient.schedule;
         if (additive && repeatedSchedule && !recipient.prn?.enabled &&
             !hasRecurringSchedule(repeatedSchedule, false) && !repeatedSchedule.timingCode &&
@@ -3011,7 +3038,10 @@ export function applyCoordinatedCadenceScopes(
     const localAllowances = eventEllipsis && targetClause.schedule && donorClause.schedule &&
       hasAdministrationAllowance(targetClause.schedule) && hasAdministrationAllowance(donorClause.schedule)
       ? ADMINISTRATION_ALLOWANCE_FIELDS : undefined;
-    const excludedScheduleFields = eventEllipsis
+    // An administration's selected clock bound occupies its own timing
+    // position even though it is not an executable recurrence clock.
+    const bounded = alternative && primaryRoundLimits(targetClause.instructionGraph);
+    const excludedScheduleFields = bounded ? PARTITION_ANCHOR_FIELDS : eventEllipsis
       ? localAllowances ? [...PARTITION_ANCHOR_FIELDS, ...localAllowances] : PARTITION_ANCHOR_FIELDS
       : localAllowances;
     const scheduleMerge = copySchedule
