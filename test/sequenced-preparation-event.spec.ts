@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
-  calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, toFhirR5Dosages
+  calculateTotalUnits, FhirPeriodUnit, formatSig, getInstructionActionLocaleAdapter, importCanonicalCourse,
+  nextDueDoses, parseSig, registerInstructionActionLocaleAdapter, toFhirR5Dosages
 } from "../src";
 
 const site = (text: string) => ({ text, coding: { system: "urn:example:body", code: text, display: text } });
@@ -264,6 +265,7 @@ it.each([
 it.each([
   ["in the morning", "in the morning", "ตอนเช้า", "", ""],
   ["on Monday", "on Monday", "วันจันทร์", "", ""],
+  ["on day 4", "on day 4", "ในวันที่ 4", "", ""],
   ["at 8 am", "08:00", "08:00", "", ""],
   ["daily", "once daily", "วันละครั้ง", "", ""],
   ["twice daily", "twice daily", "วันละ 2 ครั้ง", "", ""],
@@ -307,3 +309,51 @@ it.each([
         .toThrowError(expect.objectContaining({ code: "timing-required" }));
     }
   });
+
+it.each([
+  ["on day 4 wash the face before use", "en", "on day 4", "ในวันที่ 4", "4", "d"],
+  ["On day 1, wash the face before use", "en", "on day 1", "ในวันที่ 1", "1", "d"],
+  ["During day 4 wash the face before use", "en", "on day 4", "ในวันที่ 4", "4", "d"],
+  ["On the fourth day wash the face before use", "en", "on day 4", "ในวันที่ 4", "4", "d"],
+  ["On week 2 wash the face before use", "en", "in week 2", "ในสัปดาห์ที่ 2", "2", "wk"],
+  ["วันที่ 4 ล้างหน้าก่อนใช้", "th", "on day 4", "ในวันที่ 4", "4", "d"]
+])("keeps an indexed procedure separate from medication quantities in %s", (source, locale, en, th, index, unit) => {
+  const parsed = parseSig(source, { locale, siteCodeMap: { face: site("face") } });
+  for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+    const input = JSON.parse(JSON.stringify(view));
+    const { stages } = importCanonicalCourse(input);
+    expect(stages).toHaveLength(1);
+    const rows = stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].amounts?.length ?? 0).toBe(0);
+    expect(rows[0].schedule?.recurrence).toBeUndefined();
+    const wash = rows[0].syntax!.instructionGraph!.actions[0];
+    expect(wash.predicate.lemma).toBe("wash");
+    expect(wash.args.filter(a => a.role === "time")).toMatchObject([
+      { authoredPhrase: true, normalized: "treatment-period/" + unit, quantity: { value: Number(index), unit } }
+    ]);
+    expect(wash.args.find(a => a.role === "activity")?.relation).toBe("before");
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain(en);
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(th);
+    const origin = "2027-01-04T00:00:00Z";
+    expect(nextDueDoses(input, { orderedAt: origin, from: origin, timeZone: "UTC", limit: 4 })).toEqual([]);
+  }
+});
+
+it("keeps both complements after importing a partial source label under a registered provider", () => {
+  const source = "วันที่ 4 ล้างหน้าก่อนใช้";
+  const thai = getInstructionActionLocaleAdapter("th");
+  registerInstructionActionLocaleAdapter({ ...thai, render(...args) { return thai.render(...args); } });
+  try {
+    const parsed = parseSig(source, { locale: "th" });
+    for (const view of [parsed.meta.canonical.course, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhir, parsed.course)]) {
+      const copy = JSON.parse(JSON.stringify(view));
+      const text = formatSig(copy, "long", { locale: "th", realizationMode: "normalized" });
+      expect(text).toContain("วันที่ 4");
+      expect(text).toContain("ก่อนใช้");
+      expect(copy).toEqual(JSON.parse(JSON.stringify(view)));
+    }
+  } finally {
+    registerInstructionActionLocaleAdapter(thai);
+  }
+});
