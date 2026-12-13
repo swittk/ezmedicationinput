@@ -7,6 +7,7 @@ import { equalEventComplement } from "./native-relation-admission";
 import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
 import type { HpsgClauseContext } from "./rule-context";
+import type { CanonicalChoice } from "../canonical/course";
 import type { HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
@@ -198,6 +199,17 @@ export function clinicalDaughterDomains(context: HpsgClauseContext, starts: Daug
       return owns(root, true);
     }
   };
+}
+
+/** An outer alternative may enclose both positions. Their own
+ * disjunction has to occur on the same path through that choice. */
+function oppositeBranches(left: CanonicalChoice | undefined, right: CanonicalChoice | undefined): boolean {
+  while (left && right && left.groupId === right.groupId) {
+    if (left.branchId !== right.branchId) return true;
+    left = left.nested;
+    right = right.nested;
+  }
+  return false;
 }
 
 interface Administration {
@@ -451,7 +463,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
     // A second signed Time can supply its own Calendar but share the
     // preceding Amount. Keep its Site, marker and temporal daughters
     // live for the ordinary utterance productions.
-    if (unify && time && !member.antecedent && !dose && !member.owner && relation === "alternative" &&
+    if (time && !member.antecedent && !dose && !member.owner && relation === "alternative" &&
         (time.synsem.head.schedule?.timeOfDay?.length || time.synsem.head.schedule?.when?.length)) {
       const previous = members[members.length - 1];
       member.antecedent = previous.antecedent ?? previous;
@@ -1898,15 +1910,34 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (admittedLocals() && mixed && (tail?.antecedent || cells[start]?.antecedent)) return false;
       if (tail) {
         if (partition && tail.programEnd && right.span.end < tail.programEnd) return false;
-        if (attachments && (right.span.end <= tail.end || tail === final)) return true;
+        if (attachments && (right.span.end <= tail.end || tail === final)) {
+          // The marker takes the signed Time. A Site between its Amount
+          // and Time can instead head the remaining nominal, including
+          // its own preposition. Keep both scopes of a following Course.
+          if (split >= tail.end) return true;
+          const edge = split === tail.start ? right.span.end : split;
+          const time = tail.time!;
+          if (edge === time.span.end ||
+              edge > tail.end && time.span.end === tail.end && !time.synsem.head.schedule?.dayOfWeek) return true;
+          return (split === tail.start || right.span.end >= time.span.end) && tail.daughters.some(d =>
+            d.synsem.valence.site && edge >= d.span.start && edge < d.span.end);
+        }
         if (!closed && split > tail.start) return right.span.end <= tail.end;
         return left === tail.marker && (tail === final && precedesTime(right.span.end) ||
           right.span.end >= (closed ? tail.end : tail.time!.span.end));
       }
       if (partition && cells[split]?.link === "adjacent" && cells[split]?.start === split)
         return right.span.end >= cells[split]!.programEnd!;
-      if (start === begin && attachments?.has(split)) return true;
+      // A borrowed Amount can take its own Day above the disjunction.
+      // An intervening independent command must first discharge its
+      // signed arguments. The last command still competes for the suffix.
+      const partial = start === begin && attachments?.get(split);
+      if (partial && split < partial.end)
+        return (partial === final || !!partial.antecedent) && right.span.end >= partial.end;
       const next = tails[split];
+      if (attachments && start === begin && next && next !== final && right.span.end <= next.end)
+        return right.type === "utterance-coordination-tail" &&
+          (right.span.end === next.end || !!next.antecedent && right.span.end === next.time!.span.end);
       if (partition && next?.programEnd && right.span.end < next.programEnd) return false;
       if (next) return right.type === "utterance-coordination-tail" &&
         (right.span.end >= next.end || next === final && precedesTime(right.span.end) ||
@@ -1950,8 +1981,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         const prior = member.antecedent;
         if (prior) {
           const previous = course.members[position - 1];
-          if (!previous.choice || !selected.choice || previous.choice.groupId !== selected.choice.groupId ||
-              previous.choice.branchId === selected.choice.branchId ||
+          if (!oppositeBranches(previous.choice, selected.choice) ||
               !previous.synsem.head.dose || !realizesAmount(previous.synsem.head.dose, selected.synsem.head.dose) ||
               member.time!.synsem.head.schedule?.dayOfWeek &&
                 !realizes(prior.time!.synsem, selected.synsem, prior.owner, true, true)) return false;
