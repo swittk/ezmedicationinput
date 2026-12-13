@@ -746,4 +746,101 @@ describe("Direct clock intervals and independent amounts", () => {
       expect(calculateTotalUnits({ ...query, dosage: order }).totalUnits).toBe(6);
     }
   });
+  it.each([
+    "Do not take 1 tablet before 8 pm to 10 pm on Friday or take 2 tablets if dizzy.",
+    "Do not crush or take 2 tablets if dizzy.",
+    "Do not take 1 tablet or take 2 tablets if dizzy.",
+    "Do not press patch on skin 10 seconds or take 2 tablets if dizzy.",
+    "Do not crush or take 2 tablets if needed.",
+    "Do not crush or take 2 tablets if SBP < 90.",
+    "ห้ามบดหรือรับประทาน 2 เม็ด ถ้าเวียนศีรษะ"
+  ])("keeps both prohibited actions under their trailing condition in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].asNeeded).toBeUndefined();
+      expect(rows[0].amounts).toBeUndefined();
+      const graph = rows[0].syntax!.instructionGraph!;
+      expect(graph.actions).toMatchObject([
+        { polarity: "negate" },
+        { polarity: "negate", args: [{ role: "amount", quantity: { value: 2, unit: "tab" } }] }
+      ]);
+      expect(graph.relations).toMatchObject([{ kind: "if", toActionIndex: 0 }, { kind: "if", toActionIndex: 1 }]);
+      expect(nextDueDoses(order, query)).toEqual([]);
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or take 2 tablets if dizzy.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm or take 2 tablets if dizzy.",
+    "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์ หรือรับประทาน 2 เม็ด ถ้าเวียนศีรษะ",
+    "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 หรือรับประทาน 2 เม็ด ถ้าเวียนศีรษะ"
+  ])("keeps the unallocated interval with the guarded prohibition in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages[0].administrations;
+      expect(rows).toHaveLength(1);
+      const row = rows[0];
+      expect(row.asNeeded).toBeUndefined();
+      expect(row.conditionTarget).toMatchObject({
+        incompleteClockWindow: true, allocationUnresolved: true,
+        members: [{ dose: { value: 1, unit: "tab" }, incompleteClockWindow: true }, { dose: { value: 2, unit: "tab" } }]
+      });
+      const options = (dizzy: boolean) => ({ ...query, limit: 1,
+        evaluateCondition: (condition: Parameters<typeof evaluateMedicationCondition>[0]) =>
+          evaluateMedicationCondition(condition, { dizzy, "เวียนศีรษะ": dizzy })
+      });
+      expect(nextDueDoses(order, options(false))).toEqual(["2027-01-04T21:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...options(false), dosage: order }).totalUnits).toBe(7);
+      const error = expect.objectContaining({ code: "condition-allocation-unresolved" });
+      expect(() => nextDueDoses(order, options(true))).toThrowError(error);
+      expect(() => nextDueDosesDetailed(order, options(true))).toThrowError(error);
+      expect(() => calculateTotalUnits({ ...options(true), dosage: order })).toThrowError(error);
+    }
+  });
+
+  it.each([
+    "Take 3 tablets at 9 pm. Do not take 1 tablet before 8 pm to 10 pm or take 2 tablets if dizzy.",
+    "Take 3 tablets at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or take 2 tablets if dizzy."
+  ])("keeps a different standing quantity outside the conditional list in %s", source => {
+    for (const order of orders(source)) {
+      const row = importCanonicalCourse(order).stages[0].administrations[0];
+      expect(row.asNeeded).toBeUndefined();
+      expect(row.conditionTarget).toBeUndefined();
+      expect(calculateTotalUnits({ ...query, dosage: order }).totalUnits).toBe(21);
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or take 2 tablets if dizzy. Then take 3 tablets at noon.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or take 2 tablets if dizzy. Take 3 tablets at noon."
+  ])("preserves the selected measured recipient before another scheduled action in %s", source => {
+    for (const order of orders(source)) {
+      const rows = importCanonicalCourse(order).stages.reduce((all, stage) => all.concat(stage.administrations),
+        [] as ReturnType<typeof importCanonicalCourse>["stages"][number]["administrations"]);
+      expect(rows).toHaveLength(2);
+      expect(rows[0].conditionTarget?.incompleteClockWindow).toBe(true);
+      expect(rows[1].amounts?.[0].quantity).toMatchObject({ value: 3, unit: "tab" });
+      expect(rows[1].asNeeded).toBeUndefined();
+      expect(rows[1].conditionTarget).toBeUndefined();
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday and take 2 tablets if dizzy.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday then take 2 tablets if dizzy.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet before 8 pm to 10 pm on Friday or if dizzy, take 2 tablets.",
+    "Take 1 tablet at 9 pm. Do not crush and take 2 tablets if dizzy.",
+    "Take 1 tablet at 9 pm. Do not drive. Take 2 tablets if dizzy.",
+    "Take 1 tablet at 9 pm. Do not take 1 tablet on Friday. Take 2 tablets if dizzy.",
+    "รับประทาน 1 เม็ด เวลา 21:00 ห้ามรับประทาน 1 เม็ด ก่อน 20:00 ถึง 22:00 วันศุกร์ แล้วรับประทาน 2 เม็ด ถ้าเวียนศีรษะ",
+    "Take 1 tablet at 9 pm. Do not crush and take 2 tablets if needed."
+  ])("keeps the separate positive as-needed instruction in %s", source => {
+    for (const order of orders(source)) {
+      const stages = importCanonicalCourse(order).stages;
+      const actions = stages[stages.length - 1].administrations, row = actions[actions.length - 1];
+      expect(row.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(row.asNeeded).toBe(true);
+    }
+  });
+
 });
