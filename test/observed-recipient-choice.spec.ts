@@ -223,18 +223,25 @@ it("keeps a local material and activity when the following application selects a
     const p = parseSig("Pour 2 mL into the palm; wash the face before use with water " +
       "and apply to the wound after use or apply to the scalp before use for 3 days", { locale: "en" });
     expect(p.meta.leftoverText).toBeFalsy();
-    for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext]) {
+    for (const view of [p.meta.canonical.course!, p.fhir, p.fhirNext,
+      toFhirR5Dosages(p.fhir, p.course), toFhirR5Dosages(p.fhirNext)]) {
       const [prep, wash, wound, scalp] = importCanonicalCourse(JSON.parse(JSON.stringify(view)))
         .stages[0].administrations;
       expect(prep.choice).toBeUndefined();
       expect(wash.syntax?.instructionGraph?.actions[0].args)
         .toContainEqual(expect.objectContaining({ role: "substance", relation: "with" }));
-      expect([wash, wound].map(row => [row.target?.text,
+      expect([wash, wound, scalp].map(row => [row.target?.text,
         row.schedule?.recurrence?.activityTiming?.map(x => x.relation)])).toEqual([
-        ["face", ["before"]], ["wound", ["after"]]
+        ["face", ["before"]], ["wound", ["after"]], ["scalp", ["before"]]
       ]);
+      expect([wound, scalp].map(row => row.schedule?.recurrence?.courseLength?.value)).toEqual([3, 3]);
       expect(wash.choice?.branchId).toBe(wound.choice?.branchId);
       expect(wound.choice?.branchId).not.toBe(scalp.choice?.branchId);
+    }
+    for (const rows of [toFhirR5Dosages(p.fhir, p.course), p.fhirNext.step![0].component!]) {
+      for (const row of rows.slice(-2)) {
+        expect(row.timing?.repeat?.boundsDuration).toMatchObject({ value: 3, code: "d" });
+      }
     }
   } finally {
     registerInstructionActionLocaleAdapter(original);
