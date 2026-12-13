@@ -10950,6 +10950,7 @@ function closeLabelledPeriods(value: HpsgUtterance, context: HpsgClauseContext):
   for (const link of value.links) if (link.from + 1 === link.to) edges.set(link.to, link);
   const starts = new Map<number, NonNullable<typeof first>>();
   let header = first, end = value.members.length;
+  let explicitCourse = false;
   starts.set(0, first);
   for (let i = 0; i < value.members.length; i++) {
     const item = value.members[i], own = item.synsem.valence.temporal?.periodHeader;
@@ -10966,12 +10967,21 @@ function closeLabelledPeriods(value: HpsgUtterance, context: HpsgClauseContext):
     const declared = own?.openEnded && schedule?.phaseStartReference === "treatment-day-start" &&
       schedule.treatmentStartOffsetDays === (own.ordinal - 1) * (own.unit === FhirPeriodUnit.Week ? 7 : 1);
     if (!item.synsem.head.dose || item.synsem.head.dose.attachmentClass === "procedure" || item.choice ||
-        schedule && (hasScheduleKeys(schedule, COURSE) || !declared && (schedule.phaseStartReference !== undefined ||
-          schedule.treatmentStartOffsetDays !== undefined))) return value;
+        schedule && !declared && (schedule.phaseStartReference !== undefined ||
+          schedule.treatmentStartOffsetDays !== undefined)) return value;
+    if (schedule && hasScheduleKeys(schedule, COURSE)) {
+      if (!own || own.openEnded || own.unit !== FhirPeriodUnit.Week ||
+          schedule.durationUnit !== FhirPeriodUnit.Day || !schedule.duration || !Number.isInteger(schedule.duration) ||
+          schedule.duration < 1 || schedule.duration > 7 || schedule.durationMax !== undefined ||
+          schedule.durationComparator !== undefined || schedule.durationMaxUnit !== undefined ||
+          schedule.boundsStart !== undefined || schedule.boundsEnd !== undefined) return value;
+      explicitCourse = true;
+    }
   }
-  if (starts.size < 2) return value;
+  if (starts.size < 2 || explicitCourse && starts.size !== end) return value;
   const members = value.members.slice();
   let phase = members[0].phase, proof: HpsgSign["evidence"][number];
+  let afterShortWeek = false;
   for (let i = 0; i < end; i++) {
     const own = starts.get(i);
     if (own) {
@@ -10979,16 +10989,31 @@ function closeLabelledPeriods(value: HpsgUtterance, context: HpsgClauseContext):
       phase = own.ordinal - 1;
       proof = { rule: own.unit === FhirPeriodUnit.Week ? "hpsg.cx.regimen.ordinal-week-stage-duration" :
           "hpsg.cx.regimen.ordinal-day-stage-duration",
-        tokenIndices: collectTokenIndicesInRange(context.tokens, own.sourceRange.start, own.sourceRange.end),
-        scheduleFields: ["duration", "durationUnit"] };
+        tokenIndices: collectTokenIndicesInRange(context.tokens, own.sourceRange.start, own.sourceRange.end) };
     }
     const item = members[i], synsem = item.synsem, sign = memberSigns.get(item)!;
-    if (header.openEnded) members[i] = changedMember(item, synsem, undefined, phase);
-    else {
-      const schedule = { ...synsem.head.schedule, duration: 1, durationUnit: header.unit };
+    const duration = synsem.head.schedule?.duration;
+    // A shorter stated course ends within its numbered week. Its
+    // successor still starts at the next week boundary, leaving a gap.
+    if (header.openEnded || duration && !afterShortWeek) {
+      members[i] = changedMember(item, synsem, undefined, phase);
+    } else {
+      const schedule = { ...synsem.head.schedule };
+      const fields: NonNullable<HpsgSign["evidence"][number]["scheduleFields"]> = [];
+      if (!duration) {
+        schedule.duration = 1;
+        schedule.durationUnit = header.unit;
+        fields.push("duration", "durationUnit");
+      }
+      if (afterShortWeek) {
+        schedule.phaseStartReference = "treatment-day-start";
+        schedule.treatmentStartOffsetDays = 7 * phase;
+        fields.push("phaseStartReference", "treatmentStartOffsetDays");
+      }
       members[i] = changedMember(item, { ...synsem, head: { ...synsem.head, schedule } },
-        { ...sign, evidence: sign.evidence.concat(proof!) }, phase);
+        { ...sign, evidence: sign.evidence.concat({ ...proof!, scheduleFields: fields }) }, phase);
     }
+    afterShortWeek = duration !== undefined && duration < 7;
   }
   const shift = phase - value.members[end - 1].phase;
   if (shift) for (let i = end; i < members.length; i++)
