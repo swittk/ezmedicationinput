@@ -1554,8 +1554,50 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     }
     return true;
   }
+  function retainedAdviceOnly(sign: HpsgSign): boolean {
+    const s = sign.synsem;
+    const scopes = s.cont.scopedAdministrations, actions = s.valence.instructionActions;
+    return !s.cont.clinicalAdjunct && !s.head.method && !s.head.dose && !s.head.schedule &&
+      scopes?.length === 1 && !scopes[0].condition.boundWithholdingActions?.length &&
+      actions?.length === 1 && scopes[0].condition.frames.length === 1 &&
+      selectedActionOrigin(scopes[0].condition.frames[0]) === selectedActionOrigin(actions[0]) &&
+      !s.valence.instructionCondition && !s.valence.prn && !s.cont.eventSelections?.length &&
+      !s.nonlocal?.scopeRequirements?.length;
+  }
+
+  function ownsAdvisoryProjection(result: HpsgSign, body: HpsgSign, modifier: HpsgSign): boolean {
+    if (!retainedAdviceOnly(modifier)) return false;
+    const compiled = result.synsem.cont.utterance, prior = body.synsem.cont.utterance;
+    if (!compiled || !prior || compiled.members.length !== members.length ||
+        compiled.members.length !== prior.members.length || compiled.links.length !== prior.links.length ||
+        !result.consumedTokenIndices.length) return false;
+    const { cont: advice, valence: local } = modifier.synsem;
+    for (let i = 0; i < compiled.members.length; i++) {
+      const row = compiled.members[i], former = prior.members[i], { cont, head, valence } = row.synsem;
+      const { valence: previous, cont: before } = former.synsem;
+      if (previous.instructionConditionAntecedents?.length || previous.patientInstruction ||
+          before.scopeClosed || before.scopedAdministrations?.length) return false;
+      const expected = {
+        ...previous,
+        instructionActions: (previous.instructionActions ?? []).concat(local.instructionActions ?? []),
+        instructionDirectives: (previous.instructionDirectives ?? []).concat(local.instructionDirectives ?? []),
+        instructionConditionAntecedents: local.instructionConditionAntecedents,
+        patientInstruction: local.patientInstruction
+      };
+      if (row.daughters || row.allowance || former.daughters || former.allowance ||
+          row.phase !== former.phase || !equalStructuredValues(row.choice, former.choice) ||
+          row.sourceRange.start !== former.sourceRange.start ||
+          !equalStructuredValues(head, former.synsem.head) || !equalStructuredValues(valence, expected) ||
+          cont.clinicalAdjunct || !equalStructuredValues(cont, { ...before,
+            scopedAdministrations: advice.scopedAdministrations, scopeClosed: true })) return false;
+    }
+    for (let i = 0; i < compiled.links.length; i++)
+      if (!equalStructuredValues(compiled.links[i], prior.links[i])) return false;
+    return true;
+  }
+
   function selectedTerminalModifiers(unify: HpsgPhraseRule<HpsgClauseContext>) {
-    if (!anatomicalDomain || !lexical || begin || intro || width || partition || phases) return [];
+    if (!lexical || begin || intro || width || partition || phases) return [];
     const scoped: HpsgSign[] = [];
     const completes = (at: number): boolean => at === limit || !!starts[at]?.some(leaf => leaf.sign &&
       leaf.sign.span.end === limit && terminalDelimiter(leaf.sign));
@@ -1618,7 +1660,13 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             if (!closed) continue;
             const marked = boundary ? markedAdjunctRule().combine(context, boundary, closed) : closed;
             const c = marked?.synsem.cont.clinicalAdjunct;
-            if (!marked || !c?.condition) continue;
+            if (!marked) continue;
+            if (boundary && retainedAdviceOnly(marked) && marked.consumedTokenIndices.length === marked.span.end - marked.span.start) {
+              if (scoped.length && scoped[0].span.end !== marked.span.end) return [];
+              if (!scoped.some(x => equalStructuredValues(x.synsem, marked.synsem))) scoped.push(marked);
+              continue;
+            }
+            if (!anatomicalDomain || !c?.condition) continue;
             const target = c.conditionTarget;
             // A real competing completed scope with additional requirements
             // makes this effect open; leave the unrestricted family intact.
@@ -1641,7 +1689,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     return scoped;
   }
 
-  const admittedLocals = () => domain.provisional && !domain.provisional.boundsOnly;
+  const admittedLocals = () => domain.provisional?.boundsOnly ? undefined : domain.provisional;
   const domain = {
     provisional: undefined as { signs: HpsgSign[]; fixedRankProducer?: string; rankBasis?: readonly HpsgSign[]; scopeEnd?: number; boundsOnly?: boolean; supplies: typeof supplies; discard(): void } | undefined,
     complete(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
@@ -1717,12 +1765,13 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           };
           const evaluate = (joined: HpsgSign, modifier: HpsgSign): HpsgSign | undefined => {
             const scoped = utterance.combine(context, joined, modifier);
-            if (!scoped || !ownsPartition(scoped)) return;
+            const owns = (root: HpsgSign) => ownsPartition(root) || ownsAdvisoryProjection(root, joined, modifier);
+            if (!scoped || !owns(scoped)) return;
             if (scoped.span.end === limit) return scoped;
             for (const { sign } of starts[scoped.span.end] ?? []) {
               if (sign?.span.end !== limit || !terminalDelimiter(sign)) continue;
               const selected = utterance.combine(context, scoped, sign);
-              if (selected && ownsPartition(selected)) return selected;
+              if (selected && owns(selected)) return selected;
             }
             return;
           };
@@ -1734,7 +1783,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             // Only the selected local scopes and measured owners contribute
             // rank: every branch retains its native grouping, but unfixed
             // qualifier effects or ownership do not get a finite certificate.
-            if (a && b && x?.adjuncts?.length === 1 && y?.adjuncts?.length === 1 &&
+            if (a && b && x && y && (retainedAdviceOnly(modifier) || x.adjuncts?.length === 1 && y.adjuncts?.length === 1) &&
                 x.members.length === y.members.length && x.members.every((member, i) => {
                   const other = y.members[i];
                   return !member.daughters && !other.daughters && !member.allowance && !other.allowance &&
@@ -1747,6 +1796,9 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           if (basis.length === terminal.length * 2) rankBasis = basis;
         }
         domain.provisional = { signs: operands, ...(rankBasis ? { fixedRankProducer: utterance.id, rankBasis, scopeEnd: terminal[0].span.end,
+            // Nested predicates are a complete rank witness for this
+            // terminal scope, not a proof of one ordinary daughter path
+            // through the body of the recipient program.
             boundsOnly: terminal.some(sign => (sign.synsem.cont.scopedAdministrations?.length ?? 0) > 1) }
           : fixedRankDaughters(operands) ? { fixedRankProducer: utterance.id } : {}),
           supplies, discard() { domain.provisional = undefined; } };
@@ -1842,11 +1894,11 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (next) return right.type === "utterance-coordination-tail" &&
         (right.span.end >= next.end || next === final && precedesTime(right.span.end) ||
           attachments?.get(right.span.end) === next) &&
-        (!admittedLocals() || mixed || competing || left === domain.provisional!.signs[0]);
+        (!admittedLocals() || mixed || competing || left === admittedLocals()?.signs[0]);
       // An unmarked last dose can take a following qualifier before
       // meeting the prefix, just as an explicit tail can.
       if (admittedLocals() && relation === "adjacent" && split === final.start &&
-          left === domain.provisional!.signs[0]) return right.span.end >= end;
+          left === admittedLocals()?.signs[0]) return right.span.end >= end;
       if (attachments && cells[start] === final) return true;
       if (admittedLocals() && !cells[start]?.openSite) return false;
       return right.span.end <= (cells[start]?.end ?? -1);

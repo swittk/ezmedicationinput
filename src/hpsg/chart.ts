@@ -53,6 +53,8 @@ interface LocalChartDomains {
     fixedRankProducer?: string;
     rankBasis?: readonly HpsgSign[];
     scopeEnd?: number;
+    /** Rank witnesses establish an envelope but must not become parser
+     * daughters ahead of the ordinary producer and its original agenda. */
     boundsOnly?: boolean;
     supplies?(owner: HpsgSign, start: number, end: number): boolean;
     discard(): void;
@@ -2905,7 +2907,8 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       if (staged && (!sections || recordingOrder) && requestsConnected) {
         // A full closed root outranks every disconnected partial before
         // pair-dependent rank comparisons. It may require staged joins.
-        const result = selectBest(sections?.admitsStaged || retainOrdinaryDaughters && sections?.provisional?.rankBasis ? sections : undefined);
+        const certified = sections?.admitsStaged || sections?.provisional?.boundsOnly && sections.provisional.rankBasis;
+        const result = selectBest(certified ? sections : undefined);
         if (result.best && closedRoot(result.best, limit) && (!sections || sections.owns(result.best))) return result;
       }
       // A non-adjacent request needs every possible derivation of the
