@@ -6,9 +6,49 @@ import { AdviceArgumentRole, AdviceForce, AdvicePolarity, AdviceRelation, EventT
 import { getUniqueAdviceRelationByGrammarFeature, relationHasGrammarFeature, relationHasSemanticClass } from "../relation-terminology";
 import { selectedActionOrigin, orderedActionOrigins, originPosition } from "./action-binding";
 import type {
-  HpsgInstructionRelation, HpsgInstructionRelationEndpoint,
+  HpsgDaughterRelation, HpsgInstructionRelation, HpsgInstructionRelationEndpoint,
   HpsgInstructionRelationMarker, HpsgScopedAdministrationFeature, HpsgSign, HpsgSynsem
 } from "./signature";
+
+/** An explicit sequence joining two selected administration Amounts
+ * belongs to utterance composition. Establish the two endpoint roles
+ * before ordinary unification can collapse equal values. Only a bare,
+ * fixed administration endpoint can satisfy this equation. */
+export function measuredSequenceRelation(): HpsgDaughterRelation {
+  const enum Role { Amount, MarkedAmount }
+  function project(sign: HpsgSign, before: boolean) {
+    const { head, valence, cont } = sign.synsem;
+    const ranges = valence.temporal?.doseRanges, dose = head.dose;
+    if (!dose || !ranges?.length || dose.actionBinding || head.method?.doseReference ||
+        head.method?.requiresPreparation || head.method?.procedureHead || valence.instructionActions?.length ||
+        valence.instructionCondition || valence.instructionWithholding?.length || valence.prn ||
+        valence.instructionDirectives?.length || valence.opaqueInstruction || cont.clinicalAdjunct ||
+        cont.scopedAdministrations?.length || cont.eventSyntax || cont.condition ||
+        cont.eventSelections?.some(event => event.owner)) return;
+    const markers = cont.instructionRelationMarkers;
+    const marker = markers?.[0];
+    if (marker && (markers!.length !== 1 || marker.implicit || marker.kind !== AdviceRelation.Then)) return;
+    const start = sign.tokens[0]?.sourceStart, end = sign.tokens[sign.tokens.length - 1]?.sourceEnd;
+    if (start === undefined || end === undefined ||
+        marker && (marker.sourceRange.start < start || marker.sourceRange.end > end)) return;
+    for (const range of ranges) if (range.start < start || range.end > end) return;
+    const verb = head.method?.sourceRange;
+    if (verb && (verb.start < start || verb.end > end)) return;
+    // Without a local marker, the adjacent sister must carry it.
+    // No endpoint outside these token edges may replace the Amount.
+    const edge = before ? end : start;
+    const at = marker ? before ? marker.sourceRange.start : marker.sourceRange.end : edge;
+    const endpoint = nativeBoundaryEndpoint(sign, at, before);
+    if (endpoint && ownsAdministrationAmount(sign, materializeNativeEndpoint(endpoint)))
+      return marker ? Role.MarkedAmount : Role.Amount;
+  }
+  return {
+    left: sign => project(sign, true),
+    right: sign => project(sign, false),
+    keys(role, _, emit) { if (role === Role.Amount) emit(role); },
+    admits: (a, b) => a === Role.Amount && b === Role.Amount
+  };
+}
 
 function contains(outer: TextRange, inner: TextRange): boolean {
   return outer.start <= inner.start && inner.end <= outer.end;

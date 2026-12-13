@@ -24,7 +24,7 @@ import { definitionCanRepresentPrimaryAdministration } from "../instruction-acti
 import { independentlyGuardedConjunct } from "./action-scope";
 import { crossesPendingCalendar, hasDirectiveGovernor, hasOpenInstructionDirective, hasWithoutComplement } from "./action-directives";
 import { adviceNominalLexicalRule } from "./rules/advice-nominal-rules";
-import { hasOpenInstructionRelation } from "./instruction-relations";
+import { hasOpenInstructionRelation, measuredSequenceRelation } from "./instruction-relations";
 import { independentApplicationChoice, registerIntrinsicActionDirective, directProcedureIndication, procedureIndicationAfter, ownsProcedureIndication, selectedApplicationNeed, selectedActionEventsCompatible, doseBindingAcceptsMethod, hasOpenActionDose, intrinsicActionDirective, selectedActionOccurrences, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod, unannotatedCoordinatedArgument } from "./action-binding";
 import { selectedDoseArgumentBinding } from "./rules/core-rules";
 import { selectHpsgClauseDefaults } from "./defaults";
@@ -5372,6 +5372,70 @@ function measuredApplicationPositions(
  * Keep every reading inside it and on both flanks. An alternative amount
  * owner, or a selected root that fails to retain this binding, leaves the
  * ordinary chart responsible for attachment. */
+/** A signed course may own a Count or a Cycle comprising several
+ * subordinate quantities. Project the full lexical constituent before
+ * joining any of its interior projections to another member. A root
+ * without the same bound cannot discharge the incidence requirement. */
+function boundScheduleDomain(context: HpsgClauseContext, starts: LexicalBoundaries) {
+  const bound: HpsgSign[] = [];
+  let measured = false;
+  for (const row of starts) for (const { sign } of row ?? []) {
+    if (!sign) continue;
+    const { head, valence } = sign.synsem, s = head.schedule;
+    if (head.dose?.unit && !head.dose.unresolvedAmount) measured = true;
+    if (!measured || sign.warnings?.length || valence.instructionCondition) continue;
+    const pause = sign.synsem.cont.clinicalAdjunct?.treatmentPause;
+    const previous = bound[bound.length - 1];
+    if (pause && previous?.synsem.head.schedule) {
+      if (!starts[previous.span.end]?.some(({ sign: mark }) => mark?.type === "connector-sign" &&
+          mark.span.end === sign.span.start && mark.synsem.cont.instructionRelationMarkers?.length === 1 &&
+          !mark.synsem.cont.instructionRelationMarkers[0].implicit &&
+          mark.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then)) continue;
+    } else if (!s?.duration || !s.durationUnit || !s.sourceRanges?.length ||
+        !(s.count && s.durationComparator || s.repeatCycle)) continue;
+    if (bound.length && bound[bound.length - 1].span.end > sign.span.start) return;
+    bound.push(sign);
+  }
+  if (!bound.length) return;
+  const bounds: (HpsgSign | undefined)[] = [];
+  for (const sign of bound)
+    for (let i = sign.span.start + 1; i < sign.span.end; i++) bounds[i] = sign;
+  // A selected pause preceding an explicit measured successor cannot
+  // acquire a partial reading of that successor. Preserve the connector
+  // at either edge and verify both the owner and pause below.
+  const pause = bound[bound.length - 1];
+  const marker = pause.synsem.cont.clinicalAdjunct?.treatmentPause && alignedSequenceLink(starts, pause.span.end);
+  const successor = marker && !marker.synsem.cont.instructionRelationMarkers?.[0]?.implicit &&
+    selectedMeasuredAction(starts, marker);
+  function admits(start: number, end: number) {
+    if (marker && successor && start < marker.span.end && end > marker.span.end &&
+        !(end === context.limit && (start === 0 || start === marker.span.start))) return false;
+    const a = bounds[start], b = bounds[end];
+    return (!a || end <= a.span.end) && (!b || start >= b.span.start);
+  }
+  return {
+    admits, unrestricted: admits,
+    owns(root: HpsgSign) {
+      const u = root.synsem.cont.utterance;
+      if (successor && !u?.members.some(m => m.synsem.valence.instructionActions?.some(a =>
+          selectedActionOrigin(a) === successor) && !!m.synsem.head.dose)) return false;
+      return bound.every(sign => {
+        const original = sign.synsem.head.schedule!;
+        function retains(scope: HpsgSynsem) {
+          const pause = sign.synsem.cont.clinicalAdjunct?.treatmentPause;
+          if (pause) return equalStructuredValues(scope.cont.clinicalAdjunct?.treatmentPause, pause);
+          const s = scope.head.schedule;
+          return !!s && s.duration === original.duration && s.durationUnit === original.durationUnit &&
+            s.count === original.count && s.durationComparator === original.durationComparator &&
+            s.repeatCount === original.repeatCount && equalStructuredValues(s.repeatCycle, original.repeatCycle) &&
+            original.sourceRanges!.every(span => s.sourceRanges?.some(r => r.start === span.start && r.end === span.end));
+        }
+        return retains(root.synsem) || root.synsem.cont.utterance?.members.some(m => retains(m.synsem));
+      });
+    }
+  };
+}
+
 function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundaries) {
   if (!prepareInstructionCandidates(context).actions.some(action => action.dose?.actionBinding)) return;
   let head: HpsgSign | undefined, amount: HpsgSign | undefined, quantity: HpsgSign | undefined;
@@ -5607,9 +5671,35 @@ function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundari
     for (const daughter of member.daughters ?? []) if (!projectsHead(daughter)) return false;
     return true;
   }
+  // If the measured head already owns its Time through the actual
+  // incident delimiter, the subsequent guarded Action can close its
+  // own arguments first. Preserve both sides of the implicit link.
+  function timedBoundary() {
+    if (start || origin.span.end <= context.tokens[end - 1].sourceEnd ||
+        !origin.args.some(a => a.role === AdviceArgumentRole.Time && a.span?.end === origin.span.end)) return;
+    const span = tokenSpanForSource(context, origin.span);
+    if (!span || span.start !== start || span.end >= context.limit) return;
+    const delimiter = starts[span.end]?.find(({ sign }) => sign?.type === "connector-sign" &&
+      sign.synsem.cont.instructionRelationMarkers?.length === 1 &&
+      sign.synsem.cont.instructionRelationMarkers[0].kind === AdviceRelation.Then &&
+      sign.synsem.cont.instructionRelationMarkers[0].implicit)?.sign;
+    if (!delimiter || delimiter.synsem.cont.coordinationMarker && !delimiter.synsem.cont.coordinationMarker.implicit) return;
+    const next = independentSuccessor(starts, delimiter, true, true);
+    if (!next || next.polarity || next.modality || !next.args.length ||
+        next.args.some(a => a.role === AdviceArgumentRole.Amount)) return;
+    for (let i = delimiter.span.end + 1; i < context.limit; i++) {
+      if (starts[i]?.some(({ sign }) => sign?.type === "medication-guard-phrase" &&
+          sign.synsem.valence.instructionCondition?.predicate &&
+          (sign.span.end === context.limit || starts[sign.span.end]?.some(({ sign: tail }) =>
+              tail?.span.end === context.limit && terminalDelimiter(tail))))) return delimiter.span;
+    }
+  }
+  const incident = timedBoundary();
+  const inside = (left: number, right: number) => !incident || left >= incident.end || right <= incident.end ||
+    (left === start || left === incident.start) && right === context.limit;
   return {
     admits(left: number, right: number) {
-      return (until[left] === undefined || right <= until[left]) &&
+      return inside(left,right) && (until[left] === undefined || right <= until[left]) &&
         (from[right] === undefined || left >= from[right]) &&
         (local(left, right) || left <= start && right >= end);
     },
@@ -5621,7 +5711,7 @@ function measuredHeadDomains(context: HpsgClauseContext, starts: LexicalBoundari
         (kind === "measure" || kind === "nominal") && value?.kind === "phrase" &&
           openEventDisplacement(value.selection);
     },
-    unrestricted(left: number, right: number) { return (!modifiers.length && !positions.length || right <= end) && local(left, right); },
+    unrestricted(left: number, right: number) { return inside(left, right) && (!modifiers.length && !positions.length || right <= end) && local(left, right); },
     owns(root: HpsgSign) {
       const course = root.synsem.cont.utterance;
       // Index witnesses by source once, including lists in which one
@@ -8538,6 +8628,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
         phaseRead = true;
         knownPhases = measuredPhaseDomains(context, starts, UTTERANCE_RULE, UNIFY_ADJACENT);
         if (knownPhases?.multipleAmounts && knownPhases.product) return knownPhases.product;
+        if (knownPhases?.openLocalNeeds) return knownPhases;
         if (knownPhases?.rankedPartition) return knownPhases;
       }
       const coordinated = coordinatedDaughterDomains(context, starts, UNIFY_ADJACENT);
@@ -8593,7 +8684,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     return directiveDomains(context, starts) ?? guardedDirectiveDomains(context, starts) ??
       (closedCoordinations.get(context)?.membership.scope ? lexicalClosure.stagedDirectiveDomains?.(context, starts) : undefined) ??
       terminalClosedDirectiveDomain(context, starts) ?? clinicalDaughterDomains(context, starts) ?? measuredHeadDomains(context, starts) ??
-      selectedDirectiveDomains(context, starts, context.limit, false, false, UTTERANCE_RULE);
+      selectedDirectiveDomains(context, starts, context.limit, false, false, UTTERANCE_RULE) ?? boundScheduleDomain(context, starts);
   },
   stagedDirectiveDomains(context, starts) {
     // closedCoverage already proved the selected native source membership.
@@ -8606,7 +8697,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     if (!membership) {
       if (!context.clinicalCache.closedProcedureCover && canPlanNativeUnification(context.deps)) return directiveDomains(context, starts, true) ?? calendarPositionDomains(context, starts) ??
             selectedDirectiveDomains(context, starts, context.limit, false, false, UTTERANCE_RULE) ?? clinicalDaughterDomains(context, starts) ?? postposedConditionDomains(context, starts, selectedMeasuredAction) ??
-            measuredHeadDomains(context, starts);
+            measuredHeadDomains(context, starts) ?? boundScheduleDomain(context, starts);
       return;
     }
     const body = new Int32Array(context.limit);
@@ -11911,6 +12002,7 @@ const UNIFY_ADJACENT: HpsgNativePhraseRule<HpsgClauseContext> = {
       admits: (left, right) => left === right
     });
     if (position) relations.push(position, eventPositionRelation(context), measuredIndicationRelation(context.tokens));
+    if (directive && schedule) relations.push(measuredSequenceRelation());
     return relations;
   },
   id: "hpsg.phrase.unify-adjacent",

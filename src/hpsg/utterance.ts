@@ -3443,6 +3443,13 @@ function closeCoordinationCadence(value: HpsgUtterance, context: HpsgClauseConte
   }
   return result;
 }
+/** Test the known outgoing sequence link with the same cadence closure
+ * as native linked composition, not an approximate scope guard. */
+export function admitsSequenceCadence(sign: HpsgSign, context: HpsgClauseContext): boolean {
+  const source = sign.synsem.cont.utterance;
+  return source ? !!closeCoordinationCadence(source, context) : true;
+}
+
 /** A selected finite list of Event/Clock positions supplies its ordinary daily
  * cardinality. Alternatives are choices, not extra daily doses; every option
  * must have the same cardinality. Bounds/windows and Activity events do not
@@ -12652,6 +12659,16 @@ function selectNextDayOrigin(
   // its open relative origin is bound to this actual preceding phase.
   const original = selectClauseDurationValence(memberSigns.get(item)!);
   const selected: HpsgScheduleFeature = { ...original.synsem.head.schedule };
+  // A clock or event may have closed NEXT before its conjoined sibling
+  // attached. Only reopen a provisional allowance for separate positions
+  // selected by the same administration, never an authored count.
+  if (temporal.singleDayDefault === "count" && selected.count === 1 &&
+      selected.countMax === undefined && original.synsem.head.dose?.clinicalQuantity?.dividedDoseCount === undefined &&
+      selected.timeOfDay?.length && selected.when?.length && !hasGenericMealAnchor(selected.when) &&
+      temporal.coordinationRanges?.every(range => range.coordination === "conjunction" && !range.implicit)) {
+    const positions = selectedCoordinatedTimePositions(item);
+    if (positions) selected.count = positions.length;
+  }
   const calendar = selectedNextCalendarOrigin(item, predecessor, members, connective);
   const priorPause = calendar ? undefined : selectedTreatmentPause(predecessor);
   const pause = priorPause && priorPause.range.end <= connective.sourceRange.start ? priorPause : undefined;
@@ -14529,8 +14546,20 @@ function join(
   if (connective.kind === "alternative") {
     const dates = !condition && !continuedAlternative && !link.implicit && !link.phaseBoundary &&
       dateAlternativeDomain(leftMembers, rightMembers, connective.sourceRange, context);
-    const first = dates ? dates.first : !condition && !continuedAlternative && !link.implicit && !link.phaseBoundary &&
+    let first = dates ? dates.first : !condition && !continuedAlternative && !link.implicit && !link.phaseBoundary &&
       followsImmediate(a, rightMembers[0]) ? predecessorIndex : 0;
+    // An alternative selecting just the current administration's Time
+    // is not an OR of the whole preceding prescribed sequence.
+    if (!dates && !condition && !continuedAlternative && !link.implicit && !link.phaseBoundary &&
+        eventEllipsis && timeAlternative && predecessor.phase > 0) {
+      for (let i = a.links.length - 1; i >= 0; i--) {
+        const prior = a.links[i];
+        if (prior.kind !== "sequence" || prior.implicit || prior.condition || !prior.phaseBoundary ||
+            a.members[prior.to]?.phase !== predecessor.phase) continue;
+        first = Math.max(first, prior.to);
+        break;
+      }
+    }
     let flatLeft = !condition && (a.kind === "alternative" || extension && !!siteDonor.choice);
     if (flatLeft) {
       for (let i = first; i < a.members.length; i++) if (!a.members[i].choice) { flatLeft = false; break; }
