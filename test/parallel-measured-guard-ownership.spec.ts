@@ -362,3 +362,41 @@ it.each([" ", ", ", ". ", "; "])("keeps each comparison's own interval and count
     }
   }
 });
+
+it.each([" ", ", ", ". ", "; "])("keeps the route on each measured administration across %j", separator => {
+  const first = "If SBP < 90, take 1 tablet";
+  const next = "If pulse < 60, take 2 tablets";
+  for (const [am, pm] of [[" orally every morning", " orally every evening"],
+    [" every morning by mouth", " every evening by mouth"]]) {
+    const text = first + am + " and 3 tablets" + pm + separator + next + pm;
+    for (const dosage of views(text, "en")) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual([1, 3, 2]);
+      expect(rows.map(r => r.route?.coding?.[0].code)).toEqual(["26643006", "26643006", "26643006"]);
+      expect(rows.map(r => r.predicate)).toMatchObject([{ name: "sbp" }, { name: "sbp" }, { name: "pulse" }]);
+      expect(rows.map(r => r.schedule?.recurrence?.anchors)).toEqual([["MORN"], ["EVE"], ["EVE"]]);
+      const evaluateCondition = (p: MedicationCondition) => p.kind === "measurement" && p.name === "sbp";
+      expect(calculateTotalUnits({ ...query, dosage, evaluateCondition }).totalUnits).toBe(4);
+    }
+  }
+});
+
+it.each(["en", "th"])("distinguishes untimed amounts and independently bounded cadences in %s", locale => {
+  const th = locale === "th";
+  const a = th ? "ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ด" : "If SBP < 90, take 1 tablet";
+  const b = th ? "ถ้าชีพจรต่ำกว่า 60 ครั้งต่อนาที ให้กิน 2 เม็ด" : "If pulse < 60, take 2 tablets";
+  const route = th ? " ทางปาก" : " by mouth";
+  const x = th ? "วันละ 2 ครั้ง 7 วัน" : " twice daily for 7 days";
+  const y = th ? "วันละครั้ง 5 วัน" : " once daily for 5 days";
+  for (const text of [a + " " + b, a + route + ", " + b + route, a + route + x + " " + b + route + y]) {
+    for (const dosage of views(text, locale)) {
+      const rows = importCanonicalCourse(dosage).stages.flatMap(stage => stage.administrations);
+      expect(rows.map(r => r.predicate)).toMatchObject([{ name: "sbp" }, { name: th ? "ชีพจร" : "pulse" }]);
+      expect(rows.map(r => r.amounts?.[0].quantity?.value)).toEqual([1, 2]);
+      if (text.endsWith(y)) {
+        expect(rows.map(r => r.schedule?.recurrence?.courseLength?.value)).toEqual([7, 5]);
+        expect(calculateTotalUnits({ ...query, durationValue: 7, dosage }).totalUnits).toBe(24);
+      } else expect(() => calculateTotalUnits({ ...query, dosage })).toThrow(expect.objectContaining({ code: "timing-required" }));
+    }
+  }
+});
