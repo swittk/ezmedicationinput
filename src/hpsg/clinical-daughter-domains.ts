@@ -115,6 +115,33 @@ function realizes(reading: HpsgSynsem, actual: HpsgSynsem, owner: AdviceFrame | 
 
 export { realizes as realizesClinicalDaughter, realizesAmount as realizesClinicalAmount };
 
+/** A count contained in a complete frequency is not a second
+ * administration. Keep the numeric reading open if it has its own
+ * binding, unit or quantity constraints, or the ranges disagree. */
+function frequencyCount(count: HpsgSign, cadence: HpsgSign): boolean {
+  const n = count.synsem.head.dose, value = count.synsem.valence.temporal?.doseRanges;
+  const t = cadence.synsem.valence.temporal, range = t?.recurrenceRanges;
+  return !!n?.value && !n.unit && !n.actionBinding && !n.range && !n.comparator &&
+    !n.clinicalQuantity && !n.unresolvedAmount && !n.defaulted && !count.warnings?.length &&
+    cadence.type === "schedule-sign" && !!t?.independentFrequency && !!t.independentCadence &&
+    cadence.synsem.head.schedule?.frequency === n.value && value?.length === 1 &&
+    range?.length === 1 && range[0].start <= value[0].start && range[0].end >= value[0].end &&
+    count.span.start >= cadence.span.start && count.span.end <= cadence.span.end &&
+    count.consumedTokenIndices.length < cadence.consumedTokenIndices.length;
+}
+
+function amountIntroducer(sign: HpsgSign): boolean {
+  return sign.type === "connector-sign" && !sign.warnings?.length &&
+    sign.consumedTokenIndices.length === 1 && !sign.synsem.cont.instructionRelationMarkers?.length;
+}
+
+function bindsAmount(owner: AdviceFrame, at: number, amount: HpsgSign): boolean {
+  const binding = amount.synsem.head.dose?.actionBinding;
+  return amount.span.start === at && !!binding && selectedActionOrigin(binding.frame) === owner &&
+    binding.argument?.span?.start === amount.tokens[0].sourceStart &&
+    binding.argument.span.end === amount.tokens[amount.tokens.length - 1].sourceEnd;
+}
+
 /** Factor adjacent joins at complete, source-disjoint clinical daughters.
  * All local lexical and phrasal readings compete. A cross-slot join must
  * carry the selected daughter, and the complete medication must realize
@@ -158,8 +185,7 @@ export function clinicalDaughterDomains(context: HpsgClauseContext, starts: Daug
         end === start + 1 && isPerDoseMarker(normalizeTokenLower(context.tokens[start]))) {
       for (const { sign } of row) {
         if (!sign || sign.synsem.cont.eventSyntax?.kind === "modifier") continue;
-        if (sign.type !== "connector-sign" || sign.warnings?.length ||
-            sign.consumedTokenIndices.length !== 1 || sign.synsem.cont.instructionRelationMarkers?.length) return;
+        if (!amountIntroducer(sign)) return;
         readings.push(sign);
       }
       introducedAt = end;
@@ -185,12 +211,7 @@ export function clinicalDaughterDomains(context: HpsgClauseContext, starts: Daug
     start = end;
   }
   if (!owner || !amount || slots.length < 2) return;
-  if (introducedAt !== undefined) {
-    const binding = amount.synsem.head.dose?.actionBinding;
-    if (amount.span.start !== introducedAt || !binding || selectedActionOrigin(binding.frame) !== owner ||
-        binding.argument?.span?.start !== amount.tokens[0].sourceStart ||
-        binding.argument.span.end !== amount.tokens[amount.tokens.length - 1].sourceEnd) return;
-  }
+  if (introducedAt !== undefined && !bindsAmount(owner, introducedAt, amount)) return;
   const governor = owner;
   function owns(root: HpsgSign, requireTypedNominal: boolean): boolean {
     const course = root.synsem.cont.utterance;
@@ -313,25 +334,33 @@ function measuredActivity(context: HpsgClauseContext, starts: Daughters, measure
   return result;
 }
 
-/** A new overt recipient can close a coordinated Time on the previous
- * Action. A fronted position remains possible until the next Method
- * has its own Site and a selected clock or Event after that Site. */
-function independentlyTimedSite(context: HpsgClauseContext, starts: Daughters, at: number): boolean {
+/** A following administration can close the preceding Event list only
+ * when its own selected Site or bound Amount precedes its own Time. */
+function independentlyTimedAction(context: HpsgClauseContext, starts: Daughters, at: number): boolean {
   for (const { sign } of starts[at] ?? []) {
     if (sign?.synsem.head.method?.headClass !== "administration" ||
         sign.synsem.valence.instructionActions?.length !== 1) continue;
     const frame = sign.synsem.valence.instructionActions[0];
     if (frame.polarity || frame.modality || frame.span.start !== context.tokens[at].sourceStart) continue;
-    const site = frame.args.find(a => a.role === AdviceArgumentRole.Site)?.span;
-    if (!site) continue;
-    const time = frame.args.find(a => a.role === AdviceArgumentRole.Time && a.span && a.span.start >= site.end)?.span;
+    const argument = frame.args.find(a => a.role === AdviceArgumentRole.Site)?.span ??
+      frame.args.find(a => a.role === AdviceArgumentRole.Amount && a.span &&
+        starts[sign.span.end]?.some(({ sign: amount }) => {
+          const dose = amount?.synsem.head.dose, binding = dose?.actionBinding;
+          return amount && dose?.unit && binding && !binding.preparation &&
+            selectedActionOrigin(binding.frame) === selectedActionOrigin(frame) &&
+            context.tokens[amount.span.start].sourceStart === a.span!.start &&
+            context.tokens[amount.span.end - 1].sourceEnd === a.span!.end;
+        }))?.span;
+    if (!argument) continue;
+    const time = frame.args.find(a => a.role === AdviceArgumentRole.Time && a.span && a.span.start >= argument.end)?.span;
     if (!time) continue;
     for (let i = sign.span.end; i < context.limit && context.tokens[i].sourceStart < time.end; i++) {
+      if (context.tokens[i].sourceStart < argument.end) continue;
       for (const { sign: point } of starts[i] ?? []) {
-        if (!point || context.tokens[point.span.end - 1].sourceEnd !== time.end) continue;
+        if (!point) continue;
         const schedule = point.synsem.head.schedule;
-        if ((schedule?.when?.length || schedule?.timeOfDay?.length) &&
-            context.tokens[i].sourceStart >= site.end) return true;
+        if (!schedule?.when?.length && !schedule?.timeOfDay?.length) continue;
+        if (context.tokens[point.span.end - 1].sourceEnd === time.end) return true;
       }
     }
   }
@@ -347,7 +376,7 @@ function selectedEventPart(starts: Daughters, time: HpsgSign): HpsgSign | undefi
 
 /** Retain the governor on every conjunct. A bare evening or meal
  * can be a nominal under the same governor as the preceding position. */
-function coordinatedSiteTime(context: HpsgClauseContext, starts: Daughters, first: HpsgSign,
+function coordinatedActionTime(context: HpsgClauseContext, starts: Daughters, first: HpsgSign,
   owner: AdviceFrame, measured = false): HpsgSign | undefined {
   // Bare consecutive dayparts have no linking token. Retain a following
   // preposed Event for its own administration, even at a zero-width link.
@@ -377,7 +406,7 @@ function coordinatedSiteTime(context: HpsgClauseContext, starts: Daughters, firs
     phrase = group;
   }
   if (context.tokens[phrase.span.end - 1].sourceEnd === owner.span.end &&
-      independentlyTimedSite(context, starts, phrase.span.end)) return phrase;
+      independentlyTimedAction(context, starts, phrase.span.end)) return phrase;
 }
 
 // A coordinated Event can select its Calendar after the Action
@@ -646,6 +675,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         const adjunct = inputs && sign.type === "clinical-adjunct-sign" ? sign.synsem.cont.clinicalAdjunct : undefined;
         if (!head.method && !head.dose && !head.route && !head.schedule && !valence.site && !valence.prn &&
             !(adjunct?.excludedWeekdays?.length || adjunct?.excludedDates?.length)) continue;
+        if (dose && member.owner && head.dose && row.some(d => d.sign && frequencyCount(sign, d.sign))) continue;
         // A unitless numeral can start a signed Clock or the Course
         // after an elliptical Time. Keep the competing Amount open.
         if (inputs && head.dose && !head.dose.unit && !head.dose.actionBinding && !head.dose.clinicalQuantity &&
@@ -741,6 +771,17 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       if (!actual && starts[at + 1]?.some(d => d.sign?.synsem.head.schedule?.dayOfWeek))
         actual = row.find(d => d.sign?.type === "connector-sign" && d.sign.span.end === at + 1 &&
           !d.sign.synsem.cont.coordinationMarker && !d.sign.synsem.cont.instructionRelationMarkers)?.sign;
+      // Give the neutral marker the same local Amount port in a member
+      // as in an isolated directive. A discourse link cannot fill it.
+      if (!actual && member.owner && !dose && isPerDoseMarker(normalizeTokenLower(context.tokens[at]))) {
+        const owner = member.owner;
+        if (!starts[at + 1]?.some(({ sign }) => sign && bindsAmount(owner, at + 1, sign))) return;
+        for (const { sign } of row) {
+          if (!sign || sign.synsem.cont.eventSyntax?.kind === "modifier") continue;
+          if (actual || !amountIntroducer(sign) || sign.span.end !== at + 1) return;
+          actual = sign;
+        }
+      }
       // A timed Action can close on its own signed indication. Require
       // all its siblings to supply the same slot before accepting it.
       if (!actual && member.owner && time && dose && !member.prn && (indicated || !members.length)) {
@@ -908,6 +949,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
         // Amount are not further independently measured administrations.
         if (sign !== actual && s.head.dose && !(head.schedule?.timeOfDay && member.competing &&
             member.competing.indexOf(sign) >= 0 || head.schedule?.duration && !s.head.dose.unit ||
+            dose && member.owner && frequencyCount(sign, actual) ||
             head.dose?.unit && !s.head.dose.actionBinding && s.head.dose.unit === head.dose.unit &&
             sign.span.end === end && i > at)) return;
         if (sign.span.end > end || sign.warnings?.length || sign.selectedScheduleDaughters?.length ||
@@ -922,8 +964,8 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
       }
       at = end;
       if (member.groupBound) break;
-      if (actual === time && site && member.owner) {
-        const group = coordinatedSiteTime(context, starts, time, member.owner, !!(unify && dose));
+      if (actual === time && (site || dose) && member.owner) {
+        const group = coordinatedActionTime(context, starts, time, member.owner, !!(unify && site && dose));
         if (group) {
           actual = time = group;
           at = group.span.end;

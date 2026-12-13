@@ -6,12 +6,49 @@ import type { HpsgMotherAcceptance, HpsgSign, HpsgType } from "./signature";
  * No proof lists are concatenated for speculative joins. */
 interface Path {
   sign: HpsgSign;
-  deviations: readonly HpsgSign[];
+  deviations: Edges;
   independent: boolean;
   position?: Position;
 }
 
-const basePath: readonly HpsgSign[] = [];
+// Store only non-default lexical choices, as a persistent radix tree.
+// Each leaf is unique to its actual sign. The highest differing bit of
+// the two extreme token indices fixes the split regardless of bracketing.
+// Concatenation touches at most one spine (array indices have 32 bits).
+interface Edges {
+  first: number;
+  last: number;
+  height: number;
+  left?: Edges;
+  right?: Edges;
+  joins?: Map<Edges, Edges>;
+}
+const basePath: Edges = { first: -1, last: -1, height: 0 };
+
+function join(a: Edges, b: Edges, create: boolean): Edges | undefined {
+  if (a === basePath) return b;
+  if (b === basePath) return a;
+  const height = 32 - Math.clz32(a.first ^ b.last);
+  let left = a, right = b;
+  if (a.height === height) {
+    const tail = join(a.right!, b, create);
+    if (!tail) return;
+    left = a.left!;
+    right = tail;
+  } else if (b.height === height) {
+    const head = join(a, b.left!, create);
+    if (!head) return;
+    left = head;
+    right = b.right!;
+  }
+  const prior = left.joins?.get(right);
+  if (prior || !create) return prior;
+  const edges = { first: left.first, last: right.last, height, left, right };
+  if (!left.joins) left.joins = new Map();
+  left.joins.set(right, edges);
+  return edges;
+}
+
 const times = new Set(["timeOfDay", "sourceRanges", "treatmentStartOffsetDays",
   "phaseStartReference", "duration", "durationUnit", "durationMax", "durationMaxUnit",
   "durationComparator", "timingCode", "period", "periodUnit", "periodMax",
@@ -70,7 +107,7 @@ interface Position {
 const positionHeads = new Set(["schedule"]);
 const positionValues = new Set(["dayOfWeek", "timeOfDay", "when", "sourceRanges"]);
 const positionSchedules = new Set([...positionValues, "attachmentClass"]);
-const positionContent = new Set(["clauseKind", "coordinationMarker", "eventSyntax", "eventSelections"]);
+const positionContent = new Set(["clauseKind", "coordinationMarker", "instructionRelationMarkers", "eventSyntax", "eventSelections"]);
 const positionValence = new Set(["temporal"]);
 const positionTemporal = new Set(["clocks", "constraints", "eventAnchors"]);
 const positionNonlocal = new Set(["scopeRequirements"]);
@@ -84,7 +121,16 @@ function argument(sign: HpsgSign): Position | undefined {
       !only(cont, positionContent) || nonlocal && (!only(nonlocal, positionNonlocal) ||
         nonlocal.scopeRequirements?.length) || cont.clauseKind && cont.clauseKind !== "administration" ||
       t && !only(t, positionTemporal) || s && !only(s, sign.type === "head-marker-phrase" ? positionSchedules : positionValues) ||
-      m && (m.implicit || !m.sourceRange || m.coordination !== "conjunction")) return undefined;
+      m && (!m.sourceRange || m.coordination !== "conjunction")) return undefined;
+  // Punctuation can carry a conjunction and a pending sequence at the
+  // same occurrence. Only a temporal binder may close either of these
+  // on a path with no action, cadence, amount or duration.
+  const links = cont.instructionRelationMarkers;
+  if (m?.implicit || links?.length) {
+    const edge = links?.[0], range = m?.sourceRange;
+    if (!m?.implicit || !range || !edge?.implicit || edge.kind !== "then" || links!.length !== 1 ||
+        edge.sourceRange.start !== range.start || edge.sourceRange.end !== range.end) return undefined;
+  }
   const used = sign.consumedTokenIndices;
   if (used.length !== sign.span.end - sign.span.start || !used.length || !Number.isSafeInteger(sign.score)) return undefined;
   for (let i = 0; i < used.length; i++) if (used[i] !== sign.span.start + i) return undefined;
@@ -153,13 +199,6 @@ function positionJoin(a: Position | undefined, b: Position | undefined): Positio
     marker, days, clocks };
 }
 
-function sameEdges(whole: readonly HpsgSign[], a: readonly HpsgSign[], b: readonly HpsgSign[]): boolean {
-  if (whole.length !== a.length + b.length) return false;
-  for (let i = 0; i < a.length; i++) if (whole[i] !== a[i]) return false;
-  for (let i = 0; i < b.length; i++) if (whole[a.length + i] !== b[i]) return false;
-  return true;
-}
-
 /** A measured right constituent starts a second administration. */
 export function amountFollowsMarker(left: HpsgSign["synsem"], right: HpsgSign["synsem"], end: number): boolean {
   for (const dose of left.valence.temporal?.doseRanges ?? []) if (end <= dose.start) return true;
@@ -187,7 +226,7 @@ export class ScheduleConstituents {
   private readonly stride: number;
   private readonly first: HpsgSign[] = [];
   private readonly paths = new Map<HpsgSign, Path | null>();
-  private readonly admitted = new Map<number, Path[]>();
+  private readonly admitted = new Map<number, Map<Edges, Path>>();
 
   constructor(accept: HpsgMotherAcceptance, limit: number) {
     this.accept = accept;
@@ -202,7 +241,8 @@ export class ScheduleConstituents {
     else {
       const start = sign.span.start;
       const edge = this.first[start] ?? (this.first[start] = sign);
-      path = { sign, independent: plain, position, deviations: edge === sign ? basePath : [sign] };
+      path = { sign, independent: plain, position, deviations: edge === sign ? basePath :
+        { first: start, last: start, height: 0 } };
     }
     this.paths.set(sign, path);
     return path;
@@ -213,16 +253,14 @@ export class ScheduleConstituents {
     if (!cell || left.span.end !== right.span.start) return false;
     const a = this.operand(left), b = a && this.operand(right);
     if (!a || !b) return false;
-    const plain = a.independent && b.independent && compatible(left, right);
-    for (const prior of cell) {
-      if (!sameEdges(prior.deviations, a.deviations, b.deviations)) continue;
-      if (!(plain && prior.independent) && !(prior.position && positionJoin(a.position, b.position))) continue;
-      // A new specific mother can displace an earlier generic derivation.
-      // The chart owns the rank test. Its incumbent can only improve.
-      return !this.accept.improvesKnown!(type, prior.sign.synsem, right.span.end - left.span.start,
-        left.score + right.score + 1, left.evidence.length + right.evidence.length + 1, prior.sign);
-    }
-    return false;
+    const edges = join(a.deviations, b.deviations, false);
+    const prior = edges && cell.get(edges);
+    if (!prior || !(prior.independent && a.independent && b.independent && compatible(left, right)) &&
+        !(prior.position && positionJoin(a.position, b.position))) return false;
+    // A new specific mother can displace an earlier generic derivation.
+    // The chart owns the rank test. Its incumbent can only improve.
+    return !this.accept.improvesKnown!(type, prior.sign.synsem, right.span.end - left.span.start,
+      left.score + right.score + 1, left.evidence.length + right.evidence.length + 1, prior.sign);
   }
 
   record(left: HpsgSign, right: HpsgSign, result: HpsgSign): void {
@@ -232,18 +270,12 @@ export class ScheduleConstituents {
     const plain = a.independent && b.independent && compatible(left, right);
     const position = positionJoin(a.position, b.position);
     if (!plain && !position) return;
-    const x = a.deviations, y = b.deviations;
-    const deviations = !x.length ? y : !y.length ? x : x.concat(y);
+    const deviations = join(a.deviations, b.deviations, true)!;
     const path = { sign: result, deviations, independent: plain, position };
     this.paths.set(result, path);
     const key = left.span.start * this.stride + right.span.end;
-    const cell = this.admitted.get(key);
-    if (!cell) this.admitted.set(key, [path]);
-    else {
-      for (let i = 0; i < cell.length; i++) {
-        if (sameEdges(cell[i].deviations, x, y)) { cell[i] = path; return; }
-      }
-      cell.push(path);
-    }
+    let cell = this.admitted.get(key);
+    if (!cell) this.admitted.set(key, cell = new Map());
+    cell.set(deviations, path);
   }
 }

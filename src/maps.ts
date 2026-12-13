@@ -172,6 +172,12 @@ export function routeDisplayForFormat(
   code: RouteCode | undefined, locale: string
 ): string | { codingDisplay: string } | undefined {
   if (!route) return undefined;
+  if (code && route._text && (!route.text?.trim() || stockRouteLabel(code, route.text))) {
+    // A regional stock label must not displace a compatible technique.
+    const selected = getPrimitiveTranslation(route._text, locale, label =>
+      !stockRouteLabel(code, label) && !isStockRouteWording(code, label));
+    if (selected) return selected;
+  }
   const translated = route._text && getPrimitiveTranslation(route._text, locale);
   if (translated !== undefined) return translated;
   const coding = routeCodingForDisplay(route.coding, locale, code);

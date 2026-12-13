@@ -2460,3 +2460,105 @@ describe("Code-only Thai daily frequency", () => {
     }
   });
 });
+
+describe("Shared timing and selected wording on independent orders", () => {
+  const snomed = "http://snomed.info/sct";
+  const tablet = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+  const wording = (input: Parameters<typeof formatSig>[0], locale = "en") =>
+    formatSig(input, "long", { locale, realizationMode: "normalized" });
+
+  it("shows one explicit weekly allowance across the listed days and clock positions", () => {
+    for (const count of [{ frequency: 1 }, {}]) {
+      const repeat = { ...count, period: 2, periodUnit: FhirPeriodUnit.Week,
+        dayOfWeek: ["mon" as const, "thu" as const], timeOfDay: ["08:00:00", "20:00:00"] };
+      const input = [{ ...tablet, timing: { repeat } }];
+      const en = wording(input), th = wording(input, "th");
+      expect(en).toMatch(/2 weeks/i);
+      expect(en).toMatch(/Monday.*Thursday/);
+      expect(en).toMatch(/8:00 am.*8:00 pm/i);
+      expect(th).toMatch(/08:00.*20:00/);
+      if ("frequency" in count) {
+        expect(en).toMatch(/once every 2 weeks/i);
+        expect(en).toMatch(/Monday or Thursday/i);
+        expect(en).toMatch(/8:00 am or 8:00 pm/i);
+        expect(th).toMatch(/08:00.*หรือ.*20:00/);
+        expect(th).toMatch(/1 ครั้ง ทุก 2 สัปดาห์/);
+        expect(th).toMatch(/จันทร์.*หรือ.*พฤหัส/);
+      } else {
+        expect(en).not.toMatch(/once/i);
+        expect(th).not.toContain("1 ครั้ง");
+      }
+    }
+  });
+
+  it("retains a coded knee and a separate placement in the same site", () => {
+    const site = { text: "knee", coding: [{ system: snomed, code: "72696002", display: "over the incision" }] };
+    const clause = fromFhirDosage({ ...tablet, site }, { locale: "en" });
+    expect(clause.meta.canonical.clauses[0].site?.text).toMatch(/knee.*over the incision/i);
+  });
+
+  it("keeps the qualified unit on a coded infusion rate visible to the language audit", () => {
+    const rateQuantity = { value: 100, system: "http://unitsofmeasure.org", code: "mL/h",
+      _unit: withPrimitiveTranslation(undefined, "en", "milliliters per hour at the pump outlet") };
+    const doseAndRate = [{ doseQuantity: { value: 100, unit: "mL" }, rateQuantity }];
+    const input = { step: [{ component: [{ doseAndRate }] }] };
+    expect(hasUntranslatedText(input, "th")).toBe(true);
+    expect(hasUntranslatedText(input, "en")).toBe(false);
+  });
+
+  it("prefers the Thai route technique to a stock regional label and a foreign technique", () => {
+    const th = "ทางปากโดยใช้กระบอกป้อนยา", en = "By mouth using an oral syringe";
+    for (const first of ["en", "th"]) {
+      const initial = withPrimitiveTranslation(undefined, first, first === "th" ? th : en);
+      const both = withPrimitiveTranslation(initial, first === "th" ? "en" : "th", first === "th" ? en : th);
+      const route = { coding: [{ system: snomed, code: "26643006" }], text: "Oral",
+        _text: withPrimitiveTranslation(both, "th-TH", "ทางปาก") };
+      const input = [{ ...tablet, route }];
+      expect(wording(input, "th-TH")).toContain(th);
+      expect(wording(input, "th-TH")).not.toContain(en);
+      expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+    }
+  });
+
+  it("selects the qualified repeat unit for the requested wording locale", () => {
+    const input = { repeatCycle: { value: 14, unit: "d", code: "d",
+      _unit: withPrimitiveTranslation(undefined, "en-GB", "elapsed days") },
+      step: [{ component: [tablet] }] };
+    expect(wording(input, "en-GB")).toContain("14 elapsed days");
+  });
+
+  it("keeps a generated phase anchor and the authored phase name together", () => {
+    const dose = { kind: "administration" as const, amounts: [{ quantity: { value: 1, unit: "tab" } }] };
+    const order: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [dose] },
+      { administrations: [{ kind: "administration", amounts: [{ quantity: { value: 2, unit: "tab" } }] }],
+        start: { anchor: "previous-phase-next-day",
+          contextCode: { text: "Follow-up phase", i18n: { th: "ระยะติดตาม" } } } }
+    ] };
+    const projected = projectCanonicalCourse(order);
+    for (const wire of [projected.fhir, projected.fhirNext]) {
+      const start = importCanonicalCourse(wire).stages[1].start;
+      expect(start?.anchor).toBe("previous-phase-next-day");
+      expect(JSON.stringify(wire)).toContain("Follow-up phase");
+      expect(JSON.stringify(wire)).toContain("ระยะติดตาม");
+    }
+  });
+
+  it("retains the only translated stage response with no numeric dose limit", () => {
+    const label = "โทรติดต่อคลินิก";
+    const input = { step: [{ component: [tablet], safety: {
+      _ifExceeded: withPrimitiveTranslation(undefined, "th", label)
+    } }] };
+    for (const locale of ["en", "th"]) expect(wording(input, locale).split(label)).toHaveLength(2);
+    expect(importCanonicalCourse(input).stages[0].safety?.limits?.length ?? 0).toBe(0);
+  });
+
+  it("joins a bedtime qualifier only to a single compatible daily clock", () => {
+    const additionalInstruction = [{ coding: [{ system: snomed, code: "21029003", display: "Bedtime" }] }];
+    const show = (timeOfDay: string[]) => wording([{ ...tablet, additionalInstruction, timing: {
+      repeat: { frequency: timeOfDay.length, period: 1, periodUnit: FhirPeriodUnit.Day, timeOfDay } } }]);
+    expect(show(["22:00:00"])).toMatch(/bedtime at 10:00 pm/i);
+    expect(show(["12:00:00"])).not.toMatch(/bedtime at 12:00 pm/i);
+    expect(show(["10:00:00", "22:00:00"])).not.toMatch(/bedtime at [0-9]/i);
+  });
+});

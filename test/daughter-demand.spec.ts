@@ -59,3 +59,47 @@ it("waits for both incident terms when a join crosses two obligations", () => {
   demand.drain((_, rule) => seen.push(rule));
   expect(seen).toEqual(["span"]);
 });
+
+it("reopens only prefixes that existed when their fixed daughter arrived", () => {
+  const a = {}, b = {}, c = {}, d = {};
+  const first = { sign: sign(1) }, second = { sign: sign(2) };
+  const entries = [{ sign: sign(3) }];
+  const terms = [undefined, a, b, c, d];
+  const demand = new DaughterDemand<typeof first, string>({
+    project(s) { return { left: terms[s.span.start], right: terms[s.span.start] }; },
+  });
+  const seen: string[] = [];
+  function select(head: typeof first, name: string) {
+    demand.select(head, head.sign, name, false, entries, group => {
+      seen.push(name + "/" + group[0].sign.span.start + "/" + group.length);
+    });
+  }
+  function drain() {
+    demand.drain((_, name, _side, group, limit) => {
+      seen.push(name + "/" + group[0].sign.span.start + "/" + limit);
+    });
+  }
+  select(first, "early");
+  entries.push({ sign: sign(4) }, { sign: sign(3) });
+  select(second, "late");
+  demand.support(a, a);
+  demand.support(b, b);
+  demand.support(d, d);
+  drain();
+  expect(seen).toEqual(["late/4/1"]);
+  demand.support(c, c);
+  demand.withdraw(c, c);
+  drain();
+  expect(seen).toEqual(["late/4/1"]);
+  demand.support(c, c);
+  select(second, "live");
+  drain();
+  expect(seen).toEqual(["late/4/1", "live/3/2", "live/4/1", "early/3/1", "late/3/2"]);
+  seen.length = 0;
+  demand.withdraw(c, c);
+  select(second, "second");
+  select(first, "first");
+  demand.support(c, c);
+  drain();
+  expect(seen).toEqual(["second/4/1", "first/4/1", "first/3/2", "second/3/2"]);
+});

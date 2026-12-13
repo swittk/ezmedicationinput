@@ -31,7 +31,7 @@ import { composeLocalizedRecords } from "../localization";
 import { joinLocalizedTokens, localeRealizationProfile } from "../locale-realization";
 import { activityEventNominalAt, clinicalDurationAt, type HpsgClauseContext, type PendingActivity } from "./rule-context";
 import { doseNumberValue, hasPrecedingMedicationAmount, medicationAmountAt, quantityTokenAvailable } from "./quantity-lexicon";
-import { actionArgumentSpan, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
+import { actionArgumentsAt, actionArgumentSpan, coveringFrames, getProceduralFrames, preposedProcedureTime } from "./procedural-context";
 import {
   RELATIONAL_MEAL_HEADS, RECURRING_EVENT_RESTRICTORS, CALENDAR_EVENT_DETERMINERS, EVENT_PREPOSITIONS, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, EVENT_OFFSET_UNRESOLVED_CONNECTORS, ALTERNATE_EVENT_CADENCES, MEAL_TIMING_BY_RELATION, LIST_SEPARATORS, INSTRUCTION_NOMINAL_ARTICLES, SITE_ANCHORS,
   ACTION_COORDINATION_CONNECTORS, ACTION_COORDINATION_CONNECTOR_I18N, coordinationConnectorKind, normalizeTokenLower, parseClockAt, isCompactDaypartListSeparator, COMPACT_DAYPART_LIST_SEPARATORS
@@ -233,7 +233,7 @@ function governedMaterialNominal(
   if (argument.span && (argument.span.start !== range.start || argument.span.end !== range.end)) return nominal;
   let selected: AdviceArgument | undefined;
   const fields = Object.keys(argument) as (keyof AdviceArgument)[];
-  for (const frame of getProceduralFrames(context)) for (const candidate of frame.args) {
+  for (const candidate of actionArgumentsAt(context, range.start)) {
     if (candidate.role !== argument.role || candidate.conceptId !== argument.conceptId ||
         candidate.relation !== AdviceRelation.With ||
         candidate.span?.start !== range.start || candidate.span.end !== range.end) continue;
@@ -346,7 +346,7 @@ export function eventNominalCandidates(context: HpsgClauseContext, start: number
   // The action's lexical material daughter may contain registered quantity
   // and temperature modifiers. A complete governed unknown object also keeps
   // its exact source extent; a recognized prefix must not replace the whole.
-  for (const frame of getProceduralFrames(context)) for (const argument of frame.args) {
+  for (const argument of actionArgumentsAt(context, context.tokens[start].sourceStart)) {
     const substance = argument.role === AdviceArgumentRole.Substance;
     const material = argument.role === AdviceArgumentRole.Material;
     const governedObject = argument.role === AdviceArgumentRole.Object &&
@@ -636,8 +636,7 @@ export function eventConstituentLexicalRule(): HpsgLexicalRule<HpsgClauseContext
 function selectedNominalFrame(context: HpsgClauseContext, daughter: HpsgEventComplement): AdviceFrame | undefined {
   const first = context.tokens[daughter.nominal.start].sourceStart;
   const last = context.tokens[daughter.nominal.end - 1].sourceEnd;
-  for (const frame of getProceduralFrames(context)) {
-    if (frame.span.start > first || frame.span.end < last) continue;
+  for (const frame of coveringFrames(context, first, last)) {
     for (const argument of frame.args) {
       if (argument.role !== daughter.nominal.argument?.role) continue;
       const span = actionArgumentSpan(context.state.input, frame, argument);

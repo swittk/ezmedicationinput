@@ -17,7 +17,7 @@ import {
   resolveBodySiteRestrictionPredicate
 } from "./body-site-grammar";
 import { BODY_SITE_SOURCE_LEAD_PREFIXES, stripBodySiteSourceLead } from "./body-site-context-terminology";
-import { dottedDoseUnitAt, lexInput } from "./lexer/lex";
+import { dottedDoseUnitAt, lexInput, tokenBoundaryAtOrAfter } from "./lexer/lex";
 import { LexKind } from "./lexer/token-types";
 import { type AnnotatedLexToken, getPrimarySiteMeaningCandidate, hasEventTimingMeaning, hasRouteMeaning } from "./lexer/meaning";
 import { enforceHouseholdUnitPolicy, normalizeUnit } from "./unit-lexicon";
@@ -1892,10 +1892,8 @@ function partIndexAfterAbsoluteSourceEnd(
   start = 0
 ): number | undefined {
   const relative = sourceEnd - offset;
-  for (let index = start; index < parts.length; index += 1) {
-    if (parts[index].sourceEnd === relative) return index + 1;
-  }
-  return undefined;
+  const index = tokenBoundaryAtOrAfter(parts, "sourceEnd", relative, start);
+  return parts[index]?.sourceEnd === relative ? index + 1 : undefined;
 }
 
 function partIndexForAbsoluteSourceStart(
@@ -1904,10 +1902,8 @@ function partIndexForAbsoluteSourceStart(
   offset: number
 ): number | undefined {
   const relative = sourceStart - offset;
-  for (let index = 0; index < parts.length; index += 1) {
-    if (parts[index].sourceStart === relative) return index;
-  }
-  return undefined;
+  const index = tokenBoundaryAtOrAfter(parts, "sourceStart", relative);
+  return parts[index]?.sourceStart === relative ? index : undefined;
 }
 
 function preferredRinseRole(relation: AdviceRelation | undefined): AdviceArgumentRole | undefined {
@@ -1918,7 +1914,7 @@ function preferredRinseRole(relation: AdviceRelation | undefined): AdviceArgumen
       ? AdviceArgumentRole.Result : AdviceArgumentRole.Substance;
 }
 
-type RouteEndAt = (start: number, compound: boolean) => number | undefined;
+type RouteEndAt = (start: number, compound: boolean, required?: ActionDefinition["verbRouteHint"]) => number | undefined;
 
 interface ActionArgumentParseContext {
   boundedDose?: ReturnType<typeof boundedClockDoseNominal>;
@@ -2036,8 +2032,17 @@ function possibleMeasuredRepeatObject(
       ? partIndexAfterAbsoluteSourceEnd(parts, time.span.end, 0, end) : end;
     if (end === undefined || edge === undefined || !isExplicitPrnClauseLead(parts, edge)) return;
     const amount = parseQuantityArgument(parts, start, end, input, 0, options);
-    if (amount?.quantity?.unit && amount.span?.start === object.span.start && amount.span.end === object.span.end)
-      return amount;
+    if (!amount?.quantity?.unit || !amount.span) return;
+    if (amount.span.start === object.span.start && amount.span.end === object.span.end) return amount;
+    // A clinic may register a measured product as one Object. Require a
+    // nominal head beside the measure: a Time inside that registered
+    // phrase is not a product head. Keep the whole code and no new Dose.
+    const noun = measuredNominalRange(parts, start, end, amount);
+    if (!noun) return;
+    const role = declaredNominalRole(parts, noun.start, noun.end, input, options);
+    if (role === AdviceArgumentRole.Object || role === AdviceArgumentRole.Theme || role === AdviceArgumentRole.Substance ||
+        role === undefined && !actionArgumentRelation(key(parts[noun.start])) &&
+          unregisteredMediumNoun(parts, noun.start, noun.end, options)) return amount;
     return;
   }
   return embeddedRepeatMeasure(object, parts, start, input, options)?.amount;
@@ -3869,6 +3874,21 @@ const OBJECT_AMOUNT_MATERIAL_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
   const amountEnd = amount?.span
     ? partIndexAfterAbsoluteSourceEnd(parts, amount.span.end, offset)
     : undefined;
+  // A measured nominal can put the product after the Amount. Its
+  // quantity connector and noun precede the independent instrument
+  // or Time. The latter still belongs to the governed complement walk.
+  if (amountIndex === argumentStart && amountEnd !== undefined && amount?.quantity?.unit) {
+    const end = relIndex >= amountEnd ? preparationNominalEnd(c, relIndex) : segmentEnd;
+    const start = instructionQuantityNominalStart(parts, amountEnd, end);
+    if (start > amountEnd && start < end) {
+      const noun = argumentFromParts(parts, start, end, input, AdviceArgumentRole.Object, options);
+      if (noun && (noun.role === AdviceArgumentRole.Object || noun.role === AdviceArgumentRole.Theme ||
+          noun.role === AdviceArgumentRole.Material || noun.role === AdviceArgumentRole.Substance)) {
+        const bounds = semanticArgumentBounds(parts, start, end);
+        pushArgument(args, { ...noun, span: rangeFor(parts, bounds.start, bounds.endExclusive, offset) });
+      }
+    }
+  }
   const tailStart = amountEnd !== undefined
     ? Math.min(segmentEnd, relIndex >= amountEnd ? relIndex + 1 : amountEnd)
     : relIndex >= 0 ? relIndex + 1 : segmentEnd;
@@ -6284,9 +6304,18 @@ function buildActionFrame(
     : definition.semanticClass === "administration" && (!definition.argumentParser || definition.argumentParser === "default")
       ? pendingClockAmount(parts, argumentStart, argumentLimit, input, offset, options)
       : undefined;
-  const relationStart = definition.semanticClass === "repeat"
+  let relationStart = definition.semanticClass === "repeat"
     ? registeredArgumentEnd(parts, argumentStart, argumentLimit, input, options, AdviceArgumentRole.Object)
     : boundedDose?.end ?? argumentStart;
+  // A preposition inside a declared product does not introduce a tool.
+  if (definition.argumentParser === "object-amount-material" && options?.instructionConceptMap) {
+    const amount = medicationAmountAt({ tokens: parts, options, limit: argumentLimit }, argumentStart);
+    if (amount?.unit) {
+      const noun = instructionQuantityNominalStart(parts, amount.end, argumentLimit);
+      if (noun > amount.end && noun < argumentLimit)
+        relationStart = registeredArgumentEnd(parts, noun, argumentLimit, input, options);
+    }
+  }
   // A registered Repeat Object can contain both a measure and an
   // apparent duration. Only material outside that lexical constituent
   // can fill a separate Amount or Duration on this same action.
@@ -8440,6 +8469,8 @@ export function instructionActionLexicalCandidates(
       acceptsElidedRepeatDose(definition) && (definition.definesDose || definition.acceptsAmount === undefined)
       ? measured ?? medicationAmountAt({ tokens: parts, options, limit: end }, argumentStart) : undefined;
     const primaryAmount = primary ? measured : undefined;
+    const productStart = definition.argumentParser === "object-amount-material" && measured?.unit
+      ? instructionQuantityNominalStart(parts, measured.end, end) : undefined;
     const undosed = routeEndAt && !wholeNominal && primary && definition.administrationMethod &&
       !measured && argumentStart < end && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate;
     const mannerLimit = undosed && definition.applicationVerb
@@ -9486,9 +9517,15 @@ export function instructionActionLexicalCandidates(
         (index === argumentStart + 1 || index === argumentStart + 2 &&
           EVENT_ARTICLE_TOKENS.has(key(parts[argumentStart]))) &&
         MEDICATION_OBJECT_FILLERS.has(key(parts[index - 1])));
-      if ((measured?.unit && measured.end === index || nominalBeforeRoute) &&
+      // An implicit administration can take an explicit Route directly
+      // when a preparation supplies its Dose. For a more specific Method,
+      // only a matching Route can close the head before its indication.
+      const directRoute = undosed && index === argumentStart;
+      const required = directRoute && definition.argumentParserConfig?.implicitMatchedConcept !== "medication-administration"
+        ? definition.methodRouteOverride ?? definition.verbRouteHint : undefined;
+      if ((measured?.unit && measured.end === index || nominalBeforeRoute || directRoute) &&
           !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
-        const route = routeEndAt?.(index, Boolean(argumentRelation));
+        const route = routeEndAt?.(index, Boolean(argumentRelation), required);
         // A lexical route may include the terminal punctuation daughter.
         const routeEnd = route !== undefined && route > end
           ? semanticArgumentBounds(parts, index, route).endExclusive : route;
@@ -9510,6 +9547,24 @@ export function instructionActionLexicalCandidates(
             end = index;
             break;
           }
+        }
+      }
+      // An independent indication or point may follow a measured noun.
+      // Do not include it in the product, or split a whole registered one.
+      if (productStart !== undefined && measured && productStart > measured.end && index > productStart &&
+          !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+        const lead = key(parts[index]);
+        const point = EVERY_INTERVAL_TOKENS.has(lead)
+          ? recurringEventAt(parts, index, end, sourceText, 0, options, true) : undefined;
+        if (point && point.end < end && relationHasGrammarFeature(actionArgumentRelation(key(parts[point.end])),
+            "accompanimentComplement") && !completeConcept(productStart, point.end))
+          preparationCadence = rangeFor(parts, index, point.end, 0);
+        if ((point?.end === end || isExplicitPrnClauseLead(parts, index) ||
+            EVENT_TIMING_TOKENS[lead] === EventTiming.Immediate ||
+            DURATION_LEAD_TOKENS.has(lead) && durationNominalAt(parts, index, end)) &&
+            !completeConcept(productStart, end)) {
+          end = index;
+          break;
         }
       }
       // A registered PRN or marked count remains its own lexical daughter.
@@ -9852,7 +9907,8 @@ export function instructionActionLexicalCandidates(
       end = argumentStart;
     }
     let built = completedValence ?? buildActionFrame(parts, start, end, argumentStart, sourceText, 0, 0,
-      options, prefix, measuredReference, undefined, elapsed, match, routeEndAt);
+      options, prefix, measuredReference, undefined, elapsed, match, routeEndAt,
+      definition.argumentParser === "object-amount-material" ? preparationCadence : elapsed?.cadence);
     if (indicatedAmount && !completedValence && indicatedAmount.end < end &&
         !built?.frame.args.some(arg => arg.role !== AdviceArgumentRole.Amount &&
           hasAdviceArgumentFacts(arg.role === AdviceArgumentRole.Time ? { ...arg, relation: undefined } : arg))) {
@@ -10133,7 +10189,7 @@ export function instructionActionLexicalCandidates(
            argument.quantity.unit === FhirPeriodUnit.Hour));
         if (elapsed) (governedElapsedNominals ??= new Map()).set(frame, elapsed);
       }
-      if (preparationCadence && frame === governedNominal?.frame)
+      if (preparationCadence && frame === (governedNominal ?? built).frame)
         (interleavedCadences ??= new Map()).set(frame, preparationCadence);
       if (elapsed && frame.args.indexOf(elapsed.duration) >= 0)
         (interleavedCadences ??= new Map()).set(frame, elapsed.cadence);

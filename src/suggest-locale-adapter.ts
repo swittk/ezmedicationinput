@@ -75,7 +75,7 @@ export function directLocaleTimeSuggestions(locale: string, input: string, limit
  * matcher; a provider's independent legacy override remains a real fallback. */
 export function completeLocalePrnSuggestions(
   adapter: SuggestLocaleAdapter, locale: string, input: string,
-  reasons: (locale?: string) => string[], limit: number
+  reasons: (locale?: string, conditional?: boolean) => string[], limit: number
 ): string[] | undefined {
   // Unregistered locales retain the English lead capability with the caller's
   // selected vocabulary. Registered providers own even a declining hook.
@@ -327,33 +327,38 @@ function completeThaiPrnFragment(input: string, markerIndex: number, reasons: st
   return suggestions.length ? suggestions : undefined;
 }
 
-function completeThaiPrn(input: string, markerIndex: number, reasons: string[], limit: number): string[] | undefined {
+function completeThaiPrn(input: string, markerIndex: number, vocabulary: (index: number) => string[], limit: number): string[] | undefined {
   // A registered compound reason can itself contain the lead surface. Prefer
   // the complete matched fragment before interpreting an internal occurrence.
   const marker = "เมื่อ";
   for (let index = input.indexOf(marker); index >= 0 && index <= markerIndex;
       index = input.indexOf(marker, index + marker.length)) {
-    const completed = completeThaiPrnFragment(input, index, reasons, limit);
+    const completed = completeThaiPrnFragment(input, index, vocabulary(index), limit);
     if (completed?.length) return completed;
   }
   return undefined;
 }
 
 function completeThaiOrEnglishPrn(
-  input: string, reasons: (locale?: string) => string[], limit: number
+  input: string, reasons: (locale?: string, conditional?: boolean) => string[], limit: number
 ): string[] | undefined {
   const english = englishPrnLead(input);
   const markerIndex = activeThaiPrnMarker(input, english);
-  let thaiReasons: string[] | undefined;
+  // The same marker may occur inside a registered condition. Choose
+  // the noun or complete predicate at each possible start separately.
+  let nominal: string[] | undefined, conditional: string[] | undefined;
+  const predicates = () => conditional ??= reasons("th", true);
+  const thaiVocabulary = (index: number) => index >= 0 && input.startsWith("เมื่อมีอาการ", index)
+    ? nominal ??= [...reasons("th"), ...predicates().filter(label => label.startsWith("มีอาการ"))]
+    : predicates();
   if (english) {
     const locale = english[2] ? THAI_SCRIPT.test(english[2]) ? "th" : "en" : undefined;
-    const vocabulary = reasons(locale);
+    const vocabulary = locale === "th" ? thaiVocabulary(markerIndex) : reasons(locale);
     const completed = completeEnglishPrn(english, vocabulary, limit);
     if (completed?.length) return completed;
-    if (locale === "th") thaiReasons = vocabulary;
   }
   return markerIndex < 0 ? undefined :
-    completeThaiPrn(input, markerIndex, thaiReasons ?? reasons("th"), limit);
+    completeThaiPrn(input, markerIndex, thaiVocabulary, limit);
 }
 
 const TH_ADAPTER: SuggestLocaleAdapter = {

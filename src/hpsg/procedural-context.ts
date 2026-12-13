@@ -1,6 +1,6 @@
 import { boundedRepeatActivity, dependentRepeatLimit } from "./cadence-argument";
 import { intrinsicActionDirective, registerActionLexicalValence } from "./action-binding";
-import { actionValenceCovering, type ActionValenceSelection, type HpsgAttachmentClass, type InstructionValenceSelection } from "./action-valence";
+import { ActionPositions, mostSpecificAction, type ActionValenceSelection, type HpsgAttachmentClass, type InstructionValenceSelection } from "./action-valence";
 import { classifyArgument } from "../advice";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
 import { instructionActionLexicalCandidates, definitionCanRepresentPrimaryAdministration, actionFrameHasExplicitDirective } from "../instruction-action-parser";
@@ -25,23 +25,26 @@ import { hasKnownPrnNominalBefore, hasSymptomOnsetPrnAt, knownPrnNominalEndBefor
 
 type InstructionCandidates = ReturnType<typeof instructionActionLexicalCandidates>;
 const INSTRUCTION_CANDIDATE_CACHE = new WeakMap<object, InstructionCandidates>();
-const FRAME_POSITIONS = new WeakMap<InstructionCandidates, Map<number, number[]>>();
-const NO_POSITIONS: readonly number[] = [];
+const FRAME_POSITIONS = new WeakMap<InstructionCandidates, ActionPositions>();
 
-/** Original declaration order for the frames whose actual source head
- * starts here. Adjacent-sibling users can still read the original list. */
-export function actionCandidatePositions(candidates: InstructionCandidates, start: number): readonly number[] {
+function positions(candidates: InstructionCandidates): ActionPositions {
   let index = FRAME_POSITIONS.get(candidates);
-  if (!index) {
-    index = new Map();
-    for (let i = 0; i < candidates.frames.length; i++) {
-      const source = candidates.frames[i].span.start, prior = index.get(source);
-      if (prior) prior.push(i);
-      else index.set(source, [i]);
-    }
-    FRAME_POSITIONS.set(candidates, index);
-  }
-  return index.get(start) ?? NO_POSITIONS;
+  if (!index) FRAME_POSITIONS.set(candidates, index = new ActionPositions(candidates.frames));
+  return index;
+}
+
+export function actionCandidatePositions(candidates: InstructionCandidates, start: number): readonly number[] {
+  return positions(candidates).at(start);
+}
+
+export function coveringFrames(context: HpsgClauseContext, start: number, end: number): readonly AdviceFrame[] {
+  const candidates = getInstructionActionCandidates(context);
+  return positions(candidates).covering(candidates.frames, start, end);
+}
+
+export function framesStartingAt(context: HpsgClauseContext, start: number): readonly AdviceFrame[] {
+  const candidates = getInstructionActionCandidates(context);
+  return positions(candidates).at(start).map(i => candidates.frames[i]);
 }
 
 /** Retain intrinsic lexical alternatives once per clause. No candidate supplies
@@ -53,7 +56,7 @@ export function getInstructionActionCandidates(
   if (cached) return cached;
   const candidates = instructionActionLexicalCandidates(
     context.state.input, context.options, context.rawTokens,
-    (start, compound) => explicitRouteEnd(context, start, compound), context.dateSpans
+    (start, compound, required) => explicitRouteEnd(context, start, compound, required), context.dateSpans
   );
   INSTRUCTION_CANDIDATE_CACHE.set(context.state, candidates);
   return candidates;
@@ -137,6 +140,8 @@ interface ActionValenceState {
     hasDurationNominal: boolean;
   };
   registered: boolean;
+  byHeadEnd?: Map<number, ActionValenceSelection[]>;
+  byArgumentStart?: Map<number, AdviceFrame["args"]>;
 }
 const ACTION_VALENCE_CACHE = new WeakMap<object, ActionValenceState>();
 
@@ -260,6 +265,41 @@ export function prepareInstructionCandidates(context: HpsgClauseContext): Action
   return state.selection;
 }
 
+/** A shorter lexical reading can share a head end with a compound.
+ * Do not conflate them or iterate unrelated administrations. */
+export function actionValencesEndingAtHead(context: HpsgClauseContext, end: number): readonly ActionValenceSelection[] {
+  const state = actionValenceCandidates(context);
+  let index = state.byHeadEnd;
+  if (!index) {
+    index = state.byHeadEnd = new Map();
+    for (const action of state.selection.actions) {
+      const head = intrinsicActionDirective(action.frame)?.head;
+      if (!head) continue;
+      const row = index.get(head.end);
+      if (row) row.push(action);
+      else index.set(head.end, [action]);
+    }
+  }
+  return index.get(end) ?? [];
+}
+
+/** A nominal can be governed by more than one intrinsic frame. Index
+ * each argument after its lexical source extent has been resolved. */
+export function actionArgumentsAt(context: HpsgClauseContext, start: number): AdviceFrame["args"] {
+  const state = actionValenceCandidates(context);
+  let index = state.byArgumentStart;
+  if (!index) {
+    index = state.byArgumentStart = new Map();
+    for (const action of state.selection.actions) for (const argument of action.frame.args) {
+      if (!argument.span) continue;
+      const row = index.get(argument.span.start);
+      if (row) row.push(argument);
+      else index.set(argument.span.start, [argument]);
+    }
+  }
+  return index.get(start) ?? [];
+}
+
 /** The full procedural construction consumes the same selected Amount license
  * as an ordinary dose or measured material daughter. */
 export function selectedActionDose(context: HpsgClauseContext, frame: AdviceFrame): ActionValenceSelection["dose"] {
@@ -271,7 +311,8 @@ export function selectedActionValenceAt(
   context: HpsgClauseContext, sourceStart: number, sourceEnd = sourceStart + 1
 ): ActionValenceSelection | undefined {
   const selection = actionValenceCandidates(context).selection;
-  return actionValenceCovering(selection.actions, sourceStart, sourceEnd);
+  return mostSpecificAction(positions(getInstructionActionCandidates(context))
+    .covering(selection.actions, sourceStart, sourceEnd));
 }
 
 /** Method and Result must project the same two lexical origins.

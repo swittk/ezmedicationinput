@@ -2421,6 +2421,7 @@ function formatLongThai(
     NonNullable<CanonicalSigClause["additionalInstructions"]>[number],
     string
   >();
+  let instructionEvent: EventTiming | undefined;
   let temporalQualifiers: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined;
   let independentTemporalInstructions: Map<NonNullable<CanonicalSigClause["additionalInstructions"]>[number], string> | undefined;
   if (options?.realizationMode !== "roundtrip") {
@@ -2432,7 +2433,8 @@ function formatLongThai(
       }
       if (temporal && hasCanonicalAdministration) {
         const qualifier = displayedTimingQualifier(schedule);
-        const covered = qualifier && temporal.argument && argumentEventTiming(temporal.argument) === qualifier &&
+        instructionEvent = temporal.argument && argumentEventTiming(temporal.argument);
+        const covered = qualifier && instructionEvent === qualifier &&
           temporal.text === TH_TIMING_GRAMMAR.whenText[qualifier];
         (temporalQualifiers ??= new Map()).set(instruction, covered ? "" : temporal.text);
         continue;
@@ -2532,8 +2534,9 @@ function formatLongThai(
       if (clock) timeStrings.push(clock);
     }
     if (timeStrings.length) {
-      clockPart = `เวลา ${timeStrings.join(", ")}`;
-      addLocalizedClock(schedule, eventParts, clockPart, TH_TIMING_GRAMMAR);
+      clockPart = `เวลา ${singleWeeklyDayChoice(schedule) ? joinLocalizedList(timeStrings, "หรือ") : timeStrings.join(", ")}`;
+      addLocalizedClock(schedule, eventParts, clockPart, TH_TIMING_GRAMMAR,
+        temporalQualifiers?.size === 1 ? instructionEvent : undefined);
     }
   }
   const timing = combineFrequencyAndEventsThai(remaining, frequencyPart, eventParts, options);

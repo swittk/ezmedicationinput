@@ -573,7 +573,8 @@ function splitThaiClockConnectors(tokens: readonly LexToken[], input: string): r
       token.kind === LexKind.Word && !token.canonical &&
       /^([0-9๐-๙]*)([^0-9๐-๙]+)([0-9๐-๙]{1,2})$/u.exec(token.original);
     const link = fields && (canonicalLocaleLexeme(fields[2]) ?? fields[2]);
-    if (fields && link && (RANGE_CONNECTORS.has(link) || ACTION_COORDINATION_CONNECTORS.has(link))) {
+    if (fields && link && (RANGE_CONNECTORS.has(link) || ACTION_COORDINATION_CONNECTORS.has(link) ||
+        !fields[1] && CLOCK_LEAD_TOKENS.has(link))) {
       const start = token.sourceStart + fields[1].length, stop = start + fields[2].length;
       result ??= tokens.slice(0, i);
       if (fields[1]) result.push(fragmentToken(token, input, token.sourceStart, start));

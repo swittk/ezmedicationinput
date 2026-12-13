@@ -37,7 +37,7 @@ import { inferMedicationLocale, withMedicationSourceI18n } from "../../locale-de
 import { getMedicationLexerLocalePack } from "../../lexer/locale";
 import { sourceTextCoversFrameMeaning } from "../../instruction-graph-ownership";
 import { joinLocalizedTokens } from "../../locale-realization";
-import { actionCandidatePositions, getInstructionActionCandidates, getProceduralFrames, actionArgumentSpan, localProcedureDurationSpan } from "../procedural-context";
+import { coveringFrames, framesStartingAt, actionCandidatePositions, getInstructionActionCandidates, getProceduralFrames, actionArgumentSpan, localProcedureDurationSpan } from "../procedural-context";
 import { LexKind } from "../../lexer/token-types";
 import { getRouteMeaning } from "../../lexer/meaning";
 import { Token } from "../../parser-state";
@@ -1888,10 +1888,7 @@ function workflowInstructionAt(
   if (sourceRangeOverlapsContextDate(context, first.sourceStart, first.sourceEnd)) return undefined;
   if (administrationWindowTemplateAt(context, cursor, "activity")) return undefined;
   if (siteModifierHasSign(context, cursor)) return undefined;
-  const frames = getProceduralFrames(context);
-  const firstFrame = frames.find((frame) =>
-    frame.span.start <= first.sourceStart && first.sourceEnd <= frame.span.end
-  );
+  const firstFrame = coveringFrames(context, first.sourceStart, first.sourceEnd)[0];
   // The registered complete head is already a lexical action daughter.
   // Its sequels and connective must compose in the chart, not in an opaque
   // workflow phrase that independently owns the same authored prose.
@@ -1933,7 +1930,7 @@ function workflowInstructionAt(
     // The selected measured procedure owns its head and amount. End the
     // current workflow fragment before its head so both remain together.
     if (bodyTokens.length && actionDefinition?.procedural && actionDefinition.definesDose &&
-        frames.some(frame => frame.span.start === token.sourceStart &&
+        framesStartingAt(context, token.sourceStart).some(frame =>
           frame.args.some(argument => argument.role === AdviceArgumentRole.Amount && argument.quantity))) break;
     if (
       bodyTokens.length &&
@@ -2164,9 +2161,9 @@ function instructionStartIsLicensed(
   const token = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
   const lower = token ? normalizeTokenLower(token) : "";
   if (siteModifierHasSign(context, start)) return false;
-  const frames = getProceduralFrames(context);
+  const frames = token ? framesStartingAt(context, token.sourceStart) : [];
   const ownedByProcedure = Boolean(token && frames.some(frame => {
-    if (frame.span.start !== token.sourceStart || token.sourceEnd > frame.span.end) return false;
+    if (token.sourceEnd > frame.span.end) return false;
     const definition = frameActionDefinition(frame, context.options);
     return (frame.args.some(argument => argument.role === AdviceArgumentRole.Duration && argument.quantity) ||
       finiteTreatmentPauseAt(context, frame, start) !== undefined) &&
@@ -2181,8 +2178,8 @@ function instructionStartIsLicensed(
   // number-word is analyzed separately as medication timing. Ordinary advice
   // without a quantity retains the existing coordinated-warning pathway.
   if (ownedByProcedure) return false;
-  const enclosedByTypedArgument = Boolean(token && frames.some((frame) => {
-    if (frame.span.start >= token.sourceStart || token.sourceEnd > frame.span.end) return false;
+  const enclosedByTypedArgument = Boolean(token && coveringFrames(context, token.sourceStart, token.sourceEnd).some(frame => {
+    if (frame.span.start >= token.sourceStart) return false;
     if (frame.polarity === AdvicePolarity.Negate) return false;
     const definition = frameActionDefinition(frame, context.options);
     return definition?.procedural === true || definition && !definition.procedural &&
@@ -2201,7 +2198,7 @@ function instructionStartIsLicensed(
     return false;
   }
   if (INSTRUCTION_START_WORDS.has(lower) || implicitInstructionNominalAt(context, start) || frames.some(frame =>
-      frame.span.start === token?.sourceStart && frameActionDefinition(frame, context.options)?.adviceClauseHead)) {
+      frameActionDefinition(frame, context.options)?.adviceClauseHead)) {
     return true;
   }
   return Boolean(previous && isMedicationAdministrationMethod(previousLower, context.options));
@@ -2698,8 +2695,7 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     if (otherwiseConditionMarkerAt(context, cursor)) return [];
     const firstBodyToken = context.tokens[cursor];
     const firstBodyLower = firstBodyToken ? normalizeTokenLower(firstBodyToken) : "";
-    const selectedFrame = firstBodyToken && getProceduralFrames(context).find(frame =>
-      frame.span.start === firstBodyToken.sourceStart);
+    const selectedFrame = firstBodyToken && framesStartingAt(context, firstBodyToken.sourceStart)[0];
     const selectedAction = selectedFrame && frameActionDefinition(selectedFrame, context.options);
     // A complete registered lexical entry supplies its own instruction license.
     const registeredAdvice = selectedFrame?.args.length
@@ -3432,8 +3428,8 @@ function matchLicensedInstructionBody(
             relationHasSemanticClass(resolveAdviceRelationSurface(normalizeTokenLower(token)), "accompaniment"))) break;
       // Selected procedural daughters keep their complete arguments. Only
       // genuinely unowned text reaches the free-advice parser below.
-      const selectedHead = getProceduralFrames(context).find(frame =>
-        frame.span.start === token.sourceStart && isProceduralInstructionFrame(context, frame));
+      const selectedHead = framesStartingAt(context, token.sourceStart).find(frame =>
+        isProceduralInstructionFrame(context, frame));
       if (selectedHead) {
         // A registered nonfinite Activity closes its adjacent temporal governor
         // inside an opaque directive; it is not a new independent command.

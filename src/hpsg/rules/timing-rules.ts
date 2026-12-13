@@ -19,7 +19,7 @@ import { frameActionDefinition } from "../../instruction-graph";
 import { isRepeatOccurrence } from "../cadence-argument";
 import { clockTimeArgument, repeatPurposeAt } from "../../instruction-action-parser";
 import { isAdviceConditionCue } from "../../advice-locale-adapter";
-import { courseContinuationDurationAt } from "../lexical-classes";
+import { ALTERNATE_INTERVAL_QUANTITY, courseContinuationDurationAt } from "../lexical-classes";
 import { courseDurationUnit, followingCourseDurationHeaderAt } from "../timing-lexicon";
 import { parseMedicationDateListAt, type MedicationDateListMatch } from "../../date-interpretation";
 import { inferMedicationLocale } from "../../locale-detection";
@@ -584,7 +584,7 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
     ? normalizeTokenLower(context.tokens[start + 2]) : undefined;
   const unit = unitSurface && mapIntervalUnit(unitSurface);
   const when = unitSurface ? DAYPART_INTERVAL_TOKENS.get(unitSurface) : undefined;
-  if (quantityLower === "other" && unitSurface) {
+  if (quantityLower === ALTERNATE_INTERVAL_QUANTITY && unitSurface) {
     // The named weekday or range selects positions in a two-week
     // period. A separately stated frequency retains its own authority.
     const days = weekdayRangeAt(context, start + 2);

@@ -37,7 +37,7 @@ import { closedCadenceNominalEnd, coordinatedWeekdayTimeAt, weekdayNominalPrefix
 import { eventOffsetMinutes, eventOffsetQuantityAt, eventExpressionPartsAt, relatedEventTimingExpression } from "../event-lexicon";
 import { LexKind } from "../../lexer/token-types";
 import { isClockTimeArgument } from "../action-complements";
-import { dottedDoseUnitAt } from "../../lexer/lex";
+import { dottedDoseUnitAt, tokenBoundaryAtOrAfter } from "../../lexer/lex";
 import { hasDayOfWeekMeaning, hasPrnMeaning, hasSiteMeaningCandidate } from "../../lexer/meaning";
 import { getQuantityDurationUnit, normalizeUnit } from "../../unit-lexicon";
 import { explicitDoseLexicalEnd } from "./core-rules";
@@ -442,13 +442,21 @@ export function completeWithholdingCalendar(
 }
 
 
+/** Source offsets are ordered even when a lexical daughter covers several
+ * tokens. A selected argument only needs the tokens inside its own span. */
+function argumentTokens(tokens: HpsgClauseContext["tokens"], span: { start: number; end: number }) {
+  const start = tokenBoundaryAtOrAfter(tokens, "sourceStart", span.start);
+  let end = start;
+  while (end < tokens.length && tokens[end].sourceEnd <= span.end) end++;
+  return tokens.slice(start, end);
+}
+
 function isCompleteWithholdingWeekdayArgument(
   context: HpsgClauseContext, frame: AdviceFrame, argument: AdviceFrame["args"][number]
 ): boolean {
   if (argument.role !== AdviceArgumentRole.Time) return false;
   const span = actionArgumentSpan(context.state.input, frame, argument);
-  const tokens = span ? context.tokens.filter(token =>
-    span.start <= token.sourceStart && token.sourceEnd <= span.end) : [];
+  const tokens = span ? argumentTokens(context.tokens, span) : [];
   return completeWithholdingCalendar(context, tokens, argument.relation);
 }
 
@@ -481,8 +489,7 @@ function withholdingDirectionalTargetScope(
     if (argument.quantity && MEAL_TIMING_BY_RELATION.get(relation)?.get(eventTiming)) continue;
     const span = actionArgumentSpan(context.state.input, frame, argument);
     if (!span) return "advice";
-    const parts = context.tokens.filter(token =>
-      span.start <= token.sourceStart && token.sourceEnd <= span.end).map(normalizeTokenLower);
+    const parts = argumentTokens(context.tokens, span).map(normalizeTokenLower);
     if (resolveActionRelationSurface(parts[0] ?? "") === relation) parts.shift();
     const event = relatedEventTimingExpression(parts, relation);
     if (!event || event.length !== parts.length) return "advice";
@@ -515,7 +522,7 @@ function selectMedicationWithholdingFrame(
     if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme &&
         argument.role !== AdviceArgumentRole.Time && argument.role !== AdviceArgumentRole.Site) return false;
     const span = actionArgumentSpan(context.state.input, frame, argument);
-    return span && context.tokens.some(token => token.sourceStart >= span.start && token.sourceEnd <= span.end &&
+    return span && argumentTokens(context.tokens, span).some(token =>
       coordinationConnectorKind(normalizeTokenLower(token)) === "disjunction");
   })) return undefined;
   // An explicit supplemental target belongs to a different dose. Its modifier
@@ -524,7 +531,7 @@ function selectMedicationWithholdingFrame(
     if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme &&
         argument.role !== AdviceArgumentRole.Amount) continue;
     const span = actionArgumentSpan(context.state.input, frame, argument);
-    if (span && context.tokens.some(token => token.sourceStart >= span.start && token.sourceEnd <= span.end &&
+    if (span && argumentTokens(context.tokens, span).some(token =>
       SUPPLEMENTAL_DOSE_MODIFIERS.has(normalizeTokenLower(token)))) return undefined;
   }
   const typedTarget = action && medicationInstructionActionTypedWithholdingTarget(
@@ -552,8 +559,7 @@ function selectMedicationWithholdingFrame(
     // unrelated food, breath, container and activity objects remain distinct.
     if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme) return false;
     const span = actionArgumentSpan(context.state.input, frame, argument);
-    const nominalTokens = span ? context.tokens.filter(token =>
-      token.sourceStart >= span.start && token.sourceEnd <= span.end) : [];
+    const nominalTokens = span ? argumentTokens(context.tokens, span) : [];
     const words = nominalTokens.map(normalizeTokenLower);
     // An exact object reference can inherit a medication reading only from a
     // selected negative administration head and its known temporal daughter.
@@ -775,12 +781,11 @@ function withholdingDoseTarget(
   nominalSpans.sort((a, b) => a.start - b.start || b.end - a.end);
   const measuredTimes = nominalSpans.filter(span => span.measuredEvent);
   const qualifierTokens = new Set<number>();
-  const words = context.tokens.map(normalizeTokenLower);
   let targetLexicon: MedicationConditionLexicalFeatures | undefined;
   for (const span of nominalSpans) {
     let selector: typeof target | undefined;
-    const start = context.tokens.findIndex(token => token.sourceStart >= span.start);
-    if (start < 0) continue;
+    const start = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", span.start);
+    if (start === context.tokens.length) continue;
     let end = start;
     while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
     if (span.permitsClockWindow && !span.allowsSite && !target.clockWindow && !target.timeOfDay && !selectors.length) {
@@ -801,16 +806,16 @@ function withholdingDoseTarget(
     // another Site analysis of one of its interior phrases.
     if (span.permitsClockWindow && span.allowsSite && !target.clockWindow &&
         !target.timeOfDay && !selectors.length) {
-      const first = start + (DOSE_INTERVAL_DETERMINERS.has(words[start]) ? 1 : 0);
+      const first = start + (DOSE_INTERVAL_DETERMINERS.has(normalizeTokenLower(context.tokens[start])) ? 1 : 0);
       if (incompleteClockRangeAt(context, first, first > start) === end - 1 &&
-          resolveMedicationInstructionConcept(words[end - 1], context.options)?.code === "medication-dose") {
+          resolveMedicationInstructionConcept(normalizeTokenLower(context.tokens[end - 1]), context.options)?.code === "medication-dose") {
         selection.clockWindowRange = { start: span.start, end: span.end };
         target.hasUnconsumedSource = true;
         continue;
       }
       const position = doseIntervalPositionAt(context.tokens, first, end);
-      if (position?.end === end && (DOSE_TARGET_SLOT_HEADS.has(words[position.head]) ||
-          resolveMedicationInstructionConcept(words[position.head], context.options)?.code === "medication-dose")) {
+      if (position?.end === end && (DOSE_TARGET_SLOT_HEADS.has(normalizeTokenLower(context.tokens[position.head])) ||
+          resolveMedicationInstructionConcept(normalizeTokenLower(context.tokens[position.head]), context.options)?.code === "medication-dose")) {
         let competingSite = false;
         const sites = context.options?.siteCodeMap;
         if (sites) for (let left = start; left < end && !competingSite; left++) {
@@ -836,7 +841,8 @@ function withholdingDoseTarget(
         const amount = parseQuantityArgument(context.tokens, index, end, context.state.input, 0, context.options);
         if (amount?.quantity?.unit !== "dose" || !amount.span) return amount;
         const amountSpan = amount.span;
-        const numberIndex = context.tokens.findIndex(token => token.sourceStart === amountSpan.start);
+        const at = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", amountSpan.start);
+        const numberIndex = context.tokens[at]?.sourceStart === amountSpan.start ? at : -1;
         if (numberIndex < index || !parseClockToken(context.tokens[numberIndex],
           numberIndex + 1 < end ? context.tokens[numberIndex + 1] : undefined)) return amount;
         index = numberIndex + 1;
@@ -876,7 +882,7 @@ function withholdingDoseTarget(
         qualifierTokens.add(index);
         continue;
       }
-      const word = words[index];
+      const word = normalizeTokenLower(context.tokens[index]);
       // The withholding head already licenses a complete registered physical
       // unit nominal without a scalar amount. Retain that unit as a selector,
       // rather than treating its authored token as an unknown remainder.
@@ -937,7 +943,7 @@ function withholdingDoseTarget(
       if (quantifier) target.quantifier = quantifier;
       let eventEnd = Math.min(context.tokens.length, index + MAX_EVENT_TIMING_EXPRESSION_PARTS);
       while (eventEnd > index && context.tokens[eventEnd - 1].sourceEnd > span.end) eventEnd--;
-      const event = resolveEventTimingExpression(words, index, eventEnd);
+      const event = resolveEventTimingExpression(context.tokens, index, eventEnd);
       if (!event) {
         // Keep every recognized target fact, but do not let a partial match
         // cover unrelated authored directions inside the same opaque nominal.
@@ -960,7 +966,7 @@ function withholdingDoseTarget(
       // Keep its exact qualified event even when the wider dose Object owns
       // the same words. Only a bare nominal denotes the broader family.
       const governor = index > 0 && context.tokens[index - 1].sourceStart >= frame.span.start
-        ? MEAL_RELATION_BY_TOKEN.get(words[index - 1]) : undefined;
+        ? MEAL_RELATION_BY_TOKEN.get(normalizeTokenLower(context.tokens[index - 1])) : undefined;
       const governed = governor && MEAL_TIMING_BY_RELATION.get(governor)?.get(event.timing);
       const exactEvent = governed ?? (directionalMealEvents.has(event.timing) ? event.timing : undefined);
       const members = exactEvent ? [exactEvent] : doseTargetEventFamily(event.timing);
@@ -997,8 +1003,8 @@ function withholdingDoseTarget(
   for (const argument of siteArguments) {
     const span = actionArgumentSpan(context.state.input, frame, argument);
     if (!span) continue;
-    let index = context.tokens.findIndex(token => token.sourceStart >= span.start);
-    if (index < 0) continue;
+    let index = tokenBoundaryAtOrAfter(context.tokens, "sourceStart", span.start);
+    if (index === context.tokens.length) continue;
     let end = index;
     while (end < context.tokens.length && context.tokens[end].sourceEnd <= span.end) end++;
     const sites: NonNullable<typeof target.site>[] = [];
@@ -1006,7 +1012,7 @@ function withholdingDoseTarget(
     while (index < end) {
       const site = withholdingSiteAt(context, frame, context.tokens, index, end);
       if (site) { sites.push(site.site); index = site.end; continue; }
-      const word = words[index];
+      const word = normalizeTokenLower(context.tokens[index]);
       if (DOSE_TARGET_NOMINAL_MODIFIERS.has(word) || DOSE_TARGET_QUANTIFIERS.has(word) ||
           LIST_SEPARATORS.has(word) || coordinationConnectorKind(word) !== "unknown") { index++; continue; }
       completeSite = false;
@@ -1074,8 +1080,7 @@ export function selectedWithholdingDaughter(
     ...(targetScope === "calendar-advice" ? { calendarAdviceOnly: true as const }
       : targetScope === "advice" ? { adviceOnly: true as const } : {}),
     ...(pendingNegation ? { requiresNegation: true as const,
-      targetSource: context.tokens.filter(token =>
-        frame.span.start <= token.sourceStart && token.sourceEnd <= frame.span.end)
+      targetSource: argumentTokens(context.tokens, frame.span)
         .map(token => ({ start: token.sourceStart, end: token.sourceEnd })) } : {}) };
 }
 

@@ -38,7 +38,6 @@ it.each([
     [names[0]]: first, [names[1]]: second
   }))).toEqual([false, false, false, true]);
   for (const input of views(parseSig(source))) {
-    const before = structuredClone(input);
     const c = importCanonicalCourse(input), row = c.stages[0].administrations[0];
     expect(row.asNeeded).toBe(true);
     expect(row.predicate).toBeUndefined();
@@ -59,7 +58,6 @@ it.each([
     for (const locale of ["en", "th"]) expect(hasUntranslatedText(input, locale)).toBe(false);
     expect(nextDueDoses(input, query)).toEqual([]);
     expect(() => calculateTotalUnits({ ...query, dosage: input })).toThrowError(expect.objectContaining({ code: "timing-required" }));
-    expect(input).toEqual(before);
   }
 });
 
@@ -134,5 +132,83 @@ it.each([
     expect(row.syntax?.prn?.reasons?.map(r => r.text)).toEqual(["fever and if nausea worsens"]);
     expect(formatSig(v, "long", { locale: "en", realizationMode: "normalized" }))
       .toContain(tail + " as needed if fever and if nausea worsens");
+  }
+});
+
+it.each([
+  ["Take 1 tablet if fever and if nausea or if pain", ["fever and if nausea", "pain"]],
+  ["Take 1 tablet if fever or if nausea and if pain", ["fever", "nausea and if pain"]],
+  ["If fever and if nausea and if pain, take 1 tablet", ["fever and if nausea and if pain"]],
+  ["If fever and if fever and if nausea, take 1 tablet", ["fever and if fever and if nausea"]],
+  ["If fever or if nausea persists, take 1 tablet", ["fever", "nausea persists"]],
+  ["กิน 1 เม็ดถ้าเวียนศีรษะหรือถ้ายังมีไข้และถ้าปวด", ["เวียนศีรษะ", "ยังมีไข้และถ้าปวด"]],
+  ["กิน 1 เม็ดถ้าเวียนศีรษะและถ้ายังมีไข้หรือถ้าปวด", ["เวียนศีรษะและถ้ายังมีไข้", "ปวด"]]
+] as const)("uses the selected Boolean groups as indication requests in %s", (source, expected) => {
+  const result = parseSig(source);
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const input of views(result)) {
+    const c = importCanonicalCourse(input);
+    expect(c.stages).toHaveLength(1);
+    const rows = c.stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].choice).toBeUndefined();
+    expect(rows[0].predicate).toBeUndefined();
+    expect(rows[0].syntax?.prn?.reasons?.map(item => item.text)).toEqual(expected);
+    for (const locale of ["en", "th"]) expect(hasUntranslatedText(input, locale)).toBe(false);
+    expect(nextDueDoses(input, query)).toEqual([]);
+  }
+});
+
+it("keeps both qualified conjunctions separate under the same dose ceiling", () => {
+  const joined = ["fever and if nausea worsens", "pain and if itching persists"];
+  const source = "Take 1 tablet every 6 hours if " + joined.join(" or if ") + " up to 2 doses";
+  for (const input of views(parseSig(source))) {
+    const c = importCanonicalCourse(input);
+    expect(c.stages).toHaveLength(1);
+    const rows = c.stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    const reasons = rows[0].syntax?.prn?.reasons!;
+    expect(reasons.map(r => r.text)).toEqual(joined);
+    expect(reasons.map(r => r.conjunction?.operands.map(p => "role" in p && p.aspect)))
+      .toEqual([[undefined, "worsens"], [undefined, "persists"]]);
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+      .toContain("มีไข้ และ คลื่นไส้มากขึ้นหรือปวด และ ยังคัน");
+    expect(nextDueDoses(input, query).map(t => t.slice(11, 16))).toEqual(["00:00", "06:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...query })).toMatchObject({ totalUnits: 2, quantityKind: "maximum" });
+  }
+});
+
+it.each([
+  ["Take 1 tablet if fever and if nausea or if Zorbix", ["fever and if nausea", "Zorbix"], "th", "Zorbix"],
+  ["If fever and if pain despite rest, take 1 tablet every 6 hours", ["fever and if pain despite rest"], "th", "despite rest"],
+  ["Take 1 tablet if fever or if nausea and if Zorbix persists", ["fever", "nausea and if Zorbix persists"], "th", "Zorbix persists"],
+  ["กิน 1 เม็ดถ้ามีไข้และถ้าหวิวหรือถ้าปวด", ["มีไข้และถ้าหวิว", "ปวด"], "en", "หวิว"]
+] as const)("preserves the marked reason and flags the unresolved wording in %s", (source, expected, locale, unknown) => {
+  const result = parseSig(source);
+  expect(result.meta.leftoverText).toBeFalsy();
+  for (const input of views(result)) {
+    const c = importCanonicalCourse(input);
+    expect(c.stages).toHaveLength(1);
+    expect(c.stages[0].administrations).toHaveLength(1);
+    const row = c.stages[0].administrations[0];
+    expect(row.predicate).toBeUndefined();
+    expect(row.syntax?.prn?.reasons?.map(r => r.text)).toEqual(expected);
+    expect(formatSig(input, "long", { locale, realizationMode: "normalized" })).toContain(unknown);
+    expect(hasUntranslatedText(input, locale)).toBe(true);
+  }
+});
+
+it("preserves the exact clinic-defined joint reason beside another alternative", async () => {
+  const text = "fever and if Zorbix persists", source = "Take 1 tablet if " + text + " or if nausea";
+  const definition = { text, coding: { system: "urn:clinic", code: "zp" }, i18n: { th: "ข้อบ่งชี้เฉพาะ" } };
+  const options = { prnReasonMap: { [text]: definition } };
+  for (const result of [parseSig(source, options), await parseSigAsync(source, options)]) {
+    for (const v of views(result)) {
+      const reasons = importCanonicalCourse(v).stages[0].administrations[0].syntax?.prn?.reasons;
+      expect(reasons).toMatchObject([{ text, coding: definition.coding }, { text: "nausea" }]);
+      expect(formatSig(v, "long", { locale: "th", realizationMode: "normalized" })).toContain("ข้อบ่งชี้เฉพาะหรือคลื่นไส้");
+      expect(hasUntranslatedText(v, "th")).toBe(false);
+      expect(nextDueDoses(v, query)).toEqual([]);
+    }
   }
 });

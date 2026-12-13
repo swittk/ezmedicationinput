@@ -1701,11 +1701,13 @@ function exclusivelyAdjunct(context: HpsgClauseContext, left: HpsgSign, right: H
 export function markedAdjunctRule(): HpsgPhraseRule<HpsgClauseContext> { return {
   id: "hpsg.phrase.marked-adjunct",
   left: "connector-sign",
-  daughterKeys: [{ left: sign => !!adjunctLink(sign) }],
-  excludesPair: {
-    left: sign => !!sign.synsem.cont.coordinationMarker?.sourceRange && !sign.synsem.cont.coordinationMarker.implicit,
-    right: sign => !overtAdjunctOperand(sign)
-  },
+  daughterKeys: [
+    { left: sign => !!adjunctLink(sign)?.implicit },
+    { left: sign => {
+      const link = adjunctLink(sign);
+      return link?.kind === "coordination" && !link.implicit;
+    }, right: overtAdjunctOperand }
+  ],
   combine: (context, left, right, accept) => markedClauseAdjunct(left, right, accept, context)
 }; }
 function markedClauseAdjunct(
@@ -11154,6 +11156,49 @@ function scopedRecipient(
   return memberWithSynsem({ ...original, evidence: selected.evidence }, synsem);
 }
 
+interface RecipientScopeIncidence {
+  readonly before: Uint8Array;
+  readonly after: Uint8Array;
+  readonly donors: Int32Array;
+}
+const recipientScopeIncidence = new WeakMap<HpsgUtterance, RecipientScopeIncidence>();
+
+function scopeIncidence(value: HpsgUtterance): RecipientScopeIncidence {
+  const known = recipientScopeIncidence.get(value);
+  if (known) return known;
+  const size = value.members.length, before = new Uint8Array(size), after = new Uint8Array(size);
+  const donors = new Int32Array(size + 1);
+  for (const link of value.links) {
+    if (link.cadenceDonor !== undefined) donors[link.cadenceDonor + 1]++;
+    if (link.kind === "independent" && !link.condition && link.to === link.from + 1) {
+      after[link.from] = 1;
+      before[link.to] = 1;
+    }
+  }
+  for (let i = 1; i <= size; i++) donors[i] += donors[i - 1];
+  const result = { before, after, donors };
+  recipientScopeIncidence.set(value, result);
+  return result;
+}
+
+/** The selected modifier has filled its actual local recipient. Its
+ * remaining port can distribute only to a target linked to a donor
+ * in this scope. Once native bounds close both edges and no such
+ * link remains, the original modifier is evidence, not live valence. */
+function dischargedSchedulePort(
+  scope: HpsgUtteranceAdjunct, value: HpsgUtterance, incidence: RecipientScopeIncidence,
+  startsHere: boolean, endsHere: boolean
+): boolean {
+  const { from, to } = scope, members = value.members;
+  if (!scope.boundaryPending || scope.alternativeGroup ||
+      !(from === 0 ? startsHere : incidence.before[from]) ||
+      !(to === members.length - 1 ? endsHere : incidence.after[to]) ||
+      incidence.donors[to + 1] !== incidence.donors[from]) return false;
+  if (!members[from] || !members[to]) return false;
+  return members[from].sourceRange.start <= scope.sourceRange.start &&
+    scope.sourceRange.end <= members[to].sourceRange.end;
+}
+
 function extendSelectedScope(
   members: HpsgUtteranceMember[], scope: HpsgUtteranceAdjunct,
   from: number, to: number, context: HpsgClauseContext
@@ -14108,13 +14153,18 @@ function join(
       edge.cadenceDonor === undefined ? undefined : offset + (ends?.[edge.cadenceDonor] ?? edge.cadenceDonor));
   }
   const adjuncts: HpsgUtteranceAdjunct[] = [];
+  const independent = link.kind === "independent" && !link.condition &&
+    canPlanNativeUnification(context.deps);
   if (a.adjuncts) {
+    const incidence = independent ? scopeIncidence(a) : undefined;
     let firstBIndepFrom: number | undefined;
     for (let i = 0; i < b.links.length; i++) {
       if (b.links[i].kind === "independent") { firstBIndepFrom = b.links[i].from; break; }
     }
     for (let i = 0; i < a.adjuncts.length; i++) {
       const scope = a.adjuncts[i];
+      if (incidence && dischargedSchedulePort(scope, a, incidence, left.span.start === 0, true))
+        continue;
       const predicate = scope.synsem.valence.instructionCondition, antecedent = condition?.antecedent;
       // The actual alternative closes this predicate's primary domain. Other
       // independently selected shared adjuncts retain their existing scope.
@@ -14150,8 +14200,11 @@ function join(
     }
   }
   if (b.adjuncts) {
+    const incidence = independent ? scopeIncidence(b) : undefined;
     for (let i = 0; i < b.adjuncts.length; i++) {
       const original = b.adjuncts[i];
+      if (incidence && dischargedSchedulePort(original, b, incidence, true, right.span.end === context.limit))
+        continue;
       const scope = movedScope(original, offset + (ends && original.from ? ends[original.from - 1] + 1 : original.from),
         offset + (ends?.[original.to] ?? original.to));
       let start = scope.from;
@@ -16631,7 +16684,9 @@ function openExteriorAfterPort(sign: HpsgSign, context: HpsgClauseContext): bool
 /** Project the same production slots on ordinary signs. A complete clause
  * may supply either edge of a join. A pending clause still requires its
  * left operand. Only a fronted modifier can enter that open scope. Keep
- * member-dependent and referenced selections for the actual join. */
+ * member-dependent and referenced selections for the actual join.
+ * Independent pending members expose Pending to administrations and
+ * BeforeIndependent to licensed modifiers, never an open modifier slot. */
 function utteranceDaughterRelation(context: HpsgClauseContext): HpsgDaughterRelation | undefined {
   if (!isNativeUnificationContext(context.deps)) return;
   return {
@@ -18312,24 +18367,6 @@ export function utterancePhraseRule(): HpsgPhraseRule<HpsgClauseContext> { retur
   ],
   restricted: restrictedUtteranceProduction,
   daughterRelation: utteranceDaughterRelation,
-  excludesPair: {
-    left(sign) {
-      // A signed marker may punctuate the open clause. A complete
-      // administration may fill its open recipient. A preposed adjunct
-      // otherwise needs one of the native selectors in applyExtendPendingRight.
-      if (sign.type === "connector-sign" || administration(sign) || frontedMeasuredWarning(sign)) return false;
-      if (sign.synsem.cont.utterance) return true;
-      return !(initialCadence(sign) || cycleDefinition(sign) && scheduleAdjunct(sign) ||
-        frontedPendingCalendar(sign) || terminalInstruction(sign) || frontedWithholdingDirective(sign) ||
-        localWithholdingDirective(sign, true) ||
-        completeAffirmedPreparation(sign) || frontedInstructionHead(sign));
-    },
-    right(sign) {
-      // Alternatives and explicit coordination have other selecting
-      // routes (including guard scope) and are deliberately not covered.
-      return sign.type !== "connector-sign" && sign.synsem.cont.utterance?.pending?.kind === "independent";
-    }
-  },
   combine(context, left, right, acceptMother) {
     if (context.clinicalCache.crossesSelectedTime?.(left, right) ||
         context.clinicalCache.measuredOpening?.(left, right) ||

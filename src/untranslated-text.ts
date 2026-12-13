@@ -184,9 +184,10 @@ function untranslatedUnit(unit: string | undefined, locale: string,
 function untranslatedVerbatimMeasure(measure: CanonicalMeasure | undefined, locale: string): boolean {
   const text = (measure?.unit ?? measure?.code)?.trim();
   const companion = (measure as (CanonicalMeasure & { _unit?: FhirR6PrimitiveElement }) | undefined)?._unit;
-  if (!text) return Boolean(missingCompanionWording(companion, locale));
   if (suppliedTranslation(locale, companion)) return false;
-  return untranslatedVerbatimUnitLabel(text, locale);
+  // A unit code does not translate a supplied rate qualification.
+  if (!measure?.unit?.trim() && missingCompanionWording(companion, locale)) return true;
+  return !!text && untranslatedVerbatimUnitLabel(text, locale);
 }
 
 function untranslatedVerbatimUnitLabel(text: string, locale: string): boolean {

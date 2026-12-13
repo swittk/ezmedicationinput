@@ -443,7 +443,7 @@ function defaultPrnReasonsForLocale(locale: string): string[] {
   return result;
 }
 
-function buildPrnReasons(options: SuggestSigOptions | undefined, selectedLocale?: string): string[] {
+function buildPrnReasons(options: SuggestSigOptions | undefined, selectedLocale?: string, conditional = false): string[] {
   const requested = options?.locale;
   const locale = baseLanguageTag(selectedLocale ?? requested) ?? "en";
   // A mixed-language lead can explicitly select a different vocabulary.
@@ -465,6 +465,7 @@ function buildPrnReasons(options: SuggestSigOptions | undefined, selectedLocale?
     for (const surface in custom) {
       if (!Object.prototype.hasOwnProperty.call(custom, surface)) continue;
       const definition = custom[surface];
+      if (conditional) add(localizedValue(definition.conditionI18n, wordingLocale));
       add(localizedValue(definition.i18n, wordingLocale) ?? definition.text ??
         localizedValue(definition.conditionI18n, wordingLocale) ?? surface);
       add(surface);
@@ -614,8 +615,8 @@ function directLocalePrnReasonSuggestions(
   adapter: SuggestLocaleAdapter,
 ): string[] | undefined {
   const normalized = normalizeSpacing(input);
-  return completeLocalePrnSuggestions(adapter, locale, normalized, reasonLocale =>
-    buildPrnReasons(options, reasonLocale ?? locale), limit);
+  return completeLocalePrnSuggestions(adapter, locale, normalized, (reasonLocale, conditional) =>
+    buildPrnReasons(options, reasonLocale ?? locale, conditional), limit);
 }
 
 function localeLexemeByCanonical(locale: string, canonical: string, preferred?: string): string | undefined {

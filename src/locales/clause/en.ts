@@ -1352,6 +1352,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const preparationSuppliesDose = instructionGraphPreparationOwnsDose(clause, options);
   const explicitDosePart = preparationSuppliesDose ? undefined : formatDoseLong(clause.dose);
   let integratedThinLayer: CanonicalAdditionalInstructionExpr | undefined;
+  let instructionEvent: EventTiming | undefined;
   let temporalQualifiers: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
   let independentTemporalInstructions: Map<CanonicalAdditionalInstructionExpr, string> | undefined;
   const roundTrip = options?.realizationMode === "roundtrip";
@@ -1364,7 +1365,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     }
     if (temporal && hasCanonicalAdministration) {
       const qualifier = displayedTimingQualifier(schedule);
-      const covered = qualifier && temporal.argument && argumentEventTiming(temporal.argument) === qualifier &&
+      instructionEvent = temporal.argument && argumentEventTiming(temporal.argument);
+      const covered = qualifier && instructionEvent === qualifier &&
         temporal.text === EN_TIMING_GRAMMAR.whenText[qualifier];
       (temporalQualifiers ??= new Map()).set(instruction, covered ? "" : temporal.text);
       continue;
@@ -1514,8 +1516,9 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
         timeStrings.push(`${displayHours}:${displayMinutes}${seconds}${isAm ? " am" : " pm"}`);
       }
       if (timeStrings.length) {
-        clockPart = `at ${timeStrings.join(", ")}`;
-        addLocalizedClock(schedule, eventParts, clockPart, EN_TIMING_GRAMMAR);
+        clockPart = `at ${singleWeeklyDayChoice(schedule) ? joinLocalizedList(timeStrings, "or") : timeStrings.join(", ")}`;
+        addLocalizedClock(schedule, eventParts, clockPart, EN_TIMING_GRAMMAR,
+          temporalQualifiers?.size === 1 ? instructionEvent : undefined);
       }
     }
     const timing = combineFrequencyAndEvents(remaining, frequencyPart, eventParts, options);

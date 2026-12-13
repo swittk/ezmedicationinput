@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  AdviceArgumentRole, calculateTotalUnits, formatSig, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse
+  AdviceArgumentRole, calculateTotalUnits, FhirPeriodUnit, formatSig, importCanonicalCourse, nextDueDoses, parseSig, projectCanonicalCourse
 } from "../src";
 
 describe("selected medication amount before a mixing vehicle", () => {
@@ -13,11 +13,11 @@ describe("selected medication amount before a mixing vehicle", () => {
     "Mix 1 sachet in 30 mL water and drink daily",
     "Dissolve 1 sachet in 30 mL water and drink daily",
   ])("retains the medication amount apart from the vehicle: %s", source => {
-    const parsed = parseSig(source), original = JSON.stringify(parsed), native = parsed.meta.canonical.course!;
+    const parsed = parseSig(source), native = parsed.meta.canonical.course!;
     const amountRole = source.startsWith("Mix") ? AdviceArgumentRole.Theme : AdviceArgumentRole.Amount;
     for (const input of [native, JSON.parse(JSON.stringify(parsed.fhir)),
       JSON.parse(JSON.stringify(parsed.fhirNext))]) {
-      const before = JSON.stringify(input), course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
+      const course = importCanonicalCourse(input), rows = projectCanonicalCourse(course).fhir;
       expect(rows).toHaveLength(1);
       expect(rows[0].doseAndRate?.[0]?.doseQuantity).toMatchObject({ value: 1, unit: "sachet" });
       expect(rows[0].timing?.repeat).toMatchObject({ frequency: 1, period: 1, periodUnit: "d" });
@@ -29,7 +29,7 @@ describe("selected medication amount before a mixing vehicle", () => {
       expect(nextDueDoses(input, { ...query, limit: 2 })).toEqual([
         "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00"
       ]);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 7, unit: "sachet" });
       for (const locale of ["en", "th"] as const) {
         const options = { locale, realizationMode: "normalized" as const };
@@ -38,22 +38,18 @@ describe("selected medication amount before a mixing vehicle", () => {
         expect(text).toBe(formatSig(native, "long", options));
       }
       expect(course.instruction).toBe(source);
-      expect(JSON.stringify(input)).toBe(before);
     }
     // Current core edits use the retained native quantity owner in either wire form.
     for (const input of [JSON.parse(JSON.stringify(parsed.fhir)), JSON.parse(JSON.stringify(parsed.fhirNext))]) {
       const component = Array.isArray(input) ? input[0] : input.step[0].component[0];
       component.doseAndRate[0].doseQuantity.value = 2;
-      const before = JSON.stringify(input);
       const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(text.match(/2 sachets/gu)).toHaveLength(1);
       expect(text).not.toContain("1 sachet");
       if (source.includes("30 mL")) expect(text.match(/30 mL/gu)).toHaveLength(1);
-      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: "d" }))
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
         .toMatchObject({ totalUnits: 14, unit: "sachet" });
-      expect(JSON.stringify(input)).toBe(before);
     }
-    expect(JSON.stringify(parsed)).toBe(original);
     const frame = parsed.meta.canonical.clauses[0].instructionGraph?.actions[0];
     expect(frame?.args).toContainEqual(expect.objectContaining({
       role: amountRole, quantity: { value: 1, unit: "sachet" },

@@ -1088,13 +1088,8 @@ export interface HpsgPhraseRule<TContext> {
   /** Local necessary keys; undeclared rules retain unrestricted retrieval. */
   daughterKeys?: readonly HpsgPhraseDaughterKeys[];
   /** Independent conjuncts can share a projection across key alternatives. */
-  daughterRelation?(context: TContext): HpsgDaughterRelation | readonly HpsgDaughterRelation[] | undefined;
-  /** A rectangle of positively incompatible daughter classes. Both
-   * predicates are pure, and polarity is fixed for every native join. */
-  readonly excludesPair?: {
-    left: (sign: HpsgSign) => boolean;
-    right: (sign: HpsgSign) => boolean;
-  };
+  daughterRelation?(context: TContext, gaps?: ReadonlyMap<number, number>):
+    HpsgDaughterRelation | readonly HpsgDaughterRelation[] | undefined;
   /** Necessary outside constraints on this rule for a closed root.
    * Partial parses still see the complete set of actual operands. */
   outside?(context: TContext, byStart: readonly (readonly { readonly sign?: HpsgSign }[] | undefined)[]):

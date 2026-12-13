@@ -59,3 +59,21 @@ it("does not turn a negated second administration into a prescribed dose", () =>
   const p = parseSig("Instill 1 drop in the right eye twice daily do not instill 2 drops in the left eye at noon.");
   expect(p.fhir.map(r => r.site?.text)).toEqual(["right eye"]);
 });
+
+it.each([
+  "หยอดตาขวา ครั้งละ 1 หยด วันละ 4 ครั้ง; หยอดตาซ้าย ครั้งละ 2 หยด วันละ 2 ครั้ง",
+  "Instill 1 drop into the right eye 4 times daily; instill 2 drops into the left eye 2 times daily"
+])("keeps each frequency count distinct from its measured dose in %s", source => {
+  for (const input of views(source)) {
+    const course = importCanonicalCourse(input);
+    expect(course.instruction).toBe(source);
+    expect(course.stages.flatMap(stage => stage.administrations).map(a =>
+      [a.target?.text, a.amounts?.[0]?.quantity?.value, a.schedule?.recurrence?.frequency]))
+      .toEqual([["right eye", 1, 4], ["left eye", 2, 2]]);
+    const due = nextDueDosesDetailed(input, query).filter(d => d.time < "2027-01-05");
+    expect(due.map(d => [d.time.slice(11, 16), d.administration.target?.text]))
+      .toEqual([["08:00", "right eye"], ["08:00", "left eye"], ["12:00", "right eye"],
+        ["16:00", "right eye"], ["20:00", "right eye"], ["20:00", "left eye"]]);
+    expect(calculateTotalUnits({ ...query, dosage: input }).totalUnits).toBe(32);
+  }
+});

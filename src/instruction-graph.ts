@@ -1,5 +1,5 @@
 import { isClockTimeArgument } from "./hpsg/action-complements";
-import { completeClockWindow } from "./clock-option";
+import { completeClockWindowWording } from "./clock-option";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
 import { objectValues } from "./utils/object";
 import { canonicalClauseHasAdministrationSemantics } from "./ir";
@@ -1559,7 +1559,7 @@ function sourceCoversAction(frame: AdviceFrame, sourceLocale: string): boolean {
 export function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
   if (arg.role === AdviceArgumentRole.Time && arg.clockAlternatives?.length)
     return realizeTimeArgument({ locale, selectedTime: arg, timeRelation },
-      arg.clockAlternatives.every(completeClockWindow) ? undefined : resolveCourseLanguage(locale)) ?? arg.text;
+      arg.clockAlternatives.every(completeClockWindowWording) ? undefined : resolveCourseLanguage(locale)) ?? arg.text;
   if (arg.authoredPhrase) return arg.role === AdviceArgumentRole.Time && arg.normalized
     ? localizedValue(arg.i18n, locale) ?? arg.text : arg.text;
   // A comparator alone does not identify a numeric administration amount.
@@ -3126,13 +3126,19 @@ function sameAuthoredInstructionConditionScope(
 export function conditionDisplayTranslation(condition: AdviceArgument, locale: string): string | undefined {
   if (condition.text.trim() || condition.normalized?.trim()) return undefined;
   const first = condition.coding ?? condition.codings?.[0];
-  const translated = localizedValue(first?.i18n, locale)?.trim();
-  if (!translated) return undefined;
+  if (!first) return undefined;
+  let translated = localizedValue(first.i18n, locale)?.trim();
+  let missing = !translated, sameFinding = Boolean(first.code);
   for (const entry of condition.codings ?? []) {
-    if (entry.display?.trim() !== first?.display?.trim() ||
-        localizedValue(entry.i18n, locale)?.trim() !== translated) return undefined;
+    if (entry === first) continue;
+    if (entry.display?.trim() !== first.display?.trim()) return undefined;
+    if (!codingEquivalent(first, entry) || first.version !== entry.version) sameFinding = false;
+    const wording = localizedValue(entry.i18n, locale)?.trim();
+    if (!wording) missing = true;
+    else if (translated && translated !== wording) return undefined;
+    else translated = wording;
   }
-  return translated;
+  return missing && !sameFinding ? undefined : translated || undefined;
 }
 
 export function codedInstructionConditionDefinition(condition: AdviceArgument) {
@@ -3874,7 +3880,7 @@ function coveredConditionSupplement(
 
 /** A localized argument can supply the wording of the selected guard. */
 function selectedInlineConditionBody(
-  relation: SelectedInstructionCondition, target: AdviceFrame, targetLocale: string
+  relation: SelectedInstructionCondition, target: AdviceFrame, targetLocale: string, sourceLocale?: string
 ): string | undefined {
   if (target.polarity === AdvicePolarity.Negate && relation.fromActionIndex === undefined) {
     for (const argument of target.args) {
@@ -3887,6 +3893,18 @@ function selectedInlineConditionBody(
         // Preserve any qualifier already attached to the inline label,
         // otherwise use the wording supplied on the selected condition.
         const leaf = condition && !("operator" in condition) ? condition : undefined;
+        if (leaf?.aspect === "worsens" && !leaf.measurement) {
+          const adapter = getInstructionActionLocaleAdapter(targetLocale);
+          if (adapter.parseConditionWorsening?.(selected)) return selected;
+          const qualified = adapter.renderConditionWorsening?.(selected);
+          if (qualified) return qualified;
+          // Preserve the selected qualification even if only the source
+          // language can express the deterioration.
+          const source = conditionRelationBody(relation.text ?? "", relation.kind) ??
+            (sourceLocale && sourceLocale !== targetLocale && realizeCodedCondition(leaf, sourceLocale, undefined, true));
+          return source && !selected.includes(source)
+            ? joinLocalizedTokens(targetLocale, [selected, "(" + source + ")"]) : selected;
+        }
         const edge = leaf && !leaf.measurement && !leaf.aspect && localizedValue(leaf.i18n, targetLocale)?.trim();
         return leaf?.measurement ? realizeCodedCondition(leaf, targetLocale)
           : edge && !selected.includes(edge) ? edge : selected;
@@ -3959,7 +3977,7 @@ function instructionGraphCondition(
       } : undefined;
     }
   }
-  const selectedInlineBody = selectedInlineConditionBody(relation, target, targetLocale);
+  const selectedInlineBody = selectedInlineConditionBody(relation, target, targetLocale, sourceLocale);
   if (!sourceReplayed && selectedInlineBody === undefined && relation.text && relation.condition &&
       conditionHasRequestedWording(relation.condition, targetLocale)) {
     const targetLanguage = baseLanguageTag(targetLocale);

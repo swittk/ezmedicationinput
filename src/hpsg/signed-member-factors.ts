@@ -59,6 +59,8 @@ export interface SignedMemberDependency {
 }
 
 export interface SignedArgumentSpan {
+  /** Lexical Action selecting this Event inside its own source extent. */
+  readonly selectedBy?: AdviceFrame;
   readonly lexical?: HpsgSign;
   readonly selector?: HpsgSign;
   readonly nominal?: HpsgSign;
@@ -218,6 +220,15 @@ export function signedMemberFactors(context: HpsgClauseContext,
     }
     for (const d of input.daughters) if (!d.prohibitedAlternative && !(dep.elapsed && (d === input.time || d.synsem.valence.site)) &&
         !d.selectedScheduleDaughters?.some(slot => slot.span.start < d.span.end)) {
+      // The coordinated Time was proved by the Event rule. Its
+      // constituent daughters still have to join in the chart. Demand
+      // its whole extent from a consuming governor, leaving the
+      // internal cuts available to the same native construction.
+      if (d === input.time && d.type === "event-coordination-phrase" &&
+          !starts[d.span.start]?.some(row => row.sign === d)) {
+        argumentsAt[d.span.start] = { end: d.span.end, dep };
+        continue;
+      }
       // A measured Event still needs its Measure and the signed
       // complement to meet. Their shared boundary is a live join.
       const boundary = d === input.time && d.synsem.head.schedule?.offset !== undefined
@@ -596,17 +607,34 @@ export function signedMemberFactors(context: HpsgClauseContext,
     if (b && end > b.end) left = right = b;
     if (c && (start > c.start || start === c.start && !bears(s.synsem, c))) left = c;
     if (d && (end < d.end || end === d.end && !bears(s.synsem, d))) right = d;
-    // Each complete Method takes its own signed Activity. The
-    // conjunction can extend the assembled prefix once its previous
-    // predicate closes. A nominal alone cannot claim the next Site.
+    // The selected Method and its actual Event form one local argument.
+    // A frame already naming that Event can take a marker at its own
+    // boundary. Keep closed independent prefixes and a single open member.
     if (coordinated) {
-      if (c?.owner && (start !== c.start || !s.synsem.head.method)) left = c;
-      // The rightmost predicate may take a terminal delimiter before
-      // joining the prefix. Touching predicates need no marker sign.
-      if (c?.event && start > origin && c !== finalEvent) left = c;
-      if (ends[start]?.event && !d?.owner && s.type !== "connector-sign") right = ends[start];
-      if (d?.owner && end !== begins[d.end]!.end && !(begins[d.end] === finalEvent && end === context.limit)) right = d;
+      const previous = ends[start], following = begins[end];
+      if (a?.selectedBy) left = a;
+      if (b?.selectedBy) right = b;
+      if (c?.owner) {
+        const bound = begins[c.end]?.selectedBy === c.owner;
+        if (!s.synsem.head.method || start !== c.start && !(bound && previous?.event)) left = c;
+        if (bound && start !== c.start) right = c;
+      }
+      if (c?.event && start > origin && (c.selectedBy ? start >= c.start : c !== finalEvent)) left = c;
+      if (previous?.event && !previous.selectedBy && !d?.owner && s.type !== "connector-sign") right = previous;
+      if (d?.owner) {
+        const time = begins[d.end]!;
+        if (time.selectedBy === d.owner) {
+          // Merely covering the argument inside a flat lexical instruction
+          // is insufficient. Its owner and nominal are checked again by scan.
+          if (c === time && !bears(s.synsem, time)) left = right = time;
+        } else if (end !== time.end && !(time === finalEvent && end === context.limit)) right = d;
+      }
       if (d?.event && s !== d.event) right = d;
+      if (start > origin) {
+        if (following?.owner && begins[following.end]?.selectedBy && s.type !== "connector-sign") left = following;
+        if ((s.synsem.valence.instructionActions?.length ?? 0) > 1 && (previous?.selectedBy ||
+            d?.owner && begins[d.end]?.selectedBy)) left = right = previous ?? d;
+      }
     }
     if (nested) {
       // Internal splits are live only for the actual competing
@@ -880,7 +908,11 @@ export function signedMemberFactors(context: HpsgClauseContext,
             first.input.time?.type === "event-coordination-phrase" &&
             atClauseEnd(starts, last.end, context.limit) && dependencies.every((d, j) =>
               !d.mark && !d.input.prn && !d.course && (!j || d.kind === "adjacent" &&
-                d.start === dependencies[j - 1].end) && !!operands[j].synsem.valence.site &&
+                d.start === dependencies[j - 1].end) && !!(operands[j].synsem.valence.site ||
+              operands[j].synsem.head.dose?.unit && d.input.daughters.some(s => {
+                const binding = s.synsem.head.dose?.actionBinding;
+                return binding && !binding.preparation && selectedActionOrigin(binding.frame) === d.owner;
+              })) &&
               !!(operands[j].synsem.head.schedule?.when?.length || operands[j].synsem.head.schedule?.timeOfDay?.length));
           if (!selfContained) return false;
         }

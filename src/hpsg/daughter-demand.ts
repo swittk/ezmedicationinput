@@ -9,74 +9,246 @@ export interface DaughterFactors {
   project(sign: HpsgSign): { readonly left?: object; readonly right?: object } | undefined;
 }
 
-interface Posting<T> {
-  through: number;
-  groups: Map<object | undefined, T[]>;
+/** Append ordinals are stable, including when a term is withdrawn. Only
+ * live subtrees are populated. A prefix or suffix query visits paths to
+ * the boundary and its live answers, never paths to all suspended terms. */
+interface Branch<T> { low?: Branch<T>; high?: Branch<T>; value?: T }
+
+class LiveRange<T> {
+  private root?: Branch<T>;
+  private size = 1;
+
+  set(index: number, value?: T): void {
+    while (this.size <= index) {
+      if (this.root) this.root = { low: this.root };
+      this.size *= 2;
+    }
+    this.root = this.write(this.root, this.size, index, value);
+  }
+
+  private write(node: Branch<T> | undefined, size: number, index: number, value?: T): Branch<T> | undefined {
+    if (size === 1) return value === undefined ? undefined : { value };
+    node ??= {};
+    size /= 2;
+    if (index < size) node.low = this.write(node.low, size, index, value);
+    else node.high = this.write(node.high, size, index - size, value);
+    return node.low || node.high ? node : undefined;
+  }
+
+  visit(start: number, end: number, read: (value: T) => void): void {
+    function walk(node: Branch<T>, at: number, size: number): void {
+      if (size === 1) { read(node.value!); return; }
+      const half = size / 2, mid = at + half;
+      if (node.low && start < mid) walk(node.low, at, half);
+      if (node.high && end > mid) walk(node.high, mid, half);
+    }
+    if (this.root && start < this.size && start < end) walk(this.root, 0, this.size);
+  }
 }
 
-interface Window<T, R> {
+interface Posting<T, R> {
+  through: number;
+  queries: number;
+  groups: Map<Gate<T, R> | undefined, Group<T, R>>;
+  active: LiveRange<Group<T, R>>;
+  waiting: LiveRange<Query<T, R>>;
+}
+
+interface Group<T, R> {
+  owner: Posting<T, R>;
+  slot: number;
+  firstQuery: number;
+  gate?: Gate<T, R>;
+  entries: T[];
+  positions: number[];
+}
+
+interface Query<T, R> {
+  owner: Posting<T, R>;
+  slot: number;
+  groups: number;
+  through: number;
+  turn: number;
+  remaining: number;
+  gate?: Gate<T, R>;
   fixed: T;
   relation: R;
   onLeft: boolean;
-  posting: T[];
-  limit: number;
 }
 
-type Block<T, R> = RetainedDemand<Window<T, R>[]>;
+interface Life {
+  since: number;
+  until: number;
+  drain: number;
+  prior?: Life;
+}
 
-/** Apply signed incidence to the existing typed posting, before visiting
- * individual partners. A dependency is shared by its projection pair across
- * both directions, all turns and all applicable rules. */
+interface Incidence<T, R> {
+  groups?: Group<T, R>[];
+  queries?: Set<Query<T, R>>;
+  life?: Life;
+  order?: Order;
+  origins?: Map<Posting<T, R>, { onLeft: boolean; widths: number[]; turns: number[] }>;
+}
+
+interface Order { first: number; slot: number }
+
+function earlier(order: Order, first: number, slot: number): void {
+  if (first < order.first || first === order.first && slot < order.slot) {
+    order.first = first;
+    order.slot = slot;
+  }
+}
+
+type Gate<T, R> = RetainedDemand<Incidence<T, R>>;
+
+const always: Life = { since: 0, until: Infinity, drain: Infinity };
+
+/** A query was delivered either immediately or at an earlier drain
+ * with both gates open. The native chart only adds support. Withdrawals
+ * add one interval per transition, never a delivered-pair table. */
+function issued(a: Life, b: Life, turn: number, lastDrain: number): boolean {
+  for (;;) {
+    const since = Math.max(a.since, b.since);
+    if (since <= turn && turn <= Math.min(a.until, b.until) ||
+        Math.max(since, turn) <= Math.min(lastDrain, a.drain, b.drain)) return true;
+    if (a.since > b.since) {
+      if (!a.prior || a.prior.until < turn) return false;
+      a = a.prior;
+    } else {
+      if (!b.prior || b.prior.until < turn) return false;
+      b = b.prior;
+    }
+  }
+}
+
+function prefix(positions: number[], through: number): number {
+  let lo = 0, hi = positions.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (positions[mid] <= through) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** Only retraction can bring back a conjunction with no pending
+ * request from its first live interval. Locate its first incidence on
+ * either side from the original widths, without keeping old pairs. */
+function origin<T, R>(fixed: Gate<T, R>, neighbor: Gate<T, R>, onLeft: boolean, order: Order): void {
+  const postings = fixed.payload.origins;
+  if (!postings) return;
+  for (const [posting, events] of postings) {
+    if (events.turns[0] > order.first) break;
+    if (events.onLeft !== onLeft) continue;
+    const group = posting.groups.get(neighbor);
+    if (!group) continue;
+    const i = prefix(events.widths, group.slot);
+    if (i < events.turns.length) earlier(order, events.turns[i], group.slot);
+  }
+}
+
+/** Keep one snapshot per fixed occurrence and one group per projected
+ * neighbor. Only the later opening endpoint joins the two live ranges. */
 export class DaughterDemand<T extends { readonly sign?: HpsgSign }, R> {
-  private readonly starts = new WeakMap<T[], Posting<T>>();
-  private readonly ends = new WeakMap<T[], Posting<T>>();
-  private readonly single = new Map<object, Block<T, R>>();
-  private readonly joint = new Map<object, Map<object, Block<T, R>>>();
-  private readonly ready = new Set<Block<T, R>>();
-  private readonly dependencies = new RetainedDependencies<Window<T, R>[]>(
-    h => this.ready.add(h), h => this.ready.delete(h)
+  private readonly starts = new WeakMap<T[], Posting<T, R>>();
+  private readonly ends = new WeakMap<T[], Posting<T, R>>();
+  private readonly single = new Map<object, Gate<T, R>>();
+  private readonly lexical = new Map<Gate<T, R>, Map<Gate<T, R>, Gate<T, R>>>();
+  private readonly ready = new Set<Gate<T, R>>();
+  private readonly leaves = new Set<Gate<T, R>>();
+  private turn = 0;
+  private lastDrain = 0;
+  private readonly dependencies = new RetainedDependencies<Incidence<T, R>>(
+    h => this.update(h, true), h => this.update(h, false)
   );
 
   constructor(private readonly factors: DaughterFactors) {}
 
-  private block(a: object | undefined, b: object | undefined): Block<T, R> | undefined {
-    if (!a && !b) return;
-    if (!a || !b || a === b) {
-      const key = a ?? b!;
-      let handle = this.single.get(key);
-      if (!handle) this.single.set(key, handle = this.dependencies.retain([], [key]));
-      return handle;
+  private update(handle: Gate<T, R>, live: boolean): void {
+    const p = handle.payload;
+    if (live) {
+      this.ready.add(handle);
+      p.life = { since: ++this.turn, until: Infinity, drain: Infinity, prior: p.life };
+    } else {
+      this.ready.delete(handle);
+      p.life!.until = this.turn;
+      p.life!.drain = this.lastDrain;
     }
-    let row = this.joint.get(a);
-    if (!row) this.joint.set(a, row = new Map());
-    let handle = row.get(b);
-    if (!handle) row.set(b, handle = this.dependencies.retain([], [a, b]));
+    if (p.groups) for (const g of p.groups) g.owner.active.set(g.slot, live ? g : undefined);
+    if (p.queries) for (const q of p.queries) q.owner.waiting.set(q.slot, live ? q : undefined);
+  }
+
+  private gate(key?: object): Gate<T, R> | undefined {
+    if (!key) return;
+    let handle = this.single.get(key);
+    if (!handle) this.single.set(key, handle = this.dependencies.retain({}, [key]));
+    return handle;
+  }
+
+  // Only an actual lexical span can itself depend on two endpoints.
+  private block(a: object | undefined, b: object | undefined): Gate<T, R> | undefined {
+    const first = this.gate(a ?? b);
+    if (!first) return;
+    if (!a || !b || a === b) {
+      first.payload.order ??= { first: ++this.turn, slot: 0 };
+      return first;
+    }
+    const second = this.gate(b)!;
+    let row = this.lexical.get(first);
+    if (!row) this.lexical.set(first, row = new Map());
+    let handle = row.get(second);
+    if (!handle) row.set(second, handle = this.dependencies.retain({ order: { first: ++this.turn, slot: 0 } }, [a, b]));
     return handle;
   }
 
   select(fixed: T, sign: HpsgSign, relation: R, onLeft: boolean, entries: T[], deliver: (group: T[]) => void): void {
     const fixedTerms = this.factors.project(sign);
-    const key = onLeft ? fixedTerms?.right : fixedTerms?.left;
+    const gate = this.gate(onLeft ? fixedTerms?.right : fixedTerms?.left);
     const postings = onLeft ? this.ends : this.starts;
     let posting = postings.get(entries);
-    if (!posting) postings.set(entries, posting = { through: 0, groups: new Map() });
+    if (!posting) postings.set(entries, posting = { through: 0, queries: 0, groups: new Map(),
+      active: new LiveRange(), waiting: new LiveRange() });
     while (posting.through < entries.length) {
       const entry = entries[posting.through++], other = entry.sign;
       if (!other) continue;
       const terms = this.factors.project(other);
       const term = onLeft ? terms?.left : terms?.right;
-      const group = posting.groups.get(term);
-      if (group) group.push(entry);
-      else posting.groups.set(term, [entry]);
+      const neighbor = this.gate(term);
+      let group = posting.groups.get(neighbor);
+      if (!group) {
+        group = { owner: posting, slot: posting.groups.size, firstQuery: posting.queries,
+          gate: neighbor, entries: [], positions: [] };
+        posting.groups.set(neighbor, group);
+        if (neighbor) (neighbor.payload.groups ??= []).push(group);
+        if (!neighbor || neighbor.live) posting.active.set(group.slot, group);
+      }
+      group.entries.push(entry);
+      group.positions.push(posting.through);
     }
-    for (const [term, group] of posting.groups) {
-      const block = onLeft ? this.block(term, key) : this.block(key, term);
-      if (!block || block.live) deliver(group);
-      else block.payload.push({ fixed, relation, onLeft, posting: group, limit: group.length });
+    const groups = posting.groups.size, turn = ++this.turn;
+    if (gate && groups) {
+      const starts = gate.payload.origins ??= new Map();
+      let events = starts.get(posting);
+      if (!events) starts.set(posting, events = { onLeft, widths: [], turns: [] });
+      if (events.widths[events.widths.length - 1] !== groups) {
+        events.widths.push(groups);
+        events.turns.push(turn);
+      }
     }
+    let remaining = groups;
+    if (!gate || gate.live) posting.active.visit(0, groups, group => {
+      remaining--;
+      const single = !gate || !group.gate || gate === group.gate ? gate ?? group.gate : undefined;
+      if (single) single.payload.order ??= { first: turn, slot: group.slot };
+      deliver(group.entries);
+    });
+    if (!remaining) return;
+    const query = { owner: posting, slot: posting.queries++, groups, through: posting.through,
+      turn, remaining, gate, fixed, relation, onLeft };
+    if (gate) (gate.payload.queries ??= new Set()).add(query);
+    if (!gate || gate.live) posting.waiting.set(query.slot, query);
   }
-
-  private readonly leaves = new Set<Block<T, R>>();
 
   /** The staged grammar consumes the same lexical operands. A leaf
    * cutting a signed argument needs the same support as an adjacent
@@ -115,15 +287,52 @@ export class DaughterDemand<T extends { readonly sign?: HpsgSign }, R> {
 
   drain(visit: (fixed: T, relation: R, onLeft: boolean, entries: T[], limit: number) => void): boolean {
     let admitted = false;
+    const previous = this.lastDrain;
+    this.lastDrain = ++this.turn;
     for (const handle of this.ready) {
       if (this.leaves.delete(handle)) admitted = true;
       this.ready.delete(handle);
-      const pending = handle.payload;
-      for (let i = 0; i < pending.length; i++) {
-        const w = pending[i];
-        visit(w.fixed, w.relation, w.onLeft, w.posting, w.limit);
+      const { groups, queries, life } = handle.payload;
+      if (!groups && !queries?.size) continue;
+      // Preserve FIFO between distinct obligations, then between their
+      // requests. Only live answers enter this temporary ordering index.
+      const left = new Map<Gate<T, R>, Order>(), right = new Map<Gate<T, R>, Order>();
+      const hits: { q: Query<T, R>; g: Group<T, R>; order: Order }[] = [];
+      const join = (q: Query<T, R>, g: Group<T, R>) => {
+        if (issued(q.gate?.payload.life ?? always, g.gate?.payload.life ?? always, q.turn, previous)) return;
+        const a = q.onLeft ? g.gate : q.gate, b = q.onLeft ? q.gate : g.gate;
+        const pair = a && b && a !== b;
+        const other = pair ? (a === handle ? b! : a!) : handle;
+        const side = pair && a !== handle ? right : left;
+        let order = side.get(other);
+        if (!order) {
+          const leaf = pair ? this.lexical.get(a!)?.get(b!) : handle;
+          order = leaf?.payload.order ?? { first: Infinity, slot: 0 };
+          if (pair && life!.prior) {
+            origin(a!, b!, false, order);
+            origin(b!, a!, true, order);
+          }
+          if (!pair) handle.payload.order = order;
+          side.set(other, order);
+        }
+        earlier(order, q.turn, g.slot);
+        hits.push({ q, g, order });
+      };
+      if (groups) for (const g of groups) g.owner.waiting.visit(g.firstQuery, g.owner.queries, q => {
+        if (!q.gate || q.gate.payload.life!.since <= life!.since) join(q, g);
+      });
+      if (queries) for (const q of queries) q.owner.active.visit(0, q.groups, g => {
+        if (!g.gate || g.gate.payload.life!.since < life!.since) join(q, g);
+      });
+      hits.sort((a, b) => a.order.first - b.order.first || a.order.slot - b.order.slot ||
+        a.q.turn - b.q.turn || a.g.slot - b.g.slot);
+      for (const { q, g } of hits) {
+        if (!--q.remaining) {
+          q.owner.waiting.set(q.slot);
+          q.gate?.payload.queries!.delete(q);
+        }
+        visit(q.fixed, q.relation, q.onLeft, g.entries, prefix(g.positions, q.through));
       }
-      pending.length = 0;
     }
     return admitted;
   }

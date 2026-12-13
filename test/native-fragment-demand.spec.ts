@@ -1,0 +1,202 @@
+import { expect, it } from "vitest";
+import { NativePostingOrder } from "../src/hpsg/native-demand";
+import { constraintForest } from "../src/hpsg/constraint-forest";
+import { emptySynsem, type HpsgPhraseRule, type HpsgSign } from "../src/hpsg/signature";
+import { signFeatureStructure } from "../src/hpsg/feature-structure";
+import { compareAgendaOrder, pairAgendaOrder, RELEASE_PHASE, type AgendaOrder, type SignAgendaOrder } from "../src/hpsg/agenda-order";
+
+function sign(start: number, end: number, amount: number, score: number): HpsgSign {
+  const synsem = emptySynsem();
+  synsem.head.dose = { value: amount };
+  return {
+    type: "word-sign", span: { start, end }, tokens: [], synsem,
+    fs: signFeatureStructure("word-sign", synsem), score, evidence: [],
+    consumedTokenIndices: Array.from({ length: end - start }, (_, i) => start + i)
+  };
+}
+
+// Separate the wide supported fragment from many shorter readings.
+// A missing lexical span disconnects the first pair of components.
+// With continuous lexical coverage it is the actual production that
+// excludes the cross-boundary combination.
+it.each([false, true])("demands the longest supported fragment first (gap %s)", gap => {
+  const left = gap ? 4 : 3, limit = left + 2;
+  const leaves = [sign(0, 1, 1, 1), sign(1, 2, 2, 1), sign(2, 3, 3, 1)];
+  for (let i = 0; i < 4; i++) {
+    leaves.push(sign(left, left + 1, 100 * (i + 1), 1), sign(left + 1, limit, i + 1, 1));
+  }
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (let index = 0; index < leaves.length; index++) {
+    const event = { kind: "lexical" as const, index };
+    orders.set(leaves[index], { created: event, first: event });
+  }
+  const pairs: string[] = [];
+  const rule: HpsgPhraseRule<object> = {
+    id: "test.hpsg.fragment-order",
+    restricted: {
+      nativeConstraintEdges: () => true,
+      ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
+      classify: () => ({ key: "leaf" }),
+      compose: (_context, _left, _right, start, split, end) => {
+        if (start === left && end === limit || start === 0 && split === end - 1 && end <= 3)
+          return { key: "group" };
+      }
+    },
+    combine(_context, a, b) {
+      const amount = a.synsem.head.dose!.value! + b.synsem.head.dose!.value!;
+      pairs.push(a.span.start + "/" + b.span.end + "/" + amount);
+      return sign(a.span.start, b.span.end, amount, a.score + b.score);
+    }
+  };
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+    leaves, limit, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders, true);
+  forest.selectComplete(() => { throw new Error("Unexpected complete reading"); }, () => false);
+  let selected = 0;
+  forest.selectFragments(upper => selected > upper, (values, i) => {
+    selected = Math.max(selected, values[i].consumedTokenIndices.length);
+  });
+  expect(selected).toBe(3);
+  expect(pairs).toEqual(["0/2/3", "0/3/6"]);
+  expect(forest.stats.skippedFragmentKeys).toBeGreaterThan(0);
+  forest.all();
+  expect(pairs).toHaveLength(18);
+  expect(new Set(pairs).size).toBe(18);
+});
+
+it.each(["declined", "absent", "continuation"])("reuses immutable daughters after %s", mode => {
+  const leaves = [sign(0, 1, 1, 1), sign(1, 2, 2, 1)];
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (const [index, value] of leaves.entries()) {
+    const event = { kind: "lexical" as const, index };
+    orders.set(value, { created: event, first: event });
+  }
+  let calls = 0, witnesses = 0;
+  const rule: HpsgPhraseRule<object> = {
+    id: "test.hpsg.immutable-rank",
+    restricted: {
+      nativeConstraintEdges: () => true,
+      stableDaughters: () => true,
+      prepareContinuation: () => mode === "continuation" ? () => false : undefined,
+      ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
+      classify: () => ({ key: "word" }),
+      compose: () => ({ key: "group" })
+    },
+    combine() {
+      calls++;
+      if (mode !== "absent") return sign(0, 2, 3, 2);
+    }
+  };
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+    leaves, 2, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders, true,
+    undefined, undefined, undefined, mode === "continuation" ? undefined :
+      { features: 1, ownedSource: 2, scope: { bodyEnd: 2, complete: 2 } });
+  const complete: HpsgSign[] = [];
+  forest.selectComplete(value => complete.push(value), () => false, undefined, () => {
+    witnesses++;
+    return false;
+  });
+  expect(witnesses).toBe(mode === "declined" ? 1 : 0);
+  expect(complete).toHaveLength(mode === "declined" ? 1 : 0);
+  forest.all();
+  expect(forest.output).toHaveLength(mode === "absent" ? 0 : 1);
+  expect(calls).toBe(1);
+  expect(forest.stats.constructivePairs).toBe(1);
+});
+
+it("orders each live posting prefix across late lexical and phrase arrivals", () => {
+  const lexical: AgendaOrder[] = [2, 0, 3, 1].map(index => ({ kind: "lexical", index }));
+  const release: AgendaOrder = { kind: "phrase", owner: lexical[0], partner: lexical[1],
+    phase: RELEASE_PHASE, serial: 0, rule: 0 };
+  const first = pairAgendaOrder(lexical[1], lexical[2], 2);
+  const last = pairAgendaOrder(lexical[2], release, 1);
+  const rows = [last, lexical[1], first, lexical[3], release, lexical[0], lexical[2],
+    pairAgendaOrder(first, release, 0), pairAgendaOrder(first, last, 3)];
+  const index = new NativePostingOrder<AgendaOrder>(event => event);
+  for (const fixed of rows) for (const left of [false, true]) {
+    const pair = (neighbor: AgendaOrder) => left ? pairAgendaOrder(neighbor, fixed, 0) : pairAgendaOrder(fixed, neighbor, 0);
+    for (const through of [1, 3, 2, 7, 5, rows.length]) {
+      const seen: AgendaOrder[] = [];
+      index.visit(fixed, rows, through, (group, from, end) => {
+        const ordered = group.slice(from, end).map(pair);
+        for (let i = 1; i < ordered.length; i++) expect(compareAgendaOrder(ordered[i - 1], ordered[i])).toBeLessThanOrEqual(0);
+        seen.push(...ordered);
+      });
+      expect(seen.sort(compareAgendaOrder)).toEqual(rows.slice(0, through).map(pair).sort(compareAgendaOrder));
+    }
+  }
+});
+
+it.each([1, 2, 4, 8, 16, 32])("queues only demanded live pairing heads at width %i", width => {
+  const leaves: HpsgSign[] = [];
+  for (let i = 1; i <= width; i++) leaves.push(sign(0, 1, 100 * i, 1));
+  leaves.push(sign(1, 2, 0, 1));
+  for (let i = 1; i <= width; i++) leaves.push(sign(2, 3, i, 1));
+  leaves.push(sign(3, 4, 0, 1));
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (const [index, value] of leaves.entries()) {
+    const event = { kind: "lexical" as const, index };
+    orders.set(value, { created: event, first: event });
+  }
+  const rule: HpsgPhraseRule<object> = {
+    id: "test.hpsg.ordered-pairing",
+    restricted: {
+      nativeConstraintEdges: () => true,
+      ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
+      classify: () => ({ key: "word" }),
+      compose: (_context, _l, _r, start, split, end) => {
+        if (start === 0 && split === 1 && end === 2 || start === 2 && split === 3 && end === 4 ||
+            start === 0 && split === 2 && end === 4) return { key: "group" };
+      }
+    },
+    combine(_context, a, b) {
+      return sign(a.span.start, b.span.end, a.synsem.head.dose!.value! + b.synsem.head.dose!.value!, a.score + b.score);
+    }
+  };
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+    leaves, 4, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders, true);
+  const seen: HpsgSign[] = [];
+  forest.selectComplete(s => seen.push(s), b => !!seen.length && seen[0].score === b.score &&
+    compareAgendaOrder(orders.get(seen[0])!.first, b.first) <= 0);
+  expect(seen).toHaveLength(1);
+  expect(seen[0].synsem.head.dose!.value).toBe(101);
+  expect(forest.stats.queuedConstructions).toBeLessThanOrEqual(3 * width + 1);
+  if (width <= 4) {
+    forest.all();
+    const combinations = forest.output.filter(sign => sign.consumedTokenIndices.length === 4);
+    expect(new Set(combinations.map(sign => sign.synsem.head.dose!.value)).size).toBe(width * width);
+    expect(forest.stats.constructivePairs).toBe(2 * width + width * width);
+  }
+});
+
+it("extends active support without admitting unrelated lexical fragments", () => {
+  const leaves = [sign(0, 1, 10, 1), sign(1, 3, 20, 1), sign(1, 2, 5, 1)];
+  for (let i = 0; i < 90; i++) leaves.push(sign(1, 2, 100 + i, 1));
+  const orders = new WeakMap<HpsgSign, SignAgendaOrder>();
+  for (const [index, value] of leaves.entries()) {
+    const event = { kind: "lexical" as const, index };
+    orders.set(value, { created: event, first: event });
+  }
+  const rule: HpsgPhraseRule<object> = {
+    id: "test.hpsg.partial-support",
+    restricted: {
+      nativeConstraintEdges: () => true,
+      daughterRoles: active => active.key === "isolated" ? { left: 0, right: 0 } : { left: 1, right: 1 },
+      ranking: { memberFeatures: () => 1, memberCount: () => 1, scoreIncrement: 0, evidenceIncrement: 0 },
+      classify: (_context, leaf) => ({ key: leaf.synsem.head.dose!.value! >= 100 ? "isolated" : "active" }),
+      compose: () => ({ key: "group" })
+    },
+    combine(_context, a, b) {
+      if (b.span.end === 3) return;
+      return sign(a.span.start, b.span.end, a.synsem.head.dose!.value! + b.synsem.head.dose!.value!, a.score + b.score);
+    }
+  };
+  const forest = constraintForest({}, { lexicalRules: [], phraseRules: [rule] }, new Set([rule]),
+    leaves, 3, (_type, _synsem, _tokens, score, _proofs, prior) => score - prior.score, orders, true);
+  forest.selectComplete(() => { throw new Error("Unexpected complete reading"); }, () => false);
+  expect(forest.stats.constructivePairs).toBe(1);
+  forest.all();
+  expect(forest.stats.constructivePairs).toBe(2);
+  expect(forest.stats.fragmentKeys).toBe(2);
+  expect(forest.stats.releasedLeaves).toBe(1);
+  expect(forest.output.map(s => s.synsem.head.dose!.value)).toEqual([15]);
+});

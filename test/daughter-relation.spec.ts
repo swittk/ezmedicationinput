@@ -76,3 +76,26 @@ it("keeps asymmetric transfer and exact second-axis checks for live posting upda
     }
   }
 });
+
+it("uses a selective binding even after a broad or unobserved conjunct", () => {
+  for (const left of [true, false]) for (const n of [2, 4, 8, 16, 32, 64]) {
+    const entries = Array.from({ length: n }, (_, i) => ({ sign: sign(i) }));
+    const value = (s: HpsgSign) => s.span.start;
+    const local = (s: HpsgSign) => value(s) % 3 ? value(s) : undefined;
+    let checks = 0;
+    const index = new DaughterRelationIndex<typeof entries[number]>([{
+      left: local, right: local, admits(a, b) { checks++; return a !== b; }
+    }, {
+      left: value, right: s => value(s) ^ 1, keys(term, _, emit) { emit(term); },
+      admits(a, b) { checks++; return a === b; }
+    }]);
+    for (let i = 0; i < n; i++) {
+      const hits: number[] = [];
+      index.select(sign(i), left, entries, group => {
+        for (const entry of group) hits.push(value(entry.sign));
+      });
+      expect(hits).toEqual([i ^ 1]);
+    }
+    expect(checks).toBeLessThanOrEqual(4 * n);
+  }
+});

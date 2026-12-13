@@ -1073,10 +1073,11 @@ function retainsCadence(s: HpsgSynsem, point: HpsgSign, root: HpsgSign): boolean
  * In particular the recipient of a preparation and the scope of an adjunct
  * are still resolved by the native cross-head productions. */
 export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Daughters, limit = context.limit,
-  localProcedure = false, calendarComplement = false) {
+  localProcedure = false, calendarComplement = false, linkRule?: HpsgPhraseRule<HpsgClauseContext>) {
   const { tokens } = context, prefix = limit < context.limit;
   const selected: { start: number; end: number; origin: AdviceFrame; timed?: HpsgSign[];
-    choice?: ReturnType<typeof selectedEventCoordination>; conjunction?: HpsgSign; cadence?: HpsgSign; indication?: HpsgSign }[] = [];
+    link?: HpsgSign; choice?: ReturnType<typeof selectedEventCoordination>; conjunction?: HpsgSign;
+    cadence?: HpsgSign; indication?: HpsgSign }[] = [];
   let conjunction: HpsgSign | undefined;
   let terminal = false, explicit = false;
   let calendar: ReturnType<typeof directivePositions>;
@@ -1125,8 +1126,13 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
         }
       }
     }
+    // A selected administration Method can discharge a preparation
+    // without a temporal modifier. The complete mother must still
+    // bind that exact amount and the two ends of the signed link.
     if (conjunction && !origin.args.some(arg => arg.role === AdviceArgumentRole.Time ||
-        prefix && arg.role === AdviceArgumentRole.Site && arg.relation && arg.span)) return;
+        prefix && arg.role === AdviceArgumentRole.Site && arg.relation && arg.span) &&
+        (prefix || origin.args.length || !starts[start]?.some(({ sign }) => sign?.synsem.head.method &&
+          selectedActionOwnsMethod(origin, sign.synsem.head.method)))) return;
     selected.push({ start, end: calendar?.members[0].end ?? indication?.span.end ?? cadence?.span.end ?? end,
       origin, choice, conjunction, cadence, indication });
     conjunction = undefined;
@@ -1157,6 +1163,8 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
       if (conjunction || sign.type !== "connector-sign" || links?.length !== 1 || links[0].kind !== AdviceRelation.Then ||
           next && next !== sign.span.end) return;
       if (links[0].implicit) explicit = false;
+      if (!sign.synsem.cont.coordinationMarker && starts[end]?.length === 1)
+        selected[selected.length - 1].link = sign;
       next = sign.span.end;
       if (next === limit) {
         if (!links[0].implicit || sign.synsem.cont.coordinationMarker || starts[end]?.length !== 1) return;
@@ -1269,7 +1277,63 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
     }
   }
   for (const marker of markers.values()) (deferred ??= new Set()).add(marker);
+  // Each selected origin has its own strictly increasing right extent.
+  // A distributed member can repeat an origin in a new scope only.
+  const indices = new Map<AdviceFrame, number>();
+  const unrestrictedEnd = new Int32Array(limit + 1);
+  let boundary = 0;
+  for (let i = 0; i < selected.length; i++) {
+    const member = selected[i];
+    if (indices.has(member.origin)) return;
+    indices.set(member.origin, i);
+    unrestrictedEnd.fill(member.start, boundary, member.start);
+    unrestrictedEnd.fill(member.timed ? member.start : member.end, member.start, member.end);
+    boundary = member.end;
+  }
+  unrestrictedEnd.fill(limit, boundary);
+
+  function bound(s: HpsgSynsem, index: number, action: AdviceFrame): boolean {
+    const binding = s.head.dose?.actionBinding, marker = selected[index].conjunction!.synsem.cont.coordinationMarker!.sourceRange!;
+    return !!binding?.preparation && binding.administration === action && !!s.head.method &&
+      selectedActionOwnsMethod(action, s.head.method) &&
+      selectedActionOrigin(binding.frame) === selected[index - 1].origin &&
+      !!s.valence.instructionCoordinations?.some(edge => !edge.implicit && edge.coordination === "conjunction" &&
+        edge.left === binding.frame && edge.right === action && edge.sourceRange.start === marker.start &&
+        edge.sourceRange.end === marker.end);
+  }
+  // Compute components of the signed Action dependencies. An outside
+  // sequence can only see the completed pair, never a partial argument.
+  const groups: { start: number; end: number; index: number; link?: HpsgSign }[] = [];
+  let inactive: Set<HpsgSign> | undefined;
+  if (linkRule && !prefix && !terminal && !deferred && !calendar) {
+    for (let i = 1; i < selected.length; i++) {
+      const first = selected[i - 1], last = selected[i];
+      if (!last.conjunction || first.conjunction || last.origin.args.length ||
+          first.cadence || last.cadence || first.choice || last.choice || first.timed || last.timed) continue;
+      // The completed Method is a named endpoint in bound(). A
+      // coextensive homograph with no such Method cannot discharge
+      // it. Keep partial lexical daughters and genuine Method choices.
+      for (const { sign } of starts[last.start] ?? []) {
+        if (!sign || sign.span.end !== last.end) continue;
+        const method = sign.synsem.head.method;
+        if (!method || !selectedActionOwnsMethod(last.origin, method))
+          (inactive ??= new Set()).add(sign);
+      }
+      lo.fill(first.start, first.end, last.end);
+      hi.fill(last.end, first.end, last.end);
+      const next = groups.length ? groups[groups.length - 1].link?.span.end : 0;
+      if (next === first.start)
+        groups.push({ start: first.start, end: last.end, index: i, link: last.link });
+    }
+  }
+  const pending = deferred ?? inactive;
+  let local: Int32Array | undefined;
+  if (groups.length > 1 && groups[groups.length - 1].end === limit) {
+    local = new Int32Array(limit + 1);
+    for (const g of groups) local.fill(g.end, g.start, g.end);
+  }
   function admits(start: number, end: number): boolean {
+    if (local && end > local[start]) return false;
     if (prepared && start && calendar && start < calendar.members[0].end && end > calendar.members[0].end)
       return false;
     return start >= lo[end] && end <= hi[start];
@@ -1277,10 +1341,19 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
   return {
     final: selected[selected.length - 1], prior: selected[selected.length - 2],
     before: selected[selected.length - 3]?.end,
+    completeProduct: local && linkRule ? (inventory: Daughters, unique: (choices: HpsgSign[]) => HpsgSign | undefined) => {
+      local = undefined;
+      return completeClosedNativeProduct(groups, inventory, (sign, group) => {
+        const s = sign.synsem, actions = s.valence.instructionActions;
+        return !s.nonlocal?.scopeRequirements?.length && !s.cont.utterance && actions?.length === 2 &&
+          selectedActionOrigin(actions[0]) === selected[group.index - 1].origin &&
+          selectedActionOrigin(actions[1]) === selected[group.index].origin && bound(s, group.index, actions[1]);
+      }, unique, (a, b) => linkRule.combine(context, a, b));
+    } : undefined,
     admits,
-    admitsDaughters: deferred ? (left: HpsgSign, right: HpsgSign) =>
-      !deferred.has(left) && !deferred.has(right) : undefined,
-    deferred,
+    admitsDaughters: pending ? (left: HpsgSign, right: HpsgSign) =>
+      !pending.has(left) && !pending.has(right) : undefined,
+    deferred: pending,
     // The final calendar position may take the terminal delimiter
     // either before or after the recipient shares its arguments.
     admitsStaged(start: number, end: number): boolean {
@@ -1288,10 +1361,7 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
         terminalReceiver !== undefined && !!calendar && start >= calendar.members[calendar.members.length - 2].end);
     },
     unrestricted(start: number, end: number): boolean {
-      for (const member of selected) {
-        if (start < member.end && end > member.start && (member.timed || start < member.start || end > member.end)) return false;
-      }
-      return true;
+      return end <= unrestrictedEnd[start];
     },
     owns(root: HpsgSign, count?: number, postposed?: AdviceFrame): boolean {
       if (deferred) for (const bare of deferred)
@@ -1325,9 +1395,8 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
         for (const action of actions) {
           if (action === postposed && cursor === selected.length) continue;
           const origin = selectedActionOrigin(action);
-          let j = prior + 1;
-          while (j <= cursor && j < selected.length && selected[j].origin !== origin) j++;
-          if (j > cursor || j >= selected.length || action.span.start !== origin.span.start) return false;
+          const j = indices.get(origin);
+          if (j === undefined || j <= prior || j > cursor || action.span.start !== origin.span.start) return false;
           const { cadence, indication } = selected[j];
           // Either a complete procedure projects its own recurrence,
           // or an embedded action retains both exact source arguments.
@@ -1354,15 +1423,7 @@ export function selectedDirectiveDomains(context: HpsgClauseContext, starts: Dau
                 a.role === arg.role && a.span?.start === span.start && a.span.end === span.end)) return false;
           }
           const { choice, timed: points, conjunction } = selected[j];
-          if (conjunction) {
-            const binding = s.head.dose?.actionBinding, marker = conjunction.synsem.cont.coordinationMarker!.sourceRange!;
-            if (!binding?.preparation || binding.administration !== action || !s.head.method ||
-                !selectedActionOwnsMethod(action, s.head.method) ||
-                selectedActionOrigin(binding.frame) !== selected[j - 1].origin ||
-                !s.valence.instructionCoordinations?.some(edge => !edge.implicit && edge.coordination === "conjunction" &&
-                  edge.left === binding.frame && edge.right === action && edge.sourceRange.start === marker.start &&
-                  edge.sourceRange.end === marker.end)) return false;
-          }
+          if (conjunction && !bound(s, j, action)) return false;
           if (choice && !choice.owns(s, action)) return false;
           if (local && (s.head.dose?.actionBinding?.argument !== members?.[0].synsem.head.dose?.actionBinding?.argument ||
               !s.head.schedule?.sourceRanges?.some(r =>

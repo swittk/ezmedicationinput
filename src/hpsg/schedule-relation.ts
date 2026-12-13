@@ -1,3 +1,5 @@
+import { EventTiming } from "../types";
+import { DOSE_TARGET_EVENT_MEMBERS } from "./lexical-classes";
 import type { HpsgDaughterRelation, HpsgSign } from "./signature";
 import type { HpsgClauseContext } from "./rule-context";
 import { isNativeUnificationContext } from "./native-unification-context";
@@ -36,6 +38,61 @@ export function scheduleDaughterRelation(context: HpsgClauseContext): HpsgDaught
     admits(left, right) {
       const a = left as number, b = right as number;
       return !((a >> fields & b | b >> fields & a) & mask);
+    }
+  };
+}
+
+/** Two unowned positions can share one schedule only if both
+ * displacements agree. Their unresolved connectors also compete for
+ * one slot. Keep head selection, clock refinement and daypart
+ * specialization open for the actual selecting construction. */
+export function eventPositionRelation(context: HpsgClauseContext): HpsgDaughterRelation {
+  const marker = {}, unmeasured = {}, open = {};
+  const marked = new Map<number | undefined, { offset?: number }>();
+
+  function project(sign: HpsgSign) {
+    const { head, valence: v, cont, nonlocal } = sign.synsem;
+    const s = head.schedule, link = cont.coordinationMarker;
+    if ((!s?.when?.length && !link) || head.method || head.dose || head.route || v.site ||
+        v.instructionActions?.length || v.instructionDirectives?.length || v.instructionReferences?.length ||
+        v.instructionWithholding?.length || v.instructionCondition || v.instructionConditionAntecedents?.length ||
+        v.prn || v.opaqueInstruction || v.relativeInterval || v.patientInstruction || v.instructions?.length ||
+        cont.guard || cont.condition || cont.clinicalAdjunct || cont.regimenAdjustment ||
+        cont.siteRelativeMarker || cont.sitePredicate || cont.siteRestriction || nonlocal?.scopeRequirements?.length ||
+        v.temporal?.clocks?.length || v.temporal?.constraints?.length || v.temporal?.durations?.length ||
+        v.temporal?.recurrenceRanges?.length) return;
+    if (link && (link.implicit || !link.sourceRange || !(context.tokens[sign.span.start]?.sourceStart <= link.sourceRange.start &&
+        link.sourceRange.start < link.sourceRange.end && link.sourceRange.end <= context.tokens[sign.span.end - 1]?.sourceEnd))) return;
+    for (const e of cont.eventSelections ?? []) {
+      if (e.owner || e.administration || e.condition || e.representation !== "schedule" ||
+          e.daughters.some(d => d.nominal.action || d.nominal.actionSynsem)) return;
+    }
+    if (!s) return link && sign.type === "connector-sign" ? marker : undefined;
+    if (!s.when?.length || s.attachmentClass === "procedure" || s.timeOfDay?.length ||
+        s.activityTiming?.length || s.eventAlternatives?.length || s.offsetMin !== undefined || s.offsetMax !== undefined) return;
+    if (s.when.length === 1 && s.offset === undefined &&
+        (s.when[0] === EventTiming.Night || DOSE_TARGET_EVENT_MEMBERS.has(s.when[0]))) return link ? marker : undefined;
+    if (!link) return s.offset ?? unmeasured;
+    let term = marked.get(s.offset);
+    if (!term) marked.set(s.offset, term = { offset: s.offset });
+    return term;
+  }
+
+  function free(term: object | number) { return term === unmeasured || typeof term === "number"; }
+  function value(term: object | number) {
+    return free(term) ? term : (term as { offset?: number }).offset ?? unmeasured;
+  }
+  return {
+    left: project,
+    right: project,
+    keys(term, left, emit) {
+      // A marker alone can only select the opposite unmarked role.
+      if (term === marker) { emit(left ? marker : open); return; }
+      if (free(term)) emit(left ? open : marker);
+      emit(value(term));
+    },
+    admits(a, b) {
+      return (free(a) || free(b)) && (a === marker || b === marker || value(a) === value(b));
     }
   };
 }

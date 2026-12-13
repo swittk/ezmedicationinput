@@ -4,6 +4,8 @@ import {
   calculateTotalUnits, evaluateMedicationCondition, formatSig, importCanonicalCourse,
   nextDueDoses, parseInstructionActions, parseSig, realizeInstructionGraph, toFhirR5Dosages, toDosageDetails,
   getAdviceLocaleAdapter, registerAdviceLocaleAdapter,
+  getInstructionActionLocaleAdapter, registerInstructionActionLocaleAdapter,
+  withPrimitiveTranslation, type CanonicalInstructionGraph,
   type AdviceFrame, type FhirDosage, type ParseOptions
 } from "../src/index";
 
@@ -1256,5 +1258,133 @@ describe("631776 independent graph conditions and clock windows", () => {
         expect(relation.sourceExtensions?.some(field => field.url === "conditionTiming")).toBe(true);
       }
     }
+  });
+});
+
+describe("Independent time and condition wording on imported actions", () => {
+  const R = AdviceRelation, A = AdviceArgumentRole;
+  const preview = (input: Parameters<typeof formatSig>[0], locale: string) =>
+    formatSig(input, "long", { locale, realizationMode: "normalized" });
+  function inputs(args: AdviceFrame["args"], relations?: CanonicalInstructionGraph["relations"], warning = false) {
+    const action: AdviceFrame = warning ? {
+      force: AdviceForce.Warning, polarity: AdvicePolarity.Negate, span: { start: 0, end: 12 },
+      sourceText: "Do not drive", predicate: { lemma: "drive", display: "Drive", semanticClass: "activity" }, args
+    } : {
+      force: AdviceForce.Sequence, span: { start: 0, end: 0 }, sourceText: "",
+      predicate: { lemma: "call", display: "Call", semanticClass: "counsel" },
+      args: [{ role: A.Object, text: "the clinic", i18n: { en: "the clinic", th: "คลินิก" } }, ...args]
+    };
+    const graph: CanonicalInstructionGraph = { actions: [action], sourceText: "", sourceLocale: "en", relations };
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension(graph)!] };
+    return [importCanonicalCourse(fresh(row)), fresh(row), fresh(toDosageDetails([fresh(row)]))];
+  }
+
+  it.each(["08:00 every other Monday", "15 minutes before 08:00 every other Monday"])(
+    "keeps one complete measured lead for %s", label => {
+      for (const input of inputs([{ role: A.Time, text: label, normalized: "08:00", relation: R.Before,
+        quantity: { value: 15, unit: "min" }, i18n: { en: label } }])) {
+        expect(preview(input, "en")).toMatch(/^Call the clinic 15 minutes before 08:00 every other Monday\.$/iu);
+      }
+    });
+
+  it.each(["dressing change", "the dressing change", "30 minutes after changing the dressing"])(
+    "keeps the complete measured event for %s", label => {
+      const text = "30 minutes after the dressing change";
+      for (const input of inputs([{ role: A.Time, text, relation: R.After,
+        quantity: { value: 30, unit: "min" }, i18n: { en: label } }])) {
+        expect(preview(input, "en")).toBe("Call the clinic " + (label.startsWith("30 ") ? label : text) + ".");
+      }
+    });
+
+  it.each([false, true])("retains both bounds with the offset known %s", known => {
+    const quantity = known ? { value: 15, unit: "min" } : { unit: "min", fieldMetadata: {
+      value: { _valueDecimal: { extension: [{ url: "http://hl7.org/fhir/StructureDefinition/data-absent-reason",
+        valueCode: "unknown" }] } }
+    } };
+    for (const input of inputs([{ role: A.Time, text: "", clockAlternatives: [{ relation: R.After, time: "07:00:00",
+      and: [{ relation: R.Before, time: "09:00:00", quantity }] }] }])) {
+      const before = JSON.stringify(input);
+      const en = preview(input, "en"), th = preview(input, "th");
+      expect(en).toMatch(/after 07:00.*before 09:00/i);
+      expect(th).toMatch(/หลัง.*07:00.*ก่อน.*09:00/);
+      if (known) {
+        expect(en).toContain("15 minutes before");
+        expect(en).not.toMatch(/review/i);
+      } else {
+        expect(en).toMatch(/requires review/i);
+        expect(th).toContain("ต้องตรวจสอบ");
+        expect(en).not.toMatch(/\b0 minutes/);
+      }
+      expect(JSON.stringify(input)).toBe(before);
+    }
+  });
+
+  it.each(["09:00:00.000", "09:00:01"])("compares precise bounds without changing %s", time => {
+    const text = "before 09:00 or after 17:00";
+    for (const input of inputs([{ role: A.Time, text, clockAlternatives: [
+      { relation: R.Before, time }, { relation: R.After, time: "17:00:00" }] }])) {
+      const en = preview(input, "en");
+      expect(en).toContain(text);
+      expect(en.match(/17:00/g)).toHaveLength(time.endsWith(".000") ? 1 : 2);
+      if (time.endsWith("01")) expect(en).toContain(time);
+      const frame = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!.actions[0];
+      expect(frame.args.find(arg => arg.role === A.Time)?.clockAlternatives?.[0].time).toBe(time);
+    }
+  });
+
+  it.each([false, true])("keeps the inline qualifier with a worsening renderer present %s", available => {
+    const adapter = getInstructionActionLocaleAdapter("en");
+    const condition = { role: A.Condition, text: "dizziness" }, inline = "dizziness while standing";
+    try {
+      if (!available) registerInstructionActionLocaleAdapter({ ...adapter, renderConditionWorsening: undefined });
+      for (const input of inputs([{ ...condition, text: "dizziness worsens", relation: R.If, i18n: { en: inline } }],
+        [{ kind: R.If, toActionIndex: 0, text: "if dizziness worsens", condition: { ...condition, aspect: "worsens" } }], true)) {
+        const en = preview(input, "en");
+        expect(en.match(/dizziness while standing/gi)).toHaveLength(1);
+        expect(en.match(/worsens/gi)).toHaveLength(1);
+        expect(en).toMatch(/^Do not drive if /i);
+      }
+    } finally { if (!available) registerInstructionActionLocaleAdapter(adapter); }
+  });
+
+  it.each(["first", "last", "agree", "conflict"])("uses a unanimous supplied display with translation %s", mode => {
+    const display = "Dizziness on standing", th = "เวียนศีรษะขณะยืน";
+    const coding = { system: "urn:clinic:findings", code: "dizzy", display };
+    const translated = (wording: string) => ({ ...coding, _display: withPrimitiveTranslation(undefined, "th", wording) });
+    const codings = [mode === "last" ? coding : translated(th),
+      mode === "first" ? coding : translated(mode === "conflict" ? "เวียนศีรษะ" : th)];
+    for (const input of inputs([], [{ kind: R.If, toActionIndex: 0, condition: { role: A.Condition, text: "", codings } }])) {
+      const graph = importCanonicalCourse(input).stages[0].administrations[0].syntax!.instructionGraph!;
+      expect(graph.relations![0].condition).toMatchObject({ codings: [coding, coding] });
+      expect(preview(input, "th")).toContain(mode === "conflict" ? display : th);
+    }
+  });
+
+  it("uses the registered site cadence provider for a complete literal or retains the source", () => {
+    const locale = "qv", previous = getInstructionActionLocaleAdapter(locale);
+    const cadence = "each clinic day", full = "Do not instill 1 drop in each eye " + cadence;
+    const graph: CanonicalInstructionGraph = { sourceText: full, sourceLocale: "en", actions: [{
+      force: AdviceForce.Warning, polarity: AdvicePolarity.Negate, relation: R.In,
+      predicate: { lemma: "instill", display: "Instill", semanticClass: "administer" },
+      sourceText: full, span: { start: 0, end: full.length }, args: [
+        { role: A.Amount, text: "1 drop", quantity: { value: 1, unit: "drop" }, span: { start: 15, end: 21 } },
+        { role: A.Site, text: "each eye", span: { start: 25, end: 33 } },
+        { role: A.Time, text: cadence, span: { start: full.indexOf(cadence), end: full.length } }
+      ]
+    }] };
+    const seen: string[] = [];
+    try {
+      for (const accepted of [true, false]) {
+        const provider = { ...getInstructionActionLocaleAdapter("en"), locale, directTime(text: string) {
+          seen.push(text);
+          return accepted && text === cadence ? "QV clinic cadence" : undefined;
+        } };
+        registerInstructionActionLocaleAdapter(provider);
+        const wording = realizeInstructionGraph(graph, locale, { preferSourceText: false });
+        expect(wording).toContain(accepted ? "QV clinic cadence" : cadence);
+        expect(wording).not.toMatch(/at (?:QV clinic cadence|each clinic day)/);
+      }
+      expect(seen).toEqual([cadence, cadence]);
+    } finally { registerInstructionActionLocaleAdapter({ ...previous, locale }); }
   });
 });

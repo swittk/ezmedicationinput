@@ -985,20 +985,33 @@ export function symptomOnsetPrnRule(): HpsgLexicalRule<HpsgClauseContext> {
       },
       score: 48 + match.tokens.length
     });
-    (context.clinicalCache.prnLookahead ??= new Map()).set(start, [sign]);
+    recordPrn(context, start, [sign]);
     return [conditionalPrnDaughter(context, sign)];
   });
 }
 
+/** Overlapping indications can own the same token. Replacing a
+ * reading at one start withdraws only that reading's contribution. */
+function recordPrn(context: HpsgClauseContext, start: number, signs: HpsgSign[]): void {
+  const index = context.clinicalCache.prnLookahead ??= { byStart: new Map(), owned: new Map() };
+  function update(rows: HpsgSign[], change: number): void {
+    for (const row of rows) if (row.synsem.valence.prn?.lookupRequests?.length) {
+      for (let i = row.span.start; i < row.span.end; i++) {
+        const count = (index.owned.get(i) ?? 0) + change;
+        if (count) index.owned.set(i, count);
+        else index.owned.delete(i);
+      }
+    }
+  }
+  const prior = index.byStart.get(start);
+  if (prior) update(prior, -1);
+  index.byStart.set(start, signs);
+  update(signs, 1);
+}
+
 /** A selected indication owns its interior before generic opaque advice. */
 export function prnNominalOwnsUnresolvedToken(context: HpsgClauseContext, index: number): boolean {
-  if (!context.clinicalCache.prnLookahead) return false;
-  let owns = false;
-  context.clinicalCache.prnLookahead.forEach(signs => {
-    if (!owns) owns = signs.some(sign => sign.span.start <= index && index < sign.span.end &&
-      Boolean(sign.synsem.valence.prn?.lookupRequests?.length));
-  });
-  return owns;
+  return context.clinicalCache.prnLookahead?.owned.has(index) ?? false;
 }
 
 /** The second marker needs its own registered predicate and a following
@@ -1211,6 +1224,80 @@ function stateBeforeMeasurement(context: HpsgClauseContext, start: number) {
       }
       break;
     }
+  }
+}
+
+/** The selected Boolean phrase already fixes grouping and qualification.
+ * A PRN list has one entry per alternative, with each conjunction inside
+ * its own request. Align the actual finding spans once in source order. */
+function markedReasonSeries(context: HpsgClauseContext, start: number, link: number) {
+  const { tokens, limit, state } = context;
+  if (link + 1 >= limit || coordinationConnectorKind(normalizeTokenLower(tokens[link])) === "unknown" ||
+      resolveActionRelationSurface(normalizeTokenLower(tokens[link + 1])) !== AdviceRelation.If ||
+      start && coordinationConnectorKind(normalizeTokenLower(tokens[start - 1])) !== "unknown") return;
+  for (const whole of intrinsicConditionCandidatesAt(context, start)) {
+    const guard = whole.synsem.valence.instructionCondition, root = guard?.predicate;
+    if (!guard || guard.clinicalGuard || guard.restrictive || guard.alternative || guard.predicateTiming ||
+        guard.relation !== AdviceRelation.If || !guard.clinicalCondition || !root || !("operator" in root) ||
+        root.operator === "not" || !root.span || whole.span.end <= link + 1) continue;
+    const end = whole.span.end;
+    if (start) {
+      if (!indicationEnd(context, end) && !terminalIndicationModifier(context, end)) continue;
+    } else {
+      const head = end < limit && isPunctuation(normalizeTokenLower(tokens[end])) ? end + 1 : end;
+      if (!markedAdministration(context, head)) continue;
+    }
+    const sign = selectedNeedOperand(root);
+    if (!sign) continue;
+    const alternatives = root.operator === "any" ? root.operands : [root];
+    const atoms: ParsedPrnReasonAtom[] = [];
+    let at = start + 1;
+    for (const reason of alternatives) {
+      const joint = "operator" in reason;
+      if (joint && reason.operator !== "all") return;
+      const members = joint ? reason.operands : [reason];
+      const conjuncts: PrnReasonLookupRequest[] = [];
+      let first = -1;
+      for (const member of members) {
+        if (!("role" in member) || member.conceptId || member.quantity || member.measurement || !member.span) return;
+        while (at < end && tokens[at].sourceStart < member.span.start) at++;
+        const from = at;
+        if (first < 0) first = at;
+        while (at < end && tokens[at].sourceEnd <= member.span.end) at++;
+        if (at === from || tokens[from].sourceStart !== member.span.start || tokens[at - 1].sourceEnd !== member.span.end) return;
+        // An unresolved state remains a reason only with its own exact
+        // marked nominal. A command or observation is a different owner.
+        if (!member.coding?.code && !isKnownPrnReasonText(context, member.text)) {
+          if (resolveActionRelationSurface(normalizeTokenLower(tokens[from - 1])) !== AdviceRelation.If ||
+              actionMatchAt(tokens, from, context.options, true, from)) return;
+          for (let i = from + 1; i < at; i++)
+            if (isExplicitPrnClauseLead(tokens, i, state.consumed)) return;
+          if (from === start + 1) {
+            if (at !== link) return;
+          } else {
+            const readings = prnAt(context, from - 1);
+            if (!readings.some(reading => {
+              const prn = reading.synsem.valence.prn;
+              return prn?.conditional && !prn.observedFrequency && !prn.triggerPhase &&
+                prn.lookupRequest?.range?.start === tokens[from].sourceStart &&
+                prn.lookupRequest.range.end === tokens[at - 1].sourceEnd;
+            })) return;
+          }
+        }
+        const atom = parseLocatedPrnAtom(context, tokens.slice(from, at), undefined, { predicative: true });
+        if (!atom || atom.request.isProbe) return;
+        if (joint) conjuncts.push(atom.request);
+        else atoms.push(atom);
+      }
+      if (joint) {
+        if (conjuncts.length < 2) return;
+        const text = state.input.slice(tokens[first].sourceStart, tokens[at - 1].sourceEnd);
+        const atom = createPrnReasonRequest(context, text, tokens.slice(first, at));
+        atom.conjuncts = conjuncts;
+        atoms.push(atom);
+      }
+    }
+    if (at === end && atoms.length) return { end, atoms, operand: { sign, predicate: root, clinicalCondition: guard.clinicalCondition } };
   }
 }
 
@@ -1427,6 +1514,14 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       reasonTokens.push(candidate);
     }
 
+    const series = !operand && !prefixes.length && !observedFrequency && reasonTokens.length &&
+      resolveActionRelationSurface(leadLower) === AdviceRelation.If
+      ? markedReasonSeries(context, start, cursor) : undefined;
+    if (series) for (; cursor < series.end; cursor++) {
+      tokens.push(context.tokens[cursor]);
+      reasonTokens.push(context.tokens[cursor]);
+    }
+
     const signs = [{ tokens, reasonTokens }, ...prefixes].map(({ tokens, reasonTokens }) => {
       const rawReasonText = reasonTokens
         .map((token) => token.original)
@@ -1435,7 +1530,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         .trim();
       const reasonText = rawReasonText.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
       const range = rangeFromTokens(reasonTokens);
-      const reasonAtoms = parsePrnReasonAtoms(context, reasonTokens, {
+      const reasonAtoms = series?.atoms ?? parsePrnReasonAtoms(context, reasonTokens, {
         predicative: hasConditionalReasonLead
       });
       const primaryRequest = reasonAtoms[0]?.request;
@@ -1505,6 +1600,7 @@ function createPrnLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         score: reasonTokens.length ? 10 + reasonTokens.length : 16
       });
     });
+    if (series) prnOperands.set(signs[0], series.operand);
     if (!operand) return signs;
     for (const sign of signs) {
       const need = sign.synsem.valence.prn;
@@ -1573,13 +1669,13 @@ export function prnNominalOwnsOpaqueRange(
 
 /** Share final PRN admission without promoting nominal boundary evidence. */
 export function prnAt(context: HpsgClauseContext, start: number): HpsgSign[] {
-  const cached = context.clinicalCache.prnLookahead?.get(start);
+  const cached = context.clinicalCache.prnLookahead?.byStart.get(start);
   if (cached) return cached;
   const signs = PRN_LEXICAL_RULE.match(context, start);
   // Retain checked denials beside nominal evidence, but do not allocate a
   // result entry for every ordinary token visited by the lexical chart.
   if (signs.length || context.clinicalCache.prnNominalLookahead?.has(start)) {
-    (context.clinicalCache.prnLookahead ??= new Map()).set(start, signs);
+    recordPrn(context, start, signs);
   }
   return signs;
 }

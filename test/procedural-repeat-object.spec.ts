@@ -71,3 +71,33 @@ it("retains a standalone dose when the provider defines one", () => {
     expect(row.asNeeded).toBe(true);
   }
 });
+
+it.each([
+  ["Take 1 tablet now, retake ", "2 tablets of Zorbel", " if needed", true],
+  ["Take 1 tablet now, repeat ", "Zorbel 2 tablets", " PRN for pain", true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "โคริล 2 เม็ด", " ถ้าปวด", true],
+  ["Take 1 tablet now, do not retake ", "Zorbel 2 tablets", " if needed", false],
+  ["Take 1 tablet now, retake ", "2 blood tests", " if needed", false],
+  ["Take 1 tablet now, repeat ", "2 tablets with water", " PRN for pain", false],
+  ["Take 1 tablet now, repeat ", "2 tablets after meals", " if needed", false]
+] as const)("keeps a single registered Object under its indication in %s%s%s", (lead, name, tail, measured) => {
+  const options = { instructionActionMap: { retake }, instructionConceptMap: {
+    [name]: { role: AdviceArgumentRole.Object, code: "clinic-item", display: name }
+  } };
+  for (const dosage of views(lead + name + tail, options)) {
+    const { stages } = importCanonicalCourse(dosage);
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0], graph = row.syntax?.instructionGraph;
+    expect(row.asNeeded).toBeFalsy();
+    expect(graph?.actions[0].args[0]).toMatchObject({ role: "object", text: name, coding: { code: "clinic-item" } });
+    expect(graph?.actions[0].args.some(a => a.role === AdviceArgumentRole.Amount)).toBe(false);
+    expect(nextDueDoses(dosage, q)).toEqual(["2027-01-01T00:00:00+00:00"]);
+    if (measured) {
+      expect(row.unresolvedFollowUpDose).toBe(true);
+      expect(() => calculateTotalUnits({ ...q, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+    } else {
+      expect(row.unresolvedFollowUpDose).toBeUndefined();
+      expect(calculateTotalUnits({ ...q, dosage }).totalUnits).toBe(1);
+    }
+  }
+});

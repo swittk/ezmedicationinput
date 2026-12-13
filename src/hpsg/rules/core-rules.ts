@@ -6,7 +6,7 @@ import { mealPatternValues, mealPatternSign } from "../meal-pattern";
 import { doseUnitIndexAfter, hasPrecedingMedicationAmount, quantityTokenAvailable } from "../quantity-lexicon";
 import type { HpsgSynsem } from "../signature";
 import { getUniqueAdviceRelationByGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface, resolveActionRelationSurfaceByGrammarFeature } from "../../relation-terminology";
-import { licensesAdministrationSite, prepareInstructionCandidates, selectedActionValenceAt, widerResultValence } from "../procedural-context";
+import { licensesAdministrationSite, actionValencesEndingAtHead, selectedActionValenceAt, widerResultValence } from "../procedural-context";
 import { intrinsicActionDirective, preserveSelectedActionOrigin, selectActionArguments } from "../action-binding";
 import type { ActionValenceSelection } from "../action-valence";
 import {
@@ -489,7 +489,7 @@ export function methodLexicalRule(directive?: ActionValenceSelection): HpsgLexic
     // A Time that can select the next directive has not yet
     // chosen it. Supply the same Method for its longer local reading.
     if (initial?.unresolvedCoordinationTail || initial?.terminalMethodManner || initial?.pendingCalendar) {
-      for (const candidate of prepareInstructionCandidates(context).actions) {
+      for (const candidate of actionValencesEndingAtHead(context, token.sourceEnd)) {
         if (candidate === initialValence) continue;
         const facts = intrinsicActionDirective(candidate.frame);
         if (!facts || facts.unresolvedCoordinationTail ||
@@ -971,7 +971,9 @@ function registeredRouteAlias<T>(phrase: string, entries: Readonly<Record<string
 
 /** The selected dose can stop at an independently spelled Route.
  * A route inferred from anatomy does not supply a lexical boundary. */
-export function explicitRouteEnd(context: HpsgClauseContext, start: number, compound: boolean): number | undefined {
+export function explicitRouteEnd(
+  context: HpsgClauseContext, start: number, compound: boolean, required?: RouteCode
+): number | undefined {
   const token = context.tokens[start];
   if (!token) return undefined;
   const lead = normalizeTokenLower(token);
@@ -987,7 +989,7 @@ export function explicitRouteEnd(context: HpsgClauseContext, start: number, comp
           context.clinicalCache.customRoutePrefixes ??= routeAliasPrefixes(custom)))) return undefined;
   }
   for (const sign of routeLexicalRule().match(context, start)) {
-    if (compound && sign.tokens.length === 1) continue;
+    if (compound && sign.tokens.length === 1 || required && sign.synsem.head.route?.code !== required) continue;
     if (!ROUTE_SITE_PREPOSITIONS.has(lead) || sign.evidence[0].configuredRoute ||
         registeredRouteAlias(sign.tokens.map(normalizeTokenLower).join(" "), DEFAULT_ROUTE_SYNONYMS))
       return sign.span.end;
@@ -2184,6 +2186,15 @@ export function doseLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       : undefined;
     const rangedNumber = doseRangeNumberAt(context.tokens, start, context.limit);
     const wordFraction = numerator === undefined ? DOSE_FRACTION_WORDS.get(lower) : undefined;
+    // A mixed count selects one presentation. Its product strength
+    // begins after the complete numeral, including the fraction.
+    if (numerator !== undefined && denominatorLower && DOSE_ADDITIVE_QUANTITY_CONNECTORS.has(denominatorLower)) {
+      const count = plainClinicalNumberAt(context, start, numerator);
+      if (count?.mixed) {
+        const product = countedStrengthPresentation(context, start, count.value, count.numericIndex + 1);
+        if (product) return [product];
+      }
+    }
     // A complete coordinated Duration owns its numeral. Ellipsis needs
     // an independent cardinal. Registered medication units and ambiguous
     // dayparts still have their own dose readings.

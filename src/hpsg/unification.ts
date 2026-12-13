@@ -1135,9 +1135,10 @@ function closesSelectedTemporalCoordination(
       !b.eventAnchors?.length && !b.clocks?.length && !right.valence.prn &&
       events?.length === 1 && events[0].event === EventTiming.Immediate &&
       events[0].selectedScope !== "procedure") return true;
-  if (!(a?.clocks?.length && b?.clocks?.length ||
-        a?.eventAnchors?.length && b?.clocks?.length || a?.clocks?.length && b?.eventAnchors?.length))
-    return false;
+  // Each selected Time must contribute a position. A pair of Events
+  // has the same source and ownership obligations as a pair of Clocks.
+  if (!(a?.clocks?.length || a?.eventAnchors?.length) ||
+      !(b?.clocks?.length || b?.eventAnchors?.length)) return false;
   // A selected Amount after the coordinator starts another administration,
   // even while both Clock daughters are still awaiting an Action owner.
   if (amountFollowsMarker(left, right, range.end)) return false;
@@ -1152,6 +1153,12 @@ function closesSelectedTemporalCoordination(
       value.sourceRange.start === daughter.sourceRange.start && value.sourceRange.end === daughter.sourceRange.end)))
     return false;
   const occurrences = selectedActionOccurrences(actions ?? []);
+  // A schedule Event can supply its selected administering Method
+  // to a direct Event in the same open administration Time.
+  const administration = actions?.length === 1 && left.head.method?.headClass === "administration" &&
+    selectedActionOwnsMethod(actions[0], left.head.method) && eventSelections?.some(event =>
+      event.representation === "schedule" && event.administration && event.owner === actions[0])
+    ? actions[0] : undefined;
   let owner: AdviceFrame | undefined, scope: "administration" | "procedure" | undefined;
   for (let index = 0; index < selected.length; index++) {
     const value = selected[index];
@@ -1182,6 +1189,7 @@ function closesSelectedTemporalCoordination(
           !event.owner && !event.administration && event.representation === "schedule" &&
           event.timing?.anchors?.some(anchor => anchor.event === value.event &&
             anchor.sourceRange === value.sourceRange))) nextScope = "administration";
+    if (!nextOwner && nextScope === "administration" && "event" in value) nextOwner = administration;
     if (nextOwner) {
       nextOwner = occurrences.current(nextOwner);
       if (!nextOwner) return false;
@@ -12087,12 +12095,6 @@ export function combineSigns(
       !sameCoding(ls.valence.site.coding, rs.valence.site.coding) &&
       (fixedSiteOperand(ls) && fixedSiteOperand(rs) && !requiresConditionSelection(ls, rs) ||
        fixedOwnedSite(ls, rs) || fixedOwnedSite(rs, ls)) && canPlanNativeUnification(context)) return undefined;
-  if (ordinary && ls.head.dose && rs.head.dose && !requiresPreparationUse &&
-      !sameOptionalScalar(ls.head.dose.value, rs.head.dose.value) &&
-      !preferredAttachment(ls.head.dose, rs.head.dose) &&
-      !ls.head.dose.actionBinding && !rs.head.dose.actionBinding &&
-      fixedAdministrationOperand(ls) && fixedAdministrationOperand(rs) &&
-      !requiresConditionSelection(ls, rs) && canPlanNativeUnification(context)) return undefined;
   if (ordinary && !requiresPreparationUse &&
       (ls.head.dose && rs.head.method || rs.head.dose && ls.head.method) &&
       fixedAmountOwnerConflict(left, right) && canPlanNativeUnification(context)) return undefined;

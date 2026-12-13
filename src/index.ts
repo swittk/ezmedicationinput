@@ -610,6 +610,28 @@ function* iterateCoordinatedSegmentStates(
   const sourceTokens = selected.map(() => [] as ParserState["tokens"]);
   const utterance = boundaryPlan.selectedHpsgSign!.synsem.cont.utterance!;
   const members = utterance.members, sources = sequenceEvidenceOwners(utterance);
+  // Scope depends on the actual bound frame or Amount, not just the
+  // rendered dose. Read shared projection facts once across all siblings.
+  type Member = (typeof members)[number];
+  const transfers = new Map<object, Member | null>();
+  const recipients = new Map<object, Map<string, string | null>>();
+  function recipientKey(site: NonNullable<Member["synsem"]["valence"]["site"]>) {
+    return JSON.stringify([site.range!.start, site.range!.end, site.coding!.system]);
+  }
+  for (const member of members) {
+    const dose = member.synsem.head.dose, binding = dose?.actionBinding;
+    if (!dose || !binding) continue;
+    if (whole.locativeDaughters) {
+      const prior = transfers.get(binding.frame);
+      transfers.set(binding.frame, prior === undefined || prior === member ? member : null);
+    }
+    const site = member.synsem.valence.site;
+    if (!site?.coding?.code || !site.range) continue;
+    let row = recipients.get(dose);
+    if (!row) recipients.set(dose, row = new Map());
+    const key = recipientKey(site), code = row.get(key);
+    row.set(key, code === undefined || code === site.coding.code ? site.coding.code : null);
+  }
   const authored = members.map((member, index) => member.authored === false ? -1 : index).filter(index => index >= 0);
   // An instruction graph retains the complete utterance for source spans.
   // Distinct selected Amounts belong to separate authored administrations.
@@ -640,8 +662,7 @@ function* iterateCoordinatedSegmentStates(
     // A shared measured transfer already selected its Destination as
     // an argument. Its projected applications only own their Site lookups.
     if (whole.locativeDaughters && selectedDose?.actionBinding?.preparation &&
-        !members.some(other => other !== member &&
-          other.synsem.head.dose?.actionBinding?.frame === selectedDose.actionBinding!.frame))
+        transfers.get(selectedDose.actionBinding.frame) === member)
       state.locativeDaughters = whole.locativeDaughters;
     if (independentAmounts && selectedDose && state.primaryClause.instructionGraph)
       state.primaryClause.instructionGraph.sourceProjectionVerified = false;
@@ -656,12 +677,7 @@ function* iterateCoordinatedSegmentStates(
     // Distinct recipients of one actual bound Amount retain the same authored
     // Site range. Its complete source cannot stand for either individual row.
     if (selectedDose?.actionBinding && selectedSite?.coding?.code && selectedSite.range &&
-        members.some(other => other !== member && other.synsem.head.dose === selectedDose &&
-          other.synsem.valence.site?.range?.start === selectedSite.range!.start &&
-          other.synsem.valence.site?.range?.end === selectedSite.range!.end &&
-          other.synsem.valence.site?.coding?.system === selectedSite.coding!.system &&
-          other.synsem.valence.site?.coding?.code &&
-          other.synsem.valence.site.coding.code !== selectedSite.coding!.code))
+        recipients.get(selectedDose)?.get(recipientKey(selectedSite)) === null)
       for (const clause of state.clauses) clause.sourceProjectionVerified = false;
     if (member.allowance) for (const clause of state.clauses) {
       (clause.schedule ??= {}).sharedCount = member.allowance;

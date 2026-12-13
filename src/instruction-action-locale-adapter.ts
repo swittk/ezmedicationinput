@@ -1,9 +1,9 @@
 import { SNOMED_SYSTEM } from "./snomed";
-import { completeClockWindow } from "./clock-option";
+import { completeClockWindowWording } from "./clock-option";
 import { isElapsedRepeatReference, isReciprocalManner } from "./instruction-concept-terminology";
 import { changeProvider, nativeCallbackFieldsMatch } from "./native-callbacks";
 import { getPrimitiveTranslation } from "./fhir-translations";
-import { EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind,
+import { ALTERNATE_INTERVAL_QUANTITY, EVERY_INTERVAL_TOKENS_DATA, FREQUENCY_ADVERB_UNITS_DATA, LIST_SEPARATORS, coordinationConnectorKind,
   eventRelativeTimeAt, mapIntervalUnit, clinicalDurationAt, elapsedDurationInUnit } from "./hpsg/lexical-classes";
 import { selectedActionSiteRelation } from "./hpsg/action-complements";
 import type { BodySiteFeatureStructure } from "./body-site-grammar";
@@ -569,6 +569,26 @@ function siteRelationActivity(input: InstructionActionRealizationInput): string 
   return joinLocalizedTokens(input.locale, [localizeAdviceRelation(relation, input.locale, profile) ?? relation, input.activity]);
 }
 
+/** An ungoverned product after the Amount names what was measured.
+ * Its lexical role can be Substance or Material. A separate instrument
+ * retains its own governor even when both nouns have the same role. */
+function measuredProductArgument(frame: AdviceFrame): AdviceArgument | undefined {
+  const amount = frame.args[0], noun = frame.args[1];
+  if (amount?.role !== AdviceArgumentRole.Amount || !amount.span || !noun?.span ||
+      noun.relation || noun.span.start < amount.span.end) return;
+  if (noun.role === AdviceArgumentRole.Object || noun.role === AdviceArgumentRole.Theme ||
+      noun.role === AdviceArgumentRole.Substance || noun.role === AdviceArgumentRole.Material) return noun;
+}
+
+function measuredProduct(c: InstructionActionRealizationInput) {
+  const noun = c.amount && measuredProductArgument(c.frame);
+  if (!noun) return;
+  const text = noun.role === AdviceArgumentRole.Object && !noun.coding && !noun.i18n && !noun.components
+    ? noun.text : c.translateArgumentConcept(noun);
+  return { text, context: { ...c, selectedObject: noun,
+    material: noun.role === AdviceArgumentRole.Material ? undefined : c.material } };
+}
+
 /** Keep the selected nominal and its attachment together, independently of Time. */
 function accompanimentContent(
   c: InstructionActionRealizationInput, includeMaterials = false
@@ -941,8 +961,10 @@ function suppliedCadenceQualifier(
   if (start >= limit || !EVERY_INTERVAL_TOKENS_DATA.has(normalizeTokenLower(tokens[start]))) return false;
   if (start + 2 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 1]))) return true;
   if (start + 2 < limit && clinicalDurationAt({ tokens, limit }, start + 1, true)?.end === limit) return true;
-  // Otherwise require the entire registered weekday list.
-  let cursor = start + 1;
+  // The same alternating interval marker can govern a weekday list.
+  const alternate = normalizeTokenLower(tokens[start + 1]) === ALTERNATE_INTERVAL_QUANTITY;
+  if (alternate && start + 3 === limit && mapIntervalUnit(normalizeTokenLower(tokens[start + 2]))) return true;
+  let cursor = start + (alternate ? 2 : 1);
   while (cursor < limit) {
     if (!WEEKDAY_ARGUMENTS.has(normalizeTokenLower(tokens[cursor++]))) return false;
     if (cursor === limit) return true;
@@ -1148,8 +1170,12 @@ function completeAuthoredTime(
       const source = suppliedTimeContext(selected.text, sourceLanguage);
       const duration = clinicalDurationAt(source, 0, true);
       if (!duration || duration.end + 1 >= source.limit || !suppliedTimeDurationMatches(duration, selected.quantity) ||
-          resolveActionRelationSurface(normalizeTokenLower(source.tokens[duration.end])) !== selected.relation ||
-          label.limit <= 1) return requested;
+          resolveActionRelationSurface(normalizeTokenLower(source.tokens[duration.end])) !== selected.relation) return requested;
+      // A translation naming just the same reference cannot displace the
+      // duration and governor selected on the complete source Time.
+      const anchor = selected.text.slice(source.tokens[duration.end + 1].sourceStart, source.tokens[source.limit - 1].sourceEnd);
+      if (referenceHead(anchor, sourceLanguage) === referenceHead(requested.trim(), language)) return selected.text;
+      if (label.limit <= 1) return requested;
       if (language === sourceLanguage) {
         const reference = measuredReferenceWithOtherLabel(selected, language, requested,
           { tokens: label.tokens, measureEnd: duration.end });
@@ -1299,7 +1325,7 @@ function retainedTimeWording(
 export function typedClockWordingCovered(
   options: NonNullable<AdviceArgument["clockAlternatives"]>, label: string, locale: string
 ): boolean {
-  if (!label?.trim() || !options.length || !options.every(completeClockWindow)) return false;
+  if (!label?.trim() || !options.length || !options.every(completeClockWindowWording)) return false;
   if (clockChoicesCoverWording(options, label)) return true;
   const context = suppliedTimeContext(label, locale);
   let cursor = 0;
@@ -1366,7 +1392,7 @@ function clockChoiceWords(
   const words: string[] = [];
   const addBound = (bound: NonNullable<AdviceArgument["clockAlternatives"]>[number]) => {
     const time = bound.time.length === 8 && bound.time.endsWith(":00") ? bound.time.slice(0, 5) : bound.time;
-    if (bound.quantity) words.push(translatedQuantity(bound.quantity, locale));
+    if (bound.quantity) words.push(translatedQuantity(bound.quantity, locale) || review?.unspecified || "");
     words.push(localizeAdviceRelation(bound.relation, locale, "temporal") ?? bound.relation, time);
   };
   for (const option of options) {
@@ -1377,7 +1403,7 @@ function clockChoiceWords(
       words.push(and);
       addBound(limit);
     }
-    if (review && !completeClockWindow(option))
+    if (review && !completeClockWindowWording(option))
       words.push(review.reviewTiming(joinLocalizedTokens(locale, words.splice(start))));
   }
   return joinLocalizedTokens(locale, words);
@@ -1395,7 +1421,7 @@ export function realizeTimeArgument(c: SelectedTimeInput, review?: CourseLanguag
   if (c.selectedTime?.clockAlternatives?.length) {
     if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
     // The graph already localized the incomplete branch for this action.
-    if (c.time && !c.selectedTime.clockAlternatives.every(completeClockWindow)) return c.time;
+    if (c.time && !c.selectedTime.clockAlternatives.every(completeClockWindowWording)) return c.time;
     return clockChoiceWording(c.selectedTime, c.locale, review);
   }
   if (c.selectedTime && isAuthoredMeasuredTime(c.selectedTime)) {
@@ -2033,9 +2059,12 @@ function renderEnglish(realizer: MedicationInstructionActionRealizer, c: Instruc
       return `${c.label}${amount}${manner}${elapsed}${substance}${result}`;
     }
     case "object-amount-material": {
-      const object = siteRelationObject(c);
+      const product = measuredProduct(c);
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}${renderEnglishAccompaniment(c, true)}${time ? ` ${time}` : ""}`;
+      const object = siteRelationObject(c);
+      const nominal = product ? ` ${c.amount} of ${product.text}`
+        : `${object ? ` ${object}` : ""}${c.amount ? ` ${c.amount}` : ""}`;
+      return `${c.label}${nominal}${renderEnglishAccompaniment(product?.context ?? c, true)}${time ? ` ${time}` : ""}`;
     }
     case "prime": {
       const object = c.theme ?? c.container;
@@ -2233,9 +2262,10 @@ function renderThai(realizer: MedicationInstructionActionRealizer, c: Instructio
       return `${c.label}${amount}${manner}${elapsed}${substance}${result}`;
     }
     case "object-amount-material": {
-      const object = siteRelationObject(c);
+      const product = measuredProduct(c);
+      const object = product ? thaiAsciiSeparated(product.text) : siteRelationObject(c);
       const time = realizeTimeArgument(c);
-      return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${renderThaiAccompaniment(c, true)}${time ?? ""}`;
+      return `${c.label}${object ?? ""}${c.amount ? ` ${c.amount}` : ""}${renderThaiAccompaniment(product?.context ?? c, true)}${time ?? ""}`;
     }
     case "prime": {
       const object = c.theme ?? c.container;
@@ -2696,7 +2726,11 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
     return localized ? `${relation}${lead}${localized}` : undefined;
   },
   prefersAuthoredAction(frame, locale, translateArgument) {
+    // The measurement template preserves even an untranslated product
+    // name intact. The surrounding amount and instrument can be localized.
+    const measured = frame.predicate.realizer === "object-amount-material" && measuredProductArgument(frame);
     return frame.args.some(argument => {
+      if (argument === measured) return false;
       if (argument.role !== AdviceArgumentRole.Object && argument.role !== AdviceArgumentRole.Theme) return false;
       if (argument.quantity || localizedValue(argument.i18n, locale)) return false;
       const source = (argument.text ?? argument.normalized ?? "").trim();

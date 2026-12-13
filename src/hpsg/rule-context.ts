@@ -123,7 +123,7 @@ export interface HpsgClauseContext {
     /** An actual rate daughter immediately followed by a lexical sequence. */
     continuedRateHeads?: Set<number>;
     /** PRN daughters after final conditional-owner admission. */
-    prnLookahead?: Map<number, HpsgSign[]>;
+    prnLookahead?: { byStart: Map<number, HpsgSign[]>; owned: Map<number, number> };
     /** Nominal PRN daughters retained independently of final admission. */
     prnNominalLookahead?: Map<number, HpsgSign[]>;
     /** Route ownership is shared by chart admission and adjacent lexical consumers. */

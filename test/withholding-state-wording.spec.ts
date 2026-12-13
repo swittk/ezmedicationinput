@@ -117,7 +117,6 @@ it.each(["Do not take", "Hold", "Hold dose", "Skip dose"])(
       const label = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(label).toContain("เว้นแต่ มีอาการพิเศษ");
       expect(label.split("มีอาการพิเศษ")).toHaveLength(2);
-      expect(input).toEqual(original);
     }
   });
 

@@ -1,6 +1,6 @@
 import { nativeDerivationReader, type NativeDerivation } from "./agenda-derivations";
 import { compareAgendaOrder, pairAgendaOrder, type AgendaOrder, type SignAgendaOrder } from "./agenda-order";
-import { NativeDemandLedger } from "./native-demand";
+import { NativeDemandLedger, NativePostingOrder } from "./native-demand";
 import { DaughterRelationIndex } from "./daughter-relation";
 import type { HpsgDaughterRelation, HpsgActiveConstraint, HpsgGrammar, HpsgMotherAcceptance, HpsgPhraseRule, HpsgSign, HpsgSynsem, HpsgType } from "./signature";
 import { equalSynsemMeaning, NativeRelationAdmissionHash } from "./native-relation-admission";
@@ -42,12 +42,52 @@ interface ConstraintNode {
   omitted?: { score: number; minEvidence: number };
   bound?: { score: number; evidence: number };
 }
+/** Bound a fragment by the largest mother that can still contain it.
+ * A native derivation joins adjacent nonempty spans. Disconnected sets
+ * of endpoints cannot contribute to one another even if their spans
+ * overlap. Work from leaves only, before the full-cover buckets compact. */
+function fragmentComponents(leaves: readonly ConstraintNode[], limit: number) {
+  const parent = new Int32Array(limit + 1).fill(-1);
+  function root(i: number): number {
+    while (parent[i] >= 0) {
+      if (parent[parent[i]] >= 0) parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  }
+  for (const leaf of leaves) {
+    let a = root(leaf.start), b = root(leaf.end);
+    if (a === b) continue;
+    if (parent[a] > parent[b]) { const old = a; a = b; b = old; }
+    parent[a] += parent[b];
+    parent[b] = a;
+  }
+  const low = new Int32Array(limit + 1).fill(limit);
+  const high = new Int32Array(limit + 1);
+  for (let i = 0; i <= limit; i++) {
+    const group = root(i);
+    if (i < low[group]) low[group] = i;
+    high[group] = i;
+  }
+  return {
+    component(node: ConstraintNode) { return root(node.start); },
+    width(node: ConstraintNode) {
+      const group = root(node.start);
+      return high[group] - low[group];
+    }
+  };
+}
+
 interface LiveValue {
   sign: HpsgSign; node: ConstraintNode; live: boolean; slot: number;
   nativePrior?: boolean;
-  retiredAt?: number;
 }
-interface Work { left: LiveValue; right: LiveValue; node: ConstraintNode; order: AgendaOrder }
+interface Cohort {
+  value: LiveValue; rows: LiveValue[]; through: number;
+  onLeft: boolean; onlyNative: boolean;
+}
+interface Cursor extends Cohort { next: number; resumed: boolean }
+interface Work { left: LiveValue; right: LiveValue; node: ConstraintNode; order: AgendaOrder; cursor?: Cursor }
 export interface HpsgUnpackBound {
   ownedSource?: number;
   features: number; maximumFeatures: number; score: number; evidence: number; first: AgendaOrder;
@@ -115,7 +155,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
   const stats = { filteringPairs: 0, nodes: 0, edges: 0, demandedNodes: 0, actualFilteringPairs: 0,
     constructivePairs: 0, accepted: 0, rejected: 0, continuationDeferrals: 0, releasedContinuations: 0, admissionRequests: 0, duplicateRefusals: 0,
     rankEligible: 0, maximumFeatures: 0, skippedRootDomains: 0, queuedConstructions: 0, goalNodes: 0, restarts: 0,
-    resumptions: 0, deferredConstructions: 0, deferredCohorts: 0, deferredCohortUpper: 0, releasedConstructions: 0, releasedLeaves: 0, retainedValuesAtRelease: 0 };
+    fragmentTiers: 0, fragmentKeys: 0, skippedFragmentKeys: 0, resumptions: 0, deferredConstructions: 0, deferredCohorts: 0, deferredCohortUpper: 0, releasedConstructions: 0, releasedLeaves: 0, retainedValuesAtRelease: 0 };
   const meaningHashes = new NativeRelationAdmissionHash();
   const families: ReturnType<typeof buildFamily>[] = [];
 
@@ -127,11 +167,11 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       (start: number, end: number) => end <= bodyEnd || start >= bodyEnd || start === bodyStart;
 
     const relation = relations?.get(rule);
-    const stable = deductions && production.stableDaughters && production.nativeConstraintEdges?.(context)
+    const stable = production.stableDaughters && production.nativeConstraintEdges?.(context)
       ? production.stableDaughters : undefined;
-    let retained = stable ? deductions!.get(rule) : undefined;
-    if (stable && !retained) deductions!.set(rule, retained = { actual: new WeakMap() });
-    const values = retained?.actual;
+    let retained = stable ? deductions?.get(rule) : undefined;
+    if (stable && deductions && !retained) deductions.set(rule, retained = { actual: new WeakMap() });
+    let values = retained?.actual;
     const output: HpsgSign[] = [];
     const features = production.ranking?.memberFeatures(context, envelope?.localRankHeads?.size
       ? native.filter(sign => !envelope.localRankHeads!.has(sign)) : native);
@@ -329,7 +369,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
               visit(proved);
             } else full().selectComplete(visit, dominates, canStop, dominatesCandidate);
           },
-          all() { full().all(); }
+          fragments() { return full().fragments(); }
         };
       }
     }
@@ -341,14 +381,14 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
     // both for mother demand and for the two directions of live delivery.
     const direct = Boolean(prefix && suffix && production.nativeConstraintEdges?.(context));
     const roles = direct ? production.daughterRoles : undefined;
-    const pair = (left: ConstraintNode, right: ConstraintNode) => {
+    const pair = (left: ConstraintNode, right: ConstraintNode, partial = false) => {
       if (roles && !(left.roles!.left & right.roles!.right)) return;
       if (admits && !admits(left.start, right.end) ||
           permitsScope && !permitsScope(left.start, right.end)) return;
       // This domain proved the actual consequent supplies the external
       // modifier. A fragment ending before it cannot select the body.
-      if (scope && left.end === scope.bodyEnd && right.end < scope.complete) return;
-      if (direct && scope && bodyStart !== undefined && left.start === bodyStart && left.end === bodyEnd &&
+      if (!partial && scope && left.end === scope.bodyEnd && right.end < scope.complete) return;
+      if (!partial && direct && scope && bodyStart !== undefined && left.start === bodyStart && left.end === bodyEnd &&
           right.leaf && right.end >= scope.complete && production.admitsSealedRight?.(context, right.leaf) === false) return;
       // Scope, liveness and ranking are re-established on every visit.
       // Only the pure relation on the same two daughter terms is stable.
@@ -366,7 +406,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       // In the certified fixed-recipient domain, an interval between
       // the actual signed boundaries contains precisely those members.
       // A structural proposal with a different count cannot construct.
-      const count = envelope?.memberCount?.(left.start, right.end);
+      const count = partial ? undefined : envelope?.memberCount?.(left.start, right.end);
       if (count !== undefined && production.ranking?.memberCount(active) !== count) return;
       let node = getCell(left.start, right.end, active.key);
       if (!node) {
@@ -376,14 +416,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       const edge: ConstraintEdge = { left, right };
       if (direct) {
         edge.mother = node;
-        // In a mixed pair the native daughter enters once. Until its
-        // activation there is no task for any constructed neighbour.
-        if (left.leaf || !right.leaf) {
-          edge.nextLeft = left.asLeft; left.asLeft = edge;
-        }
-        if (right.leaf || !left.leaf) {
-          edge.nextRight = right.asRight; right.asRight = edge;
-        }
+        // Either operand can arrive first, including an already admitted
+        // complete-domain value next to a newly requested fragment.
+        edge.nextLeft = left.asLeft; left.asLeft = edge;
+        edge.nextRight = right.asRight; right.asRight = edge;
       }
       node.edges.push(edge); stats.edges++;
     };
@@ -396,6 +432,30 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       if (roles) current.roles = operandRoles(current);
       for (const neighbor of byEnd[current.start] ?? []) if (neighbor.id < current.id) pair(neighbor, current);
       for (const neighbor of byStart[current.end] ?? []) if (neighbor.id < current.id) pair(current, neighbor);
+    }
+    // A complete proof skipped every span without an exterior path.
+    // On fragment demand, extend the same incidence graph only at those
+    // spans. Every new pair has a new operand. Already indexed neighbours
+    // need neither a second composition nor another admission.
+    function indexFragments(): void {
+      const first = nodes.length;
+      for (const leaf of leaves) {
+        if (prefix![leaf.start] && suffix![leaf.end]) continue;
+        if (roles) {
+          leaf.roles = operandRoles(leaf);
+          if (!leaf.roles.left && !leaf.roles.right) continue;
+        }
+        for (const prior of byEnd[leaf.start] ?? []) if (prior.id < first) pair(prior, leaf, true);
+        for (const next of byStart[leaf.end] ?? []) if (next.id < first) pair(leaf, next, true);
+        (byStart[leaf.start] ??= []).push(leaf);
+        (byEnd[leaf.end] ??= []).push(leaf);
+      }
+      for (let i = first; i < nodes.length; i++) {
+        const node = nodes[i];
+        if (roles) node.roles = operandRoles(node);
+        for (const prior of byEnd[node.start] ?? []) if (prior.id < i) pair(prior, node, true);
+        for (const next of byStart[node.end] ?? []) if (next.id < i) pair(node, next, true);
+      }
     }
     const originalFeatureBound = (node: ConstraintNode) => production.ranking!.featureBound?.(node.active) ??
       production.ranking!.memberCount(node.active) * features!;
@@ -549,6 +609,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       }
       return node.selection = common;
     }
+    // A node can enter optimal support and later full support. Each
+    // transition visits its packed edges once across all root tiers.
+    let completeSupport: Set<ConstraintNode> | undefined;
     function collectTierNodes(tierRoots: readonly ConstraintNode[], target: Set<ConstraintNode>,
       optimalEdgesOnly: boolean, additional?: ConstraintNode[]): void {
       // When distributed arguments separate source tiers, a higher tier
@@ -557,7 +620,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       if (sharedSources) optimalEdgesOnly = false;
       const pending: ConstraintNode[] = tierRoots.slice();
       // Full dependency closure must revisit previously optimal-only nodes.
-      const seen = optimalEdgesOnly ? target : new Set<ConstraintNode>();
+      const seen = optimalEdgesOnly ? target : (completeSupport ??= new Set<ConstraintNode>());
       while (pending.length) {
         const node = pending.pop()!;
         if (seen.has(node)) continue;
@@ -571,7 +634,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             continue;
           }
           // Demand is the union of all supported contexts. Leave incident
-          // edges intact for other contexts and for unrestricted release.
+          // edges intact for other contexts and for fragment queries.
           if (selection && edge.left.leaf && !edge.right.leaf) {
             const excluded = selection.incompatibleRight(project(edge.left));
             if (excluded && excluded === project(edge.right)) continue;
@@ -595,24 +658,59 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       const order = orders.get(node.leaf!)!.first;
       if (!earliestNative || compareAgendaOrder(order, earliestNative) < 0) earliestNative = order;
     }
-    function execute(initialWanted?: Set<ConstraintNode>) {
-      let wanted: Set<ConstraintNode> | undefined = initialWanted;
-      const queue: Work[] = [], deferredContinuations: Work[] = [];
-      interface Cohort {
-        value: LiveValue; rows: LiveValue[]; through: number; epoch: number;
-        onLeft: boolean; onlyNative: boolean;
+    // A complete reader never needs leaves in a separate component.
+    // Delay classifying components until a disconnected leaf is present.
+    const nativeSpans = direct || projectRootRanks && production.nativeConstraintEdges?.(context) &&
+      leaves.every(n => Number.isInteger(n.start) && Number.isInteger(n.end) &&
+        n.start >= 0 && n.start < n.end && n.end <= limit);
+    const detached = nativeSpans && (!prefix || leaves.some(n => !prefix![n.start] || !suffix![n.end]))
+      ? fragmentComponents(leaves, limit) : undefined;
+    // A direct rank witness and the live agenda ask the same production.
+    // Recheck admission on every hit. The direct reader accepts all mothers,
+    // so only a ranked competition can leave an unmaterialized proposal.
+    let deferredMother: ((consumer: HpsgMotherAcceptance) => HpsgSign | undefined) | undefined;
+    function derive(left: HpsgSign, right: HpsgSign, accept: HpsgMotherAcceptance,
+      pendingAccept?: { called: boolean }) {
+      const table = values && stable?.(left, right) ? values : undefined;
+      let row = table?.get(left);
+      const prior = row?.get(right);
+      if (prior !== undefined) {
+        // Compare before continuation filtering, just as in the production.
+        if (typeof prior === "function") {
+          const result = prior(accept);
+          if (result) row!.set(right, result);
+          return result;
+        }
+        if (!prior || !accept(prior.type, prior.span.start, prior.span.end, prior.synsem,
+            prior.consumedTokenIndices.length, prior.score, prior.evidence.length)) return;
+        return prior;
       }
+      stats.constructivePairs++;
+      const sign = rule.combine(context, left, right, accept);
+      // Only an immutable grammar failure is permanent. A packed proposal
+      // can compete again without rebuilding the utterance or its source graph.
+      const deduction = sign ?? (pendingAccept?.called ? deferredMother : false);
+      deferredMother = undefined;
+      if (table && deduction !== undefined) {
+        if (!row) table.set(left, row = new WeakMap());
+        row.set(right, deduction);
+      }
+      return sign;
+    }
+    function execute(initialWanted?: Set<ConstraintNode>) {
+      const wanted = initialWanted ?? (direct && !closedRoots.length ? new Set<ConstraintNode>() : undefined);
+      const queue: Work[] = [], deferredContinuations: Work[] = [];
       const deferred = new NativeDemandLedger<ConstraintNode, Work, Cohort>();
-      let epoch = 0;
+      let postings: NativePostingOrder<LiveValue> | undefined;
       const actualStarts: (LiveValue[] | undefined)[] = new Array<LiveValue[] | undefined>(spanStride);
       const actualEnds: (LiveValue[] | undefined)[] = new Array<LiveValue[] | undefined>(spanStride);
       // Split only the boundaries at which a constructed daughter requires
       // a native left operand. Keep those daughters available to later leaves,
-      // including leaves admitted during unrestricted diagnostic release.
+      // including leaves requested later by a fragment reader.
       const needsNativeLeft = features !== undefined ? production.needsNativeLeft : undefined;
       interface NativeBoundary { priors: LiveValue[]; followings: LiveValue[] }
       let nativeBoundaries: (NativeBoundary | undefined)[] | undefined;
-      const deferredLeaves: ConstraintNode[] = [];
+      const deferredLeaves = new Set<ConstraintNode>();
       // Native SYNSEM is immutable. Its field hashes can follow the
       // deductions, but live competitors belong to this agenda alone.
       const hashes = retained ? (retained.hashes ??= meaningHashes) : meaningHashes;
@@ -697,7 +795,6 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         }
         return true;
       };
-      let deferredMother: ((consumer: HpsgMotherAcceptance) => HpsgSign | undefined) | undefined;
       Object.assign(accept, { sharedDaughterDemand: true as const,
         deferMother: values ? (resume: typeof deferredMother) => { deferredMother = resume; } : undefined
       });
@@ -712,8 +809,8 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         if (!active) return;
         let node = getCell(left.sign.span.start, right.sign.span.end, active.key);
         if (!node) {
-          // A diagnostic release may reach a partial span outside the
-          // preliminary domain. Keep the check strict everywhere inside it.
+          // Unranked operands can compose on demand. A precomputed
+          // domain must already contain every supported mother.
           if (features !== undefined && (!prefix || prefix[left.sign.span.start] && suffix![right.sign.span.end]))
             throw new Error("Constructive input escaped its declared partial constraint domain");
           node = { id: nodes.length, start: left.sign.span.start, end: right.sign.span.end, active, edges: [] };
@@ -721,28 +818,20 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         }
         schedule(left, right, node);
       }
-      function schedule(left: LiveValue, right: LiveValue, node: ConstraintNode) {
+      let fragmentLimit = limit + 1;
+      function schedule(left: LiveValue, right: LiveValue, node: ConstraintNode, cursor?: Cursor) {
         const order = pairAgendaOrder(orders.get(left.sign)!.created, orders.get(right.sign)!.created, ruleIndex);
-        if (wanted && !wanted.has(node)) {
+        if (wanted && !wanted.has(node) && !(fragmentLimit <= limit && (!direct && (!detached || detached.width(node) >= fragmentLimit)))) {
           deferred.event(node, { left, right, node, order }); stats.deferredConstructions++;
           return;
         }
         if (lastEvent && compareAgendaOrder(order, lastEvent) < 0)
           throw new Error("A deferred construction was offered before its original admission event");
-        push(queue, { left, right, node, order }); stats.queuedConstructions++;
+        push(queue, { left, right, node, order, cursor }); stats.queuedConstructions++;
+        if (cursor?.resumed) { stats.deferredConstructions++; stats.releasedConstructions++; }
       }
-      // Every live span has an actual path of leaves. For adjacent spans,
-      // their union has a complete outside path iff both do: each sibling
-      // supplies the other's missing segment. Keep the compiled incidence
-      // for this entire domain, including during unrestricted release.
-      const domains = direct && prefix![limit]
-        ? new Array<LiveValue[] | undefined>(nodes.length) : undefined;
-      let detachedStarts: (LiveValue[] | undefined)[] | undefined;
-      let detachedEnds: (LiveValue[] | undefined)[] | undefined;
-      // Resolve constraints on the live operands, including partners
-      // outside the compiled incidence graph. No deferred Work or active
-      // product is created for an impossible binding. The pair agenda
-      // orders every surviving construction before rule.combine executes.
+      const domains = direct ? new Array<LiveValue[] | undefined>(nodes.length) : undefined;
+      // The same relation licenses both indexed and unranked inputs.
       const index = relation && new DaughterRelationIndex<LiveValue>(relation);
       function connect(value: LiveValue, entries: LiveValue[], onLeft: boolean,
         mother?: ConstraintNode, onlyNative = false) {
@@ -750,20 +839,29 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         else post(entries);
         function post(group: LiveValue[]) {
           const length = group.length;
-          if (mother && wanted && !wanted.has(mother) && length) {
-            // The relation already admitted this posting as a group. Do not
-            // enumerate alternate concrete partners just to postpone them.
-            deferred.factor(mother, { value, rows: group, through: length, epoch, onLeft, onlyNative });
-            stats.deferredCohorts++;
-            stats.deferredCohortUpper += length;
+          if (!length) return;
+          if (mother) {
+            if (wanted && !wanted.has(mother)) {
+              deferred.factor(mother, { value, rows: group, through: length, onLeft, onlyNative });
+              stats.deferredCohorts++;
+              stats.deferredCohortUpper += length;
+              return;
+            }
+            if (length === 1) {
+              const neighbor = group[0];
+              if (neighbor.live && compatibleNeighbor(value, neighbor, onLeft, onlyNative))
+                schedule(onLeft ? neighbor : value, onLeft ? value : neighbor, mother);
+              return;
+            }
+            publishCohort(mother, { value, rows: group, through: length, onLeft, onlyNative }, false);
             return;
           }
+          // Outside the native edge graph the mother itself is obtained
+          // by composing the actual active constraints.
           for (let i = 0; i < length; i++) {
             const neighbor = group[i];
             if (!neighbor.live || !compatibleNeighbor(value, neighbor, onLeft, onlyNative)) continue;
-            const left = onLeft ? neighbor : value, right = onLeft ? value : neighbor;
-            if (mother) schedule(left, right, mother);
-            else offer(left, right);
+            offer(onLeft ? neighbor : value, onLeft ? value : neighbor);
           }
         }
       }
@@ -771,38 +869,38 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         return !(onlyNative && !neighbor.node.leaf || !onLeft && neighbor.nativePrior && !value.node.leaf);
       }
       function publishDeferred(work: Work): void {
+        if (!work.left.live || !work.right.live) return;
         push(queue, work); stats.queuedConstructions++; stats.releasedConstructions++;
       }
-      function publishCohort(node: ConstraintNode, factor: Cohort): void {
-        const { value, rows, through, onLeft, onlyNative } = factor;
-        for (let i = 0; i < through; i++) {
-          const neighbor = rows[i];
-          // Preserve original queue insertion and ties, including a partner
-          // retired later. The agenda itself handles its present liveness.
-          if (neighbor.retiredAt !== undefined && neighbor.retiredAt <= factor.epoch ||
-              !compatibleNeighbor(value, neighbor, onLeft, onlyNative)) continue;
-          const left = onLeft ? neighbor : value, right = onLeft ? value : neighbor;
-          const order = pairAgendaOrder(orders.get(left.sign)!.created, orders.get(right.sign)!.created, ruleIndex);
-          stats.deferredConstructions++;
-          publishDeferred({ left, right, node, order });
+      // A posting is already licensed by the actual daughter relation.
+      // Queue one head per sorted run. The agenda compares those heads
+      // against every other proof, including newly supported competitors.
+      function publishCohort(node: ConstraintNode, factor: Cohort, resumed = true): void {
+        if (!factor.value.live) return;
+        postings ??= new NativePostingOrder<LiveValue>(v => orders.get(v.sign)!.created);
+        postings.visit(factor.value, factor.rows, factor.through, (rows, next, through) => {
+          advance(node, { value: factor.value, onLeft: factor.onLeft, onlyNative: factor.onlyNative,
+            rows, next, through, resumed });
+        });
+      }
+      function advance(node: ConstraintNode, cursor: Cursor) {
+        const { value, rows, through, onLeft, onlyNative } = cursor;
+        if (!value.live) return;
+        while (cursor.next < through) {
+          const neighbor = rows[cursor.next++];
+          if (!neighbor.live || !compatibleNeighbor(value, neighbor, onLeft, onlyNative)) continue;
+          schedule(onLeft ? neighbor : value, onLeft ? value : neighbor, node, cursor);
+          return;
         }
       }
       function deliver(value: LiveValue, nativePrior: boolean, active: (LiveValue[] | undefined)[]) {
         const node = value.node;
         for (let e = node.asRight; e; e = e.nextRight) {
           if (nativePrior && !e.left.leaf) continue;
-          // All earlier partners are in the active domain. Future partners
-          // can visit this same edge once the native value is present.
-          if (node.leaf && !e.left.leaf) {
-            e.nextLeft = e.left.asLeft; e.left.asLeft = e;
-          }
           const prior = active[e.left.id];
           if (prior) connect(value, prior, true, e.mother!);
         }
         for (let e = node.asLeft; e; e = e.nextLeft) {
-          if (node.leaf && !e.right.leaf) {
-            e.nextRight = e.right.asRight; e.right.asRight = e;
-          }
           const following = active[e.right.id];
           if (following) connect(value, following, false, e.mother!);
         }
@@ -813,19 +911,10 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const { start, end } = value.sign.span;
         let priors = actualEnds[start];
         const nativeOnly = start && !value.node.leaf && needsNativeLeft?.(value.sign);
-        const covered = domains && prefix![start] && suffix![end];
-        if (covered) {
-          deliver(value, Boolean(nativeOnly), domains!);
-          // Only earlier disconnected partners need dynamic composition.
-          const before = detachedEnds?.[start], after = detachedStarts?.[end];
-          if (before) connect(value, before, true, undefined, Boolean(nativeOnly));
-          if (after) connect(value, after, false);
-        } else if (domains) {
-          if (nativeOnly) value.nativePrior = true;
-          ((detachedStarts ??= [])[start] ??= []).push(value);
-          ((detachedEnds ??= [])[end] ??= []).push(value);
+        if (domains) {
+          deliver(value, Boolean(nativeOnly), domains);
+          return;
         }
-        // A disconnected arrival still needs every eligible earlier partner.
         if (nativeOnly) {
           let boundary = nativeBoundaries?.[start];
           if (!boundary) {
@@ -835,12 +924,12 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           }
           priors = boundary.priors;
         }
-        if (!covered && priors) connect(value, priors, true);
+        if (priors) connect(value, priors, true);
         const followings = actualStarts[end];
-        if (!covered && followings) connect(value, followings, false);
+        if (followings) connect(value, followings, false);
         const boundary = nativeBoundaries?.[end];
         if (boundary && value.node.leaf) {
-          if (!covered) connect(value, boundary.followings, false);
+          connect(value, boundary.followings, false);
           boundary.priors.push(value);
         }
         if (nativeOnly) nativeBoundaries![start]!.followings.push(value);
@@ -852,7 +941,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         if (endsBucket) endsBucket.push(value); else actualEnds[end] = [value];
       }
       for (const node of leaves) {
-        if (wanted && !wanted.has(node)) deferredLeaves.push(node);
+        if (wanted && !wanted.has(node) || !direct && detached && detached.width(node) < limit) deferredLeaves.add(node);
         else admit({ sign: node.leaf!, node, live: true, slot: -1 });
       }
       function expand(nextRoots: readonly ConstraintNode[], optimalEdgesOnly: boolean) {
@@ -864,9 +953,9 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         lastEvent = undefined;
         deferred.drain(additional, publishDeferred, publishCohort);
         // Only the native full-dependency expansion can postpone a leaf.
-        // Earlier tiers and unrestricted release keep the original agenda.
+        // Other consumers can still request the original lexical event.
         let discharged: ((alternative: HpsgSign) => boolean) | undefined;
-        if (!optimalEdgesOnly && production.closedDependencies && deferredLeaves.length) {
+        if (!optimalEdgesOnly && production.closedDependencies && deferredLeaves.size) {
           for (const value of completed) {
             if (!value.live || value.sign.consumedTokenIndices.length !== limit) continue;
             function* demandedLeaves() {
@@ -876,32 +965,17 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
             break;
           }
         }
-        let keptLeaves = 0;
-        const toAdmit: ConstraintNode[] = [];
-        for (let i = 0; i < deferredLeaves.length; i++) {
-          const leaf = deferredLeaves[i];
-          if (wanted.has(leaf) && !discharged?.(leaf.leaf!)) toAdmit.push(leaf);
-          else deferredLeaves[keptLeaves++] = leaf;
-        }
-        deferredLeaves.length = keptLeaves;
-        for (const leaf of toAdmit) {
-          admit({ sign: leaf.leaf!, node: leaf, live: true, slot: -1 }); stats.releasedLeaves++;
-        }
+        // The dependency walk visits right before left. Admit only
+        // newly reached leaves, in their original lexical order.
+        const lexical: ConstraintNode[] = [];
+        for (const leaf of additional) if (deferredLeaves.has(leaf) && !discharged?.(leaf.leaf!)) lexical.push(leaf);
+        lexical.sort((a, b) => a.id - b.id);
+        for (const leaf of lexical) admitLeaf(leaf);
       }
-      function release() {
-        if (!wanted) return;
-        wanted = undefined;
-        skippedOptimalEdge = false;
-        stats.resumptions++; stats.retainedValuesAtRelease += output.length;
-        // Release the retained original obligations, including those before the
-        // demanded frontier. Accepted values and their actual daughter objects
-        // stay in this execution; no production is restarted or copied.
-        lastEvent = undefined;
-        deferred.drain(undefined, publishDeferred, publishCohort);
-        for (const node of deferredLeaves) {
-          admit({ sign: node.leaf!, node, live: true, slot: -1 }); stats.releasedLeaves++;
-        }
-        deferredLeaves.length = 0;
+      function admitLeaf(leaf: ConstraintNode) {
+        deferredLeaves.delete(leaf);
+        admit({ sign: leaf.leaf!, node: leaf, live: true, slot: -1 });
+        stats.releasedLeaves++;
       }
       function resumeContinuations(): void {
         canContinue = undefined;
@@ -914,47 +988,107 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         }
         deferredContinuations.length = 0;
       }
-      function derive(left: HpsgSign, right: HpsgSign) {
-        const table = stable?.(left, right) ? values : undefined;
-        let row = table?.get(left);
-        const prior = row?.get(right);
-        if (prior !== undefined) {
-          // Compare before continuation filtering, just as in the production.
-          if (typeof prior === "function") {
-            const result = prior(accept);
-            if (result) row!.set(right, result);
-            return result;
+      function fragments() {
+        if (direct && detached) indexFragments();
+        const levels: ConstraintNode[][][] = [];
+        const groups = new Map<number, ConstraintNode[]>();
+        let top = 0, remaining = 0, next = 0;
+        // Inside a fully indexed family, propagate the greatest reachable
+        // width down each packed edge exactly once, in decreasing span order.
+        // Lexical readings already competed in the ordinary chart. Only
+        // an incident mother creates new demand for a leaf.
+        const width = new Int32Array(nodes.length);
+        if (direct) {
+          const spans: ConstraintNode[][] = [];
+          for (const node of nodes) {
+            const length = node.end - node.start;
+            if (node.leaf) continue;
+            width[node.id] = length;
+            (spans[length] ??= []).push(node);
           }
-          if (!prior || !accept(prior.type, prior.span.start, prior.span.end, prior.synsem,
-              prior.consumedTokenIndices.length, prior.score, prior.evidence.length)) return;
-          return prior;
+          for (let i = spans.length - 1; i > 0; i--) for (const node of spans[i] ?? []) {
+            const bound = width[node.id];
+            for (const edge of node.edges) {
+              if (width[edge.left.id] < bound) width[edge.left.id] = bound;
+              if (width[edge.right.id] < bound) width[edge.right.id] = bound;
+            }
+          }
         }
-        stats.constructivePairs++;
-        const sign = rule.combine(context, left, right, accept);
-        // Only an immutable grammar failure is permanent. A packed proposal
-        // can compete again without rebuilding the utterance or its source graph.
-        const deduction = sign ?? (pendingAccept.called ? deferredMother : false);
-        deferredMother = undefined;
-        if (table && deduction !== undefined) {
-          if (!row) table.set(left, row = new WeakMap());
-          row.set(right, deduction);
+        for (const node of nodes) {
+          if (node.leaf ? !deferredLeaves.has(node) : !wanted || wanted.has(node)) continue;
+          const bound = direct ? width[node.id] : detached?.width(node) ?? limit;
+          if (!bound) continue;
+          // Disjoint endpoint components cannot share a daughter, a
+          // competitive span or a later mother. Unrelated components
+          // can tie on width without becoming one release obligation.
+          const key = bound * spanStride + (detached?.component(node) ?? 0);
+          let group = groups.get(key);
+          if (!group) {
+            groups.set(key, group = []);
+            (levels[bound] ??= []).push(group);
+          }
+          group.push(node);
+          remaining++;
+          if (bound > top) top = bound;
         }
-        return sign;
+        // Any continuation or unprocessed event from complete selection
+        // has already been demanded at the greatest width.
+        if (deferredContinuations.length || queue.length) top = limit;
+        canContinue = undefined;
+        return {
+          get upper() { return top; },
+          read(publish?: (slots: HpsgSign[], index: number) => void) {
+            const level = levels[top];
+            const keys = level?.[next++] ?? [];
+            stats.fragmentTiers++;
+            remaining -= keys.length;
+            stats.fragmentKeys += keys.length;
+            lastEvent = undefined;
+            resumeContinuations();
+            if (wanted) {
+              for (const key of keys) wanted.add(key);
+              deferred.drain(keys, publishDeferred, publishCohort);
+              // Later dynamic mothers belong to the same admitted component.
+              fragmentLimit = top;
+            }
+            for (const leaf of keys) if (leaf.leaf) admitLeaf(leaf);
+            while (queue.length) {
+              const value = step();
+              if (value) publish?.(output, value.slot);
+            }
+            if (!level || next === level.length) {
+              next = 0;
+              do { top--; } while (top > 0 && !levels[top]);
+            }
+          },
+          pending() { stats.skippedFragmentKeys += remaining; }
+        };
       }
       function step(): LiveValue | undefined {
         const work = pop(queue);
+        if (work.cursor) {
+          advance(work.node, work.cursor);
+          // A deferred continuation resumes one event, never its siblings.
+          work.cursor = undefined;
+        }
         if (!work.left.live || !work.right.live) return undefined;
         if (lastEvent && compareAgendaOrder(work.order, lastEvent) < 0)
           throw new Error("Deferred construction events are not ordered");
         lastEvent = work.order;
         if (!demanded.has(work.node)) { demanded.add(work.node); stats.demandedNodes++; }
         resetPendingAccept(pendingAccept, work.order);
-        const sign = derive(work.left.sign, work.right.sign);
+        const sign = derive(work.left.sign, work.right.sign, accept, pendingAccept);
         if (!sign) { stats.rejected++; return undefined; }
         if (canContinue && !canContinue(sign.synsem)) {
           // This actual deduction cannot supply a complete result, but its
           // partial value can matter later. Retain its obligation so any
           // subsequent admission uses the current competitors and order.
+          if (!values && stable?.(work.left.sign, work.right.sign)) {
+            // A fragment may later request this already realized event. Start
+            // a parse-local table only at the first actual deferral.
+            values = new WeakMap();
+            values.set(work.left.sign, new WeakMap([[work.right.sign, sign]]));
+          }
           deferredContinuations.push(work); stats.continuationDeferrals++;
           return undefined;
         }
@@ -967,7 +1101,6 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         orders.set(sign, { created: work.order, first: firstOrder });
         if (replacement) {
           replacement.live = false;
-          replacement.retiredAt = ++epoch;
           output[value.slot] = sign;
           pendingAccept.bucket![pendingAccept.replacementIndex] = value;
         } else {
@@ -1056,20 +1189,18 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           return certified(dominates, canStop);
         },
         expand,
-        release,
-        all() { resumeContinuations(); while (queue.length) step(); }
+        fragments
       };
     }
     function tryFirstNative(dominatesCandidate: (sign: HpsgSign, upper: HpsgUnpackBound) => boolean): HpsgSign | undefined {
-      // Experimental exact-order replay. Validated typed native scope is
-      // required. A nonqualifying first root or unresolved bound leaves all
-      // ordinary obligations intact.
+      // A failed rank proof leaves its exact deductions available for
+      // ordinary admission, with all competing obligations intact.
       if (!direct || !envelope?.scope || features === undefined ||
           !Number.isFinite(maximumFeatures) || !closedRoots.length) return;
       const material = new WeakMap<NativeDerivation<ConstraintNode>, HpsgSign | false>();
       const delivery = relation && new DaughterRelationIndex<{ sign: HpsgSign }>(relation);
       const nativeAcceptance: HpsgMotherAcceptance = Object.assign(() => true, { sharedDaughterDemand: true as const });
-      let built = 0;
+      if (stable) values ??= new WeakMap();
       let frozenBody: ConstraintNode | undefined;
       function canDeliver(plan: NativeDerivation<ConstraintNode>, left: HpsgSign, right: HpsgSign): boolean {
         const leftNode = plan.left!.node, rightNode = plan.right!.node;
@@ -1079,12 +1210,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         const nativeRight = rightNode.leaf && rightNode !== frozenBody;
         if (!nativeLeft && !nativeRight && right.span.start && production.needsNativeLeft?.(right)) return false;
         if (!delivery || plan.order.kind !== "phrase") return true;
-        const onLeft = plan.order.phase === 2;
-        let matched = false;
-        delivery.select(onLeft ? right : left, onLeft, [{ sign: onLeft ? left : right }], rows => {
-          if (rows.length) matched = true;
-        });
-        return matched;
+        return delivery.admits(left, right);
       }
       function realize(plan: NativeDerivation<ConstraintNode>): HpsgSign | false {
         if (plan.node.leaf) return plan.node.leaf;
@@ -1092,8 +1218,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         if (existing !== undefined) return existing;
         const left = realize(plan.left!), right = realize(plan.right!);
         const allowed = left && right && canDeliver(plan, left, right);
-        const sign = allowed && left && right && (rule.combine(context, left, right, nativeAcceptance) ?? false);
-        if (allowed) built++;
+        const sign = allowed && left && right && (derive(left, right, nativeAcceptance) ?? false);
         material.set(plan, sign);
         return sign;
       }
@@ -1288,7 +1413,6 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
               (!survivesPacking(observedPlan.left!, observedPlan.order, observerDomain) ||
                !survivesPacking(observedPlan.right!, observedPlan.order, observerDomain))) return;
           if (observed) {
-            stats.constructivePairs += built;
             stats.skippedRootDomains += roots.length;
           }
           return observed;
@@ -1323,30 +1447,30 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
         // equal-value aliases in the same order before their parent.
         if (!priority && (!survivesPacking(plan.left!, plan.order, originalDomain) ||
             !survivesPacking(plan.right!, plan.order, originalDomain))) return;
-        stats.constructivePairs += built;
         stats.skippedRootDomains += roots.length;
         return sign;
       }
     }
     let agenda: ReturnType<typeof execute> | undefined;
-    const fallbackAgenda = () => agenda ?? (agenda = execute(preferred));
+    const activeAgenda = () => agenda ?? (agenda = execute(preferred));
+    let reader: ReturnType<ReturnType<typeof execute>["fragments"]> | undefined;
     return { output,
       selectComplete(visit: (sign: HpsgSign) => void, dominates: (upper: HpsgUnpackBound) => boolean,
         canStop?: (ownedSourceUpper: number | undefined) => boolean,
         dominatesCandidate?: (sign: HpsgSign, upper: HpsgUnpackBound) => boolean) {
         // In a bounded native family every complete result has a closed
         // root in the composed domain. Fragment consumers can still ask
-        // for the live agenda separately through all().
+        // for partial results through the same live agenda.
         if (direct && features !== undefined && !closedRoots.length) return;
         const early = dominatesCandidate && tryFirstNative(dominatesCandidate);
         if (early) { visit(early); return; }
-        const agenda = fallbackAgenda();
+        const agenda = activeAgenda();
         if (agenda.selectComplete(visit, dominates, canStop)) return;
         if (deferredRanks) {
           appendTiers(deferredRanks.map(scoreRoot));
           deferredRanks = undefined;
         }
-        // Incrementally expand remaining tiers before falling back to full release.
+        // Visit only complete tiers which can still compete.
         for (let t = 1; t < tiers.length; t++) {
           const tier = tiers[t];
           const own = tier.own === Infinity ? undefined : tier.own;
@@ -1356,17 +1480,36 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
           if (agenda.selectComplete(visit, dominates, canStop)) return;
         }
         // Every complete result is reachable from the correlated root
-        // edges. Only all() needs the unrelated partial deductions.
+        // edges. Other deductions belong to fragment consumers.
         agenda.expand(closedRoots, false);
         agenda.selectComplete(visit, dominates, canStop);
       },
-      all() { const agenda = fallbackAgenda(); agenda.release(); agenda.all(); }
+      fragments() { return reader ??= activeAgenda().fragments(); }
     };
     }
   }
   for (let index = 0; index < grammar.phraseRules.length; index++) {
     const rule = grammar.phraseRules[index];
     if (stagedRules.has(rule)) families.push(buildFamily(rule, index));
+  }
+  // The diagnostic consumer continues exactly the same readers.
+  function readFragments(canStop?: (upper: number) => boolean,
+    publish?: (slots: HpsgSign[], index: number) => void) {
+    if (publish) for (const family of families) {
+      const slots = family.output;
+      for (let i = 0; i < slots.length; i++) publish(slots, i);
+    }
+    const readers = families.map(family => family.fragments());
+    for (;;) {
+      let upper = 0;
+      for (const reader of readers) upper = Math.max(upper, reader.upper);
+      if (!upper) return;
+      if (canStop?.(upper)) {
+        for (const reader of readers) reader.pending();
+        return;
+      }
+      for (const reader of readers) if (reader.upper === upper) reader.read(publish);
+    }
   }
   return { stats, get output() {
       if (families.length === 1) return families[0].output;
@@ -1380,6 +1523,7 @@ export function constraintForest<TContext>(context: TContext, grammar: HpsgGramm
       for (const family of families) family.selectComplete(visit, dominates,
         upper => families.length === 1 && Boolean(canStop?.(upper)), families.length === 1 ? dominatesCandidate : undefined);
     },
-    all() { for (const family of families) family.all(); }
+    selectFragments: readFragments,
+    all() { readFragments(); }
   };
 }

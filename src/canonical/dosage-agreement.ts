@@ -419,7 +419,10 @@ function sameCondition(left: MedicationCondition | undefined, right: MedicationC
             return keys;
           };
           const before = codes(a), after = codes(b);
-          if (!sameSet(before, after)) {
+          // The custom policy can disregard an additional wording code,
+          // never the typed finding or the measurement in sameStateDetail.
+          if (!sameSet(before, after) && !(state?.policy.unknownContent === "ignore" &&
+              a.finding?.code && b.finding?.code)) {
             if (!state || state.policy.unknownContent === "exact") return false;
             uncertain(state, path, a, b, "uncompared-modifier");
           } else if (state?.policy.unknownContent !== "exact" && before.length)

@@ -204,3 +204,93 @@ it("refines actual daughters before joining and preserves the order of surviving
   expect(grouped.reads).toBeLessThanOrEqual(96);
   expect(grouped.tested).toBeLessThan(all.offers);
 });
+
+it("joins the two sides of an unparsed interval through the actual binding", () => {
+  const tokens = tokenize("left opaque right");
+  type Context = { tokens: typeof tokens };
+  const index = (sign: ReturnType<typeof lexicalSign>) => Number(sign.synsem.valence.site!.text);
+  for (const n of [1, 2, 4, 8, 16, 32]) {
+    const hits: number[] = [];
+    let comparisons = 0;
+    const grammar: HpsgGrammar<Context> = {
+      lexicalRules: [{ id: "local-binding", type: "site-sign", match(ctx, at) {
+        if (at === 1) return [];
+        return Array.from({ length: n }, (_, i) => {
+          const synsem = emptySynsem();
+          synsem.valence.site = { text: String(at ? n - 1 - i : i), source: "text" };
+          return lexicalSign({ type: "site-sign", rule: "local-binding", tokens: [ctx.tokens[at]], synsem });
+        });
+      } }],
+      phraseRules: [{
+        id: "across", acrossUnparsed: true,
+        daughterRelation(_, gaps) {
+          expect(gaps?.get(1)).toBe(2);
+          return {
+            left: index, right: index,
+            keys(term, _, emit) { emit(term); },
+            admits(a, b) { comparisons++; return a === b; }
+          };
+        },
+        combine(_, left, right) {
+          expect(index(left)).toBe(index(right));
+          hits.push(index(left));
+          return undefined;
+        }
+      }]
+    };
+    parseHpsgChart({ tokens }, grammar);
+    expect(hits).toEqual(Array.from({ length: n }, (_, i) => i));
+    expect(comparisons).toBeLessThanOrEqual(4 * n - 2);
+  }
+});
+
+it("delivers one correlated posting for overlapping alternatives of the same rule", () => {
+  const tokens = tokenize("wash hands");
+  type Context = { tokens: typeof tokens };
+  const read = [0, 0], match = (at: number) => (s: ReturnType<typeof lexicalSign>) => {
+    read[at]++;
+    return s.span.start === at;
+  };
+  const shared = { left: match(0), right: match(1) };
+  const calls: string[] = [];
+  const grammar: HpsgGrammar<Context> = {
+    lexicalRules: [{ id: "operand", type: "sign", match: (ctx, at) =>
+      [lexicalSign({ type: "sign", rule: "operand", tokens: [ctx.tokens[at]], synsem: emptySynsem() })] }],
+    phraseRules: [{
+      id: "union", daughterKeys: Array.from({ length: 80 }, () => ({ ...shared })),
+      combine() { calls.push("union"); return undefined; }
+    }, {
+      id: "disjoint", daughterKeys: [{ left: shared.left, right: shared.left }, { left: shared.right, right: shared.right }],
+      combine() { calls.push("disjoint"); return undefined; }
+    }]
+  };
+  parseHpsgChart({ tokens }, grammar);
+  expect(calls).toEqual(["union"]);
+  for (const count of read) expect(count).toBeLessThanOrEqual(6);
+});
+
+it("requires both observed values to belong to the same alternative", () => {
+  const tokens = tokenize("left right");
+  type Context = { tokens: typeof tokens };
+  let reads = 0;
+  const read = (s: ReturnType<typeof lexicalSign>) => { reads++; return s.synsem.valence.site?.text; };
+  const keys = Array.from({ length: 128 }, (_, i) => ({
+    leftValue: { read, equals: String(i) }, rightValue: { read, equals: String(127 - i) }
+  }));
+  const calls: string[] = [];
+  const grammar: HpsgGrammar<Context> = {
+    lexicalRules: [{ id: "region", type: "site-sign", match: (ctx, at) =>
+      ["0", "126", "1"].map(text => {
+        const synsem = emptySynsem();
+        synsem.valence.site = { text, source: "text" };
+        return lexicalSign({ type: "site-sign", tokens: [ctx.tokens[at]], rule: "region", synsem });
+      }) }],
+    phraseRules: [{
+      id: "binding", left: "site-sign", right: "site-sign", daughterKeys: keys,
+      combine(_, left, right) { calls.push(left.synsem.valence.site!.text + "/" + right.synsem.valence.site!.text); return undefined; }
+    }]
+  };
+  parseHpsgChart({ tokens }, grammar, {}, undefined, true);
+  expect(calls).toEqual(["126/1", "1/126"]);
+  expect(reads).toBeLessThanOrEqual(12);
+});

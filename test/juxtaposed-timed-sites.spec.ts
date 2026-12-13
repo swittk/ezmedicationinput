@@ -117,3 +117,27 @@ it.each([
       expect(due.map(d => d.administration.amounts?.[0]?.quantity?.value)).toEqual([1, 1, 2]);
   }
 });
+
+it.each([
+  ["Take 3 tablets in the morning and evening take 1 tablet at bedtime.", 3, 1, "21:45"],
+  ["Apply 2 g in the morning and evening apply 1 g at bedtime.", 2, 1, "21:45"],
+  ["รับประทาน 1 เม็ด ตอนเช้าและตอนเย็น รับประทาน 2 เม็ด ก่อนนอน.", 1, 2, "21:45"],
+  ["Take 2 tablets in the morning and evening take 1 tablet at 22:15.", 2, 1, "22:15"]
+] as const)("keeps each selected time with its measured action in %s", (source, first, second, final) => {
+  const parsed = parseSig(source);
+  expect(parsed.meta.leftoverText).toBeFalsy();
+  for (const view of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext, toFhirR5Dosages(parsed.fhirNext)]) {
+    const dosage = JSON.parse(JSON.stringify(view));
+    expect(importCanonicalCourse(dosage).instruction).toBe(source);
+    const due = nextDueDosesDetailed(dosage, day).filter(d => d.time < "2027-01-05");
+    expect(due.map(d => [d.time.slice(11, 16), d.administration.amounts?.[0]?.quantity?.value]))
+      .toEqual([["07:15", first], ["19:30", first], [final, second]]);
+  }
+});
+
+it("retains a fronted event when the following measured action has no time of its own", () => {
+  const parsed = parseSig("Take 2 tablets in the morning and evening take 1 tablet.");
+  const due = nextDueDosesDetailed(parsed.fhirNext, day).filter(d => d.time < "2027-01-05");
+  expect(due.map(d => [d.time.slice(11, 16), d.administration.amounts?.[0]?.quantity?.value]))
+    .toEqual([["07:15", 2], ["19:30", 1]]);
+});

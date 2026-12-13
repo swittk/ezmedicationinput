@@ -15,7 +15,7 @@ const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
 describe("FULL6290763737 independent patient wording", () => {
   const translated = (locale: string, text: string) => withPrimitiveTranslation(undefined, locale, text);
-  function views(component: FhirDosage) {
+  function views(component: import("../src/types").FhirR6Dosage) {
     const wire: FhirR6DosageInstruction = fresh({ step: [{ component: [component] }] });
     return [wire, fresh(toFhirR5Dosages(wire)), importCanonicalCourse(wire)];
   }
@@ -23,7 +23,7 @@ describe("FULL6290763737 independent patient wording", () => {
   it("I01 does not let a shared dizziness label erase posture", () => {
     const order = (text: string): FhirR6DosageInstruction => fresh({ step: [{ component: [{
       doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }],
-      condition: [{ text, extension: [{
+      condition: [{ code: { text: "dizziness" }, text, extension: [{
         url: "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
         extension: [{ url: "predicate", extension: [
           { url: "kind", valueCode: "state" }, { url: "name", valueString: "dizziness" },
@@ -105,6 +105,27 @@ describe("FULL6290763737 independent actions and condition fields", () => {
       expect(release626347.areDosagesEquivalent(b, a)).toBe(equal);
       expect([a, b]).toStrictEqual(before);
     }
+  });
+
+  it("Local wording on an independently measured guard respects the coded threshold", () => {
+    function guard(threshold: number, extra: boolean) {
+      const label = "low systolic pressure";
+      const finding = { system: "urn:clinic:observation", code: "sbp" };
+      const qualifier: Field = { url: "argumentCoding", valueCoding: { system: "urn:clinic:local", code: "bp" } };
+      return independent([code("kind", "state"), str("name", label), str("text", label),
+        { url: "expected", valueBoolean: true }, { url: "finding", valueCoding: finding },
+        group("wording", code("role", "condition"), str("text", label), ...(extra ? [qualifier] : []),
+          group("measurement", str("name", "sbp"), code("operation", "lt"),
+            { url: "value", valueDecimal: threshold }, str("text", label), str("unit", "mmHg")))]);
+    }
+    const lower = guard(90, false), higher = guard(95, true);
+    expect(compareDosages(lower, higher).status).toBe("different");
+    expect(compareDosages(lower, guard(90, true)).status).toBe("indeterminate");
+    const policy = { mode: "custom", policy: { unknownContent: "ignore" } } as const;
+    const same = guard(90, true);
+    for (const [a, b] of [[lower, same], [same, lower]])
+      expect(release626347.compareDosages(a, b, policy).status).toBe("equivalent");
+    expect(release626347.compareDosages(lower, higher, policy).status).toBe("different");
   });
 
   it("B05 compares singleton measurement fields by name without certifying a changed cutoff or annotation", () => {

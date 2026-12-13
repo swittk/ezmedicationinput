@@ -1253,6 +1253,7 @@ export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6Relative
       };
     else if (isPreviousPhaseAnchor(b.anchor) || b.anchor === "treatment-day-start")
       output.contextCode = {
+        ...boundaryConceptForWire(b.contextCode),
         coding: [{ system: COURSE_PHASE_EVENT_SYSTEM, code: b.anchor }],
       };
   }

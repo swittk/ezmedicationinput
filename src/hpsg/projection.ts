@@ -462,40 +462,38 @@ function projectPrnToState(prn: NonNullable<HpsgSign["synsem"]["valence"]["prn"]
   if (state.selectedInstructionConditions) for (const daughter of state.selectedInstructionConditions) {
     const { prnReading, predicate, prnExpression } = daughter;
     if (!prnReading || !predicate || !prnExpression) continue;
-    // A conjunction selects one reason with ordered child requests.
-    // Each operand must own its complete request. Keeping the mother
-    // retains local aspect without assigning one finding to the group.
-    if ("operator" in predicate && predicate.operator === "all" && prnReading.reasons?.length === 1 &&
-        (daughter.relation === AdviceRelation.If || daughter.relation === AdviceRelation.When)) {
-      const { lookupRequest, conjuncts } = prnReading.reasons[0];
-      if (!lookupRequest || !conjuncts || predicate.operands.length !== conjuncts.length ||
-          prnExpression.kind !== "coordination" || prnExpression.operator !== "all" ||
-          prnExpression.parts.length !== conjuncts.length) continue;
-      let finite = false;
-      for (let i = 0; i < conjuncts.length; i++) {
-        const leaf = predicate.operands[i], range = conjuncts[i].range, form = prnExpression.parts[i];
-        if (!range || !("role" in leaf) || !leaf.coding?.code || leaf.measurement || leaf.quantity ||
-            !leaf.span || leaf.span.start !== range.start || leaf.span.end !== range.end ||
-            form.kind !== "predicate" || !form.instruction) { finite = false; break; }
-        if (leaf.aspect || form.instruction.bareNominal === false) finite = true;
-      }
-      if (finite) (state.prnReasonConjunctions ??= new Map()).set(lookupRequest,
-        { members: conjuncts, predicate: { ...predicate, operator: "all" } });
-      continue;
-    }
-    if (daughter.relation !== AdviceRelation.If) continue;
+    const alternatives = "operator" in predicate && predicate.operator === "any";
     const requests = prnReading.lookupRequests ?? [prnReading.lookupRequest];
-    const coordinated = "operator" in predicate;
-    if (coordinated && (predicate.operator !== "any" || predicate.operands.length !== requests.length ||
-        prnExpression.kind !== "coordination" || prnExpression.parts.length !== requests.length)) continue;
+    if (alternatives && (predicate.operands.length !== requests.length || prnExpression.kind !== "coordination" ||
+        prnExpression.operator !== "any" || prnExpression.parts.length !== requests.length)) continue;
     for (let i = 0; i < requests.length; i++) {
       const request = requests[i];
-      const leaf = coordinated ? predicate.operands[i] : predicate;
-      const form = prnExpression.kind === "coordination" ? prnExpression.parts[i] : prnExpression;
-      if (!request?.range || !("role" in leaf) || !leaf.coding?.code || !leaf.span || leaf.measurement || leaf.quantity ||
-          leaf.span.start !== request.range.start || leaf.span.end !== request.range.end ||
-          form.kind !== "predicate" || !form.instruction || (!leaf.aspect && form.instruction.bareNominal !== false)) continue;
-      (state.prnReasonPredicates ??= new Map()).set(request, leaf);
+      if (!request?.range) continue;
+      const reason = alternatives ? predicate.operands[i] : predicate;
+      const form = alternatives && prnExpression.kind === "coordination" ? prnExpression.parts[i] : prnExpression;
+      // A joint reason occupies one position even inside a disjunction.
+      // Its own child requests must be covered in source order.
+      if ("operator" in reason) {
+        const conjuncts = prnReading.reasons?.[i]?.conjuncts;
+        if (reason.operator !== "all" || !conjuncts || reason.operands.length !== conjuncts.length ||
+            form.kind !== "coordination" || form.operator !== "all" || form.parts.length !== conjuncts.length ||
+            daughter.relation !== AdviceRelation.If && daughter.relation !== AdviceRelation.When) continue;
+        let finite = false;
+        for (let j = 0; j < conjuncts.length; j++) {
+          const leaf = reason.operands[j], range = conjuncts[j].range, member = form.parts[j];
+          if (!range || !("role" in leaf) || !leaf.coding?.code || leaf.measurement || leaf.quantity ||
+              !leaf.span || leaf.span.start !== range.start || leaf.span.end !== range.end ||
+              member.kind !== "predicate" || !member.instruction) { finite = false; break; }
+          if (leaf.aspect || member.instruction.bareNominal === false) finite = true;
+        }
+        if (finite) (state.prnReasonConjunctions ??= new Map()).set(request, { members: conjuncts,
+          predicate: { ...reason, operator: "all", span: request.range, text: request.text } });
+        continue;
+      }
+      if (daughter.relation !== AdviceRelation.If || !reason.coding?.code || !reason.span || reason.measurement ||
+          reason.quantity || reason.span.start !== request.range.start || reason.span.end !== request.range.end ||
+          form.kind !== "predicate" || !form.instruction || (!reason.aspect && form.instruction.bareNominal !== false)) continue;
+      (state.prnReasonPredicates ??= new Map()).set(request, reason);
     }
   }
   if (prn.reasonText !== undefined) {

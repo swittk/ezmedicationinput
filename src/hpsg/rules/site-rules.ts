@@ -92,7 +92,7 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, type HpsgSynsem, type HpsgSiteFeature, lexicalSign } from "../signature";
-import { actionArgumentSpan, getProceduralFrames, selectedActionValenceAt } from "../procedural-context";
+import { actionArgumentSpan, coveringFrames, framesStartingAt, selectedActionValenceAt } from "../procedural-context";
 import { productRouteHint } from "./product-route";
 import {
   startsMaximumCountLead,
@@ -279,7 +279,7 @@ function coordinationStartsAction(context: HpsgClauseContext, index: number): bo
       // Reuse the typed procedural action inventory for multiword heads
       // ("and let dissolve", "and lie down"), rather than treating their
       // auxiliary words as part of the anatomical site.
-      getProceduralFrames(context).some(frame => frame.span.start === next.sourceStart))
+      framesStartingAt(context, next.sourceStart).length)
   );
 }
 
@@ -1275,8 +1275,8 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
     // The selected Site argument owns its span before lexical fallback. A
     // complete bare nominal additionally needs this site's typed governor.
     if (isBodySiteNominalModifier(firstLower)) {
-      for (const frame of getProceduralFrames(context)) {
-        if (frame.span.start >= first.sourceStart || first.sourceEnd > frame.span.end) continue;
+      for (const frame of coveringFrames(context, first.sourceStart, first.sourceEnd)) {
+        if (frame.span.start >= first.sourceStart) continue;
         for (const argument of frame.args) {
           if (argument.role !== AdviceArgumentRole.Site) continue;
           const span = actionArgumentSpan(context.state.input, frame, argument);

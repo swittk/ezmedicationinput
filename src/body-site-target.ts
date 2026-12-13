@@ -625,12 +625,8 @@ export function qualifiedSiteDisplay(
   if (codingSystemWithSnomedDefault(coding) !== SNOMED_SYSTEM) return undefined;
   const target = bodySiteSelectionIdentity({ coding: { system: SNOMED_SYSTEM, code: coding.code } });
   if (includesSelectedAnatomy(" " + wording + " ", coding.code, target, anatomy)) return display;
-  // A placement on the unqualified anatomy cannot replace its selected side.
-  if (target) {
-    const base = getBodySiteText({ system: SNOMED_SYSTEM, code: target.siteCode });
-    if (base && wording.startsWith(normalizeBodySiteKey(base) + " ")) return anatomy + " (" + display + ")";
-  }
-  return undefined;
+  // A placement alone cannot replace the selected anatomy or its side.
+  return anatomy + " (" + display + ")";
 }
 
 export function resolveBodySiteTargetText(

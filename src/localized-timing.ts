@@ -182,9 +182,11 @@ function isBedtimeOnlyWhen(
 /** Keep a qualified clock in the same phrase as its event. Independent
  * clock and event positions use the locale's ordinary list grammar. */
 export function addLocalizedClock(
-  schedule: CanonicalScheduleExpr, parts: string[], clock: string, grammar: LocalizedTimingGrammar
+  schedule: CanonicalScheduleExpr, parts: string[], clock: string, grammar: LocalizedTimingGrammar,
+  instructionEvent?: EventTiming
 ): void {
-  const code = schedule.when?.length === 1 ? schedule.when[0] : undefined;
+  const code = schedule.when?.length === 1 ? schedule.when[0]
+    : !schedule.when?.length && instructionEvent === EventTiming["Before Sleep"] ? instructionEvent : undefined;
   if (code && schedule.timeOfDay?.length === 1 && parts.length && parts[0] === grammar.whenText[code] &&
       (schedule.clockQualifier ? schedule.clockQualifier === code :
         singleDailyEventClock(schedule, code, schedule.timeOfDay))) parts[0] += " " + clock;

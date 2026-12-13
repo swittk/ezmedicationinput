@@ -1554,3 +1554,16 @@ export function lexInput(input: string, options?: ParseOptions): LexToken[] {
 
   return completeNumericLexemes(applyLocaleLexicon(output, input, locale, options), input, options, hasCompactRange);
 }
+
+/** First token whose selected source boundary is at or beyond the
+ * offset. Equal offsets keep the first original ordinal. */
+export function tokenBoundaryAtOrAfter(tokens: readonly LexToken[], boundary: "sourceStart" | "sourceEnd",
+  offset: number, start = 0): number {
+  let end = tokens.length;
+  while (start < end) {
+    const mid = start + Math.floor((end - start) / 2);
+    if (tokens[mid][boundary] < offset) start = mid + 1;
+    else end = mid;
+  }
+  return start;
+}

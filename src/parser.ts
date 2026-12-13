@@ -155,42 +155,6 @@ function refreshMethodSurface(state: ParserState, options?: ParseOptions): void 
     : undefined;
 }
 
-// Evidence is recorded on the original, already lexed token array. A
-// later segment view has its own array. Certify layout, never span results.
-const orderedEvidenceTokens = new WeakMap<Token[], boolean>();
-
-function hasOrderedEvidenceTokens(tokens: Token[]): boolean {
-  const known = orderedEvidenceTokens.get(tokens);
-  if (known !== undefined) return known;
-  const origin = tokens[0].index;
-  let start = -Infinity, end = -Infinity;
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i];
-    if (!Number.isSafeInteger(t.index) || t.index !== origin + i ||
-        !Number.isSafeInteger(t.sourceStart) || !Number.isSafeInteger(t.sourceEnd) ||
-        Object.is(t.sourceStart, -0) || Object.is(t.sourceEnd, -0) ||
-        t.sourceStart < start || t.sourceEnd < end) {
-      orderedEvidenceTokens.set(tokens, false);
-      return false;
-    }
-    start = t.sourceStart;
-    end = t.sourceEnd;
-  }
-  orderedEvidenceTokens.set(tokens, true);
-  return true;
-}
-
-function evidenceTokenRange(tokens: Token[], first: number, last: number): TextRange | undefined {
-  if (tokens.length && Number.isSafeInteger(first) && Number.isSafeInteger(last) &&
-      first <= last && first >= tokens[0].index && last <= tokens[tokens.length - 1].index &&
-      hasOrderedEvidenceTokens(tokens)) {
-    const origin = tokens[0].index;
-    return { start: tokens[first - origin].sourceStart, end: tokens[last - origin].sourceEnd };
-  }
-  return computeTokenRange(tokens,
-    Array.from({ length: last - first + 1 }, (_, offset) => first + offset));
-}
-
 function recordEvidence(
   state: ParserState,
   rule: string,
@@ -204,14 +168,14 @@ function recordEvidence(
   if (!clause.evidence) {
     clause.evidence = [];
   }
+  // Projection still has the full lexer's ordinal space. The selected
+  // daughter's local (possibly discontinuous) token view is installed later.
   const evidence: CanonicalEvidence = {
     rule,
-    spans: [
-      sourceSpan(
-        state.input,
-        evidenceTokenRange(state.tokens, startIndex, endIndex)
-      )
-    ]
+    spans: [sourceSpan(state.input, {
+      start: state.tokens[startIndex].sourceStart,
+      end: state.tokens[endIndex].sourceEnd
+    })]
   };
   if (lexicalCategory) evidence.lexicalCategory = lexicalCategory;
   if (coordination) evidence.spans[0].coordination = coordination;
@@ -231,56 +195,22 @@ function computeTrimmedInputRange(input: string): TextRange | undefined {
   return { start, end };
 }
 
-function computeTokenRange(tokens: Token[], indices: number[]): TextRange | undefined {
-  let start: number | undefined;
-  let end: number | undefined;
-  for (const index of indices) {
-    const token = tokens.find((candidate) => candidate.index === index);
-    if (!token) {
-      continue;
-    }
-    start = start === undefined ? token.sourceStart : Math.min(start, token.sourceStart);
-    end = end === undefined ? token.sourceEnd : Math.max(end, token.sourceEnd);
-  }
-  return start === undefined || end === undefined ? undefined : { start, end };
-}
-
 function sourceSpan(
   input: string,
   range: TextRange | undefined,
-  tokenIndices?: number[]
+  tokens?: Token[]
 ): CanonicalSigClause["raw"] {
   const safeRange = range ?? { start: 0, end: input.length };
   return {
     start: safeRange.start,
     end: safeRange.end,
     text: input.slice(safeRange.start, safeRange.end),
-    tokenIndices: tokenIndices?.length ? tokenIndices.slice() : undefined
+    tokenIndices: tokens?.map(token => token.index)
   };
 }
 
 function collectLeftovers(state: ParserState): CanonicalSigClause["leftovers"] {
-  const leftovers: CanonicalSigClause["leftovers"] = [];
-  let group: number[] = [];
-  const flush = () => {
-    if (!group.length) {
-      return;
-    }
-    leftovers.push(sourceSpan(state.input, computeTokenRange(state.tokens, group), group));
-    group = [];
-  };
-  for (const token of state.tokens) {
-    if (state.consumed.has(token.index)) {
-      flush();
-      continue;
-    }
-    if (group.length && token.index !== group[group.length - 1] + 1) {
-      flush();
-    }
-    group.push(token.index);
-  }
-  flush();
-  return leftovers;
+  return findUnparsedTokenGroups(state).map(group => sourceSpan(state.input, group.range, group.tokens));
 }
 
 function cleanupClause(state: ParserState): void {
@@ -399,7 +329,7 @@ export function findUnparsedTokenGroups(
     }
     groups.push({
       tokens: current,
-      range: computeTokenRange(state.tokens, current.map((token) => token.index))
+      range: { start: current[0].sourceStart, end: current[current.length - 1].sourceEnd }
     });
     current = [];
   };
