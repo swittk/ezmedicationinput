@@ -1,6 +1,6 @@
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
-import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
+import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, markedAdjunctRule, parallelPositions, parallelMeasuredChoice, postposedNeed, scalarCountAt, selectedRouteDaughter, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
 import { selectedActionOrigin, unannotatedCoordinatedArgument } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
@@ -956,6 +956,13 @@ export function measuredConsequent(
       if (sign === delimiter || sign?.type === "event-coordinator-sign" && sign.span.end === begin) continue;
       if (sign?.type !== "instruction-sign" || !member.alternateAmounts || sign.span.end !== amount.span.end &&
           sign.span.end !== before?.span.end) return;
+    }
+  }
+  if (members.length === 1 && members[0].owner && members[0].daughters.length === 1) {
+    const prn = postposedNeed(starts, end);
+    if (prn) {
+      members[0].daughters.push(prn);
+      end = prn.span.end;
     }
   }
   for (const member of members)

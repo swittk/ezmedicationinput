@@ -4418,27 +4418,61 @@ function measuredTimeArgument(sign: HpsgSign, amount: TextRange, end: number): b
       d.sourceRange.start >= amount.end && d.sourceRange.end === end);
 }
 
+function bareNeed(prn: HpsgSynsem["valence"]["prn"], range: TextRange) {
+  if (!prn?.enabled || prn.sourceRange?.start !== range.start || prn.sourceRange.end !== range.end ||
+      !onlyDefinedFields(prn, ["enabled", "conditional", "sourceRange", "instructionArguments"])) return false;
+  const args = prn.instructionArguments;
+  return !args || args.length === 1 && args[0].role === AdviceArgumentRole.Manner &&
+    args[0].span?.start === range.start && args[0].span.end === range.end &&
+    onlyDefinedFields(args[0], ["role", "text", "authoredPhrase", "span"]);
+}
+
+/** A conditional need can close the Action first. Its own antecedent
+ * remains on that same frame when the measurement selects the result. */
+function primaryMeasuredAntecedent(s: HpsgSynsem) {
+  const guards = s.valence.instructionConditionAntecedents;
+  if (!guards?.length) return;
+  if (guards.length === 1) return guards[0];
+  const source = s.valence.prn?.sourceRange;
+  if (source && guards.length === 2 && bareNeed(s.valence.prn, source)) {
+    const local = guards[0].prnReading ? guards[0] : guards[1];
+    const front = local === guards[0] ? guards[1] : guards[0];
+    if (front.clinicalCondition?.kind === "measurement" && local.prnReading?.conditional &&
+        !local.alternative && !local.clinicalGuard && selectedConditionPredicateSign(local) &&
+        bareNeed(local.prnReading, source) && local.predicate && "conceptId" in local.predicate &&
+        local.predicate.conceptId === "needed" && local.sourceStart === source.start &&
+        local.sourceEnd === source.end && front.targetEnd === source.end &&
+        front.targetStart === local.targetStart && local.targetEnd <= local.sourceStart &&
+        local.frames.length === 1 && front.frames.length === 1 && local.frames[0] === front.frames[0] &&
+        local.frames[0].span.end === local.targetEnd) return front;
+  }
+}
+
 /** A fronted measurement can license an adjacent measured command
  * when the selected predicate owns its entire administration. A free
  * guard after a dose cannot supply this evidence. */
 function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
   shared?: HpsgClosedInstructionCondition, localEnd?: number): boolean {
   const s = sign.synsem, { head, valence, cont } = s;
-  const guard = valence.instructionConditionAntecedents?.[0], binding = head.dose?.actionBinding;
-  if (!guard || valence.instructionConditionAntecedents!.length !== 1 || guard.frames.length !== 1 ||
+  const guard = primaryMeasuredAntecedent(s), binding = head.dose?.actionBinding;
+  const need = valence.prn?.sourceRange;
+  if (valence.prn && (!need || shared || localEnd !== undefined || !bareNeed(valence.prn, need) ||
+      need.end !== guard?.targetEnd || need.start < amount.end)) return false;
+  if (!guard || guard.frames.length !== 1 ||
       guard.clinicalCondition?.kind !== "measurement" || !frontedPrimaryCondition(s, guard) ||
       !selectedConditionPredicateSign(guard) ||
       (shared ? guard.predicate !== shared.predicate || guard.sourceStart !== shared.sourceStart ||
         guard.sourceEnd !== shared.sourceEnd || guard.targetStart !== sourceRange(sign).start
         : guard.sourceStart !== sourceRange(sign).start) ||
-      guard.targetEnd !== sourceRange(sign).end || valence.prn || !cont.scopeClosed ||
+      guard.targetEnd !== sourceRange(sign).end || !cont.scopeClosed ||
       cont.clinicalAdjunct?.condition !== guard.clinicalCondition || !binding ||
       binding.preparation || binding.administration || !binding.argument.quantity ||
       valence.instructionActions?.length !== 1 || head.method?.headClass !== "administration") return false;
   const action = valence.instructionActions[0];
   return guard.frames[0] === action && binding.frame === action && !action.polarity && !action.modality &&
     action.predicate.semanticClass === "administration" && action.args.indexOf(binding.argument) >= 0 &&
-    guard.targetStart === action.span.start && (action.span.end === (localEnd ?? guard.targetEnd) ||
+    guard.targetStart === action.span.start && (need ? action.span.end === amount.end :
+      action.span.end === (localEnd ?? guard.targetEnd) ||
       head.route?.sourceRanges?.some(r => r.start >= action.span.end && r.end === guard.targetEnd) ||
       (action.span.end === amount.end || action.span.end === valence.site?.range?.end) &&
         ownsMeasuredCadence(s, amount, guard.targetEnd) &&
@@ -4524,7 +4558,7 @@ function frontedMeasuredGroup(value: HpsgUtterance, start = 0): boolean {
   const shared = bound?.kind === "duration" && bound.sourceRange.start >= first.sourceRange.end &&
     bound.sourceRange.end === value.members[scope.to]?.sourceRange.end ? bound.sourceRange : undefined;
   if (!frontedMeasuredCommand(head, prior, undefined, shared && first.sourceRange.end)) return false;
-  const primary = first.synsem.valence.instructionConditionAntecedents![0];
+  const primary = primaryMeasuredAntecedent(first.synsem)!;
   for (let i = start + 1; i <= scope.to; i++) {
     const item = value.members[i], link = value.links[i - 1];
     if (!item || item.phase !== first.phase || !link || link.condition || link.implicit ||
@@ -4657,7 +4691,8 @@ export function parallelGuardOwnership(local: HpsgSign, other: HpsgSign): boolea
     const amount = doseSource(command), reference = doseSource(competing);
     if (!amount || !reference || reference.start !== amount.start || reference.end !== amount.end ||
         (!grouped && !frontedMeasuredCommand(command, amount))) return false;
-    const guard = item.synsem.valence.instructionConditionAntecedents![0];
+    const guard = primaryMeasuredAntecedent(item.synsem);
+    if (!guard) return false;
     const matches = (g: HpsgClosedInstructionCondition) =>
       g.sourceStart === guard.sourceStart && g.predicate === guard.predicate;
     if (rival.synsem.valence.instructionConditionAntecedents?.some(matches)) continue;
@@ -17061,6 +17096,53 @@ function ownsMeasuredClocks(course: HpsgSign | undefined, origin: AdviceFrame): 
 
 type GuardLexicon = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
+/** An explicit need is a manner of the preceding administration. Its
+ * conditional form also admits a bare marker and a state reading. An
+ * untyped state extending inside the next measurement cannot take its
+ * tokens when that measurement selects its own complete command. */
+export function postposedNeed(starts: GuardLexicon, at: number): HpsgSign | undefined {
+  const entries = starts[at];
+  let need: HpsgSign | undefined;
+  if (!entries) return;
+  for (const { sign } of entries) {
+    if (sign?.synsem.valence.prn || sign?.synsem.valence.instructionCondition?.prnReading) {
+      if (need) return;
+      need = sign;
+    }
+  }
+  if (!need) return;
+  const guard = need.synsem.valence.instructionCondition, end = need.span.end;
+  if (!bareNeed(guard?.prnReading ?? need.synsem.valence.prn, sourceRange(need))) return;
+  if (guard) {
+    if (need.type !== "medication-guard-phrase" || !guard.prnReading?.conditional || !guard.predicate ||
+        !("conceptId" in guard.predicate) || guard.predicate.conceptId !== "needed" ||
+        !onlyDefinedFields(guard, ["relation", "text", "sourceStart", "sourceEnd", "predicate", "clinicalCondition",
+          "prnReading", "prnExpression"])) return;
+  } else if (need.type !== "prn-sign") return;
+  for (let i = at + 1; i < end; i++) if (starts[i]?.length) return;
+  for (const { sign } of entries) {
+    if (!sign || sign.span.start !== at || sign.warnings?.length || sign.selectedScheduleDaughters ||
+        sign.synsem.nonlocal?.scopeRequirements?.length || sign.consumedTokenIndices.length !== sign.span.end - at ||
+        !onlyDefinedFields(sign.synsem.head, []) ||
+        !onlyDefinedFields(sign.synsem.valence, ["prn", "instructionCondition"]) ||
+        !onlyDefinedFields(sign.synsem.cont, ["clauseKind", "instructionRelationMarkers"])) return;
+    if (sign === need) continue;
+    if (!guard) return;
+    const markers = sign.synsem.cont.instructionRelationMarkers;
+    if (sign.type === "connector-sign" && markers?.length === 1 && markers[0].kind === guard.relation &&
+        sign.span.end < end) continue;
+    const other = sign.synsem.valence.instructionCondition;
+    if (!other || other.relation !== guard.relation || other.clinicalCondition?.kind !== "state" ||
+        other.clinicalCondition.finding || !other.clinicalCondition.expected ||
+        !onlyDefinedFields(other, ["relation", "sourceStart", "sourceEnd", "predicate", "text", "clinicalCondition"])) return;
+    if (sign.span.end === end && equalStructuredValues(other.predicate, guard.predicate)) continue;
+    if (sign.span.end <= end || !other.predicate || !onlyDefinedFields(other.predicate, ["role", "span", "text"]) ||
+        !starts[end]?.some(d => d.sign?.synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement" &&
+          d.sign.span.end >= sign.span.end)) return;
+  }
+  return need;
+}
+
 function soleGuardLeaf(starts: GuardLexicon, start: number): HpsgSign | undefined {
   const entries = starts[start];
   const sign = entries?.length === 1 ? entries[0].sign : undefined;
@@ -17282,12 +17364,12 @@ export function guardedCourseRoot(
       }
       const candidate = predicate && adjacent.combine(context, predicate, target);
       if (!candidate) continue;
-      const conditions = candidate.synsem.valence.instructionConditionAntecedents;
-      if (local || !candidate.synsem.cont.scopeClosed || conditions?.length !== 1 ||
-          !(frontedPrimaryCondition(candidate.synsem, conditions[0]) || measuredIndication(candidate.synsem) === conditions[0]) ||
-          conditions[0].sourceEnd > conditions[0].targetStart ||
-          conditions[0].targetEnd !== target.tokens[target.tokens.length - 1].sourceEnd ||
-          selectedConditionPredicateSign(conditions[0]) !== predicate) return;
+      const condition = primaryMeasuredAntecedent(candidate.synsem);
+      if (local || !candidate.synsem.cont.scopeClosed || !condition ||
+          !(frontedPrimaryCondition(candidate.synsem, condition) || measuredIndication(candidate.synsem) === condition) ||
+          condition.sourceEnd > condition.targetStart ||
+          condition.targetEnd !== target.tokens[target.tokens.length - 1].sourceEnd ||
+          selectedConditionPredicateSign(condition) !== predicate) return;
       local = candidate;
     }
     if (!local) return;
@@ -17615,10 +17697,18 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
   const prefix = new Uint8Array(limit + 1);
   const rows: ({ sign: HpsgSign }[] | undefined)[] = [];
   prefix[0] = 1;
-  let selectedEnd = 0, requiredSite = false, locative = false;
+  let selectedEnd = 0, requiredSite = false, locative = false, need = false;
   for (let at = 0; at < limit; at++) {
     const entries = starts[at];
     if (!entries?.length) continue;
+    // Only the full command proof may select the need from this row.
+    const prn = at && prefix[at] && complete && !fragmentEnd && postposedNeed(starts, at);
+    if (prn && prn.span.end <= limit) {
+      rows[at] = [{ sign: prn }];
+      prefix[prn.span.end] = 1;
+      need = true;
+      continue;
+    }
     let guards: HpsgSign[] | undefined;
     for (const { sign } of entries) {
       if (!sign) continue;
@@ -17667,7 +17757,7 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
   // the original observed agenda for any unproved continuation.
   const root = !fragmentEnd && complete?.(completeLexicalRows(rows, limit));
   if (root) return root;
-  if (ordinary && !locative && !requiredSite) return guardedMemberDomains(context, rows, utteranceRule, fragmentEnd);
+  if (ordinary && !locative && !requiredSite && !need) return guardedMemberDomains(context, rows, utteranceRule, fragmentEnd);
 }
 
 /** A new predicate can be introduced by a conjunction or by a
