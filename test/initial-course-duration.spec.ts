@@ -254,3 +254,81 @@ it.each(["for the next 3 days", "for 3 days max 3 doses"])(
     }
   }
 );
+
+it.each([
+  ["Take 1 tablet now, repeat 2 tablets twice daily", "week 2 onwards", 7, true],
+  ["Take 1 tablet now, repeat 2 tablets twice daily", "from week 2", 7, true],
+  ["Take 1 tablet now, repeat 2 tablets twice daily", "from the second week", 7, true],
+  ["Take 1 tablet now, repeat 2 tablets twice daily", "starting week 2", 7, true],
+  ["Take 1 tablet now, repeat 2 tablets twice daily", "day 2 onwards", 1, true],
+  ["Take 1 tablet now, repeat 2 tablets twice daily", "week 1 onwards", 0, true],
+  ["Take 1 tablet now, repeat twice daily", "week 2 onwards", 7, true],
+  ["Take 1 tablet now, repeat 2 blood tests twice daily", "week 2 onwards", 7, false],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด วันละ 2 ครั้ง", "สัปดาห์ที่ 2 เป็นต้นไป", 7, true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด วันละ 2 ครั้ง", "ตั้งแต่สัปดาห์ที่ 2", 7, true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด วันละ 2 ครั้ง", "ตั้งแต่สัปดาห์ที่ 2 เป็นต้นไป", 7, true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ วันละ 2 ครั้ง", "สัปดาห์ที่ 2 เป็นต้นไป", 7, true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด วันละ 2 ครั้ง", "วันที่ 2 เป็นต้นไป", 1, true]
+] as const)("retains an open onset on %s %s PRN", (head, text, days, open) => {
+  const window = { ...query, durationValue: 16 };
+  for (const dosage of views(head + " " + text + " PRN")) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(row.schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(row.schedule?.recurrence?.frequency).toBeUndefined();
+    const args = row.syntax!.instructionGraph!.actions[0].args;
+    expect(args.slice(-3)).toMatchObject([
+      { role: "time", coding: { code: "BID" } },
+      { role: "time", normalized: "treatment-day-start", text, authoredPhrase: true, quantity: { value: days, unit: "d" } },
+      { role: "manner", text: "PRN" }
+    ]);
+    if (!open) expect(args[0]).toMatchObject({ role: "object", text: "2 blood tests" });
+    const label = formatSig(dosage, "long", { locale: head.startsWith("กิน") ? "th" : "en", realizationMode: "normalized" });
+    expect(label.split(text)).toHaveLength(2);
+    expect(nextDueDosesDetailed(dosage, window).map(d => [d.time, d.asNeeded]))
+      .toEqual([["2027-01-01T00:00:00+00:00", false]]);
+    if (open) expect(() => calculateTotalUnits({ dosage, ...window }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    else expect(calculateTotalUnits({ dosage, ...window }).totalUnits).toBe(1);
+  }
+});
+
+it.each([
+  ["Take 1 tablet now, repeat 2 tablets twice daily", "week 2 forward", "if vomiting"],
+  ["กิน 1 เม็ดทันที, กินซ้ำ 2 เม็ด วันละ 2 ครั้ง", "สัปดาห์ที่ 2 เป็นต้นไป", "หากอาเจียน"]
+] as const)("keeps the predicate and onset on %s %s %s", (head, onset, guard) => {
+  for (const dosage of views([head, onset, guard].join(" "))) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    const graph = row.syntax!.instructionGraph!;
+    expect(graph.actions[0].args).toMatchObject([
+      { role: "amount", quantity: { value: 2 } }, { role: "time", coding: { code: "BID" } },
+      { role: "time", text: onset, quantity: { value: 7, unit: "d" } }
+    ]);
+    expect(graph.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+    expect(nextDueDosesDetailed(dosage, query).map(d => [d.time, d.asNeeded]))
+      .toEqual([["2027-01-01T00:00:00+00:00", false]]);
+    expect(() => calculateTotalUnits({ dosage, ...query })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it.each([
+  "Take 1 tablet now, take 2 tablets twice daily week 2 onwards PRN",
+  "กิน 1 เม็ดทันที, กิน 2 เม็ด วันละ 2 ครั้ง สัปดาห์ที่ 2 เป็นต้นไป PRN",
+  "กิน 1 เม็ดทันที, กิน 2 เม็ด วันละ 2 ครั้ง ตั้งแต่สัปดาห์ที่ 2 PRN"
+])("opens an independent calendar at day eight without an invented end in %s", source => {
+  for (const dosage of views(source)) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(2);
+    expect(rows[1].schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(rows[1].asNeeded).toBe(true);
+    const due = nextDueDosesDetailed(dosage, { ...query, limit: 16 });
+    expect(due[0]).toMatchObject({ time: "2027-01-01T00:00:00+00:00", asNeeded: false });
+    expect(due[1]).toMatchObject({ time: "2027-01-08T08:00:00+00:00", asNeeded: true });
+    expect(due[15]).toMatchObject({ time: "2027-01-15T08:00:00+00:00", asNeeded: true });
+    expect(calculateTotalUnits({ dosage, ...query }).totalUnits).toBe(1);
+  }
+});
