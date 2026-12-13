@@ -538,6 +538,66 @@ function ownedClinicalSourceLength(sign: HpsgSign): number {
   return sourceLength(ownedClinicalSourceRanges(sign), sign.tokens);
 }
 
+/** Scope-independent local evidence is a reusable source-token projection.
+ * Unknown or partial-token ownership retains the exact range comparator.
+ * This is a rank input only: no alternative or evidence is discarded. */
+function clinicalSourceProjection(tokens: readonly Token[]) {
+  const starts = new Map<number, number>(), ends = new Map<number, number>();
+  const lengths = new Uint32Array(tokens.length);
+  const covered = new Uint8Array(tokens.length);
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (i && token.sourceStart < tokens[i - 1].sourceEnd) return ownedClinicalSourceLength;
+    starts.set(token.sourceStart, i);
+    ends.set(token.sourceEnd, i + 1);
+    lengths[i] = token.sourceEnd - token.sourceStart;
+  }
+  const projections = new WeakMap<HpsgSynsem, readonly number[] | false>();
+  const project = (synsem: HpsgSynsem): readonly number[] | false => {
+    const prior = projections.get(synsem);
+    if (prior !== undefined) return prior;
+    if (synsem.cont.utterance || synsem.head.dose?.actionBinding?.preparation ||
+        synsem.cont.clinicalAdjunct?.courseEnd?.anchor === "unresolved") {
+      projections.set(synsem, false);
+      return false;
+    }
+    const indices = new Set<number>();
+    for (const range of ownedClinicalSourceRanges({ synsem })) {
+      if (range.start === range.end) continue;
+      const from = starts.get(range.start), to = ends.get(range.end);
+      if (from === undefined || to === undefined || from >= to) {
+        projections.set(synsem, false);
+        return false;
+      }
+      for (let i = from; i < to; i++) indices.add(i);
+    }
+    const result = Array.from(indices);
+    projections.set(synsem, result);
+    return result;
+  };
+  return (sign: HpsgSign): number => {
+    const course = sign.synsem.cont.utterance;
+    // Complete native signs expose their complete shared source in order.
+    // A partial or copied token extent may not expose the same intervals.
+    if (!course || sign.span.start !== 0 || sign.span.end !== tokens.length ||
+        sign.tokens.length !== tokens.length || sign.consumedTokenIndices.length !== tokens.length)
+      return ownedClinicalSourceLength(sign);
+    for (let i = 0; i < tokens.length; i++) if (sign.tokens[i] !== tokens[i])
+      return ownedClinicalSourceLength(sign);
+    covered.fill(0);
+    let result = 0;
+    for (const member of course.members) {
+      const positions = project(member.synsem);
+      if (!positions) return ownedClinicalSourceLength(sign);
+      for (const position of positions) if (!covered[position]) {
+        covered[position] = 1;
+        result += lengths[position];
+      }
+    }
+    return result;
+  };
+}
+
 function countSynsemFeatures(sign: Pick<HpsgSign, "synsem">): number {
   if (sign.synsem.cont.utterance) return sign.synsem.cont.utterance.members.reduce((count, member) =>
     count + (member.daughters ?? [member]).reduce((sum, daughter) => sum + countSynsemFeatures(daughter), 0), 0);
@@ -2913,10 +2973,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     // Rank evidence is immutable during this one selection pass. In particular,
     // an incumbent's source union is not allocated and sorted for each rival.
     const sourceCoverage = new Map<HpsgSign, number>();
+    let projectedSource: ReturnType<typeof clinicalSourceProjection> | undefined;
     const ownedSource = (sign: HpsgSign): number => {
       const previous = sourceCoverage.get(sign);
       if (previous !== undefined) return previous;
-      const length = ownedClinicalSourceLength(sign);
+      const length = sign.synsem.cont.utterance && projectRootRanks
+        ? (projectedSource ??= clinicalSourceProjection(context.tokens))(sign)
+        : ownedClinicalSourceLength(sign);
       sourceCoverage.set(sign, length);
       return length;
     };
