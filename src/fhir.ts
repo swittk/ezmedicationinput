@@ -8,10 +8,11 @@ import { resolveMedicationInstructionActionForMethod, selectMedicationInstructio
 import { codingSystemWithSnomedDefault } from "./snomed";
 import {
   setDosageCondition, setDosageExcludedDates, setDosageExcludedWeekdays, attachQualifiedR5Details, markFreshDoseSource,
-  getDosageCondition, getDosageCalendarDayCondition, getDosageExcludedDates, getDosageExcludedWeekdays,
+  DOSAGE_EXCLUDED_WEEKDAYS_R5_URL, getDosageCondition, getDosageCalendarDayCondition, getDosageExcludedDates, getDosageExcludedWeekdays,
   retainField, readRetainedField, DOSAGE_RECONCILIATION_SOURCE_URL, withTimingCountMinimum, withTimingDurationMinimum, withTimingPeriodMinimum
 } from "./dosage-course";
-import type { ParseOptions, FhirDayOfWeek } from "./types";
+import type { ParseOptions } from "./types";
+import { normalizeClock } from "./execution/calendar";
 import type { HpsgClinicalQuantityFeature } from "./hpsg/signature";
 import {
   buildAdditionalInstructionFramesFromCoding,
@@ -79,6 +80,7 @@ import {
   BodySiteRestriction,
   BodySiteSpatialRelation,
   EventTiming,
+  FhirDayOfWeek,
   FhirCodeableConcept,
   FhirR6CodeableConcept,
   FhirCoding,
@@ -103,7 +105,8 @@ import {
 import { objectValues } from "./utils/object";
 import { arrayIncludes } from "./utils/array";
 import { equalStructuredValues } from "./stable-structure";
-import { preserveClockLabel, canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
+import { FIXED_TIMING_PERIOD_SECONDS } from "./hpsg/lexical-classes";
+import { measuredWeekdayPoint, preserveClockLabel, canQualifyDailyClock, timingCodingFromSig, preferredPreviewTimingCoding as preferredTimingCoding, isPreviewTimingCoding, isCompactIntervalTimingCode, timingCodeMeaning, codeLessTimingDisplay } from "./timing-summary";
 
 /** Known modifier: an independent cadence is restricted by unresolved cycle days. */
 export const CYCLE_DAY_ELIGIBILITY_EXTENSION_URL = "urn:ezmedicationinput:StructureDefinition:medication-cycle-day-eligibility";
@@ -367,12 +370,63 @@ function writeAllocationTarget(target: AllocationTarget, children: FhirExtension
   }
 }
 
+// A partial reading of these restrictions can authorize a prohibited
+// dose. Keep the entire target (including all members) together.
+function needsClockRestriction(target: AllocationTarget): boolean {
+  return !!target.clockLimit || measuredWeekdayPoint(target) || !!target.members?.some(needsClockRestriction);
+}
+
+const CLOCK_RESTRICTION = "clockRestriction";
+const restrictionClock = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/u;
+
+/** Version 1 admits a measured boundary or weekday point. Missing or
+ * unrecognized co-restrictions leave the outer target unresolved. */
+function completeClockRestriction(wire: FhirR6Extension, target: AllocationTarget): boolean {
+  const parts = wire.extension;
+  if (!parts?.length || target.incompleteClockWindow) return false;
+  const members = target.members;
+  if (members) return members.length === parts.length && parts.every((child, index) =>
+    child.url === "targetMember" && completeClockRestriction(child, members[index]));
+
+  const { clockLimit: limit, dose, clockWindow } = target;
+  if (!dose?.unit || dose.value === undefined || dose.comparator || dose.range) return false;
+  if (!clockWindow) {
+    const clock = limit?.time ?? target.timeOfDay?.[0];
+    if (!clock || !restrictionClock.test(clock) || !limit && !measuredWeekdayPoint(target)) return false;
+    if (!limit) target.timeOfDay = [normalizeClock(clock)];
+  }
+  // Exactly one dose and clock, with at most one predicate and day set.
+  const days = target.excludedWeekdays;
+  if (parts.length !== 2 + (days ? 1 : 0) + (target.condition ? 1 : 0)) return false;
+  if (days && (parts.find(child => child.url === DOSAGE_EXCLUDED_WEEKDAYS_R5_URL)?.extension?.length !== days.length ||
+    days.some(day => objectValues(FhirDayOfWeek).indexOf(day) < 0))) return false;
+  if (limit?.quantity) {
+    const q = limit.quantity;
+    const measure = parts.find(child => child.url === "targetClockLimit")?.extension?.[1];
+    if (measure?.extension?.length !== 2) return false;
+    const unit = getQuantityDurationUnit(q);
+    if (!unit || !FIXED_TIMING_PERIOD_SECONDS[unit] || q.value === undefined || !Number.isFinite(q.value) ||
+        q.value < 0 || q.range || q.comparator) return false;
+  }
+  return true;
+}
+
 /** Preserve the legacy flag for a reference with no structured target. */
 export function buildConditionAllocationUnresolvedExtension(
   target?: CanonicalClinicalAdjuncts["conditionTarget"]
 ): FhirExtension {
   const children: FhirExtension[] = [{ url: "allocationUnresolved", valueBoolean: true }];
-  if (target) writeAllocationTarget(target, children);
+  if (target && needsClockRestriction(target)) {
+    // Earlier readers understand the unresolved window but cannot
+    // allocate this selector. Expose no partial weekday, dose or guard.
+    const fields: FhirExtension[] = [];
+    writeAllocationTarget(target, fields);
+    children.push({ url: "incompleteClockWindow", valueBoolean: true }, {
+      url: CLOCK_RESTRICTION, extension: [
+        { url: "version", valueCode: "1" }, { url: "target", extension: fields }
+      ]
+    });
+  } else if (target) writeAllocationTarget(target, children);
   if (children.length === 1) return { url: CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL, valueBoolean: true };
   return { url: CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL, extension: children };
 }
@@ -433,10 +487,22 @@ function readAllocationTarget(marker: FhirR6Extension, target: AllocationTarget)
 export function conditionAllocationTargetFromExtension(
   marker: FhirR6Extension
 ): CanonicalClinicalAdjuncts["conditionTarget"] {
-  if (marker.url !== CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL ||
-      !(marker.valueBoolean === true || marker.extension?.some(child =>
-        child.url === "allocationUnresolved" && child.valueBoolean === true))) return undefined;
-  const target: NonNullable<CanonicalClinicalAdjuncts["conditionTarget"]> = { allocationUnresolved: true };
+  if (marker.url !== CONDITION_ALLOCATION_UNRESOLVED_EXTENSION_URL) return undefined;
+  const restriction = marker.extension?.find(child => child.url === CLOCK_RESTRICTION);
+  const flag = marker.extension?.some(child => child.url === "allocationUnresolved" && child.valueBoolean === true);
+  if (!restriction && !flag && marker.valueBoolean !== true) return undefined;
+  const target: AllocationTarget = { allocationUnresolved: true };
+  if (restriction) {
+    const fields = restriction.extension;
+    const nested = fields?.find(child => child.url === "target");
+    if (flag && marker.extension?.length === 3 && marker.extension.some(child =>
+        child.url === "incompleteClockWindow" && child.valueBoolean === true) &&
+        fields?.length === 2 && fields.some(child => child.url === "version" && child.valueCode === "1") && nested) {
+      readAllocationTarget(nested, target);
+      if (needsClockRestriction(target) && completeClockRestriction(nested, target)) return target;
+    }
+    return { allocationUnresolved: true, incompleteClockWindow: true };
+  }
   readAllocationTarget(marker, target);
   return target;
 }
@@ -797,8 +863,7 @@ export function getTimingClockWindow(
   if (!parts) return undefined;
   const start = parts.find(part => part.url === "start")?.valueTime;
   const end = parts.find(part => part.url === "end")?.valueTime;
-  const clock = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/u;
-  return start && end && clock.test(start) && clock.test(end) ? {
+  return start && end && restrictionClock.test(start) && restrictionClock.test(end) ? {
     start, end, endInclusive: parts.find(part => part.url === "endInclusive")?.valueBoolean ?? true
   } : undefined;
 }
