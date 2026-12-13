@@ -632,4 +632,44 @@ describe("Direct clock intervals and independent amounts", () => {
       expect(th).not.toContain("ห้ามรับประทาน 2 เม็ด");
     }
   });
+
+  it.each([
+    "Take 1 tablet at 7 am daily. Do not take 1 tablet between 8 am and 8 pm on Mondays.",
+    "Take 1 tablet at 9 pm daily. Do not take 1 tablet between 8 am and 8 pm on Mondays."
+  ])("closes a complete disjoint interval without reopening an incomplete target in %s", source => {
+    const inputs = orders(source);
+    const syntax = importCanonicalCourse(inputs[0]).stages[0].administrations[0].syntax;
+    expect(syntax).toMatchObject({ clinicalAdjuncts: { conditionTarget: {
+      dose: { value: 1, unit: "tab" }, excludedWeekdays: ["mon"], hasUnconsumedSource: true
+    } } });
+    expect(syntax).not.toHaveProperty("clinicalAdjuncts.conditionTarget.members");
+    expect(syntax).not.toHaveProperty("clinicalAdjuncts.conditionTarget.incompleteClockWindow");
+    for (const order of inputs) {
+      expect(formatSig(order, "long", { realizationMode: "normalized", locale: "en" }))
+        .toContain("Do not take 1 tablet between 8 am and 8 pm on Mondays");
+      expect(formatSig(order, "long", { realizationMode: "normalized", locale: "th" }))
+        .toContain("ทุกวันจันทร์ตั้งแต่เวลา 08:00 ถึง 20:00");
+      expect(calculateTotalUnits({ ...query, dosage: order }).totalUnits).toBe(7);
+    }
+  });
+
+  it.each([
+    "Take 1 tablet at 8 am daily. Do not take 1 tablet between 8 am and 8 pm on Mondays.",
+    "Take 1 tablet at 8 pm daily. Do not take 1 tablet between 8 am and 8 pm on Mondays."
+  ])("keeps the selected boundary of a complete weekday interval in %s", source => {
+    const inputs = orders(source);
+    const syntax = importCanonicalCourse(inputs[0]).stages[0].administrations[0].syntax;
+    expect(syntax).toMatchObject({ clinicalAdjuncts: { conditionTarget: {
+      dose: { value: 1, unit: "tab" }, excludedWeekdays: ["mon"], timeOfDay: [expect.stringMatching(/^(08|20):00:00$/)]
+    } } });
+    expect(syntax).not.toHaveProperty("clinicalAdjuncts.conditionTarget.members");
+    expect(syntax).not.toHaveProperty("clinicalAdjuncts.conditionTarget.incompleteClockWindow");
+    for (const order of inputs) {
+      expect(formatSig(order, "long", { realizationMode: "normalized", locale: "en" }))
+        .toContain("Do not take 1 tablet between 8 am and 8 pm on Mondays");
+      expect(formatSig(order, "long", { realizationMode: "normalized", locale: "th" }))
+        .toContain("ทุกวันจันทร์ตั้งแต่เวลา 08:00 ถึง 20:00");
+      expect(calculateTotalUnits({ ...query, dosage: order }).totalUnits).toBe(6);
+    }
+  });
 });
