@@ -312,78 +312,77 @@ export function quantityAnnotationExtensions(
       const { extension, ...annotation } = item;
       item = { ...annotation, valueDosage: readRetainedField(extension[0]) as FhirR6Dosage };
     }
-    const quantity = target === "r5" ? quantityForR5(item.valueQuantity) : quantityFromWire(item.valueQuantity);
-    const duration = target === "r5" ? quantityForR5(item.valueDuration) : quantityFromWire(item.valueDuration);
-    const age = target === "r5" ? quantityForR5(item.valueAge) : quantityFromWire(item.valueAge);
-    const count = target === "r5" ? quantityForR5(item.valueCount) : quantityFromWire(item.valueCount);
-    const distance = target === "r5" ? quantityForR5(item.valueDistance) : quantityFromWire(item.valueDistance);
-    let ratio = item.valueRatio;
-    if (ratio) {
-      const numerator = target === "r5" ? quantityForR5(ratio.numerator) : quantityFromWire(ratio.numerator);
-      const denominator = target === "r5" ? simpleQuantityForR5(ratio.denominator) : simpleQuantityForR6(ratio.denominator);
-      const extension = ratio.extension ? quantityAnnotationExtensions(ratio.extension, target) : undefined;
-      if (numerator !== ratio.numerator || denominator !== ratio.denominator || extension !== ratio.extension) ratio = {
-        ...ratio,
-        ...(numerator !== ratio.numerator ? { numerator } : {}),
-        ...(denominator !== ratio.denominator ? { denominator } : {}),
-        ...(extension !== ratio.extension ? { extension } : {})
-      };
-    }
-    const range = quantityRangeForWire(item.valueRange, target);
-    const ratioRange = quantityRatioRangeForWire(item.valueRatioRange, target);
-    const timing = item.valueTiming && quantityTimingForWire(item.valueTiming, target);
-    const period = quantityPeriodForWire(item.valuePeriod, target);
-    const coding = quantityCodingForWire(item.valueCoding, target);
-    const concept = quantityConceptForWire(item.valueCodeableConcept, target);
-    const directReference = quantityReferenceForWire(item.valueReference, target);
-    const identifier = item.valueIdentifier && quantityIdentifierForWire(item.valueIdentifier, target);
-    const expression = item.valueExpression && quantityExpressionForWire(item.valueExpression, target);
-    let reference = item.valueCodeableReference;
-    if (reference) {
-      const concept = quantityConceptForWire(reference.concept, target);
-      const nestedReference = quantityReferenceForWire(reference.reference, target);
-      const extension = reference.extension ? quantityAnnotationExtensions(reference.extension, target) : undefined;
-      if (concept !== reference.concept || nestedReference !== reference.reference || extension !== reference.extension) reference = {
-        ...reference,
-        ...(concept !== reference.concept ? { concept } : {}),
-        ...(nestedReference !== reference.reference ? { reference: nestedReference } : {}),
-        ...(extension !== reference.extension ? { extension } : {}),
-      };
-    }
-    const children = item.extension ? item.url === DOSAGE_DETAILS_R5_URL
-      ? retainedTimingOffsetAnnotations(item.extension, target)
-      : quantityAnnotationExtensions(item.extension, target) : undefined;
-    let current = quantity === item.valueQuantity && duration === item.valueDuration &&
-      age === item.valueAge && count === item.valueCount && distance === item.valueDistance && ratio === item.valueRatio &&
-      range === item.valueRange && ratioRange === item.valueRatioRange && timing === item.valueTiming && period === item.valuePeriod && coding === item.valueCoding && concept === item.valueCodeableConcept &&
-      directReference === item.valueReference && identifier === item.valueIdentifier && expression === item.valueExpression &&
-      reference === item.valueCodeableReference && children === item.extension ? item : {
-      ...item, ...(quantity !== item.valueQuantity ? { valueQuantity: quantity } : {}),
-      ...(duration !== item.valueDuration ? { valueDuration: duration } : {}),
-      ...(age !== item.valueAge ? { valueAge: age } : {}),
-      ...(count !== item.valueCount ? { valueCount: count } : {}),
-      ...(distance !== item.valueDistance ? { valueDistance: distance } : {}),
-      ...(ratio !== item.valueRatio ? { valueRatio: ratio } : {}),
-      ...(range !== item.valueRange ? { valueRange: range } : {}),
-      ...(ratioRange !== item.valueRatioRange ? { valueRatioRange: ratioRange } : {}),
-      ...(timing !== item.valueTiming ? { valueTiming: timing } : {}),
-      ...(period !== item.valuePeriod ? { valuePeriod: period } : {}),
-      ...(coding !== item.valueCoding ? { valueCoding: coding } : {}),
-      ...(concept !== item.valueCodeableConcept ? { valueCodeableConcept: concept } : {}),
-      ...(directReference !== item.valueReference ? { valueReference: directReference } : {}),
-      ...(identifier !== item.valueIdentifier ? { valueIdentifier: identifier } : {}),
-      ...(expression !== item.valueExpression ? { valueExpression: expression } : {}),
-      ...(reference !== item.valueCodeableReference ? { valueCodeableReference: reference } : {}),
-      ...(children !== item.extension ? { extension: children } : {}),
-    };
-    for (const key of Object.keys(item)) {
-      if (key[0] !== "_") continue;
-      const field = key as typeof extensionPrimitiveFields[number];
-      if (extensionPrimitiveFields.indexOf(field) < 0) continue;
-      const primitive = quantityPrimitiveForWire(item[field], target);
-      if (primitive === item[field]) continue;
+    // FHIR Extension carries a value[x] or child extensions. Project each
+    // declared carrier present on the wire in the same pass as its primitive
+    // metadata. Leave unrelated extension fields untouched.
+    let current = item;
+    function set<K extends keyof FhirR6Extension>(key: K, value: FhirR6Extension[K]) {
+      if (value === item[key]) return;
       if (current === item) current = { ...item };
-      current[field] = primitive;
+      current[key] = value;
+    }
+    for (const key of Object.keys(item)) {
+      switch (key) {
+        case "extension":
+          if (item.extension) set(key, item.url === DOSAGE_DETAILS_R5_URL
+            ? retainedTimingOffsetAnnotations(item.extension, target)
+            : quantityAnnotationExtensions(item.extension, target));
+          break;
+        case "valueQuantity":
+        case "valueDuration":
+        case "valueAge":
+        case "valueCount":
+        case "valueDistance":
+          set(key, target === "r5" ? quantityForR5(item[key]) : quantityFromWire(item[key]));
+          break;
+        case "valueRatio": {
+          let ratio = item.valueRatio;
+          if (ratio) {
+            const numerator = target === "r5" ? quantityForR5(ratio.numerator) : quantityFromWire(ratio.numerator);
+            const denominator = target === "r5" ? simpleQuantityForR5(ratio.denominator) : simpleQuantityForR6(ratio.denominator);
+            const extension = ratio.extension ? quantityAnnotationExtensions(ratio.extension, target) : undefined;
+            if (numerator !== ratio.numerator || denominator !== ratio.denominator || extension !== ratio.extension) ratio = {
+              ...ratio,
+              ...(numerator !== ratio.numerator ? { numerator } : {}),
+              ...(denominator !== ratio.denominator ? { denominator } : {}),
+              ...(extension !== ratio.extension ? { extension } : {})
+            };
+          }
+          set(key, ratio);
+          break;
+        }
+        case "valueCodeableReference": {
+          let reference = item.valueCodeableReference;
+          if (reference) {
+            const concept = quantityConceptForWire(reference.concept, target);
+            const nestedReference = quantityReferenceForWire(reference.reference, target);
+            const extension = reference.extension ? quantityAnnotationExtensions(reference.extension, target) : undefined;
+            if (concept !== reference.concept || nestedReference !== reference.reference || extension !== reference.extension) reference = {
+              ...reference,
+              ...(concept !== reference.concept ? { concept } : {}),
+              ...(nestedReference !== reference.reference ? { reference: nestedReference } : {}),
+              ...(extension !== reference.extension ? { extension } : {}),
+            };
+          }
+          set(key, reference);
+          break;
+        }
+        case "valueRange": set(key, quantityRangeForWire(item.valueRange, target)); break;
+        case "valueRatioRange": set(key, quantityRatioRangeForWire(item.valueRatioRange, target)); break;
+        case "valueTiming": if (item.valueTiming) set(key, quantityTimingForWire(item.valueTiming, target)); break;
+        case "valuePeriod": set(key, quantityPeriodForWire(item.valuePeriod, target)); break;
+        case "valueCoding": set(key, quantityCodingForWire(item.valueCoding, target)); break;
+        case "valueCodeableConcept": set(key, quantityConceptForWire(item.valueCodeableConcept, target)); break;
+        case "valueReference": set(key, quantityReferenceForWire(item.valueReference, target)); break;
+        case "valueIdentifier": if (item.valueIdentifier) set(key, quantityIdentifierForWire(item.valueIdentifier, target)); break;
+        case "valueExpression": if (item.valueExpression) set(key, quantityExpressionForWire(item.valueExpression, target)); break;
+        default: {
+          if (key[0] !== "_") break;
+          const field = key as typeof extensionPrimitiveFields[number];
+          if (extensionPrimitiveFields.indexOf(field) >= 0)
+            set(field, quantityPrimitiveForWire(item[field], target));
+        }
+      }
     }
     if (current !== original) result ??= source.slice(0, index);
     result?.push(current);

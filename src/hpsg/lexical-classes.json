@@ -948,6 +948,9 @@
       [
         "มาก",
         "กว่า"
+      ],
+      [
+        "เกิน"
       ]
     ],
     "<": [
@@ -1133,6 +1136,9 @@
       "rolling": true
     },
     "per": {
+      "unitDenominator": true
+    },
+    "ต่อ": {
       "unitDenominator": true
     },
     "/": {

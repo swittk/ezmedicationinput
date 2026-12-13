@@ -1,6 +1,6 @@
 import { sharedStateName } from "../advice-locale-adapter";
 import { governedActionComplement } from "./action-complements";
-import { clockAlternativeOwner, selectedActionOrigin } from "./action-binding";
+import { clockAlternativeOwner, intrinsicActionDirective, selectedActionOrigin } from "./action-binding";
 import { getInstructionActionLocaleAdapter, realizeMedicationMeasurement } from "../instruction-action-locale-adapter";
 import { inferMedicationLocale } from "../locale-detection";
 import { relationHasGrammarFeature, relationHasSemanticClass, resolveActionRelationSurface } from "../relation-terminology";
@@ -11,14 +11,15 @@ import {
 } from "../medication-condition";
 import { lexInput, tokenBoundaryAtOrAfter } from "../lexer/lex";
 import { LexKind } from "../lexer/token-types";
-import { resolveSymptomDefinition } from "../symptom-terminology";
+import { hasSymptomPrefix, resolveSymptomDefinition } from "../symptom-terminology";
 import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../lexer/meaning";
 import type { Token } from "../parser-state";
 import type { HpsgClauseContext } from "./rule-context";
 import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, TextRange } from "../types";
 import { actionActivityForm, actionDirectiveLicenseAt, actionMatchAt, selectedConsequentPrefixAt, isNegativeAdministrationAbility, key, knownTemporalActivity } from "../instruction-action-parser";
 import { isMedicationInstructionActivityOnlyAlias, resolveMedicationInstructionAction } from "../instruction-action-terminology";
-import { argumentFromConceptDefinition, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
+import { framesStartingAt } from "./procedural-context";
+import { argumentFromConceptDefinition, registeredConceptSurfaceState, resolveMedicationInstructionConcept } from "../instruction-concept-terminology";
 import { ACTION_DIRECTIVE_PREFIXES, ACTION_DIRECTIVE_SUBJECTS, ACTION_SEQUENCE_MARKERS, LIST_SEPARATORS, MAXIMUM_COUNT_LEAD_FIRST_TOKENS, courseContinuationDurationAt, coordinationConnectorKind, parseClockAt, parseClockToken, CLOCK_LEAD_TOKENS, MEAL_RELATION_BY_TOKEN, normalizeTokenLower } from "./lexical-classes";
 import { contextualDoseLexicalEnd } from "./rules/core-rules";
 import { medicationAmountAt } from "./quantity-lexicon";
@@ -2009,6 +2010,69 @@ export function intrinsicConditionMarkerAt(context: HpsgClauseContext, start: nu
   return marker;
 }
 
+// The immediately following guard can be requested before its own lexical
+// visit. Share that exact unrestricted predicate daughter by marker and end.
+// Requests with clinical eligibility or Maximum constraints remain distinct.
+const FRONTED_STATE = new WeakMap<IntrinsicConditionMarker, { end: number; sign?: HpsgSign }>();
+
+function frontedState(context: HpsgClauseContext, marker: IntrinsicConditionMarker,
+  head: IntrinsicConditionHead, end: number): HpsgSign | undefined {
+  const prior = FRONTED_STATE.get(marker);
+  if (prior?.end === end) return prior.sign;
+  const sign = intrinsicConditionSign(context, head, end);
+  FRONTED_STATE.set(marker, { end, sign });
+  return sign;
+}
+
+/** A closed finite directive followed by a second fronted condition
+ * cannot be part of an unanalysed state atom. Use the intrinsic Action
+ * and its actual nominal complement. A bare verb, subject, modal or
+ * dependent Activity supplies no such boundary. */
+function simpleDirectiveEnd(context: HpsgClauseContext, at: number): number | undefined {
+  const { tokens, limit } = context;
+  if (ACTION_DIRECTIVE_SUBJECTS.has(normalizeTokenLower(tokens[at - 1]))) return;
+  const frames = framesStartingAt(context, tokens[at].sourceStart);
+  if (frames.length !== 1) return;
+  const frame = frames[0], head = intrinsicActionDirective(frame)?.head;
+  if (!head || head.start !== tokens[at].sourceStart || frame.force !== AdviceForce.Sequence ||
+      frame.polarity || frame.modality || frame.args.length !== 1) return;
+  const arg = frame.args[0];
+  if (arg.relation || !arg.span || arg.span.start < head.end || arg.span.end !== frame.span.end ||
+      arg.role !== AdviceArgumentRole.Object && arg.role !== AdviceArgumentRole.Site) return;
+  const last = tokenBoundaryAtOrAfter(tokens, "sourceEnd", frame.span.end, at);
+  if (last < limit && tokens[last].sourceEnd === frame.span.end) return last + 1;
+}
+
+function followingFrontedCondition(context: HpsgClauseContext, head: IntrinsicConditionHead, at: number): boolean {
+  const { tokens, limit, options } = context;
+  const start = simpleDirectiveEnd(context, at);
+  if (start === undefined || start >= limit) return false;
+  const marker = intrinsicConditionMarkerAt(context, start);
+  if (marker?.relation !== AdviceRelation.If || marker.lexical?.marker !== "if") return false;
+  // A registered condition may itself name an action and an object.
+  const prefix = context.state.input.slice(head.markerEnd, tokens[start - 1].sourceEnd).trim();
+  if (registeredConceptSurfaceState(prefix, options) || hasSymptomPrefix(prefix, options?.symptomMap) ||
+      hasSymptomPrefix(prefix, options?.prnReasonMap)) return false;
+  for (let i = start + 1; i < limit; i++) {
+    const token = tokens[i];
+    if (token.sourceStart < marker.markerEnd) continue;
+    if (conditionDelimiterSourceStart(token) !== undefined || /^[.;!?]$/u.test(token.original) ||
+        coordinationConnectorKind(normalizeTokenLower(token)) !== "unknown" ||
+        intrinsicConditionMarkerAt(context, i)) return false;
+    const action = actionMatchAt(tokens, i, options);
+    if (!action) continue;
+    if (i === start + 1 || actionDirectiveLicenseAt(tokens, i) === false ||
+        actionActivityForm(tokens, i, i + action.length, action.definition, options) === "nonfinite" ||
+        selectedConsequentPrefixAt(tokens, i, marker.markerEnd, options).start !== i) return false;
+    const end = simpleDirectiveEnd(context, i);
+    if (end === undefined || end !== limit &&
+        (end + 1 >= limit || intrinsicConditionMarkerAt(context, end)?.lexical?.marker !== "if")) return false;
+    const second = frontedState(context, marker, { ...marker, start, lexicon: head.lexicon }, tokens[i - 1].sourceEnd);
+    return second?.synsem.valence.instructionCondition?.clinicalCondition?.kind === "state";
+  }
+  return false;
+}
+
 /** Intrinsic predicate alternatives are shared by lookahead and the same main chart. */
 export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start: number): HpsgSign[] {
   const cache = context.clinicalCache.conditionLookahead ??= new Map();
@@ -2128,6 +2192,15 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
         // Close on the final predicate token. Whitespace before the
         // consequent belongs to neither daughter. Its overt delimiter is
         // retained separately by the selected action scope.
+        if (head.relation === AdviceRelation.If && head.lexical?.marker === "if" &&
+            !directive && boundary === cursor && boundary > start + 1 && !ends.size && !signs.length &&
+            followingFrontedCondition(context, head, cursor)) {
+          const sign = frontedState(context, marker, head, context.tokens[boundary - 1].sourceEnd);
+          if (sign?.synsem.valence.instructionCondition?.clinicalCondition?.kind === "state") {
+            signs.push(sign);
+            break;
+          }
+        }
         if (boundary > start) ends.add(context.tokens[boundary - 1].sourceEnd);
         // A declared imperative, or a bare finite Action after a complete
         // punctuated coordinator, starts its own consequent. Keep the shorter
@@ -2143,7 +2216,9 @@ export function intrinsicConditionCandidatesAt(context: HpsgClauseContext, start
   // Keep their intrinsic extents; the selected predicate and action daughters
   // determine whether they form a grammatical mother.
   for (const end of ends) {
-    const sign = intrinsicConditionSign(context, head, end,
+    const sign = !independentMaxima.length && signedConsequentEnd === undefined && FRONTED_STATE.get(marker)?.end === end
+      ? frontedState(context, marker, head, end)
+      : intrinsicConditionSign(context, head, end,
       signedConsequentEnd !== undefined && end >= signedConsequentEnd ? "known" : undefined,
       undefined, independentMaxima);
     const condition = sign?.synsem.valence.instructionCondition;

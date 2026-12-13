@@ -1573,6 +1573,25 @@ describe("Parkinsonian staged clock-cadence compatibility", () => {
 
 
 describe("typed within-phase duration sharing for Parkinsonian schedules", () => {
+  it("keeps each dose on its own clock when a later phase inherits the method", () => {
+    const result = parseSig(
+      "Take 1 tab at 08:00 and 2 tabs at 20:00 for 3 days then 1 tab at 08:00 and 1 tab at 20:00 for 4 days."
+    );
+    expect(result.fhirNext.step).toHaveLength(2);
+    expect(result.fhirNext.step?.map(step => {
+      const positions = [];
+      for (const component of step.component) {
+        const repeat = component.timing?.repeat;
+        for (const time of repeat?.timeOfDay ?? [])
+          positions.push([time, component.doseAndRate?.[0]?.doseQuantity?.value, repeat?.boundsDuration?.value]);
+      }
+      return positions;
+    })).toEqual([
+      [["08:00:00", 1, 3], ["20:00:00", 2, 3]],
+      [["08:00:00", 1, 4], ["20:00:00", 1, 4]]
+    ]);
+  });
+
   it("bounds both concurrent doses in the final seven-day phase", () => {
     const input = "Take half a tablet in the morning and one tablet at bedtime for 7 days, then one tablet in the morning and one tablet at bedtime for 7 days.";
     const result = parseSig(input);
@@ -5458,10 +5477,30 @@ describe("round68 native condition and count meaning", () => {
 
 
 describe("round68 current preview fields", () => {
+  it("keeps an explicit BID conflict visible beside the retained warning", () => {
+    const text = "1 tablet twice daily; do not crush";
+    const row = JSON.parse(JSON.stringify(parseSig(text).fhir[0])) as FhirDosage;
+    row.timing!.repeat!.frequency = 1;
+    expect(row.timing?.code?.coding).toContainEqual(expect.objectContaining({ code: "BID" }));
+    const before = cloneStructuredValue(row), native = importCanonicalCourse(row);
+    const r6 = courseToR6(native);
+    for (const input of [row, native, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {
+      const preview = formatSig(input, "long", { locale: "en", realizationMode: "roundtrip" });
+      expect(preview).toMatch(/1 tablet .*Timing requires review.*BID.*1 administration per 1 day/i);
+      expect(preview.toLowerCase()).toContain("do not crush");
+    }
+    expect(row).toEqual(before);
+    expect(JSON.stringify(r6)).toContain(text);
+  });
+
   it.each([1, 2])("honors a fresh cadence of %s without changing the retained instruction", frequency => {
     const text = "1 tablet twice daily; do not crush";
     const row = JSON.parse(JSON.stringify(parseSig(text).fhir[0])) as FhirDosage;
     row.timing!.repeat!.frequency = frequency;
+    if (frequency === 1) row.timing!.code = {
+      coding: [{ system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation", code: "QD" }],
+      text: "QD"
+    };
     const before = cloneStructuredValue(row), native = importCanonicalCourse(row);
     const r6 = courseToR6(native);
     for (const input of [row, native, r6, JSON.parse(JSON.stringify(toFhirR5Dosages(r6)))]) {

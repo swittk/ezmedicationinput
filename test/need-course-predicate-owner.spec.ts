@@ -85,3 +85,38 @@ it.each([
     });
   }
 });
+
+it.each([
+  [prohibition + " then take 1 tablet daily if pain", 1],
+  [prohibition + " then take 2 tablets daily if dizzy", 2],
+  [lead + "do not take 2 tablets daily if needed for 3 days then take 1 tablet daily if needed", 1],
+  ["รับประทาน 1 เม็ดทันที, ห้ามรับประทานเกิน 2 เม็ด วันละครั้ง เมื่อจำเป็น นาน 3 วัน แล้วรับประทาน 1 เม็ดทุกวัน ถ้าปวด", 1]
+] as const)("keeps separate guards on the prohibition and the later measured dose in %s", (source, amount) => {
+  for (const dosage of views(source)) {
+    const { stages } = importCanonicalCourse(dosage);
+    expect(stages.map(stage => stage.administrations.length)).toEqual([1, 1]);
+    const [first, next] = stages.map(stage => stage.administrations[0]);
+    expect(first.schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(first.asNeeded).toBeFalsy();
+    expect(first.syntax?.instructionGraph?.actions[0].polarity).toBe("negate");
+    expect(next.amounts?.[0].quantity?.value).toBe(amount);
+    expect(next.asNeeded).toBe(true);
+    expect(next.schedule?.recurrence?.courseLength).toBeUndefined();
+    expect(calculateTotalUnits({ ...query, dosage })).toMatchObject({
+      totalUnits: 1 + 4 * amount, quantityKind: "maximum"
+    });
+  }
+});
+
+it("selects only the later indication for the clinic PRN lookup", () => {
+  const source = prohibition + " then take 1 tablet daily if pain";
+  const clinic = (text: string) => ({ text, coding: { system: "urn:clinic", code: text } });
+  for (const dosage of views(source, { prnReasonMap: { pain: clinic("pain"), needed: clinic("needed") } })) {
+    const [first, next] = importCanonicalCourse(dosage).stages.map(stage => stage.administrations[0]);
+    const graph = first.syntax?.instructionGraph;
+    expect(graph?.actions[0].args[0].quantity).toMatchObject({ comparator: ">", value: 2 });
+    expect(graph?.relations?.find(link => link.kind === "if")?.condition).toMatchObject({ text: "needed for 3 days" });
+    expect(next.syntax?.prn?.reason?.coding).toMatchObject(clinic("pain").coding);
+    expect(next.syntax?.prn?.reasons?.map(reason => reason.coding?.code)).toEqual(["pain"]);
+  }
+});

@@ -118,6 +118,8 @@ const NON_RELATION_THAI_LEXEME_ALIASES: Readonly<Record<string, string>> = {
   "ทันที": "immediate",
   "นาที": "minute",
   "ชั่วโมง": "hour",
+  "ชม": "hour",
+  "ชม.": "hour",
   "วัน": "day",
   "สัปดาห์": "week",
   "เดือน": "month",

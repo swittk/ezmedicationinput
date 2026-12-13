@@ -1,5 +1,5 @@
 import { dottedDoseUnitAt } from "./quantity-lexicon";
-import { closedCadenceNominalEnd, hasCadenceOrOccurrenceLimit } from "./rules/timing-rules";
+import { closedCadenceNominalEnd, hasCadenceOrLimit } from "./rules/timing-rules";
 import { boundedRepeatActivity, isCadenceArgument, isLocalRepeatEvent, isIndicatedRepeatEvent, isRepeatOccurrence, modalRepeatCadence, isRepeatTime, repeatCourse } from "./cadence-argument";
 import { acceptsElidedRepeatDose, isRepeatedAdministrationAction } from "../instruction-action-terminology";
 import { frameActionDefinition } from "../instruction-graph-ownership";
@@ -45,6 +45,19 @@ export function sharedProhibitionAmount(
     }
   }
   return owner;
+}
+
+/** A measured prohibition can select its own indication after a cadence.
+ * Use the actual directive and temporal daughters on either side of a join. */
+export function prohibitedCadenceBefore(
+  action: AdviceFrame, directive: HpsgSynsem, timing: HpsgSynsem, indicationStart: number
+): boolean {
+  if (action.polarity !== AdvicePolarity.Negate || action.span.end > indicationStart ||
+      !action.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity) ||
+      !directive.valence.instructionDirectives?.some(d => d.explicit &&
+        selectedActionOrigin(d.frame) === selectedActionOrigin(action))) return false;
+  return action.args.some(isCadenceArgument) || !!timing.valence.temporal?.recurrenceRanges?.some(range =>
+    action.span.end <= range.start && range.end <= indicationStart);
 }
 
 /** A complete affirmative Repeat with an elapsed complement. Its
@@ -2371,8 +2384,27 @@ function calendarFollowUp(target: HpsgSynsem, end: number): boolean {
   return false;
 }
 
+/** A strong delimiter owns the clause boundary. Only an explicitly
+ * licensed measurement may interpret a period across its consequent. */
+export function hardConditionDelimiter(token: HpsgSign["tokens"][number]): boolean {
+  return /^[;.!?]$/u.test(token.original);
+}
+
 export function conditionTargetToken(token: HpsgSign["tokens"][number]): boolean {
   return !/^[,;.!?:]$/u.test(token.original);
+}
+
+// A medication indication can share wording with an instruction
+// predicate. The registered predicate and a clinical guard each have
+// their own license. A plain indication requires an administration
+// unless the directive licenses an independent cadence below.
+export function unguardedIndication(daughter: NonNullable<HpsgSynsem["valence"]["instructionCondition"]>): boolean {
+  const p = daughter.predicate;
+  return !!daughter.prnReading && !daughter.clinicalGuard && !(p && !("operator" in p) && p.conceptId);
+}
+
+export function permitsIndicationCadence(frame: AdviceFrame): boolean {
+  return frame.predicate.semanticClass === "repeat" || frame.polarity === AdvicePolarity.Negate;
 }
 
 export function selectedInstructionCondition(
@@ -2439,16 +2471,18 @@ export function selectedInstructionCondition(
       clock.sourceRange.end === endToken.sourceEnd && targetSign.tokens.some((unit, i) =>
         unit.clockSuffixLength && i + unit.clockSuffixLength === targetSign.tokens.length &&
         clock.sourceRange.start < unit.sourceStart));
-  // The administered Amount can own a registered unit period immediately
-  // before a postfix PRN and its cadence or occurrence limit.
+  // A selected Amount or recurrence can own its abbreviated unit's
+  // period immediately before a postfix PRN and its cadence or maximum.
   const binding = targetSign.synsem.head.dose?.actionBinding;
   const amount = binding?.argument;
   const boundary = conditionSign.span.end;
   const quantityPeriod = endToken?.original === "." && endToken.sourceEnd <= daughter.sourceStart &&
     daughter.prnReading?.conditional && binding && !binding.preparation && amount?.quantity?.unit &&
-    amount.span?.end === endToken.sourceEnd &&
-    dottedDoseUnitAt(targetSign.tokens, targetSign.tokens.length - 2) === amount.quantity.unit &&
-    (terminalPeriod || sourceTokens && hasCadenceOrOccurrenceLimit({ tokens: sourceTokens, options }, boundary));
+    (amount.span?.end === endToken.sourceEnd &&
+      dottedDoseUnitAt(targetSign.tokens, targetSign.tokens.length - 2) === amount.quantity.unit ||
+      targetSign.tokens[targetSign.tokens.length - 2]?.dottedCanonical &&
+      targetSign.synsem.valence.temporal?.recurrenceRanges?.some(range => range.end === endToken.sourceEnd)) &&
+    (terminalPeriod || sourceTokens && hasCadenceOrLimit({ tokens: sourceTokens, options }, boundary));
   const first = members[0], last = quantityPeriod || clockPeriod || terminalPeriod && argumentPeriod(endToken)
     ? endToken : members[members.length - 1];
   if (!first || !last || !(daughter.sourceEnd <= first.sourceStart || last.sourceEnd <= daughter.sourceStart)) return undefined;
@@ -2505,7 +2539,7 @@ export function selectedInstructionCondition(
   // A closed command's postfix condition cannot cross to the next sentence.
   let measurementPeriod = false;
   for (const token of conditionSign.tokens.concat(targetSign.tokens)) {
-    if (token.sourceStart < gapStart || token.sourceEnd > gapEnd || !/^[;.!?]$/u.test(token.original)) continue;
+    if (token.sourceStart < gapStart || token.sourceEnd > gapEnd || !hardConditionDelimiter(token)) continue;
     if (measurementPeriod || token.original !== "." || daughter.alternative || !daughter.clinicalGuard ||
         daughter.clinicalCondition?.kind !== "measurement" || daughter.sourceEnd > first.sourceStart ||
         conditionSign.span.start !== 0 ||
@@ -2740,17 +2774,13 @@ export function selectedInstructionCondition(
   // A PRN nominal reading closes only an administration target. The complete
   // procedural predicate daughter retains an instruction condition's own
   // complements, including a duration after a recognized symptom or aspect.
-  const closedPredicateConcept = daughter.predicate && !("operator" in daughter.predicate) &&
-    daughter.predicate.conceptId;
-  // A complete registered instruction predicate remains a closed daughter
-  // when the same lexical head also offers a medication PRN interpretation.
-  if (!administration && daughter.prnReading && !daughter.clinicalGuard && !closedPredicateConcept) {
+  if (!administration && unguardedIndication(daughter)) {
     // A complete coded symptom can end before an independent recurrence
     // on a repeat or prohibition. A bare duration still belongs to the
     // predicate. The actual cadence sign must unify with the same action.
     const frame = frames.length === 1 ? frames[0] : undefined;
     if (!frame || last.sourceEnd > daughter.sourceStart ||
-        frame.predicate.semanticClass !== "repeat" && frame.polarity !== AdvicePolarity.Negate ||
+        !permitsIndicationCadence(frame) ||
         !daughter.predicate || "operator" in daughter.predicate || !sourceTokens) return undefined;
     const start = conditionSign.span.end, next = sourceTokens[start];
     if (!next) return undefined;

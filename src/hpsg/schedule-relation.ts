@@ -1,21 +1,22 @@
 import { bareConditionOperand } from "./constructions";
-import { conditionTargetIsAdministration, conditionTargetToken } from "./action-scope";
+import { conditionTargetIsAdministration, conditionTargetToken, permitsIndicationCadence, unguardedIndication } from "./action-scope";
 import { EventTiming } from "../types";
 import { DOSE_TARGET_EVENT_MEMBERS } from "./lexical-classes";
 import type { HpsgDaughterRelation, HpsgSign } from "./signature";
 import type { HpsgClauseContext } from "./rule-context";
 import { isNativeUnificationContext } from "./native-unification-context";
-import { administrationMeasure, calendarDisjunction, BoundaryTiming, implicitScheduleBoundary, independentTiming,
-  pendingConditionalTarget, pendingMedicationCalendarTarget } from "./unification";
+import { administrationMeasure, calendarDisjunction, BoundaryRole, implicitBoundaryRoles, independentTiming,
+  commandRole, pendingConditionalTarget, pendingMedicationCalendarTarget } from "./unification";
 
 // Both sides can supply a position and constrain the opposite position.
 // Independent roles for a selected Dose and a trailing Condition.
-const dosePosition = 8;
-const conditionPosition = 16;
-const instructionOnly = 32;
-const predicatePosition = 64;
-const fields = 7;
-const mask = BoundaryTiming.Independent | dosePosition | conditionPosition | instructionOnly | predicatePosition;
+const dosePosition = 32;
+const conditionPosition = 64;
+const instructionOnly = 128;
+const predicatePosition = 256;
+const indicationOnly = 512;
+const fields = 10;
+const mask = BoundaryRole.Timing | BoundaryRole.Commands | dosePosition | conditionPosition | instructionOnly | predicatePosition | indicationOnly;
 
 // A postposed predicate can only select a coordinated target whose
 // marker ends at its final argument. A free marker can still combine
@@ -34,11 +35,19 @@ function predicateRoles(sign: HpsgSign): number {
   const c = sign.synsem.valence.instructionCondition;
   if (!c?.predicate || c.alternative || sign.type !== "medication-guard-phrase" ||
       !bareConditionOperand(sign) || c.sourceEnd > sign.tokens[sign.tokens.length - 1].sourceEnd) return 0;
-  return predicatePosition | (c.clinicalGuard || c.prnReading ? 0 : instructionOnly);
+  return predicatePosition | (c.clinicalGuard || c.prnReading ? 0 : instructionOnly) |
+    (unguardedIndication(c) ? indicationOnly : 0);
 }
 
 function excludedPredicates(sign: HpsgSign, left: boolean): number {
   const { head, valence, cont } = sign.synsem;
+  // A bare instruction with a single Action and no administration
+  // head cannot discharge a postposed indication. Repeat and negation
+  // can still license a cadence after the nominal.
+  if (left && sign.type === "instruction-sign" && !head.dose && !head.method && !head.schedule &&
+      !valence.instructionCondition && !cont.condition && !cont.coordinationMarker && !cont.eventSyntax &&
+      valence.instructionActions?.length === 1 && !permitsIndicationCadence(valence.instructionActions[0]))
+    return indicationOnly;
   // A positive Method can carry its prospective withholding target.
   // It selects no prohibition until a negative directive supplies it.
   if (!head.dose && (left || sign.type !== "method-sign") ||
@@ -69,7 +78,7 @@ function project(sign: HpsgSign, left: boolean, positions?: Uint8Array): number 
   // Rate and duration arguments may absorb a delimiter when their
   // complementary Amount is selected. Keep those dependent pairs live.
   if (administrationMeasure(value)) return;
-  const edge = implicitScheduleBoundary(sign, left);
+  const edge = implicitBoundaryRoles(sign, left);
   const timing = independentTiming(value);
   const dose = value.head.dose && value.head.dose.attachmentClass !== "procedure";
   const target = (value.cont.clinicalAdjunct || value.valence.instructionWithholding?.length) &&
@@ -79,7 +88,7 @@ function project(sign: HpsgSign, left: boolean, positions?: Uint8Array): number 
     (left && excludesPostposedCondition(sign) ? conditionPosition : 0) |
     (positions && (positions[left ? sign.span.end : sign.span.start] & (left ? 1 : 2)) ?
       excludedPredicates(sign, left) : 0);
-  const offers = timing | (dose ? dosePosition : 0) |
+  const offers = timing | commandRole(sign, left) | (dose ? dosePosition : 0) |
     (!left && bareConditionOperand(sign) ? conditionPosition : 0) |
     (positions ? predicateRoles(sign) : 0);
   return (excludes << fields | offers) || undefined;

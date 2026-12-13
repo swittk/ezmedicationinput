@@ -18,7 +18,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { measuredModalRepeat, repeatMedicationReference, repeatObject, hasNeedRecipient, isDirectElapsedRepeat, isElapsedRepeatReference, isFirstAdministrationReference, isMeasuredFollowUpAdministration, modalRepeat, selectsRepeatDose } from "../instruction-concept-terminology";
 import { requiresSharedNegativeCoordination, guardedFollowUp, guardedPrnConjunct, isFollowUpAction, timedAdministrationAfterActivity, hasPostfixGuard, mayLinkImplicitDirectives, completeDirectiveArguments, selectedAdviceCodingFrames, actionDirectiveDaughters, mergeInstructionDirectives, mergeInstructionCoordinations, selectedInstructionDirectivesCompatible } from "./action-directives";
-import { indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sharedProhibitionAmount, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
+import { indicationBeforeOccurrenceLimit, bareEventTime, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, directRepeatNominal, nominalRepeat, repeatCadenceNominal, timedNominalRepeat, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, predicateSelectsRepeat, postposedRepeatIndication, unmeasuredRepeat, measuredRepeat, selectedInstructionCondition, selectedOpaqueConditionTarget, conditionTargetIsAdministration, boundProcedureLink, procedureAdministrationConjunction, selectedPrnTargetCompatible, selectedProcedurePrnDaughtersCompatible, selectedActionScope } from "./action-scope";
 import { guardedRepeatTime, endsInImmediateDoseGuard, ownsAdministrationAmount, ownsSelectedAmount, composeInstructionRelations, completeImplicitProcedureSequence, prepareInstructionRelationView, mergeInstructionRelationContent } from "./instruction-relations";
 import { recurringProcedureDaughters, selectedMethodScopePair, mergeInstructionAmounts, mergeInstructionReferences, referencedAdministrationDaughter, selectScheduleConstraintDaughters, scopeScheduleConstraints, selectClockDaughters, selectTerminalTimeArgument, sharedRelativeClockComplements, bindSelectedRelativeClockDaughters, unboundClockPositions, clockPositionChoice, scopeClockSchedule, selectDirectEventAnchors, selectDirectEventCadence, scopeDirectEventSchedule, selectEventDaughters, scopedActivityTiming, selectedActivityCondition, scopeSelectedSite, provisionalDestinationSite, scopeSelectedSiteRoute, scopeSelectedRoute, bindTreatmentSiteDaughters, selectedSiteAcceptsDose } from "./action-scope";
 import { timedAccompaniment, type HpsgEventSelection } from "./event-constituents";
@@ -8977,10 +8977,7 @@ export function generalConstructionDaughter(sign: HpsgSign): boolean {
 /** A coordination daughter can carry a leading comma into the list
  * that selects it. The same token also has a sequence reading; only
  * its coordination feature can join these overt prohibitions. */
-function explicitWarningList(marker: HpsgSign, daughter: HpsgSign): boolean {
-  const boundary = marker.synsem.cont.coordinationMarker;
-  if (!boundary?.implicit || boundary.coordination !== "conjunction" ||
-      marker.span.end !== daughter.span.start) return false;
+function explicitWarningList(daughter: HpsgSign): boolean {
   const { valence, head, cont } = daughter.synsem;
   const actions = valence.instructionActions, links = valence.instructionCoordinations;
   if (!actions?.length || (links?.length ?? 0) !== actions.length - 1 ||
@@ -9058,52 +9055,70 @@ function localMeasureArgument(marked: HpsgSign, owner: HpsgSign, before: boolean
 
 /** A selected implicit boundary is either an utterance separator or
  * the final edge of a closed guard. Only a free marker can look left. */
-export const enum BoundaryTiming {
+export const enum BoundaryRole {
   Open = 0, Administration = 1, Schedule = 2, Recurring = 4,
-  Independent = Administration | Schedule | Recurring
+  Command = 8, WarningList = 16,
+  Timing = Administration | Schedule | Recurring,
+  Commands = Command | WarningList
 }
 
-export function implicitScheduleBoundary(marker: HpsgSign, before: boolean): BoundaryTiming {
+export function implicitBoundaryRoles(marker: HpsgSign, before: boolean): BoundaryRole {
   const links = marker.synsem.cont.instructionRelationMarkers;
-  if (!links?.length) return BoundaryTiming.Open;
+  if (!links?.length) return BoundaryRole.Open;
   const carried = marker.type !== "connector-sign";
-  if (carried && !before) return BoundaryTiming.Open;
+  if (carried && !before) return BoundaryRole.Open;
   for (const link of links) {
     if (link.kind !== AdviceRelation.Then || !link.implicit) continue;
     const coordination = marker.synsem.cont.coordinationMarker;
-    if (!carried) return coordination ? BoundaryTiming.Administration : BoundaryTiming.Independent;
+    if (!carried) {
+      // Only a preceding implicit conjunction can introduce a list
+      // of closed, explicit warnings through ordinary coordination.
+      const commands = before && coordination?.implicit && coordination.coordination === "conjunction"
+        ? BoundaryRole.Command : BoundaryRole.Commands;
+      return commands | (coordination ? BoundaryRole.Administration : BoundaryRole.Timing);
+    }
     const edge = marker.tokens[marker.tokens.length - 1];
     if (!edge || link.sourceRange.start !== edge.sourceStart || link.sourceRange.end !== edge.sourceEnd ||
         coordination?.sourceRange?.start === link.sourceRange.start &&
         coordination.sourceRange.end === link.sourceRange.end) continue;
     const owner = marker.synsem, adjunct = owner.cont.clinicalAdjunct;
     if (owner.head.dose && (owner.cont.scopeClosed ||
-        adjunct?.excludedWeekdays?.length || adjunct?.excludedDates?.length)) return BoundaryTiming.Recurring;
+        adjunct?.excludedWeekdays?.length || adjunct?.excludedDates?.length)) return BoundaryRole.Recurring;
   }
-  return BoundaryTiming.Open;
+  return BoundaryRole.Open;
 }
 
 /** The administration and its own schedule cannot be taken as ordinary
  * modifiers of a sequence boundary. A nested procedure retains its Time. */
-export function independentTiming(synsem: HpsgSynsem): BoundaryTiming {
+export function independentTiming(synsem: HpsgSynsem): BoundaryRole {
   if (synsem.head.dose && synsem.head.dose.attachmentClass !== "procedure" ||
-      synsem.head.method?.headClass === "administration") return BoundaryTiming.Administration;
+      synsem.head.method?.headClass === "administration") return BoundaryRole.Administration;
   if (!synsem.head.schedule ||
       synsem.valence.instructionActions?.some(action => nestedProcedureTiming(synsem, action)) ||
-      synsem.cont.eventSelections && synsem.cont.eventSelections.length > 1 && selectedProcedureActivities(synsem)) return BoundaryTiming.Open;
+      synsem.cont.eventSelections && synsem.cont.eventSelections.length > 1 && selectedProcedureActivities(synsem)) return BoundaryRole.Open;
   return !synsem.head.method && !synsem.head.dose && !synsem.valence.instructionActions?.length &&
-    hasRecurringTiming(synsem.head.schedule) ? BoundaryTiming.Recurring : BoundaryTiming.Schedule;
+    hasRecurringTiming(synsem.head.schedule) ? BoundaryRole.Recurring : BoundaryRole.Schedule;
 }
 
 function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): boolean {
-  const edge = implicitScheduleBoundary(marker, marker.span.end === daughter.span.start);
+  const edge = implicitBoundaryRoles(marker, marker.span.end === daughter.span.start);
   if (!edge) return false;
   const synsem = daughter.synsem;
-  if (edge === BoundaryTiming.Recurring) return !!(edge & independentTiming(synsem));
-  if (explicitWarningList(marker, daughter)) return false;
   if (marker.tokens.length === 1 && (marker.tokens[0].original === "," || marker.tokens[0].original === ";") &&
       administrationMeasure(synsem)) return false;
   if (edge & independentTiming(synsem)) return true;
+  return !!(edge & BoundaryRole.Commands && edge & commandRole(daughter, daughter.span.end === marker.span.start));
+}
+
+/** A command takes an utterance boundary unless it is a closed
+ * warning list on the right or a completed effect on the left. */
+export function commandRole(daughter: HpsgSign, before: boolean): BoundaryRole {
+  if (!independentCommand(daughter, before)) return BoundaryRole.Open;
+  return !before && explicitWarningList(daughter) ? BoundaryRole.WarningList : BoundaryRole.Command;
+}
+
+function independentCommand(daughter: HpsgSign, before: boolean): boolean {
+  const synsem = daughter.synsem;
   const actions = synsem.valence.instructionActions;
   if (actions) for (let i = 0; i < actions.length; i++) {
     const action = actions[i];
@@ -9113,7 +9128,7 @@ function implicitBoundaryBlocksDaughter(marker: HpsgSign, daughter: HpsgSign): b
     // recipient could be supplied by the next clause. Its explicit head and
     // effect Object must already close together before the delimiter.
     if (action.predicate.semanticClass !== "effect" || action.force !== AdviceForce.Warning ||
-        daughter.span.end !== marker.span.start || !action.args.some(arg =>
+        !before || !action.args.some(arg =>
           arg.role === AdviceArgumentRole.Object && !arg.relation && arg.span)) return true;
     const closure = selectedDirectiveClosure(daughter);
     if (!closure.closed || !closure.heads.some(head => head.explicit && !head.dependent &&
@@ -9695,12 +9710,20 @@ function blockedByPreposedGuardBoundary(left: HpsgSign, right: HpsgSign, synsem:
           antecedent.predicate && "conceptId" in antecedent.predicate && antecedent.predicate.conceptId === "needed")) {
       occurrences ??= selectedActionOccurrences(actions);
       const index = occurrences.get(antecedent.frames[0]);
-      if (index !== undefined && index > 0 && procedureOperand(synsem, actions[index])) {
+      if (index !== undefined && index > 0) {
         const action = actions[index - 1];
-        if (action.span.end <= antecedent.sourceStart && repeatCadenceNominal(action) &&
-            (timedNominalRepeat(action) || action.args.some(isIndicatedRepeatEvent) ||
-              synsem.valence.temporal?.recurrenceRanges?.some(range =>
-                action.span.end <= range.start && range.end <= antecedent.sourceStart)) &&
+        const recipient = actions[index], marker = antecedent.consequentMarker;
+        // A positive measured successor can have its own local guard.
+        // Its Then cannot also take a preceding prohibition's indication.
+        const prohibition = marker.kind === AdviceRelation.Then && !marker.implicit &&
+          marker.sourceRange.end <= recipient.span.start && recipient.polarity !== AdvicePolarity.Negate &&
+          recipient.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity) &&
+          prohibitedCadenceBefore(action, synsem, synsem, antecedent.sourceStart);
+        const repeat = procedureOperand(synsem, recipient) && repeatCadenceNominal(action) &&
+          (timedNominalRepeat(action) || action.args.some(isIndicatedRepeatEvent) ||
+            synsem.valence.temporal?.recurrenceRanges?.some(range =>
+              action.span.end <= range.start && range.end <= antecedent.sourceStart));
+        if ((repeat || prohibition) && action.span.end <= antecedent.sourceStart &&
             !sentenceBoundaryBetween(left, action.span.end, antecedent.sourceStart) &&
             !sentenceBoundaryBetween(right, action.span.end, antecedent.sourceStart)) return true;
       }

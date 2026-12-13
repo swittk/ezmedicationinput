@@ -2747,6 +2747,31 @@ export const lexicalSubstanceClosure: HpsgLexicalClosure<HpsgClauseContext> = {
   }
 };
 
+/** A lexical Time may be requested by several constructions. Share its
+ * completed edge only for the very same context and ordered daughters.
+ * Material relations, coordinated heads and instruction realization can
+ * call a provider. They retain every invocation in its original order. */
+export function lexicalEventComplement(context: HpsgClauseContext, head: HpsgSign, noun: HpsgSign) {
+  const inventory = context.clinicalCache.eventDaughters;
+  const row = inventory?.timings?.get(head);
+  if (row?.context === context) {
+    if (row.noun === noun) return row.phrase;
+    const alternative = row.alternatives?.get(noun);
+    if (alternative) return alternative;
+  }
+  const phrase = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, head, noun);
+  if (!phrase || !inventory || row && row.context !== context) return phrase;
+  const event = phrase.synsem.cont.eventSelections?.[0];
+  if (event?.representation !== "schedule" || event.kind !== "complement" || event.daughters.length !== 1)
+    return phrase;
+  const { nominal, relation } = event.daughters[0];
+  if (nominal.kind === "event" && nominal.event && relation !== "with" && relation !== "without") {
+    if (row) (row.alternatives ??= new Map()).set(noun, phrase);
+    else (inventory.timings ??= new Map()).set(head, { context, noun, phrase });
+  }
+  return phrase;
+}
+
 /** A bounded lexical lookahead may request all one-head/complement derivations.
  * It uses the same phrase rule and returns every candidate; it does not select
  * an owner or install an opaque range before the main chart resolves ambiguity. */
@@ -2781,7 +2806,7 @@ export function eventComplementCandidatesAt(
     const unresolved = selectedHead?.kind === "head" &&
       selectedHead.heads.every(value => value.unresolved && value.quantity);
     if (syntax?.kind !== "nominal" || prepositionalTime && !unresolved && !syntax.nominal.event) continue;
-    const phrase = EVENT_CONSTITUENT_PHRASE_RULE.combine(context, head, nominal);
+    const phrase = lexicalEventComplement(context, head, nominal);
     if (!phrase) continue;
     candidates.push(phrase);
   }

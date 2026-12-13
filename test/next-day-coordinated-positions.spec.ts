@@ -8,6 +8,11 @@ describe("coordinated positions on a relative day", () => {
   const clock = "2026-12-03T09:30:00+00:00", bedtime = "2026-12-03T21:15:00+00:00";
 
   it.each([
+    { tail: "at bedtime", times: [bedtime] },
+    { tail: "bedtime", times: [bedtime] },
+    { tail: "at 09:30 and bedtime", times: [clock, bedtime] },
+    { tail: "at 09:30 and at 21:15", times: [clock, bedtime] },
+    { tail: "at 09:30 and 21:15", times: [clock, bedtime] },
     { tail: "at bedtime and at 09:30", times: [clock, bedtime] },
     { tail: "at 09:30 and at bedtime", times: [clock, bedtime] },
     { tail: "at 09:30 and at bedtime.", times: [clock, bedtime] },

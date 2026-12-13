@@ -86,7 +86,7 @@ interface LocalChartDomains {
    * sign. Index only this pass, by the actual realized mother. */
   retainDaughters?(sign: HpsgSign, left: HpsgSign, right: HpsgSign): void;
   completeProduct?(inventory: readonly (readonly LiveDaughter[] | undefined)[],
-    uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined): HpsgSign | undefined;
+    uniqueMaximum: (readings: HpsgSign[]) => HpsgSign | undefined): HpsgSign | HpsgSign[] | undefined;
   admits(start: number, end: number): boolean;
   deferred?: ReadonlySet<HpsgSign>;
   admitsStaged?(start: number, end: number): boolean;
@@ -165,7 +165,8 @@ export interface HpsgLexicalClosure<TContext> {
   directiveDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]):
     LocalChartDomains | undefined;
   /** Independent lexical dependencies that must also hold across a member boundary. */
-  incidentDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[]): LocalChartDomains | undefined;
+  incidentDomains?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[],
+    scope?: "staged"): LocalChartDomains | undefined;
   /** A gap does not release the arguments of an independent member.
    * Only a domain that can certify their coverage may close a fragment. */
   independentMembers?(context: TContext, starts: readonly (readonly LiveDaughter[] | undefined)[],
@@ -2193,10 +2194,10 @@ export function parseHpsgChart<TContext extends HpsgChartContext>(
 }
 
 function daughterPostings<TContext extends HpsgChartContext>(
-  grammar: HpsgGrammar<TContext>, byStart: (ChartEntry[] | undefined)[],
+  rules: readonly HpsgPhraseRule<TContext>[], byStart: (ChartEntry[] | undefined)[],
   byEnd: (ChartEntry[] | undefined)[], projectRootRanks: boolean
 ) {
-  const postedRules = grammar.phraseRules.filter(rule => !rule.selectedDaughters);
+  const postedRules = rules.filter(rule => !rule.selectedDaughters);
   function retrievalFor(rule: HpsgPhraseRule<TContext>, ordinal: number): DaughterRetrieval<TContext> {
     const keys = rule.daughterKeys;
     const alternatives = keys && keys.length !== 1 ? daughterAlternatives(keys) : undefined;
@@ -2371,7 +2372,7 @@ function daughterPostings<TContext extends HpsgChartContext>(
     }
     return result;
   }
-  const selectedRules = grammar.phraseRules.filter(rule => rule.selectedDaughters).map(retrievalFor);
+  const selectedRules = rules.filter(rule => rule.selectedDaughters).map(retrievalFor);
   function publish(sign: HpsgSign, entry: ChartEntry): void {
     publishDaughter(sign, entry);
     // These lists index actual live daughter references, not constructed
@@ -2447,7 +2448,9 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // Lexical packing, selected arguments and local proofs only read
   // the span inventory. Allocate rule postings when a chart consumer
   // actually needs them. Observed grammars retain publication order.
-  let postings = inventory ? undefined : daughterPostings(grammar, byStart, byEnd, projectRootRanks);
+  const deferPostings = inventory || !observe && grammar.phraseRules.some(rule =>
+    rule.restricted?.ranking && !rule.restricted.seed);
+  let postings = deferPostings ? undefined : daughterPostings(grammar.phraseRules, byStart, byEnd, projectRootRanks);
   const lexicalCoverage = grammar.phraseRules.some(rule => !rule.selectedDaughters && rule.acrossUnparsed) ? new Uint8Array(limit) : undefined;
   const nextAfterUnparsed = new Map<number, number>();
   const beforeUnparsed = new Map<number, number>();
@@ -3070,10 +3073,12 @@ function runChartAgenda<TContext extends HpsgChartContext>(
     ? lexicalClosure?.stagedDirectiveDomains?.(context, byStart) : undefined;
   // When the grammar already requires a local Action and its selected
   // complement, let the ordinary agenda validate both before widening.
-  // A staged consumer with its own constraints keeps control of its forest.
+  // A staged consumer retains its forest unless the grammar proves
+  // a shared argument requiring ordinary daughter selection.
   const nativeDomains = !scopedDemand && contiguousSource && lexicalClosure?.resolve && lexicalClosure.retainsDeductions?.(context, grammar);
-  const stagedArguments = nativeDomains && recordingOrder && !independent && !stagedScope;
-  let incident = stagedArguments ? lexicalClosure?.incidentDomains?.(context, byStart) : undefined;
+  const stagedArguments = nativeDomains && recordingOrder && !independent;
+  let incident = stagedArguments
+    ? lexicalClosure?.incidentDomains?.(context, byStart, stagedScope ? "staged" : undefined) : undefined;
   // The signed postings take over daughter admission. A complete rank
   // witness still belongs to the staged producer, even when that producer
   // no longer controls the chart. Keep its actual recipient check only.
@@ -3134,8 +3139,18 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   let validating = !!lexicalDomains?.provisional && !retainOrdinaryDaughters;
   if (!retainOrdinaryDaughters && lexicalDomains?.provisional)
     for (const sign of lexicalDomains.provisional.signs) enqueue(sign);
+  let forestRelations: ForestDaughterRelations<TContext> | undefined;
   if (!postings) {
-    postings = daughterPostings(grammar, byStart, byEnd, projectRootRanks);
+    // A staged rule without a seed has no ordinary mother. Compile its
+    // relation for the forest without subscribing it to either neighbor
+    // stream or to selected-daughter requests. Keep original rule ranks.
+    const active = !stagedRules.size ? grammar.phraseRules : grammar.phraseRules.filter(rule => {
+      if (!stagedRules.has(rule) || rule.restricted!.seed) return true;
+      (forestRelations ??= new Map()).set(rule,
+        compileDaughterPlan(rule, context, rule.acrossUnparsed ? nextAfterUnparsed : undefined));
+      return false;
+    });
+    postings = daughterPostings(active, byStart, byEnd, projectRootRanks);
     // A replacement retired during packing has no remaining incidence.
     for (const entry of agenda) if (entry.sign) postings.publish(entry.sign, entry);
   }
@@ -3143,7 +3158,6 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   // Compile after lexical coverage has fixed the gap relation. Selected
   // requests, local nominations and ordinary neighbors share one binding.
   const joins = new Map<Retrieval, DaughterRelationIndex<ChartEntry>>();
-  let forestRelations: ForestDaughterRelations<TContext> | undefined;
   function indexFor(item: Retrieval): DaughterRelationIndex<ChartEntry> {
     const existing = joins.get(item);
     if (existing) return existing;
@@ -3219,10 +3233,13 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       postpone(rule, left, right);
       return;
     }
+    if (rule.dominated && !observe && !stagedRules.has(rule) && rule.dominated(context, left, right, acceptMother)) {
+      return;
+    }
     delayedMother = false;
     pendingAdmission = undefined;
     const combined = recordingOrder && stagedRules.has(rule)
-      ? rule.restricted!.seed?.(context, left, right, acceptMother)
+      ? rule.restricted!.seed!(context, left, right, acceptMother)
       : rule.combine(context, left, right, acceptMother);
     if (delayedMother && !combined) postpone(rule, left, right);
     const admission = pendingAdmission;
@@ -3521,14 +3538,19 @@ function runChartAgenda<TContext extends HpsgChartContext>(
           external = coverage.blocked();
         }
       }
-      const product = !releasedProduct && sections?.completeProduct && !external &&
+      const alternatives = !releasedProduct && sections?.completeProduct && !external &&
         sections.completeProduct(byStart, uniqueIndependentMaximum);
-      if (product && closedRoot(product, limit) && sections.owns(product)) {
+      // Alternative roots from a closed product retain their ordered
+      // native competition, including ties and source ownership.
+      const product = Array.isArray(alternatives)
+        ? selectBest(sections, true, alternatives).best : alternatives;
+      if (product && closedRoot(product, limit) && sections?.owns(product)) {
         // The local product may omit a live signed argument. Its native
         // consumer must discharge that obligation before early return.
         let complete = true;
         if (releaseDaughters(product, () => { complete = false; })) continue;
-        if (complete) return { best: product };
+        if (complete) return Array.isArray(alternatives)
+          ? { signs: alternatives, best: product } : { best: product };
       }
       if (memberEnds) {
         demandExterior();
@@ -3700,7 +3722,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
   }
 
 
-  function selectBest(sections?: typeof domains, requireComplete = false): HpsgChartParseResult {
+  function selectBest(sections?: typeof domains, requireComplete = false, completedReadings?: HpsgSign[]): HpsgChartParseResult {
     let best: HpsgSign | undefined;
     // Rank evidence is immutable during this one selection pass. In particular,
     // an incumbent's source union is not allocated and sorted for each rival.
@@ -3728,6 +3750,10 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       }
       return isBetterSign(candidate, incumbent, ownedSource, options.preferWholeActionProgram === true);
     };
+    if (completedReadings) {
+      for (const sign of completedReadings) if (closedRoot(sign, limit) && prefer(sign, best)) best = sign;
+      return { signs: completedReadings, best };
+    }
     const fragmentDomain = lexicalClosure?.fragmentDomain;
     // A closed full reading beats every shorter sign before any
     // ownership tie. An open full reading requires the ordinary fold.

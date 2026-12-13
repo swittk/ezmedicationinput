@@ -28,8 +28,8 @@ describe("HPSG structural equality hygiene", () => {
       type: "head-adjunct-phrase" as const, span: { start: 0, end: 2 }, synsem, fs, tokens,
       score: low.score + right.score, consumedTokenIndices: [0, 1], evidence: low.evidence.concat(right.evidence)
     };
-    for (const compiled of [false, true]) {
-      let factories = 0, classified = 0;
+    for (const compiled of [false, true]) for (const seeded of [false, true]) {
+      let factories = 0, classified = 0, subscriptions = 0, seeds = 0;
       const callbacks: string[] = [];
       const result = parseHpsgChart({ tokens }, {
         lexicalRules: [
@@ -39,6 +39,9 @@ describe("HPSG structural equality hygiene", () => {
         phraseRules: [{
           admission: "exhaustive" as const,
           id: "test.restricted-amount",
+          // An ordinary posting has a consumer only when it can seed
+          // the chart. Both variants still use the same forest relation.
+          daughterKeys: [{ left() { subscriptions++; return true; } }],
           daughterRelation() {
             factories++;
             return [{
@@ -56,6 +59,7 @@ describe("HPSG structural equality hygiene", () => {
               memberFeatures: () => 0, memberCount: () => 1, ownedSourceBound: () => 0,
               scoreIncrement: 0, evidenceIncrement: 0
             },
+            seed: seeded ? () => { seeds++; return undefined; } : undefined,
             nativeConstraintEdges: () => compiled,
             classify: (_, sign, id) => {
               classified++;
@@ -70,6 +74,8 @@ describe("HPSG structural equality hygiene", () => {
         }]
       }, {}, undefined, compiled);
       expect(factories).toBe(1);
+      expect(subscriptions > 0).toBe(seeded);
+      expect(seeds).toBe(seeded ? 1 : 0);
       expect(classified).toBeGreaterThan(0);
       // The bound of 10 cannot exclude 9.75 in favor of the 9.5 incumbent.
       expect(result.best?.score).toBe(9.75);

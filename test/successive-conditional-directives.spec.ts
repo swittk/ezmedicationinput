@@ -31,3 +31,31 @@ it.each(["and", "or"])("keeps the authored %s between separately conditioned dir
   expect(graph.relations!.filter(r => r.kind === AdviceRelation.If).map(r => r.toActionIndex)).toEqual([0, 1]);
   expect(graph.connectorSpans).toMatchObject([{ coordination: link === "or" ? "disjunction" : "conjunction" }]);
 });
+
+it("keeps a registered finding spanning an apparent directive and a second condition", () => {
+  const finding = "ระคายเคือง ล้างหน้า ถ้าจำเป็น";
+  const source = "ถ้า" + finding + " ล้างตา";
+  const parsed = parseSig(source, {
+    locale: "th",
+    symptomMap: { local: { text: "registered state", aliases: [finding],
+      coding: { system: "urn:test:state", code: "opaque" } } }
+  });
+  const graph = parsed.meta.canonical.clauses[0].instructionGraph!;
+  expect(graph.actions.map(action => source.slice(action.span.start, action.span.end))).toEqual(["ล้างตา"]);
+  expect(graph.relations).toMatchObject([{ kind: "if", toActionIndex: 0, condition: {
+    text: finding, coding: { system: "urn:test:state", code: "opaque" }
+  } }]);
+});
+
+it("keeps a final condition on its only authored directive", () => {
+  const source = "ถ้าระคายเคือง ล้างหน้า ถ้าผิวแดง";
+  const parsed = parseSig(source, { locale: "th" });
+  for (const graph of [parsed.meta.canonical.clauses[0].instructionGraph!,
+    parseInstructionGraphExtension(parsed.fhir[0].extension)!,
+    fromFhir(JSON.parse(JSON.stringify(parsed.fhirNext)), { locale: "th" }).meta.canonical.clauses[0].instructionGraph!]) {
+    expect(graph.actions.map(action => source.slice(action.span.start, action.span.end))).toEqual(["ล้างหน้า"]);
+    const conditions = graph.relations!.filter(item => item.kind === AdviceRelation.If);
+    expect(conditions.map(item => item.toActionIndex)).toEqual([0, 0]);
+    expect(conditions.map(item => item.text).sort()).toEqual(["ถ้าระคายเคือง", "ถ้าผิวแดง"].sort());
+  }
+});

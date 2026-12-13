@@ -2,7 +2,7 @@ import { clinicalDurationNumber, clinicalDurationAt, clinicalDurationRangeAfter,
 import { selectedActionValenceAt } from "./procedural-context";
 import { intrinsicConditionCandidatesAt, intrinsicConditionMarkerAt, type IntrinsicConditionMarker } from "./constructions";
 import {
-  type QuantityLexicalContext, quantityTokenAvailable, plainClinicalNumberAt,
+  type QuantityLexicalContext, quantityTokenAvailable, plainClinicalNumberAt, dottedDoseUnitAt,
   doseUnitIndexAfter, directDoseUnitAfter, normalizeClinicalDoseUnit, hasPrecedingMedicationAmount
 } from "./quantity-lexicon";
 export {
@@ -111,9 +111,12 @@ export interface HpsgClauseContext {
     distributionMarkers?: Map<number, HpsgSign>;
     /** Lexical inventory gates; neither flag selects a source constituent. */
     eventLexiconEnabled?: boolean;
-    /** Every lexical reading at a position remains available to the chart.
-     * Head/complement combinations are computed by each requesting rule. */
-    eventDaughters?: { words: (HpsgSign[] | undefined)[] };
+    /** Exact Event words and their closed timing edges in this lexical inventory. */
+    eventDaughters?: {
+      words: (HpsgSign[] | undefined)[];
+      timings?: Map<HpsgSign, { context: HpsgClauseContext; noun: HpsgSign; phrase: HpsgSign;
+        alternatives?: Map<HpsgSign, HpsgSign> }>;
+    };
     /** An open lexical noun and the actual recurrence starting inside it. */
     accompanimentCounts?: Map<import("./event-constituents").HpsgEventNominal, HpsgSign>;
     accompanimentEventLexemes?: boolean;
@@ -738,7 +741,10 @@ export function maximumDosePeriodAt(
   if (!connector || !first || context.state?.consumed.has(connector.index) ||
       context.state?.consumed.has(first.index)) return undefined;
   const connectorLower = normalizeTokenLower(connector);
-  const connectorFeatures = MAXIMUM_PERIOD_PREPOSITIONS.get(connectorLower);
+  // The action lexicon can give a period marker a different verbal
+  // reading. Its declared preposition is licensed by this denominator.
+  const connectorFeatures = MAXIMUM_PERIOD_PREPOSITIONS.get(connectorLower) ??
+    MAXIMUM_PERIOD_PREPOSITIONS.get(connector.lower);
   if (!connectorFeatures) return undefined;
 
   let cursor = start + 1;
@@ -860,7 +866,12 @@ export function maximumConstituentAt(
     // period reader owns only its attached denominator.
     compact = compactMaximumPeriodAt(context, unitEnd - 1, normalizeTokenLower(context.tokens[unitEnd - 1]));
   }
-  const quantityTokens = maximumTokensAvailable(context, cursor, unitEnd - cursor);
+  // The lexical period of a registered unit can sit between the Amount
+  // and its denominator. Keep it with that unit only in a complete maximum.
+  const dotted = !periodFirst && !compact && completeUnit && unitEnd === unitIndex + 1 &&
+    dottedDoseUnitAt(context.tokens, unitIndex) === completeUnit.unit;
+  const end = dotted ? unitEnd + 1 : unitEnd;
+  const quantityTokens = maximumTokensAvailable(context, cursor, end - cursor);
   if (!quantityTokens) return undefined;
   // Occurrence nouns keep their own count and period constituent, including
   // daypart maxima that remain complete authored instructions.
@@ -868,10 +879,12 @@ export function maximumConstituentAt(
   const unit = completeUnit?.unit ?? normalizeClinicalDoseUnit(compact?.unitSurface ?? unitSurface, context.options);
   if (!unit) return undefined;
   matched.push(...quantityTokens);
-  cursor = unitEnd;
+  cursor = end;
 
   const period: MaximumDosePeriod | undefined = periodFirst ?? compact?.period ?? maximumDosePeriodAt(context, cursor);
-  if (!period) return undefined;
+  // A bare cadence can start an independent sentence after a full stop.
+  if (!period || dotted && !period.unitDenominator &&
+      !MAXIMUM_PERIOD_PREPOSITIONS.has(normalizeTokenLower(context.tokens[cursor]))) return undefined;
   // A comparative quantity followed by a bare cadence is an administered dose
   // ("at most 2 tablets daily"). A preceding medication amount makes that
   // same phrase a cumulative adjunct; a new administration head or sequence

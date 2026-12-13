@@ -1,3 +1,4 @@
+import { selectedUnitPeriod } from "./quantity-lexicon";
 import { resolveMedicationInstructionAction } from "../instruction-action-terminology";
 import { ownsSealedIndication } from "./sealed-indication";
 import { implicitCoordinationDelimiter } from "./action-scope";
@@ -688,6 +689,8 @@ interface PreparedProcedureReceipt {
   preparer: AdviceFrame;
   consumer: AdviceFrame;
   binding: PreparationBinding;
+  measured?: HpsgSign;
+  edge: HpsgSign;
   route: HpsgSynsem["head"]["route"];
   times: HpsgSign[];
   need?: HpsgSign;
@@ -699,12 +702,23 @@ function ownsPreparedProcedure(sem: HpsgSynsem, receipt: PreparedProcedureReceip
   const retainsRoute = route ? !!actualRoute && actualRoute.code === route.code &&
     (equalStructuredValues(actualRoute.sourceRange, route.sourceRange) ||
       actualRoute.sourceRanges?.some(span => equalStructuredValues(span, route.sourceRange))) : !actualRoute;
-  return !!(actions?.length === 2 && assigned?.administration && retainsRoute &&
+  if (!assigned || actions?.length !== 2 || !retainsRoute ||
+      selectedActionOrigin(actions[0]) !== preparer || selectedActionOrigin(actions[1]) !== consumer) return false;
+  const measured = receipt.measured?.synsem.head.dose;
+  if (measured) {
+    const links = sem.cont.instructionRelations, relation = links?.[0];
+    if (links?.length !== 1 || !relation || relation.kind !== AdviceRelation.Then ||
+        !equalStructuredValues(relation.sourceRange, receipt.edge.synsem.cont.instructionRelationMarkers![0].sourceRange) ||
+        !relation.from.action || !relation.to.action || selectedActionOrigin(relation.from.action) !== preparer ||
+        selectedActionOrigin(relation.to.action) !== consumer || actions[0].args.indexOf(binding.argument) < 0 ||
+        assigned.preparation || assigned.administration || selectedActionOrigin(assigned.frame) !== consumer ||
+        assigned.argument !== measured.actionBinding!.argument || actions[1].args.indexOf(assigned.argument) < 0 ||
+        sem.head.dose?.unit !== measured.unit || sem.head.dose?.value !== measured.value) return false;
+  } else if (!assigned.administration || selectedActionOrigin(assigned.frame) !== preparer ||
+      assigned.argument !== binding.argument || selectedActionOrigin(assigned.administration) !== consumer) return false;
+  return !!(
     receipt.times.every(time => ownsPreparedTiming(time, sem)) &&
-    ownsSealedIndication(receipt.need, sem) &&
-    selectedActionOrigin(actions[0]) === preparer && selectedActionOrigin(actions[1]) === consumer &&
-    selectedActionOrigin(assigned.frame) === preparer && assigned.argument === binding.argument &&
-    selectedActionOrigin(assigned.administration) === consumer);
+    ownsSealedIndication(receipt.need, sem));
 }
 
 function ownsPreparedTiming(time: HpsgSign, reading: HpsgSynsem): boolean {
@@ -747,9 +761,14 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
   const receipts: PreparedProcedureReceipt[] = [];
   let leading = 0, trailing: HpsgSign | undefined;
   for (let at = 1; at <= context.limit; at++) {
-    const delimiter = at === context.limit ? undefined : programLink(starts[at]);
+    const row = at < context.limit ? starts[at] : undefined;
+    const connector = row?.length === 1 ? row[0].sign : undefined;
+    const delimiter = implicitCoordinationDelimiter(connector) ? connector : programLink(row);
     if (at < context.limit && !delimiter) continue;
-    if (delimiter && !delimiter.synsem.cont.instructionRelationMarkers![0].implicit) return;
+    // A selected sequence edge may be inside the operand. Check its
+    // actual owners below before using an outer program boundary.
+    if (delimiter && !delimiter.synsem.cont.instructionRelationMarkers![0].implicit) continue;
+    if (!links.length && (!delimiter || delimiter.span.end === context.limit)) return;
     const picked = starts[leading]?.filter(({sign}) => sign?.synsem.head.dose?.actionBinding?.preparation &&
       sign.synsem.valence.instructionActions?.length === 1);
     const preparation = picked?.length === 1 ? picked[0].sign : undefined;
@@ -759,7 +778,8 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     const edgeAt = preparation.span.end;
     const edgeEntries = starts[edgeAt]?.filter(({sign}) => sign?.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
       !sign.synsem.cont.coordinationMarker.implicit && !sign.synsem.cont.instructionRelationMarkers?.length);
-    const edge = edgeEntries?.length === 1 ? edgeEntries[0].sign : undefined;
+    const sequence = programLink(starts[edgeAt]);
+    const edge = sequence ?? (edgeEntries?.length === 1 ? edgeEntries[0].sign : undefined);
     if (!edge) return;
     const entries = starts[edge.span.end]?.filter(({sign}) => sign?.type === "method-sign" &&
       sign.synsem.head.method?.headClass === "administration" && sign.synsem.valence.instructionActions?.length === 1);
@@ -768,8 +788,22 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     const consumer = selectedActionOrigin(head.synsem.valence.instructionActions![0]);
     if (preparer.force !== AdviceForce.Sequence || preparer.polarity || preparer.modality ||
         consumer.force !== AdviceForce.Sequence || consumer.polarity || consumer.modality ||
-        consumer.span.start !== context.tokens[head.span.start].sourceStart || head.synsem.head.method?.supportVerb ||
-        consumer.args.some(a => a.role === AdviceArgumentRole.Amount)) return;
+        consumer.span.start !== context.tokens[head.span.start].sourceStart || head.synsem.head.method?.supportVerb) return;
+    // A distinct measured recipient selects its own overt Amount. The
+    // preparer's Amount remains an argument of the preparer alone.
+    const amount = consumer.args.find(a => a.role === AdviceArgumentRole.Amount);
+    let measured: HpsgSign | undefined;
+    if (amount) {
+      if (!sequence || consumer.args.length !== 1 || !amount.span || !amount.quantity) return;
+      const sign = starts[head.span.end]?.find(entry => entry.sign?.span.end === at)?.sign;
+      const actual = sign?.synsem.head.dose, source = actual?.actionBinding;
+      if (!sign || sign.type !== "dose-sign" || sign.span.end !== at || !source || source.preparation ||
+          source.administration || selectedActionOrigin(source.frame) !== consumer || source.argument !== amount ||
+          !actual?.unit || amount.quantity.unit !== actual.unit || amount.quantity.value !== actual.value ||
+          amount.span.start !== sign.tokens[0].sourceStart || amount.span.end !== sign.tokens[sign.tokens.length - 1].sourceEnd)
+        return;
+      measured = sign;
+    } else if (sequence) return;
     const paths = head.span.end < at ? starts[head.span.end]?.filter(({sign}) => sign?.type === "route-sign" &&
       sign.span.end <= at && sign.synsem.head.route?.sourceRange) : undefined;
     const route = paths?.length === 1 ? paths[0].sign : undefined;
@@ -778,7 +812,18 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
     const suffixStart = route?.span.end ?? head.span.end;
     let need: HpsgSign | undefined;
     for (let pos = leading; pos < at; pos++) for (const {sign} of starts[pos] ?? []) {
-      if (!sign || sign.span.end > at || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+      if (!sign || sign.warnings?.length || sign.synsem.nonlocal?.scopeRequirements?.length) return;
+      if (sign.span.end > at) {
+        // An unbound lexical variant can include the delimiter in its
+        // unit. The signed Amount on this Action ends before that edge.
+        if (!delimiter || !measured || sign.type !== "dose-sign" || pos !== measured.span.start ||
+            sign.span.end !== delimiter.span.end || sign.synsem.head.dose?.actionBinding ||
+            !selectedUnitPeriod(sign, measured.synsem.head.dose?.unit, context.tokens[at - 1].sourceEnd,
+              context.tokens[sign.span.end - 1].sourceEnd) ||
+            !equalStructuredValues(sign.synsem.head.dose,
+              { ...measured.synsem.head.dose, actionBinding: undefined })) return;
+        continue;
+      }
       const {head: local, valence, cont} = sign.synsem;
       if (need && pos > need.span.start && sign.span.end <= need.span.end) continue;
       if (pos >= suffixStart && (valence.prn || valence.instructionCondition)) {
@@ -794,13 +839,17 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
       const localInstrument = !localAmount && !!local.dose?.unit && sign.span.end <= preparation.span.end &&
         preparer.args.some(arg => arg.role === AdviceArgumentRole.Material && arg.relation === AdviceRelation.With &&
           arg.span?.start === sign.tokens[0].sourceStart && arg.span.end === sign.tokens[sign.tokens.length - 1].sourceEnd);
+      const vehicle = measured && !localAmount && !!local.dose?.unit && sign.span.end <= preparation.span.end &&
+        preparer.args.some(arg => arg.role === AdviceArgumentRole.Substance && arg.relation === AdviceRelation.In &&
+          arg.span?.start === sign.tokens[0].sourceStart && arg.span.end >= sign.tokens[sign.tokens.length - 1].sourceEnd &&
+          arg.quantity?.unit === local.dose!.unit && arg.quantity?.value === local.dose!.value);
       if (local.schedule && (pos < suffixStart || sign.type !== "schedule-sign") ||
-          local.dose?.unit && !localInstrument && (!localAmount || localAmount.argument !== binding.argument ||
+          local.dose?.unit && !localInstrument && !vehicle && sign !== measured && (!localAmount || localAmount.argument !== binding.argument ||
           selectedActionOrigin(localAmount.frame) !== preparer) ||
           valence.prn || valence.instructionCondition || valence.instructionReferences?.length ||
           valence.instructionWithholding?.some(w => !w.requiresNegation || w.frame.polarity || w.frame.modality) ||
           valence.relativeInterval || valence.instructionSiteEllipsis || cont.guard || cont.condition ||
-          cont.scopedAdministrations?.length || cont.coordinationMarker && sign !== edge || cont.instructionRelationMarkers?.length) return;
+          cont.scopedAdministrations?.length || sign !== edge && (cont.coordinationMarker || cont.instructionRelationMarkers?.length)) return;
       for (const f of valence.instructionActions ?? []) {
         const origin = selectedActionOrigin(f);
         if (origin !== preparer && origin !== consumer || f.span.start < context.tokens[leading].sourceStart ||
@@ -808,9 +857,11 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
         for (const arg of f.args) if (arg.span && (arg.span.start < f.span.start || arg.span.end > f.span.end)) return;
       }
     }
+    const recipient = measured ? adjacent.combine(context, head, measured) : head;
+    if (!recipient) return;
     const pending = adjacent.combine(context, preparation, edge);
-    const boundHead = pending && adjacent.combine(context, pending, head);
-    const pendingHead = adjacent.combine(context, edge, head);
+    const boundHead = pending && adjacent.combine(context, pending, recipient);
+    const pendingHead = adjacent.combine(context, edge, recipient);
     const linkedHead = pendingHead && adjacent.combine(context, preparation, pendingHead);
     const options = route
       ? [boundHead && adjacent.combine(context, boundHead, route), linkedHead && adjacent.combine(context, linkedHead, route)]
@@ -821,7 +872,7 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
       if (!base) continue;
       const times: HpsgSign[] = [];
       const option = appendPreparedQualifiers(context, starts, adjacent, base, at, times, need);
-      const receipt = { start: leading, end: at, preparer, consumer, binding, route: selectedRoute, times, need };
+      const receipt = { start: leading, end: at, preparer, consumer, binding, edge, measured, route: selectedRoute, times, need };
       const sem = option?.synsem;
       if (!option || !sem || option.span.start !== leading || option.span.end !== at ||
           option.consumedTokenIndices.length !== at - leading || sem.cont.utterance || sem.nonlocal?.scopeRequirements?.length) continue;
@@ -854,7 +905,10 @@ export function preparedProcedureProduct(context: HpsgClauseContext, starts: Inv
           trailing && member.sourceRange.end === context.tokens[trailing.span.end - 1].sourceEnd)) return;
     if (!i) continue;
     const edge = projection.links[i - 1], marker = links[i - 1].synsem.cont.instructionRelationMarkers![0];
-    if (edge.kind !== "independent" || !edge.phaseBoundary || !edge.implicit || edge.condition || edge.recipientDomain ||
+    if ((implicitCoordinationDelimiter(links[i - 1])
+          ? !receipt.measured || !receipts[i - 1].measured || edge.kind !== "coordination"
+          : edge.kind !== "independent" || !edge.phaseBoundary) ||
+        !edge.implicit || edge.condition || edge.recipientDomain ||
         edge.from !== i - 1 || edge.to !== i || !equalStructuredValues(edge.sourceRange, marker.sourceRange)) return;
   }
   return result;

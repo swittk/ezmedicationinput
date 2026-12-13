@@ -1101,6 +1101,9 @@ interface PhraseBody<TContext> {
   left?: HpsgType;
   right?: HpsgType;
   restricted?: HpsgRestrictedProduction<TContext>;
+  /** An admitted equivalent derivation can discharge the request
+   * only when the current consumer still prefers its full rank. */
+  dominated?(context: TContext, left: HpsgSign, right: HpsgSign, accept: HpsgMotherAcceptance): boolean;
   /** Local postings restrict the inputs of the shared equation. */
   daughterKeys?: readonly HpsgPhraseDaughterKeys[];
   /** Necessary outside constraints on this rule for a closed root.

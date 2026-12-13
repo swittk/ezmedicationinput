@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { calculateTotalUnits, formatSig, nextDueDoses, parseSig } from "../src/index";
+import { calculateTotalUnits, FhirPeriodUnit, formatSig, nextDueDoses, parseSig } from "../src/index";
 import * as chartParser from "../src/hpsg/chart";
 import { tokenize } from "../src/parser";
+import type { HpsgSign } from "../src/hpsg/signature";
 import { memberSigns } from "../src/hpsg/utterance-model";
 import { synsemFeatureStructure } from "../src/hpsg/feature-structure";
 import { HPSG_TYPE_SYSTEM, validateFeatureStructure } from "../src/hpsg/type-system";
@@ -22,7 +23,7 @@ describe("native PRN sequence Amount references", () => {
       const due = nextDueDoses(input, query);
       expect(due).toHaveLength(7);
       expect(nextDueDoses(input, { ...query, from: "2026-12-08T00:00:00Z" })).toEqual([]);
-      expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 14, durationUnit: "d" }))
+      expect(() => calculateTotalUnits({ ...query, dosage: input, durationValue: 14, durationUnit: FhirPeriodUnit.Day }))
         .toThrow(/frequency|timing|dosing time/i);
       const wording = ["en", "th"].map(locale => formatSig(input, "long", { locale, realizationMode: "normalized" }));
       const actual = { due, wording };
@@ -40,16 +41,34 @@ describe("native PRN sequence Amount references", () => {
       options: { unitMap: { tabule: "tab" } }, ambiguous: true },
     { source: "กิน 1 เม็ด เวลา 08:00 และ ครึ่งเม็ด เวลา 20:00 นาน 7 วัน จากนั้นเมื่อมีอาการปวด", ambiguous: true }
   ])("keeps native Amount and owner references in every complete utterance: $source", ({ source, ambiguous, options }) => {
+    const original = chartParser.parseHpsgChart;
     const chart = vi.spyOn(chartParser, "parseHpsgChart");
     try {
-      if (options) parseSig(source, options);
-      else parseSig(source);
+      // The production chart can return a closed winner separately from
+      // its intermediate signs. Check it and request all readings explicitly.
       const limit = tokenize(source).length;
-      const full = chart.mock.results.flatMap(result => result.type === "return"
-        ? result.value.signs.filter(sign => sign.span.start === 0 && sign.span.end === limit && sign.synsem.cont.utterance)
-        : []);
+      parseSig(source, options);
+      const selected: HpsgSign[] = [];
+      for (const result of chart.mock.results) {
+        const best = result.type === "return" && result.value.best;
+        if (best && best.span.start === 0 && best.span.end === limit) selected.push(best);
+      }
+      expect(selected.length).toBeGreaterThan(0);
+      for (const sign of selected) expect(sign.synsem.cont.utterance).toBeDefined();
+      chart.mockClear();
+      chart.mockImplementation((context, grammar, config, closure, ranks) => {
+        const exhaustive = { ...config, bestOnly: false };
+        return original(context, grammar, exhaustive, closure, ranks);
+      });
+      parseSig(source, options);
+      const full: HpsgSign[] = [];
+      for (const result of chart.mock.results) {
+        if (result.type !== "return") continue;
+        for (const sign of result.value.signs)
+          if (sign.span.start === 0 && sign.span.end === limit && sign.synsem.cont.utterance) full.push(sign);
+      }
       expect(full.length).toBeGreaterThan(0);
-      for (const sign of full) {
+      for (const sign of [...selected, ...full]) {
         expect(validateFeatureStructure(sign.fs, HPSG_TYPE_SYSTEM)).toEqual([]);
         const value = sign.synsem.cont.utterance!;
         expect(value.pending).toBeUndefined();

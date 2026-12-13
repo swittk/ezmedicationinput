@@ -46,6 +46,27 @@ export const DEFAULT_SYMPTOM_DEFINITIONS: Record<string, SymptomDefinition> = ((
   return definitions;
 })();
 
+function symptomSurfaces(configuredSurface: string, definition: SymptomDefinition) {
+  return [
+    configuredSurface,
+    definition.text,
+    ...(definition.aliases ?? []),
+    ...Object.keys(definition.i18n ?? {}).map((locale) => definition.i18n?.[locale]),
+    ...Object.keys(definition.conditionI18n ?? {}).map((locale) => definition.conditionI18n?.[locale])
+  ];
+}
+
+/** The same aliases that can own an exact finding can extend through
+ * a proposed predicate boundary. */
+export function hasSymptomPrefix(prefix: string, map: Record<string, SymptomDefinition> | undefined): boolean {
+  if (!map) return false;
+  const key = normalizeSymptomKey(prefix);
+  for (const surface of Object.keys(map)) {
+    if (symptomSurfaces(surface, map[surface]).some(s => s && normalizeSymptomKey(s).startsWith(key))) return true;
+  }
+  return false;
+}
+
 function resolveSymptomDefinitionFromMap(
   surface: string,
   map: Record<string, SymptomDefinition> | undefined
@@ -55,13 +76,7 @@ function resolveSymptomDefinitionFromMap(
   for (const configuredSurface in map) {
     if (!Object.prototype.hasOwnProperty.call(map, configuredSurface)) continue;
     const definition = map[configuredSurface];
-    const surfaces = [
-      configuredSurface,
-      definition.text,
-      ...(definition.aliases ?? []),
-      ...Object.keys(definition.i18n ?? {}).map((locale) => definition.i18n?.[locale]),
-      ...Object.keys(definition.conditionI18n ?? {}).map((locale) => definition.conditionI18n?.[locale])
-    ];
+    const surfaces = symptomSurfaces(configuredSurface, definition);
     if (surfaces.some((candidate) => candidate && normalizeSymptomKey(candidate) === target)) {
       return cloneDefinition(definition);
     }

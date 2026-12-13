@@ -35,10 +35,10 @@ import { internalPreparationCadence, selectedCadenceTimeArgument } from "./caden
 import { prepareInstructionCandidates, widerResultValence } from "./procedural-context";
 import { selectedClauseDose, selectedDurationAcceptsDose, independentApplicationChoice, scheduledWeekday, coordinatedTokensCovered, preparationDayChoice, ownsProcedureIndication, selectedActionAdjunctDaughters, selectLocalActionAdjuncts, intrinsicPreparationAmount, boundApplicationSupport, detachedVerbalTreatmentSite, repeatIndicationWithCadence, measuredRepeatActivity, selectedPrnRepeatMaterial, selectedPrnRepeatTime, selectedReciprocalPreparation, selectsCompleteSite, hasOpenActionDose, intrinsicActionDirective, preserveSelectedActionOrigin, publishSelectedAdministrationAction, publishSelectedActionOccurrences, selectedEventChoiceHeadArgument, selectedEventCourseRange, selectedPreparedUseImmediateArgument, selectActionArgument, selectActionArguments, unannotatedCoordinatedArgument, selectCoordinatedAdministrationComplements, sharedEventArguments, selectedActionAttachment, selectedActionLocalDuration, selectedActionOccurrences, selectedActionWeekdayTime, selectedActionOrigin, selectedActionPredecessor, selectedActionOwnsMethod } from "./action-binding";
 import { crossesPendingCalendar, hasOpenInstructionDirective, hasUnresolvedWarningBoundary, requiresSharedNegativeCoordination, temporalArgument } from "./action-directives";
-import { indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
+import { indicationBeforeOccurrenceLimit, clockPositionChoice, coordinatedClockHead, selectedActionLink, sharedProhibitionAmount, prohibitedCadenceBefore, elapsedRepeatHead, pendingRepeatCadence, repeatCadenceNominal, timedNominalRepeat, fixedRepeatInterval, hasAnchors, hasIndependentAnchors, measuredRepeatBoundary, measuredPrnRepeatCadence, implicitCoordinationDelimiter, indicatedScheduledRepeat, procedureOperand, timedRepeatWithProcedure, measuredRepeatBinding, selectedRepeatObjectMeasure, predicateSelectsRepeat, postposedRepeatIndication, referencedAdministrationDaughter, mergeInstructionAmounts, unmeasuredRepeat, measuredRepeat, selectClockDaughters, selectDirectEventAnchors, selectEventDaughters, selectScheduleConstraintDaughters, selectedMethodScopePair, scopeSelectedRoute } from "./action-scope";
 import { fitsNumberedWeek, hasRecurringSchedule, hasRecurringTiming } from "./schedule-recurrence";
 import { licensesTrailingEventOffset } from "./event-lexicon";
-import { EVENT_CONSTITUENT_PHRASE_RULE, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
+import { EVENT_CONSTITUENT_PHRASE_RULE, lexicalEventComplement, openEventDisplacement, eventMeasureArgument, timedAccompaniment, sharedDaypartMeal, isCalendarGovernor, selectedRegimenEventNominal, type HpsgEventSelection } from "./event-constituents";
 import { guardedRepeatTime, endsInImmediateDoseGuard, composeInstructionRelations, hasOpenInstructionRelation, ownsAdministrationAmount } from "./instruction-relations";
 import { elapsedComplement, hasGenericMealAnchor, frontedElapsedComplement, bindAdministrationDuration, bindCivilDayOnset, closeRelativeAdministrationPoint, relativeDayOffset, RELATIVE_ADMINISTRATION_POINT_RULE, selectClauseDurationValence, selectedNextDayEventCount, selectedRelativePhaseInterval } from "./duration-valence";
 import { selectCalendarRestriction } from "./calendar-restriction";
@@ -4478,6 +4478,24 @@ function inheritHead(
   }
   return changedMember(target, synsem);
 }
+/** A marked, measured position depends on its actual predecessor's
+ * selected head. Resolve only that argument, leaving the marker itself
+ * for the ordinary sequence join between complete local operands. */
+export function inheritedPosition(prior: HpsgSign, marker: HpsgSign, tail: HpsgSign): HpsgSign | undefined {
+  const local = tail.synsem.cont.utterance;
+  if (!local || local.pending?.kind !== "sequence" || local.pending.implicit || local.pending.condition ||
+      connectiveSigns.get(local.pending) !== marker || marker.span.start !== prior.span.end ||
+      local.members.length !== 1 || local.links.length || local.adjuncts?.length || local.mealPattern) return;
+  const previous = utterance(prior).members;
+  const donor = previous[previous.length - 1], first = local.members[0];
+  if (!donor.synsem.head.method || first.synsem.head.method || !first.synsem.head.dose || first.choice) return;
+  const selected = inheritHead(first, donor);
+  if (selected.synsem.head.method !== donor.synsem.head.method) return;
+  const sign = memberSigns.get(selected);
+  return sign?.span.start === marker.span.end && sign.span.end === tail.span.end &&
+    sign.consumedTokenIndices.length === sign.span.end - sign.span.start ? sign : undefined;
+}
+
 /** A selected day predicate or phase operator supplies a non-administration
  * governor. Only its own Amount and Clocks can complete the prior head. */
 function closeGovernedAmountHead(
@@ -7501,12 +7519,17 @@ function countedDailyPositions(
     schedule.frequencyMax === undefined && !schedule.frequencyWithinDay && schedule.periodMax === undefined;
 }
 
-/** Selected temporal daughters license separate positions through their actual
- * common administration owner and consumed conjunction. Their native values
- * remain unchanged; this proof is shared by target partition and phase closure. */
-function selectedCoordinatedTimePositions(item: HpsgUtteranceMember, calendar = false): HpsgScheduleFeature[] | undefined {
+/** Phase closure and calendar partition share the same administration and
+ * position evidence. A single Event can discharge NEXT on its own. Separate
+ * clock and event positions require their consumed conjunction. */
+function selectedTimePositions(
+  item: HpsgUtteranceMember, domain?: "calendar" | "next"
+): HpsgScheduleFeature[] | undefined {
   const { schedule, dose } = item.synsem.head, temporal = item.synsem.valence.temporal;
-  if (!schedule?.timeOfDay?.length || !temporal || !calendar && !temporal.coordinationRanges?.length ||
+  const next = domain === "next" ? temporal?.dayOnset : undefined;
+  const singleEvent = !!next && !schedule?.timeOfDay?.length && schedule?.when?.length === 1;
+  if (!schedule || !temporal || !singleEvent && !schedule.timeOfDay?.length ||
+      !domain && !temporal.coordinationRanges?.length || domain === "next" && !next ||
       schedule.eventAlternatives?.length || schedule.activityTiming?.length || schedule.clockWindow ||
       schedule.eventWindow || schedule.offset !== undefined || schedule.offsetMin !== undefined ||
       schedule.offsetMax !== undefined) return undefined;
@@ -7517,15 +7540,23 @@ function selectedCoordinatedTimePositions(item: HpsgUtteranceMember, calendar = 
   // A direct temporal daughter has administration scope even without a
   // local Action argument. A calendar can distinguish it only in a complete
   // domain with one selected administration and an exact daily count.
-  const direct = calendar && item.synsem.valence.instructionActions?.length === 1 &&
+  const direct = domain === "calendar" && item.synsem.valence.instructionActions?.length === 1 &&
     !binding?.preparation && !item.choice && schedule.when?.length && countedDailyPositions(schedule);
-  if (!temporal.coordinationRanges?.length && !direct) return undefined;
+  if (!temporal.coordinationRanges?.length && !direct && !singleEvent) return undefined;
+  // An eventless NEXT selects positions after its own measured dose. Only
+  // overt conjunction can add another position to this day's allowance.
+  if (next && (next.event || !temporal.singleDayOnset || item.synsem.valence.prn ||
+      temporal.doseRanges?.length !== 1 || temporal.doseRanges[0].end > next.sourceRange.start ||
+      hasGenericMealAnchor(schedule.when) ||
+      temporal.coordinationRanges?.some(range => range.coordination !== "conjunction" || range.implicit)))
+    return undefined;
   const eventSources: TextRange[] = [], clockSources: TextRange[] = [];
   for (const when of schedule.when ?? []) {
     let source: TextRange | undefined;
     for (const anchor of temporal.eventAnchors ?? []) {
       if (anchor.event !== when) continue;
-      if (direct && anchor.selectedScope === "administration" && (!anchor.owner || occurrences.current(anchor.owner) === owner)) {
+      if ((direct || next) && anchor.selectedScope === "administration" &&
+          (anchor.owner ? occurrences.current(anchor.owner) === owner : direct)) {
         if (source && source !== anchor.sourceRange) return undefined;
         source = anchor.sourceRange;
       }
@@ -7538,10 +7569,10 @@ function selectedCoordinatedTimePositions(item: HpsgUtteranceMember, calendar = 
         source = anchor.sourceRange;
       }
     }
-    if (!source) return undefined;
+    if (!source || next && (source.start < next.sourceRange.end || source.end > item.sourceRange.end)) return undefined;
     eventSources.push(source);
   }
-  for (const clock of schedule.timeOfDay) {
+  for (const clock of schedule.timeOfDay ?? []) {
     let source: TextRange | undefined;
     for (const daughter of temporal.clocks ?? []) {
       if (daughter.selectedScope !== "administration" ||
@@ -7552,7 +7583,7 @@ function selectedCoordinatedTimePositions(item: HpsgUtteranceMember, calendar = 
       if (source && source !== daughter.sourceRange) return undefined;
       source = daughter.sourceRange;
     }
-    if (!source) return undefined;
+    if (!source || next && (source.start < next.sourceRange.end || source.end > item.sourceRange.end)) return undefined;
     clockSources.push(source);
   }
   for (const event of eventSources) for (const clock of clockSources) {
@@ -7572,7 +7603,7 @@ function selectedCoordinatedTimePositions(item: HpsgUtteranceMember, calendar = 
             !anchors.some(a => a.sourceRange === event)) continue;
         const other = anchors[0].sourceRange === event ? anchors[1] : anchors[0];
         const range = DOSE_TARGET_DAYPART_CLOCK_RANGES.get(other.event);
-        if (range && clockHourInRange(Number(schedule.timeOfDay[0].slice(0, 2)), range)) {
+        if (range && clockHourInRange(Number(schedule.timeOfDay![0].slice(0, 2)), range)) {
           separated = true;
           break;
         }
@@ -7593,7 +7624,7 @@ function selectedCoordinatedTimePositions(item: HpsgUtteranceMember, calendar = 
       if (!separated) return undefined;
     }
   }
-  const { when, timeOfDay, ...shared } = schedule;
+  const { when, timeOfDay = [], ...shared } = schedule;
   const candidates: HpsgScheduleFeature[] = [];
   // Preserve authored position order across the two temporal domains.
   let clock = 0;
@@ -7603,7 +7634,7 @@ function selectedCoordinatedTimePositions(item: HpsgUtteranceMember, calendar = 
     candidates.push({ ...shared, when: [when![index]] });
   }
   for (; clock < clockSources.length; clock++) candidates.push({ ...shared, timeOfDay: [timeOfDay[clock]] });
-  return candidates.length > 1 ? candidates : undefined;
+  return singleEvent || candidates.length > 1 ? candidates : undefined;
 }
 /** A target may distinguish an Event occurrence from an independently
  * coordinated Clock. A qualifying Clock has no separate conjunction proof. */
@@ -7612,7 +7643,7 @@ function coordinatedEventClockPositions(
 ): HpsgScheduleFeature[] | undefined {
   const schedule = item.synsem.head.schedule;
   if (!schedule?.when?.length || !schedule.timeOfDay?.length) return undefined;
-  const candidates = selectedCoordinatedTimePositions(item, true);
+  const candidates = selectedTimePositions(item, "calendar");
   if (!candidates) return undefined;
   const positions = groupCalendarPositions(item, targets, candidates);
   return positions.length > 1 ? positions : undefined;
@@ -10675,11 +10706,7 @@ function displacedCadenceIndication(prior: HpsgSynsem, next: HpsgSynsem, context
   } else if (owner.polarity === AdvicePolarity.Negate) {
     // A measured prohibition can select the same cadence and indication.
     // Its temporal arguments cannot cross Then to an independent Method.
-    if (!overt || !prior.valence.instructionDirectives?.some(d => d.explicit &&
-        selectedActionOrigin(d.frame) === selectedActionOrigin(owner)) ||
-        !owner.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity)) return false;
-    if (!owner.args.some(isCadenceArgument) && !next.valence.temporal?.recurrenceRanges?.some(range =>
-        owner.span.end <= range.start && range.end <= span.start)) return false;
+    if (!overt || !prohibitedCadenceBefore(owner, prior, next, span.start)) return false;
   } else if (!immediateMeasuredAntecedent(prior) || !repeatCadenceNominal(owner) ||
       !overt && !timedNominalRepeat(owner) && !next.valence.temporal?.recurrenceRanges?.some(range =>
         owner.span.end <= range.start && range.end <= span.start)) return false;
@@ -12011,7 +12038,7 @@ function adjustedEventSchedule(donor: HpsgSynsem, selected: HpsgScheduleFeature)
 function selectedDailyShare(prior: HpsgUtteranceMember, target: HpsgUtteranceMember): number | undefined {
   const before = prior.synsem.head.schedule, after = target.synsem.head.schedule;
   if (prior.choice || target.choice || !before?.when?.length || !before.timeOfDay?.length ||
-      !after || !countedDailyPositions(before) || !selectedCoordinatedTimePositions(prior, true)) return;
+      !after || !countedDailyPositions(before) || !selectedTimePositions(prior, "calendar")) return;
   const events = after.when, clocks = after.timeOfDay;
   if (events?.length && !clocks?.length && events.every((event, i) =>
       events.indexOf(event) === i && before.when!.indexOf(event) >= 0)) return events.length;
@@ -12497,7 +12524,7 @@ function orderedPointCount(item: HpsgUtteranceMember, successor: HpsgUtteranceMe
   if (!schedule?.timeOfDay?.length || !unboundedPoint(item)) return undefined;
   if (schedule.when?.some(event => event === EventTiming.Meal ||
       event === EventTiming["Before Meal"] || event === EventTiming["After Meal"])) return undefined;
-  const positions = selectedCoordinatedTimePositions(item);
+  const positions = selectedTimePositions(item);
   if (positions) return positions.length;
   // A lone Clock retains the existing single-point contract. An additional
   // Event must instead carry the positive independent-position proof above.
@@ -12664,9 +12691,8 @@ function selectNextDayOrigin(
   // selected by the same administration, never an authored count.
   if (temporal.singleDayDefault === "count" && selected.count === 1 &&
       selected.countMax === undefined && original.synsem.head.dose?.clinicalQuantity?.dividedDoseCount === undefined &&
-      selected.timeOfDay?.length && selected.when?.length && !hasGenericMealAnchor(selected.when) &&
-      temporal.coordinationRanges?.every(range => range.coordination === "conjunction" && !range.implicit)) {
-    const positions = selectedCoordinatedTimePositions(item);
+      selected.timeOfDay?.length && temporal.coordinationRanges?.length) {
+    const positions = selectedTimePositions(item, "next");
     if (positions) selected.count = positions.length;
   }
   const calendar = selectedNextCalendarOrigin(item, predecessor, members, connective);
@@ -12739,11 +12765,12 @@ function closeSinglePointNextDay(value: HpsgUtterance): HpsgUtterance {
       break;
     }
   }
-  // Eventless NEXT is discharged by its own selected Clock. An alongside
-  // Event needs the separate conjunction proof used for position counting.
+  // A single Clock daughter can supply a whole list. Separate daughters
+  // use the same position proof as the occurrence allowance.
   if (!selectedOnset && !onset.event && temporal.singleDayOnset && !next.synsem.valence.prn &&
       !hasScheduleKeys(after, CADENCE) && !hasScheduleKeys(after, COURSE) &&
-      after.timeOfDay?.length && temporal.clocks?.length === 1 && temporal.doseRanges?.length === 1) {
+      after.timeOfDay?.length && !after.when?.length &&
+      temporal.clocks?.length === 1 && temporal.doseRanges?.length === 1) {
     const daughter = temporal.clocks[0], owner = daughter.owner;
     selectedOnset = !!owner && next.synsem.head.dose.actionBinding?.frame === owner &&
       (next.synsem.valence.instructionActions?.indexOf(owner) ?? -1) >= 0 &&
@@ -12752,11 +12779,10 @@ function closeSinglePointNextDay(value: HpsgUtterance): HpsgUtterance {
       onset.sourceRange.end <= daughter.sourceRange.start && daughter.sourceRange.end <= next.sourceRange.end &&
       daughter.values.length === after.timeOfDay.length &&
       after.timeOfDay.every((time, index) => daughter.values[index] === time &&
-        daughter.arguments?.some(arg => arg.role === AdviceArgumentRole.Time && arg.normalized === time)) &&
-      (!after.when?.length || !!selectedCoordinatedTimePositions(next));
+        daughter.arguments?.some(arg => arg.role === AdviceArgumentRole.Time && arg.normalized === time));
   }
   if (!selectedOnset && !hasScheduleKeys(after, CADENCE) && !hasScheduleKeys(after, COURSE))
-    selectedOnset = selectedNextDayEventCount(next.synsem) !== undefined;
+    selectedOnset = selectedNextDayEventCount(next.synsem) !== undefined || !!selectedTimePositions(next, "next");
   if (!selectedOnset) return value;
   const selected: HpsgUtteranceLink = { ...link, kind: "sequence", phaseBoundary: true };
   connectiveSigns.set(selected, source!);
@@ -14694,6 +14720,10 @@ function join(
   if (alternativeScope) adjuncts.push(alternativeScope);
   return adjuncts.length ? { kind: connective.kind, members, links, adjuncts } : { kind: connective.kind, members, links };
 }
+export function defersScheduleAtBoundary(adjunct: HpsgSign, coordination: boolean): boolean {
+  return scheduleAdjunct(adjunct) && (hasScheduleKeys(adjunct.synsem.head.schedule, CADENCE) ||
+    coordination && Boolean(adjunct.synsem.head.schedule?.timeOfDay?.length && adjunct.synsem.valence.temporal?.clocks?.length));
+}
 function scheduleAdjunct(sign: HpsgSign): boolean {
   const s = sign.synsem;
   return Boolean(s.head.schedule) && !s.head.method && !s.head.dose && !s.valence.site &&
@@ -16168,10 +16198,7 @@ function extendCore(
     !boundedPosition && !localCourse && (course || !localEvent && !distinctEvent && !localProgram && sharedAdjunct(adjunct, value, phase));
   // The pending conjunct retains its actual Clock while the shared head and
   // any later cadence are still outside this daughter.
-  const deferredSchedule = headSide === "left" && distribute && scheduleAdjunct(adjunct) &&
-    (hasScheduleKeys(adjunct.synsem.head.schedule, CADENCE) ||
-      value.pending?.kind === "coordination" && Boolean(adjunct.synsem.head.schedule?.timeOfDay?.length &&
-        adjunct.synsem.valence.temporal?.clocks?.length));
+  const deferredSchedule = headSide === "left" && distribute && defersScheduleAtBoundary(adjunct, value.pending?.kind === "coordination");
   // Keep the selected withholding daughter until its whole recipient
   // domain is known. An unmatched nominal Amount can still be proved
   // incompatible at closure without discarding the warning.
@@ -20977,7 +21004,7 @@ function scalarTimeArgument(context: HpsgClauseContext, starts: ScalarLexicon,
   const noun = scalarEventNoun(starts, begin, end);
   if (!noun) return;
   const rule = EVENT_CONSTITUENT_PHRASE_RULE;
-  let value = head ? rule.combine(context, head, noun) : noun;
+  let value = head ? lexicalEventComplement(context, head, noun) : noun;
   let coordination: "conjunction" | "disjunction" | undefined;
   let independent: HpsgSign | undefined;
   while (value && context.tokens[value.span.end - 1].sourceEnd < finish) {
@@ -21155,6 +21182,10 @@ export function scalarCourseRoot(
       (series === "sequence" ? timed : ScalarField.Clock))) return;
   if (completedSites && (!siteCode || completedSites.has(siteCode) || series !== "sequence" ||
       !inheritsAmount || fields !== ScalarField.Cadence)) return;
+  // The measured-clock proof needs at least two utterance members.
+  // Without a linker this fold builds only one local administration.
+  // Its actual lexical daughters remain available to the clinical owner.
+  if (clockHead && !series && !terminal) return;
   let course: HpsgSign | undefined, local: HpsgSign | undefined, connector: HpsgSign | undefined;
   for (let start = 0; start < context.limit;) {
     const sign = resolved?.[start] ?? starts[start]![0].sign!;

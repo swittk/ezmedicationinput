@@ -9,6 +9,7 @@ interface Path {
   deviations: Edges;
   independent: boolean;
   position?: Position;
+  measured: number;
 }
 
 // Store only non-default lexical choices, as a persistent radix tree.
@@ -199,6 +200,55 @@ function positionJoin(a: Position | undefined, b: Position | undefined): Positio
     marker, days, clocks };
 }
 
+// Unowned Event positions can share the same lexical path with a
+// fixed Amount, Course and their open link slots. Equal scalars
+// coalesce while the actual ordered source occurrences are retained.
+// Without a selecting head there is no Action, cadence, alternative,
+// Clock or unresolved scope whose owner could depend on bracketing.
+const enum Measure { Event = 1, Amount = 2, Course = 4, Route = 8, Link = 16, Conjunction = 32 }
+const scalar = new Set(["value", "unit"]);
+const course = new Set(["duration", "durationUnit", "sourceRanges"]);
+function measuredArgument(sign: HpsgSign, plain: boolean, position?: Position): number {
+  const { head, valence, cont } = sign.synsem;
+  const { dose, schedule, route } = head, time = valence.temporal;
+  if (position?.event && !position.day && !position.marker) {
+    const anchor = time!.eventAnchors![0];
+    return !anchor.relation && !anchor.onset && !anchor.nominalEllipsis && !anchor.administration &&
+      !anchor.owner && !anchor.selectedScope && !anchor.lexicalArgument?.quantity &&
+      !cont.eventSelections?.some(e => e.daughters.some(d => d.nominal.administrationRange || d.nominal.actionSynsem))
+      ? Measure.Event : 0;
+  }
+  if (!plain || valence.site || cont.clauseKind && cont.clauseKind !== "administration") return 0;
+  if (sign.type === "connector-sign" && !dose && !schedule && !route && !time)
+    return cont.coordinationMarker?.coordination === "conjunction" ? Measure.Conjunction :
+      cont.instructionRelationMarkers?.length ? Measure.Link : 0;
+  if (cont.coordinationMarker || cont.instructionRelationMarkers?.length) return 0;
+  if (route) return !dose && !schedule && !time ? Measure.Route : 0;
+  if (dose) return sign.type === "dose-sign" && !schedule && only(dose, scalar) &&
+    dose.value !== undefined && time?.doseRanges?.length === 1 && !time.durations && !time.clocks &&
+    !time.recurrenceRanges ? Measure.Amount : 0;
+  return sign.type === "schedule-sign" && schedule?.duration !== undefined && only(schedule, course) &&
+    time?.durations?.length === 1 && time.durations[0].kind === "duration" && !time.durations[0].selectedScope &&
+    !time.doseRanges && !time.clocks && !time.recurrenceRanges ? Measure.Course : 0;
+}
+
+function measuredJoin(a: Path, b: Path): number {
+  if (!a.measured || !b.measured) return 0;
+  const shared = a.measured & b.measured & ~Measure.Event;
+  if (shared) {
+    if (shared & ~(Measure.Amount | Measure.Course)) return 0;
+    const left = a.sign.synsem.head, right = b.sign.synsem.head;
+    // Both occurrences must already supply the same whole value.
+    // Partial units, dependent doses and inferred durations stay open.
+    if (shared & Measure.Amount && (!left.dose?.unit || left.dose.value === undefined ||
+        left.dose.unit !== right.dose?.unit || left.dose.value !== right.dose.value)) return 0;
+    if (shared & Measure.Course && (!left.schedule?.durationUnit || left.schedule.duration === undefined ||
+        left.schedule.durationUnit !== right.schedule?.durationUnit ||
+        left.schedule.duration !== right.schedule.duration)) return 0;
+  }
+  return a.measured | b.measured;
+}
+
 /** A measured right constituent starts a second administration. */
 export function amountFollowsMarker(left: HpsgSign["synsem"], right: HpsgSign["synsem"], end: number): boolean {
   for (const dose of left.valence.temporal?.doseRanges ?? []) if (end <= dose.start) return true;
@@ -241,21 +291,28 @@ export class ScheduleConstituents {
     else {
       const start = sign.span.start;
       const edge = this.first[start] ?? (this.first[start] = sign);
-      path = { sign, independent: plain, position, deviations: edge === sign ? basePath :
+      path = { sign, independent: plain, position, measured: measuredArgument(sign, plain, position), deviations: edge === sign ? basePath :
         { first: start, last: start, height: 0 } };
     }
     this.paths.set(sign, path);
     return path;
   }
 
-  dominated(left: HpsgSign, right: HpsgSign, type: HpsgType): boolean {
+  occupied(start: number, end: number): boolean {
+    return this.admitted.has(start * this.stride + end);
+  }
+
+  dominated(left: HpsgSign, right: HpsgSign, type: HpsgType, measuredOnly = false): boolean {
     const cell = this.admitted.get(left.span.start * this.stride + right.span.end);
     if (!cell || left.span.end !== right.span.start) return false;
     const a = this.operand(left), b = a && this.operand(right);
     if (!a || !b) return false;
     const edges = join(a.deviations, b.deviations, false);
     const prior = edges && cell.get(edges);
-    if (!prior || !(prior.independent && a.independent && b.independent && compatible(left, right)) &&
+    if (!prior) return false;
+    if (measuredOnly) {
+      if (!prior.measured || prior.measured !== measuredJoin(a, b)) return false;
+    } else if (!(prior.independent && a.independent && b.independent && compatible(left, right)) &&
         !(prior.position && positionJoin(a.position, b.position))) return false;
     // A new specific mother can displace an earlier generic derivation.
     // The chart owns the rank test. Its incumbent can only improve.
@@ -269,9 +326,10 @@ export class ScheduleConstituents {
     if (!a || !b) return;
     const plain = a.independent && b.independent && compatible(left, right);
     const position = positionJoin(a.position, b.position);
-    if (!plain && !position) return;
+    const measured = measuredJoin(a, b);
+    if (!plain && !position && !measured) return;
     const deviations = join(a.deviations, b.deviations, true)!;
-    const path = { sign: result, deviations, independent: plain, position };
+    const path = { sign: result, deviations, independent: plain, position, measured };
     this.paths.set(result, path);
     const key = left.span.start * this.stride + right.span.end;
     let cell = this.admitted.get(key);

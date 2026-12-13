@@ -38,3 +38,18 @@ describe("current primary and retained opaque advice coverage", () => {
     }
   });
 });
+
+it.each([
+  { locale: "en", first: "Take 1 tablet daily", second: "Take 2 tablets daily", left: "glorn quix", right: "zxob blint" },
+  { locale: "th", first: "กิน 1 เม็ด วันละครั้ง", second: "กิน 2 เม็ด วันละครั้ง", left: "ลาลู", right: "บาลา" }
+] as const)("retains each local text with its own measured administration in $locale", entry => {
+  const source = entry.first + " " + entry.left + "; " + entry.second + " " + entry.right;
+  const parsed = parseSig(source, { locale: entry.locale });
+  for (const output of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(output)));
+    const rows = course.stages.reduce((all, stage) =>
+      all.concat(stage.administrations), [] as typeof course.stages[number]["administrations"]);
+    expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+    expect(rows.map(row => row.additionalInstructions?.map(text => text.text))).toEqual([[entry.left], [entry.right]]);
+  }
+});

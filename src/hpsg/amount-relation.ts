@@ -13,12 +13,24 @@ export function amountDaughterRelation(): HpsgDaughterRelation {
     if (dose?.value === undefined || dose.attachmentClass === "procedure" || dose.unresolvedAmount ||
         dose.clinicalQuantity || dose.divisionCount !== undefined || dose.defaulted || dose.occurrenceMaximum ||
         head.method?.headClass === "procedure" || head.method?.procedureHead || head.method?.doseReference || head.method?.requiresPreparation ||
-        valence.site || valence.prn || valence.instructionWithholding?.length || valence.instructionCoordinations?.length ||
+        valence.site || valence.prn || valence.instructionCoordinations?.length ||
         valence.instructionReferences?.length || valence.instructionCondition || valence.instructionConditionAntecedents?.length ||
         valence.opaqueInstruction || valence.instructions?.length || valence.relativeInterval || cont.regimenAdjustment ||
-        cont.clinicalAdjunct || cont.condition || cont.guard || cont.eventSelections?.length ||
+        cont.clinicalAdjunct || cont.condition || cont.guard ||
         cont.siteRelativeMarker || cont.sitePredicate || cont.siteRestriction) return;
     const binding = dose.actionBinding, actions = valence.instructionActions;
+    // An ordinary positive Action may also project a withholding
+    // reading. It cannot negate itself or the bare Amount opposite.
+    if (valence.instructionWithholding?.some(hold => !hold.requiresNegation || !binding ||
+        binding.frame.predicate.semanticClass !== "administration" ||
+        selectedActionOrigin(hold.frame) !== selectedActionOrigin(binding.frame))) return;
+    // An unowned or co-selected Time does not introduce a
+    // selecting Action. Keep nested, governed and non-Time readings
+    // unresolved until their actual governor can select them.
+    if (cont.eventSelections?.some(event =>
+        event.owner && (!binding || selectedActionOrigin(event.owner) !== selectedActionOrigin(binding.frame)) ||
+        event.representation !== "schedule" || event.condition ||
+        event.daughters.some(d => d.nominal.action || d.nominal.administrationRange || d.nominal.actionSynsem))) return;
     // A bare Amount supplies no Action that can select another Amount
     // by reference or by a Repeat relation.
     if (!binding) return !head.method && !actions?.length && !valence.instructionDirectives?.length

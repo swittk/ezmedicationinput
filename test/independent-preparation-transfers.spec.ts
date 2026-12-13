@@ -81,3 +81,25 @@ it.each(["", " by mouth every 6 hours"])("keeps the authored reason on each prep
   expect(parsed.fhir.map(row => row.asNeededFor?.[0]?.coding?.[0]?.code)).toEqual(
     Array.from({length: 6}, () => "422587007"));
 });
+
+it.each(["; ", ". ", ", "])("keeps preparation ingredients separate from the stated dose across %j", separator => {
+  const source = "Dissolve 1 tablet in 100 mL water then take 5 mL" + separator +
+    "Dissolve 2 tablets in 80 mL water then take 7 mL.";
+  const parsed = parseSig(source, { locale: "en" });
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
+    const rows = course.stages.reduce((all, stage) =>
+      all.concat(stage.administrations), [] as typeof course.stages[number]["administrations"]);
+    expect(rows).toHaveLength(2);
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i], graph = row.syntax?.instructionGraph;
+      expect(row.amounts).toHaveLength(1);
+      expect(row.amounts?.[0]?.quantity).toMatchObject({ value: i ? 7 : 5, unit: "mL" });
+      expect(graph?.actions[0].args).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: "amount", quantity: expect.objectContaining({ value: i + 1, unit: "tab" }) }),
+        expect.objectContaining({ role: "substance", quantity: expect.objectContaining({ value: i ? 80 : 100, unit: "mL" }) })
+      ]));
+      expect(graph?.relations).toContainEqual(expect.objectContaining({ kind: "then", administrationTarget: true }));
+    }
+  }
+});

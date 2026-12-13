@@ -628,8 +628,14 @@ function separatedIntervalAt(context: QuantityLexicalContext, start: number): Ca
       }
     }
     if (cardinal === undefined || !Number.isFinite(cardinal) || cardinal <= 0) return undefined;
+    // A registered interval abbreviation may end before a postposed
+    // indication. The lexical daughter owns its adjacent period.
+    const abbreviation = context.tokens[start + 2].dottedCanonical;
+    const dotted = abbreviation && mapIntervalUnit(abbreviation) === unit &&
+      quantityTokenAvailable(context, start + 3) && context.tokens[start + 3].original === "." &&
+      isExplicitPrnClauseLead(context.tokens, start + 4);
     return {
-      end: start + 3,
+      end: start + (dotted ? 4 : 3),
       schedule: buildPeriodScheduleFeature(cardinal, unit, when),
       // The numeral measures the interval. It does not prescribe a dose count.
       dailyFrequencyDefault: cardinal === 1 && unit === FhirPeriodUnit.Day ? true : undefined,
@@ -1097,9 +1103,9 @@ export function closedCadenceNominalEnd(context: QuantityLexicalContext, start: 
   return nominal && !nominal.unresolved && nominal.eventStart === undefined ? nominal.end : undefined;
 }
 
-/** Both readings supply the postposed frequency of a conditional dose. */
-export function hasCadenceOrOccurrenceLimit(context: QuantityLexicalContext, start: number): boolean {
-  return closedCadenceNominalEnd(context, start) !== undefined || !!maximumOccurrenceAt(context, start);
+/** A postposed cadence or maximum can complete an indicated administration. */
+export function hasCadenceOrLimit(context: QuantityLexicalContext, start: number): boolean {
+  return closedCadenceNominalEnd(context, start) !== undefined || !!maximumConstituentAt(context, start);
 }
 
 function unresolvedEventCadenceHead(

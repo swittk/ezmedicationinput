@@ -1,5 +1,6 @@
 import { ownsSealedIndication } from "./sealed-indication";
 import { compileDaughterPlan, DaughterRelationIndex } from "./daughter-relation";
+import { hardConditionDelimiter } from "./action-scope";
 import { hasAdviceArgumentFacts } from "../advice";
 import { AdviceArgumentRole, AdviceRelation } from "../types";
 import { disjointBodySiteSelections } from "../body-site-target";
@@ -9,7 +10,7 @@ import { ownedClinicalSourceRanges, sourceLength } from "./chart";
 import { INSTRUCTION_LEADING_SEPARATORS, MEAL_TIMING_BY_RELATION } from "./lexical-classes";
 import { EVENT_CONSTITUENT_PHRASE_RULE, isCalendarGovernor } from "./event-constituents";
 import { selectedActionOrigin } from "./action-binding";
-import { admitsSequenceCadence, blocksTimeInheritance, postposedNeed, terminalDelimiter } from "./utterance";
+import { defersScheduleAtBoundary, inheritedPosition, admitsSequenceCadence, blocksTimeInheritance, postposedNeed, terminalDelimiter } from "./utterance";
 import type { HpsgUtteranceMember } from "./utterance-model";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
@@ -57,7 +58,7 @@ interface PhaseExtent {
   exception?: HpsgSign;
   indicated?: HpsgSign;
   need?: HpsgSign;
-  openNeed?: { start: number; end: number; readings: HpsgSign[] };
+  openNeed?: { start: number; end: number; readings: HpsgSign[]; typed: boolean };
   alternatives?: HpsgSign[];
   weekdayChoice?: HpsgSign;
   amount?: HpsgSign;
@@ -69,6 +70,10 @@ interface PhaseExtent {
   sites: HpsgSign[];
   timings: HpsgSign[];
   bounds: HpsgSign[];
+}
+
+function clockPosition(sign: HpsgSign): boolean {
+  return sign.synsem.head.schedule?.timeOfDay?.length === 1 && sign.synsem.valence.temporal?.clocks?.length === 1;
 }
 
 function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean, parallel: boolean): PhaseExtent | undefined {
@@ -113,7 +118,7 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
         const contentEnd = last && starts[end - 1]?.some(({ sign: dot }) =>
           dot?.span.end === end && terminalDelimiter(dot)) ? end - 1 : end;
         const readings: HpsgSign[] = [];
-        let short = false, full = false;
+        let short = false, full = false, typed = false;
         for (const { sign: guard } of starts[i] ?? []) {
           const value = guard?.synsem.valence.instructionCondition;
           if (!guard || guard.type !== "medication-guard-phrase" ||
@@ -128,8 +133,8 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
             // condition. A shorter dose+course proof cannot discharge it.
             const predicate = value.predicate;
             if (!predicate || "operator" in predicate || predicate.measurement || predicate.aspect ||
-                hasAdviceArgumentFacts(predicate) || value.clinicalCondition.finding || value.clinicalGuard ||
-                value.calendarDayCondition || value.prnReading || value.predicateTiming) return;
+                value.clinicalGuard || value.calendarDayCondition || value.prnReading || value.predicateTiming) return;
+            typed = !!value.clinicalCondition.finding || hasAdviceArgumentFacts(predicate);
             full = true;
           } else if (value.prnReading && starts[guard.span.end]?.some(({ sign: bound }) =>
               bound?.span.end === contentEnd && bound.synsem.head.schedule?.duration &&
@@ -138,7 +143,7 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
           readings.push(guard);
         }
         if (!short || !full) return;
-        openNeed = { start: i, end: contentEnd, readings };
+        openNeed = { start: i, end: contentEnd, readings, typed };
         continue;
       }
       if (candidate.span.end > end || sign.span.end > candidate.span.end && sign.span.end !== opaqueNeedEnd ||
@@ -169,7 +174,15 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
       reference = sign;
     }
     if (cont.coordinationMarker?.coordination === "disjunction") {
-      if (parallel || !starts[i]?.some(entry => {
+      // An overt alternative between two signed Clocks does not
+      // require an Event lexeme elsewhere in the prescription. The
+      // measured production still selects both positions and their
+      // actual coordinator under the governing Amount.
+      const prior = timings[timings.length - 1];
+      const clocks = amount && !reference && !replacement && sign.type === "connector-sign" &&
+        !cont.coordinationMarker.implicit && prior?.span.end === i && clockPosition(prior) &&
+        starts[sign.span.end]?.some(entry => entry.sign && entry.sign.span.end <= end && clockPosition(entry.sign));
+      if (parallel || !clocks && !starts[i]?.some(entry => {
         const event = entry.sign?.synsem.cont.eventSyntax;
         return event?.kind === "connector" && event.coordination === "disjunction" && entry.sign!.span.end === sign.span.end;
       })) return;
@@ -267,7 +280,7 @@ function phaseExtent(starts: Lexicon, start: number, end: number, last: boolean,
  * proof can consume a choice or role that reaches outside this body. */
 function phasePositionsOwned(
   part: PhaseExtent, members: readonly HpsgUtteranceMember[], start: number, stop: number,
-  selectedTimes?: readonly (readonly HpsgSign[])[]
+  selectedTimes?: readonly (readonly HpsgSign[])[], terminalNeed = false
 ): boolean {
   const amounts = part.amounts;
   if (!amounts) return false;
@@ -289,7 +302,8 @@ function phasePositionsOwned(
       if (!member || member.choice?.groupId !== group) return false;
       const { head, valence, cont, nonlocal } = member.synsem;
       if (member.authored === false || member.allowance ||
-          nonlocal?.scopeRequirements?.length || valence.instructionReferences?.length || !ownsSealedIndication(part.need ?? part.indicated, member.synsem) ||
+          nonlocal?.scopeRequirements?.length || valence.instructionReferences?.length || !ownsSealedIndication(
+            terminalNeed && i + 1 < amounts.length ? undefined : part.need ?? part.indicated, member.synsem) ||
           valence.instructionCondition || cont.scopedAdministrations?.length || cont.guard || cont.condition ||
           !head.schedule || !head.dose) return false;
       const wanted = expected.synsem.head.dose!;
@@ -482,8 +496,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     // already defines a phase boundary independent of its neighbors.
     if (schedule.period) return bounded && !!schedule.periodUnit &&
       !!schedule.sourceRanges?.length && !schedule.timeOfDay?.length && !schedule.when?.length;
-    const clocks = sign.synsem.valence.temporal?.clocks;
-    return schedule.timeOfDay?.length === 1 && clocks?.length === 1 && !schedule.when?.length ||
+    return clockPosition(sign) && !schedule.when?.length ||
       !schedule.timeOfDay?.length && schedule.when?.length === 1 && schedule.sourceRanges?.length === 1;
   }
   // A measured governor can select one complete coordinated Event
@@ -647,13 +660,23 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     parts.some(part => part.openNeed) &&
     parts.every(part => part.amounts && part.method && !part.routes.length && part.bounds.length);
   if (parts.some(part => part.openNeed) && !openLocalNeeds) return;
+  const typedLocalNeeds = parts.some(part => part.openNeed?.typed);
+  const openConditionReceivers = new Set<PhaseExtent>();
+  if (typedLocalNeeds) {
+    for (let i = 0; i < links.length; i++)
+      if (parts[i].openNeed && !links[i].tokens.some(hardConditionDelimiter))
+        openConditionReceivers.add(parts[i + 1]);
+  }
   if (multi) {
     if (parallel || dependent && parts.some((part, i) => part.replacement ||
         part.reference && (i !== parts.length - 1 || !part.method || !part.amount ||
           part.timings.length !== 1 || part.bounds.length || part.indicated || part.exception ||
           part.sites.length || part.alternatives))) return;
-    for (const part of parts) if (part.amounts) {
-      if (!part.bounds.length || part.indicated || part.exception || part.weekdayChoice || part.sites.length) return;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (!part.amounts) continue;
+      if (!part.bounds.length && (!parts[i + 1]?.reference || part.need || part.alternatives) ||
+          part.indicated || part.exception || part.weekdayChoice || part.sites.length) return;
       // A subsequent phase can supply its own Amounts, positions and
       // Course while inheriting only the governing Method. There is no
       // argument slot for a second head, indication or choice here.
@@ -877,6 +900,8 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   /** Each overt Amount owns its actual timed conjunct. Reuse the
    * ordinary measured head, marker, and scope productions while sealing
    * the entire locally bounded phase, not a product of its encodings. */
+  const inherited = new Set<HpsgSign>();
+  for (let i = 1; i < parts.length; i++) if (parts[i].amounts && !parts[i].method) inherited.add(links[i - 1]);
   const selectedPhaseTimes = new Map<PhaseExtent, readonly (readonly HpsgSign[])[]>();
 
   function localTimedChoice(measured: HpsgSign, initial: HpsgSign, markers: readonly HpsgSign[],
@@ -908,39 +933,81 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     return { sign: group, times };
   }
 
-  function coordinatedPhaseOperand(part: PhaseExtent, terminal: boolean): HpsgSign | undefined {
+  // A complete registered predicate remains a separate native reading.
+  // Test it against both targets the phase can expose. A declined probe
+  // is meaningful only after the actual recipients have been witnessed.
+  interface ConditionCompetition { admissible: boolean; terminal: boolean; whole: boolean }
+  interface PhaseRecipients { prefixes: HpsgSign[]; whole?: HpsgSign }
+  const phaseRecipients = new Map<PhaseExtent, PhaseRecipients>();
+  let conditionScopePlan: DaughterRelationIndex<{ sign?: HpsgSign }> | undefined;
+  function conditionProbe(rule: Production, left: HpsgSign, right: HpsgSign): HpsgSign | undefined {
+    const plan = rule === adjacent
+      ? (eventRecipientPlan ??= new DaughterRelationIndex(compileDaughterPlan(rule, context)))
+      : (conditionScopePlan ??= new DaughterRelationIndex(compileDaughterPlan(rule, context)));
+    return plan.admits(left, right) ? rule.combine(context, left, right) : undefined;
+  }
+
+  function coordinatedPhaseOperand(part: PhaseExtent, transition: HpsgSign | undefined,
+    prior?: HpsgSign, incoming?: HpsgSign, observe?: ConditionCompetition, recipients?: PhaseRecipients): HpsgSign | undefined {
     if (!utterance || !adjacent || !part.amounts || part.routes.length || part.sites.length) return;
     const amounts = part.amounts;
+    const terminal = !transition;
     const terminates = (sign: HpsgSign) => sign.span.end === part.end || terminal &&
       starts[sign.span.end]?.some(({ sign: dot }) => dot?.span.end === part.end && terminalDelimiter(dot));
     const need = part.need;
-    const completedBounds = part.bounds.filter(bound => !need ? terminates(bound) :
+    // A signed sequence relation can end the donor's last timed
+    // position even if the start date of the following phase is open.
+    // Only the phase join consumes that relation.
+    const boundary = !part.bounds.length && transition?.span.start === part.end ? transition : undefined;
+    const conditionOnly = observe && need && !need.synsem.valence.instructionCondition?.prnReading && terminates(need)
+      ? need : undefined;
+    const completedBounds = conditionOnly ? [conditionOnly] : part.bounds.filter(bound => !need ? terminates(bound) :
       need.span.end === bound.span.start && terminates(bound) ||
       bound.span.end === need.span.start && terminates(need));
     const preferSame = (prior: HpsgSign | undefined, actual: HpsgSign): HpsgSign | undefined => {
       if (prior && (prior.span.end !== actual.span.end || !equalStructuredValues(prior.synsem, actual.synsem))) return;
       return prior && prior.score >= actual.score ? prior : actual;
     };
-    let local: HpsgSign | undefined, connector: HpsgSign | undefined;
+    let local: HpsgSign | undefined, connector = incoming;
+    let lastPosition: { prefix: HpsgSign; link: HpsgSign; recipient: HpsgSign } | undefined;
+    // An inherited Action selects positions in source order. Discharge
+    // the open link at the Amount edge, then let its utterance select
+    // the local Time and Course before attaching to its antecedent.
+    const linked = !!prior || !!transition && !need && !part.alternatives && inherited.has(transition);
     let locallyBound = false, hasCompositePosition = false;
     const compositeTime = (sign: HpsgSign): boolean =>
       (sign.synsem.head.schedule?.timeOfDay?.length ?? 0) + (sign.synsem.head.schedule?.when?.length ?? 0) > 1;
     const schedules = new Set(part.timings), selectedTimes: (readonly HpsgSign[])[] = [];
+    // Both Amounts and alternative markers arrive in source order. A subsequent
+    // Amount cannot select an alternative inside an earlier position.
+    const alternatives = part.alternatives;
+    let firstLink = 0;
     for (let i = 0; i < amounts.length; i++) {
       const amount = amounts[i], next = amounts[i + 1];
       const measured = i || !part.method ? amount : adjacent.combine(context, part.method, amount);
+      let open: HpsgSign | undefined;
       if (!measured) return;
+      if (!i && recipients) {
+        if (part.method) recipients.prefixes.push(part.method);
+        recipients.prefixes.push(measured);
+      }
       let selected: HpsgSign | undefined, selectedConnector: HpsgSign | undefined, selectedScope: readonly HpsgSign[] | undefined;
       // The normal temporal production applies to the full local
       // Time list. Its end is an actual signed connector or course,
       // never a guessed punctuation split or an unrelated Amount.
+      while (alternatives && firstLink < alternatives.length &&
+          alternatives[firstLink].span.start < measured.span.end) firstLink++;
       const exits = next ? part.positionMarkers?.get(next.span.start) ?? [] :
-        completedBounds;
+        boundary ? [boundary] : completedBounds;
       for (const exit of exits) for (const time of part.markedTimes?.get(measured.span.end) ?? []) {
         const end = !next && need?.span.end === exit.span.start ? need.span.start : exit.span.start;
         if (!signedLocalSchedule(time, true) || time.span.end > end) continue;
-        const choices = part.alternatives?.filter(marker =>
-          marker.span.start >= time.span.end && marker.span.end < end) ?? [];
+        const choices: HpsgSign[] = [];
+        if (alternatives) for (let j = firstLink; j < alternatives.length; j++) {
+          const marker = alternatives[j];
+          if (marker.span.start >= end) break;
+          if (marker.span.start >= time.span.end && marker.span.end < end) choices.push(marker);
+        }
         const edge = choices[0]?.span.start ?? end;
         const scope = extendLocalSchedule(adjacent, schedules, time, edge);
         if (!scope) return;
@@ -948,13 +1015,24 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
         // A composite position retains its original timed daughters.
         // Bind the written trailing Course on its selected local edge
         // before combining the positions, so their source remains intact.
-        const localBound = !next && !need && !part.alternatives?.length && (!part.method || hasCompositePosition || compositeTime(scope));
-        const selectedTime = localBound ? adjacent.combine(context, scope, exit) : scope;
+        // A pending coordinator would defer this whole Clock or
+        // cadence onto the preceding position. Select its own Amount
+        // first when both positions already have a local anchor.
+        const marker = linked && connector && !defersScheduleAtBoundary(scope, !!connector.synsem.cont.coordinationMarker)
+          ? connector : undefined;
+        const marked = marker && (open ??= utterance.combine(context, marker, measured));
+        if (marker && !marked) return;
+        const localBound = !next && !boundary && !need && !part.alternatives?.length &&
+          (!!marked || !part.method || hasCompositePosition || compositeTime(scope));
+        const selectedTime = localBound && !marked ? adjacent.combine(context, scope, exit) : scope;
         const localChoice = choices.length ? localTimedChoice(measured, scope, choices, schedules, end) : undefined;
-        const joined = choices.length ? localChoice?.sign : selectedTime && adjacent.combine(context, measured, selectedTime);
+        let joined = choices.length ? localChoice?.sign :
+          selectedTime && (marked ? utterance.combine(context, marked, selectedTime) : adjacent.combine(context, measured, selectedTime));
+        if (joined && marked && localBound) joined = utterance.combine(context, joined, exit);
         if (!joined || joined.span.end !== (localBound ? exit.span.end : end) ||
             !(joined.synsem.cont.utterance ? ownsTime(scope, joined.synsem.cont.utterance.members[0].synsem) :
               ownsTime(scope, joined.synsem))) continue;
+        if (!i && recipients) recipients.prefixes.push(joined);
         const crossing = next ? exit : undefined;
         const admitted = preferSame(selected, joined);
         if (!admitted || selectedConnector && selectedConnector !== crossing) return;
@@ -966,10 +1044,20 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
         selectedConnector = crossing;
       }
       if (!selected || !selectedScope) return;
+      if (observe && !next && need && selected.span.end === need.span.start) {
+        observe.terminal = true;
+        if (conditionProbe(adjacent, selected, need) || conditionProbe(utterance, selected, need))
+          observe.admissible = true;
+      }
       selectedTimes.push(selectedScope);
       if (compositeTime(selectedScope[0])) hasCompositePosition = true;
-      if (!local) local = selected;
-      else {
+      if (!local) {
+        if (prior && incoming) {
+          const tail = selected.synsem.cont.utterance?.pending ? selected : utterance.combine(context, incoming, selected);
+          local = tail && inheritedPosition(prior, incoming, tail);
+        } else local = selected;
+        if (!local) return;
+      } else {
         if (!connector) return;
         // An inherited position may be folded into its sibling here.
         // Close its source before that operation consumes the two edges.
@@ -979,14 +1067,20 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
           selected = utterance.combine(context, selected, dot);
           if (!selected) return;
         }
-        const marked = utterance.combine(context, connector, selected);
-        local = marked && utterance.combine(context, local, marked);
+        if (!next && !observe && part.openNeed?.typed && need?.synsem.valence.instructionCondition?.prnReading &&
+            selected.span.end === need.span.start && !selected.synsem.cont.utterance &&
+            connector.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
+            !connector.synsem.cont.coordinationMarker.implicit)
+          lastPosition = { prefix: local, link: connector, recipient: selected };
+        const tail = selected.synsem.cont.utterance?.pending ? selected : utterance.combine(context, connector, selected);
+        local = tail && utterance.combine(context, local, tail);
         if (!local) return;
       }
       connector = selectedConnector;
     }
     if (!local) return;
-    if (locallyBound) {
+    if (recipients) recipients.whole = local;
+    if (locallyBound || boundary) {
       const course = local.synsem.cont.utterance;
       if (!course || course.pending || !terminates(local) ||
           !phasePositionsOwned(part, course.members, 0, course.members.length, selectedTimes)) return;
@@ -997,13 +1091,29 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     for (const bound of completedBounds) {
       const before = need?.span.end === bound.span.start;
       const first = before ? need : bound;
-      const second = before ? bound : need;
+      const second = before ? bound : conditionOnly ? undefined : need;
       if (first.span.start !== local.span.end) continue;
-      const middle = utterance.combine(context, local, first);
+      let middle = observe ? conditionProbe(utterance, local, first) : utterance.combine(context, local, first);
+      let terminalNeed = false;
+      // A postposed finding can select the last measured position even
+      // when it cannot take the coordination. Attach it to the actual
+      // timed recipient before marking, leaving the Course outside.
+      if (!middle && lastPosition && before && !conditionProbe(adjacent, local, first)) {
+        const { prefix, link, recipient } = lastPosition;
+        const indicated = conditionProbe(adjacent, recipient, first);
+        if (!indicated || !ownsSealedIndication(first, indicated.synsem)) continue;
+        const marked = conditionProbe(utterance, link, indicated);
+        middle = marked && conditionProbe(utterance, prefix, marked);
+        terminalNeed = true;
+      }
+      if (observe) {
+        observe.whole = true;
+        if (middle || conditionProbe(adjacent, local, first)) observe.admissible = true;
+      }
       const complete = middle && second ? utterance.combine(context, middle, second) : middle;
       const course = complete?.synsem.cont.utterance;
-      if (!complete || !course || course.pending || !phasePositionsOwned(part, course.members, 0, course.members.length, selectedTimes))
-        continue;
+      if (!complete || !course || course.pending ||
+          !phasePositionsOwned(part, course.members, 0, course.members.length, selectedTimes, terminalNeed)) continue;
       result = preferSame(result, complete);
       if (!result) return;
     }
@@ -1040,19 +1150,66 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     return closed;
   }
 
-  function qualifiedPhaseOperand(part: PhaseExtent, terminal: boolean): HpsgSign | undefined {
-    if (!part.openNeed) return coordinatedPhaseOperand(part, terminal);
+  function qualifiedPhaseOperand(part: PhaseExtent, transition: HpsgSign | undefined): HpsgSign | undefined {
+    if (!part.openNeed) return coordinatedPhaseOperand(part, transition);
     let selected: HpsgSign | undefined;
     for (const guard of part.openNeed.readings) {
-      if (!guard.synsem.valence.instructionCondition?.prnReading) continue;
-      const local = coordinatedPhaseOperand({ ...part, need: guard }, terminal);
-      const course = local?.synsem.cont.utterance;
-      if (!local || !course || course.pending ||
-          !course.members.every(member => ownsSealedIndication(guard, member.synsem))) continue;
+      if (!guard.synsem.valence.instructionCondition?.prnReading) {
+        if (part.openNeed.typed) {
+          const consequence = { admissible: false, terminal: false, whole: false };
+          coordinatedPhaseOperand({ ...part, need: guard }, transition, undefined, undefined, consequence);
+          if (consequence.admissible || !consequence.terminal || !consequence.whole) return;
+        }
+        continue;
+      }
+      const observed: PhaseRecipients | undefined = openConditionReceivers.has(part) ? { prefixes: [] } : undefined;
+      const local = coordinatedPhaseOperand({ ...part, need: guard }, transition, undefined, undefined, undefined, observed);
+      // The local proof checked the exact indication on each selected
+      // position, including absence on any unlicensed earlier recipients.
+      if (!local) continue;
       if (selected && !equalStructuredValues(selected.synsem, local.synsem)) return;
-      if (!selected || selected.score < local.score) selected = local;
+      if (!selected || selected.score < local.score) {
+        selected = local;
+        if (observed) phaseRecipients.set(part, observed);
+      }
     }
     return selected;
+  }
+
+  // A weak separator does not establish independence. Present each
+  // condition reading, including one extended by a local Course, to the
+  // actual native receivers behind the signed connector before closing it.
+  function crossesConditionBoundary(
+    ordinary: Production, staged: Production, prior: PhaseExtent, boundary: HpsgSign,
+    receivers: PhaseRecipients, complete: HpsgSign
+  ): boolean {
+    if (!prior.openNeed || !receivers.whole) return true;
+    const rules = [ordinary, staged];
+    const guards = new Set<HpsgSign>();
+    for (const guard of prior.openNeed.readings) {
+      if (guard.span.end === boundary.span.start) { guards.add(guard); continue; }
+      for (const course of prior.bounds) {
+        if (guard.span.end !== course.span.start || course.span.end !== boundary.span.start) continue;
+        for (const rule of rules) {
+          const extended = conditionProbe(rule, guard, course);
+          if (extended) guards.add(extended);
+        }
+      }
+    }
+    if (!guards.size) return true;
+    const targets = new Set(receivers.prefixes);
+    targets.add(receivers.whole);
+    targets.add(complete);
+    for (const target of targets) {
+      if (target.span.start !== boundary.span.end) return true;
+      for (const rule of rules) {
+        const marked = conditionProbe(rule, boundary, target);
+        if (!marked) continue;
+        for (const guard of guards)
+          if (conditionProbe(ordinary, guard, marked) || conditionProbe(staged, guard, marked)) return true;
+      }
+    }
+    return false;
   }
 
   function signedPointProduct(): HpsgSign | undefined {
@@ -1062,8 +1219,15 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       if (part.amounts) {
-        const member = qualifiedPhaseOperand(part, i === parts.length - 1);
+        const member = part.method ? qualifiedPhaseOperand(part, links[i]) :
+          coordinatedPhaseOperand(part, links[i], operands[i - 1], links[i - 1]);
         if (!member) return;
+        const boundary = links[i - 1];
+        if (boundary && openConditionReceivers.has(part)) {
+          const receivers = phaseRecipients.get(part);
+          if (!receivers?.prefixes.length || !receivers.whole ||
+              crossesConditionBoundary(adjacent, utterance, parts[i - 1], boundary, receivers, member)) return;
+        }
         if (member.span.end !== part.end) {
           finalDelimiter = starts[member.span.end]?.find(({ sign }) =>
             sign?.span.end === part.end && terminalDelimiter(sign))?.sign;
@@ -1288,7 +1452,7 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
           }
         }
         if (!alternatives.length && part.openNeed) {
-          const native = qualifiedPhaseOperand(part, i === parts.length - 1);
+          const native = qualifiedPhaseOperand(part, links[i]);
           const witness = native && tail && native.span.end === tail.span.start ? utterance.combine(context, native, tail) : native;
           if (witness?.span.end === part.end && witness.consumedTokenIndices.length === part.end - part.start)
             alternatives.push(witness);
@@ -1367,7 +1531,15 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
           if (part.amounts && !part.method) {
             const method = course.members[start - 1]?.synsem.head.method;
             if (!method) return false;
-            for (let j = start; j < first; j++) if (course.members[j].synsem.head.method !== method) return false;
+            for (let j = start; j < first; j++) {
+              const member = course.members[j];
+              // A fold unifies both heads. Check the actual donor on
+              // every original position as well as the unified value.
+              if (member.daughters?.length) {
+                if (!equalStructuredValues(member.synsem.head.method, method) ||
+                    member.daughters.some(d => d.synsem.head.method !== method)) return false;
+              } else if (member.synsem.head.method !== method) return false;
+            }
           }
           if (part.amounts ? !phasePositionsOwned(part, course.members, start, first, selectedPhaseTimes.get(part))
             : first !== start + 1 || !phaseReading(part, course.members[start].synsem)) return false;
@@ -1505,6 +1677,9 @@ export function measuredPhaseDomains(context: HpsgClauseContext, starts: Lexicon
   };
   const selected = signedPointProduct();
   const product = selected?.span.end === context.limit && domain.owns(selected) ? selected : undefined;
+  // A distinct typed predicate first requires a complete native proof.
+  // A missing or competing local witness must not narrow ordinary scope.
+  if (typedLocalNeeds && !product) return;
   // An unresolved local choice has not proved any narrower access.
   if ((localChoice || multi) && !product && !openLocalNeeds) return;
   return { ...domain, product, multipleAmounts: multi, openLocalNeeds };

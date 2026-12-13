@@ -203,3 +203,30 @@ it("preserves a signed finding and the separate written course before each measu
     }
   }
 });
+
+it.each(["18:15", "6:15 pm"])("keeps clock choices local to each amount when a later phase uses %s", time => {
+  const source = "Take 1 tablet at 06:15 or at 07:15 and 2 tablets at 08:15 or at 09:15 for 3 days" +
+    "; then take 1 tablet at " + time + " for 2 days.";
+  const parsed = parseSig(source, { locale: "en" });
+  for (const wire of [parsed.meta.canonical.course!, parsed.fhir, parsed.fhirNext]) {
+    const course = importCanonicalCourse(JSON.parse(JSON.stringify(wire)));
+    expect(course.stages).toHaveLength(2);
+    const [early, later] = course.stages.map(s => s.administrations);
+    expect(early.map(m => [m.amounts?.[0]?.quantity?.value, m.schedule?.recurrence?.clocks])).toEqual([
+      [1, ["06:15:00"]], [1, ["07:15:00"]], [2, ["08:15:00"]], [2, ["09:15:00"]]
+    ]);
+    const [a, b, c, d] = early.map(m => m.choice);
+    expect(a?.groupId).toBeTruthy();
+    expect(a?.groupId).toBe(b?.groupId);
+    expect(a?.branchId).not.toBe(b?.branchId);
+    expect(c?.groupId).toBeTruthy();
+    expect(c?.branchId).not.toBe(d?.branchId);
+    expect(c?.groupId).toBe(d?.groupId);
+    expect(a?.groupId).not.toBe(c?.groupId);
+    expect(early.every(m => !m.choice?.nested)).toBe(true);
+    expect(later).toHaveLength(1);
+    expect(later[0].schedule?.recurrence?.clocks).toEqual(["18:15:00"]);
+    expect(later[0].choice).toBeUndefined();
+  }
+  expect(parsed.fhir.map(d => d.timing?.repeat?.boundsDuration?.value)).toEqual([3, 3, 3, 3, 2]);
+});
