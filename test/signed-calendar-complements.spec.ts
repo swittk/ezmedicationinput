@@ -796,6 +796,33 @@ it("keeps separate stops and a following conditional Call outside the clock rest
   }
 });
 
+it("keeps the later prohibition separate from the guarded Friday window in a partial reading", () => {
+  const source = "Take 1 tablet at 9 pm. Do not take 1 tablet between 8 pm and 10 pm on Friday if dizzy. " +
+    "Do not take 2 tablets if rash.";
+  const parsed = parseSig(source);
+  expect(parsed.fhir[0].additionalInstruction).toHaveLength(2);
+  for (const input of views(parsed)) {
+    const [member] = importCanonicalCourse(input).stages[0].administrations;
+    const graph = member.syntax!.instructionGraph!;
+    expect(graph.actions).toHaveLength(2);
+    for (const [index, action] of graph.actions.entries()) {
+      expect(action.polarity).toBe("negate");
+      expect(action.args).toContainEqual(expect.objectContaining({
+        role: "amount", quantity: { value: index + 1, unit: "tab" }
+      }));
+    }
+    expect(member.conditionTarget).toMatchObject({
+      excludedWeekdays: ["fri"], timeOfDay: ["21:00:00"], dose: { value: 1, unit: "tab" }
+    });
+    const label = (locale: "en" | "th") => formatSig(input, "long", { locale, realizationMode: "normalized" });
+    expect(label("en").toLowerCase()).toContain("do not take 2 tablets if rash");
+    expect(label("th")).toContain("ห้ามรับประทาน 2 เม็ด");
+    const plan = { ...query, ...week, dosage: input };
+    expect(calculateTotalUnits({ ...plan, evaluateCondition: () => true }).totalUnits).toBe(7);
+    expect(calculateTotalUnits({ ...plan, evaluateCondition: () => false }).totalUnits).toBe(6);
+  }
+});
+
 it("keeps an interior measured prohibition attached when a subsequent restriction differs", () => {
   const cases = [
     ["รับประทาน 1 เม็ด วันละครั้ง ห้ามรับประทาน 1 เม็ด วันละครั้ง ทุกวันจันทร์ เวลา 08:00 น. หากเวียนศีรษะ ห้ามรับประทาน 2 เม็ด", "th", "ห้ามรับประทาน 2 เม็ด"],
