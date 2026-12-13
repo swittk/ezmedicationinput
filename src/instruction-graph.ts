@@ -4659,8 +4659,20 @@ function realizeInstructionGraphInternal(
   if (preview?.clause.patientInstruction) {
     const exact = instructionSourceRange(graph, preview.clause.patientInstruction, preview.source);
     if (exact) patientRanges = [exact];
-    else if (!preview.clause.patientInstructionI18n)
-      patientRanges = repeatedGuardedPatientRanges(graph, preview.clause, preview.source, preview.clause.patientInstruction, preferExplicitHold);
+    else if (!preview.clause.patientInstructionI18n) {
+      // A repeated surface form has no unique offset in the course. A
+      // complete Action can still identify its own authored occurrence.
+      // Only ranges actually emitted below cover it.
+      const action = graph.actions.length === 1 && graph.actions[0];
+      if (action && action.authoredOccurrenceId && graph.sourceProjectionVerified !== false &&
+          graph.coverage?.complete && !graph.opaqueSpans?.length &&
+          action.span.start >= 0 && action.span.end <= graph.sourceText.length &&
+          action.sourceText === preview.clause.patientInstruction &&
+          graph.sourceText.slice(action.span.start, action.span.end) === action.sourceText)
+        patientRanges = [action.span];
+      else patientRanges = repeatedGuardedPatientRanges(graph, preview.clause, preview.source,
+        preview.clause.patientInstruction, preferExplicitHold);
+    }
     if (!patientRanges) {
       // HPSG composes selected patient fragments with this existing separator.
       // Locate every complete fragment; no punctuation normalization or clinical
