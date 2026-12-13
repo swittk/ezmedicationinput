@@ -4553,9 +4553,10 @@ function selectMeasuredSeries(members: HpsgUtteranceMember[], links: HpsgUtteran
 /** A fronted measurement can select a whole series of independently
  * timed Amounts. Require the same signed antecedent on each, including
  * an elided Method whose own measured target has no Action frame. */
-function frontedMeasuredGroup(value: HpsgUtterance, start = 0): boolean {
-  if (value.pending || value.adjuncts?.length !== 1) return false;
-  const scope = value.adjuncts[0], first = value.members[start];
+function frontedMeasuredGroup(value: HpsgUtterance, start = 0, branch?: HpsgUtteranceAdjunct): boolean {
+  const scope = branch ?? (value.adjuncts?.length === 1 ? value.adjuncts[0] : undefined);
+  if (value.pending || !scope) return false;
+  const first = value.members[start];
   if (scope.from !== start || scope.to <= start || !first || !frontedConditionScope(scope, first)) return false;
   const head = memberSigns.get(first);
   if (!head || head.synsem !== first.synsem) return false;
@@ -4574,9 +4575,11 @@ function frontedMeasuredGroup(value: HpsgUtterance, start = 0): boolean {
     if (!item || item.phase !== first.phase || !link || link.condition || link.implicit ||
         link.from !== i - 1 || link.to !== i) return false;
     if (link.kind === "alternative") {
-      if (!first.choice || !item.choice || first.choice.groupId !== item.choice.groupId ||
+      if (branch || !first.choice || !item.choice || first.choice.groupId !== item.choice.groupId ||
           first.choice.branchId === item.choice.branchId) return false;
-    } else if (link.kind !== "coordination" || first.choice || item.choice) return false;
+    } else if (link.kind !== "coordination" || (branch
+      ? first.choice?.groupId !== item.choice?.groupId || first.choice?.branchId !== item.choice?.branchId
+      : first.choice || item.choice)) return false;
     const sign = memberSigns.get(item), s = item.synsem;
     if (!sign || sign.synsem !== s) return false;
     if (shared && !s.valence.temporal?.durations?.some(d => d.kind === "duration" &&
@@ -4601,6 +4604,20 @@ function frontedMeasuredGroup(value: HpsgUtterance, start = 0): boolean {
     prior = amount;
   }
   return true;
+}
+
+/** A marked alternative closes the entire preceding measured command,
+ * whether it contains one position or several sharing one predicate. */
+function lastMeasuredCommand(value: HpsgUtterance): boolean {
+  const index = value.members.length - 1, scope = value.adjuncts?.[value.adjuncts.length - 1];
+  if (scope?.to === index) {
+    if (scope.alternativeGroup || scope.boundaryPending || value.adjuncts!.some(other =>
+        other !== scope && other.to >= scope.from)) return false;
+    return frontedMeasuredGroup(value, scope.from, scope);
+  }
+  const item = value.members[index], sign = memberSigns.get(item);
+  const amount = sign && doseSource(sign);
+  return !!sign && !!amount && sign.synsem === item.synsem && frontedMeasuredCommand(sign, amount);
 }
 
 /** Prefer an actual link between two separately positioned commands
@@ -12871,10 +12888,11 @@ function join(
   }
   // A new fronted measurement closes the preceding guard. Neither
   // its predicate nor the following Course crosses this edge.
-  const localGuards = a.adjuncts?.[0]?.to === a.members.length - 1 && connective.kind === "coordination" &&
+  const choiceBoundary = connective.kind === "alternative" && !connective.implicit && !condition;
+  const localGuards = (choiceBoundary || a.adjuncts?.[0]?.to === a.members.length - 1 && connective.kind === "coordination") &&
     next.synsem.valence.instructionConditionAntecedents?.some(g =>
       g.sourceStart === next.sourceRange.start && g.clinicalCondition?.kind === "measurement" &&
-      frontedPrimaryCondition(next.synsem, g)) && frontedMeasuredGroup(a);
+      frontedPrimaryCondition(next.synsem, g)) && (choiceBoundary ? lastMeasuredCommand(a) : frontedMeasuredGroup(a));
   let cadenceDonor: number | undefined;
   if (!localGuards && !separate && connective.kind !== "independent") {
     // The connected daughter may contain later phases; its trailing schedule
@@ -17394,6 +17412,7 @@ export function guardedCourseRoot(
       (members.length < 2 || members.some(m => m.guards[0].synsem.valence.instructionCondition!.clinicalGuard))) return;
   const proof = alternatives ? guardedMemberDomains(context, starts, utteranceRule) : undefined;
   if (alternatives && !proof) return;
+  const commands: (readonly HpsgUtteranceMember[])[] | undefined = separateChoices ? [] : undefined;
   let course: HpsgSign | undefined;
   for (const item of members) {
     let target = item.assemble?.();
@@ -17437,6 +17456,14 @@ export function guardedCourseRoot(
       local = candidate;
     }
     if (!local) return;
+    if (commands) {
+      const series = local.synsem.cont.utterance;
+      if (!series) {
+        const amount = doseSource(local);
+        if (!amount || !frontedMeasuredCommand(local, amount)) return;
+      }
+      commands.push(series ? series.members : [member(local)]);
+    }
     if (course) {
       const marked = item.link ? utteranceRule.combine(context, item.link, local) : local;
       if (!marked) return;
@@ -17444,23 +17471,30 @@ export function guardedCourseRoot(
       if (!course) return;
     } else course = local;
   }
-  // A choice of complete commands must keep one independently
-  // guarded dose per branch. Mixed coordination needs the full chart.
-  if (separateChoices) {
+  // A single branch may contain several positions. Require the
+  // original selected daughter at every position and the same branch
+  // through all its conjuncts, with a fresh branch for each alternative.
+  if (commands) {
     const u = course?.synsem.cont.utterance;
-    if (!u || u.mealPattern || u.members.length !== members.length || u.links.length !== members.length - 1 || u.pending) return;
+    if (!u || u.pending || u.mealPattern || u.members.length !== u.links.length + 1) return;
     const branches = new Set<string>();
-    for (let i = 0; i < members.length; i++) {
-      const item = u.members[i], choice = item.choice;
-      const sign = memberSigns.get(item), amount = sign && doseSource(sign);
-      if (!sign || !amount || sign.synsem !== item.synsem || !frontedMeasuredCommand(sign, amount) ||
-          !choice || choice.nested || item.phase !== u.members[0].phase ||
-          choice.groupId !== u.members[0].choice?.groupId || branches.has(choice.branchId)) return;
-      branches.add(choice.branchId);
-      if (!i) continue;
-      const link = u.links[i - 1];
-      if (link.kind !== "alternative" || link.implicit || link.condition || link.from !== i - 1 || link.to !== i) return;
+    let i = 0;
+    for (const command of commands) {
+      const branch = u.members[i]?.choice;
+      if (!branch || branches.has(branch.branchId)) return;
+      branches.add(branch.branchId);
+      for (let j = 0; j < command.length; j++, i++) {
+        const item = u.members[i], choice = item?.choice;
+        if (!choice || choice.nested || choice.groupId !== u.members[0].choice?.groupId ||
+            choice.branchId !== branch.branchId || item.phase !== u.members[0].phase ||
+            item.synsem !== command[j].synsem) return;
+        if (!i) continue;
+        const link = u.links[i - 1];
+        if (link.kind !== (j ? "coordination" : "alternative") || link.implicit || link.condition ||
+            link.from !== i - 1 || link.to !== i) return;
+      }
     }
+    if (i !== u.members.length) return;
   }
   if (proof && (!course || !proof.owns(course))) return;
   return course;
