@@ -544,7 +544,7 @@ function lexicalArguments(context: HpsgClauseContext, starts: Daughters, begin: 
   // Coordinating a Calendar calls for the actual governing Event on
   // each parallel list, including the ones with just one Day. A free
   // marker is still available to the agenda if the head cannot close.
-  if (groupedCalendar) for (const { daughters } of members) {
+  if (groupedCalendar || sharedAmount && unify && !begin) for (const { daughters } of members) {
     for (let i = 1; i < daughters.length; i++) {
       const list = daughters[i], intro = daughters[i - 1];
       if (!list.synsem.head.schedule?.dayOfWeek || intro.type !== "connector-sign") continue;
@@ -1171,6 +1171,14 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
   // Course may then modify the local predicate or the coordination.
   const attachments = lexical?.sharedAmount ? new Map<number, Administration>() : undefined;
   const competing = !!closed && members.some(m => m.openSite);
+  // Sharing one Amount does not open every other predicate. A measured
+  // command with all its own daughters can supply a local operand. Keep
+  // the final command open if a following qualifier can take wider scope.
+  const terminal = !!attachments && !begin && (end === limit || !!starts[end]?.length &&
+    starts[end]!.every(row => row.sign && terminalDelimiter(row.sign) && row.sign.span.end === limit));
+  function independentOperand(m: Administration): boolean {
+    return !m.openSite && !m.antecedent && (m !== final || terminal);
+  }
   const cells: (Administration | undefined)[] = [], tails: (Administration | undefined)[] = [];
   if (!closed) {
     const last = members[members.length - 1];
@@ -1774,21 +1782,23 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     return scoped;
   }
 
-  const admittedLocals = () => domain.provisional?.boundsOnly ? undefined : domain.provisional;
+  // A provisional set of independent operands leaves all elided
+  // positions and their attachment order on the ordinary agenda.
+  const admittedLocals = () => attachments || domain.provisional?.boundsOnly ? undefined : domain.provisional;
   const domain = {
     provisional: undefined as { signs: HpsgSign[]; fixedRankProducer?: string; rankBasis?: readonly HpsgSign[]; scopeEnd?: number; localRankHeads?: ReadonlySet<HpsgSign>; boundsOnly?: boolean; supplies: typeof supplies; discard(): void } | undefined,
     complete(unify: HpsgPhraseRule<HpsgClauseContext>, utterance: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
-      if (!closed || attachments) return;
+      if (!closed || attachments && begin) return;
       let root: HpsgSign | undefined;
       // A choice between bare Calendars is local to its measured
       // antecedent. With no outer disjunction the remaining links
       // are homogeneous. Only the continuation needs both scopes.
       const operands: HpsgSign[] | undefined =
-        competing || mixed && !members.some(m => m.antecedent) ? [] : undefined;
+        attachments || competing || mixed && !members.some(m => m.antecedent) ? [] : undefined;
       const admission = operands || begin || end < limit ? admitLocal : undefined;
       for (let i = 0; i < members.length; i++) {
         const member = members[i];
-        if (member.openSite) continue;
+        if (attachments ? !independentOperand(member) : member.openSite) continue;
         let local: HpsgSign | undefined;
         for (const daughter of member.daughters) {
           local = local ? unify.combine(context, local, daughter, admission) : daughter;
@@ -1797,7 +1807,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
         if (!local) return;
         // Give an omitted Amount and Time their actual donor before
         // either can take part in the outer coordination.
-        while (mixed && members[i + 1]?.antecedent === member) {
+        while (!attachments && mixed && members[i + 1]?.antecedent === member) {
           const day = members[++i];
           const tail = utterance.combine(context, day.marker!, day.daughters[0]);
           local = tail && utterance.combine(context, local, tail);
@@ -1973,6 +1983,19 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (start === intro && intro < begin) return stop <= members[0].end || stop >= end || !!tails[stop];
       const member = cells[start] ?? tails[start];
       if (!member) return false;
+      if (attachments && independentOperand(member)) {
+        if (domain.provisional) {
+          if (cells[start] && (start !== member.start || stop <= member.end)) return false;
+          if (tails[start] && stop < member.end) return false;
+        } else if (terminal && stop <= member.end) {
+          // The observed grammar constructs these same operands in place.
+          // The Event governor can still select its own Calendar.
+          if (tails[start]) return stop === member.end;
+          return member.daughters.some((d, i, all) => d.span.end === stop &&
+            (start === member.start ? d.type !== "connector-sign" :
+              d.synsem.head.schedule?.dayOfWeek && all[i - 1]?.type === "connector-sign" && all[i - 1].span.start === start));
+        }
+      }
       // The coordinator can select a measured core before the rest
       // of its local attachments have arrived.
       if (attachments && (start === begin && attachments.has(stop) ||
@@ -2014,7 +2037,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           // The marker takes the signed Time. A Site between its Amount
           // and Time can instead head the remaining nominal, including
           // its own preposition. Keep both scopes of a following Course.
-          if (split >= tail.end) return true;
+          if (split >= tail.end || (domain.provisional || terminal) && independentOperand(tail) &&
+              left === tail.marker && right.span.end >= tail.end) return true;
           const edge = split === tail.start ? right.span.end : split;
           const time = tail.time!;
           if (edge === time.span.end ||
