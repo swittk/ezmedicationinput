@@ -8,6 +8,7 @@ import { equalStructuredValues } from "../stable-structure";
 import { AdviceArgumentRole, AdvicePolarity, AdviceRelation, type AdviceFrame } from "../types";
 import type { HpsgClauseContext } from "./rule-context";
 import type { HpsgPhraseRule, HpsgSign, HpsgSynsem } from "./signature";
+import type { HpsgUtteranceAdjunct } from "./utterance-model";
 
 type Daughters = readonly (readonly { sign?: HpsgSign }[] | undefined)[];
 
@@ -1010,25 +1011,35 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     const course = root.synsem.cont.utterance;
     if (!course || !closed || !unify || begin || end >= limit || phases || partition || mixed && !!width ||
         course.members.length <= members.length || course.links.length !== course.members.length - 1) return false;
-    // The partition must realize the actual terminal open dependency,
-    // not just contain the right number of source-preserving views.
-    const scope = course.adjuncts?.[0];
-    const clinical = scope?.synsem.cont.clinicalAdjunct;
-    const target = clinical?.conditionTarget;
-    const scoped = scope?.synsem.cont.scopedAdministrations;
-    const condition = scoped?.[0].condition;
-    const withholding = condition?.boundWithholdingActions;
-    const action = withholding?.[0];
-    if (!scope || course.adjuncts!.length !== 1 || scope.from || scope.to !== course.members.length - 1 ||
-        scope.boundaryPending || scope.alternativeGroup || scope.sourceRange.start < tokens[end - 1].sourceEnd ||
-        !clinical?.condition || !target?.site || target.members || target.clockWindow ||
-        target.quantifier || target.durationBounded || target.hasUnconsumedSource || target.allocationUnresolved ||
-        scoped?.length !== 1 || !condition?.predicateDaughter || withholding?.length !== 1 ||
-        !action || target.sourceActionRanges?.length !== 1 ||
-        target.sourceActionRanges[0].start !== action.span.start || target.sourceActionRanges[0].end !== action.span.end)
-      return false;
-    const origin = selectedActionOrigin(action);
-    let covered = 0, unresolved = 0;
+    // Every actual independent dependency owns its complete native
+    // projection. A second fully selected restriction does not invalidate
+    // the first; only overlapping memberships need the unrestricted chart.
+    function selection(scope: HpsgUtteranceAdjunct) {
+      const clinical = scope.synsem.cont.clinicalAdjunct, target = clinical?.conditionTarget;
+      const scoped = scope.synsem.cont.scopedAdministrations, condition = scoped?.[0]?.condition;
+      const withholding = condition?.boundWithholdingActions, action = withholding?.[0];
+      if (!clinical?.condition || !target?.site || target.members || target.clockWindow ||
+          target.quantifier || target.durationBounded || target.hasUnconsumedSource || target.allocationUnresolved ||
+          scoped?.length !== 1 || !condition?.predicateDaughter || withholding?.length !== 1 ||
+          !action || target.sourceActionRanges?.length !== 1 ||
+          target.sourceActionRanges[0].start !== action.span.start || target.sourceActionRanges[0].end !== action.span.end)
+        return;
+      return { scope, target, clinical, predicate: condition.predicateDaughter,
+        origin: selectedActionOrigin(action), covered: 0, unresolved: 0 };
+    }
+    if (!course.adjuncts?.length) return false;
+    const allocations: NonNullable<ReturnType<typeof selection>>[] = [];
+    const seen = new Set<object>();
+    let through = tokens[end - 1].sourceEnd;
+    for (const scope of course.adjuncts) {
+      if (scope.from || scope.to !== course.members.length - 1 ||
+          scope.boundaryPending || scope.alternativeGroup || scope.sourceRange.start < through) return false;
+      const witness = selection(scope);
+      if (!witness || seen.has(witness.predicate)) return false;
+      seen.add(witness.predicate);
+      allocations.push(witness);
+      through = scope.sourceRange.end;
+    }
     const outgoing = new Map<number, typeof course.links[number]>();
     for (const link of course.links) {
       if (outgoing.has(link.from) || link.to !== link.from + 1 || link.condition) return false;
@@ -1097,28 +1108,31 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
             original.sharedBound && !realizes(original.sharedBound.synsem, actual, original.owner, true, true) ||
             !original.daughters.every(d => d.synsem.valence.site || realizes(d.synsem, actual, original.owner, true, true)))
           return false;
-        const readsSite = eventCalendarTargetMatches(target, row, false, scope.synsem);
-        const projected = actual.cont.scopedAdministrations;
-        if (readsSite) {
-          const bound = projected?.[0].condition;
-          if (projected?.length !== 1 || !bound || bound.predicateDaughter !== condition.predicateDaughter ||
-              bound.boundWithholdingActions?.length !== 1 ||
-              selectedActionOrigin(bound.boundWithholdingActions[0]) !== origin ||
-              !equalStructuredValues(actual.cont.clinicalAdjunct?.condition, clinical.condition)) return false;
-          covered++;
-        } else if (projected?.some(entry => entry.condition.predicateDaughter === condition.predicateDaughter)) {
-          // Complete native incidence can establish that no actual Clock
-          // matches. Retain the authored scope as unresolved advice, never
-          // as a restriction on an otherwise unrelated administration.
-          const retained = actual.cont.clinicalAdjunct, pending = retained?.conditionTarget;
-          const bound = projected[0].condition;
-          if (!target.timeOfDay?.length || !pending?.allocationUnresolved || retained?.condition ||
-              projected.length !== 1 || bound.boundWithholdingActions?.length !== 1 ||
-              selectedActionOrigin(bound.boundWithholdingActions[0]) !== origin) return false;
-          const { allocationUnresolved, condition: unresolvedPredicate, ...reference } = pending;
-          if (!equalStructuredValues(reference, target) || !equalStructuredValues(unresolvedPredicate, clinical.condition))
-            return false;
-          unresolved++;
+        for (const witness of allocations) {
+          const { scope, target, clinical, predicate, origin } = witness;
+          const readsSite = eventCalendarTargetMatches(target, row, false, scope.synsem);
+          const projected = actual.cont.scopedAdministrations;
+          if (readsSite) {
+            const bound = projected?.[0].condition;
+            if (projected?.length !== 1 || !bound || bound.predicateDaughter !== predicate ||
+                bound.boundWithholdingActions?.length !== 1 ||
+                selectedActionOrigin(bound.boundWithholdingActions[0]) !== origin ||
+                !equalStructuredValues(actual.cont.clinicalAdjunct?.condition, clinical.condition)) return false;
+            witness.covered++;
+          } else if (projected?.some(entry => entry.condition.predicateDaughter === predicate)) {
+            // Complete native incidence can establish that no actual Clock
+            // matches. Retain the authored scope as unresolved advice, never
+            // as a restriction on an otherwise unrelated administration.
+            const retained = actual.cont.clinicalAdjunct, pending = retained?.conditionTarget;
+            const bound = projected[0].condition;
+            if (!target.timeOfDay?.length || !pending?.allocationUnresolved || retained?.condition ||
+                projected.length !== 1 || bound.boundWithholdingActions?.length !== 1 ||
+                selectedActionOrigin(bound.boundWithholdingActions[0]) !== origin) return false;
+            const { allocationUnresolved, condition: unresolvedPredicate, ...reference } = pending;
+            if (!equalStructuredValues(reference, target) || !equalStructuredValues(unresolvedPredicate, clinical.condition))
+              return false;
+            witness.unresolved++;
+          }
         }
         const prn = actual.valence.prn, required = original.prn?.synsem.valence;
         if (required && !equalStructuredValues((required.prn ?? required.instructionCondition?.prnReading)?.sourceRange,
@@ -1136,7 +1150,11 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       }
     }
     if (originalGroups) for (const group of originalGroups) if (!overtChoices!.has(group)) return false;
-    return at === course.members.length && (covered > 0 ? !unresolved : unresolved === 1);
+    if (at !== course.members.length) return false;
+    for (const { covered, unresolved } of allocations) {
+      if (covered ? unresolved !== 0 : unresolved !== 1) return false;
+    }
+    return true;
   }
   const domain = {
     provisional: undefined as { signs: HpsgSign[]; supplies: typeof supplies; discard(): void } | undefined,
