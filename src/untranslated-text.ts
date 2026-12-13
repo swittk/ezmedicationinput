@@ -588,6 +588,8 @@ function untranslatedSpatialTarget(
 function untranslatedAdministration(a: CanonicalAdministration, locale: string): boolean {
   const syntax = a.syntax, graph = syntax?.instructionGraph;
   const sourceLocale = graph?.sourceLocale;
+  // A ratio can carry the infusion material on its numerator without a separate volume.
+  const carrierMaterial = a.carrierMaterial ?? syntax?.clinicalQuantity?.carrierMaterial?.text;
   const routeLocale = graph && a.route?.text && compatibleLocale(sourceLocale, locale) &&
     (instructionSourceRange(graph, a.route.text) ||
       instructionGraphAdministrationTechnique(syntax)?.route?.text === a.route.text) ? sourceLocale : undefined;
@@ -606,7 +608,7 @@ function untranslatedAdministration(a: CanonicalAdministration, locale: string):
       untranslatedWording(a.target, locale, "site", syntax?.site?.i18n, siteLocale) ||
       syntax?.site?.restrictions?.some(restriction => !realizeBodySiteRestriction(restriction, locale, true)) ||
       a.siteSpatialRelation && untranslatedSpatialTarget(a.siteSpatialRelation, locale, sourceLocale) ||
-      a.carrierMaterial && untranslatedWording({ text: a.carrierMaterial }, locale, "concept", undefined, sourceLocale) ||
+      carrierMaterial && untranslatedWording({ text: carrierMaterial }, locale, "concept", undefined, sourceLocale) ||
       untranslatedVerbatimMeasure(a.carrierVolume, locale) ||
       untranslatedCondition(a.predicate, locale, sourceLocale) ||
       untranslatedCondition(a.calendarPredicate, locale, sourceLocale) ||

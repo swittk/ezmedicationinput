@@ -920,6 +920,23 @@ describe("selected rendering and translation obligations", () => {
   });
 
   it.each([
+    ["Infuse 25 mL/h IV", "Infuse 25 mL/h IV"],
+    ["Infuse 25 mL/h IV for 2 hours", ""],
+    ["Infuse 20 mg in 500 mL normal saline over 4 hours", "normal saline"],
+    ["Infuse 20 mg in 500 mL over 4 hours", ""]
+  ])("audits retained infusion wording for %s", (source, retained) => {
+    const parsed = parseSig(source);
+    const course = parsed.meta.canonical.course!;
+    const wire = projectCanonicalCourse(course);
+    for (const input of [course, fresh(parsed.fhir), fresh(parsed.fhirNext), fresh(wire.fhir), fresh(wire.fhirNext)]) {
+      const text = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      if (retained) expect(text).toContain(retained);
+      else expect(text).not.toContain("Infuse");
+      expect(hasUntranslatedText(input, "th")).toBe(Boolean(retained));
+    }
+  });
+
+  it.each([
     { unit: "มล.", en: true, th: false },
     { unit: "mL", en: false, th: false },
     { unit: "มิลลิลิตร", en: true, th: false },

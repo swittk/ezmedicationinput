@@ -2046,6 +2046,9 @@ function buildParseResult(
   );
   const useOriginalText = clause.sourceProjectionVerified !== false && Boolean(
     clause.clinicalQuantity ||
+    // Preserve the authored anatomy and separate per-target wording on the
+    // source label. Normalized previews still render the selected allocation.
+    clause.evidence.some(item => item.rule === "hpsg.lex.site.distributive") ||
     (adjunct?.localRanges?.length && !guardRenderedByInstruction) ||
     clause.schedule?.maxDosePerPeriod?.length || clause.schedule?.maxDosePerAdministration?.length ||
     hasUnrealizedTypedConditionSource ||

@@ -1180,11 +1180,12 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
       const displayText = resolved.displayText ?? sourceText;
       const routeHint = routeHintForSite(resolved, context.options?.siteCodeMap);
       const featureScore = BODY_SITE_FEATURE_SCORE_BONUS.get(resolved.features.kind) ?? 0;
+      const extent = perTargetSiteTokens(context, tokens, start + span, resolved.definition);
       signs.push(
         lexicalSign({
           type: "site-sign",
-          rule: "hpsg.lex.site.bare",
-          tokens: perTargetSiteTokens(context, tokens, start + span, resolved.definition),
+          rule: extent === tokens ? "hpsg.lex.site.bare" : "hpsg.lex.site.distributive",
+          tokens: extent,
           synsem: {
             head: {
               route: shouldUseSiteRouteHint(sourceText, routeHint)

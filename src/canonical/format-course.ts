@@ -1146,7 +1146,8 @@ function retainsUnverifiedMemberText(
 
 /** The audit uses the same source-agreement evidence as the preview. */
 export function hasSeparateMemberDirections(a: CanonicalAdministration, graph: CanonicalSigClause["instructionGraph"]): boolean {
-  return !!a.text?.trim() && retainsUnverifiedMemberText(a, graph, a.text);
+  return !!a.text?.trim() && (retainsUnverifiedMemberText(a, graph, a.text) ||
+    !administrationOwnsSourceDirections(a, graph, a.text));
 }
 
 /** Additional preview coverage is deliberately independent of source
