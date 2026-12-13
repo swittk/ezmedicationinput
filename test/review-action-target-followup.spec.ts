@@ -1009,7 +1009,9 @@ describe("FULL621209 selected Time and complement preservation", () => {
         expect(en).toContain("for 1 day");
         expect(th).toContain("1 วันหลังwound cleaning");
         expect(th).toContain("เป็นเวลา 1 วัน");
-        expect(nextDueDoses(input, query)).toEqual(["2027-01-01T08:00:00+00:00"]);
+        // The course bounds supply. A clinic default cannot locate wound cleaning.
+        expect(nextDueDoses(input, query)).toEqual([]);
+        expect(nextDueDosesDetailed(input, query)).toEqual([]);
         expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 3, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: 1, unit: "g" });
         expect(input).toStrictEqual(before);

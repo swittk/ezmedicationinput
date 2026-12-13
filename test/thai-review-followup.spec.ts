@@ -1283,7 +1283,10 @@ describe("Thai selected action directive ownership", () => {
         if (id !== "missed-en-control") {
           expect(graph?.relations?.find(relation => relation.kind === "if")?.condition)
             .toMatchObject({ conceptId: "missed-medication-dose" });
-          expect(en).toContain("If you miss a dose, do not double.");
+          const oral = id === "missed-formal" || id === "missed-short";
+          expect(en).toContain(oral
+            ? "If you miss a dose, do not double the dose by mouth."
+            : "If you miss a dose, do not double.");
         } else expect(en).toContain("Do not double the dose if you forget to take a dose.");
         if (id === "missed-formal" || id === "missed-en-control")
           expect(member.schedule?.recurrence).toMatchObject({ anchors: ["AC"], offset: 30 });
