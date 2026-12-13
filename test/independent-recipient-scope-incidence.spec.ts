@@ -138,6 +138,21 @@ describe("independent closed Site and Time dependencies", () => {
       expect(held[0].predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "eye pain" } });
     }
   });
+  it.each(["before", "after"])("keeps %s an authored relative clock, not an executable recipient", (relation) => {
+    const body = "instill 1 drop in both eyes at 06:00 or instill 2 drops in both eyes at 07:00 and " +
+      "instill 3 drops in both eyes at 08:00 or instill 4 drops in both eyes at 09:00";
+    const sig = parseSig(body + "; if eye pain, omit the right eye " + relation + " 10:00.", { locale: "en" });
+    expect(sig.longText).toContain(relation + " 10:00");
+    for (const course of [sig.meta.canonical.course!,
+      importCanonicalCourse(toFhirR5Dosages(sig.fhir, sig.course)), importCanonicalCourse(sig.fhirNext)]) {
+      const rows = course.stages.flatMap(stage => stage.administrations);
+      expect(rows.map(a => a.schedule?.recurrence?.clocks)).toEqual([["06:00:00"], ["07:00:00"], ["08:00:00"], ["09:00:00"]]);
+      expect(rows.every(a => !a.predicate && a.choice)).toBe(true);
+      expect(rows[0].choice?.nested?.groupId).toEqual(rows[1].choice?.nested?.groupId);
+      expect(rows[0].choice?.nested?.branchId).not.toEqual(rows[1].choice?.nested?.branchId);
+      expect(rows[2].choice?.branchId).not.toEqual(rows[3].choice?.branchId);
+    }
+  });
   it.each([[right, left], [left, right]])("keeps both actual restrictions without redistributing them", (first, second) => {
     const parsed = parseSig(body + "; " + first + "; " + second + ".", { locale: "en" });
     expect(parsed.warnings).toEqual([]);
