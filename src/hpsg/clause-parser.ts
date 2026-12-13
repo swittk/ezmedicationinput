@@ -6555,11 +6555,12 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
       const begin = site?.span.end ?? at;
       const calendar = calendarPositionAt(starts, begin, limit);
       const point = calendar ?? positionTimeAt(starts, begin);
-      if (!point || point.time.warnings?.length || calendar && (calendar.daySign.warnings?.length ||
-          !emptyCalendarMarker(starts[point.time.span.start === begin ? point.time.span.end : begin],
-            calendar.daySign.span.start))) return;
+      if (!point || point.time.warnings?.length) return;
+      const neutral = calendar && emptyCalendarMarker(
+        starts[point.time.span.start === begin ? point.time.span.end : begin], calendar.daySign.span.start);
+      if (calendar && (calendar.daySign.warnings?.length || !neutral)) return;
       return { site, nominal, local, alternative, begin, on: point.time.span.end, ...point, day: calendar?.day,
-        dayEnd: calendar?.daySign.span.end, end: calendar?.end ?? point.time.span.end };
+        neutral, dayEnd: calendar?.daySign.span.end, end: calendar?.end ?? point.time.span.end };
     }
     const first = position(head.span.end);
     if (!first?.site || first.nominal?.locativeGovernor !== target.relation ||
@@ -6588,6 +6589,10 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
     // Distinct local calendars instead need the marked dependent
     // under the full left Action, with each local time still attached.
     const separate = alternative || positions.some(p => p !== first && (p.site || p.day !== first.day));
+    // Every governed Day here has its own overt calendar head. Demand
+    // that projection in the local product. Its featureless connector
+    // twin stays in the ordinary chart for an unrestricted competition.
+    const neutral = first.day ? new Set(positions.map(p => p.neutral!)) : undefined;
     const terminal = end + 1 === limit && soleSequenceLink(starts[end])?.synsem.cont.instructionRelationMarkers?.[0].implicit;
     // The typed Duration can complete a local calendar before a
     // postposed PRN. Keep the actual guard readings in competition.
@@ -6624,6 +6629,13 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
             a < start && a !== edge.end && b > start && b < first.begin ||
             a > first.begin && a < first.on && b > first.on ||
             a < first.begin && b > first.begin && b < first.on) return false;
+        // A later governed position has the same whole Time obligation.
+        // A new measured Action still has its own Site attachment.
+        if (neutral && b > first.end) for (let i = 1; i < positions.length; i++) {
+          const p = positions[i], at = p.time.span.start;
+          if (a > at && a < p.on && b > p.on || a < at && b > at && b < p.on ||
+              !p.local && p.site && a > p.site.span.start && a < p.begin && b > p.begin) return false;
+        }
         if (a < start && b > start && !separate && b < end) return false;
         if (b <= first.end) return !(a < start && b > first.begin && b < first.end);
         if (a === edge.end || separate && a > edge.head && a < first.end) return false;
@@ -6633,6 +6645,7 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
       joins(left: HpsgSign, right: HpsgSign) {
         const a = left.span.start, b = left.span.end, c = right.span.end;
         const { head, valence } = left.synsem;
+        if (neutral && (neutral.has(left) || neutral.has(right))) return false;
         const current = head.dose?.actionBinding;
         // An Event anchor can also attach above a selected anatomical
         // Destination of the transfer. Retain this competing projection
@@ -6687,8 +6700,10 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
           if (!schedule || p.day && !schedule.dayOfWeek?.some(day => day === p.day) ||
               p.when && !schedule.when?.some(value => value === p.when) ||
               p.clock && !schedule.timeOfDay?.some(value => value === p.clock) ||
-              !schedule.sourceRanges?.some(r => r.end === tokens[p.on - 1].sourceEnd) ||
-              p.dayEnd && !schedule.sourceRanges.some(r => r.end === tokens[p.dayEnd! - 1].sourceEnd)) return false;
+              !schedule.sourceRanges?.some(r => r.end === tokens[p.on - 1].sourceEnd &&
+                (!p.neutral || r.start === tokens[p.time.span.start].sourceStart)) ||
+              p.neutral && !schedule.sourceRanges.some(r => r.start === tokens[p.neutral!.span.end].sourceStart &&
+                r.end === tokens[p.dayEnd! - 1].sourceEnd)) return false;
           const actual = s.valence.site, expected = p.nominal ?? first.nominal;
           return actual?.range?.start === expected?.range?.start && actual?.range?.end === expected?.range?.end &&
             !!s.head.method && selectedActionOwnsMethod(p.local ?? edge.next, s.head.method);
