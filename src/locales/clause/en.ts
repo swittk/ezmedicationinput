@@ -1383,7 +1383,7 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
     const system = codingSystemWithSnomedDefault(instruction.coding);
     const definition = system !== undefined
       ? findAdditionalInstructionDefinitionByCoding(system, instruction.coding.code) : undefined;
-    const authored = localizedValue(instruction.i18n, adviceLocale) ?? instruction.text ?? instruction.coding.display;
+    const authored = selectedInstructionTranslation(instruction, adviceLocale) ?? instruction.text ?? instruction.coding.display;
     if (definition && isStockAdditionalInstructionWording(authored, definition)) integratedThinLayer = instruction;
   }
   const roundTrip = options?.realizationMode === "roundtrip";

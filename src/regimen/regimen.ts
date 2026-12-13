@@ -1388,7 +1388,10 @@ function expandSelectedAdjustments(
               for (let alternativeIndex = 0; alternativeIndex < alternatives.length; alternativeIndex++) {
                 const event = selected.events[alternativeIndex];
                 if (event === undefined) continue;
-                const replacement = cloneProjectedReplacement(states[adjustments[0]], { source, alternativeIndex, alternativeCount: alternatives.length });
+                const replacement = cloneProjectedReplacement(states[adjustments[0]], {
+                  source, alternativeIndex, alternativeCount: alternatives.length,
+                  sourceDays: selected.state.primaryClause.schedule!.dayOfWeek
+                });
                 const schedule = replacement.primaryClause.schedule!;
                 const { count: _count, ...continued } = alternatives[alternativeIndex];
                 Object.assign(schedule, continued, { when: [event] });
@@ -1484,7 +1487,8 @@ function expandSelectedAdjustments(
             if (projection) {
               clone.primaryClause.sourceProjectionVerified = false;
               clone.eventAlternativeProjection = { source: alternativeSource!,
-                alternativeIndex: projection.alternativeIndex, alternativeCount: alternatives!.length };
+                alternativeIndex: projection.alternativeIndex, alternativeCount: alternatives!.length,
+                sourceDays: donor.primaryClause.schedule!.dayOfWeek };
             }
             clone.relativePhaseStart = states[adjustments[0]]?.relativePhaseStart;
             clone.warnings = [...donor.warnings];

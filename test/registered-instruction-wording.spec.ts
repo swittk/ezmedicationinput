@@ -2444,10 +2444,13 @@ describe("FULL625031 selected wording and complete owner coverage", () => {
             : expected.mode === "translated" ? expected.thai : expected.qualified);
           if (expected.mode !== "stock") expect(texts.en[style].split(expected.qualified)).toHaveLength(2);
           if (expected.kind === "boundary") {
-            expect(texts.en[style]).toMatch(/2 days after/iu);
+            const english = expected.mode === "stock" ? "the first day of menstruation" : expected.qualified;
             const event = expected.mode === "stock" ? "วันแรกที่ประจำเดือนมา"
               : expected.mode === "translated" ? expected.thai : expected.qualified;
-            expect(texts.th[style].replace(/\s+/gu, "")).toContain("2วันหลัง" + event.replace(/\s+/gu, ""));
+            const displacement = texts.en[style].match(/(?<![\d.,+−-])2 days after (.+)/iu);
+            expect(displacement?.[1].startsWith(english)).toBe(true);
+            const thai = texts.th[style].replace(/\s+/gu, "").match(/(?<![\d.,+−-])2วันหลัง(.+)/u);
+            expect(thai?.[1].startsWith(event.replace(/\s+/gu, ""))).toBe(true);
           }
         }
         expect(release625031.hasUntranslatedText(input, "th")).toBe(expected.mode === "qualified");

@@ -1493,6 +1493,9 @@ describe("FULL622901 root complete withholding and suffix-clock siblings", () =>
           } else expect.soft(en, fixture.id + index).toMatch(gargleGuard);
           expect.soft(en, fixture.id + index).not.toMatch(/\bgargle\b(?:(?!\bhold\b)[^.!?;])*\bif your throat is numb\b/i);
           expect.soft(en, fixture.id + index).not.toMatch(/\b(?:do not|don't|not)\s+hold\b/i);
+          expect.soft(th, fixture.id + index).toMatch(/(?:^|[.;]\s*)กลั้วคอ/u);
+          expect.soft(th, fixture.id + index).toMatch(
+            /(?:^|[.;]\s*)(?:กลั้วคอ[^.;]*เว้นแต่\s*your throat is numb|(?:งดยา|งดการใช้ยา)ถ้า\s*your throat is numb)(?=[.;]|$)/iu);
         }
         expect.soft(en, fixture.id + index).not.toMatch(/\b(?:do not|don't)\s+gargle\b|\bgargle\b[^.!?;]*only if your throat is numb/i);
         for (const numb of [false, true]) {

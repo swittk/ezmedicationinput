@@ -235,7 +235,7 @@ function validateActionProposal(
         ...medicationInstructionActionCodings(definition),
         ...medicationInstructionActionContextualCodings(definition, args)
       ],
-      semanticComponents: medicationInstructionActionSemanticComponentsForArgs(definition, args)
+      semanticComponents: medicationInstructionActionSemanticComponentsForArgs(definition, args, proposal.action)
     },
     args,
     span: absolute,

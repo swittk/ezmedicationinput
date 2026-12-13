@@ -174,7 +174,7 @@ describe("FULL621388 selected conditions and rendered audit ownership", () => {
         { role: AdviceArgumentRole.Condition, text: "swelling", i18n: { th: "บวม" } }
       ] }, label)) {
         const result = preview(input, "th");
-        expect(result).toMatch(/(?:^|[.;]\s*)โทรติดต่อคลินิก\s*\(?ถ้า(?:มี)?ผื่น\s*หรือ\s*บวม/u);
+        expect(result).toMatch(/(?:^|[.;]\s*)โทรติดต่อคลินิก\s*\(?ถ้า(?:มี)?ผื่น\s*หรือ\s*บวม\)?(?=[.;]|$)/u);
         expect(result.match(/ผื่น|บวม/gu)).toEqual(["ผื่น", "บวม"]);
         expect(hasUntranslatedText(input, "th")).toBe(false);
       }

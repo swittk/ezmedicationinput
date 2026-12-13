@@ -108,7 +108,6 @@ import {
   key,
   parseInstructionActions,
   parseInstructionActionProgram,
-  suppliedClockWindows,
   SNOMED_SYSTEM,
   type ActionDefinition,
   type InstructionActionProgram,
@@ -143,7 +142,7 @@ import {
   instructionHasCompleteFrameEvidence,
   instructionSourceRange, patientInstructionRanges,
   primaryInstructionOwnership,
-  sourceTextCoversFrameMeaning
+  coversClockWindows, sourceTextCoversFrameMeaning
 } from "./instruction-graph-ownership";
 import { resolveCourseLanguage, selectedProhibitionCadence, stockActionFrequencyText } from "./i18n";
 export { actionMatchAt, parseQuantityArgument, actionFrameHasEmbeddedModal, parseInstructionActions } from "./instruction-action-parser";
@@ -2165,27 +2164,6 @@ function argumentTextFallback(arg: AdviceArgument): string {
 
 // During rendering the locale has already been selected. Cover the typed
 // limits, including each measured lead, independently of transport metadata.
-function coversClockWindows(
-  label: string, options: NonNullable<AdviceArgument["clockAlternatives"]>, locale: string
-): boolean {
-  // Already localized labels must not reenter caller locale detection.
-  // When that vocabulary cannot read the label, try its source language.
-  const supplied = suppliedClockWindows(label, locale) ?? suppliedClockWindows(label);
-  if (!supplied || supplied.length !== options.length) return false;
-  for (let i = 0; i < supplied.length; i++) {
-    const word = supplied[i], option = options[i];
-    const count = word.and?.length ?? 0;
-    if (count !== (option.and?.length ?? 0)) return false;
-    for (let j = 0; j <= count; j++) {
-      const left = j ? word.and![j - 1] : word;
-      const right = j ? option.and![j - 1] : option;
-      if (left.time !== right.time || left.relation !== right.relation ||
-          !equalStructuredValues(left.quantity, right.quantity)) return false;
-    }
-  }
-  return true;
-}
-
 export function translatedArgument(arg: AdviceArgument, locale: string, timeRelation = arg.relation): string {
   // A summary label does not establish coverage of the selected limits.
   // Retain its wording and state each live window exactly once.
@@ -3873,6 +3851,20 @@ function selectedConditionCoversInlineGroup(
   return coverage.wording && coverage.aspects;
 }
 
+function inlineConditionHasWording(argument: AdviceArgument): boolean {
+  return !!(argument.text.trim() ||
+    argument.i18n && Object.keys(argument.i18n).some(key => argument.i18n![key]?.trim()) ||
+    sharedConditionDisplay(argument) || codedInstructionConditionDefinition(argument));
+}
+
+function sourceCoversAction(frame: AdviceFrame, sourceLocale?: string): boolean {
+  // A bare warning head cannot cover an independently named inline trigger.
+  // Unknown codes and conflicting displays cannot replace authored wording.
+  return sourceTextCoversFrameMeaning(frame, sourceLocale) &&
+    !(frame.polarity === AdvicePolarity.Negate && frame.args.some(arg =>
+      arg.role === AdviceArgumentRole.Condition && !arg.text.trim() && inlineConditionHasWording(arg)));
+}
+
 /** The selected inline occurrence groups are shared by realization and audit. */
 function inlineInstructionConditionGroups(
   frame: AdviceFrame, relations?: readonly CanonicalInstructionRelation[],
@@ -3883,9 +3875,7 @@ function inlineInstructionConditionGroups(
   let arguments_: AdviceArgument[] | undefined;
   for (const argument of frame.args) {
     if (argument.role === AdviceArgumentRole.Free && argument.text.trim() ||
-        argument.role === AdviceArgumentRole.Condition && (argument.text.trim() ||
-          argument.i18n && Object.keys(argument.i18n).some(key => argument.i18n![key]?.trim()) ||
-          codedInstructionConditionDefinition(argument))) (arguments_ ??= []).push(argument);
+        argument.role === AdviceArgumentRole.Condition && inlineConditionHasWording(argument)) (arguments_ ??= []).push(argument);
   }
   if (!arguments_) return undefined;
   const groups: InlineInstructionConditionGroup[] = [];
@@ -5269,7 +5259,7 @@ function realizeInstructionGraphInternal(
       options?.preferSourceText || secondarySource || authoredWithholding ||
       frame.polarity === AdvicePolarity.Negate
     ) && frame.polaritySource !== "shared" &&
-      (targetLanguage === sourceLanguage || actionLocale === sourceLocale || authoredWithholding) && sourceTextCoversFrameMeaning(frame)
+      (targetLanguage === sourceLanguage || actionLocale === sourceLocale || authoredWithholding) && sourceCoversAction(frame, sourceLocale)
       ? trimSemanticText(frame.sourceText)
       : undefined;
     const bindings = rowByAction?.[actionIndex];
@@ -5356,7 +5346,7 @@ function realizeInstructionGraphInternal(
           binding && !binding.instruction.coding?.code && binding.instruction.frames?.some(selected => sameTypedWarning(selected, frame)) ||
           targetLanguage === sourceLanguage && binding?.range &&
           binding.range.start <= frame.span.start && frame.span.end <= binding.range.end &&
-          sourceTextCoversFrameMeaning(frame)))) representedActions.add(actionIndex);
+          sourceCoversAction(frame, sourceLocale)))) representedActions.add(actionIndex);
       const previousAction = nodes[nodes.length - 1];
       if (previousAction?.understood && previousAction.actionIndex !== undefined &&
           !previousAction.warning && !isInstructionGraphDisplayWarning(frame) && frame.force !== AdviceForce.Caution &&

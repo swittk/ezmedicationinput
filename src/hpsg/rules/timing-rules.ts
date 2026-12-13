@@ -4003,11 +4003,24 @@ function clockWindowSign(
   }
   const right = parseClockAt(context.tokens, seam + 1, context.limit, context.state.consumed);
   if (!right || seam + 1 + right.tokens.length > context.limit) return;
+  // Only an unmarked clock may share the final meridiem. Select its
+  // preceding half-day occurrence, including noon and midnight crossings.
+  let opening = left.value;
+  if (right.explicitMeridiem && !left.explicitMeridiem && left.tokens.length === 1) {
+    const hour = Number(opening.slice(0, 2));
+    if (hour >= 1 && hour <= 12) {
+      const endHour = Number(right.value.slice(0, 2));
+      let startHour = hour % 12 + (endHour >= 12 ? 12 : 0);
+      if (startHour > endHour || startHour === endHour && opening.slice(2) > right.value.slice(2))
+        startHour = (startHour + 12) % 24;
+      opening = (startHour < 10 ? "0" : "") + startHour + opening.slice(2);
+    }
+  }
   return lexicalSign({
     type: "schedule-sign", rule: "hpsg.lex.schedule.clockWindow",
     tokens: context.tokens.slice(start, seam + 1 + right.tokens.length),
     synsem: {
-      head: { schedule: { clockWindow: { start: left.value, end: right.value, endInclusive: true } } },
+      head: { schedule: { clockWindow: { start: opening, end: right.value, endInclusive: true } } },
       valence: {}, cont: { clauseKind: "administration" }
     }, score: 26 + left.tokens.length + right.tokens.length
   });

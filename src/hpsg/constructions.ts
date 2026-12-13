@@ -9,7 +9,7 @@ import {
 } from "../medication-condition";
 import { lexInput } from "../lexer/lex";
 import { LexKind } from "../lexer/token-types";
-import { resolveSymptomDefinition } from "../symptom-terminology";
+import { persistenceQualifierText, resolveSymptomDefinition } from "../symptom-terminology";
 import { annotateLexTokens, hasEventTimingMeaning, hasTimingAbbreviationMeaning } from "../lexer/meaning";
 import type { Token } from "../parser-state";
 import type { MedicationCondition, CanonicalInstructionCondition, ParseOptions, TextRange } from "../types";
@@ -1167,7 +1167,7 @@ function withInstructionConditionAspect(
   // exact registered qualifier code. Existing components remain authoritative.
   if (aspect === "persists")
     return { ...leaf, aspect, components: [...(leaf.components ?? []),
-      { role: "qualifier", text: "Persistence (finding)" }] };
+      { role: "qualifier", text: persistenceQualifierText }] };
   const coding = { system: "http://snomed.info/sct", code: "230993007", display: "Worsening (qualifier value)" };
   return { ...leaf, aspect, components: [...(leaf.components ?? []),
     { role: "qualifier", text: coding.display, coding }] };

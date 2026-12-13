@@ -1907,7 +1907,10 @@ const THAI_SPATIAL_TARGET_TRANSLATION_OVERRIDES: Record<string, string> = {
 function translateSpatialTargetThai(
   relation: BodySiteSpatialRelation
 ): string | undefined {
-  const targetText = resolveBodySiteSpatialTargetText(relation, "th");
+  // A translation-only target can still identify the site when Thai wording
+  // is missing. Keep the fallback local to display so the audit stays explicit.
+  const targetText = resolveBodySiteSpatialTargetText(relation, "th") ??
+    resolveBodySiteSpatialTargetText(relation, "en");
   const normalizedTarget = normalizeBodySiteKey(targetText ?? "");
   const override = THAI_SPATIAL_TARGET_TRANSLATION_OVERRIDES[normalizedTarget];
   return override ?? translateSiteThai(

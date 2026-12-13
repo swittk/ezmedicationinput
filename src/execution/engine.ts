@@ -1798,7 +1798,7 @@ function licensedDailyRangeRecurrence(
 function requireConsistentTiming(member: CanonicalAdministration, options?: NextDueDoseOptions): void {
   const recurrence = member.schedule?.recurrence;
   let config: NextDueDoseConfig | undefined;
-  const conflict = dailyClockConflict(member, recurrence?.anchors?.length && recurrence.clocks?.length
+  const conflict = dailyClockConflict(member, recurrence?.anchors?.length
     ? anchor => {
         config ??= resolveExecutionConfig(options ?? {}, options?.timeZone ?? "UTC");
         const resolved = expandTiming(anchor, config, recurrence);
@@ -3640,11 +3640,24 @@ function firstExplicitOpening(
 }
 
 function independentAppointmentOpening(
-  member: CanonicalAdministration, zone: string, clippedAt?: Date, options?: NextDueDoseOptions
+  member: CanonicalAdministration, zone: string, clippedAt?: Date, options?: NextDueDoseOptions,
+  treatmentStart?: Date, sourceClock?: TreatmentWallClock
 ): ReturnType<typeof firstExplicitOpening> {
-  const events = member.schedule?.explicitEvents;
-  if (!events?.length || member.calendarPredicate || member.phaseStart || isPreviousPhaseAnchor(member.phaseEnd?.anchor) ||
+  if (member.calendarPredicate || isPreviousPhaseAnchor(member.phaseEnd?.anchor) ||
       member.phaseOrigin || member.phasePredecessors?.length || member.onsetReference) return null;
+  if (member.phaseStart) {
+    // Only the member owns this date. The preceding cutoff can admit it,
+    // but cannot open the stage or prove completion for a following NEXT.
+    if (!treatmentStart || !clippedAt || options?.orderedAt === undefined ||
+        (options as PhaseCountOptions).clinicalOpeningKnown === false ||
+        member.phaseStart.anchor !== "treatment-start" && member.phaseStart.anchor !== "treatment-day-start") return null;
+    const instant = treatmentRelativeInstant(member.phaseStart, treatmentStart, zone, sourceClock);
+    // The floor governs admission only. parallelComponentCadence keeps
+    // the actual treatment-relative origin for the rhythm and duration.
+    return { instant: instant < clippedAt ? clippedAt : instant, clinicalOpeningKnown: true };
+  }
+  const events = member.schedule?.explicitEvents;
+  if (!events?.length) return null;
   const displacement = (getAdministrationOffsetMinutes(member) ?? 0) * 60000;
   const repeat = member.schedule?.recurrence;
   // Only an isolated uncounted list can use a cutoff instead of a proved
@@ -4298,7 +4311,7 @@ function* independentAppointments(
   if (!closed) return;
   for (let sourceIndex = 0; sourceIndex < next.administrations.length; sourceIndex++) {
     const member = next.administrations[sourceIndex];
-    const eligible = independentAppointmentOpening(member, timeZone, closed, options);
+    const eligible = independentAppointmentOpening(member, timeZone, closed, options, anchor, sourceClock);
     if (!eligible) continue;
     // An eligibility floor can admit an isolated visit. Neither a visit nor
     // its floor proves when the previous phase completed.
@@ -7045,10 +7058,13 @@ function prnMemberForExecution(
   const repeat = member.schedule?.recurrence;
   // The exact daily allowance is independent of the number of displayed
   // positions. A clinic event can expand to several actual opportunities.
-  if (!repeat || repeat.period !== 1 || repeat.periodUnit !== DurationUnit.Day ||
-      repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
+  if (!repeat || repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
       repeat.frequencyMax !== undefined && repeat.frequencyMax !== repeat.frequency) return member;
-  const max = positiveInteger(repeat.frequency);
+  // A recognized daily code supplies the same allowance as an exact
+  // numeric cadence. An interval code does not set a civil-day maximum.
+  const max = repeat.frequency === undefined && repeat.period === undefined && repeat.periodUnit === undefined
+    ? standardTimingCodeFrequency(executionTimingCoding(member.schedule!))
+    : repeat.period === 1 && repeat.periodUnit === DurationUnit.Day ? positiveInteger(repeat.frequency) : undefined;
   // A fixed list bounds generated opportunities only. Recorded administrations
   // may already have consumed today's allowance away from those positions.
   // Repeated windows can overlap the same local day, including when
@@ -11264,7 +11280,8 @@ function requireResolvedSuccessorSupplyWindow(
       const member = successor.administrations[memberIndex];
       // The ordinary visit traversal accounts for this appointment. Its
       // own clock cannot witness ambiguity in a different member's opening.
-      if (visitFloor && independentAppointmentOpening(member.administration, zone, visitFloor, options)) continue;
+      if (visitFloor && independentAppointmentOpening(member.administration, zone, visitFloor, options,
+          treatmentStart, sourceClock)) continue;
       const end = minDate(queryEnd, cycleOwnedAdministrationEnd(successor, member, eventCycleEnd));
       const query: PhaseCountOptions = {
         ...options, from: member.eligibleFrom, orderedAt: member.recurrenceOrigin,

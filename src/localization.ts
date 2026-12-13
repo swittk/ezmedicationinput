@@ -182,6 +182,9 @@ export interface CourseLanguage {
   readonly exceptDates: string;
   readonly exceptWeekdays: string;
   readonly choicePrefix: string;
+  /** The same unconditional selection also governs these enclosing alternatives. */
+  readonly sharedSelectionFor?: string;
+  readonly amountRoleNames?: Readonly<Record<"ordered" | "calculated", string>>;
   readonly stageSeparator: string;
   /** Contextual sequence wording; authored/custom text is never inflected. */
   sequentialPhase?(text: string, style: "short" | "long", generatedPrimary: boolean): string;

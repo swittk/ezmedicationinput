@@ -671,7 +671,7 @@ function sameClockAlternatives(
       if (item.relation === limit.relation && clocks[i] === clock &&
           item.quantity?.comparator === limit.quantity?.comparator &&
           sameArgumentQuantity(item.quantity, limit.quantity, state) &&
-          (state?.policy.unknownContent !== "exact" || equalStructuredValues(item.source, limit.source) &&
+          (state?.policy.unknownContent !== "exact" || item.time === limit.time && equalStructuredValues(item.source, limit.source) &&
             equalStructuredValues(item.quantity, limit.quantity))) return i;
     }
     clocks.push(clock);
@@ -1178,6 +1178,17 @@ function unmodeledConditions(source: ReturnType<typeof conditionSources>, other:
         !(peerText && (getPrimitiveTranslation(condition._text, otherLocale) === peerText ||
           getPrimitiveTranslation(peer?._text, sourceLocale) === text)) &&
         !conditionLogicCoversWording(native, text)) (qualifiers ??= [])[index] = text;
+    // A common display label in one language is not evidence for the
+    // other supplied clinical qualifiers. Check all unmatched labels in
+    // both directions; generated predicate wording needs no text pairing.
+    if (native && condition._text && !qualifiers?.[index] &&
+        condition.extension?.some(entry => entry.url === DOSAGE_CONDITION_R6_LOGIC_URL)) {
+      const extra = firstTranslationContent(condition._text, label =>
+        label !== text && label !== peerText &&
+        !firstTranslationContent(peer?._text, otherLabel => otherLabel === label) &&
+        !conditionLogicCoversWording(native, label));
+      if (extra) (qualifiers ??= [])[index] = extra;
+    }
     const details = condition.details;
     if (native?.kind === "text" || condition.modifierExtension?.length) return true;
     if (!details?.coding?.length) return false;

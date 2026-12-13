@@ -1765,7 +1765,7 @@ function fromFhirDosageInternal(
       nativeCourse?.stages.every(stage => stage === nativeStage
         ? stage.administrations.length === 1 : stage.administrations.length === 0) ? nativeCourse : {
     kind: "course", safety: nativeCourse?.safety,
-    stages: [{ administrations: [native], safety: nativeStage?.safety,
+    stages: [{ administrations: [native], safety: nativeStage?.safety, provenance: nativeStage?.provenance,
       start: nativeStage?.start, end: nativeStage?.end,
       count: nativeStage?.count, countUnresolved: nativeStage?.countUnresolved }],
   } : undefined;
@@ -1809,13 +1809,13 @@ function fromFhirDosageInternal(
   }
   let shortText = replacementText ?? (nativeDisplayCourse
     ? formatCanonicalCourse(nativeDisplayCourse, "short", options, compiled, shortAuthored)
-    : native ? formatNativeAdministration(native, "short", options, compiled, shortAuthored, nativeStage?.safety)
+    : native ? formatNativeAdministration(native, "short", options, compiled, shortAuthored, nativeStage?.safety, nativeStage?.provenance)
     : nativeCourse ? formatCanonicalCourse(nativeCourse, "short", options, undefined, shortAuthored) : suppressMaximumDisplay
     ? provisionalFhirDisplay(dosage, clause, "short", localization, options, false)
     : exactSource ?? formatCanonicalClause(clause, "short", localization, options, nativeDefault));
   let computedLong = replacementText ?? (nativeDisplayCourse
     ? formatCanonicalCourse(nativeDisplayCourse, "long", options, compiled, longAuthored)
-    : native ? formatNativeAdministration(native, "long", options, compiled, longAuthored, nativeStage?.safety)
+    : native ? formatNativeAdministration(native, "long", options, compiled, longAuthored, nativeStage?.safety, nativeStage?.provenance)
     : nativeCourse ? formatCanonicalCourse(nativeCourse, "long", options, undefined, longAuthored) : suppressMaximumDisplay
     ? provisionalFhirDisplay(dosage, clause, "long", localization, options, false)
     : exactSource ?? formatCanonicalClause(clause, "long", localization, options, nativeDefault));

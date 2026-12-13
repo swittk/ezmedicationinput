@@ -549,6 +549,16 @@ export function qualifiedBodySiteDisplay(
   return display;
 }
 
+/** Placement may qualify an anatomical target without naming its side. */
+function placedBodySite(coding: FhirCoding | FhirR6Coding, anatomy: string): string {
+  const display = qualifiedBodySiteDisplay(coding, anatomy);
+  if (!display) return anatomy;
+  const target = { code: coding.code, system: codingSystemWithSnomedDefault(coding) };
+  if (!bodySiteSelectionIdentity({ coding: target })?.lateralityCode ||
+      bodySiteWordingIncludesTarget(display, target)) return display;
+  return anatomy + " (" + display + ")";
+}
+
 export function resolveBodySiteTargetText(
   site: string | SiteLike | FhirR6CodeableConcept | undefined,
   options?: BodySiteTargetCountOptions
@@ -570,7 +580,7 @@ export function resolveBodySiteTargetText(
       // An unqualified registered text does not cover a separate placement
       // in the display of that very same anatomy.
       if (coding?.display && coding.code && DEFAULT_BODY_SITE_SNOMED[normalizeBodySiteKey(text)]?.coding?.code === coding.code)
-        return qualifiedBodySiteDisplay(coding, text) ?? compatible;
+        return placedBodySite(coding, compatible);
       return compatible;
     }
   }
@@ -587,7 +597,7 @@ export function resolveBodySiteTargetText(
         defaultCodedSiteTexts.set(cacheKey, resolved);
       }
     }
-    if (resolved) return !text && qualifiedBodySiteDisplay(coding, resolved) || resolved;
+    if (resolved) return text ? resolved : placedBodySite(coding, resolved);
   }
   return text ?? coding?.display ?? (Array.isArray(codings) ? codings.find(value => value.display)?.display : undefined);
 }

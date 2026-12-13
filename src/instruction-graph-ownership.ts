@@ -45,7 +45,7 @@ import {
   ParseOptions,
   TextRange
 } from "./types";
-import { type ActionDefinition, SNOMED_SYSTEM, codingFromSite } from "./instruction-action-parser";
+import { type ActionDefinition, SNOMED_SYSTEM, codingFromSite, suppliedClockWindows } from "./instruction-action-parser";
 import { resolveBodySitePhrase } from "./body-site-grammar";
 import { localizedInstructionConceptText } from "./instruction-concept-terminology";
 
@@ -634,7 +634,7 @@ export function frameWithCanonicalPrimaryContext(frame: AdviceFrame, clause: Can
       if (arg === frameRelationOwner) removedFrameRelationOwner = true;
       continue;
     }
-    if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
+    if (arg.role === AdviceArgumentRole.Time && arg.normalized && !arg.clockAlternatives?.length) {
       const clock = /^[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]+)?)?$/.test(arg.normalized);
       // A separate supplied graph event is not owned by the schedule merely
       // because both are recognizable. Native evidence must select this exact
@@ -1123,12 +1123,36 @@ export function isInstructionGraphDisplayWarning(frame: AdviceFrame): boolean {
   return frame.polarity === AdvicePolarity.Negate || frame.force === AdviceForce.Warning;
 }
 
-export function sourceTextCoversFrameMeaning(frame: AdviceFrame): boolean {
+export function coversClockWindows(
+  label: string, options: NonNullable<AdviceArgument["clockAlternatives"]>, locale?: string
+): boolean {
+  // Already localized labels must not reenter caller locale detection.
+  // When that vocabulary cannot read the label, try its source language.
+  const supplied = suppliedClockWindows(label, locale) ?? (locale ? suppliedClockWindows(label) : undefined);
+  if (!supplied || supplied.length !== options.length) return false;
+  for (let i = 0; i < supplied.length; i++) {
+    const word = supplied[i], option = options[i];
+    const count = word.and?.length ?? 0;
+    if (count !== (option.and?.length ?? 0)) return false;
+    for (let j = 0; j <= count; j++) {
+      const left = j ? word.and![j - 1] : word;
+      const right = j ? option.and![j - 1] : option;
+      if (left.time !== right.time || left.relation !== right.relation ||
+          !equalStructuredValues(left.quantity, right.quantity)) return false;
+    }
+  }
+  return true;
+}
+
+export function sourceTextCoversFrameMeaning(frame: AdviceFrame, locale?: string): boolean {
   const source = normalizedInstructionSurface(frame.sourceText);
   if (!source) return false;
   return frame.args.every((arg) => {
     const surface = normalizedInstructionSurface(arg.text ?? arg.normalized ?? "");
-    if (!surface) return !arg.clockAlternatives?.length;
+    // A summary or a point time cannot stand in for the supplied bounds.
+    if (arg.clockAlternatives?.length && (!surface || !source.includes(surface) ||
+        !coversClockWindows(arg.text, arg.clockAlternatives, locale))) return false;
+    if (!surface) return true;
     return source.includes(surface) || surface.includes(source);
   });
 }

@@ -55,9 +55,10 @@ function excessDailyPositions(member: CanonicalAdministration, resolveEvent?: Da
     const events = new Set<EventTiming>();
     for (const anchor of anchors) {
       if (INFERABLE_DAILY_EVENT_TIMINGS.has(anchor)) events.add(anchor);
-      if (events.size > repeat.frequency) return "events";
+      if (!resolveEvent && events.size > repeat.frequency) return "events";
     }
-    if (times && times.size + events.size > repeat.frequency) {
+    if ((times?.size ?? 0) + events.size > repeat.frequency) {
+      times ??= new Set<number>();
       // An unresolved event range is not a second exact daily position.
       // Keep independent clocks queryable until the range is resolved.
       if (repeat.offsetMin !== repeat.offsetMax) return undefined;
@@ -71,7 +72,7 @@ function excessDailyPositions(member: CanonicalAdministration, resolveEvent?: Da
         else if (!(times.size === 1 && events.size === 1 && clocks &&
             isUnshiftedSingleDailyPosition(repeat) && positionQualifiesClock(event, clocks[0]))) unplaced++;
       }
-      if (times.size + unplaced > repeat.frequency) return "mixed";
+      if (times.size + unplaced > repeat.frequency) return clocks?.length ? "mixed" : "events";
     }
   }
   return undefined;

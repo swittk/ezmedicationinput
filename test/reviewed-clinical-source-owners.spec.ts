@@ -80,8 +80,10 @@ describe("complete clinical owners after measured and selected nominals", () => 
         role: AdviceArgumentRole.Time, conceptId: "immediacy"
       }));
       const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-      expect(th).toContain("ห้ามล้าง");
-      if (modifier) expect(th).toContain("ทันที");
+      expect(th).toMatch(modifier
+        ? /ห้ามล้าง(?:ทันทีด้วยน้ำ|ด้วยน้ำทันที)(?=[.;]|$)/u
+        : /ห้ามล้างด้วยน้ำ(?=[.;]|$)/u);
+      if (!modifier) expect(th).not.toContain("ทันที");
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
     }
@@ -3466,6 +3468,14 @@ describe("independent translated course qualifiers", () => {
       doseLimit: [{ scope: "administration" as const, valueQuantity: { value: 2, unit: "tab" } }] } };
     const wire = { ...(level === "course" ? policy : {}), step: [{ ...(level === "stage" ? policy : {}),
       component: [level === "member" ? { ...tablet, ...policy } : tablet] }] };
+    if (level === "stage") {
+      const item = Full627159Root.fromFhirDosage(fresh(toFhirR5Dosages(wire))[0], english);
+      for (const view of [item.shortText, item.longText]) {
+        expect(view.split(action)).toHaveLength(2);
+        expect(view).toMatch(/(?:08|8):00/);
+        expect(view).toMatch(/\b2 (?:tab|tablet)/);
+      }
+    }
     for (const input of [wire, importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
       const text = formatSig(input, "long", english);
       expect(text).toMatch(/1 tablet.*8:00/i);
@@ -3493,6 +3503,18 @@ describe("independent translated course qualifiers", () => {
       expect(text).toMatch(/2 mL/i);
       expect(text).toMatch(/intrathecal/i);
       expect(text).toContain("via lumbar catheter");
+    }
+  });
+  it("keeps displacement wording on treatment-relative scalar and range starts", () => {
+    const contextCode = { coding: [{ system: "http://hl7.org/fhir/evidence-variable-event", code: "treatment-start" }] };
+    const hours = (value: number) => ({ value, unit: "h", code: "h", system: "http://unitsofmeasure.org",
+      _unit: translated("elapsed hours", "en-GB") });
+    for (const offset of [{ offsetDuration: hours(2) }, { offsetRange: { low: hours(2), high: hours(4) } }]) {
+      const wire = { step: [{ start: { contextCode, ...offset }, component: [tablet] }] };
+      const view = formatSig(wire, "long", english);
+      expect(view).toContain("2 elapsed hours");
+      if (offset.offsetRange) expect(view).toContain("4 elapsed hours");
+      expect(view).toContain("1 tablet");
     }
   });
   it.each([2, -2])("keeps the regional time unit on a signed dialysis offset of %s hours", value => {
@@ -3533,6 +3555,14 @@ describe("supplied clock alternatives on a procedure", () => {
     expect(api.compareDosages(daily(times, [first, last]), daily("after 17:00 or before 08:00", [last, first])).status)
       .toBe("equivalent");
     expect(api.compareDosages(dialysis, fresh(dialysis)).status).toBe("equivalent");
+  });
+  it("compares the supplied clock token exactly only under the retained-content policy", () => {
+    const input = (time: string) => fresh(daily("before 08:00 or after 17:00", [{ ...first, time }, last]));
+    const a = input("08:00:00.0"), b = input("08:00:00.00");
+    const exact = { mode: "custom", policy: { unknownContent: "exact" } } as const;
+    expect(api.compareDosages(a, b).status).toBe("equivalent");
+    expect(api.compareDosages(a, b, exact).status).toBe("different");
+    expect(api.compareDosages(a, fresh(a), exact).status).toBe("equivalent");
   });
   it("distinguishes independently supplied clock annotations only under exact content", () => {
     const tagged = (valueString: string) => daily("before 08:00 or after 17:00",

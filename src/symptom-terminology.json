@@ -1,5 +1,6 @@
 {
   "system": "http://snomed.info/sct",
+  "conditionQualifiers": { "persists": "Persistence (finding)" },
   "symptoms": [
     {
       "names": [

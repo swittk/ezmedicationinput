@@ -155,6 +155,15 @@ export function retainedRouteQualification(
   return fallback ?? companion;
 }
 
+/** A stock route scalar cannot consume a distinct administration technique. */
+export function routePrimitiveQualification(
+  text: string | undefined, element: FhirPrimitiveElement | FhirR6PrimitiveElement | undefined,
+  code: RouteCode | undefined
+): string | undefined {
+  if (!element || (text?.trim() && (!code || !stockRouteLabel(code, text)))) return undefined;
+  return firstTranslationContent(element, label => !code || !stockRouteLabel(code, label));
+}
+
 /** Resolve whole-concept wording separately from the selected coded-route label. */
 export function routeDisplayForFormat(
   route: { text?: string; _text?: FhirPrimitiveElement | FhirR6PrimitiveElement;
@@ -180,10 +189,8 @@ export function routeDisplayForFormat(
     if (route.text && !stockRouteLabel(code, route.text)) return route.text;
     // A generic route may be localized by its code. A companion can be
     // the sole surviving instruction for a more specific technique.
-    if (!route.text && route._text) {
-      const specific = firstTranslationContent(route._text, text => !stockRouteLabel(code, text));
-      if (specific) return { codingDisplay: specific };
-    }
+    const specific = routePrimitiveQualification(route.text, route._text, code);
+    if (specific) return { codingDisplay: specific };
     if (translated !== undefined) return translated;
     if (route.text !== undefined) return route.text;
     const codingDisplay = routeCodingTranslation(coding, locale);

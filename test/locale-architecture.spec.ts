@@ -2473,8 +2473,8 @@ describe("FULL623589 complete locale and wording owners", () => {
           }
         } else {
           expect(time.normalized).toBe("CM");
-          expect(long.en).toMatch(/\b15\s+minutes\s+before\s+breakfast\b/iu);
-          expect(long.en).toContain(fixture.expectedQualifier);
+          const qualifier = long.en.match(/(?:^|[.;]\s*)Call the clinic 15 minutes before breakfast,?\s+([^.;]+)(?=[.;]|$)/iu);
+          expect(qualifier?.[1]).toBe(fixture.expectedQualifier);
         }
       } else if (fixture.finding === "B11") {
         if (fixture.id === "additional-governed-first") {

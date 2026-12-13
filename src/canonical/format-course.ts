@@ -343,16 +343,16 @@ function relativeBoundaryRangeText(
 }
 
 function treatmentBoundaryRangeText(
-  boundary: CanonicalCourse["stages"][number]["start"], words: CourseLanguage, cycleStart?: string
+  boundary: CanonicalCourse["stages"][number]["start"], words: CourseLanguage, cycleStart?: string, locale?: string
 ): string | undefined {
   if (!boundary || (boundary.anchor !== "treatment-start" && boundary.anchor !== "treatment-day-start") ||
       !boundary.displacementRange) return undefined;
   const { low, high } = boundary.displacementRange;
   if (low?.value !== undefined && low.value < 0 || high?.value !== undefined && high.value < 0)
     return relativeBoundaryRangeText(boundary.displacementRange, words,
-      boundary.anchor === "treatment-day-start" ? words.treatmentDayStart : cycleStart ?? words.treatmentStart);
-  const lower = low?.value === undefined ? undefined : formatCourseTimeQuantity(low, words);
-  const upper = high?.value === undefined ? undefined : formatCourseTimeQuantity(high, words);
+      boundary.anchor === "treatment-day-start" ? words.treatmentDayStart : cycleStart ?? words.treatmentStart, locale);
+  const lower = low?.value === undefined ? undefined : formatCourseTimeQuantity(low, words, locale);
+  const upper = high?.value === undefined ? undefined : formatCourseTimeQuantity(high, words, locale);
   if (!lower && !upper) return undefined;
   const range = lower && upper ? lower + " – " + upper
     : lower ? (low?.comparator ? "" : ">=") + lower
@@ -472,12 +472,12 @@ function courseBoundaryPoint(
   quantity: CanonicalMeasure | undefined,
   anchor: CanonicalBoundary["anchor"] | undefined,
   words: CourseLanguage,
-  cycleStart?: string
+  cycleStart?: string, locale?: string
 ): string | undefined {
   if (!quantity) return undefined;
   const origin = anchor === "treatment-day-start" ? words.treatmentDayStart : cycleStart ?? words.treatmentStart;
   if (quantity.value === 0 && !getQuantityComparator(quantity)) return origin;
-  const offset = formatCourseTimeQuantity(quantity, words);
+  const offset = formatCourseTimeQuantity(quantity, words, locale);
   return anchor === "treatment-day-start"
     ? words.relativeEvent(offset, origin, false) : afterCourseStart(offset, words, cycleStart);
 }
@@ -487,10 +487,11 @@ function formatCalendarStepWindow(
   words: CourseLanguage,
   startAnchor: CanonicalBoundary["anchor"] = "treatment-start",
   endAnchor: CanonicalBoundary["anchor"] = "treatment-start",
-  cycleStart?: string
+  cycleStart?: string, locale?: string
 ): string {
   return words.calendarWindow(
-    courseBoundaryPoint(start, startAnchor, words, cycleStart), courseBoundaryPoint(end, endAnchor, words, cycleStart)
+    courseBoundaryPoint(start, startAnchor, words, cycleStart, locale),
+    courseBoundaryPoint(end, endAnchor, words, cycleStart, locale)
   );
 }
 
@@ -987,7 +988,7 @@ export function formatDoseLimits(
     if (limit.period) {
       const period = measureUnitTranslation(limit.period, environment.locale) === undefined &&
         limit.period.value !== undefined && Number.isFinite(limit.period.value) &&
-        getQuantityDurationUnit(limit.period) ? formatCourseTimeQuantity(limit.period, words) : readable(limit.period);
+        getQuantityDurationUnit(limit.period) ? formatCourseTimeQuantity(limit.period, words, environment.locale) : readable(limit.period);
       rendered += words.limitPeriod ? words.limitPeriod(labelled, period, style) : labelled + " / " + period;
     } else {
       rendered += labelled;
@@ -1173,7 +1174,8 @@ export function amountRoleCodingApplies(roleText: string | undefined, coding: Fh
 /** A supplied role translation covers the whole role or its selected Coding
  * display, never an independently qualified role text. Both rendering and
  * audit consume this same selection without copying the role or its Coding. */
-export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?: string): string | undefined {
+export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?: string,
+  words?: CourseLanguage): string | undefined {
   if (!role) return undefined;
   const authored = role as typeof role & { _text?: FhirR6PrimitiveElement; i18n?: Record<string, string> };
   const whole = localizedValue(authored.i18n, locale) ?? getPrimitiveTranslation(authored._text, locale);
@@ -1188,16 +1190,20 @@ export function suppliedAmountRoleWording(role: CanonicalAmount["role"], locale?
     if (selected === undefined) continue;
     // Equivalent Codings may be ordered either way. A translated stock
     // label cannot hide an independent qualification on a later Coding.
-    if (!standard || independentAmountRoleText(role, standard, selected)) return selected;
+    if (!standard || independentAmountRoleText(role, standard, selected, words ?? resolveCourseLanguage(locale))) return selected;
     stock ??= selected;
   }
   return stock;
 }
 
 /** Independent role wording qualifies the selected coded amount itself. */
-export function independentAmountRoleText(role: CanonicalAmount["role"], coding: FhirCoding, selected?: string): string | undefined {
+export function independentAmountRoleText(role: CanonicalAmount["role"], coding: FhirCoding, selected?: string,
+  words?: CourseLanguage): string | undefined {
   const text = selected === undefined ? role?.text?.trim() || coding.display?.trim() : selected.trim();
-  if (text && text.toLowerCase() !== coding.code) return text;
+  if (text && text.toLowerCase() !== coding.code) {
+    const roleCode = standardAmountRoleCode(coding);
+    if (!roleCode || text.toLowerCase() !== words?.amountRoleNames?.[roleCode]?.toLowerCase()) return text;
+  }
   if (selected === undefined && !role?.text?.trim() && role?.coding) {
     for (const item of role.coding) {
       const display = item.display?.trim();
@@ -1215,11 +1221,11 @@ function amountLabel(amount: CanonicalAmount, kind: "dose" | "rate" | "rateRange
   const role = amount.role;
   if (!role) return ordinary;
   let source = role.text?.trim() || undefined;
-  const translated = suppliedAmountRoleWording(role, locale);
+  const translated = suppliedAmountRoleWording(role, locale, words);
   for (const coding of role.coding ?? []) {
     const standardRole = standardAmountRoleCode(coding);
     if (standardRole) {
-      const qualifier = roleAlreadyCovered ? undefined : independentAmountRoleText(role, coding, translated);
+      const qualifier = roleAlreadyCovered ? undefined : independentAmountRoleText(role, coding, translated, words);
       return words.amountRoleLabel(kind, qualifier ? undefined : standardRole,
         qualifier ?? translated ?? source ?? coding.display ?? standardRole);
     }
@@ -1388,7 +1394,7 @@ function formatCanonicalBase(
   const env = environment ?? courseEnvironment(options);
   if (!hasClauseFormatOverride(env.localization, style))
     return formatCanonicalBaseNative(a, style, options, compiled, env, source, authored, deferredDirections);
-  const clause = compiled ?? clauseForAdministration(a, options);
+  const clause = patientClause(a, compiled ?? clauseForAdministration(a, options), env.locale);
   return formatCanonicalClause(clause, style, env.localization, options, target =>
     formatCanonicalBaseNative(a, target, options, clause, env, source, authored, deferredDirections));
 }
@@ -1456,6 +1462,25 @@ function appendSeparateAmounts(
   }
 }
 
+function selectedPatientInstruction(a: CanonicalAdministration, locale?: string): string | undefined {
+  const patientElement = a.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined;
+  const patient = patientElement
+    ? getPrimitiveTranslation(patientElement, locale) ?? (a.patientInstruction?.trim()
+      ? a.patientInstruction : firstTranslationContent(patientElement))
+    : a.patientInstruction;
+  return patient;
+}
+
+/** External formatters and their native default receive the same localized
+ * patient instruction. Keep the compiled source view immutable. */
+function patientClause(a: CanonicalAdministration, clause: CanonicalSigClause, locale?: string,
+  selected?: string) {
+  if (!a.provenance?.data._patientInstruction) return clause;
+  const patient = selected ?? selectedPatientInstruction(a, locale);
+  return patient && patient !== clause.patientInstruction
+    ? Object.assign({}, clause, { patientInstruction: patient }) : clause;
+}
+
 function formatCanonicalBaseNative(
   a: CanonicalAdministration,
   style: "short" | "long",
@@ -1475,11 +1500,7 @@ function formatCanonicalBaseNative(
     words = env.words;
   // Patient advice is independent of the dose directions. A translation
   // can be the only wording on either primitive.
-  const patientElement = a.provenance?.data._patientInstruction as FhirR6PrimitiveElement | undefined;
-  const patient = patientElement
-    ? getPrimitiveTranslation(patientElement, env.locale) ?? (a.patientInstruction?.trim()
-      ? a.patientInstruction : firstTranslationContent(patientElement))
-    : a.patientInstruction;
+  const patient = selectedPatientInstruction(a, env.locale);
   const memberElement = a.provenance?.data._text as FhirR6PrimitiveElement | undefined;
   const memberTranslation = memberElement && getPrimitiveTranslation(memberElement, env.locale);
   const selectedText = memberTranslation ?? (a.text?.trim() ? a.text :
@@ -1498,8 +1519,7 @@ function formatCanonicalBaseNative(
       !a.additionalInstructions?.length && !patient) return authoredText!;
   // This one compiled view carries native and imported source-agreement proof.
   const base = compiled ?? clauseForAdministration(a, options);
-  const clause = patient && patient !== base.patientInstruction && patientElement
-    ? Object.assign({}, base, { patientInstruction: patient }) : base;
+  const clause = patientClause(a, base, env.locale, patient);
   if (authoredDirectionsOnly) {
     // When advice is the only content, keep it visible even in the compact
     // preview. Independent directions and custom clause providers stay intact.
@@ -1586,14 +1606,14 @@ function formatCanonicalBaseNative(
     // Ordered Codings still need the independent wording in primary directions.
     const roleOnPair = primaryRateLabelled && (primaryAmount?.quantity || primaryAmount?.range);
     const selectedRoleText = primaryRateLabelled && !orderedRole
-      ? undefined : suppliedAmountRoleWording(primaryRole, env.locale);
+      ? undefined : suppliedAmountRoleWording(primaryRole, env.locale, words);
     // A translation is not an unlabelled scalar. If the selected language
     // is absent, only the default SIG language can supply the fallback.
     const roleWording = selectedRoleText ?? (!primaryRateLabelled && !primaryRole.text && primaryRole
       ? getPrimitiveTranslation((primaryRole as { _text?: FhirR6PrimitiveElement })._text, resolveSigWordingLocale())
       : undefined);
     const primaryRoleText = roleOnPair ? undefined : orderedRole
-      ? independentAmountRoleText(primaryRole, orderedRole, roleWording) : roleWording;
+      ? independentAmountRoleText(primaryRole, orderedRole, roleWording, words) : roleWording;
     if (primaryRoleText) ranges = [primaryRoleText];
   }
   if (labelled || primaryAmount?.range)
@@ -1711,6 +1731,7 @@ function formatStageScope(
   cycleStart: string | undefined, customFormatter: boolean, contextualSequence = false
 ): string {
   const words = environment.words;
+  const boundaryLocale = environment.locale ?? environment.localization?.locale;
   const step = oneOrCourse.stages[index];
   const { start: startDays, end: endDays, startAnchor, endAnchor, choiceDependentStart, datedStart, datedEnd } = window;
   const displayEnd = datedEnd ? undefined : step.end;
@@ -1748,18 +1769,18 @@ function formatStageScope(
         (!displayEnd || endQuantity) &&
         !reversedWindow
       ) {
-        openingPoint = courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart);
-        closingPoint = courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart);
+        openingPoint = courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart, boundaryLocale);
+        closingPoint = courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart, boundaryLocale);
         timing = words.calendarWindow(openingPoint, closingPoint);
         if (index > 0 && !step.start && !startQuantity)
           timing = words.afterPreviousPhase + "; " + timing;
       } else {
-        const startRange = treatmentBoundaryRangeText(step.start, words, cycleStart);
-        const endRange = treatmentBoundaryRangeText(displayEnd, words, cycleStart);
+        const startRange = treatmentBoundaryRangeText(step.start, words, cycleStart, boundaryLocale);
+        const endRange = treatmentBoundaryRangeText(displayEnd, words, cycleStart, boundaryLocale);
         if ((startRange || !step.start || startQuantity) &&
             (endRange || !displayEnd || endQuantity) && (startRange || endRange)) {
-          openingPoint = startRange ?? courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart);
-          closingPoint = endRange ?? courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart);
+          openingPoint = startRange ?? courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart, boundaryLocale);
+          closingPoint = endRange ?? courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart, boundaryLocale);
           timing = words.calendarWindow(openingPoint, closingPoint);
           if (index > 0 && !step.start && !startQuantity)
             timing = words.afterPreviousPhase + "; " + timing;
@@ -1767,9 +1788,9 @@ function formatStageScope(
           // Current structured bounds own the window. Descriptive source is
           // a fallback, and each side is a point rather than an open window.
           openingPoint = startRange ?? boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
-            courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart);
+            courseBoundaryPoint(startQuantity, startAnchor, words, cycleStart, boundaryLocale);
           closingPoint = endRange ?? boundaryEventText(displayEnd, words, cycleStart, environment.locale ?? environment.localization?.locale) ??
-            courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart);
+            courseBoundaryPoint(endQuantity, endAnchor, words, cycleStart, boundaryLocale);
           const start = openingPoint ?? boundaryDescriptionText(step.start, environment.locale ?? environment.localization?.locale);
           const end = closingPoint ?? boundaryDescriptionText(displayEnd, environment.locale ?? environment.localization?.locale);
           const contextualStart = index > 0 && isPreviousPhaseAnchor(step.start?.anchor);
@@ -1816,9 +1837,9 @@ function formatStageScope(
         timing = timing ? words.afterPreviousPhase + "; " + timing : words.afterPreviousPhase;
     } else if (startDays !== undefined || endDays !== undefined) {
       openingPoint = courseBoundaryPoint(startDays === undefined ? undefined : { value: startDays, code: "d" },
-        startAnchor, words, cycleStart);
+        startAnchor, words, cycleStart, boundaryLocale);
       closingPoint = courseBoundaryPoint(endDays === undefined ? undefined : { value: endDays, code: "d" },
-        endAnchor, words, cycleStart);
+        endAnchor, words, cycleStart, boundaryLocale);
       timing = words.calendarWindow(openingPoint, closingPoint);
       if (index > 0 && !step.start && startDays === undefined)
         timing = words.afterPreviousPhase + "; " + timing;
@@ -1826,7 +1847,7 @@ function formatStageScope(
       // The next phase is ordered even when its predecessor has no exact
       // end; displaying it without this context would make it immediate.
       timing = inheritedStart
-        ? formatCalendarStepWindow(inheritedStart, undefined, words, previous?.end?.anchor, undefined, cycleStart)
+        ? formatCalendarStepWindow(inheritedStart, undefined, words, previous?.end?.anchor, undefined, cycleStart, boundaryLocale)
         : words.afterPreviousPhase;
     }
   }
@@ -1838,7 +1859,7 @@ function formatStageScope(
     const quantity = step.start ? treatmentStepOffsetQuantity(step.start)
       : startDays === undefined ? inheritedStart : { value: startDays, unit: "d" };
     const point = treatmentBoundaryRangeText(step.start, words, cycleStart) ??
-      courseBoundaryPoint(quantity, startAnchor ?? previous?.end?.anchor, words, cycleStart) ??
+      courseBoundaryPoint(quantity, startAnchor ?? previous?.end?.anchor, words, cycleStart, boundaryLocale) ??
       boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale);
     if (point) {
       timing = timingRequiresReview ? words.reviewTiming(point) : point;
@@ -1850,7 +1871,7 @@ function formatStageScope(
   if (datedEnd && step.end) {
     const locale = environment.locale ?? environment.localization?.locale;
     closingPoint = treatmentBoundaryRangeText(step.end, words, cycleStart) ??
-      courseBoundaryPoint(treatmentStepOffsetQuantity(step.end), step.end.anchor, words, cycleStart) ??
+      courseBoundaryPoint(treatmentStepOffsetQuantity(step.end), step.end.anchor, words, cycleStart, boundaryLocale) ??
       boundaryEventText(step.end, words, cycleStart, locale);
     const limit = closingPoint ? words.upTo(closingPoint)
       : words.reviewTiming(boundaryDescriptionText(step.end, locale), "end");
@@ -2048,6 +2069,20 @@ function courseChoiceLabels(
     for (const [id, paths] of parentPaths) {
       // Distinct parents can both be active, but their shared child still
       // has a single selection. Sibling branches of one parent are exclusive.
+      const direct = paths.get("");
+      if (direct && paths.size > 1 && words.sharedSelectionFor) {
+        const shared: string[] = [];
+        for (const [path, available] of paths) {
+          if (!path) continue;
+          if (available.size !== direct.size || ![...available].every(option => direct.has(option))) break;
+          shared.push(path);
+        }
+        if (shared.length === paths.size - 1) {
+          stages.push(words.choicePrefix + [...direct].join(words.anySeparator) +
+            " (" + words.sharedSelectionFor + " " + shared.join(words.anySeparator) + ").");
+          continue;
+        }
+      }
       const joint = groups.get(id)?.otherParents ? [] as string[] : undefined;
       for (const [path, available] of paths) {
         const choices = [...available].join(words.anySeparator);
@@ -2140,8 +2175,8 @@ function memberBoundaryWording(
     const boundary = component.phaseStart;
     const quantity = treatmentStepOffsetQuantity(boundary);
     const days = boundary.anchor === "treatment-day-start" ? exactCourseDays(quantity) : undefined;
-    const point = treatmentBoundaryRangeText(boundary, words, cycleStart) ??
-      courseBoundaryPoint(quantity, boundary.anchor, words, cycleStart) ?? boundaryEventText(boundary, words, cycleStart, environment.locale ?? environment.localization?.locale);
+    const point = treatmentBoundaryRangeText(boundary, words, cycleStart, boundaryLocale) ??
+      courseBoundaryPoint(quantity, boundary.anchor, words, cycleStart, boundaryLocale) ?? boundaryEventText(boundary, words, cycleStart, environment.locale ?? environment.localization?.locale);
     const knownOrigin = boundary.anchor === "treatment-start" || boundary.anchor === "treatment-day-start" ||
       (isPreviousPhaseAnchor(boundary.anchor) && (index > 0 || Boolean(component.phasePredecessors?.length)));
     const originText = boundary.anchor === "treatment-start" ? cycleStart ?? words.treatmentStart
@@ -2161,7 +2196,7 @@ function memberBoundaryWording(
     if (step.start?.anchor !== anchor || step.start.displacement?.value !== component.onsetDays) {
       const displacement = component.onsetDays === undefined ? undefined : { value: component.onsetDays, unit: "d" };
       const onset = boundaryEventText({ anchor, displacement }, words, cycleStart, boundaryLocale) ??
-        courseBoundaryPoint(displacement, anchor, words, cycleStart);
+        courseBoundaryPoint(displacement, anchor, words, cycleStart, boundaryLocale);
       if (onset) memberTiming = onset + "; " + memberTiming;
     }
   }
@@ -2178,15 +2213,15 @@ function memberBoundaryWording(
         stageOrigin.value !== undefined && stageOrigin.value >= origin.value;
     }
     if (!stageCoversOrigin) {
-      memberStartPoint = afterCourseStart(formatCourseTimeQuantity(origin, words), words, cycleStart);
+      memberStartPoint = afterCourseStart(formatCourseTimeQuantity(origin, words, boundaryLocale), words, cycleStart);
       memberTiming = component.phaseEnd || step.end || index + 1 < oneOrCourse.stages.length
         ? memberStartPoint : words.calendarWindow(memberStartPoint);
     }
   }
   if (component.phaseEnd) {
     const boundary = component.phaseEnd;
-    const point = treatmentBoundaryRangeText(boundary, words, cycleStart) ??
-      courseBoundaryPoint(treatmentStepOffsetQuantity(boundary), boundary.anchor, words, cycleStart) ??
+    const point = treatmentBoundaryRangeText(boundary, words, cycleStart, boundaryLocale) ??
+      courseBoundaryPoint(treatmentStepOffsetQuantity(boundary), boundary.anchor, words, cycleStart, boundaryLocale) ??
       boundaryEventText(boundary, words, cycleStart, boundaryLocale);
     memberEndPoint = point;
     const endTiming = point ? words.calendarWindow(undefined, point) : words.reviewTiming(boundaryDescriptionText(boundary, environment.locale ?? environment.localization?.locale), "end");
@@ -2291,6 +2326,7 @@ function formatCourseStages(
   const groups = previewChoiceGroups(oneOrCourse, sharedGroups, repeatedShared);
   const stages: string[] = [];
   const choices = groups.size ? courseChoiceLabels(oneOrCourse, groups, words, stages) : undefined;
+  const choiceCount = stages.length;
   const labels = choices?.labels;
   let labelIndex = choices?.labelIndex ?? 1;
   const allowanceLabels = (allowanceGroups: PreviewSharedGroups | undefined) => {
@@ -2373,7 +2409,8 @@ function formatCourseStages(
           previewSourceAllowanceMatches(sharedGroup, component);
         const sharedLabel = groupId === undefined || typeof groupId === "number" && !sourceAllowance
           ? undefined : stageSharedLabels?.get(groupId);
-        const clause = compiled?.get(component) ?? clauseForAdministration(component, options);
+        const baseClause = compiled?.get(component) ?? clauseForAdministration(component, options);
+        const clause = customFormatter ? patientClause(component, baseClause, environment.locale) : baseClause;
         if (contextualSequence && generatedPrimary)
           generatedPrimary = Boolean(clause.dose && !clause.instructionGraph && !clause.patientInstruction &&
             (!clause.method || resolveMedicationInstructionActionForMethod(clause.method, options)));
@@ -2450,9 +2487,9 @@ function formatCourseStages(
             if (appendRateAndExpressions(expressions, amount, amountIndex, component, environment)) {
               primaryRateLabelled = true;
               if (amount.role && (amount.quantity || amount.range)) {
-                const selected = suppliedAmountRoleWording(amount.role, environment.locale);
+                const selected = suppliedAmountRoleWording(amount.role, environment.locale, words);
                 const ordered = amount.role.coding?.find(coding => standardAmountRoleCode(coding) === "ordered");
-                sharedAmountLabel = ordered ? independentAmountRoleText(amount.role, ordered, selected) : selected;
+                sharedAmountLabel = ordered ? independentAmountRoleText(amount.role, ordered, selected, words) : selected;
               }
             }
           }
@@ -2547,9 +2584,12 @@ function formatCourseStages(
   }
   const repetition = formatCourseRepetition(oneOrCourse, words);
   if (repetition) stages.push(repetition);
-  const body = stages.join(contextualSequence ? "" : options?.separator ??
+  const heading = choiceCount && options?.separator === undefined
+    ? stages.splice(0, choiceCount).join(" ") : "";
+  const directions = stages.join(contextualSequence ? "" : options?.separator ??
     (hasTimedStages || oneOrCourse.cycleInterval || oneOrCourse.cycleCount !== undefined || oneOrCourse.cycleCountUnresolved
       ? " " : words.stageSeparator));
+  const body = heading ? heading + (directions ? " " + directions : "") : directions;
   const rendered = allowance?.sharedPreambles.length
     ? allowance.sharedPreambles.join(" ") + " " + body : body;
   const current = oneOrCourse.safety

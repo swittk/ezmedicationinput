@@ -2333,7 +2333,7 @@ export function deserializeCanonicalContext(
   if (dosage.site || dosage.method) readAdministrationDetails(clause, dosage, options);
   const asNeeded = dosage.asNeeded ??
     (dosage as FhirDosage & { asNeededBoolean?: boolean }).asNeededBoolean;
-  if (asNeeded || dosage.asNeededFor?.length || dosage.additionalInstruction?.length || dosage.patientInstruction)
+  if (asNeeded || dosage.asNeededFor?.length || dosage.additionalInstruction?.length || dosage.patientInstruction || dosage._patientInstruction)
     readAdministrationAdvice(clause, dosage, asNeeded);
   return clause;
 }
@@ -2466,11 +2466,9 @@ function readAdministrationAdvice(
     }
   }
 
-  if (dosage.patientInstruction) {
-    clause.patientInstruction = dosage.patientInstruction;
-    if (dosage._patientInstruction)
-      clause.patientInstructionI18n = getPrimitiveTranslations(dosage._patientInstruction);
-  }
+  if (dosage.patientInstruction) clause.patientInstruction = dosage.patientInstruction;
+  if (dosage._patientInstruction)
+    clause.patientInstructionI18n = getPrimitiveTranslations(dosage._patientInstruction);
 }
 
 /** The row codec carries current selected frames and their complete coverage. */

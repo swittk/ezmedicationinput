@@ -15,6 +15,7 @@ export interface SymptomDictionaryEntry {
 }
 
 const DEFAULT_SYMPTOM_SOURCE = source.symptoms as SymptomSource[];
+export const persistenceQualifierText = source.conditionQualifiers.persists;
 
 export function normalizeSymptomKey(value: string): string {
   return normalizeLoosePhraseKey(value);

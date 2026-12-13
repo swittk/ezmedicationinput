@@ -72,6 +72,8 @@ export const ENGLISH_COURSE: CourseLanguage = {
   },
   doseLabel: "Dose: ",
   applicationSites: (count) => "across " + count + " sites",
+  sharedSelectionFor: "Use the same selection for",
+  amountRoleNames: { ordered: "Ordered", calculated: "Calculated" },
   amountRoleLabel: (kind, role, sourceRole) => {
     const label = kind === "dose" ? "dose" : kind === "rate" ? "rate" : "rate range";
     return role ? (role === "ordered" ? "Ordered " : "Calculated ") + label + ": "

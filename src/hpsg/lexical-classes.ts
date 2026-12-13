@@ -1233,7 +1233,7 @@ function pad2(value: number): string {
 export function parseClockToken<T extends LexToken>(
   token: T | undefined,
   meridiemToken?: T | undefined
-): { value: string; tokens: T[]; secondsSpecified: boolean } | undefined {
+): { value: string; tokens: T[]; secondsSpecified: boolean; explicitMeridiem?: true } | undefined {
   if (!token) {
     return undefined;
   }
@@ -1268,7 +1268,7 @@ export function parseClockToken<T extends LexToken>(
     return {
       value: `${pad2(hour)}:${pad2(minute)}:${second}`,
       tokens: [token],
-      secondsSpecified: compactMeridiem[3] !== undefined
+      secondsSpecified: compactMeridiem[3] !== undefined, explicitMeridiem: true
     };
   }
   const clock = lower.match(/^([0-9]{1,2})[:.]([0-9]{2})(?::([0-9]{2}(?:\.[0-9]+)?))?$/);
@@ -1299,7 +1299,7 @@ export function parseClockToken<T extends LexToken>(
     }
     return {
       value: `${pad2(hour)}:${pad2(minute)}:${second}`,
-      tokens: [token, meridiemToken as T],
+      tokens: [token, meridiemToken as T], explicitMeridiem: true,
       secondsSpecified: clock?.[3] !== undefined
     };
   }
@@ -1316,7 +1316,7 @@ export function parseClockToken<T extends LexToken>(
 /** The existing clock grammar together with its registered unit suffix. */
 export function parseClockAt<T extends LexToken>(
   tokens: readonly T[], start: number, limit = tokens.length, consumed?: ReadonlySet<number>
-): { value: string; tokens: T[]; secondsSpecified: boolean } | undefined {
+): { value: string; tokens: T[]; secondsSpecified: boolean; explicitMeridiem?: true } | undefined {
   if (start >= limit) return undefined;
   const token = tokens[start];
   let clock = parseClockToken(token, start + 1 < limit ? tokens[start + 1] : undefined);
