@@ -1607,10 +1607,10 @@ function exclusivelyAdjunct(left: HpsgSign, right: HpsgSign): boolean {
 export function markedAdjunctRule(): HpsgPhraseRule<HpsgClauseContext> { return {
   id: "hpsg.phrase.marked-adjunct",
   left: "connector-sign",
-  combine: (_context, left, right, accept) => markedClauseAdjunct(left, right, accept)
+  combine: (context, left, right, accept) => markedClauseAdjunct(left, right, accept, context)
 }; }
 function markedClauseAdjunct(
-  left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance
+  left: HpsgSign, right: HpsgSign, acceptMother?: HpsgMotherAcceptance, context?: HpsgClauseContext
 ): HpsgSign | undefined {
   const selected = selectedClauseAdjunct(left, right);
   if (!selected) return undefined;
@@ -1656,7 +1656,53 @@ function markedClauseAdjunct(
       right.synsem.cont.clinicalAdjunct?.conditionTarget?.excludedWeekdays?.length &&
       left.synsem.cont.instructionRelationMarkers?.[0]?.implicit)
     connectiveSigns.set(marked, left);
+  if (acceptMother && context) rememberSelectedAdjunct(marked, context, acceptMother);
   return marked;
+}
+type SelectedAdjuncts = Map<number, HpsgSign[]>;
+const selectedAdjuncts = new WeakMap<HpsgMotherAcceptance, SelectedAdjuncts>();
+
+function rememberSelectedAdjunct(sign: HpsgSign, context: HpsgClauseContext, acceptance: HpsgMotherAcceptance) {
+  const s = sign.synsem, bound = s.cont.scopedAdministrations?.[0];
+  if (sign.type !== "utterance-adjunct-phrase" || !bound?.condition.boundWithholdingActions?.length ||
+      bound.site || bound.head.route || !bound.instructions?.length || !s.valence.instructions?.length ||
+      !canPlanNativeUnification(context.deps) || !nativeDependencyOptions(context)) return;
+  let cells = selectedAdjuncts.get(acceptance);
+  if (!cells) selectedAdjuncts.set(acceptance, cells = new Map());
+  const id = sign.span.start * (context.limit + 1) + sign.span.end;
+  const cell = cells.get(id);
+  if (cell) cell.push(sign);
+  else cells.set(id, [sign]);
+}
+
+/** A Route derived from the words already owned by a selected Site is not
+ * a second argument. Close that projection only against an admitted local
+ * sibling carrying the same scope, its selected Action and the original row. */
+function redundantSelectedAdjunct(sign: HpsgSign, context: HpsgClauseContext, acceptance: HpsgMotherAcceptance): boolean {
+  const s = sign.synsem, scopes = s.cont.scopedAdministrations, bound = scopes?.[0];
+  const route = bound?.head.route, target = s.cont.clinicalAdjunct?.conditionTarget;
+  if (sign.type !== "utterance-adjunct-phrase" || scopes?.length !== 1 ||
+      !route?.sourceRange || !bound?.site?.routeHint || bound.site.routeHint !== route.code ||
+      route.sourceRanges?.length || !target?.site?.coding?.code ||
+      bound.site.coding?.code !== target.site.coding.code || bound.instructions?.length ||
+      s.valence.instructions?.length) return false;
+  const cells = selectedAdjuncts.get(acceptance);
+  const peers = cells?.get(sign.span.start * (context.limit + 1) + sign.span.end);
+  if (!peers?.length || !bound.condition.boundWithholdingActions?.some(action => action.args.some(arg =>
+      arg.role === AdviceArgumentRole.Site && arg.coding?.code === target.site!.coding!.code && arg.span &&
+      arg.span.start <= route.sourceRange!.start && route.sourceRange!.end <= arg.span.end))) return false;
+  for (const peer of peers) {
+    if (peer.score <= sign.score || peer.consumedTokenIndices.length !== sign.consumedTokenIndices.length ||
+        peer.consumedTokenIndices.some((index, i) => index !== sign.consumedTokenIndices[i])) continue;
+    const prior = peer.synsem, candidate = prior.cont.scopedAdministrations?.[0];
+    if (!candidate || prior.cont.scopedAdministrations?.length !== 1) continue;
+    if (equalStructuredValues(prior, { ...s,
+      valence: { ...s.valence, instructions: prior.valence.instructions },
+      cont: { ...s.cont, scopedAdministrations: [{ ...bound, site: candidate.site,
+        instructions: candidate.instructions, head: { ...bound.head, route: candidate.head.route } }] }
+    })) return true;
+  }
+  return false;
 }
 interface SelectedTemporalChoiceBranch {
   member: HpsgUtteranceMember;
@@ -13838,6 +13884,8 @@ function extend(
   phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext,
   scope: typeof composeAdjunct, acceptance?: HpsgMotherAcceptance
 ): HpsgUtterance | undefined {
+  if (headSide === "left" && acceptance && phrase.synsem.cont.utterance &&
+      redundantSelectedAdjunct(adjunct, context, acceptance)) return undefined;
   const factor = headSide === "left" && scope === composeSharedAdjunct && acceptance &&
     terminalScopeFactor(phrase, adjunct, context, acceptance);
   if (!factor) return extendCore(phrase, adjunct, headSide, context, scope);
