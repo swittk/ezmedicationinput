@@ -1,6 +1,6 @@
 import { licensesTrailingEventOffset } from "./event-lexicon";
 import { EVENT_CONSTITUENT_PHRASE_RULE, openEventDisplacement, sharedDaypartMeal, timedAccompaniment } from "./event-constituents";
-import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, parallelPositions, parallelMeasuredChoice, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
+import { anatomicalRecipientParts, completeIndication, eventCalendarTargetMatches, parallelPositions, parallelMeasuredChoice, scalarCountAt, selectedTimeDaughter, selectsAnatomicalSite, terminalDelimiter } from "./utterance";
 import { isPerDoseMarker, normalizeTokenLower } from "./lexical-classes";
 import { selectedActionOrigin } from "./action-binding";
 import { equalEventComplement } from "./native-relation-admission";
@@ -802,7 +802,8 @@ export function measuredConsequent(
     const member = members[index];
     const [amount, event] = member.daughters, link = member.marker;
     if (member.daughters.length !== 2 || !event ||
-        amount.span.end !== event.span.start || !selectedTimeDaughter(starts, event)) return;
+        amount.span.end !== event.span.start || !selectedTimeDaughter(starts, event) &&
+        scalarCountAt(context, starts, event.span.start, adjacent) !== event) return;
     for (let i = member.start; i < amount.span.end; i++) for (const { sign } of starts[i] ?? []) {
       if (!sign || sign.span.end > amount.span.end || sign.warnings?.length || sign.selectedScheduleDaughters ||
           sign.synsem.nonlocal?.scopeRequirements?.length) return;

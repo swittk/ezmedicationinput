@@ -1060,10 +1060,15 @@ function guardPredicateConstituent(
         const prefixEnd = from + marker.start;
         const preceding = atom(from, prefixEnd)?.synsem.cont.guard?.expression;
         const following = atom(from + marker.end, to)?.synsem.cont.guard?.expression;
+        // A sequence can contain more than one further command. When the
+        // remainder cannot be one predicate, a lexical comparison can still
+        // close a prior finite administration. Never select it as the guard.
+        const comparison = following ?? medicationConditionAtomLexeme(text.slice(marker.end), context.lexicon).expression;
         // The selected registered Condition (including Needed) and the
         // following marked predicate retain separate scope. No PRN phrase is
         // recognized here; its ordinary lexical construction owns that reading.
-        if (following && guardFinalPredicateScope(following, context.lexicon, context.options) !== "unresolved") {
+        if (comparison?.kind === "predicate" && comparison.value.kind === "measurement" ||
+            following && guardFinalPredicateScope(following, context.lexicon, context.options) !== "unresolved") {
           if (preceding && guardFinalPredicateScope(preceding, context.lexicon, context.options) !== "unresolved")
             return undefined;
           // A completed predicate can precede a separate timed Amount or an
@@ -1082,7 +1087,7 @@ function guardPredicateConstituent(
               // A measured consequent can have its own Time and Duration.
               // Between two measurements it cannot be part of the second
               // variable name. Registered names were resolved above.
-              if (following.kind !== "predicate" || following.value.kind !== "measurement" ||
+              if (comparison?.kind !== "predicate" || comparison.value.kind !== "measurement" ||
                   !finiteGuardAdministration(context, members, index + 1, markerIndex, from + marker.end)) continue;
               const prior = atom(from, delimiter)?.synsem.cont.guard?.expression;
               if (prior?.kind === "predicate" && prior.value.kind === "measurement") return undefined;

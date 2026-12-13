@@ -9,7 +9,7 @@ import { selectedUnitPeriod } from "./quantity-lexicon";
 import { LexKind } from "../lexer/token-types";
 import { getSiteMeaningCandidates, getTimingAbbreviationMeaning } from "../lexer/meaning";
 import { mealPatternRelation, refineMealPatternMember } from "./meal-pattern";
-import { ownedClinicalSourceRanges, sourceLength, uniqueIndependentMaximum } from "./chart";
+import { completeLexicalRows, ownedClinicalSourceRanges, sourceLength, uniqueIndependentMaximum } from "./chart";
 import { prnAt } from "./rules/prn-rules";
 import { bareWithholdingAction, generalEventOperandClosed, intrinsicConditionMarkerAt } from "./constructions";
 import type { HpsgActiveConstraint, HpsgRestrictedProduction } from "./signature";
@@ -4415,6 +4415,14 @@ function measuredGuardOwnsDose(sign: HpsgSign, amount: TextRange): boolean {
   return false;
 }
 
+/** Frequency and interval phrases can lie outside an Action frame.
+ * Require an independently selected cadence after this very Amount. */
+function ownsMeasuredCadence(s: HpsgSynsem, amount: TextRange, end: number): boolean {
+  const temporal = s.valence.temporal;
+  return !!temporal?.independentCadence && !!s.head.schedule?.period &&
+    !!temporal.recurrenceRanges?.some(r => amount.end <= r.start && r.end <= end);
+}
+
 /** A fronted measurement can license an adjacent measured command
  * when the selected predicate owns its entire administration. A free
  * guard after a dose cannot supply this evidence. */
@@ -4436,7 +4444,7 @@ function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
   return guard.frames[0] === action && binding.frame === action && !action.polarity && !action.modality &&
     action.predicate.semanticClass === "administration" && action.args.indexOf(binding.argument) >= 0 &&
     guard.targetStart === action.span.start && (action.span.end === (localEnd ?? guard.targetEnd) ||
-      !!shared && action.span.end === amount.end && recurringAmount(s, amount, guard.targetEnd) &&
+      action.span.end === amount.end && ownsMeasuredCadence(s, amount, guard.targetEnd) &&
         head.schedule?.sourceRanges?.some(r => r.start >= amount.end && r.end === guard.targetEnd) === true) &&
     guard.targetStart <= amount.start && amount.end <= guard.targetEnd;
 }
@@ -4509,15 +4517,16 @@ function frontedMeasuredGroup(value: HpsgUtterance, start = 0): boolean {
   const scope = value.adjuncts[0], first = value.members[start];
   if (scope.from !== start || scope.to <= start || !first || !frontedConditionScope(scope, first)) return false;
   const head = memberSigns.get(first);
-  if (!head || head.synsem !== first.synsem || !independentlyTimedAmount(head)) return false;
+  if (!head || head.synsem !== first.synsem) return false;
   let prior = doseSource(head);
+  if (!prior || !independentlyTimedAmount(head) && !ownsMeasuredCadence(first.synsem, prior, first.sourceRange.end)) return false;
   // The shared duration extends each condition target, while the
   // individual Action still ends at its own selected Event.
   const bounds = first.synsem.valence.temporal?.durations;
   const bound = bounds?.length === 1 ? bounds[0] : undefined;
   const shared = bound?.kind === "duration" && bound.sourceRange.start >= first.sourceRange.end &&
     bound.sourceRange.end === value.members[scope.to]?.sourceRange.end ? bound.sourceRange : undefined;
-  if (!prior || !frontedMeasuredCommand(head, prior, undefined, shared && first.sourceRange.end)) return false;
+  if (!frontedMeasuredCommand(head, prior, undefined, shared && first.sourceRange.end)) return false;
   const primary = first.synsem.valence.instructionConditionAntecedents![0];
   for (let i = start + 1; i <= scope.to; i++) {
     const item = value.members[i], link = value.links[i - 1];
@@ -4533,7 +4542,7 @@ function frontedMeasuredGroup(value: HpsgUtterance, start = 0): boolean {
         d.sourceRange.start === shared.start && d.sourceRange.end === shared.end)) return false;
     const amount = doseSource(sign);
     if (!amount || prior.end > link.sourceRange.start || link.sourceRange.end > amount.start ||
-        !(independentlyTimedAmount(sign) || recurringAmount(s, amount, item.sourceRange.end))) return false;
+        !(independentlyTimedAmount(sign) || ownsMeasuredCadence(s, amount, item.sourceRange.end))) return false;
     if (s.head.dose?.actionBinding) {
       if (!frontedConditionScope(scope, item) ||
           !frontedMeasuredCommand(sign, amount, primary, shared && item.sourceRange.end)) return false;
@@ -5171,7 +5180,8 @@ function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext)
   // without a comma. Neither predicate is an alternative for the other dose.
   // Each predicate has already closed over its own dose. Its position
   // relative to that dose is independent of the other conjunct.
-  const parallel = measuredGuardOwnsDose(first, from) && measuredGuardOwnsDose(second, to);
+  const parallel = measuredGuardOwnsDose(first, from) && measuredGuardOwnsDose(second, to) ||
+    frontedMeasuredCommand(first, from) && frontedMeasuredCommand(second, to);
   const leftGroup = a && left.synsem.cont.utterance!.adjuncts?.[0]?.to === left.synsem.cont.utterance!.members.length - 1 &&
     frontedMeasuredGroup(left.synsem.cont.utterance!);
   const separateGroup = leftGroup && frontedMeasuredCommand(second, to) ||
@@ -17492,7 +17502,7 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
   // Every lexical callback has already run. A selected Time on a closed
   // administration introduces no new Action or Material request. Preserve
   // the original observed agenda for any unproved continuation.
-  const root = !fragmentEnd && complete?.(rows);
+  const root = !fragmentEnd && complete?.(completeLexicalRows(rows, limit));
   if (root) return root;
   if (ordinary) return guardedMemberDomains(context, rows, utteranceRule, fragmentEnd);
 }
@@ -18359,7 +18369,7 @@ export function selectedTimeDaughter(starts: ScalarLexicon, time: HpsgSign): boo
 
 /** A complete lexical count can share its path with two shorter cadences.
  * Keep the competition whenever those shorter signs can actually combine. */
-function scalarCountAt(context: HpsgClauseContext, starts: ScalarLexicon, start: number,
+export function scalarCountAt(context: HpsgClauseContext, starts: ScalarLexicon, start: number,
   adjacent: HpsgPhraseRule<HpsgClauseContext>): HpsgSign | undefined {
   const entries = starts[start]!;
   if (entries.length !== 2) return;

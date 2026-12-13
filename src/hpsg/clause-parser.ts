@@ -7126,7 +7126,7 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
     const cover = rows();
     if (!cover) return;
     const root = guardedCourseRoot(context, cover.complete, UNIFY_ADJACENT, UTTERANCE_RULE,
-      boundary => measuredConsequent(context, cover.starts, boundary, UNIFY_ADJACENT, UTTERANCE_RULE));
+      boundary => measuredConsequent(context, cover.complete, boundary, UNIFY_ADJACENT, UTTERANCE_RULE));
     if (root) return root;
     const domains = guardedMemberDomains(context, cover.starts, UTTERANCE_RULE);
     if (!domains) return;

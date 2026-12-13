@@ -74,6 +74,27 @@ interface LocalChartDomains {
 
 type LexicalCover = readonly (readonly { sign: HpsgSign }[] | undefined)[];
 
+/** Given the reachable lexical daughters, project those also able to reach
+ * the right edge for a complete-root proof. Keep every terminal and its
+ * original order in the ordinary agenda if the proof fails. */
+export function completeLexicalRows(rows: LexicalCover, limit: number): LexicalCover {
+  const suffix = new Uint8Array(limit + 1);
+  suffix[limit] = 1;
+  let complete: LexicalCover[number][] | undefined;
+  for (let start = limit - 1; start >= 0; start--) {
+    const row = rows[start];
+    if (!row?.length) continue;
+    let live = 0;
+    for (const entry of row) if (suffix[entry.sign.span.end]) live++;
+    if (live) suffix[start] = 1;
+    if (live !== row.length) {
+      complete ??= rows.slice();
+      complete[start] = live ? row.filter(entry => suffix[entry.sign.span.end]) : undefined;
+    }
+  }
+  return complete ?? rows;
+}
+
 interface ObservedGoal<TContext> {
   /** A rejected projection can leave a separate, verifiable scope
    * while earlier registered consumers still need the full agenda. */
@@ -2372,23 +2393,7 @@ function runChartAgenda<TContext extends HpsgChartContext>(
       if (!valid) return;
     }
     if (prefix[limit] !== 2) return;
-    // All terminal daughters remain available for the ordinary agenda. The
-    // complete-root proof only needs terminals that can reach the right edge.
-    const suffix = new Uint8Array(limit + 1);
-    suffix[limit] = 1;
-    let complete: typeof rows | undefined;
-    for (let start = limit - 1; start >= 0; start--) {
-      const row = rows[start];
-      if (!row?.length) continue;
-      let live = 0;
-      for (const entry of row) if (suffix[entry.sign.span.end]) live++;
-      if (live) suffix[start] = 1;
-      if (live !== row.length) {
-        complete ??= rows.slice();
-        complete[start] = live ? row.filter(entry => suffix[entry.sign.span.end]) : undefined;
-      }
-    }
-    return { starts: rows, complete: complete ?? rows };
+    return { starts: rows, complete: completeLexicalRows(rows, limit) };
   };
 
   for (let index = 0; index < limit; index++) {
