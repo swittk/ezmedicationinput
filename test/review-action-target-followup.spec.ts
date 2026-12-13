@@ -3185,6 +3185,49 @@ describe("Named exceptions and alternate weeks on a new dose", () => {
     }
   });
 
+  it("counts the remaining daily event and shared clock after a morning exception", () => {
+    const source = "Take 1 tablet three times daily 30 minutes before or 1 hour after breakfast and dinner at 20:00 " +
+      "for 7 days, then take 2 tablets at the same times except the morning dose";
+    for (const dosage of courses(source)) {
+      const stages = importCanonicalCourse(dosage).stages;
+      const choices = stages[0].administrations.filter(member => member.choice);
+      expect(choices).toHaveLength(2);
+      const common = stages[1].administrations.filter(member => !member.choice);
+      expect(common.map(member => member.schedule?.recurrence?.clocks)).toEqual([["20:00:00"]]);
+      for (const [index, member] of choices.entries()) {
+        const choice = member.choice!;
+        const query = { ...base, limit: 2, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const dinner = index ? "19:00" : "17:30";
+        expect(nextDueDoses(dosage, query)).toEqual([
+          "2027-01-18T" + dinner + ":00+00:00", "2027-01-18T20:00:00+00:00"
+        ]);
+        expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(56);
+      }
+    }
+  });
+
+  it("excludes the named clock while keeping both meals of the chosen option for 14 days", () => {
+    const source = "Take 1 tablet 30 minutes before or 1 hour after breakfast and dinner at 20:00 for 7 days, " +
+      "then take 2 tablets at the same times for 7 days, " +
+      "then take 3 tablets at the same times every Monday except the 20:00 dose for 14 days";
+    for (const dosage of courses(source)) {
+      const stages = importCanonicalCourse(dosage).stages;
+      const choices = stages[0].administrations.filter(member => member.choice);
+      expect(choices).toHaveLength(2);
+      for (const [index, member] of choices.entries()) {
+        const choice = member.choice!;
+        const query = { ...base, limit: 5, alternativeChoices: { [choice.groupId]: choice.branchId } };
+        const times = index ? ["09:00", "19:00"] : ["07:30", "17:30"];
+        const expected: string[] = [];
+        for (const day of ["18", "25"]) for (const time of times)
+          expected.push("2027-01-" + day + "T" + time + ":00+00:00");
+        expect(nextDueDoses(dosage, query)).toEqual(expected);
+        expect(nextDueDosesDetailed(dosage, query).map(dose => dose.time)).toEqual(expected);
+        expect(calculateTotalUnits({ ...query, dosage, durationValue: 21 }).totalUnits).toBe(12);
+      }
+    }
+  });
+
   it("applies a Monday exception only to the referenced successor clocks", () => {
     const change = " for 14 days, then take 2 tablets at the same times every Monday except the morning dose";
     const expected = ["2027-01-18T20:00:00+00:00", "2027-01-25T20:00:00+00:00"];

@@ -1036,14 +1036,14 @@ export function formatDoseLimits(
 }
 /** Explicit primitive wording belongs to the retained safety action. */
 function safetyActionText(
-  safety: CanonicalSafety | undefined, raw: unknown, locale?: string
+  safety: CanonicalSafety | undefined, raw: unknown, locale?: string, allowForeignResponse = true
 ): string | undefined {
   const source = raw as { _ifExceeded?: FhirR6PrimitiveElement } | undefined;
   const selected = getPrimitiveTranslation(source?._ifExceeded, locale);
   if (selected) return selected;
   if (safety?.ifExceeded?.trim()) return safety.ifExceeded;
   // An authored response can refer to a limit defined outside the order.
-  return firstTranslationContent(source?._ifExceeded);
+  return allowForeignResponse ? firstTranslationContent(source?._ifExceeded) : undefined;
 }
 
 function appendDoseLimits(
@@ -1947,7 +1947,11 @@ export function formatCanonicalCourse(
   const headerInstruction = authored?.displayText ?? oneOrCourse.instruction;
   const sourceSafety = oneOrCourse.provenance?.data.safety;
   const courseAction = oneOrCourse.safety || sourceSafety
-    ? safetyActionText(oneOrCourse.safety, sourceSafety, resolveSigWordingLocale(options?.locale, options?.i18n))
+    ? safetyActionText(oneOrCourse.safety, sourceSafety,
+        resolveSigWordingLocale(options?.locale, options?.i18n),
+        // A translated header alone has no clinical step or limit to
+        // which an unrelated language companion can attach.
+        !oneOrCourse.instruction || !!oneOrCourse.stages.length || !!oneOrCourse.safety?.limits?.length)
     : undefined;
   // R6 imports preserve original text for interchange. Without an agreement
   // proof it cannot override independently editable structured dose/timing.

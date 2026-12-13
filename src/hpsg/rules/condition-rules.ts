@@ -1165,31 +1165,39 @@ function targetedWithholdingCalendarAt(context: HpsgClauseContext, start: number
   return undefined;
 }
 
-/** The event in a complete dose nominal belongs to the exclusion, even
- * when that event can otherwise begin the next positive cadence. */
+/** A complete dose nominal owns the clock or event in the exception,
+ * even when the same modifier could begin a positive cadence. */
 function excludedDoseNominal(
   context: HpsgClauseContext, start: number, afterCue: number, end: number
 ): HpsgSign | undefined {
   const nominal = overlappingAvailableTokens(context, afterCue, end);
   if (!nominal.length || nominal[0].sourceStart < afterCue) return;
   const words = nominal.map(token => normalizeTokenLower(token));
-  const selected: MedicationDoseSlotEventSelection = {};
-  if (medicationDoseSlotNominalEnd(words, context.options, true, selected) !== words.length ||
-      !selected.timing || selected.restrictive) return;
-  const event = selected.timing;
-  const governed = selected.relation && [...MEAL_TIMING_BY_RELATION]
-    .find(([relation]) => relation === selected.relation)?.[1].get(event);
-  if (selected.relation && !governed) return;
-  const exact = governed ?? (directionalMealEvents.has(event) ? event : undefined);
-  const clock = exact ? undefined : DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
+  const clockStart = INSTRUCTION_NOMINAL_ARTICLES.has(words[0]) ? 1 : 0;
+  const clock = parseClockAt(nominal, clockStart);
+  let target: NonNullable<HpsgClinicalAdjunctFeature["conditionTarget"]>;
+  if (clock) {
+    const head = words[words.length - 1];
+    if (clockStart + clock.tokens.length !== words.length - 1 ||
+        !DOSE_TARGET_SLOT_HEADS.has(head) && resolveMedicationInstructionConcept(head, context.options)?.code !== "medication-dose") return;
+    target = { timeOfDay: [clock.value] };
+  } else {
+    const selected: MedicationDoseSlotEventSelection = {};
+    if (medicationDoseSlotNominalEnd(words, context.options, true, selected) !== words.length ||
+        !selected.timing || selected.restrictive) return;
+    const event = selected.timing;
+    const governed = selected.relation && [...MEAL_TIMING_BY_RELATION]
+      .find(([relation]) => relation === selected.relation)?.[1].get(event);
+    if (selected.relation && !governed) return;
+    const exact = governed ?? (directionalMealEvents.has(event) ? event : undefined);
+    const range = exact ? undefined : DOSE_TARGET_DAYPART_CLOCK_RANGES.get(event);
+    target = { when: exact ? [exact] : [...doseTargetEventFamily(event)],
+      ...(range && { clockRanges: [{ ...range }] }) };
+  }
   const range = { start, end: nominal[nominal.length - 1].sourceEnd };
   const rule = "hpsg.lex.clinical.excluded-dose";
   return clinicalAdjunctSign(rule, context, overlappingAvailableTokens(context, start, range.end), {
-    conditionTarget: {
-      when: exact ? [exact] : [...doseTargetEventFamily(event)],
-      ...(clock && { clockRanges: [{ ...clock }] }),
-      localException: true
-    },
+    conditionTarget: { ...target, localException: true },
     localRanges: [range], evidence: [{ rule, kind: "calendar-exclusion", ranges: [range] }]
   });
 }
@@ -1245,10 +1253,8 @@ export function calendarExclusionLexicalRule(): HpsgLexicalRule<HpsgClauseContex
     if (!exclusion) {
       const targeted = targetedWithholdingCalendarAt(context, start);
       if (targeted) return [targeted];
-      if (cadenceBoundary !== undefined) {
-        const slot = excludedDoseNominal(context, lead.sourceStart, cue?.end ?? lead.sourceEnd, durationBoundary ?? clauseEnd);
-        if (slot) return [slot];
-      }
+      const slot = excludedDoseNominal(context, lead.sourceStart, cue?.end ?? lead.sourceEnd, durationBoundary ?? clauseEnd);
+      if (slot) return [slot];
       // A registered activity DAY is a known calendar-domain predicate, even
       // when no static dates were supplied. Reuse its typed lexical sign before
       // falling back to source-only unknown-calendar preservation.

@@ -1082,10 +1082,14 @@ function inheritSequentialPhases(
         (shared?.count !== 1 || cadenceKeys.some(key => cadence[key] !== undefined)) &&
         (hasPhaseRecurrence(shared) || Boolean(shared?.activityTiming?.length));
       const split = completeProjectedChoice && separateOffsets;
+      // A named omission can reduce inherited positions, never a count
+      // explicitly supplied by the successor, including split options.
+      const countedSuccessor = schedule?.frequency !== undefined || schedule?.frequencyMax !== undefined;
       // Only an explicit, resolved reference licenses splitting this successor.
       // A repeated event in the same option cannot be assigned two offsets.
       if (split && (schedule?.timingReference !== "previous" || !sharedAnchors || !sharedCadence ||
           !matchesSuccessorCadence || !sameAlternativeAnchorCount || !disjointPositions ||
+          countedSuccessor && clause.clinicalAdjuncts?.conditionTarget?.localException ||
           !projectedDaily && successorFrequency === undefined && cadence.frequency !== undefined)) continue;
       const inheritsReference = Boolean(schedule &&
         (schedule.timingReference === "previous" || onsetOnlyContinuation) && sharedAnchors && sharedCadence && shared);
@@ -1099,19 +1103,32 @@ function inheritSequentialPhases(
         // exception applies. Resolve on a copy before checking the cadence
         // of the surviving positions. Split alternatives have their own
         // per-branch allocation during phase expansion.
+        const inheritedCadence = inheritsReference && !cadenceKeys.some(key => schedule[key] !== undefined)
+          ? cadence : undefined;
         let retained: CanonicalScheduleExpr | undefined;
         if (inheritsReference && !hasLocalAnchor && schedule.timingReference === "previous" &&
-            clause.clinicalAdjuncts?.conditionTarget?.localException && !split &&
+            clause.clinicalAdjuncts?.conditionTarget?.localException && !countedSuccessor && !split &&
             !shared?.clockWindow && !shared?.eventWindow && !shared?.activityTiming?.length &&
-            schedule.frequency === undefined && schedule.frequencyMax === undefined &&
             (eventTiming || donorTimes?.length || eventAlternatives?.length)) {
           const proposed = { ...clause, clinicalAdjuncts: { ...clause.clinicalAdjuncts },
             schedule: { ...schedule, ...eventTiming, timeOfDay: donorTimes, eventAlternatives } };
-          const remaining = remainingDosePositions(proposed, [{ primaryClause: proposed }])?.[0];
+          // A named exception removes exactly one position per option. A
+          // daily count can follow it only if it covered every original
+          // position. Never rewrite a count authored on the successor.
+          const countedDaily = inheritedCadence?.period === 1 && inheritedCadence.periodUnit === FhirPeriodUnit.Day &&
+            (inheritedCadence.frequency !== undefined || inheritedCadence.frequencyMax !== undefined);
+          const complete = !countedDaily || sameAlternativeAnchorCount && inheritedCadence.frequency === donorAnchorCount &&
+            inheritedCadence.frequencyMax === undefined && inheritedCadence.periodMax === undefined &&
+            inheritedCadence.frequencyWithinDay === undefined;
+          const remaining = complete && remainingDosePositions(proposed, [{ primaryClause: proposed }])?.[0];
           if (remaining && (matchesSuccessorCadence ||
               !remaining.eventAlternatives?.length &&
               (remaining.timeOfDay?.length ?? 0) + (remaining.when?.length ?? 0) === 1)) {
             retained = remaining;
+            if (countedDaily) {
+              retained.frequency = donorAnchorCount - 1;
+              retained.timingCode = undefined;
+            }
             delete clause.clinicalAdjuncts.conditionTarget;
           }
         }
@@ -1121,7 +1138,7 @@ function inheritSequentialPhases(
         // Only an explicit reference or licensed onset-only continuation
         // inherits cadence/windows. Ordinary ellipsis retains its local cadence.
         const recurrence: Partial<CanonicalScheduleExpr> | undefined = inheritsReference ? {
-          ...(cadenceKeys.some(key => schedule[key] !== undefined) ? undefined : cadence),
+          ...inheritedCadence,
           ...anchors,
           clockWindow: hasLocalAnchor ? undefined : shared?.clockWindow,
           eventWindow: hasLocalAnchor ? undefined : shared?.eventWindow,
