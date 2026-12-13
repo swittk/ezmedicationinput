@@ -32,6 +32,35 @@ describe("independent closed Site and Time dependencies", () => {
       expect(membership(roundTrip)).toEqual(membership(canonical));
     }
   });
+  it("retains each signed hold view and each native choice in a long guarded coordination", () => {
+    const clock = ["06:00", "07:00", "08:00", "09:00", "10:00", "11:00", "12:00", "13:00"];
+    const commands: string[] = [];
+    for (let i = 0; i < clock.length; i++) {
+      const amount = i % 4 + 1;
+      commands.push((i ? i % 2 ? " or " : " and " : "") +
+        "instill " + amount + (amount === 1 ? " drop" : " drops") + " in both eyes at " + clock[i]);
+    }
+    const parsed = parseSig(commands.join("") + "; if eye pain, omit the right eye.", { locale: "en" });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    expect(parsed.warnings).toEqual([]);
+    const course = parsed.meta.canonical.course!;
+    for (const roundTrip of [course, importCanonicalCourse(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      importCanonicalCourse(parsed.fhirNext)]) {
+      const rows = roundTrip.stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(clock.length * 2);
+      expect(rows.some(row => row.choice?.nested)).toBe(true);
+      for (let i = 0; i < clock.length; i++) {
+        const views = rows.filter(row => row.schedule?.recurrence?.clocks?.[0] === clock[i] + ":00");
+        expect(views).toHaveLength(2);
+        expect(views.map(row => row.amounts[0].quantity.value)).toEqual([i % 4 + 1, i % 4 + 1]);
+        expect(views[0].choice).toEqual(views[1].choice);
+        const held = views.find(row => row.target?.coding?.[0].code === "1290032005");
+        const other = views.find(row => row.target?.coding?.[0].code === "1290031003");
+        expect(held?.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "eye pain" } });
+        expect(other?.predicate).toBeUndefined();
+      }
+    }
+  });
   it.each([[right, left], [left, right]])("keeps both actual restrictions without redistributing them", (first, second) => {
     const parsed = parseSig(body + "; " + first + "; " + second + ".", { locale: "en" });
     expect(parsed.warnings).toEqual([]);
