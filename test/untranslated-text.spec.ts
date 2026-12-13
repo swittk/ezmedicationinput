@@ -3812,10 +3812,12 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
 
   it("B05 preserves the separate after-breakfast trigger on a stock driving warning", async () => {
     const { AdviceModality, AdvicePolarity } = await import("../src");
-    const effect = "May cause drowsiness", guard = "If affected", drive = "do not drive or operate machinery";
-    const sourceText = effect + ". " + guard + ", " + drive;
-    const start = sourceText.indexOf(guard);
-    for (const trigger of ["time", "plain", "measurement"]) {
+    const effect = "May cause drowsiness", drive = "do not drive or operate machinery";
+    for (const trigger of ["time", "plain", "measurement", "qualified"]) {
+      const guard = trigger === "qualified" ? "If affected when standing" : "If affected";
+      const sourceText = effect + ". " + guard + ", " + drive;
+      const start = sourceText.indexOf(guard);
+      const measured = trigger === "measurement" || trigger === "qualified";
       const timed = trigger === "time";
       const graph: CanonicalInstructionGraph = { sourceLocale: "en", sourceText, actions: [{
         force: AdviceForce.Warning, modality: AdviceModality.May, polarity: AdvicePolarity.Affirm,
@@ -3830,7 +3832,7 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
       }], relations: [{ kind: AdviceRelation.If, toActionIndex: 1, text: guard,
         span: { start, end: start + guard.length },
         condition: { role: AdviceArgumentRole.Condition, text: "affected",
-          measurement: trigger === "measurement" ? { kind: "measurement", name: "sbp", operation: "lt",
+          measurement: measured ? { kind: "measurement", name: "sbp", operation: "lt",
             value: 90, unit: "mmHg", text: "SBP < 90 mmHg" } : undefined },
         conditionTiming: timed ? { role: AdviceArgumentRole.Time, relation: AdviceRelation.After,
           text: "breakfast", normalized: "CM", i18n: { en: "breakfast", th: "อาหารเช้า" } } : undefined }] };
@@ -3852,8 +3854,12 @@ describe("FULL6296828592 selected timing and instruction evidence", () => {
         expect(thai.split("ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักร")).toHaveLength(2);
         expect(thai.match(/มีอาการ/gu)).toHaveLength(1);
         expect(thai.split("หลังอาหารเช้า")).toHaveLength(timed ? 2 : 1);
-        if (trigger === "measurement") {
-          expect(english).toMatch(/\bif affected \(sbp < 90 mmhg\), do not drive or operate machinery/iu);
+        if (measured) {
+          if (trigger === "qualified") {
+            expect(english).toContain("if affected when standing");
+            expect(thai).toContain("when standing");
+            expect(hasUntranslatedText(input, "th")).toBe(true);
+          } else expect(english).toMatch(/\bif affected \(sbp < 90 mmhg\), do not drive or operate machinery/iu);
           expect(thai).toMatch(/ห้ามขับขี่ยานพาหนะหรือทำงานกับเครื่องจักรหากมีอาการ\(SBP < 90 mmHg\)/u);
           for (const label of [english, thai]) {
             expect(label.match(/90/g)).toHaveLength(1);
@@ -4736,6 +4742,19 @@ describe("C28 qualified clinical wording", () => {
       for (const input of [wire, importCanonicalCourse(wire)]) {
         expect(formatSig(input, "long", en).toLowerCase()).toContain((translated ? complete : text).toLowerCase());
         expect(hasUntranslatedText(input, "en-GB")).toBe(!translated);
+      }
+    }
+  });
+
+  it("accepts a registered product method translation only for the whole unqualified product", () => {
+    for (const text of ["Use shampoo", "Use shampoo on scalp only"]) {
+      const method = { text, _text: withPrimitiveTranslation(undefined, "th", "สระ") };
+      const row = { method, timing: { repeat: { frequency: 1, period: 1, periodUnit: FhirPeriodUnit.Day } } };
+      const wire = { step: [{ component: [row] }] };
+      for (const input of [[row], wire, importCanonicalCourse(wire)]) {
+        const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+        expect(thai).toContain(text === "Use shampoo" ? "สระ" : "on scalp only");
+        expect(hasUntranslatedText(input, "th")).toBe(text !== "Use shampoo");
       }
     }
   });

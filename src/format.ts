@@ -1,3 +1,4 @@
+import { productMethodRealizations } from "./hpsg/lexical-classes.json";
 import { extendsInstructionWording } from "./instruction-action-locale-adapter";
 import { firstTranslationContent, getPrimitiveTranslation } from "./fhir-translations";
 import type { CanonicalMeasure } from "./canonical/course";
@@ -64,6 +65,17 @@ export function methodDisplayWording(
   return source ? { text: source, retained: true } : undefined;
 }
 
+/** A registered product may have a one-word translation that is also a
+ * verb. Match the entire registered pair, including the product. */
+function completeProductMethod(source: string, label: string, locale: string): boolean {
+  const methods: Record<string, Record<string, Record<string, string>>> = productMethodRealizations;
+  for (const head in methods) for (const product in methods[head]) {
+    const words = methods[head][product];
+    if (words.en === source && localizedValue(words, locale) === label) return true;
+  }
+  return false;
+}
+
 /** The method head and its placement may appear in either order, on
  * either the scalar or a companion translation. */
 function includesMethodHead(
@@ -116,7 +128,8 @@ export function methodTextWording(
     // translated. Try another complete label in the requested language.
     const complete = (label: string) => {
       const head = resolveMedicationInstructionAction(label);
-      return !head || !includesMethodHead(scalar, label, head);
+      return !head || !includesMethodHead(scalar, label, head) ||
+        completeProductMethod(scalar, label, locale);
     };
     if (!complete(text)) {
       const selected = getPrimitiveTranslation(method._text, locale, complete);

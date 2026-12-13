@@ -10,7 +10,7 @@ import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { bodySitePlacement, qualifiedBodySiteDisplay, resolveBodySiteSpatialTargetText, resolveBodySiteTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
 import { measurementTextTranslation } from "./instruction-graph-fhir";
-import { inheritedFrameTimeRelation, instructionSourceRange, patientInstructionRanges } from "./instruction-graph-ownership";
+import { coversClockWindows, inheritedFrameTimeRelation, instructionSourceRange, patientInstructionRanges } from "./instruction-graph-ownership";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 import { isRegisteredMeasurementUnitSymbol } from "./advice-locale-adapter";
 import { firstTranslationContent, getPrimitiveLanguage, getPrimitiveTranslation } from "./fhir-translations";
@@ -322,6 +322,8 @@ function untranslatedArgument(
     if (retained) return untranslatedWording({ text: retained }, locale, "concept", undefined, sourceLocale);
   }
   if (suppliedTranslation(locale, undefined, argument.i18n)) return false;
+  if (argument.span && argument.clockAlternatives?.length && resolveSigLocalization(locale) &&
+      coversClockWindows(argument.text, argument.clockAlternatives, locale)) return false;
   if (completeTimeArgumentWordingCovered(argument, locale, timeRelation)) return false;
   const definition = argument.conceptId ? getMedicationInstructionConcept(argument.conceptId) : undefined;
   // Selected concept translations cover a whole registered nominal, not arbitrary qualified wording.

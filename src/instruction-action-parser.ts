@@ -5237,7 +5237,7 @@ function elapsedClockAt(
   return { temporalAdjuncts: clocks.args, clockAlternatives: clocks.clockAlternatives, end: clocks.end };
 }
 
-/** A quantified action can own an adjoining clock limit independently of
+/** An administration can own an adjoining clock limit independently of
  * cadence. The action keeps the governors, the chart covers the same clocks
  * as procedural daughters so their numerals cannot introduce a dose. */
 function selectRelativeClock(
@@ -5270,7 +5270,8 @@ function selectRelativeClock(
     if (end === undefined || end >= parts.length || /^[,;.!?]$/u.test(parts[end].original)) return undefined;
     const cadence = cadenceNominalEnd({ tokens: parts, options }, end);
     if (cadence === undefined || cadence >= parts.length) return undefined;
-    start = cadence;
+    start = parts[cadence].original === "," ? cadence + 1 : cadence;
+    if (start >= parts.length) return undefined;
   }
   const relation = actionArgumentRelation(key(parts[start]));
   const limit = elapsedClockAt(parts, start, relation, input, offset, options, adjacent);
@@ -5398,11 +5399,13 @@ function referenceClocksAt(
     // Alternative limits may have opposite governors. Preserve the whole
     // choice as authored Time wording without assigning either relation to both.
     if (relativeLimits && alternative) {
-      const span = rangeFor(parts, start, extent, offset);
+      // A registered clock suffix may end with its own period. The clock
+      // reader consumed it, unlike punctuation following the complete list.
+      const span = rangeFor(parts, start, end, offset);
       const clockAlternatives = clockWindowsFromLimits(args, conjuncts ?? new Set<number>());
       if (!clockAlternatives) return undefined;
       return { args: [{ role: AdviceArgumentRole.Time, span, clockAlternatives,
-        text: input.slice(parts[start].sourceStart, parts[extent - 1].sourceEnd) }], end, extent,
+        text: input.slice(parts[start].sourceStart, parts[end - 1].sourceEnd) }], end, extent,
         clockAlternatives: args };
     }
     const complete = argumentFromParts(parts, firstClockStart, extent, input, AdviceArgumentRole.Time, options);
@@ -6807,8 +6810,10 @@ export function parseInstructionActionProgram(
     return relation === AdviceRelation.Before || relation === AdviceRelation.After;
   });
   for (const frame of frames) {
-    if (hasRelativeLead && !interleavedCadences?.has(frame) && frame.args.some(arg =>
-        arg.role === AdviceArgumentRole.Amount && arg.quantity)) {
+    if (hasRelativeLead && !interleavedCadences?.has(frame) &&
+        (frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity) ||
+         frame.polarity !== AdvicePolarity.Negate && !frame.modality &&
+         definitionCanRepresentPrimaryAdministration(getMedicationInstructionAction(frame.predicate.lemma, options)))) {
       const clock = selectRelativeClock(frame, parts, sourceText, baseOffset, options);
       if (clock) (relativeClocks ??= new Map()).set(frame, clock);
     }

@@ -5225,3 +5225,38 @@ it.each([true, false])("keeps later meals available under the daily PRN cap with
     }
   }
 });
+
+describe("Procedural clock alternatives after an independent medication", () => {
+  const times = { ...query, eventClock: { NOON: "12:00" }, limit: 2 };
+  it.each([
+    "Take 1 tablet at noon. Wash the wound before 08:00 or after 17:00.",
+    "Take 1 tablet at 12:00. Wash the wound before 08:00 or after 17:00.",
+    "รับประทาน 1 เม็ด เวลา 12:00 น. ล้างแผลก่อน 08:00 หรือ หลัง 17:00",
+    "Take 1 tablet at noon. Apply to the wound before 08:00 or after 17:00."
+  ])("keeps the tablet at noon and both limits on the procedure for %s", source => {
+    for (const input of views(parseSig(source))) {
+      expect(nextDueDoses(input, times)).toEqual(["2027-01-01T12:00:00+00:00", "2027-01-02T12:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...times, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 2 });
+      const bounds = importCanonicalCourse(input).stages.some(stage => stage.administrations.some(member =>
+        member.syntax?.instructionGraph?.actions.some(action => action.args.some(arg =>
+          arg.role === AdviceArgumentRole.Time && arg.clockAlternatives?.length === 2 &&
+          arg.clockAlternatives[0].relation === AdviceRelation.Before && arg.clockAlternatives[0].time === "08:00:00" &&
+          arg.clockAlternatives[1].relation === AdviceRelation.After && arg.clockAlternatives[1].time === "17:00:00"))));
+      expect(bounds).toBe(true);
+      for (const locale of ["en", "th"]) {
+        const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
+        expect(label.split("08:00")).toHaveLength(2);
+        expect(label.split("17:00")).toHaveLength(2);
+      }
+    }
+  });
+  it("retains a real second medication appointment beyond the procedural limits", () => {
+    const source = "Take 1 tablet at noon. Wash the wound before 08:00 or after 17:00. Take 2 tablets at 19:00.";
+    for (const input of views(parseSig(source))) {
+      expect(nextDueDoses(input, times)).toEqual(["2027-01-01T12:00:00+00:00", "2027-01-01T19:00:00+00:00"]);
+      expect(calculateTotalUnits({ ...times, dosage: input, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 6 });
+    }
+  });
+});

@@ -7388,3 +7388,78 @@ describe("Complete and incomplete clock wording on imported instructions", () =>
     }
   });
 });
+
+describe("Procedure clocks without a stated amount", () => {
+  const api = clinical631;
+  function forms(text: string) {
+    const course = api.parseSig(text).meta.canonical.course!;
+    const { fhir, fhirNext } = projectCanonicalCourse(course);
+    return [course, JSON.parse(JSON.stringify(fhir)), JSON.parse(JSON.stringify(fhirNext))] as const;
+  }
+  function rounds(first: string, twice = false) {
+    const clocks = twice ? [first, "18:00"] : [first];
+    return { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 2,
+      frequencyDefaults: { byCode: { [twice ? "BID" : "QD"]: clocks }, byFrequency: { [twice ? "freq:2/d" : "freq:1/d"]: clocks } } };
+  }
+
+  it.each(["Wash the wound before 08:00 or after 17:00", "ล้างแผลก่อน08:00 หรือ หลัง17:00"])(
+    "retains both limits without scheduling either endpoint for %s", text => {
+      for (const input of forms(text)) {
+        const order = importCanonicalCourse(input).stages[0].administrations[0];
+        expect(order.schedule?.recurrence?.clocks).toBeUndefined();
+        const graph = order.syntax!.instructionGraph!;
+        const owner = graph.actions[graph.primaryOwnership!.administrationActionIndex!];
+        expect(owner.args.find(a => a.role === api.AdviceArgumentRole.Time)?.clockAlternatives)
+          .toMatchObject([{ relation: "before", time: "08:00:00" }, { relation: "after", time: "17:00:00" }]);
+        expect(api.nextDueDoses(input, rounds("07:30"))).toEqual([]);
+        for (const locale of ["en", "th"]) {
+          const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+          expect(preview.split("08:00")).toHaveLength(2);
+          expect(preview.split("17:00")).toHaveLength(2);
+        }
+      }
+    });
+
+  it.each([
+    ["Wash the wound once daily before 08:00 or after 17:00", false],
+    ["Wash the wound once daily, before 08:00 or after 17:00", false],
+    ["ล้างแผลวันละครั้งก่อน08:00 หรือ หลัง17:00", false],
+    ["ล้างแผลวันละครั้งก่อน08:00หรือหลัง17:00", false],
+    ["ล้างแผลวันละครั้งก่อน08:00 น. หรือหลัง17:00 น.", false],
+    ["Apply to the wound twice daily before 08:00 or after 17:00", true],
+    ["ล้างแผลวันละ 2 ครั้ง ก่อน 08:00 หรือ หลัง 17:00", true]
+  ] as const)("restricts the prescribed rounds for %s", (text, twice) => {
+    for (const input of forms(text)) {
+      const due = api.nextDueDoses(input, rounds("07:30", twice));
+      expect(due).toEqual(["2027-01-01T07:30:00+00:00", twice ? "2027-01-01T18:00:00+00:00" : "2027-01-02T07:30:00+00:00"]);
+      expect(() => api.nextDueDoses(input, rounds("12:00", twice))).toThrow(/time limits/);
+      if (!twice) expect(api.nextDueDoses(input, rounds("17:30"))[0]).toContain("T17:30:00");
+      const label = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(label.split("08:00")).toHaveLength(2);
+      expect(label.split("17:00")).toHaveLength(2);
+      expect(label).toMatch(/ก่อน\s*08:00.*หรือ.*หลัง\s*17:00/);
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(english).toMatch(/before 08:00.* or after 17:00/i);
+    }
+  });
+
+  it("keeps both edges of a window exclusive and explicit appointments exact", () => {
+    for (const input of forms("Wash the wound once daily after 07:00 and before 09:00")) {
+      expect(api.nextDueDoses(input, rounds("08:00"))[0]).toContain("T08:00:00");
+      for (const time of ["07:00", "09:00"])
+        expect(() => api.nextDueDoses(input, rounds(time))).toThrow(/time limits/);
+    }
+    for (const input of forms("Apply to wound at 08:00"))
+      expect(api.nextDueDoses(input, rounds("12:00"))[0]).toContain("T08:00:00");
+    for (const input of forms("ล้างแผลวันละ 2 ครั้ง เวลา 08:00 และ 17:00"))
+      expect(api.nextDueDoses(input, rounds("12:00", true))).toEqual(["2027-01-01T08:00:00+00:00", "2027-01-01T17:00:00+00:00"]);
+  });
+
+  it("keeps a separate wound instruction off the tablet schedule", () => {
+    for (const dosage of forms("Take 1 tablet daily. Wash the wound before 08:00")) {
+      const options = rounds("12:00");
+      expect(api.nextDueDoses(dosage, options)).toEqual(["2027-01-01T12:00:00+00:00", "2027-01-02T12:00:00+00:00"]);
+      expect(api.calculateTotalUnits({ dosage, ...options, durationValue: 2, durationUnit: api.FhirPeriodUnit.Day }).totalUnits).toBe(2);
+    }
+  });
+});

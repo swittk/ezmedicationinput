@@ -2238,13 +2238,17 @@ export function translatedArgument(
   // Retain its wording and state each live window exactly once.
   const missing = missingClockOptions(arg);
   if (arg.clockAlternatives?.length || missing) {
-    const label = localizedValue(arg.i18n, locale)?.trim() || arg.text?.trim();
+    const supplied = localizedValue(arg.i18n, locale)?.trim();
+    const label = supplied || arg.text?.trim();
     const covered = label && arg.clockAlternatives && coversClockWindows(label, arg.clockAlternatives, locale);
-    if (covered && !missing) return label;
+    // A parsed clock span can be realized directly in the requested language.
+    // A separate supplied label or explicit translation retains its wording.
+    const useLabel = covered && (supplied || !arg.span || inferMedicationLocale(label) === baseLanguageTag(locale));
+    if (useLabel && !missing) return label;
     const adapter = getInstructionActionLocaleAdapter(locale);
     const words = adapter.joinConditionOperands ? undefined : resolveCourseLanguage(locale);
     const choices: string[] = [];
-    if (covered) choices.push(label);
+    if (useLabel) choices.push(label);
     else for (const option of arg.clockAlternatives ?? []) {
       const bounds: string[] = [];
       for (const limit of option.and?.length ? [option, ...option.and] : [option]) {
@@ -3796,7 +3800,8 @@ function localizeConditionRelationText(
   sourceLocale: string,
   targetLocale: string,
   selectedInlineBody?: string,
-  selectedInlineBodyCoversTiming = true
+  selectedInlineBodyCoversTiming = true,
+  preposed = false
 ): string | { authored: string } | undefined {
   const targetAdapter = getInstructionActionLocaleAdapter(targetLocale);
   // Prefer the complete node wording when the edge names just its prefix.
@@ -3873,8 +3878,11 @@ function localizeConditionRelationText(
         const measured = measurementTextTranslation(condition, targetLocale)
           ? realizeCodedCondition(condition, targetLocale)
           : uncoveredGuardMeasurement(targetAdapter, condition.measurement, condition.normalized);
-        // Keep the comparison inside the guard that qualifies the action.
-        if (measured) return joinLocalizedTokens(targetLocale, [retained, "(" + measured + ")"]);
+        // A leading guard shares its sentence with the following action.
+        // A trailing guard can end the complete authored instruction.
+        if (measured) return joinLocalizedTokens(targetLocale, [
+          preposed || /[.!?]$/u.test(retained) ? retained : retained + ".", "(" + measured + ")"
+        ]);
       }
     }
     return retained;
@@ -4418,12 +4426,13 @@ function instructionGraphCondition(
       if (covered !== undefined) selectedInlineBody = covered;
     }
   }
+  const preposed = !!relation.span && relation.span.end <= target.span.start;
   const localized = localizeConditionRelationText(relation, sourceLocale, targetLocale,
-    selectedInlineBody, selectedInlineBodyCoversTiming);
+    selectedInlineBody, selectedInlineBodyCoversTiming, preposed);
   const text = typeof localized === "string" ? localized : localized?.authored;
   if (!text) return undefined;
   const result: InstructionGraphPrimaryCondition = {
-    text, position: relation.span && relation.span.end <= target.span.start ? "pre" : "post",
+    text, position: preposed ? "pre" : "post",
     start: relation.span?.start ?? target.span.end,
     imperative: !target.modality && target.polarity !== AdvicePolarity.Negate
   };
@@ -5378,11 +5387,19 @@ function realizeInstructionGraphInternal(
               const slot = localizedStockGuardClause(localizedOwner.instruction.coding!, locale, text, relation.kind);
               if (!slot) continue;
               const clause = slot.clauses[slot.index];
+              // A stock predicate may cover the leaf but not a longer
+              // authored qualification. Count any comparison it already
+              // supplies before adding the live measurement.
+              const condition = relation.condition;
+              const qualifier = !relation.conditionTiming && condition && !("operator" in condition) &&
+                condition.measurement && instructionConditionRetainsAuthoredQualifier(relation, sourceLocale)
+                ? relation.text?.trim() : undefined;
+              const body = qualifier && conditionRelationBody(qualifier, relation.kind);
               const extra = coveredConditionSupplement(relation, graph.actions[relation.toActionIndex],
-                sourceLocale, locale, locale, true, clause);
+                sourceLocale, locale, body ? sourceLocale : locale, true, body ?? clause);
               if (extra === null) continue;
-              if (extra) {
-                slot.clauses[slot.index] = joinLocalizedTokens(locale, [clause, extra]);
+              if (extra || qualifier) {
+                slot.clauses[slot.index] = joinLocalizedTokens(locale, [clause, extra, qualifier && "(" + qualifier + ")"]);
                 text = slot.clauses.join("; ");
               }
             }

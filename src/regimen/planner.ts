@@ -861,6 +861,19 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       if (!frames) {
         const program = evidence.actionProgram(0, input.length);
         frames = program.frames;
+        // Each selected relative-clock expression is a single procedural
+        // Time. Preserve only its own limits, leaving the owning Action,
+        // any separate measured dose and the outer connectors independent.
+        if (program.relativeClocks) for (const clock of program.relativeClocks.values()) {
+          if (clock.times.length < 2) continue;
+          claims.push({
+            id: 'procedural-clock-limits:' + clock.start + ':' + clock.end,
+            kind: 'procedural-argument',
+            start: clock.start, end: clock.end,
+            producer: 'typed.action.relative-clock',
+            resolved: true, policy: 'no-external-split'
+          });
+        }
         // Reuse the selected reference across boundary planning and clause
         // analysis. Its qualified dose stays within the temporal relation.
         if (program.interleavedCadences) for (const [frame, cadence] of program.interleavedCadences) {

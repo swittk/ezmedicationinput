@@ -684,7 +684,11 @@ function thaiDigitClockAt(
   if (attached || !matched[0].includes(":")) {
     const cursor = attached ? end : end + 1;
     const unit = attached ? fragmentToken(last, input, stop, last.sourceEnd) : tokens[cursor];
-    if (!unit || !lexicalSource.clockSuffixSequences.some(parts =>
+    // Segmentation can leave the coordinator on the minute field when the
+    // next hour has its own governor. Keep it as a separate daughter.
+    const link = attached && matched[0].includes(":") && unit &&
+      ACTION_COORDINATION_CONNECTORS.has(canonicalLocaleLexeme(unit.lower) ?? unit.lower);
+    if (!unit || !link && !lexicalSource.clockSuffixSequences.some(parts =>
         clockSuffixMatches(tokens, cursor, unit, parts))) return;
     if (attached) suffix = unit;
   }
