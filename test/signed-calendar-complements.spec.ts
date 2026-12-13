@@ -835,3 +835,57 @@ it("preserves a separate affirmative dose following a prohibition", () => {
     expect(calculateTotalUnits({ dosage: input, ...query, ...week }).totalUnits).toBe(7);
   }
 });
+
+it("keeps direct eye anatomy distinct from the governed clock on a prohibition", () => {
+  for (const [source, eye, th] of [
+    ["Do not rub the left eye at 8 am.", "1290031003", "ห้ามถูตาซ้าย"],
+    ["ห้ามถูตาซ้าย เวลา 08:00 น.", "1290031003", "ห้ามถูตาซ้าย"],
+    ["Do not rub the eye at 08:00 น. if dizzy.", "81745001", "ห้ามถูตา"],
+    ["ห้ามขยี้ตา เวลา 08:00 น.", "81745001", "ห้ามขยี้ตา"]
+  ]) for (const input of views(parseSig(source))) {
+    const [rub] = onlyWarnings(input).actions;
+    expect(rub).toMatchObject({ polarity: "negate", predicate: { lemma: "rub" }, args: [
+      { role: "site", coding: { code: eye } }, { role: "time", relation: "on", normalized: "08:00:00" }
+    ] });
+    expect(rub.args[0].relation).toBeUndefined();
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" }))
+      .toContain(eye === "81745001" ? "Do not rub the eye at" : "Do not rub the left eye at");
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain(th + " เวลา 08:00");
+  }
+});
+
+it("keeps the actual local site and clock of each separately timed prohibition", () => {
+  for (const input of views(parseSig("Do not rub the eye at 8 am or wash hands at noon."))) {
+    expect(onlyWarnings(input).actions).toMatchObject([
+      { polarity: "negate", predicate: { lemma: "rub" }, args: [
+        { role: "site", coding: { code: "81745001" } }, { role: "time", normalized: "08:00:00" }
+      ] },
+      { polarity: "negate", predicate: { lemma: "wash" }, args: [
+        { role: "site", coding: { code: "85562004" } }, { role: "time", conceptId: "noon" }
+      ] }
+    ]);
+  }
+});
+
+it("separates the prohibited eye from a timed drop to the other eye", () => {
+  for (const input of views(parseSig("Do not rub the left eye at 8 am. Use 1 drop in the right eye at 9 am."))) {
+    const [member] = importCanonicalCourse(input).stages[0].administrations;
+    expect(member.syntax!.instructionGraph!.actions[0].args).toMatchObject([
+      { role: "site", coding: { code: "1290031003" } }, { role: "time", normalized: "08:00:00" }
+    ]);
+    expect(nextDueDoses(input, query)).toEqual(["2027-01-04T09:00:00+00:00", "2027-01-05T09:00:00+00:00"]);
+    expect(calculateTotalUnits({ dosage: input, ...query, ...week })).toMatchObject({ totalUnits: 7, unit: "drop" });
+    expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("right eye");
+    expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toContain("ตาขวา");
+  }
+});
+
+it("retains the selected anatomical code from the clinic before a governed clock", () => {
+  const coding = { system: "urn:clinic", code: "left-region", display: "left clinic region" };
+  const p = parseSig("Do not rub the left eye at 8 am.", { locale: "en", siteCodeMap: { "left eye": { coding } } });
+  for (const input of views(p)) {
+    expect(onlyWarnings(input).actions[0].args).toMatchObject([
+      { role: "site", coding: { system: coding.system, code: coding.code } }, { role: "time", normalized: "08:00:00" }
+    ]);
+  }
+});
