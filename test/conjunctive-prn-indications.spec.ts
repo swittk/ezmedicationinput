@@ -93,3 +93,41 @@ describe("conjunctive indications on a single PRN administration", () => {
     }
   });
 });
+
+it.each(["en", "th"])("keeps repeated indication heads under one measured administration in %s", locale => {
+  const th = locale === "th";
+  const prefix = th ? "ถ้าความดันตัวบนต่ำกว่า 90 ให้กิน 1 เม็ดทุกเช้า " : "If SBP < 90, take 1 tablet every morning ";
+  const leads = th ? ["เมื่อ", "ถ้า"] : ["when ", "if ", "as needed for "];
+  const reasons = th ? ["ปวด", "มีไข้"] : ["pain", "fever"];
+  for (const lead of leads) for (const joint of [true, false]) {
+    const link = joint ? (th ? "และ" : " and ") : (th ? "หรือ" : " or ");
+    const phrase = reasons[0] + link + lead + reasons[1];
+    const source = prefix + lead + phrase;
+    const p = parseSig(source, { locale });
+    expect(p.meta.leftoverText).toBeFalsy();
+    for (const input of [p.meta.canonical.course, p.fhir, toFhirR5Dosages(p.fhir, p.course), p.fhirNext]) {
+      const dosage = JSON.parse(JSON.stringify(input)), course = importCanonicalCourse(dosage);
+      const rows = course.stages.flatMap(stage => stage.administrations);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ predicate: { kind: "measurement", name: "sbp", value: 90 },
+        amounts: [{ quantity: { value: 1, unit: "tab" } }], asNeeded: true });
+      expect(rows[0].choice).toBeUndefined();
+      const indications = projectCanonicalCourse(course).fhirNext.step[0].component[0].asNeededFor!;
+      expect(indications.map(item => item.text)).toEqual(joint ? [phrase] : reasons);
+      if (joint) expect(indications[0].coding ?? []).toEqual([]);
+      else expect(indications.map(item => item.coding?.[0]?.code)).toEqual(["22253000", "386661006"]);
+      expect(nextDueDoses(dosage, { ...query, limit: 2, eventClock: { MORN: "08:00" }, evaluateCondition: () => true }))
+        .toEqual(["2026-10-21T08:00:00+00:00", "2026-10-22T08:00:00+00:00"]);
+    }
+  }
+});
+
+it("allows a second marked indication to select a separate dose", () => {
+  const source = "If SBP < 90, take 1 tablet when pain or if fever, take 2 tablets every morning";
+  const rows = parseSig(source).meta.canonical.course!.stages.flatMap(stage => stage.administrations);
+  expect(rows.map(row => row.amounts?.[0]?.quantity?.value)).toEqual([1, 2]);
+  expect(rows.map(row => row.syntax?.prn?.reason?.text)).toEqual(["pain", "fever"]);
+  expect(rows[0].choice?.groupId).toBeTruthy();
+  expect(rows[1].choice?.groupId).toBe(rows[0].choice?.groupId);
+  expect(rows[1].choice?.branchId).not.toBe(rows[0].choice?.branchId);
+});
