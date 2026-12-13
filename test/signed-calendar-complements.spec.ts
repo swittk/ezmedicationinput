@@ -590,3 +590,67 @@ it("retains the measure and cadence on a standalone negative occurrence", () => 
     });
   }
 });
+
+it("tests the exact Monday prohibition against the clinic clock without changing the daily schedule", () => {
+  for (const warning of [
+    "Do not take 1 tablet daily at 8 am on Mondays.",
+    "No alcohol or taking 1 tablet daily on Mondays at 8 am."
+  ]) for (const input of views(parseSig("Take 1 tablet daily. " + warning))) {
+    const [row] = importCanonicalCourse(input).stages[0].administrations;
+    expect(row.conditionTarget).toMatchObject({
+      timeOfDay: ["08:00:00"], dose: { value: 1, unit: "tab" }, excludedWeekdays: ["mon"]
+    });
+    expect(row.schedule?.recurrence?.clocks).toBeUndefined();
+    for (const clock of ["07:59", "08:00", "08:01"]) {
+      const options = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": [clock] } } };
+      const held = clock === "08:00";
+      expect(nextDueDoses(input, options)[0]).toBe("2027-01-0" + (held ? 5 : 4) + "T" + clock + ":00+00:00");
+      expect(calculateTotalUnits({ dosage: input, ...options, ...week }).totalUnits).toBe(held ? 6 : 7);
+    }
+  }
+});
+
+it("keeps both positions of a measured daily order when the Monday morning prohibition is conditional", () => {
+  const warning = " Do not take 1 tablet twice daily at 8 am on Mondays if dizzy.";
+  for (const order of ["Take 1 tablet twice daily.", "Take 1 tablet at 8 am and 8 pm daily."])
+    for (const input of views(parseSig(order + warning))) {
+      const called: string[] = [];
+      const guarded = { ...query, evaluateCondition: (_: unknown, at: string) => {
+        called.push(at);
+        return false;
+      } };
+      expect(nextDueDoses(input, guarded)).toEqual(["2027-01-04T20:00:00+00:00", daily[1]]);
+      expect(calculateTotalUnits({ dosage: input, ...guarded, ...week }).totalUnits).toBe(13);
+      expect(new Set(called)).toEqual(new Set([daily[0]]));
+      expect(calculateTotalUnits({ dosage: input, ...query, ...week, evaluateCondition: () => true }).totalUnits)
+        .toBe(14);
+      expect(() => nextDueDoses(input, query)).toThrow(expect.objectContaining({
+        code: "condition-allocation-unresolved"
+      }));
+    }
+});
+
+it("compares the signed amount and frequency before consulting a clock condition", () => {
+  for (const measured of ["2 tablets daily", "1 tablet twice daily"]) {
+    const source = "Take 1 tablet daily. Do not take " + measured + " at 8 am on Mondays if dizzy.";
+    for (const input of views(parseSig(source))) {
+      const check = { ...query, evaluateCondition: () => { throw new Error("different measured order"); } };
+      expect(nextDueDoses(input, check)).toEqual(daily);
+      expect(calculateTotalUnits({ dosage: input, ...check, ...week }).totalUnits).toBe(7);
+      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("if dizzy");
+    }
+  }
+});
+
+it("keeps the governor of a signed Thai relative clock with a separate time particle", () => {
+  const source = "รับประทาน 1 เม็ดทุกวัน ห้ามรับประทาน 1 เม็ดทุกวันหลังเวลา 08:00 น. วันจันทร์ หากเวียนศีรษะ";
+  for (const input of views(parseSig(source))) {
+    const [row] = importCanonicalCourse(input).stages[0].administrations;
+    expect(row.conditionTarget?.clockLimit).toMatchObject({ relation: "after", time: "08:00:00" });
+    for (const clock of ["08:00", "08:01"]) {
+      const check = { ...timing, frequencyDefaults: { byFrequency: { "freq:1/d": [clock] } },
+        evaluateCondition: () => false };
+      expect(calculateTotalUnits({ dosage: input, ...check, ...week }).totalUnits).toBe(clock === "08:00" ? 7 : 6);
+    }
+  }
+});
