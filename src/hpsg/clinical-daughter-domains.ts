@@ -748,8 +748,8 @@ export function measuredConsequent(
   const projection = measuredArguments(context, starts, begin);
   if (!projection || projection.mixed) return;
   const { members, end } = projection;
-  let target: HpsgSign | undefined;
-  for (const member of members) {
+  for (let index = 0; index < members.length; index++) {
+    const member = members[index];
     const [amount, event] = member.daughters, link = member.marker;
     if (member.daughters.length !== 2 || !event || event.span.end !== member.end ||
         amount.span.end !== event.span.start || !selectedTimeDaughter(starts, event)) return;
@@ -763,8 +763,8 @@ export function measuredConsequent(
     }
     const head = member.owner ? starts[member.start]?.[0]?.sign : undefined;
     if (head ? head.span.end !== amount.span.start || starts[member.start]?.length !== 1 :
-        member.start !== amount.span.start || !target) return;
-    if (link && (link.span.end !== member.start || !target || link.span.start !== target.span.end ||
+        member.start !== amount.span.start || !index) return;
+    if (link && (link.span.end !== member.start || !index || link.span.start !== members[index - 1].end ||
         starts[link.span.start]?.some(r => r.sign !== link && r.sign?.type !== "event-coordinator-sign"))) return;
     const frame = head?.synsem.valence.instructionActions?.[0];
     if (frame && (frame.polarity || frame.modality || frame.span.end > context.tokens[end - 1].sourceEnd ||
@@ -773,27 +773,38 @@ export function measuredConsequent(
         a.role !== AdviceArgumentRole.Time && a.role !== AdviceArgumentRole.Amount && a.role !== AdviceArgumentRole.Object)) return;
     if (member.alternateAmounts) {
       const other = member.alternateAmounts[0].synsem.head.dose!.actionBinding!.frame;
-      if (target || !delimiter || member.alternateAmounts.length !== 1 || !frame || other.polarity || other.modality ||
+      if (index || !delimiter || member.alternateAmounts.length !== 1 || !frame || other.polarity || other.modality ||
           other.span.start !== context.tokens[boundary].sourceStart || other.span.end !== frame.span.end ||
           other.predicate.lemma !== frame.predicate.lemma || other.predicate.semanticClass !== frame.predicate.semanticClass ||
           !equalStructuredValues(other.args, frame.args)) return;
     }
-    if (delimiter && !target) for (const { sign } of starts[boundary] ?? []) {
+    if (delimiter && !index) for (const { sign } of starts[boundary] ?? []) {
       if (sign?.warnings?.length || sign?.synsem.valence.instructionCondition) return;
       if (sign === delimiter || sign?.type === "event-coordinator-sign" && sign.span.end === begin) continue;
       if (sign?.type !== "instruction-sign" || !member.alternateAmounts || sign.span.end !== amount.span.end) return;
     }
-    const nominal = head ? adjacent.combine(context, head, amount) : amount;
-    const local = nominal && adjacent.combine(context, nominal, event);
-    if (!local) return;
-    if (target && link) {
-      const tail = utterance.combine(context, link, local);
-      target = tail && utterance.combine(context, target, tail);
-      if (!target) return;
-    } else target = local;
   }
-  if (target && target.span.start === begin && target.span.end === end &&
-      target.consumedTokenIndices.length === end - begin) return { target, delimiter };
+  // Build the native daughters only after every independent consequent
+  // has supplied all of its arguments. A later open edge still needs
+  // the ordinary chart, including these earlier lexical alternatives.
+  function assemble() {
+    let target: HpsgSign | undefined;
+    for (const member of members) {
+      const [amount, event] = member.daughters, link = member.marker;
+      const head = member.owner ? starts[member.start]![0].sign : undefined;
+      const nominal = head ? adjacent.combine(context, head, amount) : amount;
+      const local = nominal && adjacent.combine(context, nominal, event);
+      if (!local) return;
+      if (target && link) {
+        const tail = utterance.combine(context, link, local);
+        target = tail && utterance.combine(context, target, tail);
+        if (!target) return;
+      } else target = local;
+    }
+    if (target && target.span.start === begin && target.span.end === end &&
+        target.consumedTokenIndices.length === end - begin) return target;
+  }
+  return { assemble, end, delimiter };
 }
 
 /** Each measured member binds its own lexical arguments. When the

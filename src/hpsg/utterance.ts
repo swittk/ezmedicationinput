@@ -16805,11 +16805,11 @@ function guardReadings(starts: GuardLexicon, at: number): HpsgSign[] | undefined
 export function guardedCourseRoot(
   context: HpsgClauseContext, starts: GuardLexicon,
   adjacent: HpsgPhraseRule<HpsgClauseContext>, utteranceRule: HpsgPhraseRule<HpsgClauseContext>,
-  measured?: (boundary: number) => { target: HpsgSign; delimiter?: HpsgSign } | undefined
+  measured?: (boundary: number) => { assemble(): HpsgSign | undefined; end: number; delimiter?: HpsgSign } | undefined
 ): HpsgSign | undefined {
   if (starts[0]?.[0].sign?.type !== "medication-guard-phrase") return;
   const members: ({ guards: HpsgSign[]; delimiter?: HpsgSign; link?: HpsgSign } &
-    ({ target: HpsgSign; alternative?: undefined } | { target?: undefined; head: HpsgSign; amount: HpsgSign;
+    ({ assemble(): HpsgSign | undefined; alternative?: undefined } | { assemble?: undefined; head: HpsgSign; amount: HpsgSign;
       modifiers: HpsgSign[]; alternative?: { marker: HpsgSign; time: HpsgSign } }))[] = [];
   let alternatives = false;
   let start = 0, link: HpsgSign | undefined;
@@ -16818,12 +16818,12 @@ export function guardedCourseRoot(
     const guards = guardReadings(starts, start);
     if (!guards) return;
     const boundary = guards[0].span.end;
-    const command = (!members.length || members[0].target) && guards.length === 1 &&
+    const command = (!members.length || members[0].assemble) && guards.length === 1 &&
       guards[0].synsem.valence.instructionCondition?.clinicalCondition?.kind === "measurement"
       ? measured?.(boundary) : undefined;
     if (command) {
       members.push({ guards, link, ...command });
-      start = command.target.span.end;
+      start = command.end;
       if (start === context.limit) break;
       link = starts[start]?.find(r => r.sign?.type === "connector-sign")?.sign;
       if (link) {
@@ -16834,7 +16834,7 @@ export function guardedCourseRoot(
       }
       continue;
     }
-    if (members[0]?.target) return;
+    if (members[0]?.assemble) return;
     let head = soleGuardLeaf(starts, boundary), delimiter: HpsgSign | undefined;
     // A nominal coordinator has no left Event between a complete
     // predicate and its measured Method. Keep the signed delimiter.
@@ -16923,8 +16923,8 @@ export function guardedCourseRoot(
   if (alternatives && !proof) return;
   let course: HpsgSign | undefined;
   for (const item of members) {
-    let target: HpsgSign | undefined = item.target;
-    if (!item.target) {
+    let target = item.assemble?.();
+    if (!item.assemble) {
       target = adjacent.combine(context, item.head, item.amount);
       for (const modifier of item.modifiers) {
         if (!target) return;
@@ -16950,7 +16950,7 @@ export function guardedCourseRoot(
       const predicate = item.delimiter ? adjacent.combine(context, guard, item.delimiter) : guard;
       if (item.alternative || target.synsem.cont.utterance) {
         local = predicate && utteranceRule.combine(context, predicate, target);
-        if (item.target && (!local?.synsem.cont.utterance || !frontedMeasuredGroup(local.synsem.cont.utterance))) return;
+        if (item.assemble && (!local?.synsem.cont.utterance || !frontedMeasuredGroup(local.synsem.cont.utterance))) return;
         break;
       }
       const candidate = predicate && adjacent.combine(context, predicate, target);
@@ -17186,7 +17186,8 @@ function closedMeasurementFrame(frame: AdviceFrame): boolean {
         arg.role !== AdviceArgumentRole.Amount && arg.role !== AdviceArgumentRole.Time &&
         arg.role !== AdviceArgumentRole.Duration && arg.role !== AdviceArgumentRole.Object &&
         arg.role !== AdviceArgumentRole.Result || arg.relation && arg.relation !== AdviceRelation.Until &&
-        arg.relation !== AdviceRelation.For) return false;
+        arg.relation !== AdviceRelation.For && (arg.role !== AdviceArgumentRole.Time || !arg.normalized ||
+          arg.relation !== AdviceRelation.Before && arg.relation !== AdviceRelation.After)) return false;
   }
   return true;
 }
@@ -17218,8 +17219,8 @@ function closedMeasurementDaughter(sign: HpsgSign, interior: boolean): boolean {
     // A locative preposition internal to a signed comparison is not
     // a directional offset or a Material governor. Its local readings
     // still enter the ordinary chart.
-    for (const h of syntax.heads) if (h.relation || h.quantity ||
-        h.nominalRelation && (!interior || h.nominalRelation !== AdviceRelation.On) ||
+    for (const h of syntax.heads) if (h.relation && h.relation !== AdviceRelation.Before && h.relation !== AdviceRelation.After ||
+        h.quantity || h.nominalRelation && (!interior || h.nominalRelation !== AdviceRelation.On) ||
         h.argumentRelation && (!interior || h.argumentRelation !== AdviceRelation.On)) return false;
   } else if (syntax?.kind === "nominal") {
     const n = syntax.nominal;
@@ -17231,7 +17232,8 @@ function closedMeasurementDaughter(sign: HpsgSign, interior: boolean): boolean {
   for (const event of cont.eventSelections ?? []) {
     if (event.representation !== "schedule" || event.owner || event.condition || event.instruction) return false;
     for (const d of event.daughters)
-      if (d.relation || d.nominal.kind !== "event" || d.nominal.action || d.nominal.actionSynsem) return false;
+      if (d.relation && d.relation !== AdviceRelation.Before && d.relation !== AdviceRelation.After ||
+          d.nominal.kind !== "event" || d.nominal.action || d.nominal.actionSynsem) return false;
   }
   return true;
 }
@@ -17267,11 +17269,12 @@ function unfilledAlternative(starts: GuardLexicon, limit: number): number | unde
  * ending inside a comparison unit and all locally competing readings. */
 export function admittedMeasuredMembers(context: HpsgClauseContext, starts: GuardLexicon,
   utteranceRule: HpsgPhraseRule<HpsgClauseContext>, amountRule: HpsgPhraseRule<HpsgClauseContext>,
-  requireOpen = false) {
+  requireOpen = false, complete?: (rows: GuardLexicon) => HpsgSign | undefined) {
   const fragmentEnd = unfilledAlternative(starts, context.limit);
   if (requireOpen && !fragmentEnd) return;
+  const ordinary = nativeNonActionCallbacks();
   if (!isNativeUnificationContext(context.deps) || !nativeDependencyOptions(context, "stock") ||
-      !nativeNonActionCallbacks()) return;
+      !ordinary && (!complete || fragmentEnd || !nativeOutsideAction())) return;
   const { limit } = context;
   const prefix = new Uint8Array(limit + 1);
   const rows: ({ sign: HpsgSign }[] | undefined)[] = [];
@@ -17304,7 +17307,13 @@ export function admittedMeasuredMembers(context: HpsgClauseContext, starts: Guar
       prefix[end] = 1;
     }
   }
-  if (prefix[limit]) return guardedMemberDomains(context, rows, utteranceRule, fragmentEnd);
+  if (!prefix[limit]) return;
+  // Every lexical callback has already run. A selected Time on a closed
+  // administration introduces no new Action or Material request. Preserve
+  // the original observed agenda for any unproved continuation.
+  const root = !fragmentEnd && complete?.(rows);
+  if (root) return root;
+  if (ordinary) return guardedMemberDomains(context, rows, utteranceRule, fragmentEnd);
 }
 
 /** A new predicate can be introduced by a conjunction or by a

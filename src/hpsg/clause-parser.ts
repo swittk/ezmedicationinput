@@ -7140,7 +7140,9 @@ const lexicalClosure: HpsgLexicalClosure<HpsgClauseContext> = {
       if (canPlanNativeUnification(context.deps) && nativeDependencyOptions(context))
         return guardedMemberDomains(context, starts, UTTERANCE_RULE) ?? conditionalDirectives(context, starts) ??
           admittedMeasuredMembers(context, starts, UTTERANCE_RULE, SELECTED_AMOUNT_DAUGHTER_RULE, true);
-      return admittedMeasuredMembers(context, starts, UTTERANCE_RULE, SELECTED_AMOUNT_DAUGHTER_RULE);
+      return admittedMeasuredMembers(context, starts, UTTERANCE_RULE, SELECTED_AMOUNT_DAUGHTER_RULE, false,
+        rows => guardedCourseRoot(context, rows, UNIFY_ADJACENT, UTTERANCE_RULE,
+          boundary => measuredConsequent(context, rows, boundary, UNIFY_ADJACENT, UTTERANCE_RULE)));
     }
   },
   directiveDomains(context, starts) {
