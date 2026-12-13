@@ -2761,7 +2761,13 @@ export function selectCoordinatedAdministrationComplements(
     owner.span.end > link.end && origin.args.some(a => a.role === AdviceArgumentRole.Object &&
       a.span?.start === binding.argument.span?.start && a.span?.end === owner.span.end &&
       !a.quantity && unannotatedCoordinatedArgument(a));
-  if (!sameHead && !priorObject) {
+  // A duration can close all arguments of this Action while its
+  // provisional span still covers a further measured position.
+  const localBound = separateDose && owner.span.end > link.end &&
+    first.valence.temporal?.durations?.length === 1 &&
+    owner.args.every(a => a.span && a.span.end <= link.start) &&
+    owner.args.find(a => a.role === AdviceArgumentRole.Duration);
+  if (!sameHead && !priorObject && !localBound) {
     let candidate = false;
     for (const argument of owner.args) {
       if (separateDose && argument.role === AdviceArgumentRole.Time && argument.span && argument.span.start >= link.end ||
@@ -2842,7 +2848,7 @@ export function selectCoordinatedAdministrationComplements(
     connective.synsem.cont.coordinationMarker.coordination === "conjunction" &&
     !connective.synsem.cont.coordinationMarker.implicit && ownSite.end <= link.start &&
     link.end <= coordinatedAmount.start;
-  if (!actualTime.length && !siteCoordination) return undefined;
+  if (!actualTime.length && !siteCoordination && !localBound) return undefined;
   const rightSite = coordinatedSiteRange(right);
   const ranges: TextRange[] = [];
   for (let i = 0; i < clocks.length; i++) ranges.push(clocks[i].sourceRange);
@@ -2877,11 +2883,29 @@ export function selectCoordinatedAdministrationComplements(
     owner.args.find(a => a.role === AdviceArgumentRole.Time && a.span?.start === nextDay.start &&
       a.span.end === nextDay.end && a.relation === AdviceRelation.On && !a.quantity &&
       unannotatedCoordinatedArgument(a) && a.normalized === second.head.schedule?.dayOfWeek?.[0]);
+  const nextBounds = second.valence.temporal?.durations;
+  const trailing = separateDose && coordinatedAmount && clocks.length === 1 && secondClocks?.length === 1 &&
+    secondClocks[0].selectedScope === "administration" && !secondClocks[0].owner &&
+    secondClocks[0].sourceRange.start >= coordinatedAmount.end && nextBounds?.length === 1 &&
+    nextBounds[0].kind === "duration" && nextBounds[0].sourceRange.start >= secondClocks[0].sourceRange.end &&
+    nextBounds[0].sourceRange.end === owner.span.end ? nextBounds[0].sourceRange : undefined;
   const locativeGovernor = first.valence.site?.locativeGovernor;
   let boundAnchor: AdviceArgument | undefined;
   const discharged: AdviceArgument[] = [];
   for (let i = 0; i < owner.args.length; i++) {
     const argument = owner.args[i];
+    // An exact Clock and its signed course exhaust this provisional
+    // Time only when every intervening token belongs to the pair.
+    if (trailing && ownAmount && argument.role === AdviceArgumentRole.Time && argument.span &&
+        argument.span.end === trailing.end && !argument.quantity && unannotatedCoordinatedArgument(argument) &&
+        secondClocks?.[0].arguments?.some(time => time.role === argument.role &&
+          time.span?.start === argument.span!.start && time.relation === argument.relation &&
+          time.span.end === secondClocks[0].sourceRange.end) &&
+        coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens,
+          { start: ownAmount.start, end: trailing.end }, ranges.concat(ownAmount, trailing))) {
+      discharged.push(argument);
+      continue;
+    }
     // Binding the first Event can already have consumed the Object
     // crossing the coordinator while its final weekday still points at
     // this Action. Both selected weekday constraints must survive.
@@ -2984,7 +3008,17 @@ export function selectCoordinatedAdministrationComplements(
     if ((relationChoice || overlapsTime) && coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens, span, ranges))
       discharged.push(argument);
   }
-  const covered = priorObject && ownAmount && explicitRoute && events.length && rightEvents.length &&
+  const firstBound = localBound ? first.valence.temporal?.durations?.[0] : undefined;
+  const bounded = localBound && ownAmount && firstBound?.kind === "duration" &&
+    firstBound.sourceRange.start === localBound.span?.start && firstBound.sourceRange.end === localBound.span.end &&
+    (nextBounds?.length ? nextBounds.length === 1 && nextBounds[0].kind === "duration" &&
+      nextBounds[0].sourceRange.start >= link.end && nextBounds[0].sourceRange.end === owner.span.end :
+      secondClocks?.some(c => c.selectedScope === "administration" && c.sourceRange.end === owner.span.end));
+  if (bounded) {
+    ranges.push(ownAmount, firstBound.sourceRange);
+    if (nextBounds?.length) ranges.push(nextBounds[0].sourceRange);
+  }
+  const covered = ownAmount && (priorObject && explicitRoute && events.length && rightEvents.length || bounded) &&
     coordinatedTokensCovered(left.tokens, connective.tokens, right.tokens,
       { start: ownAmount.start, end: owner.span.end }, ranges);
   if (!discharged.length && owner === originalOwner && !covered) return undefined;

@@ -4411,6 +4411,13 @@ function ownsMeasuredCadence(s: HpsgSynsem, amount: TextRange, end: number): boo
     !!temporal.recurrenceRanges?.some(r => amount.end <= r.start && r.end <= end);
 }
 
+function measuredTimeArgument(sign: HpsgSign, amount: TextRange, end: number): boolean {
+  const s = sign.synsem;
+  return independentlyTimedAmount(sign) || ownsMeasuredCadence(s, amount, end) ||
+    !!s.valence.temporal?.durations?.some(d => d.kind === "duration" &&
+      d.sourceRange.start >= amount.end && d.sourceRange.end === end);
+}
+
 /** A fronted measurement can license an adjacent measured command
  * when the selected predicate owns its entire administration. A free
  * guard after a dose cannot supply this evidence. */
@@ -4508,7 +4515,7 @@ function frontedMeasuredGroup(value: HpsgUtterance, start = 0): boolean {
   const head = memberSigns.get(first);
   if (!head || head.synsem !== first.synsem) return false;
   let prior = doseSource(head);
-  if (!prior || !independentlyTimedAmount(head) && !ownsMeasuredCadence(first.synsem, prior, first.sourceRange.end)) return false;
+  if (!prior || !measuredTimeArgument(head, prior, first.sourceRange.end)) return false;
   // The shared duration extends each condition target, while the
   // individual Action still ends at its own selected Event.
   const bounds = first.synsem.valence.temporal?.durations;
@@ -4531,7 +4538,7 @@ function frontedMeasuredGroup(value: HpsgUtterance, start = 0): boolean {
         d.sourceRange.start === shared.start && d.sourceRange.end === shared.end)) return false;
     const amount = doseSource(sign);
     if (!amount || prior.end > link.sourceRange.start || link.sourceRange.end > amount.start ||
-        !(independentlyTimedAmount(sign) || ownsMeasuredCadence(s, amount, item.sourceRange.end))) return false;
+        !measuredTimeArgument(sign, amount, item.sourceRange.end)) return false;
     if (s.head.dose?.actionBinding) {
       if (!frontedConditionScope(scope, item) ||
           !frontedMeasuredCommand(sign, amount, primary, shared && item.sourceRange.end)) return false;
@@ -14846,6 +14853,23 @@ function extendCore(
     changed = true;
   }
   if (!changed) return undefined;
+  // A shared course can complete a provisional Time spanning the other
+  // Clock and its trailing duration. Both recipients must already have
+  // selected their actual Time before the coordinated argument can close.
+  if (distribute && headSide === "left" && edge && adjunct.synsem.head.schedule?.duration &&
+      members[edge].synsem.valence.temporal?.clocks?.length && members[edge - 1].synsem.valence.temporal?.clocks?.length) {
+    const link = value.links.find(l => l.from === edge - 1 && l.to === edge &&
+      !l.implicit && !l.condition && (l.kind === "coordination" || l.kind === "alternative"));
+    const connector = link && connectiveSigns.get(link);
+    if (connector) {
+      const selected = selectCoordinatedAdministrationComplements(memberSigns.get(members[edge - 1])!,
+        memberSigns.get(members[edge])!, connector, context.deps.sourceText);
+      if (selected) {
+        members[edge - 1] = changedMember(members[edge - 1], selected.left);
+        members[edge] = changedMember(members[edge], selected.right);
+      }
+    }
+  }
   if (entirePhrase && (anatomical || eventTargetHasSite)) {
     // Recipient views of one actual Amount retain the same complete authored
     // clause extent. Only their selected clinical restrictions are distributed.
@@ -18430,6 +18454,27 @@ function scalarCadenceAt(starts: ScalarLexicon, start: number): HpsgSign | undef
       scalarFields(rest[0].sign) === ScalarField.Cadence) return cadence;
 }
 
+/** A lexical Clock can already contain the On head. The separate
+ * governor and bare Clock are another derivation of the same argument
+ * only when they agree in value, nominal span and selected relation. */
+function sameGovernedClock(starts: ScalarLexicon, time: HpsgSign): boolean {
+  const at = time.span.start, row = starts[at];
+  if (row?.length !== 2 || scalarFields(time) !== ScalarField.Clock) return false;
+  const intro = row[0].sign === time ? row[1].sign : row[1].sign === time ? row[0].sign : undefined;
+  const head = intro?.synsem.cont.eventSyntax;
+  if (!intro || intro.warnings?.length || intro.span.end !== at + 1 || head?.kind !== "head" || head.heads.length !== 1 ||
+      head.heads[0].argumentRelation !== AdviceRelation.On) return false;
+  const bare = soleGuardLeaf(starts, intro.span.end);
+  if (!bare || bare.warnings?.length || bare.span.end !== time.span.end || scalarFields(bare) !== ScalarField.Clock) return false;
+  const full = time.synsem.valence.temporal!.clocks![0].arguments;
+  const inner = bare.synsem.valence.temporal!.clocks![0].arguments;
+  return full?.length === 1 && inner?.length === 1 && !inner[0].relation &&
+    full[0].relation === head.heads[0].argumentRelation &&
+    full[0].normalized === time.synsem.head.schedule!.timeOfDay![0] &&
+    full[0].normalized === bare.synsem.head.schedule!.timeOfDay![0] &&
+    equalStructuredValues(full[0], { ...inner[0], relation: full[0].relation });
+}
+
 /** Each complete scalar Time has a single selected interpretation.
  * A bare Event and its own nominal are two projections of one anchor. */
 export function selectedTimeDaughter(starts: ScalarLexicon, time: HpsgSign): boolean {
@@ -18443,7 +18488,8 @@ export function selectedTimeDaughter(starts: ScalarLexicon, time: HpsgSign): boo
     return sign?.span.end === time.span.end && syntax?.kind === "nominal" && syntax.nominal.kind === "event" &&
       syntax.nominal.event?.timing === time.synsem.head.schedule!.when![0];
   });
-  return scalarCadenceAt(starts, start) === time || soleGuardLeaf(starts, start) === time &&
+  return scalarCadenceAt(starts, start) === time || sameGovernedClock(starts, time) ||
+    soleGuardLeaf(starts, start) === time &&
     (scalarFields(time) === ScalarField.Cadence || scalarFields(time) === ScalarField.Clock);
 }
 
