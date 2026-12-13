@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { calculateTotalUnits, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
+import { calculateTotalUnits, FhirPeriodUnit, importCanonicalCourse, nextDueDoses, parseSig } from "../src";
 
 const courses = {
   en: [
@@ -29,7 +29,7 @@ it.each(["en", "th"] as const)("retains each measured %s phase and its local cou
     expect([due[0], due[5], due[26]]).toEqual([
       "2026-12-01T08:00:00+00:00", "2026-12-06T07:30:00+00:00", "2026-12-27T08:00:00+00:00"
     ]);
-    expect(calculateTotalUnits({ ...query, dosage: form, durationValue: 35, durationUnit: "d" }))
+    expect(calculateTotalUnits({ ...query, dosage: form, durationValue: 35, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: 66.5, unit: "tab" });
   }
 });
@@ -44,7 +44,7 @@ it("leaves the last maintenance dose open after two independently bounded shorth
     expect(nextDueDoses(form, { ...query, limit: 6 }).slice(3)).toEqual([
       "2026-12-04T21:00:00+00:00", "2026-12-05T21:00:00+00:00", "2026-12-06T08:00:00+00:00"
     ]);
-    expect(calculateTotalUnits({ ...query, dosage: form, durationValue: 10, durationUnit: "d" }))
+    expect(calculateTotalUnits({ ...query, dosage: form, durationValue: 10, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: 21, unit: "tab" });
   }
 });
@@ -70,7 +70,37 @@ it.each([
     const due = nextDueDoses(form, query);
     expect(due).toHaveLength(c.count);
     expect(due[due.length - 1]).toBe(c.last);
-    expect(calculateTotalUnits({ ...query, dosage: form, durationValue: 80, durationUnit: "d" }))
+    expect(calculateTotalUnits({ ...query, dosage: form, durationValue: 80, durationUnit: FhirPeriodUnit.Day }))
       .toMatchObject({ totalUnits: c.totalUnits, unit: c.unit });
+  }
+});
+
+it.each([
+  "Take 1 tablet at 08:00 from week 2 take 2 tablets at 20:00",
+  "Take 1 tablet at 08:00 in week 2 take 2 tablets at 20:00",
+  "กิน 1 เม็ดเวลา 08:00 ในสัปดาห์ที่ 2 กิน 2 เม็ดเวลา 20:00"
+])("starts the second measured clock at the unpunctuated treatment index in %s", source => {
+  const result = parseSig(source);
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 14 };
+  for (const dosage of [result.meta.canonical.course!, structuredClone(result.fhir), structuredClone(result.fhirNext)]) {
+    const { stages } = importCanonicalCourse(dosage);
+    expect(stages.map(s => s.administrations.length)).toEqual([1, 1]);
+    expect(stages.map(s => s.administrations[0].amounts?.[0].quantity?.value)).toEqual([1, 2]);
+    const due = nextDueDoses(dosage, query);
+    expect([due[0], due[6], due[7], due[13]]).toEqual([
+      "2027-01-01T08:00:00+00:00", "2027-01-07T08:00:00+00:00",
+      "2027-01-08T20:00:00+00:00", "2027-01-14T20:00:00+00:00"
+    ]);
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 14, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(21);
+  }
+});
+
+it("keeps the earlier clock active when an overt conjunction adds a later one", () => {
+  const result = parseSig("Take 1 tablet at 08:00 and from week 2 take 2 tablets at 20:00");
+  const query = { orderedAt: "2027-01-01T00:00:00Z", from: "2027-01-01T00:00:00Z", timeZone: "UTC", limit: 9 };
+  for (const dosage of [result.meta.canonical.course!, structuredClone(result.fhir), structuredClone(result.fhirNext)]) {
+    expect(importCanonicalCourse(dosage).stages.map(s => s.administrations.length)).toEqual([2]);
+    expect(nextDueDoses(dosage, query).slice(7)).toEqual(["2027-01-08T08:00:00+00:00", "2027-01-08T20:00:00+00:00"]);
+    expect(calculateTotalUnits({ ...query, dosage, durationValue: 14, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(28);
   }
 });
