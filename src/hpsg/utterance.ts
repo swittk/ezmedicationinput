@@ -13381,6 +13381,11 @@ function clockCrossesWarning(prior: HpsgSynsem, current: HpsgSynsem, clock: Hpsg
 function postposedAdjunctHasLocalTiming(
   prior: HpsgUtteranceMember, adjacent: HpsgUtteranceMember, adjunct: HpsgSign, context: HpsgClauseContext
 ): boolean {
+  // A positive weekday cannot reopen a calendar already filled on a
+  // separately measured recipient. A shared Amount or an unfilled
+  // calendar can still take a common Day.
+  if (adjunct.synsem.head.schedule?.dayOfWeek?.length && scheduledWeekday(prior.synsem) &&
+      separateMeasuredAmounts(prior, adjacent)) return true;
   // The same boundary applies when a trailing Time is combined
   // after the choice rather than inside its administration daughter.
   if (prior.choice && prior.choice.groupId === adjacent.choice?.groupId &&
