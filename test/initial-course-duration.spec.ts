@@ -480,6 +480,14 @@ it.each([
 });
 
 it.each([
+  ["Week 1 take 1 tablet daily for 3 days week 2 take 2 tablets daily", [1, 2, 3, 8, 9, 10], 3, 3, 5, 17, 17],
+  ["Week 1 take 1 tablet daily week 2 take 2 tablets daily for 3 days", [1, 2, 3, 4, 5, 6], 4, 7, 9, 13, 13],
+  ["Week 1 take 1 tablet daily week 2 take 2 tablets daily for 3 days week 3 take 1 tablet daily",
+    [1, 2, 3, 4, 5, 6], 4, 7, 9, 13, 20],
+  ["Week 1 take 1 tablet daily for 3 days week 2 take 2 tablets daily for 3 days week 3 take 1 tablet daily",
+    [1, 2, 3, 8, 9, 10], 3, 3, 5, 9, 16],
+  ["สัปดาห์ที่ 1 กิน 1 เม็ด วันละ 1 ครั้ง เป็นเวลา 3 วัน สัปดาห์ที่ 2 กิน 2 เม็ด วันละ 1 ครั้ง",
+    [1, 2, 3, 8, 9, 10], 3, 3, 5, 17, 17],
   ["Week 1 take 1 tablet daily for 3 days then week 2 take 2 tablets daily", [1, 2, 3, 8, 9, 10], 3, 3, 5, 17, 17],
   ["Week 1 take 1 tablet daily for 3 days, week 2 take 2 tablets daily for 2 days", [1, 2, 3, 8, 9], 3, 3, 5, 7, 7],
   ["Week 1 take 1 tablet daily for 2 days then week 2 take 2 tablets daily", [1, 2, 8, 9, 10, 11], 2, 2, 4, 16, 16],
