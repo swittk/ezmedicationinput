@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+import { importCanonicalCourse, parseSig, toFhirR5Dosages } from "../src";
+
+describe("independent closed Site and Time dependencies", () => {
+  const body = "Instill 1 drop in both eyes at 06:00 or instill 2 drops in both eyes at 08:00 " +
+    "and instill 3 drops in both eyes at 10:00 or instill 4 drops in both eyes at 12:00";
+  const right = "if eye pain, omit the right eye at 08:00";
+  const left = "if irritation, omit the left eye at 12:00";
+  it.each([[right, left], [left, right]])("keeps both actual restrictions without redistributing them", (first, second) => {
+    const parsed = parseSig(body + "; " + first + "; " + second + ".", { locale: "en" });
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const model of [parsed.meta.canonical.course!, importCanonicalCourse(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      importCanonicalCourse(parsed.fhirNext)]) {
+      const rows = model.stages.reduce<typeof model.stages[number]["administrations"]>(
+        (all, stage) => all.concat(stage.administrations), []);
+      expect(rows).toHaveLength(8);
+      expect(rows.some(row => row.choice?.nested)).toBe(true);
+      for (let i = 0; i < rows.length; i += 2) expect(rows[i].choice).toEqual(rows[i + 1].choice);
+      const restricted = rows.filter(row => row.predicate);
+      expect(restricted.map(row => row.target?.coding?.[0].code)).toEqual(["1290032005", "1290031003"]);
+      expect(restricted.map(row => row.schedule?.recurrence?.clocks)).toEqual([["08:00:00"], ["12:00:00"]]);
+      expect(restricted.map(row => row.amounts[0].quantity.value)).toEqual([2, 4]);
+      expect(restricted.map(row => row.predicate)).toEqual([
+        expect.objectContaining({ kind: "not", condition: expect.objectContaining({ kind: "state", name: "eye pain" }) }),
+        expect.objectContaining({ kind: "not", condition: expect.objectContaining({ kind: "state", name: "irritation" }) })
+      ]);
+    }
+  });
+  it("keeps each signed recipient distinct through successive closed scopes", () => {
+    const clocks = ["06:00", "08:00", "10:00", "12:00"];
+    const holds = clocks.map(clock => "if eye pain, omit the right eye at " + clock);
+    const source = [body, ...holds].join("; ") + ".";
+    const parsed = parseSig(source, { locale: "en" });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    expect(parsed.warnings).toEqual([]);
+    for (const model of [parsed.meta.canonical.course!, importCanonicalCourse(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      importCanonicalCourse(parsed.fhirNext)]) {
+      const rows = model.stages.reduce<typeof model.stages[number]["administrations"]>(
+        (all, stage) => all.concat(stage.administrations), []);
+      expect(rows).toHaveLength(8);
+      for (let i = 0; i < clocks.length; i++) {
+        const pair = rows.filter(row => row.schedule?.recurrence?.clocks?.[0] === clocks[i] + ":00");
+        const held = pair.find(row => row.target?.coding?.[0].code === "1290032005");
+        const other = pair.find(row => row.target?.coding?.[0].code === "1290031003");
+        expect(pair).toHaveLength(2);
+        expect(held?.amounts[0].quantity.value).toBe(i + 1);
+        expect(held?.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "eye pain" } });
+        expect(other?.predicate).toBeUndefined();
+        expect(other?.choice).toEqual(held?.choice);
+      }
+      expect(rows.some(row => row.choice?.nested)).toBe(true);
+    }
+  });
+
+  it("keeps the remaining independent hold when an authored clock cannot match", () => {
+    const parsed = parseSig(body + "; " + right.replace("at 08:00", "at 15:00") + "; " + left + ".", { locale: "en" });
+    expect(parsed.warnings.some(warning => warning.includes("Unresolved"))).toBe(true);
+    const members = parsed.meta.canonical.course!.stages.reduce<
+      NonNullable<typeof parsed.meta.canonical.course>["stages"][number]["administrations"]
+    >((all, stage) => all.concat(stage.administrations), []);
+    expect(members.filter(row => row.predicate).map(row => row.schedule?.recurrence?.clocks)).toEqual([["12:00:00"]]);
+  });
+  it("retains a conditioned ancillary action without sharing the medication hold", () => {
+    const parsed = parseSig(body + "; " + right + " and contact the doctor.", { locale: "en" });
+    expect(parsed.warnings).toEqual([]);
+    for (const model of [parsed.meta.canonical.course!, importCanonicalCourse(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      importCanonicalCourse(parsed.fhirNext)]) {
+      const rows = model.stages.reduce<typeof model.stages[number]["administrations"]>(
+        (all, stage) => all.concat(stage.administrations), []);
+      expect(rows).toHaveLength(8);
+      const held = rows.filter(row => row.predicate);
+      expect(held).toHaveLength(1);
+      expect(held[0].target?.coding?.[0].code).toBe("1290032005");
+      expect(held[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      const advice = rows.find(row => !row.predicate && row.text?.includes("If eye pain, contact the doctor"));
+      expect(advice?.syntax?.instructionGraph?.actions.some(action =>
+        action.predicate.semanticClass === "communicate" && action.sourceText === "contact the doctor")).toBe(true);
+      expect(advice?.syntax?.instructionGraph?.relations?.map(edge => edge.kind)).toContain("if");
+    }
+  });
+
+  it("recognizes a fronted predicate and its actual measured recipient incidences", () => {
+    const parsed = parseSig("If eye pain, omit the right eye; " + body + ".", { locale: "en" });
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const model of [parsed.meta.canonical.course!, importCanonicalCourse(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      importCanonicalCourse(parsed.fhirNext)]) {
+      const rows = model.stages.reduce<typeof model.stages[number]["administrations"]>(
+        (all, stage) => all.concat(stage.administrations), []);
+      expect(rows).toHaveLength(8);
+      expect(rows.some(row => row.choice?.nested)).toBe(true);
+      const restricted = rows.filter(row => row.predicate);
+      expect(restricted.map(row => row.schedule?.recurrence?.clocks)).toEqual([
+        ["06:00:00"], ["08:00:00"], ["10:00:00"], ["12:00:00"]
+      ]);
+      for (const row of restricted) {
+        expect(row.target?.coding?.[0].code).toBe("1290032005");
+        expect(row.predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "eye pain" } });
+      }
+    }
+  });
+
+  it("verifies a continued program without splitting later targets that do not match the condition", () => {
+    const source = "Instill 1 drop in both eyes at 06:00 or instill 2 drops in both eyes at 08:00; " +
+      "if eye pain, omit the right eye at 08:00; and instill 3 drops in both eyes at 10:00 or " +
+      "instill 4 drops in both eyes at 12:00.";
+    const parsed = parseSig(source, { locale: "en" });
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    expect(parsed.warnings).toEqual([]);
+    for (const model of [parsed.meta.canonical.course!, importCanonicalCourse(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      importCanonicalCourse(parsed.fhirNext)]) {
+      const rows = model.stages.reduce<typeof model.stages[number]["administrations"]>(
+        (all, stage) => all.concat(stage.administrations), []);
+      expect(rows).toHaveLength(6);
+      const guarded = rows.filter(row => row.predicate);
+      expect(guarded).toHaveLength(1);
+      expect(guarded[0].target?.coding?.[0].code).toBe("1290032005");
+      expect(guarded[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      expect(guarded[0].predicate).toMatchObject({ kind: "not", condition: { kind: "state", name: "eye pain" } });
+      expect(rows.slice(-2).map(row => row.schedule?.recurrence?.clocks)).toEqual([["10:00:00"], ["12:00:00"]]);
+      expect(rows.slice(-2).map(row => row.amounts[0].quantity.value)).toEqual([3, 4]);
+      expect(rows.slice(-2).every(row => !!row.choice)).toBe(true);
+    }
+  });
+
+});
