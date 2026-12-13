@@ -1991,7 +1991,11 @@ function possibleMeasuredRepeatObject(
       count.span.start === parts[start]?.sourceStart) {
     const stop = partIndexAfterAbsoluteSourceEnd(parts, count.span.end, 0, start);
     if (stop !== undefined && (event
-        ? event.authoredPhrase && isLocalRepeatEvent(event) || isRepeatOccurrence(event) || repeatAccompaniment(event)
+        ? event.authoredPhrase && isLocalRepeatEvent(event) || isRepeatOccurrence(event) || repeatAccompaniment(event) ||
+          // A lexical cadence can already precede the local Event.
+          // Its own unit never resolves the preceding bare number.
+          isCadenceArgument(event) && event.span?.start === parts[stop]?.sourceStart &&
+            frame.args.some(isIndicatedRepeatEvent)
         : stop === start + 1 && closedCadenceNominalEnd({ tokens: parts, options }, stop) !== undefined)) {
       const number = repeatNumeral(parts, start, stop, options);
       if (number) return { role: AdviceArgumentRole.Amount, text: count.text,
@@ -2014,16 +2018,18 @@ function possibleMeasuredRepeatObject(
           span: rangeFor(parts, start, start + 1, 0), quantity: { value: number.value } };
     }
   }
-  // A single Object can later receive a predicate or a modal time
-  // daughter. Preserve its own measure before that scope is decided.
-  if (frame.args.length !== 1 && !(frame.args.length === 2 &&
-      (isElapsedRepeatReference(frame.args[1]) || isLocalRepeatEvent(frame.args[1])))) return;
+  // The selected Object owns its embedded measure regardless of
+  // how many temporal daughters have already joined this action.
+  // A following adjunct is outside the nominal's source range.
   const object = frame.args[0];
+  if (!object || object.role !== AdviceArgumentRole.Object) return;
   // A registered measure immediately before an indication can close a
   // dependent Repeat. Record its complete Amount for review. Without that
   // adjunct the coextensive Dose remains an independent reading.
   if (options?.instructionConceptMap && object.coding && object.span &&
-      object.role === AdviceArgumentRole.Object && object.span.start === parts[start]?.sourceStart) {
+      object.span.start === parts[start]?.sourceStart) {
+    if (frame.args.length !== 1 && !(frame.args.length === 2 &&
+        (isElapsedRepeatReference(frame.args[1]) || isLocalRepeatEvent(frame.args[1])))) return;
     const end = partIndexAfterAbsoluteSourceEnd(parts, object.span.end, 0, start);
     // A selected local Event can intervene between the nominal
     // and the indication. It does not extend the measure itself.
@@ -2242,7 +2248,9 @@ function repeatTimingComplement(
   if (end === first || end === limit || ACTION_COORDINATION_CONNECTORS.has(key(parts[first])) ||
       ACTION_COORDINATION_CONNECTORS.has(key(parts[end - 1]))) return;
   if (registered !== end) {
-    const times = timeArgumentsFromParts(parts, first, end, input, 0, relation, end, options, false, true);
+    // A governed Event is a nominal argument of Repeat. Select its
+    // complete registered meaning as for a chart-attached Event.
+    const times = timeArgumentsFromParts(parts, first, end, input, 0, relation, end, options, true, true);
     if (times?.length && times.every(isIndicatedRepeatEvent)) return { end, args: times };
   }
   if (relation !== AdviceRelation.With) return;
