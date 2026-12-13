@@ -571,10 +571,30 @@ function mergeInstructionActions(
   return result.sort((a, b) => a.span.start - b.span.start);
 }
 
+/** An uncoded lexical remainder may be the end of an Object already
+ * selected by the other daughter. A separate occurrence has its own range. */
+function selectedObjectTail(
+  row: HpsgInstructionFeature, actions: readonly AdviceFrame[]
+): boolean {
+  if (row.coding || row.i18n || row.frames?.length !== 0 || row.attachment !== "administration" ||
+      row.evidence?.length !== 1) return false;
+  const source = row.evidence[0];
+  if (source.lexicalCategory !== "instruction" || source.spans.length !== 1) return false;
+  const tail = source.spans[0];
+  if (tail.start >= tail.end) return false;
+  for (const action of actions) for (const arg of action.args) {
+    if (arg.role === AdviceArgumentRole.Object && arg.span &&
+        arg.span.start < tail.start && arg.span.end === tail.end &&
+        action.span.start < arg.span.start && arg.span.end <= action.span.end) return true;
+  }
+  return false;
+}
+
 function mergeInstructions(
   left: HpsgInstructionFeature[] | undefined,
   right: HpsgInstructionFeature[] | undefined,
-  consumed?: ReadonlySet<HpsgInstructionFeature>
+  consumed?: ReadonlySet<HpsgInstructionFeature>,
+  actions?: readonly AdviceFrame[]
 ): HpsgInstructionFeature[] | undefined {
   const leftLength = left?.length ?? 0;
   const rightLength = right?.length ?? 0;
@@ -585,7 +605,7 @@ function mergeInstructions(
   let unlocated: HpsgInstructionFeature | null | undefined;
   for (let index = 0; index < leftLength + rightLength; index++) {
     const instruction = index < leftLength ? left![index] : right![index - leftLength];
-    if (consumed?.has(instruction)) continue;
+    if (consumed?.has(instruction) || (actions?.length && selectedObjectTail(instruction, actions))) continue;
     if (leftLength + rightLength === 1) return [instruction];
     const frames = instruction.frames;
     if (!frames?.length) {
@@ -7149,7 +7169,9 @@ export function unifySynsem(
     : right.valence.temporal?.durations;
   if (!selectedActionEventsCompatible(instructionActions, eventSelections, dose, method, durationDaughters,
       split !== undefined, context.sourceTokens)) return undefined;
-  const mergedInstructions = mergeInstructions(left.valence.instructions, right.valence.instructions, manners?.consumed);
+  const mergedInstructions = mergeInstructions(
+    left.valence.instructions, right.valence.instructions, manners?.consumed, instructionActions
+  );
   const materialReferences = instructionActions?.length &&
       left.valence.instructionActions?.length && right.valence.instructionActions?.length
     ? composeMaterialReferenceInstructions(left, right, instructionActions, mergedInstructions, context,
