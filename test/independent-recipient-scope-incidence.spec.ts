@@ -53,6 +53,32 @@ describe("independent closed Site and Time dependencies", () => {
     }
   });
 
+  it.each([false, true])("requires both conditions when two holds select one position (%s)", reverse => {
+    const holds = [right, "if irritation, omit the right eye at 08:00"];
+    if (reverse) holds.reverse();
+    const parsed = parseSig([body, ...holds].join("; ") + ".", { locale: "en" });
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.meta.leftoverText).toBeFalsy();
+    for (const model of [parsed.meta.canonical.course!, importCanonicalCourse(toFhirR5Dosages(parsed.fhir, parsed.course)),
+      importCanonicalCourse(parsed.fhirNext)]) {
+      const rows = model.stages.reduce<typeof model.stages[number]["administrations"]>(
+        (all, stage) => all.concat(stage.administrations), []);
+      const guarded = rows.filter(row => row.predicate);
+      expect(rows).toHaveLength(8);
+      expect(guarded).toHaveLength(1);
+      const selected = guarded[0];
+      expect(selected.target?.coding?.[0].code).toBe("1290032005");
+      expect(selected.amounts[0].quantity.value).toBe(2);
+      expect(selected.schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      expect(selected.predicate).toMatchObject({
+        kind: "all",
+        conditions: expect.arrayContaining(["eye pain", "irritation"].map(name =>
+          expect.objectContaining({ kind: "not", condition: expect.objectContaining({ kind: "state", name }) })))
+      });
+      expect(selected.predicate?.kind === "all" && selected.predicate.conditions.length).toBe(2);
+    }
+  });
+
   it("keeps the remaining independent hold when an authored clock cannot match", () => {
     const parsed = parseSig(body + "; " + right.replace("at 08:00", "at 15:00") + "; " + left + ".", { locale: "en" });
     expect(parsed.warnings.some(warning => warning.includes("Unresolved"))).toBe(true);

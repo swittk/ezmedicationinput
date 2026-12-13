@@ -24,6 +24,7 @@ import {
 import { combineSignFeatureStructures, signFeatureStructure, synsemFeatureStructure } from "../src/hpsg/feature-structure";
 import { selectHpsgConstruction } from "../src/hpsg/constructions";
 import { emptySynsem, lexicalSign } from "../src/hpsg/signature";
+import type { HpsgType } from "../src/hpsg/signature";
 import { combineSigns } from "../src/hpsg/unification";
 import { tokenize, parseClauseState, parseClauseSign } from "../src/parser";
 import * as nativeParser from "../src/parser";
@@ -1146,6 +1147,7 @@ it.each([
     expect(parsed.meta.canonical.course).toEqual(expected.meta.canonical.course);
     expect(admissions.length).toBeGreaterThan(0);
     expect(admissions).toEqual(native);
+    expect(parsed).toEqual(expected);
     if (chart) expect(admissions.every(Boolean)).toBe(true);
   } finally {
     spy.mockRestore();
@@ -1175,6 +1177,45 @@ it("preserves utterance admission with an unused configured route", () => {
     expect(admissions).toBeGreaterThan(0);
   } finally {
     spy.mockRestore();
+  }
+});
+
+it("does not reopen closed scope competition for unreachable registered productions", () => {
+  const source = "Instill 1 drop in both eyes at 06:00 or instill 2 drops in both eyes at 08:00 " +
+    "and instill 3 drops in both eyes at 10:00 or instill 4 drops in both eyes at 12:00; " +
+    "if eye pain, omit the right eye at 08:00; if irritation, omit the right eye at 08:00.";
+  const expected = parsePublicSig(source, { locale: "en" });
+  expect(expected.warnings).toEqual([]);
+  const original = chartParser.parseHpsgChart;
+  const unused = "test.unreachable.scope.daughter" as HpsgType;
+  HPSG_TYPE_SYSTEM.addType({ name: unused, parents: ["word-sign"] });
+  const combine = vi.fn(() => undefined);
+  const chart = vi.spyOn(chartParser, "parseHpsgChart").mockImplementation(
+    (context, grammar, options, closure, ranks) => original(context, { ...grammar,
+      phraseRules: [...grammar.phraseRules, { id: "test.unreachable.scope.rule", left: unused, right: "word-sign", combine }]
+    }, options, closure, ranks));
+  try {
+    expect(parsePublicSig(source, { locale: "en" })).toEqual(expected);
+    expect(combine).not.toHaveBeenCalled();
+  } finally {
+    chart.mockRestore();
+  }
+});
+
+it("still supplies adjacent native daughters to a reachable registered production", () => {
+  const source = "Instill 1 drop in both eyes at 06:00 or instill 2 drops in both eyes at 08:00; " +
+    "if eye pain, omit the right eye at 08:00.";
+  const original = chartParser.parseHpsgChart;
+  const combine = vi.fn(() => undefined);
+  const chart = vi.spyOn(chartParser, "parseHpsgChart").mockImplementation(
+    (context, grammar, options, closure, ranks) => original(context, { ...grammar,
+      phraseRules: [...grammar.phraseRules, { id: "test.reachable.scope.rule", left: "dose-sign", right: "site-sign", combine }]
+    }, options, closure, ranks));
+  try {
+    expect(parsePublicSig(source, { locale: "en" }).fhir.length).toBeGreaterThan(0);
+    expect(combine).toHaveBeenCalled();
+  } finally {
+    chart.mockRestore();
   }
 });
 
