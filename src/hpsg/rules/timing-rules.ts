@@ -2510,7 +2510,9 @@ const COMPACT_DURATION = new RegExp(stockLetterClass(String.raw`^[x*]([0-9]+(?:\
 
 /** A numbered day can locate a procedure or bound its own course.
  * A sequence of measured commands also licenses bare juxtaposition. */
-function measuredPeriodSeries(context: HpsgClauseContext, series: readonly OrdinalPeriodStageHeader[]): boolean {
+function measuredPeriodSeries(context: HpsgClauseContext, series: readonly OrdinalPeriodStageHeader[]): "independent" | "measured" | undefined {
+  if (!series.length) return;
+  let independent = true;
   for (let i = 0; i < series.length; i++) {
     const stage = series[i], next = series[i + 1];
     const head = context.tokens[stage.tokenEnd];
@@ -2518,30 +2520,43 @@ function measuredPeriodSeries(context: HpsgClauseContext, series: readonly Ordin
     if (!action?.dose || action.attachmentClass !== "administration" ||
         action.frame.span.start !== head.sourceStart || action.frame.polarity === AdvicePolarity.Negate ||
         action.frame.args.some(arg => arg.role === AdviceArgumentRole.Duration ||
-          next && arg.role === AdviceArgumentRole.Object && arg.span && arg.span.end > next.start)) return false;
+          next && arg.role === AdviceArgumentRole.Object && arg.span && arg.span.end > next.start)) return;
+    const end = next?.tokenStart ?? context.tokens.length;
+    if (independent && !closedPeriodCadence(context, action, stage.tokenEnd, end)) independent = false;
     // An alternative separates two readings. A stated course competes
     // with the duration inferred by the period construction.
-    for (let at = stage.tokenEnd, end = next?.tokenStart ?? context.tokens.length; at < end; at++) {
+    for (let at = stage.tokenEnd; at < end; at++) {
       const word = normalizeTokenLower(context.tokens[at]);
       if (coordinationConnectorKind(word) === "disjunction" ||
-          DURATION_LEAD_TOKENS.has(word) && durationNominalAt(context.tokens, at, end)) return false;
+          DURATION_LEAD_TOKENS.has(word) && durationNominalAt(context.tokens, at, end)) return;
     }
   }
-  return series.length > 0;
+  return independent ? "independent" : "measured";
+}
+
+/** The overt Method selects an adjacent Amount, then a single
+ * complete cadence fills the remaining period. No modifier can
+ * still be waiting for a recipient outside this boundary. */
+function closedPeriodCadence(context: HpsgClauseContext, action: ActionValenceSelection, at: number, end: number): boolean {
+  const amount = action.dose?.actionBinding?.argument.span, tokens = context.tokens;
+  if (!amount || tokens[at + 1]?.sourceStart !== amount.start) return false;
+  let next = at + 1;
+  while (next < end && tokens[next].sourceEnd <= amount.end) next++;
+  return next < end && tokens[next - 1].sourceEnd === amount.end && closedCadenceNominalEnd(context, next) === end;
 }
 
 function inPeriodSeries(context: HpsgClauseContext, start: number): boolean {
   const cache = context.clinicalCache;
   if (!cache.periodSeries) {
     const series = ordinalPeriodStageSequence(context.tokens);
-    const measured = measuredPeriodSeries(context, series);
+    const kind = measuredPeriodSeries(context, series);
     const starts = new Set<number>();
     // Weekly labels also select schedules without an overt measured
     // verb. These still require the existing connector construction.
-    if (measured || series[0]?.unit === FhirPeriodUnit.Week) {
+    if (kind || series[0]?.unit === FhirPeriodUnit.Week) {
       for (const stage of series) starts.add(stage.tokenStart);
     }
-    cache.periodSeries = { starts, measured };
+    cache.periodSeries = { starts, kind };
   }
   return cache.periodSeries.starts.has(start);
 }

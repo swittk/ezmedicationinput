@@ -4360,7 +4360,7 @@ function indexedAdministrationPair(first: HpsgSign, second: HpsgSign, context: H
   const previous = first.synsem.valence.temporal?.periodHeader;
   const following = second.synsem.valence.temporal?.periodHeader;
   const series = context.clinicalCache.periodSeries;
-  const index = previous && following && series?.measured && series.starts.has(second.span.start) &&
+  const index = previous && following && series?.kind && series.starts.has(second.span.start) &&
     following.unit === previous.unit && !previous.openEnded && following.ordinal === previous.ordinal + 1 &&
     previous.sourceRange.start === sourceRange(first).start && following.sourceRange.start === sourceRange(second).start
     ? following.sourceRange : frontedTreatmentIndex(second);
@@ -5345,6 +5345,12 @@ function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext)
         coordinatedPreparation(left) === 1)) return true;
   const a = left.synsem.cont.utterance?.members[left.synsem.cont.utterance.members.length - 1], b = right.synsem.cont.utterance?.members[0];
   const first = a ? memberSigns.get(a)! : left, second = b ? memberSigns.get(b)! : right;
+  const series = context.clinicalCache.periodSeries;
+  // Within a series of self-contained administrations, extend the
+  // prefix by one complete period. Other bracketings repeat the same
+  // joins and can attach the final cadence through the whole prefix.
+  if (series?.kind === "independent" && first.synsem.valence.temporal?.periodHeader && second.synsem.valence.temporal?.periodHeader &&
+      (left.span.start !== 0 || b || right.span.end !== context.limit && !series.starts.has(right.span.end))) return false;
   const from = doseSource(first), to = doseSource(second);
   if (!from || !to) {
     if (!independentlyTimedRecipient(first) || !independentlyTimedRecipient(second)) return false;
