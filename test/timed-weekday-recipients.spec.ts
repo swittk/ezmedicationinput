@@ -33,3 +33,20 @@ it.each([
       expect(calculateTotalUnits({ dosage, ...week }).totalUnits).toBe((am + hs) * 7 - excluded.length * held);
     }
   });
+
+it.each([
+  ["at 19:00 on Friday", 4, 4],
+  ["2 tablets at 19:00 on Friday", 8, 12],
+  ["take 2 tablets at 19:00 on Friday", 8, 12]
+] as const)("selects Friday with Wednesday only when Friday borrows its amount in %s", (friday, count, total) => {
+  const parsed = parseSig("Take 1 tablet at 08:00 on Monday or 2 tablets at 12:00 on Wednesday and " + friday + ".");
+  const dosage = JSON.parse(JSON.stringify(parsed.fhirNext));
+  const rows = importCanonicalCourse(dosage).stages[0].administrations;
+  expect(rows).toHaveLength(3);
+  expect(rows.slice(0, 2).map(row => {
+    const { groupId, branchId } = row.choice!;
+    const options = { ...week, durationValue: 28, alternativeChoices: { [groupId]: branchId } };
+    const due = nextDueDosesDetailed(dosage, { ...options, limit: 12 }).filter(d => d.time < "2027-02-01");
+    return [due.length, calculateTotalUnits({ ...options, dosage }).totalUnits];
+  })).toEqual([[count, total], [8, 16]]);
+});
