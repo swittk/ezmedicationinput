@@ -42,7 +42,7 @@ import {
   realizeTimeArgument,
   stockConditionalActionWording, stockProhibitionWording,
   conditionWordingCoversTime, extendsInstructionWording,
-  qualifiedPointSource, selectedConditionTimeWording,
+  qualifiedPointSource, qualifiedPointWording, selectedConditionTimeWording,
   realizeDurationArgument,
   realizeMedicationMeasurement, measurementComparisonSuffix, usesStockMeasurementComparison,
   localizedWeekdayArgument,
@@ -2255,7 +2255,13 @@ export function translatedArgument(arg: AdviceArgument, locale: string, timeRela
   }
   if (arg.role === AdviceArgumentRole.Time && arg.normalized) {
     const localized = localizedTimeArgument(arg.normalized, locale);
-    if (localized) return localized;
+    if (localized) {
+      const qualified = qualifiedPointWording(arg, arg.text, timeRelation);
+      const supplied = localizedValue(arg.i18n, locale);
+      if (qualified) return supplied && supplied !== localized
+        ? qualifiedPointSource(arg, supplied, locale) ?? supplied : qualified;
+      return localized;
+    }
   }
   const direct = localizedValue(arg.i18n, locale);
   if (direct) return direct;
@@ -2576,7 +2582,7 @@ function sameTimeConstraint(left: AdviceArgument, right: AdviceArgument, inherit
 function realizeAction(
   frame: AdviceFrame, locale: string, roundtripSafe = false,
   coverage?: { singleScheduledEvent: boolean }, clause?: CanonicalSigClause, useAdviceWording = true,
-  trailingPreparations?: string[]
+  trailingPreparations?: string[], stopPhrases?: string[]
 ): string {
   const registeredWording = useAdviceWording && hasRegisteredAdviceWording(locale);
   const advice = useAdviceWording ? getAdviceLocaleAdapter(locale) : getDefaultAdviceLocaleAdapter(locale);
@@ -2823,6 +2829,10 @@ function realizeAction(
       if (trailingPreparations && !registeredWording && adjunct.role === AdviceArgumentRole.Activity &&
           !adjunct.quantity && (adjunct.relation === AdviceRelation.Before || adjunct.relation === AdviceRelation.After))
         (preparationPhrases ??= []).push(temporalPhrase);
+      // An Until result limits the whole administration. Let the composer
+      // finish its route and regimen before placing that selected condition.
+      else if (stopPhrases && adjunct.role === AdviceArgumentRole.Result && adjunct.relation === AdviceRelation.Until)
+        stopPhrases.push(temporalPhrase);
       else temporalPhrases.push(temporalPhrase);
       if (coverage && clause && timeArgumentCoversSingleScheduledEvent(frame, adjunct, clause))
         coverage.singleScheduledEvent = true;
@@ -2841,6 +2851,11 @@ function realizeAction(
   const purpose = firstArguments[AdviceArgumentRole.Free];
   if (purpose && relationHasSemanticClass(purpose.relation, "purpose"))
     complete += localeRealizationProfile(locale).quantitySeparator + purpose.text;
+  else if (purpose && negated && !purpose.relation && purpose.span?.end === frame.span.end &&
+      (amountArgument?.quantity || firstArguments[AdviceArgumentRole.Theme])) {
+    // A local need qualifier remains part of the prohibition in every locale.
+    complete += localeRealizationProfile(locale).quantitySeparator + argumentText(purpose);
+  }
   if (!negated) complete = adapter.applyPositiveModality(complete, frame, input.modalityText);
   if (retainedMeasuredSource)
     complete = (adapter.withAuthoredDirections ?? getInstructionActionLocaleAdapter("en").withAuthoredDirections!)(complete, retainedMeasuredSource);
@@ -2901,7 +2916,7 @@ export function realizeRichPrimaryWithCanonicalDose(
   coverage?: { singleScheduledEvent: boolean },
   amountOwner: PrimaryDoseAmountOwner | null | undefined =
     clause.instructionGraph ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) : undefined,
-  trailingPreparations?: string[]
+  trailingPreparations?: string[], stopPhrases?: string[]
 ): string {
   const sourceFrame = frame;
   const sourceAmount = amountOwner?.action === sourceFrame ? amountOwner.argument : undefined;
@@ -2950,11 +2965,11 @@ export function realizeRichPrimaryWithCanonicalDose(
   const dose = clause.dose;
   if (!dose || frame.args.some(arg =>
     arg.role === AdviceArgumentRole.Amount && arg.quantity) ||
-    (dose.value === undefined && !dose.range)) return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations);
+    (dose.value === undefined && !dose.range)) return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations, stopPhrases);
   // A preceding preparation already supplies the unchanged amount. Add the
   // live dose only when no independently rendered owner still supplies it.
   if (amountOwner && amountOwner.action !== sourceFrame)
-    return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations);
+    return realizeAction(frame, locale, false, coverage, clause, true, trailingPreparations, stopPhrases);
   const { value, range, unit, comparator } = dose;
   return realizeAction({
     ...frame, sourceText: "",
@@ -2962,7 +2977,7 @@ export function realizeRichPrimaryWithCanonicalDose(
       role: AdviceArgumentRole.Amount,
       text: "", quantity: { value, range, unit, comparator }
     }, ...frame.args.filter(arg => arg.role !== AdviceArgumentRole.Amount)]
-  }, locale, false, coverage, clause, true, trailingPreparations);
+  }, locale, false, coverage, clause, true, trailingPreparations, stopPhrases);
 }
 
 function conditionRelationBody(text: string, kind: AdviceRelation): string | undefined {
@@ -3626,7 +3641,9 @@ export function measuredConditionActivityAnchor(timing: AdviceArgument, locale: 
       ? localizedTimeArgument(timing.normalized, locale) : undefined);
   if (selected !== undefined) return { text: selected, retained: false };
   const source = timing.text || translatedArgumentConcept(timing, locale);
-  const activity = instructionConceptDefinitionForWording(source, timing.coding);
+  const activity = !source && !timing.coding && timing.conceptId
+    ? getMedicationInstructionConcept(timing.conceptId)
+    : instructionConceptDefinitionForWording(source, timing.coding);
   if (activity?.role === AdviceArgumentRole.Activity) {
     const label = localizedValue(activity.i18n, locale) ??
       (baseLanguageTag(locale) === "en" ? activity.display : undefined);
@@ -3817,7 +3834,8 @@ function inlineConditionRelationCoversArgument(
   if (relation.text?.trim()) return conditionRelationBody(relation.text, kind) === argument.text.trim();
   const condition = relation.condition;
   return argument.role === AdviceArgumentRole.Condition && condition !== undefined &&
-    !("operator" in condition) && !condition.measurement && !condition.aspect &&
+    // The selected edge can add an aspect to that same finding.
+    !("operator" in condition) && !condition.measurement &&
     inlineConditionLeafAgrees(argument, condition, kind);
 }
 
@@ -5427,7 +5445,7 @@ function realizeInstructionGraphInternal(
         ? !instructionConditionHasAspect(condition)
         : !relation.text?.trim() && !condition.text.trim() &&
           (codedInstructionConditionDefinition(condition) || sharedConditionDisplay(condition) ||
-            localizedValue(condition.i18n, locale)?.trim()));
+            conditionDisplayTranslation(condition, locale) || localizedValue(condition.i18n, locale)?.trim()));
       // A source span alone cannot prove a comparison, named finding or
       // separate Time. Multi-action rows retain the targeted relation path.
       const needsGuard = measured || relation.conditionTiming || coded ||

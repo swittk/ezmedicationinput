@@ -5,7 +5,7 @@ import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical
 import { boundaryContextCoding, boundaryEventWording, sourceOnlyAdministrationText, hasSeparateMemberDirections, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { measureUnitTranslation, registeredMethodManner, methodDisplayWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
-import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
+import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
 import { selectPreferredSiteCoding } from "./body-site-spatial";
 import { qualifiedBodySiteDisplay, resolveBodySiteSpatialTargetText } from "./body-site-target";
 import { adviceUsesStockWording } from "./canonical/dosage-agreement";
@@ -295,6 +295,10 @@ function untranslatedArgument(
         locale, "concept", argument.i18n, sourceLocale);
     return false;
   }
+  if (conditionTiming && argument.role === "time") {
+    const retained = qualifiedPointSource(argument, translatedArgument(argument, locale, timeRelation), locale);
+    if (retained) return untranslatedWording({ text: retained }, locale, "concept", undefined, sourceLocale);
+  }
   if (suppliedTranslation(locale, undefined, argument.i18n)) return false;
   if (completeTimeArgumentWordingCovered(argument, locale, timeRelation)) return false;
   const definition = argument.conceptId ? getMedicationInstructionConcept(argument.conceptId) : undefined;
@@ -403,7 +407,11 @@ function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: s
       missingOffsetUnit(boundary.displacementRange?.high)) return true;
   const coding = boundaryContextCoding(boundary, locale);
   const { context: event, whole } = boundaryEventWording(boundary, coding, locale);
-  if (whole && boundary.displacement?.value === undefined && !boundary.displacementRange) return false;
+  if (whole && boundary.displacement?.value === undefined && !boundary.displacementRange) {
+    // A whole label can be the raw description of this occurrence. A
+    // translation of just its event does not cover that description.
+    return !suppliedTranslation(locale, boundary.provenance?._text as FhirR6PrimitiveElement | undefined);
+  }
   const display = !boundary.contextCode?.text && coding?.display?.trim();
   const context = display && !instructionConceptDefinitionForWording(display, coding) &&
       !suppliedTranslation(locale, coding?._display, coding?.i18n)

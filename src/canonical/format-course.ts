@@ -1904,7 +1904,7 @@ function formatStageScope(
       (index > 0 || !isPreviousPhaseAnchor(step.start?.anchor))) {
     const quantity = step.start ? treatmentStepOffsetQuantity(step.start)
       : startDays === undefined ? inheritedStart : { value: startDays, unit: "d" };
-    const point = treatmentBoundaryRangeText(step.start, words, cycleStart) ??
+    const point = treatmentBoundaryRangeText(step.start, words, cycleStart, boundaryLocale) ??
       courseBoundaryPoint(quantity, startAnchor ?? previous?.end?.anchor, words, cycleStart, boundaryLocale) ??
       boundaryEventText(step.start, words, cycleStart, environment.locale ?? environment.localization?.locale);
     if (point) {
@@ -1916,7 +1916,7 @@ function formatStageScope(
   // independent description still belongs to that same nominal point.
   if (datedEnd && step.end) {
     const locale = environment.locale ?? environment.localization?.locale;
-    closingPoint = treatmentBoundaryRangeText(step.end, words, cycleStart) ??
+    closingPoint = treatmentBoundaryRangeText(step.end, words, cycleStart, boundaryLocale) ??
       courseBoundaryPoint(treatmentStepOffsetQuantity(step.end), step.end.anchor, words, cycleStart, boundaryLocale) ??
       boundaryEventText(step.end, words, cycleStart, locale);
     const limit = closingPoint ? words.upTo(closingPoint)

@@ -31,6 +31,7 @@ import {
   AS_NEEDED_LEAD_PHRASES,
   DURATION_LEAD_TOKENS,
   DURATION_ARGUMENT_LEAD_TOKENS,
+  EVENT_PREPOSITIONS,
   INSTRUCTION_START_WORDS,
   MAXIMUM_COUNT_LEAD_TOKENS,
   PRN_BREAKING_COORDINATORS,
@@ -55,6 +56,7 @@ import {
   coordinationConnectorKind
 } from "../lexical-classes";
 import { isMedicationAdministrationMethod } from "../method-lexicon";
+import { eventTimingExpressionAt, isMedicationDoseSlotNominal } from "../../event-timing-expression";
 import { timedMedicationActivityAt } from "../../instruction-action-parser";
 import { ACTION_SEQUENCE_MARKERS } from "../../relation-terminology";
 import {
@@ -72,14 +74,27 @@ import {
   tokensAvailable
 } from "../rule-context";
 import { HpsgLexicalRule, HpsgSign, lexicalSign } from "../signature";
-import { durationNominalAt, isScheduleLead, followingCourseDurationHeaderAt } from "./timing-rules";
+import { durationNominalAt, eventTimingPhraseRule, isScheduleLead, followingCourseDurationHeaderAt } from "./timing-rules";
 import { productRouteHint } from "./product-route";
 import { routeLexicalRule } from "./core-rules";
+
+/** In a purpose, an event can modify a dose noun as well as an Activity.
+ * Require the entire registered event and its dose head. A daypart alone
+ * cannot license this reading. */
+function medicationPurposeNominalAt(context: HpsgClauseContext, start: number) {
+  const activity = timedMedicationActivityAt(context, start);
+  if (activity) return activity;
+  const event = eventTimingExpressionAt(context.tokens, start, context.state.consumed);
+  const slot = event && tokensAvailable(context, start, event.length + 1);
+  if (!slot || !isMedicationDoseSlotNominal(slot.map(normalizeTokenLower), context.options)) return;
+  const end = start + slot.length;
+  return { headEnd: end, end };
+}
 
 /** A medication Activity can carry a time inside a purpose nominal.
  * Keep the actual dose and independent schedule outside that nominal. */
 export function timedPurposeEnd(context: HpsgClauseContext, start: number): number | undefined {
-  const noun = timedMedicationActivityAt(context, start + 1);
+  const noun = medicationPurposeNominalAt(context, start + 1);
   if (!noun || !tokensAvailable(context, start, noun.headEnd - start) ||
       startsDoseComplement(context, noun.headEnd)) return;
   const reason = context.tokens.slice(start + 1, noun.headEnd);
@@ -103,8 +118,17 @@ export function qualifiedNeedAt(context: HpsgClauseContext, start: number): bool
   }
   if (!quantityTokenAvailable(context, cursor) || normalizeTokenLower(context.tokens[cursor]) !== AdviceRelation.For ||
       !hasPrecedingMedicationAmount(context, start)) return false;
-  const nominal = timedMedicationActivityAt(context, cursor + 1);
+  const nominal = medicationPurposeNominalAt(context, cursor + 1);
   if (nominal) return !startsDoseComplement(context, nominal.headEnd);
+  // The indication may contain a postposed event. Its admitted PRN sign
+  // then owns the whole complement, including the apparent schedule tail.
+  const options = context.options;
+  if ((options?.prnReasonMap || options?.symptomMap || options?.prnReasonSelections) &&
+      prnAt(context, start).some(sign => {
+        const request = sign.synsem.valence.prn?.lookupRequest;
+        return !!request && (isKnownPrnReasonText(context, request.text) ||
+          !!matchPrnReasonSelection(options.prnReasonSelections, request));
+      })) return true;
   return !!durationNominalAt(context.tokens, cursor, context.limit) ||
     cursor + 2 < context.limit && !!EVENT_TIMING_TOKENS[normalizeTokenLower(context.tokens[cursor + 1])] &&
       quantityTokenAvailable(context, cursor + 2) &&
@@ -964,7 +988,7 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
     if (cursor === modifierEnd && quantityTokenAvailable(context, cursor) &&
         normalizeTokenLower(context.tokens[cursor]) === AdviceRelation.For &&
         hasPrecedingMedicationAmount(context, cursor)) {
-      const nominal = timedMedicationActivityAt(context, cursor + 1);
+      const nominal = medicationPurposeNominalAt(context, cursor + 1);
       if (durationNominalAt(context.tokens, cursor, context.limit)) closedNeed = true;
       else if (nominal && !startsDoseComplement(context, nominal.headEnd)) {
         selectedReasonEnd = selectedPrnReasonEnd(context, [], cursor + 1, nominal.headEnd) ?? -1;
@@ -1005,6 +1029,17 @@ function createPrnLexicalRule(requireConditionalOwner = true): HpsgLexicalRule<H
       const candidate = context.tokens[cursor];
       if (!candidate || context.state.consumed.has(candidate.index)) {
         break;
+      }
+      // Keep a preposition with its complete administration event. Only
+      // a selected indication spanning that event can take precedence.
+      if (reasonTokens.length && cursor >= selectedReasonEnd && EVENT_PREPOSITIONS.has(normalizeTokenLower(candidate))) {
+        const event = eventTimingPhraseRule().match(context, cursor).find(sign =>
+          sign.synsem.head.schedule?.when?.length && sign.synsem.head.schedule.attachmentClass !== "procedure");
+        if (event) {
+          const end = cursor + event.tokens.length;
+          if (selectedPrnReasonEnd(context, reasonTokens, cursor, end) !== end) break;
+          selectedReasonEnd = end;
+        }
       }
       // A complete PRN modifier can precede its cadence without an
       // indication. An explicit reason introducer still selects its noun.

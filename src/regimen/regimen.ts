@@ -1095,9 +1095,27 @@ function inheritSequentialPhases(
         // same eligible donor anchors serve explicit reference and ellipsis.
         const hasLocalAnchor = Boolean(schedule.clockWindow || schedule.eventWindow || schedule.activityTiming?.length ||
           schedule.when?.length || schedule.timeOfDay?.length || schedule.eventAlternatives?.length);
-        const anchors = !hasLocalAnchor && matchesSuccessorCadence &&
+        // An explicit reference supplies the positions to which a local
+        // exception applies. Resolve on a copy before checking the cadence
+        // of the surviving positions. Split alternatives have their own
+        // per-branch allocation during phase expansion.
+        let retained: CanonicalScheduleExpr | undefined;
+        if (inheritsReference && !hasLocalAnchor && schedule.timingReference === "previous" &&
+            clause.clinicalAdjuncts?.conditionTarget?.localException && !split && !eventAlternatives?.length &&
+            !shared?.clockWindow && !shared?.eventWindow && !shared?.activityTiming?.length &&
+            schedule.frequency === undefined && schedule.frequencyMax === undefined && (eventTiming || donorTimes?.length)) {
+          const proposed = { ...clause, clinicalAdjuncts: { ...clause.clinicalAdjuncts },
+            schedule: { ...schedule, ...eventTiming, timeOfDay: donorTimes } };
+          const remaining = remainingDosePositions(proposed, [{ primaryClause: proposed }])?.[0];
+          if (remaining && (matchesSuccessorCadence ||
+              (remaining.timeOfDay?.length ?? 0) + (remaining.when?.length ?? 0) === 1)) {
+            retained = remaining;
+            delete clause.clinicalAdjuncts.conditionTarget;
+          }
+        }
+        const anchors = retained || (!hasLocalAnchor && matchesSuccessorCadence &&
           (eventTiming || donorTimes?.length || eventAlternatives?.length)
-          ? { ...eventTiming, timeOfDay: donorTimes, eventAlternatives } : undefined;
+          ? { ...eventTiming, timeOfDay: donorTimes, eventAlternatives } : undefined);
         // Only an explicit reference or licensed onset-only continuation
         // inherits cadence/windows. Ordinary ellipsis retains its local cadence.
         const recurrence: Partial<CanonicalScheduleExpr> | undefined = inheritsReference ? {

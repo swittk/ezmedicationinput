@@ -2574,7 +2574,7 @@ describe("FULL623865 root scheduling boundaries and full output", () => {
         .toMatchObject({ totalUnits: 2, unit: "drop" });
     } else if (fixture.id.startsWith("B16 ")) {
       const thai = formatSig(input, "long", { locale: "th-TH", realizationMode: "normalized" });
-      expect(thai).toContain("SBP < 90 mmHg");
+      expect(thai).toMatch(/โทรติดต่อคลินิกถ้า\s*SBP < 90 mmHg/u);
       expect(thai).not.toMatch(/SBP\s*(?:>|≥|>=|เท่ากับ|มากกว่า)/u);
       expect(course.stages[0].administrations[0].syntax?.instructionGraph?.relations?.[0].condition)
         .toMatchObject({ measurement: { name: "sbp", operation: "lt", value: 90, unit: "mmHg" } });

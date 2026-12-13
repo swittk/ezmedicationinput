@@ -267,6 +267,7 @@ export function methodAuxiliaryVerbsForLocale(locale: string): ReadonlySet<strin
 }
 export const COORDINATED_NOUN_METHOD_VERBS = setOf(source.coordinatedNounMethodVerbs);
 export const METHOD_NOUN_LEFT_CONTEXT = stringSetMap(source.methodNounLeftContext);
+export const TIMED_COUNSEL_OBJECTS = stringSetMap(source.timedCounselObjects);
 export const PRODUCT_PURPOSE_MODIFIERS = stringSetMap(source.productPurposeModifiers);
 export const PRODUCT_EXTERNAL_MODIFIERS = setOf(source.productExternalModifiers);
 export const ROUTE_GOVERNORS = setOf(source.routeGovernors);

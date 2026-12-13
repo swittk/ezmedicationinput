@@ -1921,7 +1921,8 @@ function translateSpatialTargetThai(
 
 function translateSpatialSiteThai(
   site: string | undefined,
-  relation?: BodySiteSpatialRelation
+  relation?: BodySiteSpatialRelation,
+  targetLabel?: string
 ): string | undefined {
   const siteSpatialRelation = site ? resolveBodySitePhrase(site)?.spatialRelation : undefined;
   const spatialRelation = relation ?? siteSpatialRelation;
@@ -1938,7 +1939,7 @@ function translateSpatialSiteThai(
   if (!realization) {
     return undefined;
   }
-  const target = translateSpatialTargetThai(spatialRelation);
+  const target = targetLabel ?? translateSpatialTargetThai(spatialRelation);
   if (!target) {
     return undefined;
   }
@@ -1984,12 +1985,14 @@ function translateSiteThai(
   });
   const qualifier = resolvedPhrase?.features.qualifier;
   const qualified = (value: string): string => appendBodySiteQualifierThai(value, qualifier);
-  const spatial = translateSpatialSiteThai(site, spatialRelation);
   const targetText = spatialRelation && resolveBodySiteSpatialTargetText(spatialRelation);
   const visibleSite = normalizeBodySiteKey(resolvedPhrase?.englishObjectText ?? resolvedPhrase?.displayText ?? site);
-  const resolvedTarget = spatial && targetText ? resolveBodySitePhrase(targetText) : undefined;
+  const resolvedTarget = targetText ? resolveBodySitePhrase(targetText) : undefined;
   const sameTarget = targetText && visibleSite === normalizeBodySiteKey(
     resolvedTarget?.englishObjectText ?? resolvedTarget?.displayText ?? targetText);
+  // A separate relation can locate this very nominal. Keep its selected
+  // placement qualification inside the phrase, once, in the target slot.
+  const spatial = translateSpatialSiteThai(site, spatialRelation, sameTarget ? nominalLabel : undefined);
   const sourceSpatial = resolvedPhrase?.spatialRelation &&
     translateSpatialSiteThai(site, resolvedPhrase.spatialRelation);
   if (spatial && (!spatialRelation || sourceSpatial === spatial || sameTarget ||

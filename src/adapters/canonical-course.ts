@@ -1227,6 +1227,15 @@ function assign(target: Record<string, unknown>, name: string, value: unknown): 
   if (value === undefined) delete target[name];
   else target[name] = value;
 }
+function boundaryConceptForWire(label: CanonicalBoundary["contextCode"]): FhirR6RelativeTime["contextCode"] {
+  if (!label || !("i18n" in label)) return label;
+  const { i18n, ...concept } = label;
+  const wire: FhirR6RelativeTime["contextCode"] = concept;
+  return { ...concept,
+    _text: quantityPrimitiveForWire(
+      mergeTranslationPrimitiveElement(clonePrimitiveElement(wire._text), i18n), "r6") };
+}
+
 export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6RelativeTime | undefined {
   if (!b) return undefined;
   const output = { ...b.provenance };
@@ -1238,6 +1247,7 @@ export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6Relative
     delete output.contextCode;
     if (b.anchor === "treatment-start")
       output.contextCode = {
+        ...boundaryConceptForWire(b.contextCode),
         coding: [{ system: TREATMENT_START_SYSTEM, code: "treatment-start", display: "Start of Treatment" }],
       };
     else if (isPreviousPhaseAnchor(b.anchor) || b.anchor === "treatment-day-start")
@@ -1253,14 +1263,7 @@ export function boundaryToWire(b: CanonicalBoundary | undefined): FhirR6Relative
     assign(output, "contextPath",
       b.anchor === "path" || b.anchor === "resource-reference" || b.anchor === "definition"
         ? b.contextPath : undefined);
-    let contextCode: FhirR6RelativeTime["contextCode"] = b.contextCode;
-    if (b.contextCode && "i18n" in b.contextCode) {
-      const { i18n, ...concept } = b.contextCode;
-      contextCode = { ...concept,
-        _text: quantityPrimitiveForWire(
-          mergeTranslationPrimitiveElement(clonePrimitiveElement(contextCode?._text), i18n), "r6") };
-    }
-    assign(output, "contextCode", contextCode);
+    assign(output, "contextCode", boundaryConceptForWire(b.contextCode));
   }
   assign(output, "text", b.description);
   assign(output, "offsetDuration", quantityForR6(b.displacement));

@@ -6803,6 +6803,15 @@ describe("FULL6294756902 procedure and course ownership", () => {
     return [result.meta.canonical.course!, json(release626347.toFhirR5Dosages(result.fhir, result.course)), json(result.fhirNext!)];
   }
 
+  it("selects the Thai symptom form for the remaining PRN slot", () => {
+    const locale = "th";
+    const symptomMap = { fever: { text: "fever", i18n: { th: "ไข้" }, conditionI18n: { th: "มีไข้" } } };
+    const options = { locale, symptomMap, limit: 1 };
+    expect(suggestSig("รับประทาน 1 เม็ด เมื่อมีอาการ", options)).toEqual(["รับประทาน 1 เม็ด เมื่อมีอาการไข้"]);
+    expect(suggestSig("รับประทาน 1 เม็ด เมื่อ", options)).toEqual(["รับประทาน 1 เม็ด เมื่อมีไข้"]);
+    expect(suggestSig("1 tab po PRN มีอาการไม", { locale, limit: 8 })).toContain("1 tab po PRN มีอาการไมเกรน");
+  });
+
   it("B02 scopes a fronted trigger across each licensed alternative and stops at a sentence", () => {
     const previous = release626347.getMedicationLexerLocalePack("en")!;
     release626347.registerMedicationLexerLocalePack({
@@ -6820,6 +6829,9 @@ describe("FULL6294756902 procedure and course ownership", () => {
           const guards = graph.relations!.filter(edge => edge.kind === AdviceRelation.If);
           expect(guards.map(edge => edge.toActionIndex)).toEqual(tail.startsWith(".") ? [0] : [0, 1]);
           for (const edge of guards) expect(edge.condition).toMatchObject({ text: "bleeding continues" });
+          const text = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+          if (tail.startsWith(".")) expect(text).toMatch(/doctor[;] then contact the clinic/iu);
+          else expect(text).toMatch(/call your doctor[ ,]+or (?:if bleeding continues,? )?contact the clinic/iu);
           expect(input).toStrictEqual(before);
         }
       }

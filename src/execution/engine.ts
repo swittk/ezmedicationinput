@@ -1532,39 +1532,51 @@ function checkAdministrationRounds(dosage: CanonicalAdministration, clocks: read
   if (!clocks.length) return;
   const limits = primaryRoundLimits(dosage.syntax?.instructionGraph);
   if (!limits) return;
-  const chronological = (a: AdviceClockLimit, b: AdviceClockLimit) =>
-    normalizeClock(a.time).localeCompare(normalizeClock(b.time));
+  const difference = (time: string, anchor: string) => {
+    const target = parseClockParts(anchor);
+    const actual = parseClockParts(time);
+    return ((actual.hour - target.hour) * 3600 + (actual.minute - target.minute) * 60 +
+      actual.second - target.second) * 1000 + actual.milliseconds - target.milliseconds;
+  };
+  // A measured limit selects one exact same-day position. Use the same
+  // displacement when ordering the limits and checking the chosen round.
+  const displacement = (limit: AdviceClockLimit): number => {
+    const quantity = limit.quantity;
+    if (!quantity) return 0;
+    const unit = getQuantityDurationUnit(quantity);
+    const seconds = unit && INFUSION_TIME_SECONDS[unit];
+    if (!seconds || quantity.comparator || quantity.range || quantity.value === undefined ||
+        !Number.isFinite(quantity.value) || quantity.value < 0) return NaN;
+    return (limit.relation === "before" ? -1 : 1) * quantity.value * seconds * 1000;
+  };
+  const chronological = (a: AdviceClockLimit, b: AdviceClockLimit) => {
+    const left = normalizeClock(a.time), right = normalizeClock(b.time);
+    return a.quantity || b.quantity ? difference(left, right) + displacement(a) - displacement(b)
+      : left.localeCompare(right);
+  };
   // The extractor owns these arrays, including for detached input.
   const before = limits.before?.sort(chronological);
   const after = limits.after?.sort(chronological);
-  // Disjoint early and late limits cannot both describe the same round.
-  // Overlapping limits still describe a shared window for every round.
-  const paired = clocks.length === 2 && before?.length === 1 && after?.length === 1 &&
-    chronological(before[0], after[0]) <= 0;
+  // Disjoint limits belong to separate rounds. Two exact positions can
+  // also occur in reverse order. A shared window still applies throughout.
+  let beforeRound: number | undefined;
+  if (clocks.length === 2 && before?.length === 1 && after?.length === 1) {
+    const order = chronological(before[0], after[0]);
+    if (order <= 0) beforeRound = 0;
+    else if (before[0].quantity && after[0].quantity) beforeRound = 1;
+  }
   for (let i = 0; i < clocks.length; i++) {
     const time = normalizeClock(clocks[i]);
     const satisfies = (limit: AdviceClockLimit): boolean => {
       const anchor = normalizeClock(limit.time);
-      const early = limit.relation === "before";
-      const quantity = limit.quantity;
-      if (!quantity) return early ? time < anchor : time > anchor;
-      // A measured relation selects an exact displacement on the same day.
-      // An unresolved measure cannot establish a match for this limit.
-      const unit = getQuantityDurationUnit(quantity);
-      const seconds = unit && INFUSION_TIME_SECONDS[unit];
-      if (!seconds || quantity.comparator || quantity.range || quantity.value === undefined ||
-          !Number.isFinite(quantity.value) || quantity.value < 0) return false;
-      const target = parseClockParts(anchor);
-      const actual = parseClockParts(time);
-      const delta = ((actual.hour - target.hour) * 3600 + (actual.minute - target.minute) * 60 +
-        actual.second - target.second) * 1000 + actual.milliseconds - target.milliseconds;
-      return delta === (early ? -1 : 1) * quantity.value * seconds * 1000;
+      if (!limit.quantity) return limit.relation === "before" ? time < anchor : time > anchor;
+      return difference(time, anchor) === displacement(limit);
     };
     if (limits.choices?.some(options =>
           !options.some(option => satisfies(option) && (!option.and || option.and.every(satisfies)))) ||
-        before && (!paired || i === 0) && (before.length !== 1 && before.length !== clocks.length ||
+        before && (beforeRound === undefined || i === beforeRound) && (before.length !== 1 && before.length !== clocks.length ||
           !satisfies(before[before.length === 1 ? 0 : i])) ||
-        after && (!paired || i === 1) && (after.length !== 1 && after.length !== clocks.length ||
+        after && (beforeRound === undefined || i !== beforeRound) && (after.length !== 1 && after.length !== clocks.length ||
           !satisfies(after[after.length === 1 ? 0 : i])))
       throw new MedicationQuantityCalculationError("timing-required",
         "The default rounds do not satisfy the administration time limits. Specify compatible clocks.");
@@ -1801,8 +1813,10 @@ function requireConsistentTiming(member: CanonicalAdministration, options?: Next
   const conflict = dailyClockConflict(member, recurrence?.anchors?.length
     ? anchor => {
         config ??= resolveExecutionConfig(options ?? {}, options?.timeZone ?? "UTC");
-        const resolved = recurrence.clocks?.length
-          ? expandWhenCodes([anchor], config, recurrence, "named-meals")
+        // A named meal enables the same event defaults used by
+        // resolveExplicitClockEntries, even without a separate clock.
+        const fallback = recurrence.clocks?.length ? "named-meals" : recurrence.anchors?.some(isSpecificMealTimingEvent);
+        const resolved = fallback ? expandWhenCodes([anchor], config, recurrence, fallback)
           : expandTiming(anchor, config, recurrence);
         // Only an unshifted position on this same source day can cover
         // a clock. Elapsed offsets can cross a daylight-saving change.
@@ -3671,21 +3685,23 @@ function independentAppointmentOpening(
   // Resolve complete dates with their event clock alongside any timestamps.
   // An uncounted visit can use the admission floor without claiming that
   // a partial calendar date or an offset range located its first dose.
-  if (clippedAt && (repeat?.anchors?.length || repeat?.clocks?.length) && !repeat.calendarWindow &&
+  if (clippedAt && (repeat?.anchors?.length || repeat?.clocks?.length) && !repeat.calendarWindow?.start &&
       !member.asNeeded && !member.predicate && !member.choice && !member.choiceIssue &&
       !repeat.activityTiming?.length &&
       events.some(event => event.length <= 10) && events.some(event => event.length >= 10)) {
+    // Match the scalar event reader in nominal time. An end alone clips
+    // the appointment list without supplying an opening to a sibling.
+    const floor = displacement ? new Date(clippedAt.getTime() - displacement) : clippedAt;
+    const end = resolveRepeatBoundsEndExclusive(repeat, zone);
+    if (repeat.calendarWindow?.end && (!end || floor >= end)) return null;
     // Leave possible date/clock intersections to the dated reader with
     // the actual query bounds, including any shifts across midnight.
     if (visitFloor && resolvedEventOffsetMinutes(repeat) === null)
       return { instant: visitFloor, clinicalOpeningKnown: false };
-    // Match the scalar event reader in nominal time. A positive delay is
-    // applied by the member window, while an advance can open it earlier.
-    const floor = displacement ? new Date(clippedAt.getTime() - displacement) : clippedAt;
     const status: ExplicitEventStatus = { possible: false, requireClock: true };
     const config = resolveExecutionConfig(options ?? {}, zone);
     const first = exactTimingEventOccurrences(member, member.schedule!, repeat,
-      config, floor, null, null, zone, 1, 0, false, false, status)?.[0];
+      config, floor, null, end, zone, 1, 0, false, false, status)?.[0];
     if (status.possible && visitFloor) return { instant: visitFloor, clinicalOpeningKnown: false };
     if (!first || status.clippedPrefix && !visitFloor) return null;
     if (status.possible) {
@@ -3695,7 +3711,7 @@ function independentAppointmentOpening(
       status.possible = false;
       status.end = new Date(new Date(occurrenceTime(first)).getTime() + 1);
       exactTimingEventOccurrences(member, member.schedule!, repeat,
-        config, floor, null, null, zone, 1, 0, false, false, status);
+        config, floor, null, end, zone, 1, 0, false, false, status);
       if (status.possible) return null;
     }
     const opening = new Date(occurrenceTime(first)).getTime() + Math.min(0, displacement);
@@ -7058,9 +7074,13 @@ function prnMemberForExecution(
   member: CanonicalAdministration, canRevisitDay: boolean, detail?: DetailedExecution
 ): CanonicalAdministration {
   if (!member.asNeeded) return member;
-  // A code can own both the rounds and their allowance without an
-  // authored repeat. Use the same cadence as the occurrence reader.
-  const repeat = member.schedule?.recurrence ?? prepareTimingCodeCadence(member).schedule?.recurrence;
+  // A daily code can complete a partial recurrence as well as supply
+  // one. An elapsed interval must not create a civil-day allowance.
+  const timing = member.schedule;
+  if (!timing) return member;
+  const authored = timing.recurrence;
+  const repeat = !authored || timing.code && standardTimingCodeFrequency(executionTimingCoding(timing)) !== undefined
+    ? prepareTimingCodeCadence(member).schedule?.recurrence : authored;
   // The exact daily allowance is independent of the number of displayed
   // positions. A clinic event can expand to several actual opportunities.
   if (!repeat || repeat.periodMax !== undefined && repeat.periodMax !== repeat.period ||
@@ -7068,7 +7088,7 @@ function prnMemberForExecution(
   // A recognized daily code supplies the same allowance as an exact
   // numeric cadence. An interval code does not set a civil-day maximum.
   const max = repeat.frequency === undefined && repeat.period === undefined && repeat.periodUnit === undefined
-    ? standardTimingCodeFrequency(executionTimingCoding(member.schedule!))
+    ? standardTimingCodeFrequency(executionTimingCoding(timing))
     : repeat.period === 1 && repeat.periodUnit === DurationUnit.Day ? positiveInteger(repeat.frequency) : undefined;
   // A fixed list bounds generated opportunities only. Recorded administrations
   // may already have consumed today's allowance away from those positions.
@@ -7085,7 +7105,7 @@ function prnMemberForExecution(
   const occurrenceCap: AdmissionCap = cap && !daily
     ? { ...cap, [prnDailyMaximum]: max }
     : { max, period: 1, periodUnit: DurationUnit.Day };
-  const execution = { ...member, schedule: { ...member.schedule, recurrence: { ...repeat, occurrenceCap } } };
+  const execution = { ...member, schedule: { ...timing, recurrence: { ...(authored ?? repeat), occurrenceCap } } };
   if (detail) detail.owners.set(execution, dueOwner(detail, member));
   return execution;
 }

@@ -51,6 +51,7 @@ import {
   FREE_TEXT_DIRECTIVE_STARTS,
   CONDITIONAL_INSTRUCTION_EXCLUSIVE_LEADS,
   PRODUCT_METHOD_REALIZATIONS,
+  TIMED_COUNSEL_OBJECTS,
   COUNT_CONNECTOR_WORDS_DATA,
   INSTRUCTION_DURATION_UNITS,
   INSTRUCTION_LEADING_SEPARATORS,
@@ -1238,6 +1239,18 @@ function administrationWindowInstructionAt(
   });
 }
 
+/** A declared counsel Object selects its own Time. A medication
+ * nominal, measured Amount or clinical Site retains the ordinary Method. */
+function timedCounselObject(context: HpsgClauseContext, frame: AdviceFrame, objectIndex: number): boolean {
+  const objects = TIMED_COUNSEL_OBJECTS.get(frame.predicate.lemma);
+  if (!objects || frame.args.length !== 2) return false;
+  const [object, time] = frame.args, token = context.tokens[objectIndex];
+  if (object.role !== AdviceArgumentRole.Object || object.quantity || object.conceptId || object.coding ||
+      time.role !== AdviceArgumentRole.Time || !time.span || !token || !objects.has(normalizeTokenLower(token))) return false;
+  const span = actionArgumentSpan(context.state.input, frame, object);
+  return span?.start === token.sourceStart && span.end === token.sourceEnd && span.end <= time.span.start;
+}
+
 export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
   return lexicalRule("hpsg.lex.instruction", (context, start) => {
     const first = context.tokens[start];
@@ -1414,8 +1427,9 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     const selectedAction = selectedFrame && frameActionDefinition(selectedFrame, context.options);
     const registeredAdvice = selectedFrame?.args.length
       ? resolveRegisteredAdditionalInstruction(selectedFrame.sourceText, selectedFrame.span, selectedAction) : undefined;
+    const timedCounsel = selectedFrame && timedCounselObject(context, selectedFrame, cursor + 1);
     const adviceFrame = selectedFrame &&
-      (registeredAdvice || selectedAction?.adviceClauseHead ||
+      (registeredAdvice || selectedAction?.adviceClauseHead || timedCounsel ||
         !headedTimingComplement && consumed.length > 0 && isMedicationAdministrationAdvice(selectedFrame, context.options) &&
         hasPrecedingMedicationAmount({ tokens: context.tokens, limit: start, options: context.options }, start))
       ? selectedFrame : undefined;
@@ -1432,7 +1446,8 @@ export function instructionLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
         synsem: {
           head: {},
           valence: { instructions: [registeredAdvice ?? {
-            text: realizeInstructionAction(frame, "en") || frame.sourceText,
+            // Keep the authored clock beside its unlocalized counsel noun.
+            text: timedCounsel ? frame.sourceText : realizeInstructionAction(frame, "en") || frame.sourceText,
             frames: [frame]
           }] },
           cont: { clauseKind: "administration" }

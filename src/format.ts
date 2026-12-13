@@ -143,12 +143,13 @@ export function timingPreviewCadenceCode(code: string, schedule: CanonicalSchedu
     ? descriptor?.code ?? code : code;
 }
 
-/** The weekly default admits one of these weekdays. It does not add
- * a frequency to the authored recurrence. */
+/** A single administration across a whole-week period admits one of the
+ * listed weekdays. The display leaves the authored frequency unchanged. */
 export function defaultWeeklyDayChoice(schedule: CanonicalScheduleExpr): boolean {
-  return schedule.period === 1 && schedule.periodUnit === FhirPeriodUnit.Week &&
+  const period = schedule.period;
+  return period !== undefined && Number.isInteger(period) && period > 0 && schedule.periodUnit === FhirPeriodUnit.Week &&
     (schedule.frequency ?? 1) === 1 && (schedule.frequencyMax ?? 1) === 1 &&
-    (schedule.periodMax === undefined || schedule.periodMax === 1) && (schedule.dayOfWeek?.length ?? 0) > 1 &&
+    (schedule.periodMax === undefined || schedule.periodMax === period) && (schedule.dayOfWeek?.length ?? 0) > 1 &&
     (schedule.timeOfDay?.length ?? 0) + (schedule.when?.length ?? 0) <= 1;
 }
 

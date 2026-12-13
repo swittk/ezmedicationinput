@@ -1,3 +1,4 @@
+import { medicationInstructionActionTypedWithholdingTarget } from "../instruction-action-terminology";
 import { argumentEventTiming } from "../instruction-graph-ownership";
 import { classifyArgument } from "../advice";
 import { isExplicitPrnClauseLead } from "../event-timing-expression";
@@ -95,11 +96,43 @@ export function getProceduralActionProgram(
   return program;
 }
 
+/** A need qualifier immediately modifying a prohibited medication belongs
+ * to that directive. Share its admitted lexical extent with graph construction
+ * before any positive medication can take it as a PRN allowance. */
+function attachProhibitedNeed(context: HpsgClauseContext, program: ProceduralProgram): void {
+  const { input } = context.state;
+  let start = 0;
+  let frames: AdviceFrame[] | undefined;
+  for (let index = 0; index < program.frames.length; index++) {
+    const frame = program.frames[index];
+    if (frame.polarity !== AdvicePolarity.Negate || program.interleavedCadences?.has(frame)) continue;
+    while (start < context.limit && context.tokens[start].sourceStart < frame.span.end) start++;
+    if (start >= context.limit) break;
+    const lead = context.tokens[start];
+    if (input.slice(frame.span.end, lead.sourceStart).trim() ||
+        !isExplicitPrnClauseLead(context.tokens, start) && normalizeTokenLower(lead) !== AdviceRelation.For) continue;
+    const definition = frameActionDefinition(frame, context.options);
+    if (!definition || !definitionCanRepresentPrimaryAdministration(definition) ||
+        medicationInstructionActionTypedWithholdingTarget(definition, frame.args, true) !== true) continue;
+    const [need] = prnAt(context, start);
+    if (!need?.synsem.valence.prn?.enabled) continue;
+    const end = need.tokens[need.tokens.length - 1].sourceEnd;
+    const next = program.frames[index + 1];
+    if (next && next.span.start < end) continue;
+    const span = { start: frame.span.start, end };
+    const args = [...frame.args, { role: AdviceArgumentRole.Free,
+      span: { start: lead.sourceStart, end }, text: input.slice(lead.sourceStart, end) }];
+    (frames ??= program.frames.slice())[index] = { ...frame, args, span, sourceText: input.slice(span.start, end) };
+  }
+  if (frames) program.frames = frames;
+}
+
 /** Before chart admission, a complete typed PRN nominal can own source that
  * generic action fallback left opaque. The remaining fronted conditions retain
  * their full spans and the existing subset cache. */
 export function resolveOpaquePrnNominals(context: HpsgClauseContext): ProceduralProgram {
   const program = getProceduralActionProgram(context), spans = program.opaqueSpans;
+  attachProhibitedNeed(context, program);
   if (!spans?.length) return program;
   let nextOpaque = 0;
   let owned: Set<OpaqueSpans[number]> | undefined;

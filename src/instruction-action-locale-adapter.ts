@@ -955,6 +955,29 @@ export function extendsInstructionWording(longer: string, shorter: string): bool
   return /^[\s,;:()]/u.test(rest) || shouldJoinAdjacentSourceTokens(shorter, rest);
 }
 
+function pointTimeStart(context: ReturnType<typeof suppliedTimeContext>, relation?: AdviceRelation): number {
+  const first = context.tokens[0] && normalizeTokenLower(context.tokens[0]);
+  return first && ((relation && resolveActionRelationSurface(first) === relation) ||
+    CLOCK_LEAD_TOKENS.has(first)) ? 1 : 0;
+}
+
+/** A selected event or clock is only the anchor. An attached restriction
+ * still belongs to its wording, even if the schedule covers the point. */
+export function qualifiedPointWording(
+  selected: AdviceArgument, text = selected.text, relation = selected.relation
+): string | undefined {
+  if (selected.role !== AdviceArgumentRole.Time || !text || !selected.normalized ||
+      selected.quantity || selected.clockAlternatives?.length || text === selected.normalized) return undefined;
+  const source = text.trim();
+  const locale = inferMedicationLocale(source) ?? "en";
+  const context = suppliedTimeContext(source, locale);
+  const start = pointTimeStart(context, relation);
+  const end = selectedTimeAnchorEnd(context, source, start, selected, locale, false);
+  if (end === undefined || end === context.limit) return undefined;
+  // The time realizer already supplies the governor.
+  return source.slice(context.tokens[start].sourceStart);
+}
+
 /** A point label can translate the anchor without translating a restriction
  * attached to it. Both anchors must independently name the selected point. */
 export function qualifiedPointSource(selected: AdviceArgument, supplied: string, locale: string): string | undefined {
@@ -962,12 +985,9 @@ export function qualifiedPointSource(selected: AdviceArgument, supplied: string,
       !supplied || !selected.text || selected.text === supplied || selected.clockAlternatives?.length)
     return undefined;
   const label = suppliedTimeContext(supplied, locale);
-  if (selectedTimeAnchorEnd(label, supplied, 0, selected, locale, false) !== label.limit) return undefined;
-  const source = selected.text.trim();
-  const sourceLocale = inferMedicationLocale(source) ?? locale;
-  const context = suppliedTimeContext(source, sourceLocale);
-  const end = selectedTimeAnchorEnd(context, source, 0, selected, sourceLocale, false);
-  return end !== undefined && end < context.limit ? source : undefined;
+  const start = pointTimeStart(label, selected.relation);
+  if (selectedTimeAnchorEnd(label, supplied, start, selected, locale, false) !== label.limit) return undefined;
+  return qualifiedPointWording(selected);
 }
 
 /** A translated point alone does not replace restrictions attached to a
@@ -1034,9 +1054,7 @@ export function selectedConditionTimeWording(
   const ownedWording = (qualified || (supplied ?? selected.text)).trim();
   const ownLocale = supplied !== undefined && !qualified ? locale : inferMedicationLocale(ownedWording) ?? locale;
   const ownContext = suppliedTimeContext(ownedWording, ownLocale);
-  const first = ownContext.tokens[0] && normalizeTokenLower(ownContext.tokens[0]);
-  const ownStart = first && ((selected.relation && resolveActionRelationSurface(first) === selected.relation) ||
-    CLOCK_LEAD_TOKENS.has(first)) ? 1 : 0;
+  const ownStart = pointTimeStart(ownContext, selected.relation);
   const ownAnchorEnd = selectedTimeAnchorEnd(ownContext, ownedWording, ownStart, selected, ownLocale, false);
   let completeTypedSource = ownAnchorEnd === ownContext.limit;
   let measuredSourceCoversTime = false;
@@ -1185,8 +1203,7 @@ export function completeTimeArgumentWordingCovered(
       (adapter.directTime !== englishDirectTime && adapter.directTime !== thaiDirectTime)) return false;
   const context = suppliedTimeContext(selected.text, inferMedicationLocale(selected.text) ?? locale);
   if (!context.limit) return false;
-  const first = normalizeTokenLower(context.tokens[0]);
-  const start = (relation && resolveActionRelationSurface(first) === relation) || CLOCK_LEAD_TOKENS.has(first) ? 1 : 0;
+  const start = pointTimeStart(context, relation);
   return selectedTimeAnchorEnd(context, selected.text, start, selected, locale, false) === context.limit;
 }
 
@@ -2233,6 +2250,18 @@ export function siteTranslationWording(
   if ("bodySiteLaterality" in adapter) return adapter.bodySiteLaterality ? adapter : undefined;
   return adapter.locale === TH_ADAPTER.locale && adapter.bodySiteNominalModifiers === applyBodySiteNominalModifiersThai
     ? THAI_SITE_TRANSLATION_WORDING : undefined;
+}
+
+/** An empty provider response leaves a known modifier to the language
+ * pack. Preserve the provider's receiver and any complete supplied label. */
+export function selectedSiteModifierText(
+  adapter: InstructionActionLocaleAdapter, head: string, modifiers: readonly string[]
+): string | undefined {
+  const supplied = adapter.bodySiteNominalModifiers?.(head, modifiers);
+  if (supplied?.trim()) return supplied;
+  const stock = adapter.locale === TH_ADAPTER.locale ? TH_ADAPTER
+    : adapter.locale === EN_ADAPTER.locale ? EN_ADAPTER : undefined;
+  return stock?.bodySiteNominalModifiers?.(head, modifiers);
 }
 
 const TH_ADAPTER: InstructionActionLocaleAdapter = {

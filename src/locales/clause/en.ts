@@ -1408,8 +1408,10 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
   const amountOwner = richPrimaryGraphAction && clause.instructionGraph
     ? primaryDoseAmountOwner(clause.instructionGraph, clause, options) ?? null : undefined;
   const richPrimaryPreparations: string[] | undefined = richPrimaryGraphAction && options?.realizationMode !== "roundtrip" ? [] : undefined;
+  const stopPhrases: string[] | undefined = richPrimaryPreparations ? [] : undefined;
   const richPrimaryGraphText = richPrimaryGraphAction
-    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options, richPrimaryCoverage, amountOwner, richPrimaryPreparations)
+    ? realizeRichPrimaryWithCanonicalDose(richPrimaryGraphAction, clause, locale, options,
+        richPrimaryCoverage, amountOwner, richPrimaryPreparations, stopPhrases)
     : undefined;
   const richPrimaryCoversSingleEvent = richPrimaryCoverage?.singleScheduledEvent === true;
   let body = "";
@@ -1539,7 +1541,8 @@ export function formatLong(clause: CanonicalSigClause, options: TimingSummaryOpt
       : [];
     richGraphAdministrationSentence = richPrimaryGraphText
       ? formatPatientInstructionSentence(
-          [richPrimaryGraphText, ...graphRegimenTail, ...(richPrimaryPreparations ?? [])].filter(Boolean).join(" ")
+          [richPrimaryGraphText, ...graphRegimenTail, ...(richPrimaryPreparations ?? []), ...(stopPhrases ?? [])]
+            .filter(Boolean).join(" ")
         )
       : undefined;
   }

@@ -345,16 +345,22 @@ function completeThaiOrEnglishPrn(
 ): string[] | undefined {
   const english = englishPrnLead(input);
   const markerIndex = activeThaiPrnMarker(input, english);
+  // A complete symptom predicate requests its noun. A bare condition
+  // lead and a Thai fragment after PRN can still need the predicate.
+  const nominal = markerIndex >= 0 && input.startsWith("เมื่อมีอาการ", markerIndex);
+  const thaiVocabulary = () => nominal
+    ? [...reasons("th"), ...reasons("th", true).filter(label => label.startsWith("มีอาการ"))]
+    : reasons("th", true);
   let thaiReasons: string[] | undefined;
   if (english) {
     const locale = english[2] ? THAI_SCRIPT.test(english[2]) ? "th" : "en" : undefined;
-    const vocabulary = locale === "th" && markerIndex >= 0 ? reasons(locale, true) : reasons(locale);
+    const vocabulary = locale === "th" ? thaiVocabulary() : reasons(locale);
     const completed = completeEnglishPrn(english, vocabulary, limit);
     if (completed?.length) return completed;
     if (locale === "th") thaiReasons = vocabulary;
   }
   return markerIndex < 0 ? undefined :
-    completeThaiPrn(input, markerIndex, thaiReasons ?? reasons("th", true), limit);
+    completeThaiPrn(input, markerIndex, thaiReasons ?? thaiVocabulary(), limit);
 }
 
 const TH_ADAPTER: SuggestLocaleAdapter = {

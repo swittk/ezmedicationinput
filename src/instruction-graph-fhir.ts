@@ -1,4 +1,4 @@
-import { argumentEventTiming } from "./instruction-graph-ownership";
+import { argumentEventTiming, primaryInstructionOwnership } from "./instruction-graph-ownership";
 import { equalStructuredValues } from "./stable-structure";
 import { DOSAGE_RECONCILIATION_SOURCE_URL, getEmaQuantityComparator, QUANTITY_OPERATOR_SOURCE_URL, quantityCodingForWire, quantityFromWire, quantityAnnotationExtensions, quantityPrimitiveForR5, simpleQuantityForR5 } from "./fhir-quantity-operator";
 import {
@@ -1558,11 +1558,24 @@ export function parseInstructionGraphExtension<T extends readonly Pick<FhirExten
  * ownership before decoding actions, regardless of wire field order. */
 export function readRoundGraph(source: FhirExtension | FhirR6Extension): CanonicalInstructionGraph | undefined {
   const graph = source as FhirExtension;
-  for (const field of graph.extension ?? []) if (field.url === "primaryOwnership") {
-    const owner = parsePrimaryOwnership(field);
-    return owner?.administrationActionIndex === undefined ? undefined : readInstructionGraph(graph, owner);
+  let hasStart = false, hasEnd = false;
+  for (const field of graph.extension ?? []) {
+    if (field.url === "primaryOwnership") {
+      const owner = parsePrimaryOwnership(field);
+      return owner?.administrationActionIndex === undefined ? undefined : readInstructionGraph(graph, owner);
+    }
+    if (field.url === "primaryAdministrationStart") hasStart = true;
+    if (field.url === "primaryAdministrationEnd") hasEnd = true;
   }
-  return undefined;
+  if (!hasStart || !hasEnd) return undefined;
+  // A supplied span can identify the administration without an explicit
+  // owner. Use the normal overlap rule, never an incidental dose match.
+  const decoded = readInstructionGraph(graph);
+  if (!decoded?.primaryAdministrationSpan) return undefined;
+  const owner = primaryInstructionOwnership(decoded, {});
+  if (owner.administrationActionIndex === undefined) return undefined;
+  decoded.primaryOwnership = owner;
+  return decoded;
 }
 
 function readInstructionGraph(

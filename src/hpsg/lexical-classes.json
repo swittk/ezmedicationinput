@@ -2322,6 +2322,9 @@
       "before"
     ]
   },
+  "timedCounselObjects": {
+    "use": ["caution"]
+  },
   "productPurposeModifiers": {
     "use": ["external", "oral", "hospital"]
   },

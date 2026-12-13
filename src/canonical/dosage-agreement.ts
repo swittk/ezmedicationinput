@@ -658,21 +658,38 @@ function sameClockAlternatives(
   // Compare typed bounds before applying the requested order policy to
   // each window. A measured lead belongs only to its own clock option.
   type Window = NonNullable<typeof left>[number];
-  const limits: Window[] = [], clocks: string[] = [], windows: Window[] = [];
-  const key = (limit: Window) => {
+  const normalizedTime = (limit: Window) => {
     let clock = limit.time;
     // Invalid external values can still be compared literally. Comparison
     // never upgrades malformed input to a valid executable time.
     if (/^\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/u.test(clock)) {
       try { clock = normalizeClock(clock); } catch { /* outside the civil clock range */ }
     }
+    return clock;
+  };
+  const sameMetadata = (a: Window, b: Window) =>
+    (state?.policy.generatedIds !== "preserve" || a.windowId === b.windowId) &&
+    (state?.policy.unknownContent !== "exact" || equalStructuredValues(a.windowExtensions, b.windowExtensions));
+  const sameBound = (a: Window, b: Window) =>
+    a.relation === b.relation && a.quantity?.comparator === b.quantity?.comparator &&
+    sameArgumentQuantity(a.quantity, b.quantity, state) &&
+    (state?.policy.unknownContent !== "exact" || a.time === b.time && equalStructuredValues(a.source, b.source) &&
+      equalStructuredValues(a.quantity, b.quantity));
+  // In ordered lists the two positions already identify the pair. A
+  // missing unit at one position cannot stand in for any later bound.
+  if (state?.policy.ordering === "preserve") {
+    const paired: Comparison<Window> = (a, b) => equivalent(a, b, (x, y) =>
+      normalizedTime(x) === normalizedTime(y) && sameBound(x, y));
+    return ordered<Window>((a, b) => equivalent(a, b, (x, y) =>
+      completeClockWindow(x) === completeClockWindow(y) && sameMetadata(x, y) &&
+      paired(x, y) && ordered<Window>(paired)(x.and, y.and)))(left, right);
+  }
+  const limits: Window[] = [], clocks: string[] = [], windows: Window[] = [];
+  const key = (limit: Window) => {
+    const clock = normalizedTime(limit);
     for (let i = 0; i < limits.length; i++) {
       const item = limits[i];
-      if (item.relation === limit.relation && clocks[i] === clock &&
-          item.quantity?.comparator === limit.quantity?.comparator &&
-          sameArgumentQuantity(item.quantity, limit.quantity, state) &&
-          (state?.policy.unknownContent !== "exact" || item.time === limit.time && equalStructuredValues(item.source, limit.source) &&
-            equalStructuredValues(item.quantity, limit.quantity))) return i;
+      if (clocks[i] === clock && sameBound(item, limit)) return i;
     }
     clocks.push(clock);
     return limits.push(limit) - 1;
@@ -680,14 +697,13 @@ function sameClockAlternatives(
   const window = (option: Window) => {
     const bounds = [key(option)];
     if (option.and?.length) for (const limit of option.and) bounds.push(key(limit));
-    if (state?.policy.ordering !== "preserve") bounds.sort();
+    bounds.sort();
     // The first serialized bound carries the window metadata but does not
     // own it. Reordering the bounds cannot change the identity of the window.
     let identity = 0;
     for (; identity < windows.length; identity++) {
       const item = windows[identity];
-      if ((state?.policy.generatedIds !== "preserve" || item.windowId === option.windowId) &&
-          (state?.policy.unknownContent !== "exact" || equalStructuredValues(item.windowExtensions, option.windowExtensions))) break;
+      if (sameMetadata(item, option)) break;
     }
     if (identity === windows.length) windows.push(option);
     return (completeClockWindow(option) ? "complete:" : "incomplete:") + identity + ":" + bounds.join("&");
@@ -1192,7 +1208,7 @@ function unmodeledConditions(source: ReturnType<typeof conditionSources>, other:
     const details = condition.details;
     // Observation context can be attached to the concept even when the
     // enclosing condition has no label and the logic owns the predicate.
-    if (native && details && !details.coding?.length && !qualifiers?.[index] &&
+    if (native && details && !qualifiers?.[index] &&
         condition.extension?.some(entry => entry.url === DOSAGE_CONDITION_R6_LOGIC_URL)) {
       const wording = details.text?.trim();
       const otherDetails = peer?.details;

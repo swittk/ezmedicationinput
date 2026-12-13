@@ -46,8 +46,8 @@ import {
 import { buildActionExtension, buildInstructionCoverageExtension, buildInstructionGraphExtension, parseInstructionGraphExtension, MEDICATION_INSTRUCTION_GRAPH_EXTENSION_URL } from "./instruction-graph-fhir";
 import { ParserState } from "./parser-state";
 import { getQuantityDurationUnit } from "./unit-lexicon";
-import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts } from "./prn";
-import { defaultSymptomTextTranslations, normalizeSymptomKey } from "./symptom-terminology";
+import { getPrnReasonTextFallbackI18n, joinCanonicalPrnReasonTexts, resolveWholePrnSymptom } from "./prn";
+import { defaultSymptomTextTranslations, normalizeSymptomKey, readDefaultSymptomDefinition } from "./symptom-terminology";
 import {
   routeCodeFromCodings,
   routeDisplayForFormat,
@@ -1341,11 +1341,19 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
   // named finding itself. Preserve regional synonyms and Coding translations.
   const expandsFinding = (text: string) => {
     if (!stock || !independent(text)) return false;
+    // A complete presence predicate can introduce the same finding as
+    // its nominal form. A regional alias merely containing the stock
+    // noun is not sufficient evidence of a qualified symptom.
+    const sameFinding = (label: string) =>
+      resolveWholePrnSymptom(label, readDefaultSymptomDefinition)?.i18n === stock;
+    if (sameFinding(text)) return false;
     const label = normalizeSymptomKey(text);
     return [authoredText, ...Object.keys(stock).map(locale => stock[locale])].some(name => {
       if (!name) return false;
       const head = normalizeSymptomKey(name);
-      return label.length > head.length && label.startsWith(head);
+      const index = label.indexOf(head), end = index + head.length;
+      return head.length > 0 && index >= 0 && end < label.length &&
+        (index === 0 || sameFinding(label.slice(0, end)));
     });
   };
   const companion = !authoredText ? firstTranslationContent(concept._text, independent) ??

@@ -1991,7 +1991,8 @@ function markCompleteConditionTargetBinding(clause: CanonicalSigClause): void {
  * option. Wait for a complete, unique match in every option before changing
  * any of them. Split offsets do not turn a shared choice into separate doses. */
 export function remainingDosePositions(
-  clause: CanonicalSigClause, positions: readonly ParserState[]
+  clause: CanonicalSigClause,
+  positions: readonly Pick<ParserState, "primaryClause" | "eventAlternativeProjection">[]
 ): (CanonicalScheduleExpr | undefined)[] | undefined {
   const clinical = clause.clinicalAdjuncts, target = clinical?.conditionTarget;
   if (!clinical || !target?.localException) return;

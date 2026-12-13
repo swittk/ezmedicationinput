@@ -2960,7 +2960,8 @@ function trailingTimeArgument(
   start: number,
   end: number,
   input: string,
-  options?: ParseOptions, governorIndex = -1, governingRelation?: AdviceRelation, offset = 0
+  options?: ParseOptions, governorIndex = -1, governingRelation?: AdviceRelation, offset = 0,
+  duration?: AdviceArgument
 ): { start: number; argument: AdviceArgument; otherLimits?: AdviceArgument[]; ownsGovernors?: true } | undefined {
   const bounds = semanticArgumentBounds(parts, start, end);
   start = bounds.start;
@@ -2985,7 +2986,10 @@ function trailingTimeArgument(
       // Relative limits can each supply a governor. A complete conjunction
       // keeps each typed limit, a disjunction keeps its single choice.
       if (index === governorIndex + 1 && (governor === AdviceRelation.Before || governor === AdviceRelation.After)) {
-        const choice = referenceClocksAt(parts, governorIndex, input, offset, options, true);
+        const measure = duration?.span && !duration.relation &&
+          partIndexAfterAbsoluteSourceEnd(parts, duration.span.end, offset) === governorIndex
+          ? duration.quantity : undefined;
+        const choice = referenceClocksAt(parts, governorIndex, input, offset, options, true, undefined, measure);
         if (choice?.extent === end && (choice.args.length > 1 || !choice.args[0].relation))
           return { start: governorIndex, argument: choice.args[0], ownsGovernors: true,
             otherLimits: choice.args.length > 1 ? choice.args.slice(1) : undefined };
@@ -3023,10 +3027,12 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
       timeEnd = lead;
     }
   }
-  let time = trailingTimeArgument(c.parts, c.argumentStart, timeEnd, c.input, c.options, c.relIndex, c.relation, c.offset);
+  let time = trailingTimeArgument(c.parts, c.argumentStart, timeEnd, c.input, c.options,
+    c.relIndex, c.relation, c.offset, c.duration);
   let selectedDuration = time ? followingDuration : undefined;
   let ownsTemporalTail = selectedDuration !== undefined;
-  if (time && !time.argument.quantity && c.duration?.span && (!followingDuration || !c.duration.relation)) {
+  if (time && (!time.argument.quantity || time.otherLimits) && c.duration?.span &&
+      (!followingDuration || !c.duration.relation)) {
     const measuredRelationIndex = partIndexAfterAbsoluteSourceEnd(c.parts, c.duration.span.end, c.offset);
     const relationToken = measuredRelationIndex === undefined ? undefined : c.parts[measuredRelationIndex];
     const measuredRelation = relationToken ? actionArgumentRelation(key(relationToken)) : undefined;
@@ -3034,17 +3040,13 @@ const OBJECT_TIME_ARGUMENT_PARSER: ActionArgumentParser = (c) => {
     const event = timeArgumentFromParts(c.parts, time.start, timeEnd, c.input, true, c.options);
     if ((time.otherLimits || time.argument.clockAlternatives?.length) && start !== undefined && start >= c.argumentStart &&
         measuredRelationIndex === time.start && time.argument.span && c.duration.quantity) {
-      // Only the first limit owns an adjacent measured lead.
+      // The clock list already distributed the offset within its governor.
+      // Extend only the first surface range to include the written measure.
       if (c.duration.relation) selectedDuration = c.duration;
       else {
         const span = { start: c.duration.span.start, end: time.argument.span.end };
-        const choices = time.argument.clockAlternatives;
         const text = c.input.slice(span.start - c.offset, span.end - c.offset);
-        if (choices?.length) {
-          const clockAlternatives = choices.slice();
-          clockAlternatives[0] = { ...choices[0], quantity: c.duration.quantity };
-          time.argument = { ...time.argument, clockAlternatives, text, span };
-        } else time.argument = { ...time.argument, quantity: c.duration.quantity, span, text };
+        time.argument = { ...time.argument, text, span };
       }
       time.start = start;
     } else if (measuredRelationIndex !== undefined && measuredRelationIndex < time.start &&
@@ -5183,34 +5185,38 @@ function elapsedArgumentEndsAt(parts: Lexeme[], index: number, options?: ParseOp
         prefixedActionAt(parts, index + 1, options));
 }
 
+/** Clock offsets use the same measured duration vocabulary as procedures,
+ * without a separate course or duration governor. */
+function clockMeasureAt(parts: Lexeme[], start: number, input: string, offset: number) {
+  if (!parts[start] || ACTION_DURATION_LEAD_TOKENS.has(key(parts[start]))) return undefined;
+  const lead = shortProcedureDurationAt(parts, start, input, offset);
+  return lead?.duration.quantity && !lead.duration.relation ? lead : undefined;
+}
+
 /** Bounded clock limits keep their own governors on the elapsed action. */
 function elapsedClockAt(
   parts: Lexeme[], relationIndex: number, relation: AdviceRelation | undefined, input: string, offset: number,
   options?: ParseOptions, adjacent?: number
 ): { temporalAdjuncts: AdviceArgument[]; clockAlternatives?: AdviceArgument[]; end: number } | undefined {
-  // An elapsed procedure already has its Duration. A second bare
-  // measure directly governing a clock belongs to that limit alone.
-  const lead = relation === undefined && parts[relationIndex]?.kind === LexKind.Number
-    ? shortProcedureDurationAt(parts, relationIndex, input, offset) : undefined;
+  // A second bare measure directly governs the following clock list.
+  const lead = relation === undefined ? clockMeasureAt(parts, relationIndex, input, offset) : undefined;
   if (lead) {
     relationIndex = lead.end;
     relation = actionArgumentRelation(key(parts[relationIndex]));
   }
   if (relation !== AdviceRelation.Before && relation !== AdviceRelation.After) return undefined;
-  const clocks = referenceClocksAt(parts, relationIndex, input, offset, options, true);
+  const clocks = referenceClocksAt(parts, relationIndex, input, offset, options, true, undefined, lead?.duration.quantity);
   if (!clocks || clocks.end !== adjacent && !elapsedArgumentEndsAt(parts, clocks.end, options) &&
       cadenceNominalEnd({ tokens: parts, options }, clocks.end) === undefined) return undefined;
   if (lead) {
-    const time = clocks.args[0], quantity = lead.duration.quantity;
-    if (!quantity || !lead.duration.span || !time.span) return undefined;
+    const time = clocks.args[0];
+    if (!lead.duration.span || !time.span) return undefined;
     // The public argument owns the whole measure. Keep the lexical clock
     // daughters at their original positions for the procedure's timing rules.
     if (!clocks.clockAlternatives) clocks.clockAlternatives = [Object.assign({}, time)];
     const start = lead.duration.span.start;
     time.span = { start, end: time.span.end };
     time.text = input.slice(start - offset, time.span.end - offset);
-    if (time.clockAlternatives?.length) time.clockAlternatives[0].quantity = quantity;
-    else time.quantity = quantity;
   }
   return { temporalAdjuncts: clocks.args, clockAlternatives: clocks.clockAlternatives, end: clocks.end };
 }
@@ -5279,19 +5285,15 @@ export function suppliedClockWindows(text: string, selectedLocale?: string): Adv
   const parts = lexInput(text, undefined, selectedLocale);
   const limit = referenceClocksAt(parts, 0, text, 0, undefined, true);
   if (limit?.extent === parts.length) return limit.args[0].clockAlternatives;
-  if (parts[0]?.kind !== LexKind.Number) return undefined;
-  const lead = shortProcedureDurationAt(parts, 0, text, 0);
-  if (!lead?.duration.quantity || lead.duration.relation) return undefined;
-  const measured = referenceClocksAt(parts, lead.end, text, 0, undefined, true);
-  const alternatives = measured?.args[0].clockAlternatives;
-  if (measured?.extent !== parts.length || !alternatives?.length) return undefined;
-  alternatives[0].quantity = lead.duration.quantity;
-  return alternatives;
+  const lead = clockMeasureAt(parts, 0, text, 0);
+  if (!lead) return undefined;
+  const measured = referenceClocksAt(parts, lead.end, text, 0, undefined, true, undefined, lead.duration.quantity);
+  return measured?.extent === parts.length ? measured.args[0].clockAlternatives : undefined;
 }
 
 function referenceClocksAt(
   parts: Lexeme[], start: number, input: string, offset: number, options?: ParseOptions, relativeLimits = false,
-  governedTimeEnd?: number
+  governedTimeEnd?: number, initialMeasure?: AdviceArgument["quantity"]
 ): { args: AdviceArgument[]; end: number; extent: number; clockAlternatives?: AdviceArgument[] } | undefined {
   let args: AdviceArgument[] | undefined;
   let next = start, end = start, extent = start;
@@ -5300,11 +5302,10 @@ function referenceClocksAt(
   let conjuncts: Set<number> | undefined;
   const firstClockStart = relativeLimits || CLOCK_LEAD_TOKENS.has(key(parts[start])) ? start + 1 : start;
   while (next < parts.length) {
-    // Each coordinated limit owns its own measured offset. A later
-    // quantity requires a new governor; a bare number is still a clock.
-    const measured = relativeLimits && args?.length && parts[next].kind === LexKind.Number
-      ? shortProcedureDurationAt(parts, next, input, offset) : undefined;
-    const at = measured?.duration.quantity && !measured.duration.relation ? measured.end : next;
+    // A new measure requires its own governor. A bare clock inherits
+    // both relation and displacement from the active governor.
+    const measured = relativeLimits && args?.length ? clockMeasureAt(parts, next, input, offset) : undefined;
+    const at = measured?.end ?? next;
     const lead = key(parts[at]);
     const selectedRelation = relativeLimits ? actionArgumentRelation(lead) : undefined;
     const hasLead = relativeLimits
@@ -5319,20 +5320,19 @@ function referenceClocksAt(
       if (connector === "disjunction") alternative = true;
       else if (relativeLimits && connector === "conjunction") (conjuncts ??= new Set()).add(args.length);
     }
-    if (hasLead) relation = selectedRelation ?? actionArgumentRelation(lead);
+    if (hasLead) {
+      relation = selectedRelation ?? actionArgumentRelation(lead);
+      if (args?.length) initialMeasure = measured?.duration.quantity;
+    }
     end = clockStart + clock.tokens.length;
     // The lexer can consume suffix punctuation outside the semantic extent.
     const bounds = semanticArgumentBounds(parts, clockStart, end);
     extent = bounds.endExclusive;
     (args ??= []).push({
       ...clockTimeArgument(parts, clockStart, end, input, clock.value),
-      relation, span: rangeFor(parts, bounds.start, extent, offset)
+      relation, span: rangeFor(parts, measured ? next : bounds.start, extent, offset),
+      ...(initialMeasure ? { quantity: { ...initialMeasure } } : {})
     });
-    if (at !== next && measured) {
-      const limit = args[args.length - 1];
-      limit.quantity = measured.duration.quantity;
-      limit.span = rangeFor(parts, next, extent, offset);
-    }
     // A connector belongs to the list only after the next complete clock
     // has been read. A following action remains available to coordination.
     if (!isClockListSeparator(key(parts[end])) &&
@@ -5706,9 +5706,12 @@ function actionActivityForm(
   return form;
 }
 
+function hasMeasuredAmount(frame: AdviceFrame): boolean {
+  return frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
+}
+
 function hasPositiveAmount(frame: AdviceFrame): boolean {
-  return frame.polarity !== AdvicePolarity.Negate &&
-    frame.args.some(arg => arg.role === AdviceArgumentRole.Amount && arg.quantity);
+  return frame.polarity !== AdvicePolarity.Negate && hasMeasuredAmount(frame);
 }
 
 /** A separate observation or repeat object owns its cadence. Bare repeat,
@@ -6499,11 +6502,13 @@ export function parseInstructionActionProgram(
           text: sourceFor(parts, argumentStart, end, sourceText)
         };
       }
-      // Standalone prohibitions use the existing localized schedule.
-      // Bind an explicit negative cadence here only when a preceding
-      // affirmative amount could otherwise inherit it.
+      // A prohibited dose or medication object owns its adjacent cadence.
+      // Otherwise it can stand as a positive schedule or attach to a later
+      // independent administration.
       if (end < parts.length && (frame.polarity === AdvicePolarity.Negate
-          ? frames.some(hasPositiveAmount)
+          ? hasMeasuredAmount(frame) || frames.some(hasPositiveAmount) ||
+            startingMatch && definitionCanRepresentPrimaryAdministration(startingMatch.definition) &&
+            medicationInstructionActionTypedWithholdingTarget(startingMatch.definition, frame.args, true) === true
           : frame.args.length === 1 && (frame.predicate.semanticClass === "repeat" ||
             frame.predicate.semanticClass === "measure" || frame.predicate.semanticClass === "observe"))) {
         end = attachProcedureCadence(frame, parts, argumentStart, end, sourceText, baseOffset, options);

@@ -15,6 +15,7 @@ import { resolveEventTimingExpression } from "./event-timing-expression";
 import { inferMedicationLocale, shouldJoinAdjacentSourceTokens } from "./locale-detection";
 import {
   getInstructionActionLocaleAdapter,
+  qualifiedPointWording,
   instructionFrameSiteRelation,
   instructionFrameRelationOwnsTemporalArgument,
   instructionActionDefinitionForRealization
@@ -774,7 +775,8 @@ export function primaryActionCoveredByCanonicalClause(
     (arg.role === AdviceArgumentRole.Site && siteArgumentCoveredByClause(arg, clause)) ||
     (arg.role === AdviceArgumentRole.Amount && quantityCoveredByDose(arg, clause.dose)) ||
     // The event label alone cannot cover an independently measured lead.
-    timeArgumentCoveredBySchedule(frame, arg, clause) && scheduleCoversTimeLead(arg, clause.schedule) ||
+    timeArgumentCoveredBySchedule(frame, arg, clause) && scheduleCoversTimeLead(arg, clause.schedule) &&
+      !qualifiedPointWording(arg, arg.text, arg.relation ?? inheritedFrameTimeRelation(frame)) ||
     argumentCoveredByCanonicalText(arg, clause) ||
     freeArgumentCoveredByCanonicalAdministration(arg, frame, clause, sourceFrame)
   );

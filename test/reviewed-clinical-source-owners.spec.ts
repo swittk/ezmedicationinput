@@ -59,8 +59,12 @@ describe("complete clinical owners after measured and selected nominals", () => 
         .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "maximum" });
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("pain");
       expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("at onset of pain");
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).toMatch(/เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด/u);
-      expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" })).not.toContain("when pain starts");
+      const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
+      expect(thai).toMatch(/เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด/u);
+      expect(thai).not.toContain("when pain starts");
+      if (!negative) expect(thai).toMatch(tail.includes("if bleeding continues call")
+        ? /ถ้าbleeding continues ให้โทรติดต่อแพทย์ของคุณ/u
+        : /โทรติดต่อแพทย์ของคุณถ้าbleeding continues/u);
       expect(course.instruction).toBe(source);
       expect(input).toStrictEqual(before);
     }
@@ -1015,7 +1019,11 @@ describe("FULL6271593562 complete minor clinical owners", () => {
       expect(rate?.value).toBe(fixture.expected.numericRate === null ? undefined : fixture.expected.numericRate);
       const text = review627159BApi.formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(text).toContain(fixture.expected.selectedUnit);
-      if (fixture.expected.numericRate === null) expect(text).toContain("ไม่ระบุค่า");
+      if (fixture.expected.numericRate === null) {
+        expect(text).toContain("500 มิลลิลิตร");
+        expect(text).toContain("อัตราการให้ยา: ไม่ระบุค่า " + fixture.expected.selectedUnit);
+        expect(text.split(fixture.expected.selectedUnit)).toHaveLength(2);
+      }
       else expect(text).toMatch(/อัตราการให้ยา:\s*100\s*mL\/h\b/u);
     });
   });
@@ -3137,7 +3145,7 @@ describe("FULL6293349824 registered wording and timing evidence", () => {
           expect(member.additionalInstructions?.[0].text).toBe("Until rash resolves");
           const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
           const th = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
-          expect(en).toContain("Take 1 tablet until ");
+          expect(en).toContain("Take 1 tablet orally until ");
           expect(en.match(/rash resolves/gi)).toHaveLength(1);
           expect(th.match(/จนกว่า/g)).toHaveLength(1);
           expect(input).toStrictEqual(before);

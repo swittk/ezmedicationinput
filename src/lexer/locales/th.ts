@@ -623,6 +623,27 @@ function splitThaiClockConnectors(tokens: readonly LexToken[], input: string): r
   let result: LexToken[] | undefined;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i], colon = tokens[i + 1];
+    // A surface may already contain both clocks. Keep decimal quantities
+    // intact and split only a licensed link between colon-delimited fields.
+    if (token.kind === LexKind.Word && !token.productStrength && !token.canonical && token.original.includes(":")) {
+      const clock = /(?:^|[^0-9๐-๙:.])([0-9๐-๙]{1,2}:[0-9๐-๙]{2}(?::[0-9๐-๙]{2})?)([^0-9๐-๙:.\s]+)(?=[0-9๐-๙]{1,2}:[0-9๐-๙]{2}(?::[0-9๐-๙]{2})?(?![0-9๐-๙:.]))/gu;
+      let start = token.sourceStart;
+      for (let match; (match = clock.exec(token.original));) {
+        const connector = canonicalLocaleLexeme(match[2]) ?? match[2];
+        if (RANGE_CONNECTORS.has(connector) || ACTION_COORDINATION_CONNECTORS.has(connector)) {
+          const stop = token.sourceStart + clock.lastIndex;
+          result ??= tokens.slice(0, i);
+          result.push(fragmentToken(token, input, start, stop - match[2].length),
+            fragmentToken(token, input, stop - match[2].length, stop));
+          start = stop;
+        }
+        clock.lastIndex--;
+      }
+      if (start !== token.sourceStart) {
+        result!.push(fragmentToken(token, input, start, token.sourceEnd));
+        continue;
+      }
+    }
     const fields = colon?.original === ":" && colon.sourceStart === token.sourceEnd &&
       token.kind === LexKind.Word && !token.canonical && !token.productStrength &&
       /^([0-9๐-๙]*)([^0-9๐-๙]+)([0-9๐-๙]{1,2})$/u.exec(token.original);
@@ -680,7 +701,7 @@ function thaiDigitClockAt(
 }
 
 function splitThaiQuantityTokens(tokens: readonly LexToken[], input: string): readonly LexToken[] {
-  const hasDigitClock = /[๐-๙]/u.test(input) && /[:.]/u.test(input);
+  const hasDigitClock = input.includes(":") || /[๐-๙]/u.test(input) && input.includes(".");
   if (hasDigitClock) tokens = splitThaiClockConnectors(tokens, input);
   let result: LexToken[] | undefined;
   for (let index = 0; index < tokens.length; index += 1) {

@@ -142,7 +142,7 @@ export function retainedRouteQualification(
       // retains priority unless the source also establishes a qualification.
       const source = routeCodingTranslation(coding, "en");
       if (text !== undefined && (!source || !independent(source)) &&
-          (!translated || !route || !stockRouteLabel(route, display) || !hasNativeRouteWording(locale, route, text))) continue;
+          (!route || !stockRouteLabel(route, display) || !hasNativeRouteWording(locale, route, text))) continue;
       const label = translated ? { text: selected, translated: true, source: coding._display } : { text: phrase };
       if (!companion || translated && !companion.translated) companion = label;
     }

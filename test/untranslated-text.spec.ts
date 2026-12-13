@@ -2381,7 +2381,7 @@ describe("FULL6290763737 independent patient wording", () => {
       const wire = projectCanonicalCourse(parsed.meta.canonical.course!);
       for (const site of [wire.fhir[0].site, wire.fhirNext.step![0].component![0].site?.concept]) {
         expect(site?.text).toBe("left eye only");
-        expect(getPrimitiveTranslation(site?._text, "th")).toBe("ตาซ้าย");
+        expect(getPrimitiveTranslation(site?._text, "th")).toBe("ตาซ้ายเท่านั้น");
       }
     } finally {
       registerInstructionActionLocaleAdapter(stock);
@@ -4107,6 +4107,7 @@ describe("Qualified labels and counted presentations", () => {
       for (const locale of ["en", "th"]) {
         const label = formatSig(input, "long", { locale, realizationMode: "normalized" });
         expect(label.split("500 mg")).toHaveLength(2);
+        expect(label).toContain(locale === "en" ? "1 to 2 tablets" : "1 ถึง 2 เม็ด");
         expect(label).toContain(locale === "en" ? "tablet" : "เม็ด");
       }
     }
@@ -4118,6 +4119,20 @@ describe("Independent label coverage across imported orders", () => {
   const english = { locale: "en-GB", realizationMode: "normalized" } as const;
   const tablet = { doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
   const tr = (locale: string, text: string) => withPrimitiveTranslation(undefined, locale, text);
+
+  it("audits a whole opening description independently from its event", () => {
+    const text = "After the first dressing change", translated = "หลังจากเปลี่ยนผ้าปิดแผลครั้งแรก";
+    for (const supplied of [false, true]) {
+      const start = { text, contextCode: { text: "dressing change" },
+        _text: supplied ? tr("th", translated) : undefined };
+      const wire = { step: [{ start, component: [tablet] }] };
+      for (const input of [wire, importCanonicalCourse(wire)]) {
+        expect(formatSig(input, "long", { locale: "th", realizationMode: "normalized" }))
+          .toContain(supplied ? translated : text);
+        expect(hasUntranslatedText(input, "th")).toBe(!supplied);
+      }
+    }
+  });
 
   it("keeps placement and side together without repeating a complete eye label", () => {
     for (const display of ["Eye near the outer corner", "Left eye near the outer corner"]) {
