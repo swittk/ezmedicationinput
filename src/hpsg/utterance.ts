@@ -5781,7 +5781,7 @@ function markedMember(context: HpsgClauseContext, connector: HpsgSign, member: H
 function composeSharedAdjunct(
   head: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext, headSide: "left" | "right" = "left",
   eventTargets?: readonly SelectedCalendarTarget[], unresolved = false, incompatible = false,
-  linkedCalendar = false, inherited = false, requiredHead?: "administration"
+  linkedCalendar = false, inherited = false, requiredHead?: "administration", requireClosed = false
 ): HpsgSign | undefined {
   // An explicit empty selection or the adjunct's exact own target adds
   // no third operand. Keep those requests distinct from an implicit one.
@@ -5795,23 +5795,40 @@ function composeSharedAdjunct(
     if (!own || eventTargets.length &&
         (eventTargets.length !== 1 || eventTargets[0] !== own))
       return composeAdjunct(head, adjunct, context, headSide, eventTargets, unresolved, incompatible,
-        linkedCalendar, inherited, requiredHead);
+        linkedCalendar, inherited, requiredHead, requireClosed);
     selection = eventTargets.length ? 2 : 1;
   }
   const flags = Number(headSide === "right") | Number(unresolved) << 1 | Number(incompatible) << 2 |
-    Number(linkedCalendar) << 3 | Number(inherited) << 4 | Number(!!requiredHead) << 5 | selection << 6;
+    Number(linkedCalendar) << 3 | Number(inherited) << 4 | Number(!!requiredHead) << 5 | selection << 6 | Number(requireClosed) << 8;
   return selectedDaughter(context, head, adjunct, "scope", flags, () =>
     composeAdjunct(head, adjunct, context, headSide, eventTargets, unresolved, incompatible,
-      linkedCalendar, inherited, requiredHead));
+      linkedCalendar, inherited, requiredHead, requireClosed));
+}
+
+/** An explicit sequence port cannot be consumed by plain scope unification.
+ * Only a construction with a declared boundary relation can close it. */
+function hasExplicitSequencePort(s: HpsgSynsem): boolean {
+  for (const relation of s.cont.instructionRelationMarkers ?? []) {
+    if (relation.kind === AdviceRelation.Then && !relation.implicit) return true;
+  }
+  return false;
 }
 
 function composeAdjunct(
   head: HpsgSign, adjunct: HpsgSign, context: HpsgClauseContext, headSide: "left" | "right" = "left",
   eventTargets?: readonly SelectedCalendarTarget[], unresolved = false, incompatible = false,
-  linkedCalendar = false, inherited = false, requiredHead?: "administration"
+  linkedCalendar = false, inherited = false, requiredHead?: "administration", requireClosed = false
 ): HpsgSign | undefined {
   if (inherited) adjunct = sharedScheduleContribution(head, adjunct, context);
   const conditional = pendingConditionalTarget(adjunct.synsem);
+  // A selected-scope modifier does not own an explicit sequence relation.
+  // Target selection and plain SYNSEM merge retain this port; only calendar
+  // program composition can discharge it on this conditional route.
+  if (requireClosed && conditional && !linkedCalendar &&
+      !(headSide === "left" ? adjunct : head).synsem.cont.clinicalAdjunct?.programBoundary &&
+      hasExplicitSequencePort(adjunct.synsem) && canPlanNativeUnification(context.deps) &&
+      nativeDependencyOptions(context)) return undefined;
+
   let targetDaughter = conditional
     ? conditionalTargetDaughter(adjunct.synsem, eventTargets ?? [], unresolved, incompatible, inherited) : adjunct.synsem;
   const actions = targetDaughter.valence.instructionActions;
@@ -14290,6 +14307,14 @@ function extendCore(
     }
     value = nextVal;
   }
+  const conditional = pendingConditionalTarget(adjunct.synsem);
+  const anatomical = anatomicalCalendarTargets(adjunct);
+  // A selected conditional cannot take the schedule/meal path. Without a
+  // calendar recipient relation every successful member must discharge this
+  // adjunct through closed selected scope. Reject before projecting recipients.
+  if (scope === composeSharedAdjunct && headSide === "left" && conditional && !anatomical &&
+      !adjunct.synsem.cont.clinicalAdjunct?.programBoundary && hasExplicitSequencePort(adjunct.synsem) &&
+      canPlanNativeUnification(context.deps) && nativeDependencyOptions(context)) return undefined;
   // Timing fusion retained these actual authored daughters. A clinical guard
   // selects them before its recipient scope closes, just as a conditional
   // branch does; equal Dose values are not one authored occurrence.
@@ -14301,8 +14326,7 @@ function extendCore(
   if (guard?.predicate && guard.clinicalGuard && guard.clinicalCondition || markedInstructionWarning(adjunct) ||
       headSide === "left" && adjunct.synsem.cont.eventSelections?.some(localInstructionEvent))
     value = scopedDoseDaughters(value);
-  const anatomical = anatomicalCalendarTargets(adjunct), eventTargets = eventCalendarTargets(adjunct);
-  const conditional = pendingConditionalTarget(adjunct.synsem), target = conditional?.conditionTarget;
+  const eventTargets = eventCalendarTargets(adjunct), target = conditional?.conditionTarget;
   const conditionalTargets = target && selectedClockTargetDomains(value, target);
   let targets = conditionalTargets ?? eventTargets;
   let linkedAmount = false;
@@ -14884,7 +14908,7 @@ function extendCore(
     const selected = boundEdge || ((anatomical || linkedAmount) && index !== edge ? inheritCalendarAdjunct(original, adjunct, selectedTargets!, context)
       : mealRelation ? refineMealPatternMember(original, adjunct, value.mealPattern!, mealRelation, context, headSide)
       : scope(original, adjunct, context, headSide, selectedTargets, unresolved, incompatible,
-          !!continuation, index !== warningOwner, requiredHead));
+          !!continuation, index !== warningOwner, requiredHead, true));
     if (!selected || !(index === edge && recipientSelection) &&
         (!closed(selected) || patternHead && !selectedDirectiveClosure(selected).closed)) return undefined;
     if (splitRepeatTime(selected, context)) return undefined;
