@@ -409,6 +409,16 @@ export function directiveMarkerLexicalRule(): HpsgLexicalRule<HpsgClauseContext>
   });
 }
 
+/** A translated relation supplies a grammatical meaning. Its translation
+ * cannot supply the spelling of a Route abbreviation. Keep complete aliases
+ * and configured terminology independent of this stock lexical reading. */
+function stockRouteAlias(phrase: string, head: Token) {
+  const alias = registeredRouteAlias(phrase, DEFAULT_ROUTE_SYNONYMS);
+  if (!alias || !head.annotations?.connectorRoles?.length || !head.canonical ||
+      head.canonical === head.lower || alias !== DEFAULT_ROUTE_SYNONYMS[normalizeTokenLower(head)]) return alias;
+  return DEFAULT_ROUTE_SYNONYMS[head.lower.replace(/[.{}]/g, "")];
+}
+
 /** A configured compound owns its complete spelling. Keep a Route
  * explicitly spelled in its prefix, but do not inherit a stock verb hint
  * from a different Action that happens to end at the same token. */
@@ -421,7 +431,7 @@ function compoundMethodRoute(tokens: readonly Token[], options: ParseOptions) {
     phrase += phrase ? " " + part : part;
     const configured = options.routeMap && registeredRouteAlias(phrase, options.routeMap);
     const lexical = configured ? { code: configured, text: ROUTE_TEXT[configured] }
-      : registeredRouteAlias(phrase, DEFAULT_ROUTE_SYNONYMS);
+      : stockRouteAlias(phrase, tokens[i]);
     if (!lexical) continue;
     if (route && route.code !== lexical.code) return undefined;
     route = lexical;
@@ -773,7 +783,9 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
     const { tokens, state, options } = context;
     const customRoutes = options?.routeMap;
     const first = tokens[start];
-    const intrinsicRoute = first ? getRouteMeaning(first) : undefined;
+    const intrinsicRoute = first && (!first.annotations?.connectorRoles?.length ||
+      !first.canonical || first.canonical === first.lower) ? getRouteMeaning(first) : undefined;
+    let head = first;
     const siteRoute = first && ROUTE_SITE_PREPOSITIONS.has(normalizeTokenLower(first));
     const customPrefixes = customRoutes
       ? context.clinicalCache.customRoutePrefixes ??= routeAliasPrefixes(customRoutes) : undefined;
@@ -790,7 +802,10 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
       if (boundary) {
         if (!phrase || tokens[index - 1].sourceEnd !== token.sourceStart) break;
         phrase += token.original;
-      } else if (!isPunctuation(part)) phrase += phrase ? " " + part : part;
+      } else if (!isPunctuation(part)) {
+        phrase += phrase ? " " + part : part;
+        head = token;
+      }
       const end = index + 1;
       if (!phrase) continue;
       const span = end - start;
@@ -811,7 +826,7 @@ export function routeLexicalRule(exactEnd?: number): HpsgLexicalRule<HpsgClauseC
       const route = customCode
         ? { code: customCode, text: ROUTE_TEXT[customCode] }
         : (span === 1 ? intrinsicRoute : undefined) ??
-          registeredRouteAlias(normalized, DEFAULT_ROUTE_SYNONYMS) ??
+          stockRouteAlias(normalized, head) ??
           (boundary ? undefined : routeFromSitePrepositionPhrase(context, start, end));
       if (!route) {
         continue;
@@ -995,7 +1010,7 @@ export function hasGovernedRouteAt(tokens: readonly Token[], start: number, opti
     phrase += " " + part;
     const normalized = phrase.replace(/\s+/g, " ").trim();
     if ((customRoutes && registeredRouteAlias(normalized, customRoutes)) ||
-        registeredRouteAlias(normalized, DEFAULT_ROUTE_SYNONYMS)) return true;
+        stockRouteAlias(normalized, tokens[index])) return true;
   }
   return false;
 }
