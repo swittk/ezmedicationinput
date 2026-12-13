@@ -2356,25 +2356,30 @@ function treatmentRelativePeriodHeaderAt(tokens: readonly Token[], start: number
   // In postposition a closed ordinal followed by an indication
   // bounds the indicated course. A forward header and an explicit
   // phase onset keep their own independent readings.
-  const onward = start && !bound ? onwardEnd(tokens, tokenEnd) : undefined;
+  // In a forward header the open marker belongs to the position.
+  // A conjunction may introduce that marker, but a second ordinal
+  // remains a separate calendar daughter.
+  const onward = !bound ? onwardEnd(tokens, tokenEnd) ??
+    (coordinationConnectorKind(text(tokenEnd)) === "conjunction" ? onwardEnd(tokens, tokenEnd + 1) : undefined) : undefined;
   const edge = onward ?? tokenEnd;
   const indicated = start > 0 && edge < tokens.length && (isExplicitPrnClauseLead(tokens, edge) ||
     repeatPurposeAt(tokens, edge) || edge + 1 < tokens.length && isAdviceConditionCue(text(edge)));
   const position = !starts || resolveActionRelationSurface(text(governor), ["temporal"]) === AdviceRelation.In;
-  const at = tokenEnd + (LIST_SEPARATORS.has(text(tokenEnd)) ? 1 : 0);
+  const at = edge + (LIST_SEPARATORS.has(text(edge)) ? 1 : 0);
   // The head must start at the right edge of the whole indexed
   // nominal. A named cycle, a month or an elapsed onset retains its
   // own construction instead of inheriting a one-period bound.
-  const token = context && !onward && position && at < context.limit &&
-    (!start || starts || bound || text(governor) === AdviceRelation.On) ? tokens[at] : undefined;
+  const token = context && at < context.limit && (onward || position &&
+    (!start || starts || bound || text(governor) === AdviceRelation.On)) ? tokens[at] : undefined;
   const selected = token && context && selectedActionValenceAt(context, token.sourceStart, token.sourceEnd);
   const action = selected?.definition && selected.frame.span.start === token?.sourceStart ? selected : undefined;
-  const procedure = action && context && periodProcedureAt(context, at, action) ? { nominalEnd: tokenEnd, ordinal } : undefined;
-  const window = !starts && action && (action.attachmentClass === "administration" || action.definition?.administrationMethod);
+  const procedure = !onward && action && context && periodProcedureAt(context, at, action) ? { nominalEnd: tokenEnd, ordinal } : undefined;
+  const window = !onward && !starts && action && (action.attachmentClass === "administration" || action.definition?.administrationMethod);
   const bounded = bound || !!procedure || !!window || indicated && !onward && position;
   const indicatedOnset = indicated && !bounded && (starts || !!onward);
-  if (!bounded && !starts && !indicatedOnset) return;
-  return { tokenEnd: procedure || window ? at : indicatedOnset ? edge : tokenEnd,
+  const onset = !!onward && !!action;
+  if (!bounded && !starts && !indicatedOnset && !onset) return;
+  return { tokenEnd: procedure || window || onset ? at : indicatedOnset ? edge : tokenEnd,
     offsetDays: (ordinal - 1) * (unit === "wk" ? 7 : 1), unit, bounded, indicatedOnset, procedure };
 }
 
