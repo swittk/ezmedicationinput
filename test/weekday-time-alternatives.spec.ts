@@ -46,3 +46,21 @@ it("retains the inner time choice when a later alternative borrows the second am
   expect(due({ [outer.groupId]: outer.branchId, [inner.groupId]: inner.branchId })).toEqual(["10:00", "15:00"]);
   expect(due({ [outer.groupId]: rows[3].choice!.branchId })).toEqual(["20:00"]);
 });
+
+it("keeps the last two clocks paired with their own amount after a separate measured choice", () => {
+  const parsed = parseSig("Take 1 tablet at 08:00 or take 2 tablets at 12:00 and take 3 tablets at 14:00 or at 19:00.");
+  const dosage = JSON.parse(JSON.stringify(parsed.fhirNext));
+  const rows = importCanonicalCourse(dosage).stages[0].administrations;
+  const schedules = [0, 1].flatMap(i => [2, 3].map(j => {
+    const first = rows[i].choice!, second = rows[j].choice!;
+    const alternativeChoices = { [first.groupId]: first.branchId, [second.groupId]: second.branchId };
+    const times = nextDueDoses(dosage, { ...query, alternativeChoices })
+      .filter(t => t.startsWith("2026-12-05")).map(t => t.slice(11, 16));
+    const { totalUnits } = calculateTotalUnits({ dosage, ...query, alternativeChoices });
+    return [times, totalUnits];
+  }));
+  expect(schedules).toEqual([
+    [["08:00", "14:00"], 8], [["08:00", "19:00"], 8],
+    [["12:00", "14:00"], 10], [["12:00", "19:00"], 10]
+  ]);
+});
