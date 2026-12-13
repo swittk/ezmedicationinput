@@ -86,6 +86,26 @@ describe("independent closed Site and Time dependencies", () => {
       }
     }
   });
+  it("keeps both predicates on one actual timed withholding action", () => {
+    const text = "instill 1 drop in both eyes at 06:00 or instill 2 drops in both eyes at 07:00 and " +
+      "instill 3 drops in both eyes at 08:00 or instill 4 drops in both eyes at 09:00; " +
+      "if eye pain, omit the right eye at 08:00 if needed.";
+    const sig = parseSig(text, { locale: "en" });
+    expect(sig.warnings).toEqual([]);
+    const course = sig.meta.canonical.course!;
+    for (const candidate of [course, importCanonicalCourse(toFhirR5Dosages(sig.fhir, sig.course)), importCanonicalCourse(sig.fhirNext)]) {
+      const rows = candidate.stages.flatMap(s => s.administrations);
+      expect(rows).toHaveLength(8);
+      const held = rows.filter(a => a.predicate);
+      expect(held).toHaveLength(1);
+      expect(held[0].target?.coding?.[0].code).toBe("1290032005");
+      expect(held[0].schedule?.recurrence?.clocks).toEqual(["08:00:00"]);
+      expect(held[0].predicate).toMatchObject({
+        kind: "not",
+        condition: { kind: "all", conditions: [{ kind: "state", name: "eye pain" }, { kind: "state", name: "needed" }] }
+      });
+    }
+  });
   it.each([[right, left], [left, right]])("keeps both actual restrictions without redistributing them", (first, second) => {
     const parsed = parseSig(body + "; " + first + "; " + second + ".", { locale: "en" });
     expect(parsed.warnings).toEqual([]);
