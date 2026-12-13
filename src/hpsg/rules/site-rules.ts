@@ -15,7 +15,9 @@ import { LexKind } from "../../lexer/token-types";
 import { Token } from "../../parser-state";
 import { AdviceArgumentRole, RouteCode, type BodySiteDefinition } from "../../types";
 import { isBodySiteNominalModifier, bodySiteModifierNominalAt, bodySiteModifierHasLocativeGovernor, resolveBodySiteTokenNominal, resolveBodySiteLexeme, resolveBodySiteAnatomyDefinition, resolveBodySiteRestrictionPredicate, type ResolvedBodySitePhrase } from "../../body-site-grammar";
-import { lateralBodySiteDefinition } from "../../body-site-target";
+import { codingSystemWithSnomedDefault, SNOMED_CT_BILATERAL_QUALIFIER_CODE } from "../../snomed";
+import { combineSigns } from "../unification";
+import { lateralBodySiteDefinition, registeredBilateralBodySiteDefinition } from "../../body-site-target";
 import { resolveMedicationInstructionAction } from "../../instruction-action-terminology";
 import { resolveMedicationInstructionConcept } from "../../instruction-concept-terminology";
 import { resolveSymptomDefinition } from "../../symptom-terminology";
@@ -994,6 +996,53 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     context.clinicalCache.siteLookahead?.get(start) ?? matchBareSite(context, start));
 }
 
+/** A registered paired nominal can enclose an overt dose. The side
+ * marker must complete this anatomy across exactly that quantity; it
+ * cannot nominate an absent site, or relabel a unilateral selection. */
+function postposedBilateralSite(context: HpsgClauseContext, head: HpsgSign): HpsgSign | undefined {
+  const site = head.synsem.valence.site;
+  if (!site?.coding?.code || !site.range || !site.lookupRequest ||
+      site.spatialRelation || site.administrationTargetCount) return;
+  const pair = registeredBilateralBodySiteDefinition({ system: site.coding.system, code: site.coding.code });
+  if (!pair?.coding || pair.administrationTargetCount !== 2) return;
+  const start = head.span.end;
+  if (start >= context.limit) return;
+  const end = explicitDoseLexicalEnd(context.tokens, start, context.options, context.limit);
+  if (end === undefined || end >= context.limit) return;
+  const input = context.state.input, at = context.tokens[end].sourceStart;
+  const side = BODY_SITE_LATERALITIES.find(entry => entry.code === SNOMED_CT_BILATERAL_QUALIFIER_CODE);
+  const suffix = side?.localeSuffixes.th.find(value => input.startsWith(value, at));
+  if (!suffix) return;
+  let next = end;
+  while (next < context.limit && context.tokens[next].sourceEnd <= at + suffix.length) next++;
+  if (next === end || context.tokens[next - 1].sourceEnd !== at + suffix.length) return;
+  const tokens = tokensAvailable(context, end, next - end);
+  if (!tokens) return;
+  const nominal = input.slice(site.range.start, site.range.end) + suffix;
+  const target = resolveBodySiteLexeme(nominal, context.options?.siteCodeMap);
+  if (!target?.coding || target.coding.code !== pair.coding.code ||
+      target.definition?.administrationTargetCount !== pair.administrationTargetCount ||
+      codingSystemWithSnomedDefault(target.coding) !== codingSystemWithSnomedDefault(pair.coding)) return;
+  const exact = (sign: HpsgSign) => sign.span.end === end && sign.synsem.head.dose?.unit;
+  let amounts = context.clinicalCache.quantityLookahead?.get(start)?.filter(exact);
+  if (!amounts?.length) amounts = doseLexicalRule().match(context, start).filter(exact);
+  if (amounts.length !== 1) return;
+  const selected = lexicalSign({ type: "site-sign", rule: "hpsg.lex.site.bare",
+    tokens: head.tokens, siteTokenIndices: head.siteTokenIndices, score: head.score,
+    synsem: { ...head.synsem, valence: { site: {
+      text: target.displayText, coding: target.coding, i18n: target.siteI18n ?? target.definition?.i18n,
+      source: "text", range: site.range,
+      lookupRequest: { ...site.lookupRequest, text: nominal, normalized: nominal.toLowerCase(),
+        canonical: target.resolutionCanonical ?? target.canonical }
+    } } } });
+  const measured = combineSigns(selected, amounts[0], context.deps, "hpsg.phrase.unify-adjacent");
+  const qualifier = lexicalSign({ type: "site-sign", rule: "hpsg.lex.site.postposed-laterality",
+    tokens, siteTokenIndices: tokens.map(token => token.index),
+    synsem: { head: {}, valence: { site: { administrationTargetCount: pair.administrationTargetCount } },
+      cont: { clauseKind: "administration" } } });
+  return measured && combineSigns(measured, qualifier, context.deps, "hpsg.phrase.unify-adjacent");
+}
+
 function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
     const signs: HpsgSign[] = [];
     const first = (quantityTokenAvailable(context, start) ? context.tokens[start] : undefined);
@@ -1151,6 +1200,8 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
           score: 8 + span + featureScore
         })
       );
+      const paired = postposedBilateralSite(context, signs[0]);
+      if (paired) return [paired];
       break;
     }
     return signs;

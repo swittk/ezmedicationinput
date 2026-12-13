@@ -489,7 +489,8 @@ export const DEFAULT_BODY_SITE_SNOMED_SOURCE: BodySiteSnomedSourceEntry[] = [
     },
     {
       names: ["both eyes", "bilateral eyes", "each eye", "ตาทั้งสองข้าง", "ตาสองข้าง", "สองตา",
-        "ตา 2 ข้าง", "ตา2ข้าง", "ตา สอง ข้าง", "ตา ๒ ข้าง", "ตา๒ข้าง", "ตาข้างละ"],
+        "ตา 2 ข้าง", "ตา2ข้าง", "ตา สอง ข้าง", "ตา ๒ ข้าง", "ตา๒ข้าง", "ตาข้างละ", "ตา ข้างละ", "ตาแต่ละข้าง",
+        "ตาทั้งสองข้าง ข้างละ", "ตาทั้งสองข้างข้างละ", "ตาสองข้าง ข้างละ", "ตาสองข้างข้างละ"],
       definition: {
         coding: { code: "40638003", display: "Structure of both eyes" },
         text: "both eyes",

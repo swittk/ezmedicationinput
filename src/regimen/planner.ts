@@ -1232,7 +1232,11 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       const previous = first;
       first = site.rightIndex;
       if (site.kind !== 'punctuation' || site.surface) return true;
-      for (let i = previous; i < site.tokenIndex; i++) {
+      for (let i = site.tokenIndex - 1; i >= previous; i--) {
+        // In "for evening use" the event modifies the activity noun.
+        // Leave the next measured dose to the adjacent-dose construction.
+        if (resolveActionRelationSurface(lexeme(tokens[i])) === AdviceRelation.For &&
+            timedMedicationActivityAt({ tokens, options }, i + 1)?.start === site.tokenIndex) return false;
         if (definitionCanRepresentPrimaryAdministration(
           resolveMedicationInstructionAction(lexeme(tokens[i]), options))) return true;
       }
@@ -1359,8 +1363,10 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
   ): { site: BoundarySite; left: ProbeSummary; right: ProbeSummary; end: number } | undefined => {
     if (candidate.kind !== 'adjacent-dose' || !hasPriorDose) return undefined;
     const end = probeEnd(candidate.rightIndex);
-    for (let distance = 1; distance <= 4; distance += 1) {
-      const tokenIndex = candidate.tokenIndex - distance;
+    // A site and its distributive marker can occupy several lexical
+    // positions. A preceding measured amount closes the search interval.
+    for (let tokenIndex = candidate.tokenIndex - 1; tokenIndex >= 0; tokenIndex--) {
+      if (explicitDoseLexicalEnd(tokens, tokenIndex, options) !== undefined) break;
       const head = tokens[tokenIndex];
       if (!head || head.sourceStart <= start || /[.,;:!?]/u.test(head.original) ||
           connectorKind(head)) break;
@@ -1370,15 +1376,21 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       if (!left.complete || !left.hasDose) continue;
       const indicated = hasFrontedPrnDose(left);
       const scheduled = left.hasSchedule && (left.hasTargets || left.clause.schedule?.dayOfWeek?.length);
-      if (!scheduled && !indicated) continue;
+      // A postposed need still belongs to the preceding dose. Allow a
+      // second selected Method to introduce its own scheduled site dose.
+      const prescribed = left.prn && left.method &&
+        definitionCanRepresentPrimaryAdministration(resolveMedicationInstructionAction(lexeme(head), options));
+      if (!scheduled && !indicated && !prescribed) continue;
       const right = evidence.probe(seam, end);
       if (!right.complete || !right.hasDose) continue;
+      const separateSiteDose = prescribed && right.method && right.hasTargets && right.hasSchedule &&
+        left.clause.dose?.unit && right.clause.dose?.unit && left.clause.dose.unit !== right.clause.dose.unit;
       const targetsDiffer = left.hasTargets && right.hasTargets &&
         (left.targets.length !== right.targets.length ||
           left.targets.some(target => right.targets.indexOf(target) < 0));
       const weekdayComplement = left.clause.schedule?.dayOfWeek?.length &&
         right.clause.schedule?.timingReference === 'previous-weekday-complement';
-      if (!(indicated && hasFrontedPrnDose(right)) &&
+      if (!separateSiteDose && !(indicated && hasFrontedPrnDose(right)) &&
           !(scheduled && right.hasSchedule && (targetsDiffer || weekdayComplement))) continue;
       return {
         site: {
@@ -1415,7 +1427,16 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
       doseScanIndex++;
     }
     const hadPriorDoseCandidate = seenDoseCandidate;
-    const adjacentHead = candidateSite.start >= start && !withholdingBranches?.has(candidateSite.start)
+    // A complete product-purpose nominal can close an administration
+    // immediately before a separately measured site dose. Its noun is
+    // also a possible imperative, so require both selected daughters.
+    const purpose = candidateSite.kind === 'adjacent-dose' && hadPriorDoseCandidate && tokens.find((token, index) => {
+      if (token.sourceStart < start || token.sourceEnd >= candidateSite.start ||
+          resolveActionRelationSurface(lexeme(token)) !== AdviceRelation.For) return false;
+      const nominal = timedMedicationActivityAt({ tokens, options, limit: candidateSite.rightIndex }, index + 1);
+      return nominal?.product && nominal.end === candidateSite.rightIndex;
+    });
+    const adjacentHead = !purpose && candidateSite.start >= start && !withholdingBranches?.has(candidateSite.start)
       ? adjacentAdministrationHead(candidateSite, hadPriorDoseCandidate)
       : undefined;
     if (candidateSite.kind === 'adjacent-dose') seenDoseCandidate = true;
@@ -1606,15 +1627,6 @@ export function planBoundaries(input: string, options?: ParseOptions, experiment
         if (hasEventTimingMeaning(t) || hasTimingAbbreviationMeaning(t) || t.kind === LexKind.TimeLike) return true;
         const end = clockEnds?.get(index);
         return end !== undefined && tokens[end - 1].sourceEnd <= site.start;
-      });
-      // A complete product-purpose nominal can close an administration
-      // immediately before a separately measured site dose. Its noun is
-      // also a possible imperative, so require both selected daughters.
-      const purpose = site.kind === 'adjacent-dose' && hadPriorDoseCandidate && tokens.find((token, index) => {
-        if (token.sourceStart < start || token.sourceEnd >= site.start ||
-            resolveActionRelationSurface(lexeme(token)) !== AdviceRelation.For) return false;
-        const nominal = timedMedicationActivityAt({ tokens, options, limit: site.rightIndex }, index + 1);
-        return nominal?.product && nominal.end === site.rightIndex;
       });
       const canProbe = site.kind !== 'adjacent-dose' || Boolean(adjacentHead) ||
         hadPriorDoseCandidate && priorTiming || !!purpose;

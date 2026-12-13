@@ -4025,3 +4025,35 @@ describe("Strength-qualified fractional presentations", () => {
     }
   });
 });
+
+describe("Thai paired anatomy after a measured dose", () => {
+  it.each([
+    "หยอดตา 2 หยด ทั้งสองข้าง วันละครั้ง",
+    "หยอดตา2หยดสองข้างวันละครั้ง"
+  ])("binds the postposed side to the original two-drop dose in %s", source => {
+    const parsed = parseSig(source, { locale: "th" });
+    expect(parsed.meta.canonical.clauses[0]).toMatchObject({
+      dose: { value: 2, unit: "drop" },
+      site: { coding: { code: "40638003" }, administrationTargetCount: 2 }
+    });
+    for (const dosage of views(parsed)) {
+      expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" }))
+        .toBe("Instill 2 drops once daily in each eye.");
+      expect(formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" }))
+        .toBe("หยอดตาข้างละ 2 หยด วันละครั้ง.");
+      expect(calculateTotalUnits({ dosage, ...query, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 8, unit: "drop" });
+    }
+  });
+
+  it("does not replace a selected side or infer an absent site from the modifier", () => {
+    for (const [source, code] of [
+      ["หยอดตาซ้าย 2 หยด ทั้งสองข้าง วันละครั้ง", "1290031003"],
+      ["หยอด 2 หยด ทั้งสองข้าง วันละครั้ง", undefined]
+    ] as const) {
+      const site = parseSig(source, { locale: "th" }).meta.canonical.clauses[0].site;
+      expect(site?.coding?.code).toBe(code);
+      expect(site?.administrationTargetCount).not.toBe(2);
+    }
+  });
+});

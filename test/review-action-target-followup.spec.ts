@@ -4080,3 +4080,40 @@ describe("Independent qualifications in clinical agreement", () => {
     expect(compareDosages(standing, seated, clinical).status).toBe("indeterminate");
   });
 });
+
+it.each(["ตาทั้งสองข้าง ข้างละ", "ตา ข้างละ", "ตาข้างละ", "ตาทั้งสองข้าง", "ตาแต่ละข้าง"])(
+  "keeps the oral need separate from a measured instillation in %s", site => {
+    const eye = "หยอด" + site + " 2 หยด วันละครั้ง";
+    const options = { locale: "th" };
+    const parsed = parseSig("รับประทาน 1 เม็ด เมื่อมีอาการปวด " + eye, options);
+    expect(parsed.fhir.map(row => row.doseAndRate?.[0].doseQuantity?.value)).toEqual([1, 2]);
+    const [tablet, drops] = parsed.fhir;
+    expect(tablet.asNeeded).toBe(true);
+    expect(tablet.site).toBeUndefined();
+    expect(tablet.timing).toBeUndefined();
+    expect(drops.asNeeded).not.toBe(true);
+    expect(drops.site?.coding?.[0]?.code).toBe("40638003");
+    expect(drops.timing?.repeat?.frequency).toBe(1);
+    for (const dosage of [parsed.meta.canonical.course!, fresh(parsed.fhir), fresh(parsed.fhirNext)]) {
+      const text = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+      expect(text).toMatch(/1 tablet orally as needed for pain/i);
+      expect(text).toMatch(/2 drops once daily in each eye/i);
+    }
+    const single = parseSig(eye, options);
+    for (const dosage of [single.meta.canonical.course!, fresh(single.fhir), fresh(single.fhirNext)]) {
+      expect(calculateTotalUnits({ dosage, durationValue: 7, durationUnit: FhirPeriodUnit.Day,
+        orderedAt: "2027-01-04T00:00:00Z", from: "2027-01-04T00:00:00Z", timeZone: "UTC",
+        frequencyDefaults: { byCode: { QD: ["08:00"] }, byFrequency: { "freq:1/d": ["08:00"] } } })).toMatchObject({ totalUnits: 28, unit: "drop" });
+    }
+  }
+);
+
+it("keeps the tablet clock separate from the following daily dose in each eye", () => {
+  const result = parseSig("รับประทาน 1 เม็ด เวลา 20:00 น. หยอดตาทั้งสองข้าง ข้างละ 2 หยด วันละครั้ง", { locale: "th" });
+  expect(result.fhir.map(row => row.doseAndRate?.[0].doseQuantity?.value)).toEqual([1, 2]);
+  expect(result.fhir[0].timing?.repeat?.timeOfDay).toEqual(["20:00:00"]);
+  expect(result.fhir[0].site).toBeUndefined();
+  expect(result.fhir[1].site?.coding?.[0]?.code).toBe("40638003");
+  expect(result.fhir[1].timing?.repeat?.frequency).toBe(1);
+  expect(result.fhir[1].timing?.repeat?.timeOfDay).toBeUndefined();
+});

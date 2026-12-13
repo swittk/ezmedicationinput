@@ -5547,6 +5547,10 @@ function measuredTemporalReferenceAt(
   }
   if (clocks) {
     const { args } = clocks;
+    // An embedded activity owns the semantic span of each clock.
+    // Suffix punctuation can also separate it from the next action.
+    for (const arg of args) if (arg.span && arg.text.length > arg.span.end - arg.span.start)
+      arg.text = input.slice(arg.span.start - offset, arg.span.end - offset);
     const cadenceEnd = leadingCadenceEnd ?? trailingCadenceEnd;
     if (cadenceEnd !== undefined) {
       const cadenceStart = leadingCadenceEnd !== undefined ? doseEnd : trailingCadenceStart!;
