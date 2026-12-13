@@ -737,7 +737,8 @@ function measuredArguments(context: HpsgClauseContext, starts: Daughters, begin:
 /** A selected course length can also license a procedure-duration
  * nominal. The two agree only when the actual owner selected the same
  * quantity over the entire Schedule span. */
-function selectedCourseDuration(context: HpsgClauseContext, starts: Daughters, at: number, frame: AdviceFrame) {
+function selectedCourseDuration(context: HpsgClauseContext, starts: Daughters, event: HpsgSign, frame: AdviceFrame) {
+  const at = event.span.end;
   const rows = starts[at];
   if (!rows?.length) return;
   let schedule: HpsgSign | undefined;
@@ -753,18 +754,29 @@ function selectedCourseDuration(context: HpsgClauseContext, starts: Daughters, a
       bounds[0].sourceRange.end !== context.tokens[limit - 1].sourceEnd ||
       frame.span.end !== bounds[0].sourceRange.end) return;
   const duration = frame.args.find(a => a.role === AdviceArgumentRole.Duration);
-  if (duration?.span?.start !== bounds[0].sourceRange.start || duration.span.end !== bounds[0].sourceRange.end ||
-      duration.quantity?.value !== schedule.synsem.head.schedule!.duration ||
-      duration.quantity?.unit !== schedule.synsem.head.schedule!.durationUnit) return;
+  const value = schedule.synsem.head.schedule!.duration;
+  const selection = event.synsem.cont.eventSelections?.[0];
+  if (duration) {
+    if (duration.span?.start !== bounds[0].sourceRange.start || duration.span.end !== bounds[0].sourceRange.end ||
+        duration.quantity?.value !== value || duration.quantity?.unit !== schedule.synsem.head.schedule!.durationUnit) return;
+  } else {
+    // A temporal argument can cover both the Event and the following
+    // measure. Keep any licensed displacement in competition below.
+    if (!selection || !event.synsem.head.schedule?.when?.length || !openEventDisplacement(selection) || !frame.args.some(a =>
+        a.role === AdviceArgumentRole.Time && a.span?.end === frame.span.end &&
+        a.span.start < bounds[0].sourceRange.start && a.normalized === event.synsem.head.schedule?.when?.[0])) return;
+  }
   for (let i = at; i < limit; i++) for (const { sign } of starts[i] ?? []) {
     if (!sign || sign.span.end > limit || sign.warnings?.length || sign.selectedScheduleDaughters ||
         sign.synsem.nonlocal?.scopeRequirements?.length) return;
-    if (sign === schedule || sign.type === "procedure-duration-sign" && i === at && sign.span.end === limit &&
+    if (sign === schedule || duration && sign.type === "procedure-duration-sign" && i === at && sign.span.end === limit &&
         sign.synsem.valence.nominalArgument === duration) continue;
     const dose = sign.synsem.head.dose;
     if (sign.type === "dose-sign" && dose && !dose.unit && !dose.actionBinding && !dose.range &&
-        !dose.comparator && dose.value === duration.quantity?.value && sign.span.end < limit) continue;
+        !dose.comparator && dose.value === value && sign.span.end < limit) continue;
     const syntax = sign.synsem.cont.eventSyntax;
+    if (syntax?.kind === "measure" && selection && openEventDisplacement(selection) &&
+        licensesTrailingEventOffset(syntax.quantity)) return;
     if (syntax?.kind !== "modifier" && syntax?.kind !== "measure") return;
   }
   return schedule;
@@ -805,8 +817,10 @@ export function measuredConsequent(
     if (link && (link.span.end !== member.start || !index || link.span.start !== members[index - 1].end ||
         starts[link.span.start]?.some(r => r.sign !== link && r.sign?.type !== "event-coordinator-sign"))) return;
     const frame = head?.synsem.valence.instructionActions?.[0];
-    if (frame?.args.some(a => a.role === AdviceArgumentRole.Duration)) {
-      const duration = selectedCourseDuration(context, starts, event.span.end, frame);
+    if (frame && (frame.args.some(a => a.role === AdviceArgumentRole.Duration) ||
+        frame.span.end > context.tokens[event.span.end - 1].sourceEnd &&
+        starts[event.span.end]?.some(row => row.sign?.synsem.head.schedule?.duration))) {
+      const duration = selectedCourseDuration(context, starts, event, frame);
       if (!duration || index < members.length - 1 && duration.span.end !== member.end) return;
       member.daughters.push(duration);
       bounded++;
@@ -832,7 +846,11 @@ export function measuredConsequent(
   }
   // A trailing duration after an unbounded member can scope over
   // the coordination. Earlier local durations end before their link.
-  if (bounded && bounded !== members.length && members[members.length - 1].daughters[2]) return;
+  let shared: HpsgSign | undefined;
+  if (bounded && bounded !== members.length && members[members.length - 1].daughters[2]) {
+    if (bounded !== 1) return;
+    shared = members[members.length - 1].daughters.pop();
+  }
   // Build the native daughters only after every independent consequent
   // has supplied all of its arguments. A later open edge still needs
   // the ordinary chart, including these earlier lexical alternatives.
@@ -851,6 +869,7 @@ export function measuredConsequent(
         if (!target) return;
       } else target = local;
     }
+    if (target && shared) target = utterance.combine(context, target, shared);
     if (target && target.span.start === begin && target.span.end === end &&
         target.consumedTokenIndices.length === end - begin) return target;
   }

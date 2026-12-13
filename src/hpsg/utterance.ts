@@ -4364,7 +4364,7 @@ function measuredGuardOwnsDose(sign: HpsgSign, amount: TextRange): boolean {
  * when the selected predicate owns its entire administration. A free
  * guard after a dose cannot supply this evidence. */
 function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
-  shared?: HpsgClosedInstructionCondition): boolean {
+  shared?: HpsgClosedInstructionCondition, localEnd?: number): boolean {
   const s = sign.synsem, { head, valence, cont } = s;
   const guard = valence.instructionConditionAntecedents?.[0], binding = head.dose?.actionBinding;
   if (!guard || valence.instructionConditionAntecedents!.length !== 1 || guard.frames.length !== 1 ||
@@ -4380,7 +4380,7 @@ function frontedMeasuredCommand(sign: HpsgSign, amount: TextRange,
   const action = valence.instructionActions[0];
   return guard.frames[0] === action && binding.frame === action && !action.polarity && !action.modality &&
     action.predicate.semanticClass === "administration" && action.args.indexOf(binding.argument) >= 0 &&
-    guard.targetStart === action.span.start && (action.span.end === guard.targetEnd ||
+    guard.targetStart === action.span.start && (action.span.end === (localEnd ?? guard.targetEnd) ||
       !!shared && action.span.end === amount.end && recurringAmount(s, amount, guard.targetEnd) &&
         head.schedule?.sourceRanges?.some(r => r.start >= amount.end && r.end === guard.targetEnd) === true) &&
     guard.targetStart <= amount.start && amount.end <= guard.targetEnd;
@@ -4456,7 +4456,13 @@ function frontedMeasuredGroup(value: HpsgUtterance, start = 0): boolean {
   const head = memberSigns.get(first);
   if (!head || head.synsem !== first.synsem || !independentlyTimedAmount(head)) return false;
   let prior = doseSource(head);
-  if (!prior || !frontedMeasuredCommand(head, prior)) return false;
+  // The shared duration extends each condition target, while the
+  // individual Action still ends at its own selected Event.
+  const bounds = first.synsem.valence.temporal?.durations;
+  const bound = bounds?.length === 1 ? bounds[0] : undefined;
+  const shared = bound?.kind === "duration" && bound.sourceRange.start >= first.sourceRange.end &&
+    bound.sourceRange.end === value.members[scope.to]?.sourceRange.end ? bound.sourceRange : undefined;
+  if (!prior || !frontedMeasuredCommand(head, prior, undefined, shared && first.sourceRange.end)) return false;
   const primary = first.synsem.valence.instructionConditionAntecedents![0];
   for (let i = start + 1; i <= scope.to; i++) {
     const item = value.members[i], link = value.links[i - 1];
@@ -4468,11 +4474,14 @@ function frontedMeasuredGroup(value: HpsgUtterance, start = 0): boolean {
     } else if (link.kind !== "coordination" || first.choice || item.choice) return false;
     const sign = memberSigns.get(item), s = item.synsem;
     if (!sign || sign.synsem !== s) return false;
+    if (shared && !s.valence.temporal?.durations?.some(d => d.kind === "duration" &&
+        d.sourceRange.start === shared.start && d.sourceRange.end === shared.end)) return false;
     const amount = doseSource(sign);
     if (!amount || prior.end > link.sourceRange.start || link.sourceRange.end > amount.start ||
         !(independentlyTimedAmount(sign) || recurringAmount(s, amount, item.sourceRange.end))) return false;
     if (s.head.dose?.actionBinding) {
-      if (!frontedConditionScope(scope, item) || !frontedMeasuredCommand(sign, amount, primary)) return false;
+      if (!frontedConditionScope(scope, item) ||
+          !frontedMeasuredCommand(sign, amount, primary, shared && item.sourceRange.end)) return false;
     } else {
       const guard = s.valence.instructionConditionAntecedents?.[0];
       if (!guard || guard.frames.length || guard.predicate !== primary.predicate ||
@@ -5099,8 +5108,11 @@ function juxtaposed(left: HpsgSign, right: HpsgSign, context: HpsgClauseContext)
   // Each predicate has already closed over its own dose. Its position
   // relative to that dose is independent of the other conjunct.
   const parallel = measuredGuardOwnsDose(first, from) && measuredGuardOwnsDose(second, to);
-  const separateGroup = a && left.synsem.cont.utterance!.adjuncts?.[0]?.to === left.synsem.cont.utterance!.members.length - 1 &&
-    frontedMeasuredCommand(second, to) && frontedMeasuredGroup(left.synsem.cont.utterance!);
+  const leftGroup = a && left.synsem.cont.utterance!.adjuncts?.[0]?.to === left.synsem.cont.utterance!.members.length - 1 &&
+    frontedMeasuredGroup(left.synsem.cont.utterance!);
+  const separateGroup = leftGroup && frontedMeasuredCommand(second, to) ||
+    b && right.synsem.cont.utterance!.adjuncts?.[0]?.to === right.synsem.cont.utterance!.members.length - 1 &&
+    (leftGroup || frontedMeasuredCommand(first, from)) && frontedMeasuredGroup(right.synsem.cont.utterance!);
   if (!followUp && !parallel && !separateGroup && (!independentlyTimedAmount(first) || !independentlyTimedAmount(second)) &&
       !indexedAdministrationPair(first, second)) {
     // A complete indication can also close an independently recurring
