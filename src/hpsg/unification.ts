@@ -5,7 +5,7 @@ import { canPlanNativeUnification } from "./native-unification-context";
 import { amountFollowsMarker } from "./schedule-constituents";
 import { localizedValue } from "../localization";
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "../advice";
-import { repeatCadenceAdjunct, repeatAccompaniment, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, cadenceTimeArgument, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
+import { repeatCadenceAdjunct, isRepeatOccurrence, repeatAccompaniment, isLocalRepeatEvent, isIndicatedRepeatEvent, repeatCourse, internalPreparationCadence, modalRepeatCadence, cadenceTimeArgument, isCadenceArgument, isRepeatTime, selectedCadenceTimeArgument } from "./cadence-argument";
 import { relationHasGrammarFeature, resolveAdviceRelationSurface } from "../relation-terminology";
 import { countFrequencyNominalAt } from "./rules/timing-rules";
 import type { AdviceArgument, ParseOptions } from "../types";
@@ -2762,6 +2762,7 @@ function dependentRepeatAmount(
       }
       if (action.args.length && action.args[0].role !== AdviceArgumentRole.Object &&
           action.args[0].role !== AdviceArgumentRole.Amount &&
+          !isRepeatOccurrence(action.args[0]) &&
           !(repeatCadenceAdjunct(action.args[0]) && selectedProcedureAmount(action)))
         continue;
       // The PRN interpretation of a measured Repeat is a standalone

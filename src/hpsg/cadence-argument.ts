@@ -112,9 +112,15 @@ export function isLocalRepeatEvent(arg: AdviceArgument): boolean {
   return true;
 }
 
-/** A local indication can scope over an Activity as well as a point in time. */
+/** A period-free count is a local temporal complement of Repeat.
+ * Neither a clock nor a measure with a unit can fill this slot. */
+export function isRepeatOccurrence(arg: AdviceArgument): boolean {
+  return arg.role === AdviceArgumentRole.Time && !!arg.authoredPhrase && !!arg.quantity?.value && !arg.quantity.unit;
+}
+
+/** An indication can scope over an Activity, point or occurrence count. */
 export function isIndicatedRepeatEvent(arg: AdviceArgument): boolean {
-  return isLocalRepeatEvent(arg) || arg.role === AdviceArgumentRole.Activity && isRepeatTime(arg);
+  return isLocalRepeatEvent(arg) || isRepeatOccurrence(arg) || arg.role === AdviceArgumentRole.Activity && isRepeatTime(arg);
 }
 
 /** The dependent action has selected an actual event or cadence. */

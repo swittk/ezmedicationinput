@@ -26,7 +26,7 @@ import { productRouteHint } from "./hpsg/rules/product-route";
 import { inferRouteFromContext } from "./context";
 import { additionalDoseCoordinationAt, explicitDoseLexicalEnd, hasGovernedRouteAt, phaseAdjustmentAt } from "./hpsg/rules/core-rules";
 import { hasPrecedingMedicationAmount, incompleteClockRangeAt } from "./hpsg/quantity-lexicon";
-import { cadenceTimeArgument, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
+import { cadenceTimeArgument, isRepeatOccurrence, isIndicatedRepeatEvent, isLocalRepeatEvent, repeatAccompaniment, repeatCourse } from "./hpsg/cadence-argument";
 import { coordinatedWeekdayTimeAt, cadenceBoundaryNominalAt, cadenceNominalEnd, closedCadenceNominalEnd, countFrequencyNominalAt, markedCountNominalAt, independentActivityMaximumAt, timingAbbreviationAt, durationNominalAt, eventOffsetQuantityAt, weeklyWeekdayFromSurface, weekdayNominalAt, weekdayNominalPrefixAt, relatedEventTimingExpression, measuredActionEventEnd, semanticActivityWindowAt } from "./hpsg/rules/timing-rules";
 import { DEFAULT_BODY_SITE_SNOMED, normalizeBodySiteKey, EVENT_TIMING_TOKENS, PRODUCT_FORM_HINTS, WORD_FREQUENCIES } from "./maps";
 import { isAdviceConditionCue } from "./advice-locale-adapter";
@@ -1991,7 +1991,7 @@ function possibleMeasuredRepeatObject(
       count.span.start === parts[start]?.sourceStart) {
     const stop = partIndexAfterAbsoluteSourceEnd(parts, count.span.end, 0, start);
     if (stop !== undefined && (event
-        ? event.authoredPhrase && isLocalRepeatEvent(event) || repeatAccompaniment(event)
+        ? event.authoredPhrase && isLocalRepeatEvent(event) || isRepeatOccurrence(event) || repeatAccompaniment(event)
         : stop === start + 1 && closedCadenceNominalEnd({ tokens: parts, options }, stop) !== undefined)) {
       const number = repeatNumeral(parts, start, stop, options);
       if (number) return { role: AdviceArgumentRole.Amount, text: count.text,
@@ -2217,6 +2217,32 @@ function indicatedRepeatTimeEnd(parts: Lexeme[], end: number): number | undefine
   const next = duration.span.end;
   if (repeatPurposeAt(parts, next) ||
       isExplicitPrnClauseLead(parts, next) && !PRN_STANDALONE_REASON_LEADS.has(key(parts[next]))) return next;
+}
+
+/** A count without a period quantifies the indicated Repeat, with or
+ * without an overt Object. Its course ends before the indication. */
+function indicatedRepeatOccurrence(
+  parts: Lexeme[], start: number, limit: number, input: string, options?: ParseOptions
+): { start: number; end: number; args: AdviceArgument[] } | undefined {
+  const occurrence = countFrequencyNominalAt({ tokens: parts, options, limit }, start);
+  if (!occurrence?.schedule.count || occurrence.end >= limit) return;
+  const stop = occurrence.end;
+  const courseEnd = durationNominalAt(parts, stop, limit)?.span.end ?? stop;
+  const end = indicatedRepeatTimeEnd(parts, stop) ?? (repeatPurposeAt(parts, stop) ? stop :
+    courseEnd < limit && isAdviceConditionCue(key(parts[courseEnd])) ? courseEnd : undefined);
+  if (!end || end >= limit || options?.instructionConceptMap &&
+      registeredArgumentEnd(parts, start, limit, input, options, AdviceArgumentRole.Object) > start) return;
+  const value = occurrence.schedule.count, i18n = occurrenceCountLabels(value);
+  const args: AdviceArgument[] = [{ role: AdviceArgumentRole.Time, authoredPhrase: true, normalized: i18n.en, i18n,
+    text: sourceFor(parts, start, stop, input), span: rangeFor(parts, start, stop, 0), quantity: { value } }];
+  if (stop !== end) {
+    const course = durationArgumentAt(parts, stop, end, input, 0);
+    if (!course || course.span?.start !== parts[stop].sourceStart || course.span.end !== parts[end - 1].sourceEnd) return;
+    course.relation = actionArgumentRelation(key(parts[stop]));
+    if (!repeatCourse(course)) return;
+    args.push(course);
+  }
+  return { start, end, args };
 }
 
 /** A quantifier selects a complete Event nominal. A longer, unregistered
@@ -5770,7 +5796,7 @@ function buildActionFrame(
   options?: ParseOptions,
   prefixed?: ActionDirectiveSelection,
   firstAdministrationTime?: AdviceArgument,
-  authoredBoundStart?: number,
+  bound?: number | { start: number; args: AdviceArgument[] },
   selectedElapsed?: SelectedElapsedArguments,
   intrinsicMatch?: ActionMatch,
   routeEndAt?: RouteEndAt,
@@ -5790,6 +5816,7 @@ function buildActionFrame(
         polarity === AdvicePolarity.Negate, true, segmentEnd);
   if (!actionMatch) return undefined;
   const definition = actionMatch.definition;
+  const authoredBoundStart = typeof bound === "number" ? bound : bound?.start;
   const argumentLimit = authoredBoundStart ?? segmentEnd;
   const selectedDoseSlot: { time?: DoseSlotTimeCandidate } | undefined =
     isMedicationWithholdingHeadCandidate(definition, polarity === AdvicePolarity.Negate) ||
@@ -6069,7 +6096,17 @@ function buildActionFrame(
       args.length === 1 && isElapsedRepeatReference(args[0]) && args[0].span &&
       amount.span.end <= args[0].span.start) args.unshift(amount);
   else if (!ownsAmount) pushArgument(args, amount);
-  if (authoredBoundStart !== undefined && semanticEnd === authoredBoundStart) {
+  if (bound && typeof bound !== "number") {
+    // A selected terminal adjunct follows the complete nominal. Include
+    // both in the predicate's contextual coding and in its lexical span.
+    if (semanticEnd !== bound.start || (argumentStart === bound.start ? args.length !== 0 :
+        args.length !== 1 || !(args[0].span?.end === offset + parts[bound.start - 1].sourceEnd ||
+          !args[0].span && repeatMedicationReference(args[0])) ||
+        !(repeatObject(args[0]) || repeatMedicationReference(args[0]) ||
+          args[0].role === AdviceArgumentRole.Amount && args[0].quantity?.unit))) return;
+    for (const adjunct of bound.args) args.push(adjunct);
+    semanticEnd = segmentEnd;
+  } else if (authoredBoundStart !== undefined && semanticEnd === authoredBoundStart) {
     // Keep the complete unresolved time reference. Its local number cannot
     // become a free-standing duration. Earlier typed daughters stay separate.
     const bounds = semanticArgumentBounds(parts, authoredBoundStart, segmentEnd);
@@ -7934,10 +7971,22 @@ export function instructionActionLexicalCandidates(
       // nominal retains lexical priority over an internal lead.
       if (definition.semanticClass === "repeat") {
         const lower = key(parts[index]);
+        const bare = index === argumentStart;
+        if ((bare || dependentRepeat) && !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
+          const adjunct = indicatedRepeatOccurrence(parts, index, end, sourceText, options);
+          if (adjunct) {
+            const selected = buildActionFrame(parts, start, adjunct.end, argumentStart, sourceText, 0, 0,
+              options, prefix, measuredReference, adjunct, elapsed, match, routeEndAt);
+            if (selected) {
+              completedValence = selected;
+              end = adjunct.end;
+              break;
+            }
+          }
+        }
         // An unguarded Repeat with an explicit measure can select the
         // same scheduled course as a bare Repeat. An explicitly
         // procedural Amount or Object keeps its own course instead.
-        const bare = index === argumentStart;
         if ((bare || index > argumentStart && definition.acceptsAmount === undefined &&
             !definition.definesDose && DURATION_LEAD_TOKENS.has(lower)) &&
             !prefix?.modality && prefix?.polarity !== AdvicePolarity.Negate) {
@@ -7947,32 +7996,6 @@ export function instructionActionLexicalCandidates(
             ? durationNominalAt(parts, index, end) : undefined;
           const cap = bare && !course && !count && MAXIMUM_COUNT_LEAD_FIRST_TOKENS.has(lower)
             ? maximumConstituentAt(context, index) : undefined;
-          // An occurrence without a period counts repetitions. A following
-          // indication selects that Repeat, optionally with its own course.
-          // It neither qualifies the preceding dose nor supplies its count.
-          const occurrence = bare && !cap && !course && !count
-            ? countFrequencyNominalAt(context, index) : undefined;
-          if (occurrence?.schedule.count && occurrence.end < end) {
-            const stop = occurrence.end;
-            const indication = indicatedRepeatTimeEnd(parts, stop) ??
-              (repeatPurposeAt(parts, stop) || isAdviceConditionCue(key(parts[stop])) ? stop : undefined);
-            if (indication && indication < end) {
-              const selected = buildActionFrame(parts, start, indication, stop, sourceText, 0, 0,
-                options, prefix, undefined, undefined, elapsed, match, routeEndAt);
-              const args = selected?.frame.args;
-              if (selected && args && (stop === indication && !args.length ||
-                  args.length === 1 && repeatCourse(args[0]) && args[0].span?.start === parts[stop].sourceStart &&
-                  args[0].span.end === parts[indication - 1].sourceEnd)) {
-                const value = occurrence.schedule.count, i18n = occurrenceCountLabels(value);
-                args.unshift({ role: AdviceArgumentRole.Time, authoredPhrase: true, normalized: i18n.en, i18n,
-                  text: sourceFor(parts, index, stop, sourceText), span: rangeFor(parts, index, stop, 0),
-                  quantity: { value } });
-                completedValence = selected;
-                end = indication;
-                break;
-              }
-            }
-          }
           const after = count?.value ? count.end : course ? index + course.tokens.length
             : cap?.kind === "occurrence" && !cap.period ? index + cap.tokens.length : undefined;
           const boundary = after !== undefined && after < end ? closedCadenceNominalEnd(context, after) : undefined;

@@ -13,6 +13,7 @@ import { getInstructionActionLocaleAdapter } from "../../instruction-action-loca
 import { joinLocalizedTokens, localizedTimeArgument } from "../../locale-realization";
 import { clinicalRateHeadAt, clinicalRatePeriodUnit, volumeOrMassTerm } from "./clinical-quantity-rules";
 import { frameActionDefinition } from "../../instruction-graph";
+import { isRepeatOccurrence } from "../cadence-argument";
 import { clockTimeArgument, repeatPurposeAt } from "../../instruction-action-parser";
 import { isAdviceConditionCue } from "../../advice-locale-adapter";
 import { courseContinuationDurationAt } from "../lexical-classes";
@@ -1393,8 +1394,7 @@ export function timingLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
       if (FREQUENCY_SIMPLE_WORDS[lower] !== undefined) {
         const frame = selectedActionValenceAt(context, token.sourceStart, token.sourceEnd)?.frame;
         if (frame?.predicate.semanticClass === "repeat" && frame.args.some(arg =>
-            arg.role === AdviceArgumentRole.Time && arg.authoredPhrase && arg.quantity?.value && !arg.quantity.unit &&
-            arg.span?.start === token.sourceStart && arg.span.end === token.sourceEnd)) return [];
+            isRepeatOccurrence(arg) && arg.span?.start === token.sourceStart && arg.span.end === token.sourceEnd)) return [];
       }
       // A complete counted Event supplies the period. The same
       // count cannot also introduce an implicit daily schedule.
