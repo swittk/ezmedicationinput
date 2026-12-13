@@ -12881,11 +12881,17 @@ function join(
   let alternativeScope: HpsgUtteranceAdjunct | undefined;
   // A conjunct that selects the same measured head belongs to the
   // adjacent branch. A following OR can still extend the same group.
-  if (siteChoice && link.kind === "coordination" && predecessor.choice) {
+  // A calendar can elide the Site as well as the measured head.
+  // Check the completed daughters so an independently supplied dose
+  // or a distinct Action cannot enter the adjacent branch.
+  const extension = siteChoice || predecessor.choice && !link.implicit && !link.condition && !link.phaseBoundary &&
+    eventEllipsis && (weekdayPair || timeAlternative) && rightMembers.length === 1 &&
+    !rightMembers[0].choice && continuesMeasuredChoice(a, predecessor.synsem, rightMembers[0].synsem);
+  if (extension && link.kind === "coordination" && predecessor.choice) {
     rightMembers[0] = makeBranchMember(rightMembers[0], false, predecessor.choice.groupId, predecessor.choice.branchId);
   }
   if (connective.kind === "alternative") {
-    let flatLeft = !condition && (a.kind === "alternative" || siteChoice && !!siteDonor.choice);
+    let flatLeft = !condition && (a.kind === "alternative" || extension && !!siteDonor.choice);
     if (flatLeft) {
       for (let i = 0; i < a.members.length; i++) if (!a.members[i].choice) { flatLeft = false; break; }
     }
@@ -13098,6 +13104,13 @@ function preparationForChoice(sign: HpsgSign, value: HpsgUtterance): boolean {
       v.site?.actionOwner !== steps[0] || !untimedProcedureStep(steps[0]) ||
       steps[0].span.end > markers[0].sourceRange.start || markers[0].sourceRange.end > first.sourceRange.start) return false;
   return singleAdministrationChoice(value, "weekday");
+}
+
+function continuesMeasuredChoice(value: HpsgUtterance, left: HpsgSynsem, right: HpsgSynsem): boolean {
+  const a = left.head.dose?.actionBinding, b = right.head.dose?.actionBinding;
+  if (!a || !b || a.argument !== b.argument || a.preparation !== b.preparation ||
+      selectedActionOrigin(a.administration ?? a.frame) !== selectedActionOrigin(b.administration ?? b.frame)) return false;
+  return singleAdministrationChoice(value, "application") || singleAdministrationChoice(value, "independent");
 }
 
 /** Timing alternatives can share an external instruction only when
@@ -14206,6 +14219,21 @@ function extendCore(
     }
   }
   const edge = headSide === "left" ? value.members.length - 1 : 0;
+  // An elided weekday can borrow the preceding clock only while it
+  // has none of its own. A later local clock completes the Day first.
+  // Leave that whole daughter in the ordinary coordination competition.
+  if (headSide === "left" && edge && adjunct.synsem.valence.temporal?.clocks?.length) {
+    const current = value.members[edge], previous = value.members[edge - 1];
+    const binding = current.synsem.head.dose?.actionBinding;
+    const time = current.synsem.valence.temporal;
+    if (current.choice && previous.choice?.groupId === current.choice.groupId &&
+        previous.choice.branchId !== current.choice.branchId && binding &&
+        binding.argument === previous.synsem.head.dose?.actionBinding?.argument &&
+        time?.constraints?.some(day => day.value.dayOfWeek?.length && day.selectedScope !== "procedure" &&
+          day.sourceRange.start >= current.sourceRange.start) &&
+        time.clocks?.some(clock => clock.selectedScope === "administration" &&
+          clock.sourceRange.end <= current.sourceRange.start)) return undefined;
+  }
   // A leading prohibition with its OR still open selects the adjacent
   // bare Action. It cannot distribute as advice over alternative recipients.
   const boundary = headSide === "right" ? adjunct.synsem.cont.coordinationMarker : undefined;

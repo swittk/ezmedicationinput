@@ -5147,7 +5147,11 @@ function measuredApplicationPositions(
               (!p.neutral || r.start === tokens[p.time.span.start].sourceStart)) ||
             p.neutral && !schedule.sourceRanges.some(r => r.start === tokens[p.neutral!.span.end].sourceStart &&
               r.end === tokens[p.dayEnd! - 1].sourceEnd)) return false;
-        const actual = s.valence.site, expected = p.nominal ?? first.nominal;
+        // A repeated Time can select the preceding Site within a
+        // branch, including one introduced after the first alternative.
+        const actual = s.valence.site;
+        let expected = p.nominal;
+        for (let j = i - 1; !expected && j >= 0; j--) expected = positions[j].nominal;
         return actual?.range?.start === expected?.range?.start && actual?.range?.end === expected?.range?.end &&
           !!s.head.method && selectedActionOwnsMethod(p.local ?? owner, s.head.method);
       }));
