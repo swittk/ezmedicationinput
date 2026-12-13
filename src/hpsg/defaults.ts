@@ -698,6 +698,9 @@ function applyMonthlyDefaultForDayFilters(state: ParserState): void {
 function applyWeeklyDefaultForDayFilters(state: ParserState): void {
   if (
     state.dayOfWeek.length === 1 &&
+    // A reference can supply several positions on that day. Leave the
+    // weekday as a selector while the preceding phase supplies its Time.
+    state.primaryClause.schedule?.timingReference !== "previous" &&
     state.occurrenceCap === undefined &&
     state.frequency === undefined &&
     state.frequencyMax === undefined &&
