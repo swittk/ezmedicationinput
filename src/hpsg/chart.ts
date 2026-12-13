@@ -637,6 +637,25 @@ function countSynsemFeatures(sign: Pick<HpsgSign, "synsem">): number {
   if (head.schedule) {
     count += 1;
     if (head.schedule.repeatCycle) count += 1;
+    // A course and an Activity window can share one schedule record.
+    // Count the second dependency only on the recipient that selected
+    // the Event. A copied schedule cannot establish that ownership.
+    const schedule = head.schedule, site = valence.site;
+    if (schedule.duration !== undefined && schedule.durationUnit && schedule.attachmentClass !== "procedure" &&
+        schedule.activityTiming?.length && site?.actionOwner && site.range) {
+      const owner = selectedActionOrigin(site.actionOwner), end = site.range.end;
+      for (const event of cont.eventSelections ?? []) {
+        if (event.representation !== "schedule" || !event.owner || selectedActionOrigin(event.owner) !== owner ||
+            event.source.start < end || event.daughters.length !== 1) continue;
+        const part = event.daughters[0], times = event.timing?.schedule.activityTiming;
+        if ((part.relation === AdviceRelation.Before || part.relation === AdviceRelation.After) &&
+            part.nominal.temporalActivity && times?.length === 1 &&
+            schedule.activityTiming.some(value => equalStructuredValues(value, times[0]))) {
+          count += 1;
+          break;
+        }
+      }
+    }
   }
   if (valence.site) count += valence.site.coordination ? 3 : 1;
   if (valence.prn) count += 1;
