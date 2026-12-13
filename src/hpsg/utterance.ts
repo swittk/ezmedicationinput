@@ -14295,6 +14295,40 @@ function extend(
   return value;
 }
 
+/** A final predicate may select a shared Action on coordinated
+ * calendar positions without any clock. Restore the selected head
+ * only for that valence. An overt consequent remains independent. */
+function datedPredicateStart(
+  members: HpsgUtteranceMember[], edge: number, predicate: HpsgSign, context: HpsgClauseContext
+): number | undefined {
+  const guard = predicate.synsem.valence.instructionCondition;
+  if (!edge || !guard?.predicate || guard.alternative || predicate.synsem.valence.instructionActions?.length) return;
+  const last = members[edge], choice = last.choice, binding = last.synsem.head.dose?.actionBinding;
+  if (!choice || !last.synsem.head.schedule?.calendarEvents?.length || !binding ||
+      last.sourceRange.end > guard.sourceStart) return;
+  for (let i = predicate.span.end; i < context.limit; i++) {
+    if (context.tokens[i].kind !== LexKind.Punctuation && context.tokens[i].kind !== LexKind.Separator) return;
+  }
+  const owner = measuredAdministrationOwner(last.synsem);
+  if (!owner) return;
+  const group = context.dateSpans.find(span => span.eventChoice && span.start === last.sourceRange.start &&
+    span.end === span.eventChoice.end)?.eventChoice;
+  if (!group) return;
+  let first = edge;
+  while (first > 0) {
+    const prior = members[first - 1];
+    if (prior.choice?.groupId !== choice.groupId || prior.synsem.head.dose?.actionBinding?.argument !== binding.argument ||
+        measuredAdministrationOwner(prior.synsem) !== owner || !prior.synsem.head.schedule?.calendarEvents?.length ||
+        !prior.synsem.head.schedule.sourceRanges?.some(range => range.start >= group.start && range.end <= group.end)) break;
+    first--;
+  }
+  if (first === edge) return;
+  for (let i = first + 1; i <= edge; i++) {
+    members[i] = shareAlternativeTime(members[i], members[i - 1], context, undefined, true);
+  }
+  return first;
+}
+
 function extendCore(
   phrase: HpsgSign, adjunct: HpsgSign, headSide: "left" | "right", context: HpsgClauseContext,
   scope: typeof composeAdjunct
@@ -14858,6 +14892,7 @@ function extendCore(
   }
   let changed = false;
   const members = value.members.slice();
+  const dateStart = headSide === "left" && !value.pending ? datedPredicateStart(members, edge, adjunct, context) : undefined;
   const adjRange = sourceRange(adjunct);
   // A distributed modifier first needs its direct signed recipient.
   // The adjacent selection depends on the original member, its own
@@ -14871,6 +14906,7 @@ function extendCore(
   let recipientSelection: HpsgSign | undefined;
   for (let request = demandEdge ? -1 : 0; request < members.length; request++) {
     const index = request < 0 ? edge : request;
+    if (dateStart !== undefined && index < dateStart) continue;
     if (measuredOwner !== undefined && index !== measuredOwner) continue;
     if (branchPositions && branchPositions.indexOf(index) < 0) continue;
     if (index !== edge && !deferredPosition && (deferredSchedule || !distribute || !entirePhrase && members[index].phase !== phase ||
@@ -14943,7 +14979,7 @@ function extendCore(
     // A postposed indication selects the whole measured choice when
     // its alternatives share one actual administration. Use its full
     // phrase for attachment, preserving each position’s local SYNSEM.
-    if (index !== edge && headSide === "left" && adjunct.synsem.valence.instructionCondition?.prnReading &&
+    if (index !== edge && headSide === "left" && (dateStart !== undefined || adjunct.synsem.valence.instructionCondition?.prnReading) &&
         members[index].choice && members[index].choice!.groupId === members[edge].choice?.groupId) {
       const neighbor = members[edge], binding = original.synsem.head.dose?.actionBinding;
       const whole = memberSigns.get(neighbor)!, owner = measuredAdministrationOwner(neighbor.synsem);
