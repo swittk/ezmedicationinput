@@ -632,9 +632,23 @@ function clinicalSourceProjection(tokens: readonly Token[]) {
   };
 }
 
-function countSynsemFeatures(sign: Pick<HpsgSign, "synsem">): number {
-  if (sign.synsem.cont.utterance) return sign.synsem.cont.utterance.members.reduce((count, member) =>
-    count + (member.daughters ?? [member]).reduce((sum, daughter) => sum + countSynsemFeatures(daughter), 0), 0);
+function countSynsemFeatures(sign: Pick<HpsgSign, "synsem">, witnessedAllocation = false): number {
+  const utterance = sign.synsem.cont.utterance;
+  if (utterance) {
+    // An explicit one-position scope owns the only recipient test. Count
+    // that test's semantic result, not mirrored read evidence on siblings.
+    const scope = utterance.adjuncts?.length === 1 ? utterance.adjuncts[0] : undefined;
+    const target = scope?.synsem.cont.clinicalAdjunct?.conditionTarget;
+    const local = witnessedAllocation || !!(scope && !scope.alternativeGroup && !scope.boundaryPending &&
+      target && !target.site && !target.dose && !target.members && !target.quantifier &&
+      !target.clockWindow && !target.clockLimit && !target.durationBounded &&
+      !target.hasUnconsumedSource && !target.allocationUnresolved && target.timeOfDay?.length === 1 &&
+      target.sourceActionRanges?.length === 1 &&
+      scope.synsem.cont.scopedAdministrations?.length === 1 &&
+      scope.synsem.cont.scopedAdministrations[0].condition.boundWithholdingActions?.length === 1);
+    return utterance.members.reduce((count, member) => count + (member.daughters ?? [member]).reduce(
+      (sum, daughter) => sum + countSynsemFeatures(daughter, local), 0), 0);
+  }
   let count = 0;
   const { head, valence, cont } = sign.synsem;
   if (head.method) count += 1;
@@ -668,7 +682,14 @@ function countSynsemFeatures(sign: Pick<HpsgSign, "synsem">): number {
   if (valence.instructions?.length) count += valence.instructions.length;
   if (valence.instructionActions?.length) count += valence.instructionActions.length;
   if (valence.patientInstruction) count += 1;
-  if (cont.clinicalAdjunct) count += 1;
+  const adjunct = cont.clinicalAdjunct;
+  // An evidence view on a nonrecipient does not contribute a clinical
+  // feature. A recognized but unbound target is retained for review,
+  // not ranked above the actual signed restriction it could not select.
+  if (adjunct && (!witnessedAllocation || adjunct.courseStart || adjunct.courseEnd || adjunct.treatmentPause ||
+      adjunct.condition || adjunct.calendarDayCondition || adjunct.excludedDates?.length ||
+      adjunct.excludedWeekdays?.length || adjunct.conditionTarget && !adjunct.conditionTarget.allocationUnresolved))
+    count += 1;
   if (cont.guard || cont.scopedAdministrations?.length) count += 1;
   if (cont.clauseKind) count += 1;
   return count;

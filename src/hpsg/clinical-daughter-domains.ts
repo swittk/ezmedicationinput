@@ -1088,6 +1088,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     }
   }
   let targeted = false, localEnd = end, requiredEnd = end;
+  let witnessedScalarScope = false;
   let cadence = false;
   // A position-selecting Action needs the complete list of recipients,
   // including their own Calendar. Keep a common duration outside.
@@ -1613,6 +1614,54 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
     return true;
   }
 
+  /** The same selected scope can constrain a fixed clock without a
+   * recipient partition. All non-target members retain their original
+   * native features and the signed source binds its one actual occurrence. */
+  function ownsClockProjection(result: HpsgSign, body: HpsgSign, modifier: HpsgSign): boolean {
+    const current = result.synsem.cont.utterance, prior = body.synsem.cont.utterance;
+    const clinical = modifier.synsem.cont.clinicalAdjunct, target = clinical?.conditionTarget;
+    const scopes = modifier.synsem.cont.scopedAdministrations;
+    const bound = scopes?.[0]?.condition.boundWithholdingActions?.[0];
+    if (!current || !prior || !clinical?.condition || !bound || scopes!.length !== 1 ||
+        !target || target.site || target.timeOfDay?.length !== 1 ||
+        current.members.length !== members.length || current.members.length !== prior.members.length ||
+        current.links.length !== prior.links.length || current.adjuncts?.length !== 1) return false;
+    const origin = selectedActionOrigin(bound);
+    let selected = 0, retainedUnresolved = 0;
+    for (let i = 0; i < current.members.length; i++) {
+      const before = prior.members[i], after = current.members[i];
+      if (before.daughters || before.allowance || after.daughters || after.allowance ||
+          before.phase !== after.phase || before.sourceRange.start !== after.sourceRange.start ||
+          !equalStructuredValues(before.choice, after.choice) ||
+          !equalStructuredValues(before.synsem.head, after.synsem.head) ||
+          !equalStructuredValues(before.synsem.valence.site, after.synsem.valence.site)) return false;
+      const match = eventCalendarTargetMatches(target, before, false, modifier.synsem);
+      if (!match) {
+        const projected = after.synsem.cont.clinicalAdjunct;
+        if (projected?.condition) return false;
+        const stillOpen = projected?.conditionTarget;
+        if (stillOpen?.allocationUnresolved) {
+          const original = before.synsem.valence.instructionActions, actual = after.synsem.valence.instructionActions;
+          if (retainedUnresolved++ || !equalStructuredValues(stillOpen.timeOfDay, target.timeOfDay) ||
+              !equalStructuredValues(stillOpen.sourceActionRanges, target.sourceActionRanges) ||
+              !original || !actual || actual.length !== original.length + 1) return false;
+          for (let i = 0; i < original.length; i++)
+            if (!equalStructuredValues(actual[i], original[i])) return false;
+          if (selectedActionOrigin(actual[actual.length - 1]) !== origin) return false;
+        } else if (!equalStructuredValues(before.synsem.valence.instructionActions,
+            after.synsem.valence.instructionActions)) return false;
+      } else {
+        const closed = after.synsem.cont.scopedAdministrations;
+        if (selected++ || !after.synsem.cont.clinicalAdjunct?.condition || !closed?.some(
+          row => row.condition.boundWithholdingActions?.some(action => selectedActionOrigin(action) === origin))) return false;
+      }
+    }
+    if (selected + retainedUnresolved !== 1) return false;
+    for (let i = 0; i < current.links.length; i++)
+      if (!equalStructuredValues(current.links[i], prior.links[i])) return false;
+    return true;
+  }
+
   function selectedTerminalModifiers(unify: HpsgPhraseRule<HpsgClauseContext>) {
     if (!lexical || begin || intro || width || partition || phases) return [];
     const scoped: HpsgSign[] = [];
@@ -1701,12 +1750,13 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
               if (!scoped.some(x => equalStructuredValues(x.synsem, marked.synsem))) scoped.push(marked);
               continue;
             }
-            if (!anatomicalDomain || !c?.condition) continue;
+            if (!c?.condition) continue;
             const target = c.conditionTarget;
+            if (target?.site ? !anatomicalDomain : !target?.timeOfDay?.length) continue;
             // A real competing completed scope with additional requirements
             // makes this effect open; leave the unrestricted family intact.
             if (marked.consumedTokenIndices.length !== marked.span.end - marked.span.start ||
-                !target?.site || target.sourceActionRanges?.length !== 1 ||
+                !target || target.sourceActionRanges?.length !== 1 ||
                 Object.keys(target).some(key => key !== "site" && key !== "sourceActionRanges" && key !== "timeOfDay") ||
                 target.timeOfDay && !target.timeOfDay.length ||
                 !marked.synsem.cont.scopedAdministrations?.length ||
@@ -1800,7 +1850,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
           };
           const evaluate = (joined: HpsgSign, modifier: HpsgSign): HpsgSign | undefined => {
             const scoped = utterance.combine(context, joined, modifier);
-            const owns = (root: HpsgSign) => ownsPartition(root) || ownsAdvisoryProjection(root, joined, modifier);
+            const owns = (root: HpsgSign) => ownsPartition(root) ||
+              ownsAdvisoryProjection(root, joined, modifier) || ownsClockProjection(root, joined, modifier);
             if (!scoped || !owns(scoped)) return;
             if (scoped.span.end === limit) return scoped;
             for (const { sign } of starts[scoped.span.end] ?? []) {
@@ -1828,7 +1879,15 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
                 }) && a.consumedTokenIndices.length === limit && b.consumedTokenIndices.length === limit)
               basis.push(a, b);
           }
-          if (basis.length === terminal.length * 2) rankBasis = basis;
+          if (basis.length === terminal.length * 2) {
+            rankBasis = basis;
+            // The scope's actual signed witness closes over the complete
+            // fixed recipients, not independently inside every suffix.
+            witnessedScalarScope = terminal.every(sign => {
+              const target = sign.synsem.cont.clinicalAdjunct?.conditionTarget;
+              return target && !target.site && target.timeOfDay?.length === 1;
+            });
+          }
         }
         let localRankHeads: Set<HpsgSign> | undefined;
         if (rankBasis && terminal.every(retainedAdviceOnly)) {
@@ -1871,7 +1930,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
                   scope.condition.frames.some(frame => selectedActionOrigin(frame) === origin))));
             }) }
           : fixedRankDaughters(operands) ? { fixedRankProducer: utterance.id } : {}),
-          supplies, discard() { domain.provisional = undefined; } };
+          supplies, discard() { domain.provisional = undefined; witnessedScalarScope = false; } };
         return;
       }
       // An initial modifier selects the whole coordination. Its actual
@@ -1922,7 +1981,7 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (stop < member.end) return (!admittedLocals() || !!member.openSite) && !!cells[start] && cells[stop] === member;
       if (stop === member.end && !tails[start]) return !admittedLocals() || !!member.openSite;
       if (start !== member.start && !tails[start]) return false;
-      if (stop > end && (targeted || anatomicalDomain) && start !== begin) return false;
+      if (stop > end && (targeted || anatomicalDomain || witnessedScalarScope) && start !== begin) return false;
       if (mixed && !width) return stop >= end || !!tails[stop] || cells[stop]?.link === "adjacent";
       if (tails[start]) {
         const operand = width && member.link === "alternative" ? member.programEnd! : member.end;
@@ -1945,8 +2004,8 @@ export function coordinatedDaughterDomains(context: HpsgClauseContext, starts: D
       if (start < intro) return split <= begin || split >= end;
       if (start === intro && intro < begin && split === begin) return true;
       if (start >= end) return true;
-      if (split >= end) return !(targeted || anatomicalDomain) || start === begin;
-      if ((targeted || anatomicalDomain) && right.span.end > end) return false;
+      if (split >= end) return !(targeted || anatomicalDomain || witnessedScalarScope) || start === begin;
+      if ((targeted || anatomicalDomain || witnessedScalarScope) && right.span.end > end) return false;
       const tail = tails[start];
       if (admittedLocals() && mixed && (tail?.antecedent || cells[start]?.antecedent)) return false;
       if (tail) {
