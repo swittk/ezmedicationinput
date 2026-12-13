@@ -118,3 +118,67 @@ it("leaves the condition on the following explicit dose after the abbreviated mo
     expect(rows[0].syntax!.instructionGraph!.relations?.some(r => r.kind === "if")).toBeFalsy();
   }
 });
+
+it.each([
+  [lead, "take 2 tablets twice daily ", "on 31 and 3 February 2027", "PRN"],
+  [lead, "take 2 tablets twice daily ", "on 31 and 3 February 2027", "if vomiting"],
+  [lead, "take 2 tablets ", "on 31 February 2027", "if vomiting"],
+  [lead, "take 2 tablets twice daily ", "until 2 and 3 January", "PRN"],
+  [lead, "take 2 tablets twice daily ", "from 2 and 3 January", "if vomiting"],
+  ["", "Take 2 tablets twice daily ", "on 31 February 2027", "PRN"],
+  ["", "Take 2 tablets at 08:00 ", "on 31 and 3 February 2027", "PRN"],
+  [thai, "กิน 2 เม็ดวันละ 2 ครั้ง ", "วันที่ 31 และ 3 กุมภาพันธ์ 2570", "PRN"],
+  [thai, "กิน 2 เม็ดวันละ 2 ครั้ง ", "วันที่ 31 ก.พ.", "หากอาเจียน"]
+])("keeps only the affected dose provisional in %s%s%s %s", (prefix, head, date, guard) => {
+  const source = prefix + head + date + " " + guard;
+  const parsed = parseSig(source, options);
+  const clauses = parsed.meta.canonical.clauses;
+  const clause = clauses[clauses.length - 1];
+  if (head.includes("twice") || head.includes("วันละ")) expect(clause.provisionalSchedule?.frequency).toBe(2);
+  if (head.includes("08:00")) expect(clause.provisionalSchedule?.timeOfDay).toEqual(["08:00:00"]);
+  expect(clause.schedule).toBeUndefined();
+  for (const dosage of [parsed.meta.canonical.course!, structuredClone(toFhirR5Dosages(parsed.fhir, parsed.course)),
+    structuredClone(parsed.fhirNext)]) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(prefix ? 2 : 1);
+    if (prefix) {
+      expect(rows[0].schedule?.recurrence?.anchors).toEqual(["IMD"]);
+      expect(rows[0].asNeeded).toBeFalsy();
+    }
+    const target = rows[rows.length - 1];
+    expect(target.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(target.asNeeded).toBe(true);
+    expect(target.schedule).toBeUndefined();
+    const text = formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" });
+    expect(text.toLowerCase()).toContain(date.toLowerCase());
+    if (guard !== "PRN") expect(text).toContain("vomiting");
+    expect(nextDueDoses(dosage, query)).toEqual(prefix ? ["2027-01-01T00:00:00+00:00"] : []);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("retains all dated PRN opportunities once both days are real", () => {
+  for (const dosage of views(lead + "take 2 tablets twice daily on 2 and 3 January PRN")) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows[0].asNeeded).toBeFalsy();
+    expect(rows[1].asNeeded).toBe(true);
+    expect(nextDueDoses(dosage, query).map(due => due.slice(8, 16)))
+      .toEqual(["01T00:00", "02T08:00", "02T20:00", "03T08:00", "03T20:00"]);
+    expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(9);
+  }
+});
+
+it.each(["repeat", "repeat twice daily", "repeat 2 tablets", "repeat 2 blood tests twice daily"])
+("keeps unresolved dates off the earlier administration in %s", head => {
+  for (const dosage of views(lead + head + " on 31 and 3 February 2027")) {
+    const rows = importCanonicalCourse(dosage).stages[0].administrations;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].schedule?.recurrence?.anchors).toEqual(["IMD"]);
+    expect(rows[0].asNeeded).toBeFalsy();
+    expect(rows[0].syntax!.instructionGraph!.actions[0].args).toContainEqual(
+      expect.objectContaining({ role: "time", text: "on 31 and 3 February 2027", authoredPhrase: true }));
+    expect(nextDueDoses(dosage, query)).toEqual(["2027-01-01T00:00:00+00:00"]);
+    if (head.includes("blood tests")) expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+    else expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
