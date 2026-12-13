@@ -375,3 +375,93 @@ it("requires a choice between two separately measured indicated repeats", () => 
     expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(unresolved);
   }
 });
+
+it.each([
+  [lead + "repeat ", "2 tablets", "amount", "twice", "", "PRN", true],
+  [lead + "repeat ", "2 tablets", "amount", "2 times", "", "PRN", true],
+  [lead + "repeat ", "2 tablets", "amount", "twice", "for 2 days ", "for pain", true],
+  [lead + "repeat ", "the dose", "object", "twice", "", "PRN", true],
+  [lead + "repeat ", "2", "object", "twice", "", "PRN", true],
+  [lead + "repeat ", "2 blood tests", "object", "twice", "", "PRN", false],
+  [lead + "retake ", "2 tablets", "amount", "twice", "", "PRN", true],
+  [lead + "retake ", "2 tablets", "amount", "twice", "for 2 days ", "PRN", true],
+  [lead + "retake ", "2 tablets", "object", "twice", "", "PRN", false],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "2 เม็ด", "amount", "2 ครั้ง", "", "PRN", true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "2 เม็ด", "amount", "2 ครั้ง", "นาน 2 วัน ", "PRN", true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "ยา", "theme", "2 ครั้ง", "", "PRN", true],
+  ["กิน 1 เม็ดทันที, กินซ้ำ ", "2 รายการ", "object", "2 ครั้ง", "", "PRN", false]
+] as const)("keeps %s%s (%s) and its %s %s%s on the same action", (start, noun, role, count, course, reason, open) => {
+  const options = start === lead + "retake "
+    ? { instructionActionMap: { retake: { ...retake, acceptsAmount: role === "amount" } } } : undefined;
+  for (const dosage of views(start + noun + " " + count + " " + course + reason, options)) {
+    const stages = importCanonicalCourse(dosage).stages;
+    expect(stages.map(s => s.administrations.length)).toEqual([1]);
+    const row = stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    const recurrence = row.schedule?.recurrence;
+    expect(recurrence?.anchors).toEqual(["IMD"]);
+    expect(recurrence?.frequency).toBeUndefined();
+    expect(recurrence?.count).toBeUndefined();
+    expect(recurrence?.countMax).toBeUndefined();
+    expect(recurrence?.courseLength).toBeUndefined();
+    const args = row.syntax!.instructionGraph!.actions[0].args;
+    expect(args).toHaveLength(course ? 4 : 3);
+    expect(args[0]).toMatchObject({ role, text: noun });
+    if (role === "amount") expect(args[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+    expect(args[1]).toMatchObject({ role: "time", text: count, authoredPhrase: true, quantity: { value: 2 } });
+    expect(args[1].quantity?.unit).toBeUndefined();
+    if (course) expect(args[2]).toMatchObject({ role: "duration", text: course.trim(), quantity: { value: 2, unit: "d" } });
+    expect(args[args.length - 1]).toMatchObject({ role: "manner", text: reason, asNeeded: true });
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    if (open) expect(() => calculateTotalUnits({ ...query, dosage }))
+      .toThrowError(expect.objectContaining({ code: "timing-required" }));
+    else expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(1);
+    expect(formatSig(dosage, "long", { locale: "en", realizationMode: "normalized" })).toContain("twice");
+    // A provider-free unknown Object keeps the complete source action
+    // for review. Its count still has the same bilingual lexical meaning.
+    expect(args[1].i18n).toMatchObject({ en: "twice", th: "2 ครั้ง" });
+    const th = formatSig(dosage, "long", { locale: "th", realizationMode: "normalized" });
+    expect(th).toContain(noun === "2 blood tests" ? "Repeat 2 blood tests twice PRN" : "2 ครั้ง");
+  }
+});
+
+it("keeps a predicate after a bounded count on the measured Repeat", () => {
+  for (const dosage of views(lead + "repeat 2 tablets twice for 2 days if vomiting")) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    const graph = row.syntax!.instructionGraph!;
+    expect(graph.actions[0].args.map(a => a.text)).toEqual(["2 tablets", "twice", "for 2 days"]);
+    expect(graph.relations).toContainEqual(expect.objectContaining({ kind: "if", toActionIndex: 0 }));
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+
+it("keeps a daily maximum distinct from an indicated count", () => {
+  for (const dosage of views(lead + "repeat 2 tablets twice PRN max 3 times per day")) {
+    const row = importCanonicalCourse(dosage).stages[0].administrations[0];
+    expect(row.asNeeded).toBeFalsy();
+    expect(row.schedule?.recurrence?.countMax).toBeUndefined();
+    expect(row.syntax!.instructionGraph!.actions[0].args.map(a => a.text))
+      .toEqual(["2 tablets", "twice", "PRN", "max 3 times per day"]);
+    expect(nextDueDoses(dosage, query)).toEqual([immediate]);
+    expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(expect.objectContaining({ code: "timing-required" }));
+  }
+});
+it.each(["repeat twice", "repeat 2 tablets twice", "repeat the dose twice", "retake 2 tablets twice"])(
+  "requires choice for %s PRN or a daily indicated repeat", first => {
+    const options = { instructionActionMap: { retake: { ...retake, acceptsAmount: false } } };
+    for (const dosage of views(lead + first + " PRN or repeat 1 tablet daily PRN", options)) {
+      const rows = importCanonicalCourse(dosage).stages[0].administrations;
+      expect(rows).toHaveLength(2);
+      expect(rows[0].asNeeded).toBeFalsy();
+      expect(rows[0].syntax!.instructionGraph!.actions[0].args.slice(-2)).toMatchObject([
+        { role: "time", text: "twice" }, { role: "manner", text: "PRN" }
+      ]);
+      expect(rows[1].syntax!.instructionGraph!.actions[0].args.map(a => a.text)).toEqual(["1 tablet", "daily", "PRN"]);
+      const unresolved = expect.objectContaining({ code: "alternative-choice-required" });
+      expect(() => nextDueDoses(dosage, query)).toThrowError(unresolved);
+      expect(() => calculateTotalUnits({ ...query, dosage })).toThrowError(unresolved);
+    }
+  }
+);
