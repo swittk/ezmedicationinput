@@ -14,7 +14,7 @@ import { appendClinicalConditionText, hasClauseFormatOverride, resolveNativeClau
 import { findAdditionalInstructionDefinitionByCoding, isStockAdditionalInstructionWording } from "./advice";
 
 import { getMedicationInstructionAction, resolveMedicationInstructionAction, resolveMedicationInstructionActionForMethod } from "./instruction-action-terminology";
-import { localizedValue, quantityComparatorText } from "./localization";
+import { flattenLocaleAliases, localizedValue, quantityComparatorText } from "./localization";
 import { getMedicationInstructionConcept, instructionConceptDefinitionForWording, normalizeConceptSurface, resolveMedicationInstructionConcept } from "./instruction-concept-terminology";
 import { appendCycleDays, medicationConditionLexicalFeatures, namedCycleTreatmentMaxima } from "./medication-condition";
 import { canonicalSiteOwnsPrimaryPhrase, type InstructionGraphPrimaryCondition } from "./instruction-graph";
@@ -72,13 +72,23 @@ export function methodTextWording(
   if (!method?._text?.extension?.length) return;
   const action = method.text && resolveMedicationInstructionAction(method.text);
   if (action) {
-    const qualified = (label: string) => resolveMedicationInstructionAction(label)?.code !== action.code;
+    const qualified = (label: string) => {
+      if (resolveMedicationInstructionAction(label)?.code === action.code) return false;
+      for (const locale in action.i18n) if (action.i18n[locale] === label) return false;
+      return true;
+    };
     const selected = getPrimitiveTranslation(method._text, locale, qualified);
     if (selected) return { text: selected };
     // A different language's bare verb is not a qualification. Only
     // retain a phrase that extends this method's current action head.
-    const source = firstTranslationContent(method._text, label =>
-      extendsInstructionWording(label, method.text!.trim()) && qualified(label));
+    const source = firstTranslationContent(method._text, label => {
+      if (!qualified(label)) return false;
+      if (extendsInstructionWording(label, method.text!.trim()) || extendsInstructionWording(label, action.display)) return true;
+      for (const alias of action.aliases ?? []) if (extendsInstructionWording(label, alias)) return true;
+      for (const alias of flattenLocaleAliases(action.localeAliases)) if (extendsInstructionWording(label, alias)) return true;
+      for (const locale in action.i18n) if (extendsInstructionWording(label, action.i18n[locale])) return true;
+      return false;
+    });
     if (source) return { text: source, retained: true };
   }
   const text = getPrimitiveTranslation(method._text, locale);

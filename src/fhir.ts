@@ -1283,7 +1283,8 @@ function getFallbackSiteText(site: FhirR6CodeableConcept | undefined): string | 
 /** A compatible supplied label must win before a lower tier's exact key.
  * Keep the original locale tags, including independent regional variants. */
 function withTranslationFallback(
-  supplied: Record<string, string> | undefined, fallback: Record<string, string> | undefined
+  supplied: Record<string, string> | undefined, fallback: Record<string, string> | undefined,
+  display?: Record<string, string>
 ): Record<string, string> | undefined {
   if (!supplied || !fallback) return supplied ?? fallback;
   const selected = { ...supplied };
@@ -1295,7 +1296,10 @@ function withTranslationFallback(
       const tag = normalizeLocaleTag(key);
       return tag && (tag === target || target.startsWith(tag + "-")) && supplied[key]?.trim();
     });
-    if (!covered) selected[locale] = fallback[locale];
+    // A parent Coding label must not mask a compatible regional concept.
+    // It remains available on the Coding for other regional requests.
+    if (!covered && !(display?.[locale] && display[locale] === fallback[locale] && localizedValue(supplied, locale)))
+      selected[locale] = fallback[locale];
   }
   return selected;
 }
@@ -1331,7 +1335,7 @@ function codeableConceptTranslationI18n(
     }
   }
   const text = getPrimitiveTranslations(concept?._text);
-  return { text: withTranslationFallback(text, textFallback), display };
+  return { text: withTranslationFallback(text, textFallback, coding?.code ? display : undefined), display };
 }
 
 /** Convert one coded reason without deciding whether its caller enables PRN. */
@@ -1380,7 +1384,7 @@ function canonicalPrnReasonFromConcept(concept: FhirR6CodeableConcept): Canonica
       return labels;
     };
     i18n.text = withTranslationFallback(complete(i18n.text), withTranslationFallback(complete(i18n.display),
-      defaultSymptomTextTranslations(system, coding?.code, companion)));
+      defaultSymptomTextTranslations(system, coding?.code, companion)), coding?.code ? i18n.display : undefined);
   }
   const spatialRelation = parseBodySiteSpatialRelationExtension(concept);
   return {

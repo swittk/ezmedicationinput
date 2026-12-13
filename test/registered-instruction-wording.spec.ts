@@ -2456,7 +2456,9 @@ describe("FULL625031 selected wording and complete owner coverage", () => {
         } else {
           expect(course.stages[0].start?.contextCode?.coding?.[0]).toMatchObject(expected.event);
           expect(course.stages[0].start?.displacement).toMatchObject({ value: 2, unit: "d", system: "http://unitsofmeasure.org", code: "d" });
-          expect(release625031.projectCanonicalCourse(course).fhirNext.step![0].start?.contextCode).toEqual(expected.boundary.contextCode);
+          const start = release625031.projectCanonicalCourse(course).fhirNext.step![0].start;
+          expect(start?.contextCode).toEqual(expected.boundary.contextCode);
+          expect(start?.offsetDuration).toEqual(expected.boundary.offsetDuration);
         }
         for (const style of ["short", "long"] as const) {
           expect(texts.en[style]).toContain(expected.mode === "stock" ? "the first day of menstruation" : expected.qualified);
@@ -7210,5 +7212,74 @@ describe("Independent dose roles, starting events and authored clinical wording"
       expect(preview).toContain(description);
       expect(preview).toContain("3 hours after dialysis");
     } finally { registerMedicationLexerLocalePack(original); }
+  });
+});
+
+describe("Authored timing and oral route evidence", () => {
+  const api = clinical631, A = api.AdviceArgumentRole, R = api.AdviceRelation;
+  function previews(frame: clinical631.AdviceFrame) {
+    const graph: clinical631.CanonicalInstructionGraph = { sourceLocale: "en", sourceText: "", actions: [frame] };
+    const row = { extension: [api.buildInstructionGraphExtension(graph)!] };
+    return [[row], { step: [{ component: [row] }] }].map(input =>
+      api.formatSig(input, "long", { locale: "en", realizationMode: "normalized" }));
+  }
+
+  it("retains the measured delay and food qualification when the label names only the first dose", () => {
+    const text = "15 minutes after the first dose with food";
+    for (const label of ["the first dose", "first dose", "after the first dose", "15 min after the first dose with food"]) {
+      for (const preview of previews({
+        force: api.AdviceForce.Instruction, predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+        sourceText: "", span: { start: 0, end: 0 }, args: [{ role: A.Time, relation: R.After, text,
+          quantity: { value: 15, unit: "min" }, i18n: { en: label } }]
+      })) {
+        expect(preview).toContain("Call " + (label.startsWith("15") ? label : text));
+        expect(preview.match(/15/g)).toHaveLength(1);
+      }
+    }
+  });
+
+  it("keeps the measured delay on a warning whose only written time is a governed anchor", () => {
+    for (const text of ["after the first dose", "15 minutes after the first dose"]) {
+      for (const preview of previews({
+        force: api.AdviceForce.Instruction, polarity: api.AdvicePolarity.Negate,
+        predicate: { lemma: "call", display: "Call", semanticClass: "communication" },
+        sourceText: "", span: { start: 0, end: 0 }, args: [{ role: A.Object, text: "the clinic" },
+          { role: A.Time, relation: R.After, text, quantity: { value: 15, unit: "min" } }]
+      })) {
+        expect(preview).toContain("Do not call the clinic 15 minutes after the first dose");
+        expect(preview.match(/15/g)).toHaveLength(1);
+      }
+    }
+  });
+
+  it("states the selected cadence once when completing both limits of a prohibition", () => {
+    for (const text of ["after 08:00", "twice daily after 08:00", "after 08:00 and before 12:00 twice daily"]) {
+      for (const preview of previews({
+        force: api.AdviceForce.Instruction, polarity: api.AdvicePolarity.Negate,
+        predicate: { lemma: "drive", display: "Drive", semanticClass: "activity" },
+        sourceText: "", span: { start: 0, end: 0 },
+        args: [{ role: A.Time, text, coding: { code: "BID", system: "http://terminology.hl7.org/CodeSystem/v3-GTSAbbreviation" },
+          clockAlternatives: [{ relation: R.After, time: "08:00", and: [{ relation: R.Before, time: "12:00" }] }] }]
+      })) {
+        expect(preview).toMatch(/Do not drive/i);
+        expect(preview.match(/twice daily/gi)).toHaveLength(1);
+        expect(preview).toMatch(/after 08:00.*before 12:00/i);
+        if (text.endsWith("twice daily")) expect(preview).toContain(text);
+      }
+    }
+  });
+
+  it("uses the selected oral technique in each stock language without assigning a route to plain Double", () => {
+    for (const sourceText of ["กินเพิ่มเป็นสองเท่า", "รับประทานเพิ่มเป็นสองเท่า", "เพิ่มเป็นสองเท่า", "double"]) {
+      const actions = api.parseInstructionActions(sourceText);
+      const oral = sourceText === "กินเพิ่มเป็นสองเท่า" || sourceText === "รับประทานเพิ่มเป็นสองเท่า";
+      expect(actions).toHaveLength(1);
+      expect(actions[0].predicate.lemma).toBe("double");
+      expect(actions[0].predicate.semanticComponents?.some(c => c.role === "technique" &&
+        c.coding.system === "http://snomed.info/sct" && c.coding.code === "26643006")).toBe(oral);
+      const graph = { sourceText, actions };
+      expect(api.realizeInstructionGraph(graph, "en")).toBe(oral ? "Double the dose by mouth" : "Double");
+      expect(api.realizeInstructionGraph(graph, "th")).toBe(oral ? "รับประทานเพิ่มเป็นสองเท่า" : "เพิ่มเป็นสองเท่า");
+    }
   });
 });

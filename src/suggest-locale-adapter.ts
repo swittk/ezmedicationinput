@@ -360,7 +360,8 @@ function completeThaiOrEnglishPrn(
   };
   if (english) {
     const locale = english[2] ? THAI_SCRIPT.test(english[2]) ? "th" : "en" : undefined;
-    const vocabulary = locale === "th" ? thaiVocabulary(markerIndex) : reasons(locale);
+    const vocabulary = locale === "th" && !/\bfor$/i.test(english[1])
+      ? thaiVocabulary(markerIndex) : reasons(locale);
     const completed = completeEnglishPrn(english, vocabulary, limit);
     if (completed?.length) return completed;
   }

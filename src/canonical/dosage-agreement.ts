@@ -43,7 +43,7 @@ import { localizedValue } from "../localization";
 import { resolveCompletePrnWording, resolveLocatedPrnWording, resolveWholePrnSymptom } from "../prn";
 import { defaultSymptomDefinitionByCoding, matchesDefaultSymptomText } from "../symptom-terminology";
 import {
-  matchesDailyCodeCadence, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS
+  FIXED_TIMING_PERIOD_SECONDS, matchesDailyCodeCadence, TIMING_CODE_DAILY_FREQUENCIES, TIMING_CODE_HOURLY_PERIODS
 } from "../timing-summary";
 import { AdviceArgumentRole, AdvicePolarity, FhirPeriodUnit, RouteCode } from "../types";
 import { inferMedicationLocale } from "../locale-detection";
@@ -382,13 +382,13 @@ function sameSelectedStateWording(
   const left = a.wording?.text ?? a.text ?? a.name;
   const right = b.wording?.text ?? b.text ?? b.name;
   const firstLabels = a.wording?.i18n, secondLabels = b.wording?.i18n;
-  // A shared observation name does not establish agreement on a qualifier
-  // expressed only in a translation selected for the same locale.
-  if (firstLabels && secondLabels) {
-    // A base tag and its regional form can select one another's labels.
-    for (const locale of new Set([...Object.keys(firstLabels), ...Object.keys(secondLabels)])) {
-      const label = localizedValue(firstLabels, locale), translated = localizedValue(secondLabels, locale);
-      if (!label || !translated || translated === label) continue;
+  // Compare each selected translation against the peer's matching label
+  // or its whole source. A shared finding alone cannot prove a qualifier.
+  if (firstLabels || secondLabels) {
+    for (const locale of new Set([...Object.keys(firstLabels ?? {}), ...Object.keys(secondLabels ?? {})])) {
+      const label = localizedValue(firstLabels, locale) ?? left;
+      const translated = localizedValue(secondLabels, locale) ?? right;
+      if (translated === label) continue;
       const known = resolveWholePrnSymptom(label);
       if (!known?.text || known.text !== resolveWholePrnSymptom(translated)?.text)
         return !!state && uncertain(state, path, a, b, "uncompared-modifier");
@@ -686,8 +686,6 @@ function sameClockAlternatives(
   left: AdviceArgument["clockAlternatives"], right: AdviceArgument["clockAlternatives"], state?: ComparisonState
 ): boolean {
   if (left === right) return true;
-  // Compare typed bounds before applying the requested order policy to
-  // each window. A measured lead belongs only to its own clock option.
   type Window = NonNullable<typeof left>[number];
   const normalizedTime = (limit: Window) => {
     let clock = limit.time;
@@ -701,45 +699,77 @@ function sameClockAlternatives(
   const sameMetadata = (a: Window, b: Window) =>
     (state?.policy.generatedIds !== "preserve" || a.windowId === b.windowId) &&
     (state?.policy.unknownContent !== "exact" || equalStructuredValues(a.windowExtensions, b.windowExtensions));
-  const sameBound = (a: Window, b: Window) =>
+  const sameLead = (a: Window["quantity"], b: Window["quantity"], comparison?: ComparisonState) => {
+    if (sameArgumentQuantity(a, b, comparison)) return true;
+    if (a?.value === undefined || b?.value === undefined || a.range || b.range ||
+        comparison?.policy.units === "exact" || comparison?.policy.generatedIds === "preserve" && a.id !== b.id) return false;
+    // Compare elapsed leads in the same fixed units used for clock execution.
+    const from = getQuantityDurationUnit(a), to = getQuantityDurationUnit(b);
+    const x = from && FIXED_TIMING_PERIOD_SECONDS[from], y = to && FIXED_TIMING_PERIOD_SECONDS[to];
+    return !!x && !!y && a.value * x === b.value * y;
+  };
+  const sameBound = (a: Window, b: Window, comparison?: ComparisonState) =>
     a.relation === b.relation && a.quantity?.comparator === b.quantity?.comparator &&
-    sameArgumentQuantity(a.quantity, b.quantity, state) &&
+    normalizedTime(a) === normalizedTime(b) &&
     (state?.policy.unknownContent !== "exact" || a.time === b.time && equalStructuredValues(a.source, b.source) &&
-      equalStructuredValues(a.quantity, b.quantity));
-  // In ordered lists the two positions already identify the pair. A
-  // missing unit at one position cannot stand in for any later bound.
+      equalStructuredValues(a.quantity, b.quantity)) &&
+    sameLead(a.quantity, b.quantity, comparison);
+  const sameWindow = (a: Window, b: Window) =>
+    completeClockWindow(a) === completeClockWindow(b) && sameMetadata(a, b) &&
+    (a.and?.length ?? 0) === (b.and?.length ?? 0);
   if (state?.policy.ordering === "preserve") {
-    const paired: Comparison<Window> = (a, b) => equivalent(a, b, (x, y) =>
-      normalizedTime(x) === normalizedTime(y) && sameBound(x, y));
+    const paired: Comparison<Window> = (a, b) => equivalent(a, b, (x, y) => sameBound(x, y, state));
     return ordered<Window>((a, b) => equivalent(a, b, (x, y) =>
-      completeClockWindow(x) === completeClockWindow(y) && sameMetadata(x, y) &&
-      paired(x, y) && ordered<Window>(paired)(x.and, y.and)))(left, right);
+      sameWindow(x, y) && paired(x, y) && ordered<Window>(paired)(x.and, y.and)))(left, right);
   }
-  const limits: Window[] = [], clocks: string[] = [], windows: Window[] = [];
-  const key = (limit: Window) => {
-    const clock = normalizedTime(limit);
-    for (let i = 0; i < limits.length; i++) {
-      const item = limits[i];
-      if (clocks[i] === clock && sameBound(item, limit)) return i;
+  // An unresolved lead can be compatible with several measurements. It
+  // cannot establish a reusable identity for any of them. Match complete
+  // windows, keeping each conjunct and each multiset occurrence distinct.
+  const matchAll = (a: Window[], b: Window[], matches: (x: Window, y: Window) => boolean) => {
+    if (a.length !== b.length) return false;
+    const owner: number[] = [], partner: number[] = [];
+    for (let i = 0; i < a.length; i++) {
+      // A previous uncertain pair can move to make room for a known one.
+      const queue = [i], via: number[] = [];
+      let free = -1;
+      for (let k = 0; k < queue.length && free < 0; k++) {
+        const x = queue[k];
+        for (let y = 0; y < b.length; y++) {
+          if (via[y] !== undefined || !matches(a[x], b[y])) continue;
+          via[y] = x;
+          if (owner[y] === undefined) { free = y; break; }
+          queue.push(owner[y]);
+        }
+      }
+      if (free < 0) return false;
+      while (free >= 0) {
+        const x = via[free], previous = partner[x];
+        partner[x] = free;
+        owner[free] = x;
+        free = previous ?? -1;
+      }
     }
-    clocks.push(clock);
-    return limits.push(limit) - 1;
+    return true;
   };
-  const window = (option: Window) => {
-    const bounds = [key(option)];
-    if (option.and?.length) for (const limit of option.and) bounds.push(key(limit));
-    bounds.sort();
-    // The first serialized bound carries the window metadata but does not
-    // own it. Reordering the bounds cannot change the identity of the window.
-    let identity = 0;
-    for (; identity < windows.length; identity++) {
-      const item = windows[identity];
-      if (sameMetadata(item, option)) break;
-    }
-    if (identity === windows.length) windows.push(option);
-    return (completeClockWindow(option) ? "complete:" : "incomplete:") + identity + ":" + bounds.join("&");
+  const trial: ComparisonState | undefined = state && { ...state, diagnostics: state.diagnostics && [], uncertainty: false };
+  const compatible = (a: Window, b: Window) => sameBound(a, b, trial);
+  let unresolved: DosageDifference | undefined;
+  const matches = (a: Window, b: Window) => {
+    if (!sameWindow(a, b)) return false;
+    if (trial) trial.uncertainty = false;
+    if (trial?.diagnostics) trial.diagnostics.length = 0;
+    const match = a.and?.length ? matchAll([a, ...a.and], [b, ...b.and!], compatible) : compatible(a, b);
+    if (match && trial?.uncertainty) unresolved ??= trial.diagnostics?.[0] ?? INDETERMINATE_STATUS;
+    return match;
   };
-  return sameOrderedPolicy(left?.map(window), right?.map(window), state);
+  const a = left ?? [], b = right ?? [];
+  const agree = state?.policy.ordering === "multiset" ? matchAll(a, b, matches)
+    : a.every(x => b.some(y => matches(x, y))) && b.every(y => a.some(x => matches(x, y)));
+  if (agree && state && unresolved) {
+    state.uncertainty = true;
+    state.diagnostics?.push(unresolved);
+  }
+  return agree;
 }
 
 function sameArgumentMeaning(left: AdviceArgument, right: AdviceArgument, state?: ComparisonState, path = "argument"): boolean {
@@ -945,7 +975,7 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
   if ("operator" in left || "operator" in right) {
     if (!("operator" in left) || !("operator" in right) || left.operator !== right.operator ||
         left.operands.length !== right.operands.length) return false;
-    const compareLabels = left.sourceExtensions?.length && right.sourceExtensions?.length &&
+    const compareLabels = (left.sourceExtensions?.length || right.sourceExtensions?.length) &&
       state?.policy.unknownContent !== "ignore";
     if (left.text !== right.text || compareLabels) {
       const a = retainedCompoundWording(left, primaryLocale);
@@ -958,9 +988,10 @@ function sameInstructionCondition(left: CanonicalInstructionCondition, right: Ca
         const labels = (node: typeof left) => getPrimitiveTranslations(node.sourceExtensions?.find(field =>
           field.url === "text" && field.valueString === node.text)?._valueString);
         const first = labels(left), second = labels(right);
-        if (first && second) for (const locale of new Set([...Object.keys(first), ...Object.keys(second)])) {
-          const x = compoundWordingTranslation(left, locale), y = compoundWordingTranslation(right, locale);
-          if (x && y && x !== y) {
+        for (const locale of new Set([...Object.keys(first ?? {}), ...Object.keys(second ?? {})])) {
+          const x = compoundWordingTranslation(left, locale) ?? a;
+          const y = compoundWordingTranslation(right, locale) ?? b;
+          if (x !== y) {
             if (!state || state.policy.unknownContent === "exact") return false;
             uncertain(state, path, x, y, "uncompared-modifier");
             break;

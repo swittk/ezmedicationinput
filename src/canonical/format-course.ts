@@ -406,20 +406,21 @@ function calendarBoundaryNote(
 
 /** A translated whole boundary has its own wording. A scalar can instead
  * restate the selected event or an earlier value of its typed offset. */
-function codedEventDescription(
+export function codedEventDescription(
   boundary: CanonicalBoundary, coding: FhirCoding | undefined, locale: string
-): string | undefined {
+): { qualifier?: string; occurrence?: string } | undefined {
   const translated = getPrimitiveTranslation(boundary.provenance?._text as FhirR6PrimitiveElement | undefined, locale);
-  if (translated) return translated;
+  if (translated) return { qualifier: translated };
   const description = boundary.description?.trim();
   if (!description) return undefined;
   const event = boundary.contextCode?.text?.trim() || coding?.display?.trim();
-  if (!event) return description;
+  if (!event) return { qualifier: description };
   if (description.toLowerCase() === event.toLowerCase()) return undefined;
   const provider = getMedicationLexerLocalePack(inferMedicationLocale(description) ?? locale);
   const match = provider?.relativeEventDescription?.(
     description, event, boundary.displacement?.value !== undefined || !!boundary.displacementRange);
-  return match ? match.qualifier : description;
+  if (!match) return { qualifier: description };
+  return match.qualifier || match.occurrence ? match : undefined;
 }
 
 /** A whole-boundary translation suppresses a bare code fallback, so a
@@ -435,8 +436,15 @@ export function boundaryEventWording(boundary: CanonicalBoundary, selectedCoding
   // The whole label can identify a specific occurrence. Keep any typed
   // displacement relative to the event itself, independently of that label.
   const external = boundary.anchor === "resource-reference" || boundary.anchor === "definition" || boundary.anchor === "path";
+  const named = boundary.anchor === "coded-event" ? codedEventDescription(boundary, selectedCoding, locale) : undefined;
+  if (named?.occurrence) {
+    const event = boundary.contextCode?.text?.trim() || selectedCoding?.display?.trim();
+    // Do not displace an independent translation of the selected event.
+    if (!context || context.toLowerCase() === event?.toLowerCase()) context = named.occurrence;
+    else return { context, whole: named.occurrence };
+  }
   const whole = boundary.anchor === "coded-event"
-    ? codedEventDescription(boundary, selectedCoding, locale)
+    ? named?.qualifier
     : external && (boundary.displacement?.value !== undefined || boundary.displacementRange)
       ? boundaryDescriptionText(boundary, locale)
       : external
@@ -617,6 +625,12 @@ export function formatCourseChoices<T>(
     separator, courseLabels, sharedCountOf, memberFormatOverride, localization);
 }
 
+// A successor can retain a policy while starting a new allowance or
+// continuing without a finite count. Labels belong to the allowance.
+function previewAllowanceKey(shared: NonNullable<CanonicalScheduleExpr["sharedCount"]>): string {
+  return `${shared.count ?? ""}:${shared.countMax ?? ""}:${shared.groupId}`;
+}
+
 function formatGroupedMembers<T>(
   members: readonly T[],
   render: (member: T, sharedCountAlreadyDisplayed?: boolean) => string,
@@ -668,13 +682,15 @@ function formatGroupedMembers<T>(
   if (sharedCountOf) for (const member of members) {
     const shared = sharedCountOf(member);
     if (!shared) continue;
-    (sharedCounts ??= new Map()).set(shared.groupId, shared);
-    if (!choiceOf(member)) (unconditionalSharedGroups ??= new Set()).add(shared.groupId);
+    const key = previewAllowanceKey(shared);
+    (sharedCounts ??= new Map()).set(key, shared);
+    if (!choiceOf(member)) (unconditionalSharedGroups ??= new Set()).add(key);
   }
   let displayedSharedGroups: Set<string> | undefined;
   let hasSharedGroups = false;
   for (const member of members) {
-    const sharedGroup = sharedCountOf?.(member)?.groupId, choice = choiceOf(member);
+    const shared = sharedCountOf?.(member), choice = choiceOf(member);
+    const sharedGroup = shared && previewAllowanceKey(shared);
     if (sharedGroup !== undefined) hasSharedGroups = true;
     let branch: RenderedMember[] | undefined;
     if (choice) {
@@ -779,11 +795,12 @@ function previewChoiceGroups(
     }
     for (const member of stage.administrations) {
       const repeat = member.schedule?.recurrence, shared = repeat?.sharedCount, choice = member.choice;
+      const sharedGroup = shared && previewAllowanceKey(shared);
       if (sharedGroups) {
         const count = repeat?.countMax ?? repeat?.count;
         const sourceId = !shared && member.phaseOrigin && count !== undefined && Number.isFinite(count) && count > 0
           ? member.sourceMember : undefined;
-        const groupId = shared?.groupId ?? sourceId;
+        const groupId = sharedGroup ?? sourceId;
         if (groupId !== undefined) {
           let group = sharedGroups.get(groupId);
           if (group) {
@@ -807,10 +824,10 @@ function previewChoiceGroups(
       for (let selected = choice; selected; selected = selected.nested) {
         let group = groups.get(selected.groupId);
         if (!group) groups.set(selected.groupId, group = {
-          branches: new Set(), stages: new Set(), sharedGroup: shared?.groupId, parent
+          branches: new Set(), stages: new Set(), sharedGroup, parent
         });
         else {
-          if (group.sharedGroup !== shared?.groupId) group.mixedSharedGroups = true;
+          if (group.sharedGroup !== sharedGroup) group.mixedSharedGroups = true;
           if (group.parent !== parent) {
             const others = group.otherParents ??= new Set<string>();
             if (parent !== undefined) others.add(parent);
@@ -2456,7 +2473,8 @@ function formatCourseStages(
     let rendered = formatCourseChoices(
       step.administrations,
       (component, sharedCountAlreadyDisplayed) => {
-        const groupId = component.schedule?.recurrence?.sharedCount?.groupId ?? component.sourceMember;
+        const shared = component.schedule?.recurrence?.sharedCount;
+        const groupId = shared ? previewAllowanceKey(shared) : component.sourceMember;
         const sharedGroup = groupId === undefined ? undefined : (localGroups ?? sharedGroups)?.get(groupId);
         const sourceAllowance = typeof groupId === "number" && sharedGroup !== undefined &&
           previewSourceAllowanceMatches(sharedGroup, component);
@@ -2605,7 +2623,7 @@ function formatCourseStages(
       labels,
       sharedGroups && !(localGroups ?? sharedGroups).size ? undefined : member => {
         const shared = member.schedule?.recurrence?.sharedCount;
-        return shared && stageSharedLabels?.has(shared.groupId) ? undefined : shared;
+        return shared && stageSharedLabels?.has(previewAllowanceKey(shared)) ? undefined : shared;
       },
       customFormatter,
       environment.localization

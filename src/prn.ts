@@ -186,6 +186,13 @@ export function selectedPrnReasonTranslation(reason: CanonicalPrnReasonExpr, loc
     return selected;
   const same = (name: string) => resolveWholePrnSymptom(name, readDefaultSymptomDefinition)?.i18n === finding.i18n;
   if (selected && !same(selected)) return selected;
+  // A qualified Coding label in the requested language can cover the
+  // whole finding. Leave it to the caller's normal fallback and audit.
+  if (!selected && reason.coding?.i18n) {
+    const label = localizedValue(reason.coding.i18n, locale);
+    if (label && !same(label) && label === localizedValue(getPrnReasonTextFallbackI18n(reason, locale), locale))
+      return undefined;
+  }
   for (const key in reason.i18n) {
     const name = reason.i18n[key];
     if (!name || name === selected || same(name)) continue;

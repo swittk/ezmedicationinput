@@ -536,10 +536,12 @@ describe("FULL621116 surviving Activity offset", () => {
         }
         expect(en).toContain("for 7 days");
         expect(th).toContain("เป็นเวลา 7 วัน");
-        expect(nextDueDoses(input, checks)).toEqual([
+        const due = order === "unmeasured" ? [
           "2027-01-01T08:00:00+00:00", "2027-01-02T08:00:00+00:00",
           "2027-01-03T08:00:00+00:00", "2027-01-04T08:00:00+00:00"
-        ]);
+        ] : [];
+        expect(nextDueDoses(input, checks)).toEqual(due);
+        expect(nextDueDosesDetailed(input, checks).map(item => item.time)).toEqual(due);
         expect(calculateTotalUnits({ dosage: input, ...checks, durationValue: 2, durationUnit: FhirPeriodUnit.Day }))
           .toMatchObject({ totalUnits: 2, unit: "g" });
         expect(JSON.stringify(input)).toBe(before);
@@ -3234,6 +3236,9 @@ describe("Counted continuations and qualified conditions", () => {
   it("preserves the eye while limiting the number of repeats", () => {
     const source = "Instill 1 drop into the right eye now, then repeat 2 more times every 6 hours";
     for (const input of views(parseSig(source))) {
+      expect(nextDueDoses(input, query)).toEqual([
+        "2027-01-01T00:00:00+00:00", "2027-01-01T06:00:00+00:00", "2027-01-01T12:00:00+00:00"
+      ]);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 4, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(3);
       const en = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
       expect(en.match(/right eye/gi)).toHaveLength(2);
@@ -3269,12 +3274,14 @@ describe("Counted continuations and qualified conditions", () => {
     };
     const common = body + " around dialysis", before = th.replace("หลัง", "ก่อน");
     const beforeDialysis = rows(common, "en", before), afterDialysis = rows(common, "en", th);
-    const matching = rows(common, "en", before);
+    const matching = rows(common, "en", before), unqualified = rows(common);
     for (let i = 0; i < beforeDialysis.length; i++) {
       const x = beforeDialysis[i], y = afterDialysis[i];
       expect(formatSig(x, "long", { locale: "th", realizationMode: "normalized" })).toContain(before);
       expect(formatSig(y, "long", { locale: "th", realizationMode: "normalized" })).toContain(th);
       expect(compareDosages(x, matching[i], { mode: "clinical" }).status).toBe("equivalent");
+      expect(compareDosages(x, unqualified[i]).status).toBe("indeterminate");
+      expect(compareDosages(unqualified[i], x).status).toBe("indeterminate");
       expect(compareDosages(x, y, { mode: "clinical" }).status).toBe("indeterminate");
       expect(compareDosages(y, x, { mode: "clinical" }).status).toBe("indeterminate");
     }
@@ -3649,6 +3656,27 @@ describe("Clock limits, typed conditions and authored alternatives", () => {
       const copy = fresh(other);
       expect(compareDosages(course, other).status).toBe(time.endsWith(".000") ? "equivalent" : "different");
       expect(other).toEqual(copy);
+    }
+  });
+  it("keeps a missing lead unit on its own alternative when a measured window changes", () => {
+    const unknown = { ...before, quantity: { value: 15 } };
+    const measured = (value: number) => ({ ...before, quantity: { value, unit: "min" },
+      and: [{ ...after, time: "08:00:00" }] });
+    const a = limits([unknown, measured(15)]);
+    const known = { ...before, quantity: { value: 15, unit: "min" } };
+    const converted = { ...before, quantity: { value: 900, unit: "s" } };
+    expect(compareDosages(limits([known]), limits([converted]), { policy: { units: "exact" } }).status).toBe("different");
+    // The unresolved lead may match 20 minutes, leaving 15 minutes for the measured alternative.
+    const earlier = { ...before, quantity: { value: 20, unit: "min" } };
+    expect(compareDosages(limits([unknown, known]), limits([converted, earlier]),
+      { policy: { ordering: "multiset" } }).status).toBe("indeterminate");
+    for (const ordering of ["clinical", "multiset"] as const) {
+      const options = { policy: { ordering } };
+      expect(compareDosages(limits([known]), limits([converted]), options).status).toBe("equivalent");
+      expect(compareDosages(a, limits([measured(15), known]), options).status).toBe("indeterminate");
+      expect(compareDosages(a, limits([measured(15), fresh(unknown)]), options).status).toBe("indeterminate");
+      expect(compareDosages(a, limits([fresh(unknown), measured(20)]), options).status).toBe("different");
+      expect(compareDosages(limits([measured(20), fresh(unknown)]), a, options).status).toBe("different");
     }
   });
   it("attaches identifiers to windows independently of the order of their bounds", () => {
@@ -4957,6 +4985,86 @@ describe("Selected choice paths and actual daily opportunities", () => {
       const conflict = expect.objectContaining({ code: "frequency-clock-count-conflict" });
       expect(() => nextDueDoses(dosage, query)).toThrowError(conflict);
       expect(() => nextDueDosesDetailed(dosage, query)).toThrowError(conflict);
+    }
+  });
+});
+
+describe("Independent appointment precision and selected round limits", () => {
+  const day = FhirPeriodUnit.Day;
+  const daily = { frequency: 1, period: 1, periodUnit: day };
+  const visit = { ...query, orderedAt: "2027-01-02T00:00:00Z", from: "2027-01-04T00:00:00Z",
+    eventClock: { CM: "08:00", CV: "18:00" } };
+  const at = "2027-01-04T09:00:00Z";
+  const uncertain = expect.objectContaining({ code: "timing-required" });
+  const courses = (explicitEvents: string[], meals = false) => {
+    const course: CanonicalCourse = { kind: "course", stages: [
+      { administrations: [{
+        kind: "administration", amounts: [{ quantity: { value: 1, unit: "tab" } }],
+        schedule: { recurrence: { ...daily, clocks: ["08:00:00"],
+          courseLength: { value: 1, unit: "d", comparator: "~" } } }
+      }] },
+      { administrations: [{
+        kind: "administration", amounts: [{ quantity: { value: 2, unit: "tab" } }],
+        schedule: { explicitEvents, recurrence: meals
+          ? { ...daily, frequency: 3, anchors: [EventTiming["After Meal"]] } : undefined }
+      }] }
+    ] };
+    const projected = projectCanonicalCourse(course);
+    return [course, fresh(projected.fhir), fresh(projected.fhirNext)];
+  };
+
+  it.each([true, false])("keeps a timestamp beside a partial event without all three required meal clocks, reversed %s", reversed => {
+    for (const dosage of courses(reversed ? ["2027-02", at] : [at, "2027-02"], true)) {
+      const expected = ["2027-01-04T09:00:00+00:00"];
+      expect(nextDueDoses(dosage, visit)).toEqual(expected);
+      expect(nextDueDosesDetailed(dosage, visit).map(d => d.time)).toEqual(expected);
+      expect(calculateTotalUnits({ ...visit, dosage, durationValue: 1, durationUnit: day }).totalUnits).toBe(2);
+      const from = "2027-02-01T00:00:00Z";
+      expect(nextDueDoses(dosage, { ...visit, from })).toEqual([]);
+      expect(() => calculateTotalUnits({ ...visit, dosage, from, durationValue: 1, durationUnit: day })).toThrowError(uncertain);
+    }
+  });
+
+  it.each(["2027-02", "2027"])("requires timing only inside the unresolved visit period %s", partial => {
+    for (const dosage of courses([partial])) {
+      const options = { ...visit, from: "2027-02-05T12:00:00Z" };
+      expect(nextDueDoses(dosage, options)).toEqual([]);
+      expect(nextDueDosesDetailed(dosage, options)).toEqual([]);
+      const supply = (from: string) => calculateTotalUnits({ ...visit, dosage, from, durationValue: 1, durationUnit: day });
+      expect(supply("2028-01-01T00:00:00Z").totalUnits).toBe(0);
+      expect(() => supply(options.from)).toThrowError(uncertain);
+    }
+  });
+
+  it("does not close an unlocated visit at midnight after a precise appointment", () => {
+    for (const dosage of courses([at, "2027-01-05"])) {
+      expect(nextDueDoses(dosage, visit)).toEqual(["2027-01-04T09:00:00+00:00"]);
+      const supply = (from: string) => calculateTotalUnits({ ...visit, dosage, from, durationValue: 1, durationUnit: FhirPeriodUnit.Hour });
+      expect(supply("2027-01-04T09:00:00Z").totalUnits).toBe(2);
+      expect(supply("2027-01-06T00:00:00Z").totalUnits).toBe(0);
+      expect(() => supply("2027-01-05T12:00:00Z")).toThrowError(uncertain);
+    }
+  });
+
+  it.each(["8:00", "08:00:00"])("honors primary limits without rewriting the supplied clock %s", normalized => {
+    const sourceText = "Rinse 10 mL before 8 am";
+    const graph: CanonicalInstructionGraph = {
+      sourceText, sourceLocale: "en", primaryOwnership: { administrationActionIndex: 0 },
+      actions: [{ force: AdviceForce.Sequence, predicate: { lemma: "rinse", display: "Rinse" },
+        sourceText, span: { start: 0, end: sourceText.length }, args: [
+          { role: AdviceArgumentRole.Time, text: "8 am", normalized, relation: AdviceRelation.Before }
+        ] }]
+    };
+    const row: FhirDosage = { extension: [buildInstructionGraphExtension(graph)!],
+      doseAndRate: [{ doseQuantity: { value: 10, unit: "mL" } }], timing: { repeat: daily } };
+    for (const dosage of [fresh(row), fresh(toDosageDetails([row]))]) {
+      const due = (clock: string) => nextDueDoses(dosage, {
+        ...query, frequencyDefaults: { byFrequency: { "freq:1/d": [clock] } }
+      });
+      expect(importCanonicalCourse(dosage).stages[0].administrations[0].syntax?.instructionGraph?.actions[0]
+        .args[0].normalized).toBe(normalized);
+      expect(due("07:00")[0]).toContain("T07:00:00");
+      expect(() => due("09:00")).toThrow(/time limits/);
     }
   });
 });

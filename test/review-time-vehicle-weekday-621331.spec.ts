@@ -4395,6 +4395,7 @@ it("keeps a pump warning outside a guarded loading rate with an unspecified volu
       expect(text.split(advice)).toHaveLength(2);
       const end = text.indexOf(")", text.indexOf(label));
       expect(text.slice(text.indexOf(label), end)).toMatch(/(?<![\d.,])30 mL\/h\b/u);
+      expect(text.slice(text.indexOf(label), end)).toContain(locale === "en" ? "unspecified mL" : "ไม่ระบุค่า mL");
       expect(end).toBeGreaterThan(0);
       expect(text.indexOf(advice)).toBeGreaterThan(end);
       if (locale === "en") expect(text.slice(0, end)).toContain("only if fever");

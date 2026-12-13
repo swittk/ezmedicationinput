@@ -57,8 +57,9 @@ describe("complete clinical owners after measured and selected nominals", () => 
       ]);
       expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 2, durationUnit: "d" }))
         .toMatchObject({ totalUnits: 40, unit: "mL", quantityKind: "maximum" });
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("pain");
-      expect(formatSig(input, "long", { locale: "en", realizationMode: "normalized" })).toContain("at onset of pain");
+      const english = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(english).toContain("at onset of pain");
+      if (!negative) expect(english).toMatch(/if bleeding continues,? call your doctor|call your doctor,? if bleeding continues/i);
       const thai = formatSig(input, "long", { locale: "th", realizationMode: "normalized" });
       expect(thai).toMatch(/เมื่อเริ่ม(?:มี)?(?:อาการ)?ปวด/u);
       expect(thai).not.toContain("when pain starts");
@@ -3859,7 +3860,7 @@ describe("Anatomical scope and translated condition qualifiers on imported order
   });
 
   it("distinguishes standing from seated dizziness with the same English finding", () => {
-    const source = (thai: string, locale: string) => {
+    const source = (thai?: string, locale = "th") => {
       const valueCoding = { system: "urn:clinic:observations", code: "dizziness", display: "Dizziness" };
       const condition = { code: { text: "dizziness" }, text: "dizziness", extension: [{
         url: "urn:ezmedicationinput:StructureDefinition:medication-r6-condition-logic",
@@ -3868,9 +3869,9 @@ describe("Anatomical scope and translated condition qualifiers on imported order
           { url: "text", valueString: "dizziness" }, { url: "expected", valueBoolean: true },
           { url: "finding", valueCoding }, { url: "wording", extension: [
             { url: "role", valueCode: "condition" }, { url: "text", valueString: "dizziness" },
-            { url: "coding", valueCoding }, { url: "translation", extension: [
+            { url: "coding", valueCoding }, ...(thai ? [{ url: "translation", extension: [
               { url: "locale", valueCode: locale }, { url: "text", valueString: thai }
-            ] }
+            ] }] : [])
           ] }
         ] }]
       }] };
@@ -3878,6 +3879,10 @@ describe("Anatomical scope and translated condition qualifiers on imported order
         doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] }] }] });
     };
     const standing = "เวียนศีรษะขณะยืน", seated = "เวียนศีรษะขณะนั่ง";
+    const plain = source(), restricted = source(standing);
+    expect(review628034.compareDosages(source("เวียนศีรษะ"), plain).status).toBe("equivalent");
+    expect(review628034.compareDosages(plain, restricted).status).toBe("indeterminate");
+    expect(review628034.compareDosages(restricted, plain).status).toBe("indeterminate");
     for (const [a, b] of [[standing, seated], [seated, standing]]) {
       for (const [l, r] of [["th", "th"], ["th", "th-TH"], ["th-TH", "th"]]) {
         const left = source(a, l), right = source(b, r);

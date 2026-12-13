@@ -2200,12 +2200,25 @@ function stockProhibitionTime(time: AdviceArgument, code: string, locale: string
   if (label && cadence) {
     if (coversClockWindows(label, windows, locale)) return joinLocalizedTokens(locale, [cadence, label]);
     const phrase = label.trim(), lower = phrase.toLowerCase();
+    let remainder = phrase;
     for (const value of [cadence, code]) {
       const key = value.toLowerCase();
-      if (lower.startsWith(key) && coversClockWindows(phrase.slice(key.length).trim(), windows, locale) ||
-          lower.endsWith(key) && coversClockWindows(phrase.slice(0, -key.length).trim(), windows, locale))
-        return label;
+      if (lower.startsWith(key)) remainder = phrase.slice(key.length).trim();
+      else if (lower.endsWith(key)) remainder = phrase.slice(0, -key.length).trim();
+      else continue;
+      if (coversClockWindows(remainder, windows, locale)) return label;
+      break;
     }
+    // A partial bound cannot substitute for the window. A label that
+    // contributes only a selected limit need not repeat that limit.
+    const boundOnly = windows.some(({ and, ...first }) =>
+      [first, ...and ?? []].some(bound => coversClockWindows(remainder, [bound], locale)));
+    if (!remainder || boundOnly) {
+      const limits = translatedArgument({ ...time, text: "", i18n: undefined }, locale);
+      return joinLocalizedTokens(locale, [cadence, limits]);
+    }
+    const complete = translatedArgument({ ...time, text: label }, locale);
+    return remainder === phrase ? joinLocalizedTokens(locale, [cadence, complete]) : complete;
   }
   return translatedArgument({ ...time, text: label }, locale);
 }

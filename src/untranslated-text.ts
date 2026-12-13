@@ -2,7 +2,7 @@ import type { MultilingualDosageInput } from "./combine-multilingual-dosages";
 import { importCanonicalCourse } from "./adapters/canonical-course";
 import type { CanonicalAdministration, CanonicalBoundary, CanonicalConcept, CanonicalCourse, CanonicalDoseLimit, CanonicalSafety, CanonicalExpression, CanonicalMeasure } from "./canonical/course";
 import { primaryAdministrationAmount, standardAmountRoleCode } from "./canonical/course";
-import { boundaryContextCoding, boundaryEventWording, sourceOnlyAdministrationText, hasSeparateMemberDirections, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
+import { boundaryContextCoding, boundaryEventWording, codedEventDescription, sourceOnlyAdministrationText, hasSeparateMemberDirections, soleAdviceWording, previewNeedsAuthoredHeader, amountRoleCodingApplies, suppliedAmountRoleWording, independentAmountRoleText, independentTimingDisplay, stockTimingConcept, nativeDoseEndpointLabel } from "./canonical/format-course";
 import { doseRangeNeedsEndpointPreview } from "./canonical/compile";
 import { measureUnitTranslation, registeredMethodManner, methodDisplayWording, methodTextWording, selectedCycleDayOneWording, selectedCycleQualifierWording } from "./format";
 import { getInstructionActionLocaleAdapter, instructionArgumentNeedsAuthoredDirections, retainedTimeArgumentWording, qualifiedPointSource, completeTimeArgumentWordingCovered, localizedMedicationMeasurementName, realizeMedicationMeasurement, usesStockMeasurementComparison, retainedMedicationMeasurementWording } from "./instruction-action-locale-adapter";
@@ -448,10 +448,10 @@ function untranslatedBoundary(boundary: CanonicalBoundary | undefined, locale: s
   }
   const companion = boundary.provenance?._text as FhirR6PrimitiveElement | undefined;
   const description = boundary.description?.trim();
-  // The selected Coding can supply the event label when the concept has
-  // no text. Its translation covers a repeated label, not a separate note.
+  // The selected event and offset were checked above. Only a separate
+  // qualifier still needs coverage when the description restates them.
   if (description && !whole && boundary.anchor === "coded-event" &&
-      display && description.toLowerCase() === display.toLowerCase()) return false;
+      !codedEventDescription(boundary, coding, locale)) return false;
   return description
     ? boundary.description !== boundary.contextCode?.text && !suppliedTranslation(locale, companion)
     : Boolean(missingCompanionWording(companion, locale));
@@ -744,7 +744,8 @@ export function hasUntranslatedText(dosage: MultilingualDosageInput | CanonicalC
     const missing = missingCompanionWording(companion, target);
     if (missing && previewNeedsAuthoredHeader(course, missing, undefined, missing, target)) return true;
   }
-  if (untranslatedCourseUnit(course.cycleInterval, target) || untranslatedPeriodQualifier(course.cycleInterval, target) ||
+  if (untranslatedCourseUnit(course.cycleInterval, target) && !measureUnitTranslation(course.cycleInterval, target) ||
+      untranslatedPeriodQualifier(course.cycleInterval, target) ||
       untranslatedSafety(course.safety, course.provenance?.data.safety, target)) return true;
   const batchLeftover = !Array.isArray(dosage) && "items" in dosage && dosage.meta.leftoverText?.trim();
   let batchSourceCompatible: boolean | undefined;

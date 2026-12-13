@@ -4256,6 +4256,25 @@ describe("Shared timing and selected wording on independent orders", () => {
     }
   });
 
+  it("covers a restated offset and translated event without hiding an independent qualifier", () => {
+    const display = "First dressing change", thai = "การเปลี่ยนผ้าปิดแผลครั้งแรก";
+    const coding = { system: "urn:clinic:events", code: "change", display,
+      _display: withPrimitiveTranslation(undefined, "th", thai) };
+    for (const note of ["", " if the wound is dry"]) {
+      const start = { text: "2 days after " + display + note, contextCode: { coding: [coding] },
+        offsetDuration: { value: 2, unit: "d", code: "d" } };
+      const wire = { step: [{ start, component: [tablet] }] };
+      for (const input of [wire, importCanonicalCourse(wire), fresh(toFhirR5Dosages(wire))]) {
+        const th = wording(input, "th");
+        expect(th).toContain(thai);
+        expect(th).toContain("2 วัน");
+        if (note) expect(th).toContain(note.trim());
+        else expect(th).not.toContain(display);
+        expect(hasUntranslatedText(input, "th")).toBe(!!note);
+      }
+    }
+  });
+
   it("uses the translated event display only for a matching opening description", () => {
     const display = "First dressing change", thai = "การเปลี่ยนผ้าปิดแผลครั้งแรก";
     const coding = { system: "urn:clinic:events", code: "change", display,
@@ -4324,6 +4343,21 @@ describe("Shared timing and selected wording on independent orders", () => {
     const site = { text: "knee", coding: [{ system: snomed, code: "72696002", display: "over the incision" }] };
     const clause = fromFhirDosage({ ...tablet, site }, { locale: "en" });
     expect(clause.meta.canonical.clauses[0].site?.text).toMatch(/knee.*over the incision/i);
+  });
+
+  it("keeps the injection speed from a qualified Thai method until English covers it", () => {
+    const speed = "ฉีดช้าๆ", slow = withPrimitiveTranslation(undefined, "th", speed);
+    for (const label of [withPrimitiveTranslation(undefined, "th", "ฉีด"), slow,
+        withPrimitiveTranslation(slow, "en", "Inject slowly")]) {
+      const order = { method: { text: "Inject", _text: label }, doseAndRate: [{ doseQuantity: { value: 1, unit: "mL" } }] };
+      const course = importCanonicalCourse(order);
+      for (const input of [order, course, fresh(projectCanonicalCourse(course).fhirNext)]) {
+        expect(wording(input)).toContain(label === slow ? speed : getPrimitiveTranslation(label, "en") ?? "Inject");
+        expect(hasUntranslatedText(input, "en")).toBe(label === slow);
+        expect(wording(input, "th")).toContain(getPrimitiveTranslation(label, "th"));
+        expect(hasUntranslatedText(input, "th")).toBe(false);
+      }
+    }
   });
 
   it("keeps the selected placement on an ordinary instillation method", () => {
@@ -4407,6 +4441,18 @@ describe("Shared timing and selected wording on independent orders", () => {
       expect(wording(input, "th-TH")).toContain(th);
       expect(wording(input, "th-TH")).not.toContain(en);
       expect(hasUntranslatedText(input, "th-TH")).toBe(false);
+    }
+  });
+
+  it("audits the selected literal repeat cycle unit", () => {
+    for (const translated of [false, true]) {
+      const unit = "สองสัปดาห์";
+      const input = { repeatCycle: { value: 1, unit: "fortnight",
+        _unit: translated ? withPrimitiveTranslation(undefined, "th", unit) : undefined }, step: [{ component: [tablet] }] };
+      for (const view of [input, importCanonicalCourse(input)]) {
+        expect(wording(view, "th")).toContain(translated ? unit : "fortnight");
+        expect(hasUntranslatedText(view, "th")).toBe(!translated);
+      }
     }
   });
 

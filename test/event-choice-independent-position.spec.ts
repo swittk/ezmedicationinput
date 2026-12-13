@@ -1383,6 +1383,17 @@ describe("FULL6267172150 provider and continuation ownership", () => {
         if (sourceIndex === 0) {
           for (const member of first) expect(member.schedule?.recurrence?.sharedCount)
             .toMatchObject({ count: 3, sameAdministration: true });
+          for (const locale of ["en", "th"]) {
+            const preview = formatSig(input, "long", { locale, realizationMode: "normalized" });
+            const limit = locale === "en" ? /a total of 3 administrations: (\(\d+\))/ : /ให้ยา 3 ครั้งรวมทั้งชุด: (\(\d+\))/;
+            const label = preview.match(limit)?.[1];
+            expect(label).toBeDefined();
+            const phases = preview.split(locale === "en" ? "then After the previous phase" : "จากนั้น หลังขั้นตอนก่อนหน้า");
+            expect(phases).toHaveLength(2);
+            expect(phases[0].split(label!)).toHaveLength(5); // header and all three predecessor members
+            expect(phases[1]).not.toContain(label);
+            expect(phases[1]).toContain(locale === "en" ? "7 days" : "7 วัน");
+          }
         }
         for (const [anchor, amount, offset] of [["HS", 1, undefined], ["ACM", 1, 30], ["PCM", 2, 60]] as const) {
           const member = next.find(item => item.schedule?.recurrence?.anchors?.[0] === anchor)!;
@@ -1963,6 +1974,7 @@ describe("nested choices supplied in independent FHIR stages", () => {
       expect(text.match(locale === "en" ? /Choose one:/g : /เลือกอย่างใดอย่างหนึ่ง:/g)).toHaveLength(2);
       expect(text).toContain("(3)");
       expect(text).toContain("(4)");
+      expect(text).toMatch(locale === "en" ? /\(4\) only if \(2\)/u : /\(4\) เฉพาะเมื่อ \(2\)/u);
     }
     expect(JSON.stringify(input)).toBe(saved);
   });
@@ -3415,7 +3427,7 @@ function expectAdministered(text: string, locale: string, value: number, unit: s
   const noun = locale === "th" ? unit === "tab" ? "เม็ด" : unit === "cap" ? "แคปซูล" : "มิลลิลิตร"
     : unit === "tab" ? "tablets?" : unit === "cap" ? "capsules?" : "mL";
   const verb = locale === "th" ? "รับประทานครั้งละ" : "Take";
-  expect(text).toMatch(new RegExp(verb + "\\s*" + value + "\\s*" + noun, "iu"));
+  expect(text).toMatch(new RegExp(verb + "\\s*" + String(value).replace(".", "\\.") + "\\s*" + noun, "iu"));
 }
 
 describe("daily positions, admitted visits and infusion occupancy", () => {

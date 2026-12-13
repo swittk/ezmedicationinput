@@ -1784,11 +1784,11 @@ function parseMedicationGuardAt(
       // generic occurrence count may still describe the observed episodes.
       const predicateScope = maximum && predicate?.synsem.cont.guard?.observationDuration ? "condition" :
         expression ? guardFinalPredicateScope(expression, lexicon, options) : "unresolved";
-      // A complete prospective course can follow a closed measurement. Bare
-      // durations and opaque observation histories keep their original scope.
+      // Only an explicitly prospective header closes a recognized state.
+      // Bare durations and opaque histories retain their observation scope.
       if (maximum ? !isIndependentMaximum(lexicalContext, index, maximum, predicateScope) :
           predicateScope !== "measurement" && !(header?.prospective &&
-            predicate?.synsem.cont.guard?.observationDuration)) continue;
+            (predicateScope === "condition" || predicate?.synsem.cont.guard?.observationDuration))) continue;
       end = boundary;
       scopedGuard = guard;
       break;

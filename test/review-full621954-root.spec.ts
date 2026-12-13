@@ -5671,3 +5671,59 @@ describe("FULL6292439675 known doses across a clipped transition", () => {
     }
   });
 });
+
+describe("prospective course, presentation and occurrence", () => {
+  it("limits treatment while keeping fever as an observable condition", () => {
+    for (const input of parsedViews("Give 5 mL every 6 hours only if fever for the next 2 days")) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.predicate).toMatchObject({ kind: "state", name: "fever" });
+      expect(evaluateMedicationCondition(member.predicate!, { fever: true })).toBe(true);
+      expect(evaluateMedicationCondition(member.predicate!, { fever: false })).toBe(false);
+      const recurrence = member.schedule?.recurrence;
+      expect(recurrence).toMatchObject({ period: 6, periodUnit: "h", courseLength: { value: 2 } });
+      expect(recurrence?.courseLength?.code ?? recurrence?.courseLength?.unit).toBe("d");
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day,
+        evaluateCondition: () => true })).toMatchObject({ totalUnits: 40, unit: "mL" });
+    }
+    for (const input of parsedViews("Give 5 mL every 6 hours only if fever for 2 days")) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.schedule?.recurrence?.courseLength).toBeUndefined();
+      expect(member.predicate).toMatchObject({ text: "fever for 2 days" });
+    }
+  });
+
+  it.each([
+    ["Take at most 2 5 mg tablets daily", "<="],
+    ["Take 2 5 mg tablets daily", undefined]
+  ] as const)("keeps the strength distinct from the prescribed count in %s", (source, comparator) => {
+    if (comparator) {
+      const suggestions = Q901.suggestSig(source);
+      expect(suggestions).toContain(source);
+      expect(suggestions.every(s => s.includes("at most 2 5 mg tablets"))).toBe(true);
+    }
+    for (const input of parsedViews(source)) {
+      const [member] = importCanonicalCourse(input).stages[0].administrations;
+      expect(member.amounts?.[0].quantity).toMatchObject({ value: 2, unit: "tab" });
+      expect(member.amounts?.[0].quantity?.comparator).toBe(comparator);
+      expect(member.patientInstruction).toBe("5 mg");
+      const label = formatSig(input, "long", { locale: "en", realizationMode: "normalized" });
+      expect(label).toContain(comparator ? "at most 2 tablets" : "Take 2 tablets");
+      expect(label).toContain("5 mg");
+      expect(calculateTotalUnits({ dosage: input, ...query, durationValue: 7, durationUnit: FhirPeriodUnit.Day }))
+        .toMatchObject({ totalUnits: 14, unit: "tab", quantityKind: comparator ? "maximum" : "scheduled" });
+    }
+  });
+
+  it.each(["the scheduled surgery", "surgery"])("keeps one relative position for %s", event => {
+    const input: FhirR6DosageInstruction = { step: [{
+      start: { text: "2 days before " + event, contextCode: { text: "surgery" }, offsetDuration: { value: -2, unit: "d" } },
+      component: [{ doseAndRate: [{ doseQuantity: { value: 1, unit: "tablet" } }] }]
+    }] };
+    for (const view of [fresh(input), importCanonicalCourse(input)]) {
+      const label = formatSig(view, "long", { locale: "en", realizationMode: "normalized" });
+      expect(label).toContain("2 days before " + event);
+      expect(label.match(/before/gu)).toHaveLength(1);
+      expect(label.match(/surgery/gu)).toHaveLength(1);
+    }
+  });
+});

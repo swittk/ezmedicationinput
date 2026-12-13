@@ -1502,6 +1502,7 @@ describe("FULL621621 retained locale and anatomical scope", () => {
       for (const text of wording(input, { locale: "en" })) {
         expect(text).toContain(expected);
         expect(text).not.toContain("left left");
+        if (canonical === "left eye") expect(text).not.toMatch(/\b(?:right|both|each)\b/iu);
         if (canonical === "eye") expect(text).not.toMatch(/\bleft\b|\bright\b/iu);
       }
       expect(importCanonicalCourse(input).stages[0].administrations[0].amounts![0].quantity)
@@ -1518,7 +1519,10 @@ describe("FULL621621 retained locale and anatomical scope", () => {
     });
     expect(calls.length).toBeGreaterThan(0);
     for (const input of parsedViews(parsed))
-      for (const text of wording(input, { locale: "en" })) expect(text).toContain("left eye");
+      for (const text of wording(input, { locale: "en" })) {
+        expect(text).toContain("left eye");
+        expect(text).not.toMatch(/\b(?:right|both|each)\b/iu);
+      }
     for (const input of parsedViews(parsed))
       expect(importCanonicalCourse(input).stages[0].administrations[0].target?.coding)
         .toContainEqual(expect.objectContaining({ system: "http://snomed.info/sct", code: "81745001" }));
@@ -6183,5 +6187,45 @@ describe("Timing evidence and registered clinical language", () => {
     const options = { locale: "th", limit: 2, prnReasons: ["ปวดเข่าซ้าย"],
       symptomMap: { incision: { conditionI18n: { th: "มีอาการปวดแผล" } } } };
     expect(suggestSig("เมื่อมีอาการป", options)).toEqual(["เมื่อมีอาการปวดเข่าซ้าย", "เมื่อมีอาการปวดแผล"]);
+  });
+});
+
+describe("requested language and grammar of as-needed reasons", () => {
+  it.each([
+    ["ปวดศีรษะรุนแรง", "ปวดศีรษะรุนแรง", false],
+    ["ปวดศีรษะ", "Severe headache", true]
+  ] as const)("preserves severity with a Thai Coding label of %s", (th, expected, missing) => {
+    const base = importCanonicalCourse({ asNeeded: true, doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] });
+    const item = base.stages[0].administrations[0];
+    const reason = { text: "Headache", i18n: { en: "Severe headache" },
+      coding: { system: "http://snomed.info/sct", code: "25064002", display: "Headache", i18n: { th } } };
+    const course = { ...base, stages: [{ administrations: [{
+      ...item, syntax: { ...item.syntax!, prn: { enabled: true, reason } }
+    }] }] };
+    const label = formatSig(course, "long", { locale: "th", realizationMode: "normalized" });
+    expect(label).toContain(expected);
+    expect(hasUntranslatedText(course, "th")).toBe(missing);
+  });
+
+  it("selects a compatible concept before a parent Coding translation", () => {
+    const reason = { text: "Pain", _text: withPrimitiveTranslation(undefined, "en-GB", "severe pain"),
+      coding: [{ system: "http://snomed.info/sct", code: "22253000", display: "Pain",
+        _display: withPrimitiveTranslation(undefined, "en", "aching discomfort") }] };
+    const row = { asNeeded: true, asNeededFor: [reason],
+      doseAndRate: [{ doseQuantity: { value: 1, unit: "tab" } }] };
+    for (const input of [row, importCanonicalCourse(row), { step: [{ component: [row] }] }]) {
+      const preview = (locale: string) => formatSig(input, "long", { locale, realizationMode: "normalized" });
+      expect(preview("en")).toContain("severe pain");
+      expect(preview("en-GB")).toContain("severe pain");
+      expect(preview("en-US")).toContain("aching discomfort");
+    }
+  });
+
+  it("requests a Thai noun after English for and a predicate after เมื่อ", () => {
+    const options = { locale: "th", limit: 1, symptomMap: {
+      fever: { i18n: { th: "ไข้" }, conditionI18n: { th: "ไข้ขึ้น" } }
+    } };
+    expect(suggestSig("take 1 tablet as needed for ไ", options)).toEqual(["take 1 tablet as needed for ไข้"]);
+    expect(suggestSig("เมื่อไ", options)).toEqual(["เมื่อไข้ขึ้น"]);
   });
 });

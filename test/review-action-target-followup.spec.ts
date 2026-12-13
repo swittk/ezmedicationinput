@@ -3055,7 +3055,8 @@ describe("Meal positions on the successor's own weekday", () => {
           const expected = ["18", "25"].flatMap(day =>
             (i ? ["09:00", "19:00"] : ["07:30", "17:15"]).map(at => "2027-01-" + day + "T" + at + ":00+00:00"));
           expect(nextDueDoses(dosage, q)).toEqual(expected);
-          expect(nextDueDosesDetailed(dosage, q).map(dose => dose.time)).toEqual(expected);
+          expect(nextDueDosesDetailed(dosage, q).map(dose => [dose.time, dose.administration.amounts?.[0].quantity]))
+            .toMatchObject(expected.map((time: string) => [time, { value: 3, unit: "tab" }]));
           expect(calculateTotalUnits({ ...q, dosage, durationValue: 14, durationUnit: FhirPeriodUnit.Day }).totalUnits).toBe(12);
         }
       }
@@ -3176,7 +3177,8 @@ describe("Named exceptions and alternate weeks on a new dose", () => {
         const expected = days.flatMap(day => times.map(t => "2027-" + day + "T" + t + ":00+00:00"));
         const query = { ...options, limit: expected.length };
         expect(nextDueDoses(dosage, query)).toEqual(expected);
-        expect(nextDueDosesDetailed(dosage, query).map(item => item.time)).toEqual(expected);
+        expect(nextDueDosesDetailed(dosage, query).map(dose => [dose.time, dose.administration.amounts?.[0].quantity]))
+          .toMatchObject(expected.map((time: string) => [time, { value: 3, unit: "tab" }]));
         expect(calculateTotalUnits({ ...query, dosage }).totalUnits).toBe(6);
         expect(nextDueDoses(dosage, { ...options, from: "2027-01-11T00:00:00Z" })).toEqual(
           [breakfast, dinner].map(t => "2027-01-11T" + t + ":00+00:00"));

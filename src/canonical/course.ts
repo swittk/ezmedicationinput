@@ -12,7 +12,7 @@
  * adapters serialize those fields and preserve unrelated source metadata.
  */
 import { convertQuantityValue, sameConvertedQuantityValue } from "../utils/units";
-import { completeClockWindow, inheritedFrameTimeRelation } from "../instruction-graph-ownership";
+import { completeClockWindow, durationIsActivityOffset, inheritedFrameTimeRelation } from "../instruction-graph-ownership";
 export { completeClockWindow } from "../instruction-graph-ownership";
 import { additionalInstructionHasAdministrationAmount } from "../advice";
 import { codingSystemWithSnomedDefault } from "../snomed";
@@ -39,6 +39,16 @@ import type {
   FhirDayOfWeek as Weekday,
 } from "../types";
 
+/** A measured Activity can belong to the primary instruction even when
+ * the recurrence carries only the Activity and no numeric offset. */
+export function primaryMeasuresActivity(graph: CanonicalSigClause["instructionGraph"]): boolean {
+  const index = graph?.primaryOwnership?.administrationActionIndex;
+  const primary = index !== undefined && graph?.actions[index];
+  return !!primary && primary.args.some(activity => activity.role === AdviceArgumentRole.Activity &&
+    primary.args.some(duration => duration.role === AdviceArgumentRole.Duration &&
+      durationIsActivityOffset(duration, activity.relation ?? primary.relation)));
+}
+
 /** Only clocks tied to the primary procedure can restrict its daily rounds.
  * A relative clock on a separate instruction belongs to that instruction. */
 export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]):
@@ -55,7 +65,7 @@ export function primaryRoundLimits(graph: CanonicalSigClause["instructionGraph"]
     } else if (arg.sourceExtensions?.some(field => field.url === "clockWindowOption" ||
         field.url === "beforeClockOption" || field.url === "afterClockOption")) (choices ??= []).push([]);
     if (!arg.normalized ||
-        !/^\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/u.test(arg.normalized)) continue;
+        !/^\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?$/u.test(arg.normalized)) continue;
     const relation = arg.relation ?? inheritedFrameTimeRelation(action);
     if (relation === AdviceRelation.Before) (before ??= []).push({ relation, time: arg.normalized, quantity: arg.quantity });
     else if (relation === AdviceRelation.After) (after ??= []).push({ relation, time: arg.normalized, quantity: arg.quantity });

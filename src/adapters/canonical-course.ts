@@ -48,7 +48,7 @@ import type {
   FhirR6Extension,
   FormatOptions,
 } from "../types";
-import { administrationHasAmountFacts, primaryRoundLimits, canonicalChoiceSelected, isPreviousPhaseAnchor } from "../canonical/course";
+import { administrationHasAmountFacts, primaryMeasuresActivity, primaryRoundLimits, canonicalChoiceSelected, isPreviousPhaseAnchor } from "../canonical/course";
 import { convertQuantityValue, getQuantityComparisonUnit, getUnitComparisonCategory, quantityUnitIdentityCode, sameCodedQuantityUnit, sameConvertedQuantityValue } from "../utils/units";
 import type {
   CanonicalMeasure,
@@ -1010,7 +1010,7 @@ function baseAdministration(
     // Execution needs a timed primary action. Importing presentation
     // context here would also regenerate independent advice on projection.
     const rounds = readRoundGraph(graphSource);
-    if (rounds && primaryRoundLimits(rounds)) {
+    if (rounds && (primaryRoundLimits(rounds) || primaryMeasuresActivity(rounds))) {
       output.syntax = createEmptyCanonicalClause(raw.text ?? "");
       output.syntax.instructionGraph = rounds;
     }
@@ -1956,7 +1956,8 @@ function administrationToWire(
   // clause so each independent warning is covered by its own evidence.
   const view = clause ?? a.syntax;
   const represented = !clause && a.provenance && additionalInstructions?.length &&
-    !view?.additionalInstructions?.length && primaryRoundLimits(view?.instructionGraph)
+    !view?.additionalInstructions?.length &&
+    (primaryRoundLimits(view?.instructionGraph) || primaryMeasuresActivity(view?.instructionGraph))
     ? deserializeCanonicalContext({ text: a.text, additionalInstruction: additionalInstructions }).additionalInstructions
     : view?.additionalInstructions;
   const warnings = independentGraphWarningAdvice(view?.instructionGraph, represented);

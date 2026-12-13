@@ -11,7 +11,7 @@ export const englishScriptBoundary = /[A-Za-z]/u;
  * Preserve the rest when it identifies a particular event occurrence. */
 export function englishRelativeEventDescription(
   description: string, event: string, measured: boolean
-): { qualifier?: string } | undefined {
+): { occurrence?: string } | undefined {
   const text = description.toLowerCase();
   if (!text.endsWith(event.toLowerCase())) return undefined;
   const lead = text.slice(0, -event.length).trim();
@@ -20,7 +20,7 @@ export function englishRelativeEventDescription(
       (parts.length === 1 || parts.length === 2 && EVENT_PREPOSITIONS.has(parts[1]))) return {};
   if (measured && parts.length >= 3 && Number.isFinite(Number(parts[0])) &&
       getQuantityDurationUnit({ unit: parts[1] }) && TEMPORAL_RELATION_LEAD_WORDS.has(parts[2]))
-    return parts.length === 3 ? {} : { qualifier: description.replace(/^\S+\s+\S+\s+/u, "") };
+    return parts.length === 3 ? {} : { occurrence: description.replace(/^\S+\s+\S+\s+\S+\s+/u, "") };
   return undefined;
 }
 

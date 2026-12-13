@@ -55,6 +55,7 @@ import {
   recurrenceCap as getTimingOccurrenceCap,
   administrationCycleDays as getCycleDayConstraint,
   primaryRoundLimits,
+  primaryMeasuresActivity,
   recurrenceClockWindow as getTimingClockWindow,
   recurrenceEventWindow as getTimingEventWindow,
 } from "../canonical/course";
@@ -939,18 +940,21 @@ function isSingleAdministrationRepeat(
 }
 /** Measured external placement needs an instant unless a separate clock
  * or known time anchor already locates the administration. */
-function hasUnlocatedMeasuredActivity(repeat: CanonicalRecurrence | undefined): boolean {
+function hasUnlocatedMeasuredActivity(dosage: CanonicalAdministration): boolean {
+  const repeat = dosage.schedule?.recurrence;
   return !repeat?.clocks?.length && !repeat?.anchors?.length &&
     (parseActivityTimingExtensions(repeat)?.some(activity =>
-      activity.offset !== undefined || activity.offsetMin !== undefined || activity.offsetMax !== undefined) ?? false);
+      activity.offset !== undefined || activity.offsetMin !== undefined || activity.offsetMax !== undefined) ||
+      primaryMeasuresActivity(dosage.syntax?.instructionGraph));
 }
 
 /** A clinic clock cannot locate a measured activity. An authored elapsed
  * interval remains independently executable on the existing cadence path. */
-function requiresActivityClock(repeat: CanonicalRecurrence | undefined): boolean {
+function requiresActivityClock(dosage: CanonicalAdministration): boolean {
+  const repeat = dosage.schedule?.recurrence;
   const unit = repeat?.periodUnit;
   const elapsed = repeat?.period && (unit === DurationUnit.Hour || unit === DurationUnit.Minute || unit === DurationUnit.Second);
-  return !elapsed && hasUnlocatedMeasuredActivity(repeat);
+  return !elapsed && hasUnlocatedMeasuredActivity(dosage);
 }
 
 /** A finite unused allowance can bound supply without defining a dose instant. */
@@ -1178,6 +1182,7 @@ type ExplicitEventStatus = {
   possible: boolean; from?: Date; end?: Date;
   /** Only a resolved event position can independently open a dated visit. */
   requireClock?: boolean;
+  unlocatedVisitDate?: true;
   /** An eligible suffix alone does not prove the whole appointment list opened. */
   clippedPrefix?: boolean;
   /** Complete source instants that belong outside this admission window. */
@@ -1211,7 +1216,6 @@ function exactTimingEventOccurrences(
 ): Occurrence[] | undefined {
   if (!timing.explicitEvents?.length) return undefined;
   const whenCodes = repeat?.anchors ?? [];
-  const unresolvedDate = unlocatedVisitDate || hasUnlocatedMeasuredActivity(timing.recurrence);
   const unresolvedOffset = !!repeat && whenCodes.some(code => code !== TimingEvent.Immediate) &&
     resolvedEventOffsetMinutes(repeat) === null;
   const qualified = repeat && singleQualifiedClock(dosage, repeat, capture, config);
@@ -1220,7 +1224,9 @@ function exactTimingEventOccurrences(
   if (!qualified) for (const clock of repeat?.clocks ?? []) {
     expanded.push(clockEntry(clock, capture));
   }
-  if (eventStatus?.requireClock && !expanded.length && !unresolvedOffset) return [];
+  // Only a date needs a clock. An explicit timestamp has its own instant.
+  const unresolvedDate = unlocatedVisitDate || hasUnlocatedMeasuredActivity(dosage) ||
+    eventStatus?.requireClock && !expanded.length && !unresolvedOffset;
   // Explicit dates already select their occurrences; never infer an ordinal
   // from the query anchor. Apply only the supplied month-day membership here.
   const dayOfMonth = getTimingMonthDays(repeat);
@@ -1379,6 +1385,7 @@ function exactTimingEventOccurrences(
       // can move the administration into another day without changing that selector.
       if (!day || !matchesCalendarDaySelection(day, calendarDays, timeZone)) continue;
       if (unresolvedDate) {
+        if (eventStatus?.requireClock) eventStatus.unlocatedVisitDate = true;
         // A date may admit an administration without specifying its instant.
         // Complete timestamps in this same list retain their independent proof.
         if ((quantityEstimation || eventStatus) &&
@@ -1895,7 +1902,7 @@ function unscheduledOccurrenceCapacity(
   // An authored civil-day frequency bounds use without supplying dose times.
   if (repeat?.period === 1 && repeat.periodUnit === DurationUnit.Day &&
       (repeat.periodMax === undefined || repeat.periodMax === 1) && !repeat.eventWindow &&
-      (!cap || cap.period === 1 && cap.periodUnit === DurationUnit.Day) && requiresActivityClock(repeat)) {
+      (!cap || cap.period === 1 && cap.periodUnit === DurationUnit.Day) && requiresActivityClock(dosage)) {
     const maximum = positiveInteger(repeat.frequencyMax ?? repeat.frequency);
     if (maximum !== undefined)
       return cap && cap.max <= maximum ? cap : { max: maximum, period: 1, periodUnit: DurationUnit.Day };
@@ -3682,8 +3689,10 @@ function firstExplicitOpening(
     }
     start = earlierDate(start, opening);
   }
-  if (earliestPartial && start && earliestPartial <= start)
-    return visitFloor && start >= visitFloor ? { instant: visitFloor, clinicalOpeningKnown: false } : null;
+  // An uncounted independent visit can reach the precision-aware reader
+  // even when all remaining appointments have only year/month precision.
+  if (earliestPartial && (!start || earliestPartial <= start))
+    return visitFloor ? { instant: visitFloor, clinicalOpeningKnown: false } : null;
   return start && { instant: start, clinicalOpeningKnown: !clipped };
 }
 
@@ -3720,7 +3729,7 @@ function independentAppointmentOpening(
   if (clippedAt && (repeat?.anchors?.length || repeat?.clocks?.length) && !repeat.calendarWindow?.start &&
       !member.asNeeded && !member.predicate && !member.choice && !member.choiceIssue &&
       !repeat.activityTiming?.length &&
-      events.some(event => event.length <= 10) && events.some(event => event.length >= 10)) {
+      events.some(event => event.length <= 10) && (visitFloor || events.some(event => event.length >= 10))) {
     // Match the scalar event reader in nominal time. An end alone clips
     // the appointment list without supplying an opening to a sibling.
     const floor = displacement ? new Date(clippedAt.getTime() - displacement) : clippedAt;
@@ -3734,7 +3743,8 @@ function independentAppointmentOpening(
     const config = resolveExecutionConfig(options ?? {}, zone);
     const first = exactTimingEventOccurrences(member, member.schedule!, repeat,
       config, floor, null, end, zone, 1, 0, false, false, status)?.[0];
-    if (status.possible && visitFloor) return { instant: visitFloor, clinicalOpeningKnown: false };
+    if (status.possible && visitFloor)
+      return { instant: visitFloor, clinicalOpeningKnown: false, unlocatedVisitDate: status.unlocatedVisitDate };
     if (!first || status.clippedPrefix && !visitFloor) return null;
     if (status.possible) {
       // Only a possible dose at or before the first appointment can
@@ -3747,7 +3757,8 @@ function independentAppointmentOpening(
       if (status.possible) return null;
     }
     const opening = new Date(occurrenceTime(first)).getTime() + Math.min(0, displacement);
-    return { instant: new Date(Math.max(clippedAt.getTime(), opening)), clinicalOpeningKnown: !status.clippedPrefix };
+    return { instant: new Date(Math.max(clippedAt.getTime(), opening)), clinicalOpeningKnown: !status.clippedPrefix,
+      unlocatedVisitDate: status.unlocatedVisitDate };
   }
   // Advances already move the opening. Positive delays are applied by the
   // member window, so test each nominal instant against the shifted floor.
@@ -4389,8 +4400,11 @@ function* independentAppointments(
     // An eligibility floor can admit an isolated visit. Neither a visit nor
     // its floor proves when the previous phase completed.
     const { instant: opening, clinicalOpeningKnown } = eligible;
+    // The completion probe and the final reader must agree on date precision.
+    const visitOptions: PhaseCountOptions | undefined = eligible.unlocatedVisitDate
+      ? { ...options, from: options?.from ?? opening, unlocatedVisitDate: true } : options;
     const dated = resolveAdministrationWindow(member, next, nextStageIndex, anchor, opening, undefined,
-      timeZone, sourceClock, window.capClock, options, undefined, undefined, deferFiniteCompletion,
+      timeZone, sourceClock, window.capClock, visitOptions, undefined, undefined, deferFiniteCompletion,
       capContext, undefined, cycleEnd, undefined, detail, undefined, false, clinicalOpeningKnown);
     dated.sourceIndex = sourceIndex;
     dated.unlocatedVisitDate = eligible.unlocatedVisitDate;
@@ -8124,7 +8138,7 @@ function nextDueDosesSingle(
     }
   }
   if (courseEnd && from >= courseEnd) return [];
-  if (repeat && requiresActivityClock(timing?.recurrence)) {
+  if (repeat && requiresActivityClock(dosage)) {
     const count = repeatOccurrenceCap(repeat);
     if ((count === undefined || count > priorCount) && requiresCompleteSupplyTiming(options) &&
         !hasUntimedSupplyCapacity(dosage))
@@ -10740,7 +10754,7 @@ function calculateTotalUnitsSingle(
   const config = resolveExecutionConfig(options, timeZone);
   const repeat = dosage.schedule?.recurrence;
   const unresolvedActivity = !sourceDosage.schedule?.explicitEvents?.length &&
-    requiresActivityClock(sourceDosage.schedule?.recurrence);
+    requiresActivityClock(sourceDosage);
   // Maximum-supply preparation has already realized executable bare codes.
   // Missing cadence is unknown, including conditional/capped scalar paths;
   // an explicit event list or already accepted event count still owns a plan.

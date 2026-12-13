@@ -1247,7 +1247,13 @@ function comparativeDoseAt(
   const { comparator, value, numericIndex, rawUnit } = qualified;
   const compactUnit = rawUnit ? normalizeUnit(rawUnit, context.options) : undefined;
   if (rawUnit && !compactUnit) return undefined;
-  const unit = compactUnit ? undefined : unitAfter(context, numericIndex + 1);
+  // A selected product strength modifies the presentation after the count.
+  // The preceding comparator still governs that count, never the strength.
+  const modifier = !compactUnit && context.tokens[numericIndex + 1]?.productStrength === "attributive"
+    ? context.tokens[numericIndex + 1] : undefined;
+  const unitStart = numericIndex + (modifier ? 2 : 1);
+  const unit = compactUnit ? undefined : unitAfter(context, unitStart);
+  if (modifier && !unit) return undefined;
   if (!compactUnit && !unit && isClockDoseContext(context, numericIndex,
       normalizeTokenLower(context.tokens[numericIndex]), true)) return undefined;
   // A scheduled later phase may omit its repeated unit. A bare temporal
@@ -1274,7 +1280,7 @@ function comparativeDoseAt(
         !routeLexicalRule().match(context, numericIndex + 1).length) return undefined;
   }
   if (value === undefined || !Number.isFinite(value)) return undefined;
-  const tokens = tokensAvailable(context, start, numericIndex + 1 - start);
+  const tokens = tokensAvailable(context, start, unitStart - start);
   if (!tokens) return undefined;
   const attached = unit ? [...tokens, ...unit.tokens] : tokens;
   return lexicalSign({
@@ -1283,7 +1289,7 @@ function comparativeDoseAt(
     tokens: attached,
     synsem: {
       head: { dose: { value, unit: compactUnit ?? unit?.unit, comparator } },
-      valence: {},
+      valence: modifier ? { patientInstruction: { text: modifier.original } } : {},
       cont: { clauseKind: "administration" }
     },
     score: 19 + attached.length

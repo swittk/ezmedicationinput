@@ -1595,10 +1595,11 @@ function readInstructionGraph(
       case "action": {
         const action = parseActionExtension(field);
         if (!action) break;
-        // Indices count decoded actions. Without a primary Time neither a
-        // subsequent action nor graph-level advice can restrict the rounds.
+        // Indices count decoded actions. Only the primary can contribute
+        // a clock limit or a measured Activity to execution.
         if (timedOwner?.administrationActionIndex === actions.length &&
-            !action.args.some(arg => arg.role === AdviceArgumentRole.Time)) return undefined;
+            !action.args.some(arg => arg.role === AdviceArgumentRole.Time ||
+              arg.role === AdviceArgumentRole.Activity)) return undefined;
         actions.push(action);
         break;
       }

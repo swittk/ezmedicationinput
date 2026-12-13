@@ -45,8 +45,11 @@ export interface MedicationLexerLocalePack {
   /** Prepared once by registration, never compiled on a parse path. */
   dateLexicalFeatures?: MedicationDateLexicalFeatures;
   /** Recognize the source around a typed boundary event. A decline keeps
-   * the whole description. A match may retain an occurrence qualifier. */
-  relativeEventDescription?(text: string, event: string, measured: boolean): { qualifier?: string } | undefined;
+   * the whole description. An occurrence names the event within the typed
+   * position, while a qualifier is separate wording for the whole boundary. */
+  relativeEventDescription?(text: string, event: string, measured: boolean): {
+    qualifier?: string; occurrence?: string;
+  } | undefined;
 }
 
 const LOCALE_PACKS = new Map<string, MedicationLexerLocalePack>();

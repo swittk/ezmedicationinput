@@ -364,6 +364,13 @@ function hasSelectedActionWording(frame: AdviceFrame, locale: string): boolean {
     : frame.predicate.display !== undefined && frame.predicate.display !== definition?.display;
 }
 
+/** Route belongs to the selected alias, not to the generic operation. */
+function oralDouble(input: InstructionActionRealizationInput): boolean {
+  return input.definition?.code === "double" && !hasSelectedActionWording(input.frame, input.locale) &&
+    !!input.frame.predicate.semanticComponents?.some(component => component.role === "technique" &&
+      routeCodeFromCodings([component.coding]) === RouteCode["Oral route"]);
+}
+
 function stockObjectHead(input: InstructionActionRealizationInput, heads: Readonly<Record<string, string>>): string | undefined {
   const definition = input.definition;
   if (!input.selectedObject || !input.theme || !definition) return undefined;
@@ -835,19 +842,20 @@ function completeAuthoredTime(
           selected.relation && resolveActionRelationSurface(normalizeTokenLower(source.tokens[duration.end])) === selected.relation) {
         const label = suppliedTimeContext(requested, inferMedicationLocale(requested) ?? locale);
         const anchorStart = duration.end + 1;
-        if (label.limit === source.limit - anchorStart) {
-          let index = 0;
-          while (index < label.limit && normalizeTokenLower(label.tokens[index]) ===
-              normalizeTokenLower(source.tokens[anchorStart + index])) index++;
-          if (index === label.limit) return selected.text;
-        }
+        // A bare anchor label can end before a governed qualification.
+        // Compare complete lexical tokens, never a prefix of one word.
+        const namesAnchor = (start: number) => label.limit > 0 && start + label.limit <= source.limit &&
+          label.tokens.slice(0, label.limit).every((token, i) =>
+            normalizeTokenLower(token) === normalizeTokenLower(source.tokens[start + i]));
+        if (namesAnchor(anchorStart)) return selected.text;
         // A bare nominal can omit the article of the exact source anchor.
         // Possessives and restrictive determiners carry independent meaning.
         const anchor = selected.text.slice(source.tokens[anchorStart].sourceStart).trim();
         const nominal = getInstructionActionLocaleAdapter(inferMedicationLocale(anchor) ?? locale)
           .qualifiedObjectNominal?.(anchor, "");
         if (nominal && (nominal.determiner === "definite" || nominal.determiner === "indefinite") &&
-            nominal.head.trim().toLowerCase() === requested.trim().toLowerCase()) return selected.text;
+            (nominal.head.trim().toLowerCase() === requested.trim().toLowerCase() ||
+             namesAnchor(anchorStart + 1))) return selected.text;
         // A governed reference can change its determiner without supplying
         // the measured delay. Keep complete labels with a trailing measure.
         if (label.limit > 1 && resolveActionRelationSurface(normalizeTokenLower(label.tokens[0])) === selected.relation) {
@@ -1272,6 +1280,19 @@ export function realizeTimeArgument(c: SelectedTimeInput): string | undefined {
     const wording = completeAuthoredTime(c.selectedTime, localizedValue(c.selectedTime.i18n, c.locale), c.locale);
     if (wording) {
       if (c.timeWasRendered !== undefined) c.timeWasRendered = true;
+      // A supplied reference can retain the governor and its complement
+      // while leaving the measured displacement solely in the Quantity.
+      if (c.time && c.selectedTime.quantity) {
+        const source = suppliedTimeContext(wording, inferMedicationLocale(wording) ?? c.locale);
+        if (source.limit > 1 &&
+            resolveActionRelationSurface(normalizeTokenLower(source.tokens[0])) === c.selectedTime.relation) {
+          for (let i = 1; i < source.limit; i++) {
+            const duration = clinicalDurationAt(source, i, true);
+            if (duration && suppliedTimeDurationMatches(duration, c.selectedTime.quantity)) return wording;
+          }
+          return joinLocalizedTokens(c.locale, [c.time, wording]);
+        }
+      }
       return wording;
     }
   }
@@ -2106,7 +2127,8 @@ const EN_ADAPTER: InstructionActionLocaleAdapter = {
       input.definition?.code === "take" && !hasSelectedActionWording(input.frame, input.locale) &&
       oralTakeEvidence(input.frame, input.definition, input.locale)
       ? "Take by mouth" : undefined;
-    const label = stockObjectHead(input, EN_EXPLICIT_OBJECT_HEADS) ?? bareOralProhibition ?? finiteLabel ?? transitiveWithhold;
+    const label = stockObjectHead(input, EN_EXPLICIT_OBJECT_HEADS) ?? bareOralProhibition ?? finiteLabel ?? transitiveWithhold ??
+      (oralDouble(input) ? "Double the dose by mouth" : undefined);
     return label ? { ...input, label } : input;
   },
   render: renderEnglish,
@@ -2369,7 +2391,8 @@ const TH_ADAPTER: InstructionActionLocaleAdapter = {
       classifier = solidUnit && INSTRUCTION_QUANTITY_UNIT_LABELS.get(solidUnit)?.locales?.th?.one;
     }
     const patchLabel = selectThaiApplyLabel(input.frame.predicate.lemma, input.label, unit, input.frame.args);
-    const label = stockObjectHead(input, TH_EXPLICIT_OBJECT_HEADS) ?? patchLabel;
+    const label = stockObjectHead(input, TH_EXPLICIT_OBJECT_HEADS) ??
+      (oralDouble(input) ? "รับประทานเพิ่มเป็นสองเท่า" : patchLabel);
     const realized = classifier || label
       ? { ...input, ...(classifier ? { manner: `ทั้ง${classifier}` } : {}), ...(label ? { label } : {}) }
       : input;
