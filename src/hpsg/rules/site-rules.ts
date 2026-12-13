@@ -4,6 +4,7 @@ import { doseLexicalRule, explicitDoseLexicalEnd } from "./core-rules";
 import {
   DEFAULT_BODY_SITE_SNOMED,
   BODY_SITE_LATERALITIES,
+  BODY_SITE_DISTRIBUTIVE_MARKERS,
   DEFAULT_ROUTE_SYNONYMS,
   EVENT_TIMING_TOKENS,
   TIMING_ABBREVIATIONS,
@@ -996,6 +997,27 @@ export function bareSiteLexicalRule(): HpsgLexicalRule<HpsgClauseContext> {
     context.clinicalCache.siteLookahead?.get(start) ?? matchBareSite(context, start));
 }
 
+/** A distributive following a paired body site licenses a quantity
+ * per target. The anatomy and its terminology request end before the
+ * marker. An unpaired site or an absent dose cannot discharge it. */
+function perTargetSiteTokens(context: HpsgClauseContext, tokens: Token[], start: number, definition?: BodySiteDefinition): Token[] {
+  if (!definition?.administrationTargetCount || definition.administrationTargetCount < 2 ||
+      !(definition.perTargetText || definition.perTargetI18n)) return tokens;
+  if (start >= context.limit) return tokens;
+  const at = context.tokens[start].sourceStart;
+  for (const marker of BODY_SITE_DISTRIBUTIVE_MARKERS) {
+    if (!context.state.input.startsWith(marker, at)) continue;
+    const end = at + marker.length;
+    let next = start;
+    while (next < context.limit && context.tokens[next].sourceEnd <= end) next++;
+    if (next === start || next >= context.limit || context.tokens[next - 1].sourceEnd !== end ||
+        explicitDoseLexicalEnd(context.tokens, next, context.options, context.limit) === undefined) continue;
+    const suffix = tokensAvailable(context, start, next - start);
+    if (suffix) return tokens.concat(suffix);
+  }
+  return tokens;
+}
+
 /** A registered paired nominal can enclose an overt dose. The side
  * marker must complete this anatomy across exactly that quantity; it
  * cannot nominate an absent site, or relabel a unilateral selection. */
@@ -1162,7 +1184,7 @@ function matchBareSite(context: HpsgClauseContext, start: number): HpsgSign[] {
         lexicalSign({
           type: "site-sign",
           rule: "hpsg.lex.site.bare",
-          tokens,
+          tokens: perTargetSiteTokens(context, tokens, start + span, resolved.definition),
           synsem: {
             head: {
               route: shouldUseSiteRouteHint(sourceText, routeHint)

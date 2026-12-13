@@ -456,7 +456,12 @@ export function projectNativeR5Course(
       const sourceClocks = a.provenance?.sourceHasStructuredClocks,
         sourceEvents = a.provenance?.sourceHasStructuredEvents,
         sourceSite = a.provenance?.sourceHasStructuredSite,
-        sourceCovered = a.provenance?.sourceTextAgreed === true,
+        // A fresh measured row already gets its own baseline when the
+        // final course header is written. The generated label establishes
+        // text coverage for later export, never clinical replay authority.
+        sourceCovered = a.provenance?.sourceTextAgreed === true &&
+          !(freshlyCompiled && a.provenance.format === "syntax" && a.syntax &&
+            !a.syntax.instructionGraph && !a.syntax.leftovers.length && administrationHasAmountFacts(a)),
         sourceAgreed = sourceCovered && !administrationHasAmountFacts(a);
       const originalAgreement = sourceAgreed ? true :
         (originalRow?.text !== undefined && !dosageHasAgreedSourceText(originalRow) ||

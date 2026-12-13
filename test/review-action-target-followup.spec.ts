@@ -4117,3 +4117,46 @@ it("keeps the tablet clock separate from the following daily dose in each eye", 
   expect(result.fhir[1].timing?.repeat?.frequency).toBe(1);
   expect(result.fhir[1].timing?.repeat?.timeOfDay).toBeUndefined();
 });
+
+describe("per-target labels and measured directions after export", () => {
+  it.each(["ตาทั้งสองข้าง", "ตาสองข้าง", "ตา 2 ข้าง"])(
+    "keeps the distribution outside the lookup for %s while consuming it with the dose", head => {
+      const source = "หยอด" + head + " ข้างละ 2 หยด วันละครั้ง";
+      const p = parseSig(source, { locale: "th" });
+      expect(p.meta.leftoverText).toBeFalsy();
+      const range = p.meta.canonical.clauses[0].site!.range!;
+      expect(source.slice(range.start, range.end)).toBe(head);
+      for (const dosage of [p.meta.canonical.course!, fresh(p.fhir), fresh(p.fhirNext)]) {
+        const member = importCanonicalCourse(dosage).stages[0].administrations[0];
+        expect(member.targetCount).toBe(2);
+        expect(member.amounts?.[0]?.quantity).toMatchObject({ value: 2, unit: "drop" });
+        const from = "2027-01-04T00:00:00Z";
+        expect(calculateTotalUnits({ dosage, orderedAt: from, from, timeZone: "UTC",
+          durationValue: 2, durationUnit: FhirPeriodUnit.Day })).toMatchObject({ totalUnits: 8, unit: "drop" });
+      }
+    }
+  );
+
+  it.each([
+    ["1", "en", "Take 1 tablet daily.", "th", "รับประทานครั้งละ 1 เม็ด วันละครั้ง.", "Take with food."],
+    ["1", "th", "รับประทาน 1 เม็ด วันละครั้ง", "en", "Take 1 tablet orally once daily.", "รับประทานพร้อมอาหาร"],
+    ["2", "th", "หยอดตาข้างละ 2 หยด วันละครั้ง", "en", "Instill 2 drops once daily in each eye.", "หยอดตาข้างละ 2 หยด หลังอาหาร"],
+    ["2", "en", "Instill 2 drops into each eye once daily.", "th", "หยอดตาข้างละ 2 หยด วันละครั้ง.", "Instill after breakfast."]
+  ])("retains a dose of %s across projections from %s for %s", (amount, locale, source, target, expected, supplied) => {
+    const p = parseSig(source, { locale });
+    const c = p.meta.canonical.course!;
+    const wire = projectCanonicalCourse(c);
+    const options = { locale: target, realizationMode: "normalized" as const };
+    expect(formatSig(c, "long", options)).toBe(expected);
+    for (const view of [p.fhir, p.fhirNext, wire.fhir, wire.fhirNext]) {
+      const dosage = fresh(view);
+      const a = importCanonicalCourse(dosage).stages[0].administrations[0];
+      expect(a.amounts?.[0]?.quantity?.value).toBe(Number(amount));
+      expect(formatSig(dosage, "long", options)).toBe(expected);
+    }
+    const independent = { ...wire.fhirNext, renderedInstruction: supplied };
+    const preview = formatSig(fresh(independent), "long", options);
+    expect(preview).toContain(supplied);
+    expect(preview).toContain(expected.slice(0, -1));
+  });
+});
