@@ -5746,7 +5746,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
     // may itself be part of a branch. Its local projections can still
     // consume the conjunction. A separate outer prefix needs the
     // completed choice or the completed first alternative.
-    const enclosed = timedSite && joint === "choice" && !incoming ? priorLink?.span.start : undefined;
+    const enclosed = timedSite && alternative && !incoming ? priorLink?.span.start : undefined;
     // A required overt link first introduces a pending right member.
     // Once both sides have combined, the very same source must remain
     // as an explicit link. Later adjuncts can distribute over its members,
@@ -6100,7 +6100,7 @@ function separateOvertArgumentOwners(context: HpsgClauseContext, starts: Lexical
         // same conjunction with different untouched prefixes.
         // The first real owner can still form the complete compound:
         // a postposed dependent may observe both recipients together.
-        return !start || start >= opening || end <= body;
+        return !start || start >= opening || end <= body || !joint && enclosed !== undefined && end === limit;
       },
       admitsDaughters(left: HpsgSign, right: HpsgSign) {
         if (enclosed !== undefined && left.span.start < enclosed && right.span.end > enclosed &&
@@ -6658,7 +6658,11 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
       // project a single member. Retain the exact marker and second
       // Event for the same adjacent pair, in source order.
       const prior = edges?.[edges.length - 1];
-      if (joint && prior && "event" in prior && prior.next === owner) {
+      // In the native chart a second coordinating edge can observe
+      // the first pair as one member. A registered Action can observe
+      // the pair directly before either branch is finished.
+      if (prior && "event" in prior && prior.next === owner &&
+          (joint || connector?.synsem.cont.coordinationMarker?.coordination === "conjunction")) {
         const link = starts[prior.end]?.find(({ sign }) => sign?.type === "connector-sign" &&
           sign.span.end === at && sign.synsem.cont.coordinationMarker?.coordination === "conjunction" &&
           !sign.synsem.cont.coordinationMarker.implicit)?.sign;
@@ -6673,7 +6677,9 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
   // where its Method and nominal are separate lexical daughters.
   // Use the same ownership interval and leave its interior readings live.
   let selectedEnd = -1;
-  if (canPlanNativeUnification(context.deps)) for (let head = 0; head < limit; head++) {
+  const native = canPlanNativeUnification(context.deps);
+  const nominalLimit = native ? limit : joint ? 1 : 0;
+  for (let head = 0; head < nominalLimit; head++) {
     const row = starts[head];
     if (!row?.some(x => x.sign?.synsem.valence.instructionActions?.length)) continue;
     // A lexical head can also start inside another occurrence. In
@@ -6697,6 +6703,10 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
     const marker = starts[end]?.find(({ sign }) => sign?.type === "connector-sign" &&
       (sign.synsem.cont.coordinationMarker || sign.synsem.cont.instructionRelationMarkers?.some(
         m => m.kind === AdviceRelation.Then)))?.sign;
+    // An initial transfer can select its Destination before another
+    // overt Action even where there is no separating connector.
+    if (!native && (marker || argument.role !== AdviceArgumentRole.Destination ||
+        !frame.args.some(a => a.role === AdviceArgumentRole.Amount && a.quantity))) continue;
     const next = independentSuccessor(starts, marker ?? end, true, true);
     if (!next?.args.length || next.modality || next.polarity || next.force !== AdviceForce.Sequence) continue;
     (edges ??= []).push({ head, end, argument, owner: selectedActionOrigin(frame), next: selectedActionOrigin(next) });
@@ -6814,6 +6824,14 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
     admitsDaughters: timed?.joins,
     admits(start: number, stop: number) {
       if (timed && !timed.admits(start, stop)) return false;
+      // The unobserved domain admits spans before its daughters
+      // are available. Keep the marker and both signed projections
+      // of the following Action for the same pair as crosses().
+      if (!joint) for (const edge of required) {
+        if (!("event" in edge) || !edge.pair || start !== edge.event.span.start) continue;
+        const end = tokens[stop - 1].sourceEnd;
+        if (end === edge.pair.marker.end || end === edge.next.span.end || end === edge.pair.event.end) return true;
+      }
       const at = prefix?.ends.get(start);
       if (at && stop > at && !starts[at]?.some(x => x.sign?.type === "connector-sign" && x.sign.span.end === stop))
         return false;
@@ -6866,7 +6884,7 @@ function activityDomains(context: HpsgClauseContext, starts: LexicalBoundaries, 
         if (!members.some(({ synsem }) => synsem.cont.eventSelections?.some(event =>
             event.source.start === source.start && event.source.end === source.end &&
             event.owner && selectsActivityOwner(synsem, edge.owner, event.owner)) ||
-            (joint || edge === prepared) && conjunctEvent(synsem, edge.owner, source.start, source.end, edge.pair)) ||
+            (joint || edge.pair || edge === prepared) && conjunctEvent(synsem, edge.owner, source.start, source.end, edge.pair)) ||
             !members.some(({ synsem }) => synsem.valence.instructionActions?.some(action =>
               selectedActionOrigin(action) === edge.next))) return false;
       }
